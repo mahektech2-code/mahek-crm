@@ -43,10 +43,14 @@ export function UpdatePrompt() {
   /* Closing the sheet any way at all — the button, the backdrop, back — is
      "later": otherwise it would be back at the next resume, ten minutes on. */
   const later = () => {
-    if (busy) return;
+    if (busy || !offer) return;
+    const was = offer;
     dismiss();
-    void remindLater();
+    void remindLater(was);
   };
+  /* While it downloads the sheet may go; the download does not. The Home card
+     brings the sheet, and its progress, back. */
+  const background = () => dismiss();
 
   const updateNow = async () => {
     if (!offer) return;
@@ -60,7 +64,10 @@ export function UpdatePrompt() {
       return;
     }
     setProgress(0);
-    const result = await downloadAndInstall(offer.url, setProgress);
+    const result = await downloadAndInstall(offer.url, setProgress, () => {
+      dismiss();
+      notify("No signal. It carries on by itself when you're back online.", 'warn', { label: 'Download paused' });
+    });
     setProgress(null);
     dismiss();
     if (result === 'installer') {
@@ -151,6 +158,14 @@ export function UpdatePrompt() {
             <Bar pct={Math.round((progress ?? 0) * 100)} fill={C.primary} />
           </View>
           <Text style={[type.body, { color: C.muted }]}>Downloading… {Math.round((progress ?? 0) * 100)}%</Text>
+          <Text style={type.caption}>
+            You can keep using MBOS while it downloads. If signal drops, it carries on from where it stopped.
+          </Text>
+          <SecondaryButton
+            label="Continue in the background"
+            onPress={background}
+            style={{ marginTop: 8, borderRadius: radius.xl }}
+          />
         </View>
       ) : (
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>

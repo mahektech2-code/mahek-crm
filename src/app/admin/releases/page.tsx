@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { stamp } from "@/lib/format";
-import { parseBuildLabel } from "@/lib/handset-versions";
-import { buildDistribution, compareVersions, type BuildCount } from "@/lib/services/admin-console-service";
+import { nowMs, stamp } from "@/lib/format";
+import { ago, parseBuildLabel } from "@/lib/handset-versions";
+import { APP_TIMEZONE } from "@/lib/business-date";
+import { parseUpdateState, updateStanding, type Standing, type UpdateState } from "@/lib/engines/update-standing";
+import { buildDistribution, compareVersions, salesmanUpdateRows, type BuildCount } from "@/lib/services/admin-console-service";
 import { getConfig } from "@/lib/config/store";
 import { AdminPage } from "../_shell/admin-page";
 import { requirePlatformAdmin } from "../_shell/context";
@@ -44,7 +46,28 @@ function byVersion(list: BuildCount[], parse: boolean): Build[] {
 
 export default async function ReleasesPage() {
   await requirePlatformAdmin();
-  const [dist, config] = await Promise.all([buildDistribution(), getConfig()]);
+  const [dist, config, people] = await Promise.all([buildDistribution(), getConfig(), salesmanUpdateRows()]);
+  const now = nowMs();
+  const release = config["mbos.update.forVersion"].trim();
+  const clock = new Intl.DateTimeFormat("en-IN", { timeZone: APP_TIMEZONE, hour: "numeric", minute: "2-digit" });
+  const standings = release
+    ? people.map((p) => ({
+        ...p,
+        running: parseBuildLabel(p.appVersion)?.version ?? null,
+        standing: updateStanding({
+          version: parseBuildLabel(p.appVersion)?.version ?? null,
+          release,
+          /* Stored by the heartbeat after the same parse; parsed again because
+             it is jsonb from a device and the type is only a promise. */
+          state: p.updateState ? parseUpdateState(encodeURIComponent(JSON.stringify(p.updateState as UpdateState))) : null,
+          lastHeardAt: p.lastHeardAt?.getTime() ?? null,
+          now,
+          fmtTime: (ms) => clock.format(ms).toLowerCase(),
+          fmtAgo: (ms) => ago(new Date(ms).toISOString(), now),
+        }),
+      }))
+    : [];
+  const updated = standings.filter((p) => p.standing.kind === "updated").length;
   const field = byVersion(dist.field, true);
   const factory = byVersion(dist.factory, false);
   const floors = { field: config["releases.salesmanMinimumVersion"].trim(), factory: config["releases.factoryMinimumVersion"].trim() };
@@ -91,6 +114,8 @@ export default async function ReleasesPage() {
           }}
         />
       </Card>
+
+      {release ? <WhoHasIt release={release} updated={updated} rows={standings} /> : null}
 
       <Card>
         <CardHead title="History" />
@@ -221,5 +246,75 @@ function Kv({ label, value, danger }: { label: string; value: React.ReactNode; d
       <span className="text-xs font-semibold text-muted">{label}</span>
       <b className={`text-lg ${danger ? "text-danger" : "text-ink"}`}>{value}</b>
     </div>
+  );
+}
+
+const STANDING_TONE: Record<Standing["tone"], string> = {
+  ok: "text-success",
+  warn: "text-warn-ink",
+  danger: "text-danger",
+  info: "text-brand",
+  muted: "text-muted",
+};
+
+/**
+ * WHO HAS IT — the release being announced, person by person: updated, said
+ * later (and when it asks again, or "call him" after four), waiting — on the
+ * road, at a shop — or not seen. From what each phone reports on every
+ * request; see `engines/update-standing.ts`.
+ */
+function WhoHasIt({
+  release,
+  updated,
+  rows,
+}: {
+  release: string;
+  updated: number;
+  rows: Array<{ userId: string; name: string; running: string | null; standing: Standing }>;
+}) {
+  const pct = rows.length ? Math.round((updated / rows.length) * 100) : 0;
+  return (
+    <Card>
+      <CardHead title={`Who has it · ${release}`}>
+        <span className="text-sm text-muted">
+          <b className="text-success">
+            {updated} of {rows.length}
+          </b>{" "}
+          updated
+        </span>
+      </CardHead>
+      <div className="mx-[18px] mt-3.5 h-2 overflow-hidden rounded bg-canvas" role="img" aria-label={`${updated} of ${rows.length} updated`}>
+        <div className="h-2 bg-success" style={{ width: `${pct}%` }} />
+      </div>
+      {rows.length === 0 ? (
+        <div className="px-[18px] py-8 text-center text-muted">No salesman has a phone signed in.</div>
+      ) : (
+        <div className="overflow-x-auto pt-2">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                {["Salesman", "On phone", "Status"].map((h) => (
+                  <th key={h} className="border-b border-divider px-[18px] py-2.5 text-left text-xs font-semibold whitespace-nowrap text-muted">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.userId}>
+                  <td className="h-[46px] border-b border-divider px-[18px] whitespace-nowrap text-ink">{r.name}</td>
+                  <td className="h-[46px] border-b border-divider px-[18px] font-mono whitespace-nowrap">{r.running ?? "—"}</td>
+                  <td className="h-[46px] border-b border-divider px-[18px] whitespace-nowrap">
+                    <span className={`font-semibold ${STANDING_TONE[r.standing.tone]}`}>{r.standing.label}</span>
+                    {r.standing.detail ? <span className="text-muted"> · {r.standing.detail}</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

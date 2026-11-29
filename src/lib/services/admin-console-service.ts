@@ -180,6 +180,43 @@ export async function buildDistribution(): Promise<{ field: BuildCount[]; factor
   return { field: shape(field), factory: shape(factory) };
 }
 
+/**
+ * Every salesman with an active phone, for "Who has it" on App releases: the
+ * build the phone runs, when it was last heard from, and what it last said
+ * about the update on offer (`update_state`, migration 0382). One row per
+ * person — their most recently heard-from phone — because the office asks
+ * "has Sunil updated", not "has device 7f3a".
+ */
+export async function salesmanUpdateRows(): Promise<
+  Array<{ userId: string; name: string; appVersion: string | null; lastHeardAt: Date | null; updateState: unknown }>
+> {
+  const list = await rows<{
+    user_id: string;
+    name: string;
+    app_version: string | null;
+    last_heard_at: Date | string | null;
+    update_state: unknown;
+  }>(sql`
+    select distinct on (d.user_id)
+           d.user_id, u.name, d.app_version,
+           coalesce(d.last_request_at, d.last_seen_at) as last_heard_at,
+           d.update_state
+      from mbos_devices d
+      join users u on u.id = d.user_id
+     where d.active and u.active
+     order by d.user_id, coalesce(d.last_request_at, d.last_seen_at) desc nulls last`);
+  return list
+    .map((r) => ({
+      userId: r.user_id,
+      name: r.name,
+      appVersion: r.app_version,
+      /* `db.execute` hands timestamps back as strings. */
+      lastHeardAt: r.last_heard_at ? new Date(r.last_heard_at) : null,
+      updateState: r.update_state,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** "1.16.2" against "1.9.0", numerically; anything unparseable sorts last. */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => (/^\d+(\.\d+)*$/.test(v.split(/[\s(+-]/)[0]) ? v.split(/[\s(+-]/)[0].split(".").map(Number) : null);

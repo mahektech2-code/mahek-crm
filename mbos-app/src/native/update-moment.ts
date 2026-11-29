@@ -4,7 +4,8 @@ import { all, getKv, setKv } from '../db';
 import { getConfig } from '../data/config';
 import { readArrival } from '../data/arrival';
 import { openLegOf } from '../data/travel';
-import { useStore } from '../state/store';
+import { useStore, type JustUpdated } from '../state/store';
+import { loadUpdateState, patchUpdateState, resetUpdateState } from './update-state';
 import { hhmm } from '../lib/format';
 import { checkForUpdate } from './update-check';
 import { reloadIsSafe } from './reload-guard';
@@ -23,8 +24,8 @@ import { inRollout, releasePlan, remindAtFrom, SPEED_WINDOW_MS, updateMoment, ty
  * is awaited by anything he is waiting on.
  */
 
-const REMIND_KEY = 'mbos.update.remindAt';
 const LAST_BUILD_KEY = 'mbos.update.lastBuild';
+const JUST_UPDATED_KEY = 'mbos.update.justUpdated';
 
 /** A resume within this of the last look does not look again. */
 const RECHECK_MS = 10 * 60_000;
@@ -72,23 +73,26 @@ export async function offerUpdateIfCalm(
     useStore.setState({ waitingUpdate: offer });
     if (!offer) {
       lastWait = 'nothing';
+      await patchUpdateState({ v: null, wait: null });
       return;
     }
+    const offered = offer.kind === 'install' ? offer.version : 'restart';
     /* Already up — by the refresh button, or a look a moment ago. */
     if (useStore.getState().updateOffer) return;
 
-    const [remindRaw, arrival, leg, fixes] = await Promise.all([
-      getKv(REMIND_KEY),
+    const [st, arrival, leg, fixes] = await Promise.all([
+      loadUpdateState(),
       readArrival(),
       openLegOf(userId),
       all<Fix>('SELECT at, lat, lng FROM positions WHERE at >= ? ORDER BY at', [now - SPEED_WINDOW_MS]),
     ]);
-    const remindAt = remindRaw ? Number(remindRaw) : null;
+    /* A "later" said to another version does not hold this one. */
+    const remindAt = st.v === offered ? st.remindAt : null;
 
     const moment = updateMoment({
       offer,
       now,
-      remindAt: remindAt != null && Number.isFinite(remindAt) ? remindAt : null,
+      remindAt,
       announceAt: plan.announceAt,
       inRollout: inRollout(userId, plan.rolloutPct),
       atShop: arrival?.checkedInAt != null,
@@ -98,6 +102,9 @@ export async function offerUpdateIfCalm(
       movingKmh,
     });
     lastWait = moment.show ? null : moment.why;
+    await patchUpdateState(
+      moment.show ? { v: offered, wait: null, shownAt: now } : { v: offered, wait: moment.why },
+    );
     if (moment.show) useStore.getState().offerUpdate(offer);
   } catch {
     /* No signal, a database still opening, a manifest that will not parse:
@@ -109,11 +116,19 @@ export async function offerUpdateIfCalm(
  * "Remind me later": hold the sheet off for the office's hours (six, by
  * Mahek's word) and say when it will come back, so "later" is a time and not
  * a shrug. The Home card stays, so he can still install whenever he likes.
+ * Counted, so App releases can say who has said later four times.
  */
-export async function remindLater(): Promise<void> {
+export async function remindLater(offer: UpdateOffer): Promise<void> {
   const hours = await getConfig<number>('mbos.update.remindAfterHours', 6).catch(() => 6);
   const at = remindAtFrom(Date.now(), hours);
-  await setKv(REMIND_KEY, String(at)).catch(() => {});
+  const offered = offer.kind === 'install' ? offer.version : 'restart';
+  const st = await loadUpdateState();
+  await patchUpdateState({
+    v: offered,
+    later: (st.v === offered ? st.later : 0) + 1,
+    remindAt: at,
+    wait: 'reminded',
+  });
   const h = Math.max(1, Math.round(Number.isFinite(hours) ? hours : 6));
   useStore
     .getState()
@@ -123,26 +138,55 @@ export async function remindLater(): Promise<void> {
 }
 
 /**
- * Said once, on the first launch of a new version: the update he installed
- * (or that arrived over the air) took. Without it the only sign an update
- * happened is the sheet no longer appearing, which reads as nothing at all.
+ * The first launch of a new version: the update took. An APK — a version he
+ * can name — gets the "MBOS is up to date" card on Home, with the office's
+ * notes when they were written for it, until he closes it. An over-the-air
+ * bundle is smaller news and gets a notice. Without either, the only sign an
+ * update happened is the sheet no longer appearing, which reads as nothing.
  */
 export async function noteIfUpdated(): Promise<void> {
   try {
+    await loadUpdateState();
     const version = Application.nativeApplicationVersion ?? '';
     const bundle = Updates.updateId ?? 'embedded';
     const now = `${version}|${bundle}`;
     const before = await getKv(LAST_BUILD_KEY);
     await setKv(LAST_BUILD_KEY, now);
+
+    /* A card he has not closed yet comes back after a restart. */
+    const pending = await getKv(JUST_UPDATED_KEY);
+    if (pending) {
+      try {
+        useStore.setState({ justUpdated: JSON.parse(pending) as JustUpdated });
+      } catch {
+        await setKv(JUST_UPDATED_KEY, '');
+      }
+    }
+
     /* The first launch ever, or the first since this shipped: nothing to compare. */
     if (!before || before === now) return;
-    const [beforeVersion] = before.split('|');
-    const notify = useStore.getState().notify;
-    if (version && beforeVersion !== version) notify(`MBOS is now on version ${version}.`, 'success', { label: 'Updated' });
-    else notify('MBOS has the latest fixes.', 'success', { label: 'Updated' });
     /* A new version is a new question: an old "later" does not carry over. */
-    await setKv(REMIND_KEY, '');
+    await resetUpdateState();
+    const [beforeVersion] = before.split('|');
+    if (version && beforeVersion !== version) {
+      const [forVersion, notes] = await Promise.all([
+        getConfig<string>('mbos.update.forVersion', ''),
+        getConfig<string>('mbos.update.notes', ''),
+      ]);
+      const plan = releasePlan({ kind: 'install', version, url: '' }, { forVersion, notes, announceAt: '', rolloutPct: 100 });
+      const card: JustUpdated = { version, notes: plan.notes };
+      await setKv(JUST_UPDATED_KEY, JSON.stringify(card));
+      useStore.setState({ justUpdated: card });
+    } else {
+      useStore.getState().notify('MBOS has the latest fixes.', 'success', { label: 'Updated' });
+    }
   } catch {
     /* Nothing to say is better than a crash at launch. */
   }
+}
+
+/** He closed the "up to date" card. */
+export async function dismissJustUpdated(): Promise<void> {
+  useStore.setState({ justUpdated: null });
+  await setKv(JUST_UPDATED_KEY, '').catch(() => {});
 }
