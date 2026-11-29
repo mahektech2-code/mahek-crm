@@ -7,6 +7,7 @@ import { AdminPage } from "../_shell/admin-page";
 import { requirePlatformAdmin } from "../_shell/context";
 import { Card, CardHead, Pill } from "../_shell/kit";
 import { FloorInput } from "./floor-input";
+import { AnnounceCard } from "./announce-card";
 
 /**
  * APP RELEASES — which build every phone runs, for the two handset apps, and
@@ -17,6 +18,10 @@ import { FloorInput } from "./floor-input";
  * from a laptop (DEPLOY.md); this screen is where you see it land. MahekOne
  * keeps no record of the releases themselves, so "History" is every build a
  * phone is on, newest first.
+ *
+ * "Announce the next release" is the office's say in the update sheet the
+ * Salesman App now raises by itself at a safe moment: what's new, from when,
+ * and to what share of salesmen first. Its fields are `mbos.update.*`.
  */
 
 /** The canvas's stack colours, newest first. */
@@ -71,6 +76,21 @@ export default async function ReleasesPage() {
           id="floor-factory"
         />
       </div>
+
+      <Card>
+        <CardHead title="Announce the next Salesman App release">
+          <Pill tone="brand">MBOS</Pill>
+        </CardHead>
+        <AnnounceCard
+          values={{
+            forVersion: config["mbos.update.forVersion"],
+            notes: config["mbos.update.notes"],
+            announceAt: config["mbos.update.announceAt"],
+            rolloutPct: config["mbos.update.rolloutPct"],
+            remindAfterHours: config["mbos.update.remindAfterHours"],
+          }}
+        />
+      </Card>
 
       <Card>
         <CardHead title="History" />
