@@ -3589,6 +3589,38 @@ export type AttendanceRow = {
    * screen says it differently.
    */
   availableSelfieIds: string[];
+  /*
+   * HOME TIME — see `home-time-service.ts`. All derived except the restore,
+   * which is a manager's. `homeMeasured` null is a day never measured (it
+   * predates the feature, or the half-hourly pass has not reached it yet).
+   */
+  homeMeasured: string | null;
+  homeLeftAt: Date | null;
+  homeBackAt: Date | null;
+  homeClosedAt: Date | null;
+  homeStartSeconds: number | null;
+  homeEndSeconds: number | null;
+  homeDeductSeconds: number | null;
+  homeGapSeconds: number | null;
+  furthestFromHomeM: number | null;
+  beyondNearHomeSeconds: number | null;
+  nearHome: string | null;
+  nearHomeVisits: number | null;
+  clockSkewMs: number | null;
+  homeRestoredAt: Date | null;
+  homeRestoredByName: string | null;
+  homeRestoreReason: string | null;
+  locationDowngradedAt: Date | null;
+  locationDowngradedTo: string | null;
+  /** Whether he has an approved pin at all, today. */
+  hasHomePin: boolean;
+  /** His own near-home distance, or null for the company's. */
+  nearHomeKm: number | null;
+  /** Readings the phone marked as fake that day; null where it could not say. */
+  mockFixes: number | null;
+  stillSeconds: number | null;
+  vehicleSeconds: number | null;
+  homeEvents: number | null;
 };
 
 /**
@@ -3647,7 +3679,32 @@ export async function attendanceForDay(day: string): Promise<AttendanceRow[]> {
                       where a.parent_type = 'mbos_attendance'
                         and a.parent_id = d.id
                         and a.status = 'available'), '[]'::jsonb)
-             as "availableSelfieIds"
+             as "availableSelfieIds",
+           d.home_measured as "homeMeasured",
+           d.home_left_at as "homeLeftAt",
+           d.home_back_at as "homeBackAt",
+           d.home_closed_at as "homeClosedAt",
+           d.home_start_seconds as "homeStartSeconds",
+           d.home_end_seconds as "homeEndSeconds",
+           d.home_deduct_seconds as "homeDeductSeconds",
+           d.home_gap_seconds as "homeGapSeconds",
+           d.furthest_from_home_m as "furthestFromHomeM",
+           d.beyond_near_home_seconds as "beyondNearHomeSeconds",
+           d.near_home as "nearHome",
+           d.near_home_visits as "nearHomeVisits",
+           d.clock_skew_ms as "clockSkewMs",
+           d.home_restored_at as "homeRestoredAt",
+           (select r.name from users r where r.id = d.home_restored_by_id) as "homeRestoredByName",
+           d.home_restore_reason as "homeRestoreReason",
+           d.location_downgraded_at as "locationDowngradedAt",
+           d.location_downgraded_to as "locationDowngradedTo",
+           exists (select 1 from mbos_home_pins hp
+                    where hp.user_id = u.id and hp.status = 'approved') as "hasHomePin",
+           u.mbos_near_home_km as "nearHomeKm",
+           d.mock_fixes as "mockFixes",
+           d.still_seconds as "stillSeconds",
+           d.vehicle_seconds as "vehicleSeconds",
+           d.home_events as "homeEvents"
       from users u
       join app_access a on a.user_id = u.id and a.app = 'field'
       left join mbos_attendance_days d on d.user_id = u.id and d.day = ${day}::date
@@ -3997,6 +4054,12 @@ export type LastKnown = {
   locationServiceStartsToday: number | null;
   locationServiceRefusedAt: Date | null;
   locationServiceRefusal: string | null;
+  /** What the phone can prove about itself (0383) — see `handsetNotes`. */
+  integrityVerdict: string | null;
+  isEmulator: boolean | null;
+  devOptionsOn: boolean | null;
+  activityPermission: string | null;
+  geofenceState: string | null;
   /**
    * Unsent fixes still on the phone, and when that was true. Null means this
    * build does not say — never zero, which is a handset reporting itself clear.
@@ -4136,7 +4199,12 @@ export async function lastKnownPositionsFor(
            dev.location_service_last_upload_at as "locationServiceLastUploadAt",
            dev.location_service_starts_today as "locationServiceStartsToday",
            dev.location_service_refused_at as "locationServiceRefusedAt",
-           dev.location_service_refusal as "locationServiceRefusal"
+           dev.location_service_refusal as "locationServiceRefusal",
+           dev.integrity_verdict as "integrityVerdict",
+           dev.is_emulator as "isEmulator",
+           dev.dev_options_on as "devOptionsOn",
+           dev.activity_permission as "activityPermission",
+           dev.geofence_state as "geofenceState"
       from users u
       join app_access a on a.user_id = u.id and a.app = 'field'
       left join mbos_attendance_days d on d.user_id = u.id and d.day = ${day}::date
@@ -6433,4 +6501,90 @@ export async function leaveTakenByPerson(year: number): Promise<LeaveTakenRow[]>
     name: p.name,
     ...(by.get(p.userId) ?? { taken: {}, takenTotal: 0, waiting: 0, requested: 0 }),
   }));
+}
+
+
+/* ═══════════════════════════════════════════════════════════════ home pins */
+
+export type HomePinRow = {
+  salesmanId: string;
+  salesmanName: string;
+  nearHomeKm: number | null;
+  approved: { id: string; lat: number; lng: number; landmark: string | null; source: string; decidedAt: Date; decidedByName: string | null } | null;
+  pending: { id: string; lat: number; lng: number; landmark: string | null; accuracyM: number | null; proposedAt: Date; replacesApproved: boolean } | null;
+  /** Of his punch-ins over the last 30 days, how many were inside the home circle of the pending pin, else of the approved one. */
+  punchInsNear: number;
+  punchInsTotal: number;
+  /** His usual punch-in spot, for a man with no pin: the busiest ~110 m cell. */
+  usualSpotDays: number | null;
+};
+
+/**
+ * Every field salesman in the manager's scope with his pin, any proposal
+ * waiting, and the one piece of evidence a decision needs: whether he actually
+ * punches in from there. Pending first, then no pin, then the rest by name.
+ */
+export async function homePinsForTeam(): Promise<HomePinRow[]> {
+  const scope = await managerScope();
+  const { getConfig } = await import("../config/store");
+  const radius = (await getConfig())["mbos.attendance.homeRadiusM"];
+  const rows = (await db.execute<{
+    salesmanId: string; salesmanName: string; nearHomeKm: number | null;
+    aId: string | null; aLat: number | null; aLng: number | null; aLandmark: string | null; aSource: string | null; aDecidedAt: Date | null; aDecidedBy: string | null;
+    pId: string | null; pLat: number | null; pLng: number | null; pLandmark: string | null; pAccuracy: number | null; pProposedAt: Date | null;
+    insLat: number[] | null; insLng: number[] | null;
+    usualDays: number | null;
+  }>(sql`
+    select u.id as "salesmanId", u.name as "salesmanName", u.mbos_near_home_km as "nearHomeKm",
+           ap.id as "aId", ap.lat as "aLat", ap.lng as "aLng", ap.landmark as "aLandmark", ap.source as "aSource",
+           ap.decided_at as "aDecidedAt", (select x.name from users x where x.id = ap.decided_by_id) as "aDecidedBy",
+           pp.id as "pId", pp.lat as "pLat", pp.lng as "pLng", pp.landmark as "pLandmark", pp.accuracy_m as "pAccuracy", pp.proposed_at as "pProposedAt",
+           ins.lats as "insLat", ins.lngs as "insLng",
+           (select max(c.n) from (
+              select count(*)::int as n
+                from mbos_attendance_days w
+               where w.user_id = u.id and w.check_in_lat is not null
+                 and w.day >= (now() at time zone ${APP_TIMEZONE})::date - 30
+               group by round(w.check_in_lat::numeric, 3), round(w.check_in_lng::numeric, 3)
+            ) c) as "usualDays"
+      from users u
+      join app_access a on a.user_id = u.id and a.app = 'field'
+      left join mbos_home_pins ap on ap.user_id = u.id and ap.status = 'approved'
+      left join mbos_home_pins pp on pp.user_id = u.id and pp.status = 'pending'
+      left join lateral (
+        select array_agg(w.check_in_lat) as lats, array_agg(w.check_in_lng) as lngs
+          from mbos_attendance_days w
+         where w.user_id = u.id and w.check_in_lat is not null and w.check_in_lng is not null
+           and w.day >= (now() at time zone ${APP_TIMEZONE})::date - 30
+      ) ins on true
+     where u.active ${onlyMine(scope, "u.id")}
+     order by (pp.id is null), (ap.id is not null), u.name
+  `)) as unknown as {
+    salesmanId: string; salesmanName: string; nearHomeKm: number | null;
+    aId: string | null; aLat: number | null; aLng: number | null; aLandmark: string | null; aSource: string | null; aDecidedAt: Date | null; aDecidedBy: string | null;
+    pId: string | null; pLat: number | null; pLng: number | null; pLandmark: string | null; pAccuracy: number | null; pProposedAt: Date | null;
+    insLat: number[] | null; insLng: number[] | null;
+    usualDays: number | null;
+  }[];
+
+  return rows.map((r) => {
+    const ref = r.pId ? { lat: r.pLat!, lng: r.pLng! } : r.aId ? { lat: r.aLat!, lng: r.aLng! } : null;
+    const lats = r.insLat ?? [];
+    const lngs = r.insLng ?? [];
+    const near = ref ? lats.filter((lat, i) => metresBetween(ref.lat, ref.lng, lat, lngs[i]) <= radius).length : 0;
+    return {
+      salesmanId: r.salesmanId,
+      salesmanName: r.salesmanName,
+      nearHomeKm: r.nearHomeKm,
+      approved: r.aId
+        ? { id: r.aId, lat: r.aLat!, lng: r.aLng!, landmark: r.aLandmark, source: r.aSource!, decidedAt: r.aDecidedAt!, decidedByName: r.aDecidedBy }
+        : null,
+      pending: r.pId
+        ? { id: r.pId, lat: r.pLat!, lng: r.pLng!, landmark: r.pLandmark, accuracyM: r.pAccuracy, proposedAt: r.pProposedAt!, replacesApproved: r.aId != null }
+        : null,
+      punchInsNear: near,
+      punchInsTotal: lats.length,
+      usualSpotDays: r.usualDays,
+    };
+  });
 }

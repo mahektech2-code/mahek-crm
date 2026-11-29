@@ -45,7 +45,16 @@ class BootReceiver : BroadcastReceiver() {
         Intent.ACTION_BOOT_COMPLETED,
         Intent.ACTION_MY_PACKAGE_REPLACED,
         QUICKBOOT,
-        -> ServiceLauncher.launch(context, ServiceLauncher.REASON_BOOT)
+        -> {
+          /* Geofences do not survive a reboot or an update; redraw the home
+             one before anything else. Never in the way of the service. */
+          try {
+            HomeFence.apply(context)
+          } catch (e: Throwable) {
+            /* The trail still restarts below. */
+          }
+          ServiceLauncher.launch(context, ServiceLauncher.REASON_BOOT)
+        }
         else -> {
           /* Something else was delivered to us. Doing nothing is the answer:
              this receiver has exactly three reasons to exist and a fourth

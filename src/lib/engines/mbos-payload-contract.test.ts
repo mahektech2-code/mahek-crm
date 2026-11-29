@@ -461,6 +461,7 @@ const ROUTES: Record<string, Route> = {
   /* No schema: `handleNotificationRead` reads nothing off the payload — the
      entity id is the notification, and the sender's own id is in the WHERE. */
   "notification_read/update": { readsDirectly: ["id"] },
+  "home_pin/create": { schema: "homePinSchema" },
 };
 
 /** The keys one `const x = z.object({ … })` declares, at the top level only. */

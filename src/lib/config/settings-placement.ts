@@ -207,6 +207,8 @@ const RULES: Rule[] = [
   { test: /^expenses\./, page: "sales", tab: "expenses", group: "Checking a claim" },
   { test: /^mbos\.expenses\./, page: "sales", tab: "expenses", group: "Recording an expense" },
   { test: /^mbos\.sync\./, page: "sales", tab: "handset", group: "Sync" },
+  { test: /^mbos\.app\./, page: "sales", tab: "handset", group: "Sync" },
+  { test: /^mbos\.integrity\./, page: "sales", tab: "attendance", group: "Check-in and the day" },
   { test: /^mbos\.devices\./, page: "sales", tab: "handset", group: "Devices" },
   { test: /^mbos\.push\./, page: "sales", tab: "handset", group: "Push notifications" },
   { test: /^mbos\.maps\./, page: "sales", tab: "handset", group: "Offline maps" },

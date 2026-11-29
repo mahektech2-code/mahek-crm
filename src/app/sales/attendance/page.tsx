@@ -24,6 +24,9 @@ import {
 import { readSort, sortHref, sortRows, type SortColumns } from "@/components/console/sort";
 import { Selfies } from "./selfies";
 import { DayCheckDialog } from "./day-check";
+import { durationWords, homeFlags, unmeasuredWords } from "@/lib/home-time-labels";
+import type { AttendanceRow } from "@/lib/services/sales-service";
+import type { HomePanelDay } from "./home-time-panel";
 
 export const metadata = { title: "Attendance — Sales Dashboard — MahekOne" };
 
@@ -52,7 +55,7 @@ export default async function Page({
   const now = await today();
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.day ?? "") ? params.day! : now;
 
-  const [rows, outstanding, retentionHours, windowDays] = await Promise.all([
+  const [rows, outstanding, retentionHours, windowDays, graceMinutes, companyNearKm] = await Promise.all([
     attendanceForDay(day),
     /* What each person's day still has unanswered, so the roll-call can carry
        the work rather than making somebody open eleven people to find the two
@@ -60,6 +63,8 @@ export default async function Page({
     unreviewedCounts(day),
     getSetting("mbos.attendance.selfieRetentionHours"),
     getSetting("mbos.attendance.missedPunchOutWindowDays"),
+    getSetting("mbos.attendance.homeGraceMinutes"),
+    getSetting("mbos.attendance.nearHomeKm"),
   ]);
 
   /* The sort is read off the URL and the DAY is carried through it, because the
@@ -96,6 +101,16 @@ export default async function Page({
   const missedTotal = rows.reduce((n, r) => n + r.missedPunchOuts, 0);
   const punchedTotal = rows.reduce((n, r) => n + r.punchedDays, 0);
 
+  /* HOME TIME — see docs/agents/home-time-and-field-integrity.md. */
+  const graceSeconds = graceMinutes * 60;
+  const lateLeaving = rows.filter((r) => (r.homeStartSeconds ?? 0) > graceSeconds);
+  const homeStillIn = rows.filter((r) => r.homeBackAt && !r.checkOutAt && !r.homeClosedAt);
+  const closedAtHome = rows.filter((r) => r.homeClosedAt && !r.checkOutAt);
+  const stayedNear = rows.filter((r) => r.nearHome === "stayed_near");
+  const noPin = rows.filter((r) => !r.hasHomePin);
+  const deducted = rows.filter((r) => (r.homeDeductSeconds ?? 0) > 0 && !r.homeRestoredAt);
+  const deductedTotal = deducted.reduce((n, r) => n + (r.homeDeductSeconds ?? 0), 0);
+
   return (
     <div className="p-6">
       <ScreenHeader
@@ -103,6 +118,12 @@ export default async function Page({
         subtitle={`Who punched in and from where. A punch-in outside the permitted radius is flagged, never blocked — a salesman who cannot mark attendance cannot work. Photographs are kept for ${retentionWords(retentionHours)} and then deleted.`}
         actions={
           <div className="flex items-center gap-1 text-[13px]">
+            <Link
+              href="/sales/attendance/home-pins"
+              className="mr-2 rounded-[4px] border border-line bg-surface px-2.5 py-1.5 text-body no-underline hover:bg-canvas hover:no-underline"
+            >
+              Home pins{noPin.length ? ` · ${noPin.length} missing` : ""}
+            </Link>
             <Link
               href={`/sales/attendance?day=${addDays(day, -1)}`}
               className="rounded-[4px] border border-line bg-surface px-2.5 py-1.5 text-body no-underline hover:bg-canvas hover:no-underline"
@@ -125,6 +146,28 @@ export default async function Page({
           tone="warn"
           title={`${plural(missing.length, "salesman", "salesmen")} ${missing.length === 1 ? "has" : "have"} not checked in`}
           body={`${missing.map((m) => m.salesmanName).join(", ")}. Nothing refused them — they have either not opened the app or not pressed the button.`}
+        />
+      ) : null}
+
+      {deducted.length || stayedNear.length ? (
+        <Banner
+          tone="warn"
+          title={
+            deducted.length
+              ? `${plural(deducted.length, "salesman", "salesmen")} ${deducted.length === 1 ? "was" : "were"} at home while punched in`
+              : `${plural(stayedNear.length, "salesman", "salesmen")} stayed near home`
+          }
+          body={[
+            deducted.length
+              ? `${deducted.map((r) => r.salesmanName).join(", ")}: ${durationWords(deductedTotal)} not counted between them.`
+              : null,
+            stayedNear.length
+              ? `${stayedNear.map((r) => r.salesmanName).join(", ")} never went ${companyNearKm} km from home, so ${stayedNear.length === 1 ? "that day is" : "those days are"} flagged.`
+              : null,
+            "Open a day to see the trail or count the time back.",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         />
       ) : null}
 
@@ -157,6 +200,35 @@ export default async function Page({
             tone: punchedTotal && missedTotal * 2 >= punchedTotal ? "warn" : undefined,
           },
           {
+            label: "Late leaving home",
+            value: String(lateLeaving.length),
+            sub: `over ${graceMinutes} min after punch-in`,
+            tone: lateLeaving.length ? "warn" : undefined,
+          },
+          {
+            label: "Home, still punched in",
+            value: String(homeStillIn.length),
+            sub: "right now",
+            tone: homeStillIn.length ? "warn" : undefined,
+          },
+          {
+            label: "Closed at home",
+            value: String(closedAtHome.length),
+            sub: "by the trail, no punch-out",
+          },
+          {
+            label: "Stayed near home",
+            value: String(stayedNear.length),
+            sub: `never past ${companyNearKm} km`,
+            tone: stayedNear.length ? "warn" : undefined,
+          },
+          {
+            label: "No home pin",
+            value: String(noPin.length),
+            sub: noPin.length ? "not measured" : "everybody has one",
+            tone: noPin.length ? "warn" : undefined,
+          },
+          {
             label: "Corrections asked for",
             value: String(corrections.length),
             tone: corrections.length ? "warn" : undefined,
@@ -179,12 +251,15 @@ export default async function Page({
         />
       ) : (
         <Table
-          minWidth={1660}
+          minWidth={2040}
           head={
             <>
               {head("name", "Salesman", 200)}
               {head("in", "In", 130)}
               {head("out", "Out", 130)}
+              {head("left", "Left home", 130)}
+              {head("back", "Back home", 140)}
+              {head("home", "At home", 110, "right")}
               {head("missed", `Missed, ${windowDays}d`, 130, "right")}
               {head("worked", "Worked", 130)}
               {head("visits", "Visits", 100, "right")}
@@ -225,18 +300,81 @@ export default async function Page({
                   <>
                     {clock(r.checkOutAt)}
                     {r.autoCheckedOut ? (
-                      <span
-                        className="block text-[12px] text-warn-ink"
-                        title="Closed by the nightly sweep because nobody checked out. The duration is deliberately not invented."
-                      >
-                        closed for them
-                      </span>
+                      r.sessions.some((x) => (x as { closedBy?: string }).closedBy === "home") ? (
+                        <span
+                          className="block text-[12px] text-warn-ink"
+                          title="He was home for the auto-close time without punching out, so the phone closed his day at the minute he got home. No closing photograph."
+                        >
+                          closed at home
+                        </span>
+                      ) : (
+                        <span
+                          className="block text-[12px] text-warn-ink"
+                          title="Closed by the nightly sweep because nobody checked out. The duration is deliberately not invented."
+                        >
+                          closed for them
+                        </span>
+                      )
                     ) : null}
+                  </>
+                ) : r.homeClosedAt ? (
+                  <>
+                    {clock(r.homeClosedAt)}
+                    <span
+                      className="block text-[12px] text-warn-ink"
+                      title="He was home for the auto-close time and never punched out, so the counted day ends at the minute he got home."
+                    >
+                      closed at home
+                    </span>
                   </>
                 ) : r.checkInAt ? (
                   <span className="text-muted">Still open</span>
                 ) : (
                   <span className="text-muted">—</span>
+                )}
+              </Cell>
+              <Cell>
+                {r.homeLeftAt ? (
+                  <>
+                    {clock(r.homeLeftAt)}
+                    {r.checkInAt && (r.homeStartSeconds ?? 0) > graceSeconds ? (
+                      <span className="block text-[12px] text-warn-ink">
+                        {durationWords((new Date(r.homeLeftAt).getTime() - new Date(r.checkInAt).getTime()) / 1000)} after punch-in
+                      </span>
+                    ) : null}
+                  </>
+                ) : r.checkInAt ? (
+                  <span className="text-muted" title={unmeasuredWords(r.homeMeasured) ?? undefined}>
+                    {r.homeMeasured === "measured" ? ((r.homeStartSeconds ?? 0) > 0 ? "has not left" : "started away") : unmeasuredWords(r.homeMeasured)}
+                  </span>
+                ) : (
+                  <span className="text-muted">None</span>
+                )}
+              </Cell>
+              <Cell>
+                {r.homeBackAt ? (
+                  <>
+                    {clock(r.homeBackAt)}
+                    {!r.checkOutAt && !r.homeClosedAt ? (
+                      <span className="block text-[12px] text-warn-ink">home, still punched in</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="text-muted">None</span>
+                )}
+              </Cell>
+              <Cell align="right">
+                {r.homeRestoredAt ? (
+                  <span title={`Counted back by ${r.homeRestoredByName ?? "a manager"}: “${r.homeRestoreReason ?? ""}”`}>
+                    <s className="text-muted">{durationWords(r.homeDeductSeconds)}</s>
+                    <span className="block text-[12px] text-success">counted back</span>
+                  </span>
+                ) : (r.homeDeductSeconds ?? 0) > 0 ? (
+                  <span className="font-semibold text-warn-ink" title="Time at home past the grace, taken off the hours worked">
+                    {durationWords(r.homeDeductSeconds)}
+                  </span>
+                ) : (
+                  <span className="text-muted">None</span>
                 )}
               </Cell>
               <Cell align="right">
@@ -300,6 +438,7 @@ export default async function Page({
                   today={now}
                   retentionHours={retentionHours}
                   outstanding={outstanding.get(r.salesmanId) ?? 0}
+                  home={r.checkInAt ? homePanelDay(r, companyNearKm) : null}
                 />
               </Cell>
               <Cell truncate={340} title={r.regularisationReason ?? undefined}>
@@ -311,6 +450,11 @@ export default async function Page({
                     </Pill>
                   </span>
                 ) : null}
+                {homeFlags(r).map((f) => (
+                  <span key={f.word} className="mr-1.5" title={f.title}>
+                    <Pill tone={f.tone}>{f.word}</Pill>
+                  </span>
+                ))}
                 {r.regularisationRequested ? <Pill tone="brand">Correction asked for</Pill> : null}
                 {r.regularisationReason ? (
                   <span className="block truncate text-[12px] text-muted">
@@ -359,6 +503,39 @@ function retentionWords(hours: number): string {
 }
 
 
+/** The row as the client panel takes it: instants as strings across the boundary. */
+function homePanelDay(r: AttendanceRow, companyNearKm: number): HomePanelDay {
+  const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
+  return {
+    dayId: r.id,
+    checkInAt: iso(r.checkInAt),
+    checkOutAt: iso(r.checkOutAt),
+    homeMeasured: r.homeMeasured,
+    homeLeftAt: iso(r.homeLeftAt),
+    homeBackAt: iso(r.homeBackAt),
+    homeClosedAt: iso(r.homeClosedAt),
+    homeStartSeconds: r.homeStartSeconds,
+    homeEndSeconds: r.homeEndSeconds,
+    homeDeductSeconds: r.homeDeductSeconds,
+    homeGapSeconds: r.homeGapSeconds,
+    furthestFromHomeM: r.furthestFromHomeM,
+    beyondNearHomeSeconds: r.beyondNearHomeSeconds,
+    nearHome: r.nearHome,
+    nearHomeVisits: r.nearHomeVisits,
+    clockSkewMs: r.clockSkewMs,
+    homeRestoredAt: iso(r.homeRestoredAt),
+    homeRestoredByName: r.homeRestoredByName,
+    homeRestoreReason: r.homeRestoreReason,
+    locationDowngradedTo: r.locationDowngradedTo,
+    regularisationReason: r.regularisationReason,
+    nearHomeKm: r.nearHomeKm ?? companyNearKm,
+    mockFixes: r.mockFixes,
+    stillSeconds: r.stillSeconds,
+    vehicleSeconds: r.vehicleSeconds,
+    homeEvents: r.homeEvents,
+  };
+}
+
 function longDay(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return new Intl.DateTimeFormat("en-GB", {
@@ -401,7 +578,13 @@ const COLUMNS: SortColumns<{
   status: string;
   missedPunchOuts: number;
   punchedDays: number;
+  homeLeftAt: Date | string | null;
+  homeBackAt: Date | string | null;
+  homeDeductSeconds: number | null;
 }> = {
+  left: (r) => (r.homeLeftAt ? new Date(r.homeLeftAt).getTime() : null),
+  back: (r) => (r.homeBackAt ? new Date(r.homeBackAt).getTime() : null),
+  home: (r) => r.homeDeductSeconds,
   name: (r) => r.salesmanName,
   in: (r) => (r.checkInAt ? new Date(r.checkInAt).getTime() : null),
   out: (r) => (r.checkOutAt ? new Date(r.checkOutAt).getTime() : null),

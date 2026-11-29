@@ -183,3 +183,32 @@ describe("what outranks what", () => {
     assert.equal(attendanceVerdict(d, { fullDayHours: 12, halfDayHours: 7 }).status, "absent");
   });
 });
+
+describe("home time in the verdict", () => {
+  it("takes the home deduction off the hours", () => {
+    const d = day({ sessions: [{ inAt: at("09:00"), outAt: at("18:00") }], homeDeductSeconds: 87 * 60 });
+    assert.equal(workedSecondsOf(d), 9 * 3600 - 87 * 60);
+    assert.equal(attendanceVerdict(d, HOURS).status, "half_day");
+  });
+
+  it("an open day the trail closed at home is judged to the minute he got back", () => {
+    const d = day({ sessions: [{ inAt: at("09:00"), outAt: null }], homeClosedAt: at("18:11") });
+    assert.equal(workedSecondsOf(d), 9 * 3600 + 11 * 60);
+    assert.equal(attendanceVerdict(d, HOURS).status, "present");
+  });
+
+  it("never closes an earlier session, or one that began after the instant", () => {
+    const later = day({ sessions: [{ inAt: at("19:00"), outAt: null }], homeClosedAt: at("18:11") });
+    assert.equal(workedSecondsOf(later), null);
+  });
+
+  it("never goes below zero", () => {
+    const d = day({ sessions: [{ inAt: at("09:00"), outAt: at("09:30") }], homeDeductSeconds: 3 * 3600 });
+    assert.equal(workedSecondsOf(d), 0);
+  });
+
+  it("applies to an old row that carries only the two marks", () => {
+    const d = day({ sessions: [], checkInAt: at("09:00"), checkOutAt: null, homeClosedAt: at("17:00"), homeDeductSeconds: 3600 });
+    assert.equal(workedSecondsOf(d), 7 * 3600);
+  });
+});

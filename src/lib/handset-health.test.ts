@@ -852,3 +852,19 @@ describe("an old build", () => {
     assert.match(both[both.length - 1].text, /Running MBOS/);
   });
 });
+
+test("what the phone can prove about itself is said, worst first", () => {
+  const base = handsetNotes(
+    facts({ integrityVerdict: "basic", devOptionsOn: true, activityPermission: "denied" }),
+    T,
+    Date.now(),
+  ).map((n) => n.text);
+  assert.ok(base[0].startsWith("Google says this phone is rooted"));
+  assert.ok(base.includes("Developer options are on"));
+  assert.ok(base.includes("Movement sensing is not allowed"));
+});
+
+test("a genuine app on a real phone says nothing about integrity", () => {
+  const notes = handsetNotes(facts({ integrityVerdict: "device", devOptionsOn: false }), T, Date.now());
+  assert.ok(!notes.some((n) => /Google says|Developer options/.test(n.text)));
+});

@@ -1,5 +1,6 @@
 import NetInfo from '@react-native-community/netinfo';
 import { checkLeftShopFromLastKnown } from './left-shop';
+import { checkHomeFromLastKnown } from './home-watch';
 import { getKv, run, setKv } from '../db';
 import * as api from './api';
 import {
@@ -20,6 +21,7 @@ import {
 import { applyPull, missingCustomerIds } from './pull';
 import { flush as flushTrail } from './trail';
 import { flushErrors } from '../native/crash-log';
+import { runFieldIntegrity } from './field-integrity';
 import { runMediaQueue } from './media';
 import { adoptsServerId } from '../data/day-shape';
 import { isoDate } from '../lib/format';
@@ -79,6 +81,9 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<SyncOutc
      the reading is the OS's own last one. Not awaited: a sync is not held up
      by a question about where he is. */
   void checkLeftShopFromLastKnown();
+  /* And whether he is home while punched in — the reminders and the close at
+     home run off the clock as well as off readings. See `home-watch.ts`. */
+  void checkHomeFromLastKnown();
 
   if (running) return { ...empty, reason: 'Already sending. Please wait.' };
   if (!(await signedIn())) return { ...empty, reason: 'Nobody is signed in.' };
@@ -106,6 +111,9 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<SyncOutc
     void flushTrail();
     /* What went wrong on this phone since the last pass — see `crash-log.ts`. */
     void flushErrors();
+    /* The home geofence, its crossings, and once a day what the phone can
+       prove about itself. See `field-integrity.ts`. */
+    void runFieldIntegrity();
   }
 }
 

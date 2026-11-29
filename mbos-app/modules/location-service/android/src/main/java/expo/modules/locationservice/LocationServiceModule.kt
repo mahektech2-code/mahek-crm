@@ -271,6 +271,79 @@ class LocationServiceModule : Module() {
         false
       }
     }
+
+    /* ---------------------------------------------- field integrity (0383) */
+
+    /** Draw the home geofence around his APPROVED pin. Answers the state. */
+    AsyncFunction("setHomeFence") { pinId: String, lat: Double, lng: Double, radiusM: Double ->
+      try {
+        FixStore.of(context()).setHomeFence(pinId, lat, lng, radiusM.toFloat())
+        HomeFence.apply(context())
+      } catch (e: Throwable) {
+        "error"
+      }
+    }
+
+    /** No approved pin any more: take the fence away. */
+    AsyncFunction("clearHomeFence") {
+      try {
+        HomeFence.clear(context())
+        true
+      } catch (e: Throwable) {
+        false
+      }
+    }
+
+    /** Crossings of the home circle for JavaScript to send. Reading deletes nothing. */
+    AsyncFunction("drainHomeEvents") { limit: Int ->
+      try {
+        FixStore.of(context()).drainHomeEvents(if (limit < 1) 1 else limit)
+      } catch (e: Throwable) {
+        emptyList<Map<String, Any?>>()
+      }
+    }
+
+    AsyncFunction("forgetHomeEvents") { ids: List<String> ->
+      try {
+        FixStore.of(context()).forgetHomeEvents(ids)
+        true
+      } catch (e: Throwable) {
+        false
+      }
+    }
+
+    /** Whether Activity Recognition is allowed, and start it if the day is open. */
+    AsyncFunction("activityPermission") {
+      try {
+        ActivityWatch.permission(context())
+      } catch (e: Throwable) {
+        "unknown"
+      }
+    }
+
+    AsyncFunction("startActivityWatch") {
+      try {
+        ActivityWatch.start(context())
+      } catch (e: Throwable) {
+        false
+      }
+    }
+
+    /** What the phone can say about itself that IMEI used to be wanted for. */
+    AsyncFunction("deviceFacts") {
+      try {
+        mapOf("devOptionsOn" to Integrity.devOptionsOn(context()))
+      } catch (e: Throwable) {
+        mapOf<String, Any?>("devOptionsOn" to null)
+      }
+    }
+
+    /** A Play Integrity token bound to the office's nonce, or the error. */
+    AsyncFunction("integrityToken") { nonce: String, cloudProject: Double, promise: expo.modules.kotlin.Promise ->
+      Integrity.token(context(), nonce, cloudProject.toLong()) { token, error ->
+        promise.resolve(mapOf("token" to token, "error" to error))
+      }
+    }
   }
 
   private fun context(): Context =

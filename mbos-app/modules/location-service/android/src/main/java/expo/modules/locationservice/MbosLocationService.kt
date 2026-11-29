@@ -177,6 +177,11 @@ class MbosLocationService : Service() {
     store.recordStart(now)
     requestUpdates(store)
     startBeating()
+    /* The day is open: what he is doing (Activity Recognition) is wanted for
+       every reading, and the home fence is redrawn in case a reboot or an
+       update cleared it. Both are courtesies and neither can stop the trail. */
+    ActivityWatch.start(this)
+    HomeFence.apply(this)
     /* IDEMPOTENT, and re-armed here on purpose: this is the one method the OS,
        the watchdog and the boot receiver all reach, so it is also where a
        handler that has somehow stopped ticking gets going again. `start()`
@@ -196,6 +201,10 @@ class MbosLocationService : Service() {
 
   override fun onDestroy() {
     stopBeating()
+    /* The day closed: what he does now is nobody's business. The FENCE stays
+       drawn — it records crossings, not a trail, and the office only counts
+       the ones inside a punched-in day. */
+    ActivityWatch.stop(this)
     try {
       uploader?.stop()
     } catch (e: Throwable) {
@@ -395,7 +404,13 @@ class MbosLocationService : Service() {
        * file against a session. Dropping it here would be this file inventing
        * a rule the wire already has.
        */
-      store.keep(location.time, location.latitude, location.longitude, accuracy)
+      /* ANDROID'S OWN MARK on a reading from a fake-location app: `isMock`
+         from API 31, `isFromMockProvider` before it. And the activity he was
+         in when it was taken, from Activity Recognition. Both ride beside the
+         reading and never in its id. */
+      @Suppress("DEPRECATION")
+      val mocked = if (Build.VERSION.SDK_INT >= 31) location.isMock else location.isFromMockProvider
+      store.keep(location.time, location.latitude, location.longitude, accuracy, mocked, store.activityAt(location.time))
     } catch (e: Throwable) {
       Log.w(TAG, "could not record a fix: ${e.javaClass.simpleName}")
     }

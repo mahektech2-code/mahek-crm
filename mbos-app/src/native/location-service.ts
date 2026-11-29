@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import {
   LocationService,
   type NativeFix,
+  type NativeHomeEvent,
   type NativeServiceState,
 } from '../../modules/location-service';
 import { agoOrNull, countOrNull } from '../engines/capture';
@@ -248,3 +249,58 @@ export async function forgetFixes(ids: string[]): Promise<boolean> {
 }
 
 export type { NativeFix };
+
+/* -------------------------------------------------- field integrity (0383)
+ * Thin and forgiving, like everything above: each answers null or false on a
+ * build whose native side predates the function, so the JS that calls them can
+ * ship over the air before the APK. docs/agents/home-time-and-field-integrity.md.
+ */
+
+export async function setHomeFence(pinId: string, lat: number, lng: number, radiusM: number): Promise<string | null> {
+  if (!on || !LocationService!.setHomeFence) return null;
+  try {
+    return await LocationService!.setHomeFence(pinId, lat, lng, radiusM);
+  } catch {
+    return 'error';
+  }
+}
+
+export async function clearHomeFence(): Promise<void> {
+  if (!on || !LocationService!.clearHomeFence) return;
+  await LocationService!.clearHomeFence().catch(() => false);
+}
+
+export async function drainHomeEvents(limit: number): Promise<NativeHomeEvent[]> {
+  if (!on || !LocationService!.drainHomeEvents) return [];
+  try {
+    const rows = await LocationService!.drainHomeEvents(limit);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function forgetHomeEvents(ids: string[]): Promise<void> {
+  if (!on || !LocationService!.forgetHomeEvents || !ids.length) return;
+  await LocationService!.forgetHomeEvents(ids).catch(() => false);
+}
+
+export async function activityPermission(): Promise<string | null> {
+  if (!on || !LocationService!.activityPermission) return null;
+  return LocationService!.activityPermission().catch(() => null);
+}
+
+export async function startActivityWatch(): Promise<void> {
+  if (!on || !LocationService!.startActivityWatch) return;
+  await LocationService!.startActivityWatch().catch(() => false);
+}
+
+export async function nativeDeviceFacts(): Promise<{ devOptionsOn: boolean | null } | null> {
+  if (!on || !LocationService!.deviceFacts) return null;
+  return LocationService!.deviceFacts().catch(() => null);
+}
+
+export async function integrityToken(nonce: string, cloudProject: number): Promise<{ token: string | null; error: string | null } | null> {
+  if (!on || !LocationService!.integrityToken) return null;
+  return LocationService!.integrityToken(nonce, cloudProject).catch(() => ({ token: null, error: 'bridge' }));
+}

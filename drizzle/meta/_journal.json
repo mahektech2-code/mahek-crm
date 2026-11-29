@@ -2619,6 +2619,20 @@
       "when": 1795800000000,
       "tag": "0381_hire_onboarding_training",
       "breakpoints": true
+    },
+    {
+      "idx": 375,
+      "version": "7",
+      "when": 1795800100000,
+      "tag": "0382_home_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 376,
+      "version": "7",
+      "when": 1795800200000,
+      "tag": "0383_field_integrity",
+      "breakpoints": true
     }
   ]
 }

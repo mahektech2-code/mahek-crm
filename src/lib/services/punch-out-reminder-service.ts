@@ -49,6 +49,9 @@ export async function sendPunchOutReminders(): Promise<{ recordsAffected: number
        and d.day = ${day}::date
        and d.check_in_at is not null
        and d.check_out_at is null
+       /* The trail already closed it at home: the phone says so itself, and a
+          reminder to punch out of a day that has ended is noise. */
+       and d.home_closed_at is null
        and d.punch_out_reminders < ${due}::int
     returning d.user_id as "userId"
   `)) as unknown as { userId: string }[];

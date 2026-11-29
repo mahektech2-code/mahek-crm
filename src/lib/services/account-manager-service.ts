@@ -596,6 +596,20 @@ export async function applyAccountManagerChange(
       /* no request context — nothing cached, nothing to invalidate */
     }
 
+    /* Whoever held these shops and whoever holds them now: both books just
+       changed, so both phones refresh now. The new holder too, because the id
+       a seat moved TO is not on the rows read above. */
+    {
+      const { nudgeHandsets } = await import("@/lib/mbos/nudge");
+      await nudgeHandsets(
+        [
+          ...rows.flatMap((r) => [r.salesAmId, r.backOfficeAmId]),
+          typeof input.salesAmId === "string" ? input.salesAmId : null,
+        ],
+        "account manager",
+      );
+    }
+
     /* An update whose verification seats could not follow must never read as
        complete. */
     const unmoved = realignNotice(realigned);

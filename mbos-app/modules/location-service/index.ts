@@ -34,6 +34,10 @@ export type NativeFix = {
   lat: number;
   lng: number;
   accuracyM: number | null;
+  /** Android's fake-location mark; absent from a build before 0383. */
+  mocked?: boolean | null;
+  /** Activity Recognition's state when it was taken; absent where unknown. */
+  activity?: string | null;
 };
 
 export type NativeServiceState = {
@@ -79,6 +83,32 @@ export type NativeLocationServiceModule = {
   state(): Promise<NativeServiceState>;
   drain(limit: number): Promise<NativeFix[]>;
   forget(ids: string[]): Promise<boolean>;
+  /*
+   * FIELD INTEGRITY (0383). OPTIONAL, because a build from before them has
+   * none of them and the JS that calls them ships over the air first: every
+   * caller checks the function exists. docs/agents/home-time-and-field-integrity.md.
+   */
+  /** Draw the home geofence; answers `active`, `no_pin`, `no_permission` or `error`. */
+  setHomeFence?(pinId: string, lat: number, lng: number, radiusM: number): Promise<string>;
+  clearHomeFence?(): Promise<boolean>;
+  drainHomeEvents?(limit: number): Promise<NativeHomeEvent[]>;
+  forgetHomeEvents?(ids: string[]): Promise<boolean>;
+  /** `granted` | `denied` | `unknown`. */
+  activityPermission?(): Promise<string>;
+  startActivityWatch?(): Promise<boolean>;
+  deviceFacts?(): Promise<{ devOptionsOn: boolean | null }>;
+  integrityToken?(nonce: string, cloudProject: number): Promise<{ token: string | null; error: string | null }>;
+};
+
+/** A crossing of the home circle, as the OS reported it. */
+export type NativeHomeEvent = {
+  id: string;
+  kind: 'enter' | 'exit' | 'dwell';
+  at: number;
+  lat: number | null;
+  lng: number | null;
+  accuracyM: number | null;
+  pinId: string | null;
 };
 
 /** `null` on iOS, on web, and on any build that predates the module. */

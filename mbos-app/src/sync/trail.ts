@@ -6,6 +6,7 @@ import { getConfig } from '../data/config';
 import { getFix, fixOf, rememberFix } from '../native/location';
 import { shouldKeepFix } from '../engines/cadence';
 import { watchForLeftShop } from './left-shop';
+import { watchForHome } from './home-watch';
 import { trailVerdict } from '../engines/trail-watchdog';
 import { mayRetryBackground, type Demotion } from '../engines/trail-retry';
 import { decideFlush } from '../engines/flush-answer';
@@ -97,7 +98,7 @@ if (isRunningInExpoGo()) {
     .catch(() => undefined);
 }
 
-type Row = { id: string; at: number; lat: number; lng: number; accuracyM: number | null };
+type Row = { id: string; at: number; lat: number; lng: number; accuracyM: number | null; mocked?: number | null; activity?: string | null };
 
 /**
  * The id IS the reading.
@@ -128,10 +129,17 @@ export async function keepFix(lat: number, lng: number, accuracyM: number | null
   return store(lat, lng, accuracyM, at);
 }
 
-async function store(lat: number, lng: number, accuracyM: number | null, at: number): Promise<void> {
+async function store(
+  lat: number,
+  lng: number,
+  accuracyM: number | null,
+  at: number,
+  mocked: boolean | null = null,
+  activity: string | null = null,
+): Promise<void> {
   await run(
-    'INSERT OR IGNORE INTO positions (id, at, lat, lng, accuracyM) VALUES (?, ?, ?, ?, ?)',
-    [fixId(at, lat, lng), at, lat, lng, accuracyM],
+    'INSERT OR IGNORE INTO positions (id, at, lat, lng, accuracyM, mocked, activity) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [fixId(at, lat, lng), at, lat, lng, accuracyM, mocked == null ? null : mocked ? 1 : 0, activity],
   );
 }
 
@@ -245,19 +253,24 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK_NAME, asyn
        payment by the whole cadence. */
     rememberFix({ lat: loc.coords.latitude, lng: loc.coords.longitude, accuracyM: accuracyM ?? 9999, at: loc.timestamp });
     if (!(await keep(loc.timestamp, gap))) continue;
-    await store(loc.coords.latitude, loc.coords.longitude, accuracyM, loc.timestamp);
+    /* `mocked` is Android's own mark on a reading from a fake-location app. */
+    await store(loc.coords.latitude, loc.coords.longitude, accuracyM, loc.timestamp, loc.mocked ?? null);
   }
   /* Did he walk out of a visit without checking out? Asked of the newest
      reading only — the batch is a queue catching up, and the newest is where
      he is. Before the flush, which can wait on the network. */
   const newest = data.locations[data.locations.length - 1];
   if (newest) {
-    await watchForLeftShop({
+    const reading = {
       lat: newest.coords.latitude,
       lng: newest.coords.longitude,
       accuracyM: newest.coords.accuracy ?? null,
       at: newest.timestamp,
-    });
+      mocked: newest.mocked ?? null,
+    };
+    await watchForLeftShop(reading);
+    /* And is he home while punched in? See `sync/home-watch.ts`. */
+    await watchForHome(reading);
   }
   /*
    * Pushed here rather than left for the sync engine's own timer, which is a
@@ -741,7 +754,7 @@ async function drainService(): Promise<number> {
     const kept: string[] = [];
     for (const row of rows) {
       try {
-        await store(row.lat, row.lng, row.accuracyM, row.at);
+        await store(row.lat, row.lng, row.accuracyM, row.at, row.mocked ?? null, row.activity ?? null);
         kept.push(row.id);
       } catch {
         /* One row that would not insert must not strand the page behind it.
@@ -757,6 +770,7 @@ async function drainService(): Promise<number> {
     if (newest) {
       await noteAlive(newest.at);
       await watchForLeftShop(newest);
+      await watchForHome(newest);
     }
 
     if (rows.length < DRAIN_BATCH) return moved;
@@ -1475,7 +1489,7 @@ export async function flush(): Promise<number> {
 
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       const rows = await all<Row>(
-        'SELECT id, at, lat, lng, accuracyM FROM positions ORDER BY at ASC LIMIT ? OFFSET ?',
+        'SELECT id, at, lat, lng, accuracyM, mocked, activity FROM positions ORDER BY at ASC LIMIT ? OFFSET ?',
         [BATCH, offset],
       );
       if (!rows.length) return sent;

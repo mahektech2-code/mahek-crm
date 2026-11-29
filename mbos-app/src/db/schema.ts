@@ -2269,6 +2269,18 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE salary ADD COLUMN paidBackPaise INTEGER;`,
   ],
 
+  /*
+   * FAKE GPS AND MOVEMENT ON EACH READING. Android marks a reading that came
+   * from a fake-location app (`mocked`), and Activity Recognition says what
+   * he was doing when it was taken. Both go up beside the reading — never in
+   * its id, which is its own `at|lat|lng`. 1/0/NULL: NULL is a reading taken
+   * before the phone could say. docs/agents/home-time-and-field-integrity.md.
+   */
+  [
+    `ALTER TABLE positions ADD COLUMN mocked INTEGER;`,
+    `ALTER TABLE positions ADD COLUMN activity TEXT;`,
+  ],
+
 ];
 
 /**

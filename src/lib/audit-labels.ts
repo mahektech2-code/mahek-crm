@@ -1233,6 +1233,9 @@ const APPS: Record<string, string> = {
 
 /** Past-tense verbs. A token found here, at the END of a code, is the verb. */
 export const VERBS: Record<string, string> = {
+  /* Home pins and home time (mbos.home_pin.*, mbos.home_time.*). */
+  refuse: "refused",
+  unrestore: "took back the home time counted on",
   /* The Order-to-Delivery flow (erp.order.*, erp.invoice.*, erp.trip.*, erp.transportPayment.*). */
   correction: "sent {} back for correction",
   invoice: "changed the invoice on {}",
@@ -1495,6 +1498,9 @@ export const VERBS: Record<string, string> = {
 
 /** Nouns. A code's middle tokens are looked up here. */
 export const NOUNS: Record<string, string> = {
+  home_pin: "home pin",
+  home_time: "home time",
+  near_home_km: "near-home distance",
   invoice: "invoice",
   trip: "vehicle trip",
   transportPayment: "transport payment",

@@ -237,6 +237,12 @@ export const SYNC_ENTITY_TYPES = [
    * of somebody who holds both kept counting what he had already read.
    */
   "notification_read",
+  /**
+   * "I am at home — save this": a PROPOSED home pin, standing at home. Only a
+   * manager's approval makes it the pin home time is measured against. See
+   * docs/agents/home-time-and-field-integrity.md.
+   */
+  "home_pin",
 ] as const;
 
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];

@@ -97,6 +97,8 @@ export function PushBanner() {
     const sub = Notifications.addNotificationReceivedListener((n) => {
       try {
         const c = n.request.content;
+        /* The silent refresh push: nothing to show. */
+        if ((c.data as { kind?: unknown } | null)?.kind === 'sync') return;
         const item: Item = {
           id: n.request.identifier,
           title: c.title ?? 'MBOS',

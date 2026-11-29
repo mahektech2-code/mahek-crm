@@ -98,6 +98,10 @@ export type Session = {
   outAt: number | null;
   inSelfieId?: string | null;
   outSelfieId?: string | null;
+  /** Closed by the app, not by him: he had been home for the auto-close time. */
+  autoClosed?: boolean;
+  /** Why it was closed for him. Only `home` exists. */
+  closedBy?: 'home';
 };
 
 export function sessionsOf(row: Pick<AttendanceDay, 'sessions'> | null): Session[] {
@@ -523,6 +527,78 @@ export async function checkOut(
   void trail.stop();
   await stampClock(userId, row.day, 'out', at);
 
+  return { ok: true, workedMinutes: worked };
+}
+
+/**
+ * A PUNCH TAKEN FROM A FAKE-LOCATION APP, where the office has said to refuse
+ * one (`mbos.integrity.fakeLocation` = `refuse`). Asked by both punch-in doors
+ * before anything is written, so the refusal costs the photograph and nothing
+ * else. Under `flag` (the default) it answers null and the reading goes up
+ * marked, for the office to see.
+ */
+export async function fakeLocationRefusal(fix: Fix | null): Promise<string | null> {
+  if (!fix?.mocked) return null;
+  const mode = await getConfig<string>('mbos.integrity.fakeLocation', 'flag');
+  if (mode !== 'refuse') return null;
+  return 'Your phone is using a fake-location app. Turn it off in Developer options (Select mock location app: none) and punch in again.';
+}
+
+/**
+ * THE DAY CLOSED FOR HIM AT HOME — the one punch-out nobody presses.
+ *
+ * `sync/home-watch.ts` calls this when he came back home and has stayed the
+ * auto-close time while still punched in. The stretch ends at the minute he
+ * got BACK, not now: the hour on the sofa was never part of the day. No
+ * photograph, because nobody is holding the phone; the session says so in
+ * `autoClosed` and `closedBy`, and the office shows "closed at home". A second
+ * punch-in later opens a new stretch exactly as after any punch-out.
+ * docs/agents/home-time-and-field-integrity.md.
+ */
+export async function closeDayAtHome(userId: string, closeAt: number): Promise<{ ok: boolean; workedMinutes: number }> {
+  const row = await currentRow(userId);
+  if (!row) return { ok: false, workedMinutes: 0 };
+  const sessions = sessionsOf(row);
+  const open = openSession(sessions);
+  if (!open || closeAt <= open.inAt) return { ok: false, workedMinutes: workedMinutes(sessions) };
+
+  open.outAt = closeAt;
+  open.autoClosed = true;
+  open.closedBy = 'home';
+
+  const halfDay = await getConfig<number>('mbos.attendance.halfDayHours', 4);
+  const fullDay = await getConfig<number>('mbos.attendance.fullDayHours', 8);
+  const verdict = deriveStatus({
+    sessions: sessions.map((x, i) => ({ id: `${row.id}:${i}`, checkInAt: x.inAt, checkOutAt: x.outAt })),
+    halfDayThresholdHours: halfDay,
+    fullDayThresholdHours: fullDay,
+    isWorkingDay: !(await isHoliday(row.day)),
+    approvedLeave: null,
+  });
+  const worked = workedMinutes(sessions, closeAt);
+
+  await run(
+    `UPDATE attendance_days SET sessions = ?, checkOutAt = ?, workedMinutes = ?, status = ? WHERE id = ?`,
+    [JSON.stringify(sessions), closeAt, worked, verdict.status, row.id],
+  );
+  await enqueue({
+    entityType: 'attendance',
+    entityId: row.id,
+    op: 'update',
+    payload: {
+      id: row.id,
+      day: row.day,
+      sessions,
+      checkOutAt: closeAt,
+      workedMinutes: worked,
+      status: verdict.status,
+    },
+    /* Not an act he did where he stood; the trail already holds where. */
+    location: false,
+  });
+
+  void trail.stop();
+  await stampClock(userId, row.day, 'out', closeAt);
   return { ok: true, workedMinutes: worked };
 }
 

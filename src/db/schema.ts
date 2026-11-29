@@ -910,6 +910,14 @@ export const users = pgTable(
     notEmployee: boolean("not_employee").notNull().default(false),
     active: boolean("active").notNull().default(true),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    /**
+     * How far from home this salesman must go before his day stops being
+     * flagged "stayed near home", in km. NULL is the company's
+     * `mbos.attendance.nearHomeKm`; 0 switches the flag off for him — a man
+     * whose whole beat is his own neighbourhood. A manager's decision, never
+     * derived. See docs/agents/home-time-and-field-integrity.md.
+     */
+    mbosNearHomeKm: doublePrecision("mbos_near_home_km"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdById: text("created_by_id"),
@@ -6612,6 +6620,36 @@ export const mbosDevices = pgTable(
      */
     pushToken: text("push_token"),
     /**
+     * PHONE MINUS SERVER, in milliseconds, as of `clockSkewAt` — from the
+     * `x-mbos-clock` header every request carries. A phone whose clock is
+     * wrong stamps every fix, punch and visit wrong by the same amount, and the
+     * home-time engine corrects by it rather than believing the stamps. NULL is
+     * a build too old to send the header.
+     */
+    clockSkewMs: integer("clock_skew_ms"),
+    clockSkewAt: timestamp("clock_skew_at", { withTimezone: true }),
+    /*
+     * WHAT THE PHONE SAYS ABOUT ITSELF, which is what IMEI used to be wanted
+     * for. IMEI and serial are unreadable to an ordinary app since Android 10
+     * (READ_PRIVILEGED_PHONE_STATE is for system, carrier and device-owner
+     * apps); these are not. `androidId` is stable for this app on this phone
+     * until a factory reset. `integrity*` is Google Play Integrity's verdict,
+     * verified on the server. See docs/agents/home-time-and-field-integrity.md.
+     */
+    androidId: text("android_id"),
+    manufacturer: text("manufacturer"),
+    osVersion: text("os_version"),
+    apiLevel: integer("api_level"),
+    isEmulator: boolean("is_emulator"),
+    devOptionsOn: boolean("dev_options_on"),
+    mockAppSeenAt: timestamp("mock_app_seen_at", { withTimezone: true }),
+    activityPermission: text("activity_permission"),
+    geofenceState: text("geofence_state"),
+    integrityVerdict: text("integrity_verdict"),
+    integrityDetail: jsonb("integrity_detail").$type<Record<string, unknown>>(),
+    integrityAt: timestamp("integrity_at", { withTimezone: true }),
+    deviceFactsAt: timestamp("device_facts_at", { withTimezone: true }),
+    /**
      * Whether this handset actually got the OS's background location
      * permission — reported by the app itself right after it asks, in
      * `trail.ts`'s `start()`. Null means never reported: an app build from
@@ -8549,8 +8587,10 @@ export const mbosAttendanceDays = pgTable(
           outAt: number | null;
           inSelfieId?: string | null;
           outSelfieId?: string | null;
-          /** Closed by `markMissedCheckouts`, not by somebody punching out. */
+          /** Closed for him, not by him: once by `markMissedCheckouts`, now by the phone at home. */
           autoClosed?: boolean;
+          /** Why it was closed for him: `home` (`closeDayAtHome`). */
+          closedBy?: "home";
         }[]
       >()
       .notNull()
@@ -8604,11 +8644,139 @@ export const mbosAttendanceDays = pgTable(
     setupAcknowledgedAt: timestamp("setup_acknowledged_at", { withTimezone: true }),
     /** What he was still being asked for at the moment he claimed it. */
     setupUnverified: jsonb("setup_unverified").$type<string[]>(),
+
+    /*
+     * HOME TIME — what the trail says about the time spent at home while
+     * punched in. Every column here is a DERIVED CACHE written by
+     * `recomputeHomeTime` from the trail and the approved home pin, except the
+     * `homeRestored*` trio (a manager's decision) and `locationDowngraded*`
+     * (recorded by the positions route as it happens). The rule is
+     * `lib/engines/home-time.ts`; the whole story is
+     * docs/agents/home-time-and-field-integrity.md.
+     */
+    /** The approved pin this day was measured against. */
+    homePinId: text("home_pin_id"),
+    /** `measured` | `no_pin` | `no_trail` | `leave_or_holiday` | `not_started`. */
+    homeMeasured: text("home_measured"),
+    /** First proof he left home after punching in. */
+    homeLeftAt: timestamp("home_left_at", { withTimezone: true }),
+    /** When he got home for the last time, if he did before the day ended. */
+    homeBackAt: timestamp("home_back_at", { withTimezone: true }),
+    /**
+     * An OPEN day the trail shows ended at home: he has been home for at least
+     * `mbos.attendance.homeAutoPunchOutMinutes`. The verdict reads the open
+     * session as closed here. Never written onto `sessions` — those are the
+     * handset's.
+     */
+    homeClosedAt: timestamp("home_closed_at", { withTimezone: true }),
+    homeStartSeconds: integer("home_start_seconds"),
+    homeEndSeconds: integer("home_end_seconds"),
+    /** What is taken off the hours: each stretch less the grace, summed. */
+    homeDeductSeconds: integer("home_deduct_seconds"),
+    /** Punched-in time the trail cannot account for (gaps past the limit). */
+    homeGapSeconds: integer("home_gap_seconds"),
+    furthestFromHomeM: integer("furthest_from_home_m"),
+    beyondNearHomeSeconds: integer("beyond_near_home_seconds"),
+    /** `went_out` | `stayed_near` | `exempt_beat` | `exempt_person`, or null when not measured. */
+    nearHome: text("near_home"),
+    nearHomeVisits: integer("near_home_visits"),
+    /** The phone's clock error the day was corrected by, phone minus server. */
+    clockSkewMs: integer("clock_skew_ms"),
+    homeComputedAt: timestamp("home_computed_at", { withTimezone: true }),
+    /** A manager counted the home time back. The reason is required. */
+    homeRestoredAt: timestamp("home_restored_at", { withTimezone: true }),
+    homeRestoredById: text("home_restored_by_id").references(() => users.id),
+    homeRestoreReason: text("home_restore_reason"),
+    /** The first moment this day the phone reported location weaker than "always". */
+    locationDowngradedAt: timestamp("location_downgraded_at", { withTimezone: true }),
+    /** What it was downgraded to: `while_using`, `denied`, `undetermined` or `services_off`. */
+    locationDowngradedTo: text("location_downgraded_to"),
+    /** Derived: the first reading of the day the phone marked as fake, and how many were. */
+    mockLocationAt: timestamp("mock_location_at", { withTimezone: true }),
+    mockFixes: integer("mock_fixes"),
+    /** Derived from Activity Recognition: punched-in time spent still, and in a vehicle. */
+    stillSeconds: integer("still_seconds"),
+    vehicleSeconds: integer("vehicle_seconds"),
+    /** Derived: geofence crossings of the home circle the OS reported that day. */
+    homeEvents: integer("home_events"),
   },
   (t) => [
     uniqueIndex("mbos_attendance_days_user_day_key").on(t.userId, t.day),
     index("mbos_attendance_days_day_idx").on(t.day),
   ],
+);
+
+/* ----------------------------------------------------------- home pins */
+
+/**
+ * WHERE A SALESMAN LIVES, and every proposal to move it.
+ *
+ * A working day runs from leaving home to getting back to it, so home has to
+ * be a fact somebody stood behind. A pin is PROPOSED — by the salesman from
+ * the handset, standing at home, or by a manager — and only an APPROVED one is
+ * measured against. Moving it is a new proposal, approved again, because a pin
+ * moved onto the road outside would turn a morning at home into field time.
+ * Nobody approves their own. At most one approved and one pending per person
+ * (partial unique indexes in `0382_home_time`).
+ */
+export const mbosHomePins = pgTable(
+  "mbos_home_pins",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    accuracyM: integer("accuracy_m"),
+    landmark: text("landmark"),
+    /** `handset` | `manager` | `punch_in_spot`. */
+    source: text("source").notNull(),
+    /** `pending` | `approved` | `refused` | `replaced` | `withdrawn`. */
+    status: text("status").notNull().default("pending"),
+    proposedAt: timestamp("proposed_at", { withTimezone: true }).notNull().defaultNow(),
+    proposedById: text("proposed_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decisionNote: text("decision_note"),
+    clientCreatedAt: timestamp("client_created_at", { withTimezone: true }),
+    deviceId: text("device_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("mbos_home_pins_user_idx").on(t.userId, t.proposedAt)],
+);
+
+/** When the office last changed something a person's phone holds. `*` is everybody. */
+export const mbosSyncMarks = pgTable("mbos_sync_marks", {
+  userId: text("user_id").primaryKey(),
+  changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  reason: text("reason"),
+  nudgedAt: timestamp("nudged_at", { withTimezone: true }),
+});
+
+/**
+ * THE OS's OWN WORD that he crossed the home circle — Android's Geofencing
+ * API, delivered even with the app killed. Evidence beside the trail.
+ */
+export const mbosHomeEvents = pgTable(
+  "mbos_home_events",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    deviceId: text("device_id"),
+    pinId: text("pin_id"),
+    /** `enter` | `exit` | `dwell`. */
+    kind: text("kind").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    accuracyM: integer("accuracy_m"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("mbos_home_events_user_at_idx").on(t.userId, t.at)],
 );
 
 /* ------------------------------------------------- the evidence of a day */
@@ -10132,6 +10300,10 @@ export const mbosPositions = pgTable(
     lng: doublePrecision("lng").notNull(),
     accuracyM: integer("accuracy_m"),
     deviceId: text("device_id"),
+    /** The phone marked this reading as coming from a fake-location app. Null: a build too old to say. */
+    mocked: boolean("mocked"),
+    /** What Activity Recognition said he was doing: `still`, `walking`, `in_vehicle`… Null: not known. */
+    activity: text("activity"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

@@ -1,8 +1,9 @@
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
+  withUpdateBanner,
   bucketOf,
   compareVersions,
   inAudience,
@@ -181,4 +182,26 @@ test("a banner link must be https and a route must look like one", () => {
   assert.ok(v({ url: "http://x.com" }).length);
   assert.ok(v({ route: "../etc" }).length);
   assert.ok(v({ route: "leads", url: "https://x.com" }).length);
+});
+
+describe("the update banner for an app below the minimum", () => {
+  const empty = { version: "v1", flags: {}, texts: {}, banners: [] };
+  const config = (minimum: string, url = "") => ({ "mbos.app.minimumVersion": minimum, "mbos.app.updateUrl": url });
+
+  it("says nothing while no minimum is set", () => {
+    assert.deepEqual(withUpdateBanner(empty, "1.2.0 (10)", config("")), empty);
+  });
+  it("says nothing to a build at or past the minimum", () => {
+    assert.deepEqual(withUpdateBanner(empty, "1.9.0 (40)", config("1.9.0")), empty);
+    assert.deepEqual(withUpdateBanner(empty, "2.0.0", config("1.9.0")), empty);
+  });
+  it("puts an update banner first for an older build, with the link", () => {
+    const out = withUpdateBanner(empty, "1.8.3 (38) · abc12345", config("1.9.0", "https://example.test/mbos.apk"));
+    assert.equal(out.banners[0].id, "mbos-update-required");
+    assert.equal(out.banners[0].url, "https://example.test/mbos.apk");
+    assert.notEqual(out.version, empty.version);
+  });
+  it("says nothing about a build that reports no version — it cannot be judged", () => {
+    assert.deepEqual(withUpdateBanner(empty, null, config("1.9.0")), empty);
+  });
 });

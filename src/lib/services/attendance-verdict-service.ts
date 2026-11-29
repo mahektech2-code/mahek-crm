@@ -1,5 +1,5 @@
 import "server-only";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { holidayAppliesSql } from "@/lib/holiday-sql";
 import { db } from "@/db";
 import { getConfig } from "@/lib/config/store";
@@ -55,6 +55,44 @@ import {
  * looks wrong.
  * ------------------------------------------------------------------------- */
 
+
+/**
+ * Approved, uncancelled leave covering the outer row's day, from either
+ * register — the one definition the verdict and home time both use, so the
+ * two can never disagree about whether somebody was away. `d` is the alias of
+ * an `mbos_attendance_days` row in the outer query. Every column is qualified:
+ * Drizzle renders a bare `"day"` inside a correlated subquery, which binds to
+ * the inner table and quietly answers false (AGENTS.md has the story).
+ */
+export function approvedLeaveSql(d: string): SQL {
+  const a = sql.raw(d);
+  return sql`(exists (select 1
+                     from mbos_leave_requests l
+                     join mbos_approvals ap
+                       on ap.subject_id = l.id
+                      and ap.type = 'leave'
+                      and ap.state = 'approved'
+                    where l.user_id = ${a}.user_id
+                      and l.cancelled_at is null
+                      and l.from_date <= ${a}.day
+                      and l.to_date >= ${a}.day)
+           or exists (select 1
+                        from hrms_leave_requests hl
+                        join users hu on hu.employee_id = hl.employee_id
+                       where hu.id = ${a}.user_id
+                         and hl.status = 'Approved'
+                         and hl.start_date <= ${a}.day
+                         and hl.end_date >= ${a}.day))`;
+}
+
+/** A holiday that applies to the outer row's person on its day. */
+export function holidaySql(d: string): SQL {
+  const a = sql.raw(d);
+  return sql`exists (select 1 from mbos_holidays h
+                    where h.on_date = ${a}.day
+                      and ${holidayAppliesSql("h", sql`${a}.user_id`)})`;
+}
+
 type VerdictRow = {
   id: string;
   sessions: AttendanceSession[] | null;
@@ -62,6 +100,9 @@ type VerdictRow = {
   checkOutAt: string | null;
   onApprovedLeave: boolean;
   isHoliday: boolean;
+  homeDeductSeconds: number;
+  homeClosedAt: string | null;
+  clockSkewMs: number;
 };
 
 export type VerdictRebuild = {
@@ -117,28 +158,15 @@ export async function recomputeAttendanceVerdicts(
            d.sessions,
            d.check_in_at as "checkInAt",
            d.check_out_at as "checkOutAt",
-           exists (select 1
-                     from mbos_leave_requests l
-                     join mbos_approvals ap
-                       on ap.subject_id = l.id
-                      and ap.type = 'leave'
-                      and ap.state = 'approved'
-                    where l.user_id = d.user_id
-                      and l.cancelled_at is null
-                      and l.from_date <= d.day
-                      and l.to_date >= d.day)
-           /* Leave approved in HRMS is leave too: one record of who was away,
-              read through the account's link to its employee record. */
-           or exists (select 1
-                        from hrms_leave_requests hl
-                        join users hu on hu.employee_id = hl.employee_id
-                       where hu.id = d.user_id
-                         and hl.status = 'Approved'
-                         and hl.start_date <= d.day
-                         and hl.end_date >= d.day) as "onApprovedLeave",
-           exists (select 1 from mbos_holidays h
-                    where h.on_date = d.day
-                      and ${holidayAppliesSql("h", sql`d.user_id`)}) as "isHoliday"
+           /* Home time, from recomputeHomeTime. A manager's restore puts the
+              hours back; the instant the day closed at home still stands,
+              because restoring the morning is not reopening the evening. */
+           case when d.home_restored_at is null then coalesce(d.home_deduct_seconds, 0) else 0 end
+             as "homeDeductSeconds",
+           d.home_closed_at as "homeClosedAt",
+           coalesce(d.clock_skew_ms, 0) as "clockSkewMs",
+           ${approvedLeaveSql("d")} as "onApprovedLeave",
+           ${holidaySql("d")} as "isHoliday"
       from mbos_attendance_days d
      where true ${scope}
      order by d.day
@@ -155,6 +183,9 @@ export async function recomputeAttendanceVerdicts(
         checkOutAt: millis(row.checkOutAt),
         onApprovedLeave: row.onApprovedLeave,
         isHoliday: row.isHoliday,
+        homeDeductSeconds: Number(row.homeDeductSeconds) || 0,
+        /* Stored on the office's clock; the sessions are on the phone's. */
+        homeClosedAt: row.homeClosedAt ? millis(row.homeClosedAt)! + (Number(row.clockSkewMs) || 0) : null,
       },
       thresholds,
     );

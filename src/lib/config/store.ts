@@ -234,6 +234,12 @@ export async function updateSettings(
   });
 
   invalidateConfig();
+  /* A setting a phone reads reaches every phone now, not at its next sync.
+     Imported here, not at the top: the nudge reads configuration itself. */
+  if (validated.some((v) => /^(mbos|leads)\./.test(v.def.key))) {
+    const { EVERYBODY, nudgeHandsets } = await import("@/lib/mbos/nudge");
+    await nudgeHandsets(EVERYBODY, "settings");
+  }
   return { ok: true, warnings: checkConsistency(await getConfig()) };
 }
 
