@@ -219,7 +219,11 @@ In `modules/location-service`:
   decodes it with Google using the service account in
   `PLAY_INTEGRITY_SERVICE_ACCOUNT` and stores the verdict
   (`lib/play-integrity-verdict.ts`, pure) on the device. Off while
-  `mbos.integrity.playIntegrityProject` is blank.
+  `mbos.integrity.playIntegrityProject` is blank. **MBOS is a private app,
+  not on Google Play**, so `appRecognitionVerdict` is never `PLAY_RECOGNIZED`
+  and is NOT required: the app is judged on the package name and the APK's
+  signing certificate (`mbos.integrity.signingCertSha256`, the release key's
+  SHA-256 in keytool or base64 spelling), the phone on the device verdict.
 - **Device facts** (`/api/mbos/device-facts`, once a day): Android id, maker,
   model, Android version and API level, emulator, Developer options, the
   activity permission and the fence state. **IMEI and serial are not readable**

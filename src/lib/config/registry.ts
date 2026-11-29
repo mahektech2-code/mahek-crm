@@ -3592,12 +3592,21 @@ export const SETTINGS = [
     options: ["flag", "refuse"],
   },
   {
+    key: "mbos.integrity.signingCertSha256",
+    type: "text",
+    category: "mbos-attendance",
+    label: "MBOS release signing certificate (SHA-256)",
+    description:
+      "MBOS is a private app, not on Google Play, so Google cannot vouch for it from the Play Store. What it does report is the certificate the installed APK was signed with, and only the office holds the release key, so a modified copy cannot match. Paste the SHA-256 of the release key — keytool prints it as SHA256: AB:CD:… (run keytool -list -v -keystore <your release keystore>), and either spelling is accepted. Several, separated by commas, while moving to a new key. Blank checks only the phone, not the app.",
+    default: "",
+  },
+  {
     key: "mbos.integrity.playIntegrityProject",
     type: "text",
     category: "mbos-attendance",
     label: "Google Cloud project number for Play Integrity",
     description:
-      "The NUMBER (not the name) of the Google Cloud project linked to MBOS in the Play Console. With it, the phone asks Google once a day whether it is a genuine, unmodified MBOS on a real, unrooted phone, and the office records the answer on the Handsets screen. The service-account key that lets the office read Google's answer is a secret, set as PLAY_INTEGRITY_SERVICE_ACCOUNT on the server. Blank switches the check off.",
+      "The NUMBER (not the name) of the Google Cloud project that has the Play Integrity API switched on. MBOS is not on Google Play, so this needs no Play Store listing. With it, the phone asks Google once a day whether it is a genuine, unmodified MBOS on a real, unrooted phone, and the office records the answer on the Handsets screen. The service-account key that lets the office read Google's answer is a secret, set as PLAY_INTEGRITY_SERVICE_ACCOUNT on the server. Blank switches the check off.",
     default: "",
   },
   {
@@ -7926,6 +7935,7 @@ export type Config = {
   "mbos.app.updateUrl": string;
   "mbos.integrity.fakeLocation": "flag" | "refuse";
   "mbos.integrity.playIntegrityProject": string;
+  "mbos.integrity.signingCertSha256": string;
   "mbos.attendance.homeGraceMinutes": number;
   "mbos.attendance.homeAutoPunchOutMinutes": number;
   "mbos.attendance.homeMaxGapMinutes": number;

@@ -464,8 +464,8 @@ export function handsetNotes(
   if (f.integrityVerdict === "failed") {
     notes.push({
       tone: "bad",
-      text: "Google says this is not the published MBOS app",
-      detail: "Play Integrity could not recognise the installed app. It may have been modified or installed from somewhere else. Reinstall MBOS from the office's link.",
+      text: "This is not the office's MBOS app",
+      detail: "Google reports the installed app is not signed with the office's release key, so it has been modified or rebuilt by somebody else. Reinstall MBOS from the office's link.",
     });
   } else if (f.integrityVerdict === "basic") {
     notes.push({

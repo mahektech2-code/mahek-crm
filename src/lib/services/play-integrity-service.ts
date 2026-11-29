@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { mbosDevices } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
-import { MBOS_PACKAGE, verdictOf, type IntegrityVerdict } from "@/lib/play-integrity-verdict";
+import { allowedCerts, MBOS_PACKAGE, verdictOf, type IntegrityVerdict } from "@/lib/play-integrity-verdict";
 
 /* ---------------------------------------------------------------------------
  * GOOGLE PLAY INTEGRITY, verified by the office and never by the phone.
@@ -18,7 +18,10 @@ import { MBOS_PACKAGE, verdictOf, type IntegrityVerdict } from "@/lib/play-integ
  *   device   — genuine app on a real, unrooted phone
  *   basic    — genuine app, but the phone only passes the basic check
  *              (rooted, custom ROM, or an emulator often lands here)
- *   failed   — not the published app, or no device verdict at all
+ *   failed   — not our package, not signed with our release key
+ *              (`mbos.integrity.signingCertSha256`), or no device verdict
+ *              at all. MBOS is private, so "recognised by Play" is never
+ *              asked for — see `lib/play-integrity-verdict.ts`
  *   unverified — the office could not ask Google (no key), or the nonce did
  *              not match the one it issued
  *   error    — the phone could not get a token, with Google's error kept
@@ -68,7 +71,8 @@ export async function recordIntegrity(
       verdict = "unverified";
       detail = { reason: decoded.reason };
     } else {
-      verdict = verdictOf(decoded.payload, input.nonce);
+      const certs = allowedCerts((await getConfig())["mbos.integrity.signingCertSha256"]);
+      verdict = verdictOf(decoded.payload, input.nonce, certs);
       const p = decoded.payload as { deviceIntegrity?: unknown; appIntegrity?: unknown; accountDetails?: unknown };
       detail = { deviceIntegrity: p.deviceIntegrity, appIntegrity: p.appIntegrity, accountDetails: p.accountDetails };
     }
