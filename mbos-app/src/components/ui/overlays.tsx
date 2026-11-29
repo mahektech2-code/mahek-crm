@@ -13,7 +13,7 @@ import { useModalOpen } from '../../state/push-banner';
 import { useStore } from '../../state/store';
 import type { FeedbackKind } from '../../engines/feedback';
 import { useSheetTicket, useTopSheet } from './sheet-stack';
-import { makeFeltOnce, toastDwellMs } from './toast-timing';
+import { DWELL_REFUSAL_MIN_MS, makeFeltOnce, toastDwellMs } from './toast-timing';
 import { BAR_FONT_CAP } from './font-scale';
 
 /**
@@ -206,23 +206,34 @@ function SheetModal({
 export type ToastTone = 'success' | 'info' | 'warn' | 'error';
 
 /**
+ * A button on the notice itself — "Try again", "Undo". Run once, and the
+ * notice leaves with it. Optional: most notices only tell.
+ */
+export type ToastAction = { label: string; run: () => void };
+
+/**
  * WHAT EACH TONE LOOKS LIKE, in one place.
  *
- * The toast used to be a dark purple slab with white text, the same slab for a
- * saved order and a refused one, and only a refusal could be closed. It is a
- * white card now, the same surface as every other card in the app, so it reads
- * as part of the screen rather than as a banner pasted over it — and the TONE
- * is carried by an edge, an icon and its tint, never by flooding the whole card
- * with colour. A red card shouts; a red edge on a white card tells.
+ * It was a dark purple slab, then a white card with a coloured edge — and on
+ * the white card every tone read alike at a glance, so a refusal was taken for
+ * a "Saved". Now (Mahek's pick, November 2026: "B") the whole card takes the
+ * tone's soft tint with a hairline edge, and a short LABEL above the message
+ * says in words what kind of notice it is. Colour alone is not enough for
+ * somebody reading in sunlight, or who does not tell red from green — the
+ * label carries it either way. The tints are the light ones, so the card still
+ * reads as part of the screen rather than as an alarm.
+ *
+ * `label` is the default for the tone; a caller who has a better word for the
+ * moment ("Reminder set", "Could not download") passes its own to `notify`.
  */
 const TONE: Record<
   ToastTone,
-  { accent: string; tint: string; icon: 'tick' | 'bell' | 'alert'; label: string; feel: FeedbackKind | null }
+  { ink: string; tint: string; edge: string; icon: 'tick' | 'bell' | 'alert'; label: string; feel: FeedbackKind | null }
 > = {
-  success: { accent: C.success, tint: C.successBg, icon: 'tick', label: 'Done', feel: 'success' },
-  info: { accent: C.primary, tint: C.primaryTint, icon: 'bell', label: 'Note', feel: null },
-  warn: { accent: C.warn, tint: C.warnBg, icon: 'alert', label: 'Check this', feel: 'warning' },
-  error: { accent: C.danger, tint: C.dangerBg, icon: 'alert', label: 'Not done', feel: 'error' },
+  success: { ink: C.success, tint: C.successBg, edge: C.successEdge, icon: 'tick', label: 'Done', feel: 'success' },
+  info: { ink: C.primaryDeep, tint: C.primaryTint, edge: C.primaryEdge, icon: 'bell', label: 'Note', feel: null },
+  warn: { ink: C.warnInk, tint: C.warnBg, edge: C.warnEdge, icon: 'alert', label: 'Check this', feel: 'warning' },
+  error: { ink: C.danger, tint: C.dangerBg, edge: C.dangerEdge, icon: 'alert', label: 'Not done', feel: 'error' },
 };
 
 /* How long each notice stays is `toastDwellMs` — a refusal is held long
@@ -236,8 +247,20 @@ const feltOnce = makeFeltOnce(1500);
 export function StoreToast({ lift = 0, placement = 'bottom' }: { lift?: number; placement?: 'bottom' | 'top' }) {
   const toast = useStore((s) => s.toast);
   const toastTone = useStore((s) => s.toastTone);
+  const toastLabel = useStore((s) => s.toastLabel);
+  const toastAction = useStore((s) => s.toastAction);
   const clearToast = useStore((s) => s.clearToast);
-  return <Toast message={toast} tone={toastTone} onDone={clearToast} lift={lift} placement={placement} />;
+  return (
+    <Toast
+      message={toast}
+      tone={toastTone}
+      label={toastLabel}
+      action={toastAction}
+      onDone={clearToast}
+      lift={lift}
+      placement={placement}
+    />
+  );
 }
 
 export function Toast({
@@ -245,12 +268,17 @@ export function Toast({
   onDone,
   lift = 0,
   tone = 'success',
+  label = null,
+  action = null,
   placement = 'bottom',
 }: {
   message: string | null;
   onDone: () => void;
   lift?: number;
   tone?: ToastTone;
+  /** The word above the message; the tone's own when absent. */
+  label?: string | null;
+  action?: ToastAction | null;
   /**
    * `top` inside a sheet: the bottom of the window is the sheet itself, and a
    * notice about the form must not cover the form's own buttons.
@@ -264,11 +292,18 @@ export function Toast({
   const keyboardHeight = useKeyboardHeight();
   const reduce = useReduceMotion();
   const progress = React.useRef(new Animated.Value(0)).current;
-  const [showing, setShowing] = React.useState<{ message: string; tone: ToastTone } | null>(null);
+  const [showing, setShowing] = React.useState<{
+    message: string;
+    tone: ToastTone;
+    label: string | null;
+    action: ToastAction | null;
+  } | null>(null);
+
+  const hasAction = action != null;
 
   React.useEffect(() => {
-    if (message) setShowing({ message, tone });
-  }, [message, tone]);
+    if (message) setShowing({ message, tone, label, action });
+  }, [message, tone, label, action]);
 
   /* ONE way out, whether it is the timer or a thumb that ends it. Held apart
      from the effect below because a tap has to be able to run it too, and two
@@ -350,7 +385,8 @@ export function Toast({
 
   React.useEffect(() => {
     if (!message) return;
-    const dwell = toastDwellMs(tone, message);
+    /* A notice with a button on it is held long enough to reach the button. */
+    const dwell = hasAction ? Math.max(DWELL_REFUSAL_MIN_MS, toastDwellMs(tone, message)) : toastDwellMs(tone, message);
 
     if (reduce) {
       progress.setValue(1);
@@ -376,7 +412,7 @@ export function Toast({
       enter.stop();
       clearTimeout(t);
     };
-  }, [message, tone, leave, progress, reduce]);
+  }, [message, tone, hasAction, leave, progress, reduce]);
 
   if (!showing) return null;
   /* An unknown tone draws as a plain note rather than taking the screen down
@@ -390,6 +426,7 @@ export function Toast({
       accessibilityLiveRegion={look === TONE.error ? 'assertive' : 'polite'}
       style={[
         st.toast,
+        { backgroundColor: look.tint, borderColor: look.edge },
         placement === 'top'
           ? { top: insets.top + 12 }
           : keyboardHeight > 0
@@ -411,22 +448,40 @@ export function Toast({
         },
       ]}
       {...pan.panHandlers}>
-      <View style={[st.toastAccent, { backgroundColor: look.accent }]} />
-      <View style={[st.toastIcon, { backgroundColor: look.tint }]}>
-        <Icon name={look.icon} size={16} color={look.accent} strokeWidth={2.4} />
+      <View style={st.toastIcon}>
+        <Icon name={look.icon} size={20} color={look.ink} strokeWidth={2.4} />
       </View>
-      <Text
-        accessibilityLabel={look.label + '. ' + showing.message}
-        style={[{ flex: 1, fontSize: 14, lineHeight: 20, color: C.ink, paddingVertical: 2 }, weight(500)]}>
-        {showing.message}
-      </Text>
+      <View style={{ flex: 1, gap: 2, paddingVertical: 2 }}>
+        <Text
+          accessibilityLabel={(showing.label ?? look.label) + '. ' + showing.message}
+          style={[{ fontSize: 14, lineHeight: 20, color: C.ink }, weight(400)]}>
+          <Text style={[{ fontSize: 13, lineHeight: 18, color: look.ink }, weight(700)]}>
+            {(showing.label ?? look.label) + '\n'}
+          </Text>
+          {showing.message}
+        </Text>
+        {showing.action ? (
+          <Pressable
+            onPress={() => {
+              const run = showing.action?.run;
+              if (dwellTimer.current) clearTimeout(dwellTimer.current);
+              leave();
+              run?.();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={showing.action.label}
+            style={[st.toastAction, { borderColor: look.edge }]}>
+            <Text style={[{ fontSize: 14, lineHeight: 20, color: look.ink }, weight(700)]}>{showing.action.label}</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <Pressable
         onPress={leave}
         accessibilityRole="button"
         accessibilityLabel="Close"
         hitSlop={10}
         style={st.toastClose}>
-        <Icon name="close" size={16} color={C.muted} strokeWidth={2.2} />
+        <Icon name="close" size={16} color={look.ink} strokeWidth={2.2} />
       </Pressable>
     </Animated.View>
   );
@@ -996,31 +1051,34 @@ const st = StyleSheet.create({
     /* `bottom` is set on the element — see the note on `Toast`. */
     zIndex: 50,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 12,
-    backgroundColor: C.surface,
-    borderRadius: 20,
-    paddingLeft: 18,
-    paddingRight: 8,
+    /* Tint and edge come from the tone, on the element. */
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingLeft: 14,
+    paddingRight: 4,
     paddingVertical: 10,
     minHeight: 56,
     overflow: 'hidden',
-    boxShadow: '0 10px 28px -10px rgba(22,22,22,0.28), 0 2px 6px rgba(22,22,22,0.06)',
-  },
-  /* The tone, said by an edge rather than by flooding the card. */
-  toastAccent: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 4,
+    boxShadow: '0 8px 24px -10px rgba(22,22,22,0.20)',
   },
   toastIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 20,
+    height: 20,
+    marginTop: 2,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  toastAction: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    backgroundColor: C.surface,
   },
   toastClose: {
     width: 36,
