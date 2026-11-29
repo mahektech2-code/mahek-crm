@@ -38,8 +38,12 @@ export type RefreshOta = 'none' | 'ready' | 'off' | 'failed';
 
 export type RefreshApk = { kind: 'current' } | { kind: 'available'; version: string; url: string };
 
-/** What the update modal offers. Restart is an OTA already on the phone. */
-export type UpdateOffer = { kind: 'install'; version: string; url: string } | { kind: 'restart' };
+/**
+ * What the update modal offers. Restart is an OTA already on the phone.
+ * `notes` is the office's "What's new" for the release, when it wrote one for
+ * exactly this version (`engines/update-moment.ts` `releasePlan`).
+ */
+export type UpdateOffer = { kind: 'install'; version: string; url: string; notes?: string[] } | { kind: 'restart' };
 
 export type RefreshVerdict = { offer: UpdateOffer | null; summary: string };
 

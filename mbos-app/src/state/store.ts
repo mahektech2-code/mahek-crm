@@ -144,6 +144,11 @@ type State = {
   confirmErr: boolean;
   /** A new build to offer — see `components/shell/UpdatePrompt.tsx`. */
   updateOffer: UpdateOffer | null;
+  /**
+   * A new version that exists, whether or not the sheet is up — what the
+   * "update is waiting" card on Home offers after he has said later.
+   */
+  waitingUpdate: UpdateOffer | null;
 
   /* ---- customers ---- */
   custQ: string;
@@ -443,6 +448,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   confirmReason: '',
   confirmErr: false,
   updateOffer: null,
+  waitingUpdate: null,
 
   custQ: '',
   custId: '',

@@ -26,6 +26,13 @@ import {
  */
 
 const DEFAULTS: Record<string, unknown> = {
+  /* asking him to update — `engines/update-moment.ts`. Six hours is Mahek's. */
+  'mbos.update.remindAfterHours': 6,
+  'mbos.update.movingKmh': 10,
+  'mbos.update.forVersion': '',
+  'mbos.update.notes': '',
+  'mbos.update.announceAt': '',
+  'mbos.update.rolloutPct': 100,
   /* location and journey */
   'mbos.attendance.geofenceRadiusM': 200,
   /* Where that radius is drawn around. Null until the office says — with no
