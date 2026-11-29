@@ -11,7 +11,7 @@ import { pendingCount } from '../sync/queue';
 import { isoDate } from '../lib/format';
 import { moveDraft, type DraftCart } from '../data/day-shape';
 import type { FollowUpMode, OutcomeKey } from '../data/fixtures';
-import type { ToastTone } from '../components/ui/overlays';
+import type { ToastAction, ToastTone } from '../components/ui/overlays';
 import type { UpdateOffer } from '../engines/refresh';
 
 /**
@@ -135,6 +135,9 @@ type State = {
   /* ---- transient chrome ---- */
   toast: string | null;
   toastTone: ToastTone;
+  /** The word above the message; null for the tone's own. */
+  toastLabel: string | null;
+  toastAction: ToastAction | null;
   sheet: SheetKind;
   confirm: Confirm;
   confirmReason: string;
@@ -263,7 +266,7 @@ type Actions = {
    * somebody half-read, marked with a tick, reads as a confirmation, and he
    * walks away from the shop believing it went.
    */
-  notify: (msg: string, tone?: ToastTone) => void;
+  notify: (msg: string, tone?: ToastTone, extra?: { label?: string; action?: ToastAction }) => void;
   clearToast: () => void;
   offerUpdate: (o: UpdateOffer) => void;
   dismissUpdate: () => void;
@@ -433,6 +436,8 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   toast: null,
   toastTone: 'success',
+  toastLabel: null,
+  toastAction: null,
   sheet: null,
   confirm: null,
   confirmReason: '',
@@ -499,8 +504,9 @@ export const useStore = create<State & Actions>((set, get) => ({
     set(custId !== undefined ? { ...p, ...draftMovedShop(custId, get()) } : p);
   },
 
-  notify: (msg, tone = 'success') => set({ toast: msg, toastTone: tone }),
-  clearToast: () => set({ toast: null, toastTone: 'success' }),
+  notify: (msg, tone = 'success', extra) =>
+    set({ toast: msg, toastTone: tone, toastLabel: extra?.label ?? null, toastAction: extra?.action ?? null }),
+  clearToast: () => set({ toast: null, toastTone: 'success', toastLabel: null, toastAction: null }),
   offerUpdate: (o) => set({ updateOffer: o }),
   dismissUpdate: () => set({ updateOffer: null }),
 

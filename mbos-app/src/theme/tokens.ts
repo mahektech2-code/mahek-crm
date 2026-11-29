@@ -46,12 +46,15 @@ export const color = {
   /* status */
   success: '#1D7A45',
   successBg: '#E7F4EC',
+  /** The hairline round a success-tinted card — the notice's edge. */
+  successEdge: '#BFE3CD',
   warn: '#D9930D',
   warnInk: '#8A5C05',
   warnBg: '#FDF3DC',
   warnEdge: '#F3DFA8',
   danger: '#B3261E',
   dangerBg: '#FCEBEA',
+  dangerEdge: '#F3C7C4',
   info: '#2B5CBF',
   infoBg: '#EDF2FC',
 
