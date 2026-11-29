@@ -115,6 +115,9 @@ export type Confirm = {
   run: (reason: string) => void;
 } | null;
 
+/** A version that just landed, and what the office said is new in it. */
+export type JustUpdated = { version: string; notes: string[] };
+
 type State = {
   /** Bumped every time a pull lands. A screen a push opened re-reads on it, so
       the record the push was about appears when it arrives rather than on the
@@ -149,6 +152,8 @@ type State = {
    * "update is waiting" card on Home offers after he has said later.
    */
   waitingUpdate: UpdateOffer | null;
+  /** The version that just landed, for the "MBOS is up to date" card. */
+  justUpdated: JustUpdated | null;
 
   /* ---- customers ---- */
   custQ: string;
@@ -449,6 +454,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   confirmErr: false,
   updateOffer: null,
   waitingUpdate: null,
+  justUpdated: null,
 
   custQ: '',
   custId: '',

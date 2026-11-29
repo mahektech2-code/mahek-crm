@@ -6597,6 +6597,13 @@ export const mbosDevices = pgTable(
     appVersionReportedAt: timestamp("app_version_reported_at", { withTimezone: true }),
     /** When `appVersion` last moved to a new value — an upgrade landing. */
     appVersionChangedAt: timestamp("app_version_changed_at", { withTimezone: true }),
+    /**
+     * What the phone last said about the update on offer — the version, how
+     * many times he said "Remind me later", what the sheet is waiting on.
+     * Sent on every request as `x-mbos-update-state`; read by App releases.
+     */
+    updateState: jsonb("update_state"),
+    updateStateAt: timestamp("update_state_at", { withTimezone: true }),
     boundAt: timestamp("bound_at", { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     active: boolean("active").notNull().default(true),

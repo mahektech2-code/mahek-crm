@@ -7,6 +7,7 @@ import Constants from 'expo-constants';
 import { File } from 'expo-file-system';
 import { getKv, setKv } from '../db';
 import { buildLabel } from '../native/updates';
+import { updateStateHeader } from '../native/update-state';
 import { readDeviceState } from './device-state';
 import {
   authLostReasonFor,
@@ -186,6 +187,15 @@ export function versionHeader(): string {
   return encodeURIComponent(buildLabel());
 }
 
+/**
+ * What the phone last decided about the update on offer, beside the build —
+ * App releases' "Who has it" is read off it. Absent until there is an offer.
+ */
+function updateStateHeaders(): Record<string, string> {
+  const v = updateStateHeader();
+  return v ? { 'x-mbos-update-state': v } : {};
+}
+
 export async function deviceLabel(): Promise<string> {
   return [Device.manufacturer, Device.modelName].filter(Boolean).join(' ') || 'Unknown handset';
 }
@@ -289,6 +299,7 @@ async function request<T>(
     /* The build on every request, so the office sees an upgrade on the first
        sync after it rather than at the next sign-in, which nobody does. */
     'x-mbos-app-version': versionHeader(),
+    ...updateStateHeaders(),
     ...(init.headers as Record<string, string> | undefined),
   };
 
@@ -486,6 +497,7 @@ async function authedForm<T>(
           ...(token ? { authorization: `Bearer ${token}` } : {}),
           'x-mbos-device': await deviceId(),
           'x-mbos-app-version': versionHeader(),
+          ...updateStateHeaders(),
         },
         body: build(),
         signal: controller.signal,

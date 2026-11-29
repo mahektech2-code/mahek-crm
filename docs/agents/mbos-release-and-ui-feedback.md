@@ -125,3 +125,14 @@ Note, Check this, Not done — or the caller's own: "Reminder set"). Mahek picke
 it from four options on the design canvas; on the old white card every tone
 read alike at a glance. `notify(msg, tone, { label, action })` — an action
 button holds the notice at least six seconds.
+
+**Every phone says where it stands on the update, on every request.**
+`x-mbos-update-state` (`mbos-app/src/native/update-state.ts`) carries the
+version on offer, how many times he said later to it, and why the sheet last
+waited; the heartbeat stores it in `mbos_devices.update_state` (0382), and App
+releases' "Who has it" reads it through `engines/update-standing.ts`. The two
+lists of wait reasons are checked against each other by
+`update-standing.test.ts` — add a reason on the handset and the server suite
+fails until it reads it too. A dropped download resumes rather than restarts
+(`apk-install.ts`, fifteen minutes of tries), and a new APK version lands with
+an "MBOS is up to date" card on Home until he closes it.
