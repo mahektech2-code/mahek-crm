@@ -141,6 +141,7 @@ const RULES: Rule[] = [
   { test: /^attachments\.maxPerFeedback$/, page: "platform", tab: "attachments", group: "Limits" },
   { test: /^attachments\./, page: "platform", tab: "attachments" },
   { test: /^releases\./, page: "platform", tab: "releases", group: "Ask to update" },
+  { test: /^mbos\.update\./, page: "platform", tab: "releases", group: "Announcing a Salesman App release" },
   { test: /^people\./, page: "platform", tab: "people", group: "People" },
   { test: /^maps\./, page: "platform", tab: "maps", group: "The Ola Maps key pool" },
 

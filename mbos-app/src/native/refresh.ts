@@ -30,15 +30,14 @@ export async function refreshEverything(): Promise<RefreshVerdict> {
 
 /**
  * WITHOUT A PRESS — at launch, and on a resume after a long absence — an
- * over-the-air bundle is fetched and NOTHING is put on the screen.
+ * over-the-air bundle is fetched, and nothing is put on the screen HERE.
  *
- * It used to raise the Update now / Update later modal from here too, and Mahek
- * asked for the opposite: the prompt belongs to the reload button, pressed by
- * somebody who has a moment, and never to an automatic sync that lands on him
- * mid-order. So a waiting bundle simply applies on the next cold start (or at
- * once, if it lands within seconds of the launch), and a newer APK is offered
- * when he presses reload or opens the Sync screen.
+ * Whether the sheet then comes up is `native/update-moment.ts`'s question, and
+ * its answer is "only at a safe moment": Mahek first asked for no automatic
+ * prompt at all, because one landed mid-order, and then (November 2026) for
+ * one on launch that never lands on the road, at a shop or on a half-filled
+ * form. The status is returned so that check knows a bundle is waiting.
  */
-export async function fetchUpdateQuietly(): Promise<void> {
-  await fetchUpdateInBackground().catch(() => 'failed' as const);
+export async function fetchUpdateQuietly(): Promise<'none' | 'ready' | 'applied' | 'off' | 'failed'> {
+  return fetchUpdateInBackground().catch(() => 'failed' as const);
 }

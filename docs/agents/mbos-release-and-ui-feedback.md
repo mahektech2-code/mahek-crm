@@ -101,3 +101,27 @@ token server-side regardless (`mbosLogin`'s upsert).
 moved into `positions` at sign-out rather than deleted, the confirm counts
 them, and a different person signing in empties them with the rest of the last
 person's day (`forgetLastPerson`).
+
+**The update sheet comes by itself now, but only at a safe moment.** Until
+November 2026 the Update now sheet came only from the refresh button, because
+Mahek asked that nothing land on a salesman mid-order — and an APK fix then
+reached only the people who pressed refresh. Mahek then asked for the opposite
+half: on launch, recommended and never forced, with "Remind me later" holding
+it off for at least six hours, and never while he is on the road.
+`engines/update-moment.ts` is that rule (at a shop, a journey open, moving at
+`mbos.update.movingKmh` over the last five minutes of fixes, or anything half
+done on screen all mean WAIT, silently); `native/update-moment.ts` asks it on a
+launch, on every resume (at most every ten minutes) and four seconds after a
+punch-out. Closing the sheet any way at all is "later". The Home card
+(`UpdateWaitingCard`) keeps the install one tap away whatever the moment —
+it is his choice, so it may be made anywhere. The office's levers are the
+`mbos.update.*` settings: what's new, a start time and a first-share percentage,
+all applied only to the release named in `mbos.update.forVersion`, so notes
+written for one version are never shown beside the next.
+
+**A notice is a tinted card with a word on it.** Every `notify()` draws the
+tone's soft tint, a hairline edge, and a short label above the message (Done,
+Note, Check this, Not done — or the caller's own: "Reminder set"). Mahek picked
+it from four options on the design canvas; on the old white card every tone
+read alike at a glance. `notify(msg, tone, { label, action })` — an action
+button holds the notice at least six seconds.
