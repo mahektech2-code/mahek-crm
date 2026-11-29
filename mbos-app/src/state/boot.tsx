@@ -17,6 +17,7 @@ import { escalateOverdue } from '../data/tasks';
 import { getConfig } from '../data/config';
 import { registerForPush } from '../native/push';
 import { fetchUpdateQuietly } from '../native/refresh';
+import { noteIfUpdated, offerUpdateIfCalm } from '../native/update-moment';
 import { restoreArrival, restoreOffPlanReason } from './store';
 import { color as C } from '../theme/tokens';
 
@@ -122,7 +123,12 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
            fetched now, not at the next minute's tick. */
         void syncNow();
         if (backgroundedAt != null && Date.now() - backgroundedAt >= 30 * 60_000) {
-          void fetchUpdateQuietly();
+          void fetchUpdateQuietly().then((ota) => offerUpdateIfCalm(userId, ota, { force: true }));
+        } else {
+          /* A short resume still looks — at most every ten minutes — so a
+             "later" that ran out is asked again by somebody who never leaves
+             the app for half an hour. */
+          void offerUpdateIfCalm(userId);
         }
         backgroundedAt = null;
       }
@@ -201,8 +207,10 @@ function onSessionStarted(s: Session): void {
   void restoreArrival();
   void registerForPush();
   /* Behind the app, never in front of it: the salesman is already looking at
-     his day while this downloads. See `fetchUpdateQuietly`. */
-  void fetchUpdateQuietly();
+     his day while this downloads. See `fetchUpdateQuietly`. Then, only at a
+     safe moment, the sheet — see `native/update-moment.ts`. */
+  void noteIfUpdated();
+  void fetchUpdateQuietly().then((ota) => offerUpdateIfCalm(s.user.id, ota, { force: true }));
 }
 
 /**

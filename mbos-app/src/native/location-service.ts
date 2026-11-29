@@ -250,7 +250,7 @@ export async function forgetFixes(ids: string[]): Promise<boolean> {
 
 export type { NativeFix };
 
-/* -------------------------------------------------- field integrity (0383)
+/* -------------------------------------------------- field integrity (0384)
  * Thin and forgiving, like everything above: each answers null or false on a
  * build whose native side predates the function, so the JS that calls them can
  * ship over the air before the APK. docs/agents/home-time-and-field-integrity.md.

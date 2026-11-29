@@ -15,7 +15,7 @@ LEAVING HOME to GETTING BACK HOME.
 PROPOSED (by the salesman from the handset, standing at home, `home_pin` sync
 entity; or by a manager on `/sales/attendance/home-pins`) and only an APPROVED
 one is measured against. At most one `approved` and one `pending` per person,
-enforced by partial unique indexes in `0382_home_time`, not by the actions.
+enforced by partial unique indexes in `0383_home_time`, not by the actions.
 
 - **Nobody approves their own.** A man who could approve his own pin could move
   it onto the road and turn a morning at home into field time. Every action in

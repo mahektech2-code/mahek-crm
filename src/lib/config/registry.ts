@@ -2133,6 +2133,75 @@ export const SETTINGS = [
       "Phones on a build older than this are marked behind on App releases and Handsets. Blank asks nobody.",
     default: "",
   },
+  /*
+   * ASKING A SALESMAN TO UPDATE, BY ITSELF.
+   *
+   * The handset puts the "new update" sheet in front of him on a launch or a
+   * resume, recommended and never forced, and only at a safe moment — not at a
+   * shop, not on a journey, not moving at a vehicle's speed, nothing half typed
+   * (`mbos-app/src/engines/update-moment.ts`). These are the office's levers on
+   * it. `mbos.` so the pull carries them to the phone.
+   */
+  {
+    key: "mbos.update.remindAfterHours",
+    type: "integer",
+    category: "releases",
+    label: "\"Remind me later\" waits",
+    description:
+      "Hours. After he presses Remind me later, the update is not offered again for at least this long — it comes back on the first launch or resume after, at a safe moment. Mahek asked for six: long enough that a morning's \"later\" lands in the evening, not at the next shop.",
+    default: 6,
+    min: 1,
+    max: 72,
+  },
+  {
+    key: "mbos.update.movingKmh",
+    type: "integer",
+    category: "releases",
+    label: "Treat him as on the road above",
+    description:
+      "km/h, measured along the phone's last five minutes of positions. At or above this the update waits, even with no journey open — a salesman riding between shops without starting a journey is still on a bike. Walking is about five.",
+    default: 10,
+    min: 3,
+    max: 60,
+  },
+  {
+    key: "mbos.update.forVersion",
+    type: "text",
+    category: "releases",
+    label: "The release these notes are for",
+    description:
+      "The version name of the Salesman App release the three settings below describe, as the phone shows it (1.20.0). They are applied only when the phone is offered exactly this version, so notes written for one release are never shown beside the next. Blank: no release is being announced, and an update is offered as soon as it is published.",
+    default: "",
+  },
+  {
+    key: "mbos.update.notes",
+    type: "text",
+    category: "releases",
+    label: "What's new",
+    description:
+      "One line per change, in plain words — shown in the update sheet under \"What's new\". Three lines read well on a phone; five is the most shown.",
+    default: "",
+  },
+  {
+    key: "mbos.update.announceAt",
+    type: "text",
+    category: "releases",
+    label: "Start asking from",
+    description:
+      "A date and time with its zone (2026-11-29T19:00:00+05:30). Before it the release is published but no phone is asked to install it — upload at two, announce at seven, after the field day. Blank: at once.",
+    default: "",
+  },
+  {
+    key: "mbos.update.rolloutPct",
+    type: "integer",
+    category: "releases",
+    label: "Ask this share of salesmen first",
+    description:
+      "Per cent. Only this share of salesmen is asked to install the release; raise it to 100 once the first ones are fine. The same people are \"first\" for the whole rollout, so raising it only ever adds people.",
+    default: 100,
+    min: 0,
+    max: 100,
+  },
   {
     key: "attachments.orphanCleanupHours",
     type: "integer",
@@ -7569,6 +7638,12 @@ export type Config = {
   "attachments.removedRetentionDays": number;
   "releases.salesmanMinimumVersion": string;
   "releases.factoryMinimumVersion": string;
+  "mbos.update.remindAfterHours": number;
+  "mbos.update.movingKmh": number;
+  "mbos.update.forVersion": string;
+  "mbos.update.notes": string;
+  "mbos.update.announceAt": string;
+  "mbos.update.rolloutPct": number;
   "attachments.orphanCleanupHours": number;
   "attachments.retentionDays": number;
 

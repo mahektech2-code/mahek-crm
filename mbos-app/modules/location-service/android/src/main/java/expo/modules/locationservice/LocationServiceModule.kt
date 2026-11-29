@@ -272,7 +272,7 @@ class LocationServiceModule : Module() {
       }
     }
 
-    /* ---------------------------------------------- field integrity (0383) */
+    /* ---------------------------------------------- field integrity (0384) */
 
     /** Draw the home geofence around his APPROVED pin. Answers the state. */
     AsyncFunction("setHomeFence") { pinId: String, lat: Double, lng: Double, radiusM: Double ->

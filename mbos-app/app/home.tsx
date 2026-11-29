@@ -12,6 +12,9 @@ import { AppFrame } from '../src/components/shell/AppFrame';
 import { RemoteBanners } from '../src/components/remote/RemoteBanners';
 import { copy, useRemote } from '../src/data/remote';
 import { useStore } from '../src/state/store';
+import { offerUpdateIfCalm } from '../src/native/update-moment';
+import { UpdateWaitingCard } from '../src/components/shell/UpdateWaitingCard';
+import { UpdatedCard } from '../src/components/shell/UpdatedCard';
 import { readArrival } from '../src/data/arrival';
 import { useBoot } from '../src/state/boot';
 import { compactInrFromPaise, dmy, hhmm, inrFromPaise, isoDate, plural } from '../src/lib/format';
@@ -1067,6 +1070,14 @@ export default function Home() {
       ) {
         setClaimPrompt({ modeLabel: sessionMode?.label ?? null });
       }
+      /* The best moment of the day to ask about a new version: the day is
+         done and he is usually off the road. A few seconds on, so the
+         punch-out notice is read first — and a claim prompt still open holds
+         it, like any sheet (see native/update-moment.ts). */
+      if (out.ok) {
+        const who = userId;
+        setTimeout(() => void offerUpdateIfCalm(who, undefined, { force: true }), 4000);
+      }
     } finally {
       setStarting(false);
     }
@@ -1606,6 +1617,10 @@ export default function Home() {
           Banners from Admin Console → MBOS control. Below everything about
           starting the day, so an announcement never stands between him and
           punching in; self-contained, so it cannot break what is around it. */}
+      {/* ---- a new version: just landed, or not installed yet ---- */}
+      <UpdatedCard />
+      <UpdateWaitingCard />
+
       <RemoteBanners screen="home" nowMs={now} />
 
       {/* ---- the six numbers ---- */}

@@ -2623,15 +2623,22 @@
     {
       "idx": 375,
       "version": "7",
-      "when": 1795800100000,
-      "tag": "0382_home_time",
+      "when": 1795900000000,
+      "tag": "0382_mbos_device_update_state",
       "breakpoints": true
     },
     {
       "idx": 376,
       "version": "7",
-      "when": 1795800200000,
-      "tag": "0383_field_integrity",
+      "when": 1795900100000,
+      "tag": "0383_home_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 377,
+      "version": "7",
+      "when": 1795900200000,
+      "tag": "0384_field_integrity",
       "breakpoints": true
     }
   ]

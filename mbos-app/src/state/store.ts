@@ -11,7 +11,7 @@ import { pendingCount } from '../sync/queue';
 import { isoDate } from '../lib/format';
 import { moveDraft, type DraftCart } from '../data/day-shape';
 import type { FollowUpMode, OutcomeKey } from '../data/fixtures';
-import type { ToastTone } from '../components/ui/overlays';
+import type { ToastAction, ToastTone } from '../components/ui/overlays';
 import type { UpdateOffer } from '../engines/refresh';
 
 /**
@@ -115,6 +115,9 @@ export type Confirm = {
   run: (reason: string) => void;
 } | null;
 
+/** A version that just landed, and what the office said is new in it. */
+export type JustUpdated = { version: string; notes: string[] };
+
 type State = {
   /** Bumped every time a pull lands. A screen a push opened re-reads on it, so
       the record the push was about appears when it arrives rather than on the
@@ -135,12 +138,22 @@ type State = {
   /* ---- transient chrome ---- */
   toast: string | null;
   toastTone: ToastTone;
+  /** The word above the message; null for the tone's own. */
+  toastLabel: string | null;
+  toastAction: ToastAction | null;
   sheet: SheetKind;
   confirm: Confirm;
   confirmReason: string;
   confirmErr: boolean;
   /** A new build to offer — see `components/shell/UpdatePrompt.tsx`. */
   updateOffer: UpdateOffer | null;
+  /**
+   * A new version that exists, whether or not the sheet is up — what the
+   * "update is waiting" card on Home offers after he has said later.
+   */
+  waitingUpdate: UpdateOffer | null;
+  /** The version that just landed, for the "MBOS is up to date" card. */
+  justUpdated: JustUpdated | null;
 
   /* ---- customers ---- */
   custQ: string;
@@ -263,7 +276,7 @@ type Actions = {
    * somebody half-read, marked with a tick, reads as a confirmation, and he
    * walks away from the shop believing it went.
    */
-  notify: (msg: string, tone?: ToastTone) => void;
+  notify: (msg: string, tone?: ToastTone, extra?: { label?: string; action?: ToastAction }) => void;
   clearToast: () => void;
   offerUpdate: (o: UpdateOffer) => void;
   dismissUpdate: () => void;
@@ -433,11 +446,15 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   toast: null,
   toastTone: 'success',
+  toastLabel: null,
+  toastAction: null,
   sheet: null,
   confirm: null,
   confirmReason: '',
   confirmErr: false,
   updateOffer: null,
+  waitingUpdate: null,
+  justUpdated: null,
 
   custQ: '',
   custId: '',
@@ -499,8 +516,9 @@ export const useStore = create<State & Actions>((set, get) => ({
     set(custId !== undefined ? { ...p, ...draftMovedShop(custId, get()) } : p);
   },
 
-  notify: (msg, tone = 'success') => set({ toast: msg, toastTone: tone }),
-  clearToast: () => set({ toast: null, toastTone: 'success' }),
+  notify: (msg, tone = 'success', extra) =>
+    set({ toast: msg, toastTone: tone, toastLabel: extra?.label ?? null, toastAction: extra?.action ?? null }),
+  clearToast: () => set({ toast: null, toastTone: 'success', toastLabel: null, toastAction: null }),
   offerUpdate: (o) => set({ updateOffer: o }),
   dismissUpdate: () => set({ updateOffer: null }),
 

@@ -4054,7 +4054,7 @@ export type LastKnown = {
   locationServiceStartsToday: number | null;
   locationServiceRefusedAt: Date | null;
   locationServiceRefusal: string | null;
-  /** What the phone can prove about itself (0383) — see `handsetNotes`. */
+  /** What the phone can prove about itself (0384) — see `handsetNotes`. */
   integrityVerdict: string | null;
   isEmulator: boolean | null;
   devOptionsOn: boolean | null;

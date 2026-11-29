@@ -34,7 +34,7 @@ export type NativeFix = {
   lat: number;
   lng: number;
   accuracyM: number | null;
-  /** Android's fake-location mark; absent from a build before 0383. */
+  /** Android's fake-location mark; absent from a build before 0384. */
   mocked?: boolean | null;
   /** Activity Recognition's state when it was taken; absent where unknown. */
   activity?: string | null;
@@ -84,7 +84,7 @@ export type NativeLocationServiceModule = {
   drain(limit: number): Promise<NativeFix[]>;
   forget(ids: string[]): Promise<boolean>;
   /*
-   * FIELD INTEGRITY (0383). OPTIONAL, because a build from before them has
+   * FIELD INTEGRITY (0384). OPTIONAL, because a build from before them has
    * none of them and the JS that calls them ships over the air first: every
    * caller checks the function exists. docs/agents/home-time-and-field-integrity.md.
    */

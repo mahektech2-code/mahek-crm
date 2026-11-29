@@ -1,4 +1,5 @@
 import "server-only";
+import { parseUpdateState, type UpdateState } from "@/lib/engines/update-standing";
 import { taskContextSql } from "@/lib/services/task-link-service";
 import { notConverted } from "../lead-action-window";
 import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -377,7 +378,12 @@ export async function authenticate(
 
   const principal = await loadPrincipal(verified.claims.sub, verified.claims.did);
   if (!principal.ok) return principal;
-  await recordHeartbeat(verified.claims.did, reportedVersion(request), reportedClock(request));
+  await recordHeartbeat(
+    verified.claims.did,
+    reportedVersion(request),
+    parseUpdateState(request.headers.get("x-mbos-update-state")),
+    reportedClock(request),
+  );
   return principal;
 }
 
@@ -438,12 +444,18 @@ export function reportedClock(request: Request): number | null {
 export async function recordHeartbeat(
   deviceId: string,
   version: string | null,
+  /** What the phone last decided about the update on offer, when it says. */
+  updateState: UpdateState | null = null,
+  /** Phone minus server, from `x-mbos-clock` — see `reportedClock`. */
   clockSkewMs: number | null = null,
 ): Promise<void> {
+  const stateJson = updateState ? JSON.stringify(updateState) : null;
   try {
     await db.execute(sql`
       update mbos_devices set
         last_request_at = now(),
+        update_state = coalesce(${stateJson}::jsonb, update_state),
+        update_state_at = case when ${stateJson}::text is null then update_state_at else now() end,
         clock_skew_ms = coalesce(${clockSkewMs}::int, clock_skew_ms),
         clock_skew_at = case when ${clockSkewMs}::int is null then clock_skew_at else now() end,
         app_version_reported_at = case when ${version}::text is null then app_version_reported_at else now() end,
@@ -454,7 +466,8 @@ export async function recordHeartbeat(
       where device_id = ${deviceId}
         and (last_request_at is null
              or last_request_at < now() - interval '15 seconds'
-             or (${version}::text is not null and app_version is distinct from ${version}::text))`);
+             or (${version}::text is not null and app_version is distinct from ${version}::text)
+             or (${stateJson}::jsonb is not null and update_state is distinct from ${stateJson}::jsonb))`);
   } catch (e) {
     console.warn("[mbos] heartbeat not recorded", e);
   }

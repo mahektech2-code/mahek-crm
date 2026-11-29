@@ -33,7 +33,7 @@ export type HandsetNote = {
 
 export type HandsetFacts = {
   /*
-   * WHAT THE PHONE CAN PROVE ABOUT ITSELF (0383) — all optional, all null
+   * WHAT THE PHONE CAN PROVE ABOUT ITSELF (0384) — all optional, all null
    * where a build cannot say. See docs/agents/home-time-and-field-integrity.md.
    */
   /** Google Play Integrity: `strong` | `device` | `basic` | `failed` | `unverified` | `error`. */
