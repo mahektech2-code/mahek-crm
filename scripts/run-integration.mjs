@@ -201,6 +201,8 @@ const files = [
   "src/lib/document-tagging.test.ts",
   "src/lib/activity-location.test.ts",
   "src/lib/salesman-day.test.ts",
+  /* Home time: the trail against the home pin, into the hours. */
+  "src/lib/home-time.integration.test.ts",
   // Activity history: MBOS visits are the record, the old app's sheet its past.
   "src/lib/activity-history.test.ts",
   // The server's end-of-day punch-out reminder: found, claimed, sent once.

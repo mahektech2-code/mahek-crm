@@ -32,6 +32,18 @@ export type HandsetNote = {
 };
 
 export type HandsetFacts = {
+  /*
+   * WHAT THE PHONE CAN PROVE ABOUT ITSELF (0384) — all optional, all null
+   * where a build cannot say. See docs/agents/home-time-and-field-integrity.md.
+   */
+  /** Google Play Integrity: `strong` | `device` | `basic` | `failed` | `unverified` | `error`. */
+  integrityVerdict?: string | null;
+  isEmulator?: boolean | null;
+  devOptionsOn?: boolean | null;
+  /** Activity Recognition: `granted` | `denied` | `unknown`. */
+  activityPermission?: string | null;
+  /** The home geofence: `active` | `no_pin` | `no_permission` | `error`. */
+  geofenceState?: string | null;
   /** Null where this build does not report it — NOT a refusal. */
   locationPermission: string | null;
   /** The older boolean, still all a handset in the field sends. */
@@ -441,6 +453,51 @@ export function handsetNotes(
   nowMs: number,
 ): HandsetNote[] {
   const notes: HandsetNote[] = [];
+
+  /*
+   * THE PHONE OR THE APP IS NOT WHAT IT CLAIMS, first because nothing else on
+   * this row can be believed until it is answered. Google's own verdict, and
+   * the emulator flag beside it. "basic" is a phone that is rooted, running a
+   * custom system, or an emulator; "failed" is an app that is not the one the
+   * office published.
+   */
+  if (f.integrityVerdict === "failed") {
+    notes.push({
+      tone: "bad",
+      text: "This is not the office's MBOS app",
+      detail: "Google reports the installed app is not signed with the office's release key, so it has been modified or rebuilt by somebody else. Reinstall MBOS from the office's link.",
+    });
+  } else if (f.integrityVerdict === "basic") {
+    notes.push({
+      tone: "bad",
+      text: "Google says this phone is rooted or not a normal phone",
+      detail: "Play Integrity passed only its basic check: the phone is rooted, runs a modified system, or is an emulator. Locations from such a phone can be faked without leaving a mark.",
+    });
+  }
+  if (f.isEmulator === true) {
+    notes.push({ tone: "bad", text: "Running on an emulator, not a phone", detail: "The app reports it is not on a real device." });
+  }
+  if (f.devOptionsOn === true) {
+    notes.push({
+      tone: "warn",
+      text: "Developer options are on",
+      detail: "Not proof of anything on its own, but it is where a fake-location app is chosen. Any reading the phone marks as fake is flagged on his day.",
+    });
+  }
+  if (f.activityPermission === "denied") {
+    notes.push({
+      tone: "info",
+      text: "Movement sensing is not allowed",
+      detail: "Physical activity permission is off, so his days show no still or in-vehicle time. He allows it in the phone's app settings for MBOS.",
+    });
+  }
+  if (f.geofenceState === "no_permission" || f.geofenceState === "error") {
+    notes.push({
+      tone: "info",
+      text: "The home geofence is not running",
+      detail: "The phone could not draw the circle around his home pin, usually because location is not allowed all the time. Home time is still measured from the trail.",
+    });
+  }
 
   /*
    * THE PLATFORM REFUSED TO START THE RECORDER, and it is first because the

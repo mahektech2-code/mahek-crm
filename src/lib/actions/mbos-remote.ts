@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { EVERYBODY, nudgeHandsets } from "@/lib/mbos/nudge";
 import { db } from "@/db";
 import { auditLog, mbosRemoteItems, users } from "@/db/schema";
 import { requirePlatformAdminUser } from "@/lib/access-control";
@@ -83,6 +84,7 @@ export async function saveRemoteItem(input: {
     });
     await audit(user.id, "mbos.remote.saved", key, { kind: input.kind, value: input.value, audience });
     revalidatePath(ADMIN.mbosControl);
+    await nudgeHandsets(EVERYBODY, "remote control");
     return okVoid("Saved. Phones pick it up on their next sync.");
   } catch (e) {
     return fromThrown(e);
@@ -100,6 +102,7 @@ export async function setRemoteItemEnabled(key: string, enabled: boolean): Promi
     if (!rows.length) return err("That item no longer exists.", "not_found");
     await audit(user.id, "mbos.remote.switched", key, { enabled });
     revalidatePath(ADMIN.mbosControl);
+    await nudgeHandsets(EVERYBODY, "remote control");
     return okVoid(enabled ? "Switched on." : "Switched off. Phones go back to what is built in.");
   } catch (e) {
     return fromThrown(e);
@@ -112,6 +115,7 @@ export async function deleteRemoteItem(key: string): Promise<Result> {
     await db.delete(mbosRemoteItems).where(eq(mbosRemoteItems.key, key));
     await audit(user.id, "mbos.remote.deleted", key, {});
     revalidatePath(ADMIN.mbosControl);
+    await nudgeHandsets(EVERYBODY, "remote control");
     return okVoid("Removed. Phones go back to what is built in.");
   } catch (e) {
     return fromThrown(e);

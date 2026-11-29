@@ -94,6 +94,10 @@ export async function notifyUsers(entries: readonly NotifyEntry[]): Promise<stri
       kind: r.kind,
     })),
   );
+  /* Something the office did is about these people: their phones refresh now
+     rather than at the next minute's sync, the app closed or not. */
+  const { nudgeHandsets } = await import("./mbos/nudge");
+  await nudgeHandsets(rows.map((r) => r.userId), "notification");
   return rows.map((r) => r.id);
 }
 

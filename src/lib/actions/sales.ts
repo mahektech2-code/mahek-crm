@@ -17,6 +17,8 @@ import {
   auditLog,
   customers,
   mbosApprovals,
+  mbosAttendanceDays,
+  mbosHomePins,
   mbosCourses,
   mbosDeletions,
   mbosDocuments,
@@ -51,6 +53,7 @@ import { deadFactsFor } from "@/lib/services/lead-dead-service";
 import { getConfig, updateSettings } from "@/lib/config/store";
 import { bindAttachments } from "@/lib/services/attachment-service";
 import { APP_TIMEZONE } from "@/lib/business-date";
+import { EVERYBODY, nudgeHandsets } from "@/lib/mbos/nudge";
 import {
   LEAD_BULK_CAP,
   leadIdsMatching,
@@ -286,6 +289,12 @@ async function leadOutsideScope(leadId: string): Promise<boolean> {
 const LEAD_MODULES = ["sales.leads", "sales.lead-pipeline"] as const;
 
 function refresh() {
+  /* Every Sales Dashboard write can change what a field phone holds — a plan,
+     a holiday, a document, a reassigned shop — so every open app is told to
+     look (`*`, no push: the silent pushes go to the person a write is about,
+     from the notification and the actions that know him). Not awaited: it
+     cannot fail and must not hold the screen up. */
+  void nudgeHandsets(EVERYBODY, "sales dashboard", { push: false });
   try {
     revalidatePath("/crm/leads/sales-manager", "layout");
     revalidatePath("/sales");
@@ -6041,6 +6050,291 @@ export async function reviewDayEvidence(input: {
             ? "Declined — the reading was corrected."
             : "Declined, and he has been told.",
     );
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+
+/* ═══════════════════════════════════════════════════════════════ home pins */
+
+/*
+ * WHERE A SALESMAN LIVES, decided by somebody who is not him.
+ *
+ * A working day runs from leaving home to getting back to it, so the pin
+ * decides hours. Every write here is a manager's in the Sales Dashboard,
+ * narrowed to his team, and none may be made about oneself: a man who could
+ * approve his own pin could move it onto the road and turn a morning at home
+ * into field time. Each one re-measures that person's recent days at once, so
+ * the register and his hours move together. The rules are written out in
+ * docs/agents/home-time-and-field-integrity.md.
+ */
+
+const HOME_PIN_GATE = () => SALES_MANAGER("sales.attendance");
+const NOT_YOURS_TO_DECIDE = "This is about you, so somebody else has to decide it.";
+
+async function remeasure(userId: string) {
+  await nudgeHandsets([userId], "home pin");
+  const { recomputeHomeTime } = await import("@/lib/services/home-time-service");
+  const { recomputeAttendanceVerdicts } = await import("@/lib/services/attendance-verdict-service");
+  const { addDays } = await import("@/lib/business-date");
+  const { today: businessToday } = await import("@/lib/recompute");
+  const day = await businessToday();
+  const window = { from: addDays(day, -6), to: day };
+  await recomputeHomeTime(window, { userId });
+  await recomputeAttendanceVerdicts(window);
+}
+
+function refreshHomePins() {
+  try {
+    revalidatePath("/sales/attendance", "layout");
+  } catch {
+    /* Outside a request (a test, a job) there is nothing to revalidate. */
+  }
+}
+
+/** Approve or refuse a pin somebody proposed. */
+export async function decideHomePin(input: { pinId: string; approve: boolean; note?: string }): Promise<Result> {
+  try {
+    const user = await requireSalesAccess(HOME_PIN_GATE());
+    const [pin] = await db.select().from(mbosHomePins).where(eq(mbosHomePins.id, input.pinId)).limit(1);
+    if (!pin) return err("That pin is no longer here.", "not_found");
+    if (pin.userId === user.id) return err(NOT_YOURS_TO_DECIDE, "not_permitted");
+    if (await salesmanOutsideScope(pin.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    if (pin.status !== "pending") return err("Somebody has already answered this one.", "validation");
+    const note = input.note?.trim() || null;
+    if (!input.approve && !note) return err("Say why it is refused. He reads it on his phone.", "validation");
+
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      if (input.approve) {
+        await tx
+          .update(mbosHomePins)
+          .set({ status: "replaced", updatedAt: now })
+          .where(and(eq(mbosHomePins.userId, pin.userId), eq(mbosHomePins.status, "approved")));
+      }
+      await tx
+        .update(mbosHomePins)
+        .set({
+          status: input.approve ? "approved" : "refused",
+          decidedAt: now,
+          decidedById: user.id,
+          decisionNote: note,
+          updatedAt: now,
+        })
+        .where(eq(mbosHomePins.id, pin.id));
+    });
+
+    await db.insert(auditLog).values({
+      id: gen("aud"),
+      actorId: user.id,
+      action: input.approve ? "mbos.home_pin.approve" : "mbos.home_pin.refuse",
+      entityType: "user",
+      entityId: pin.userId,
+      beforeState: { pinId: pin.id, status: "pending" } as never,
+      afterState: { pinId: pin.id, status: input.approve ? "approved" : "refused", lat: pin.lat, lng: pin.lng, note } as never,
+    });
+
+    await remeasure(pin.userId);
+    refreshHomePins();
+    return okVoid(input.approve ? "Approved. His home time is measured from this pin now." : "Refused. He sees why on his phone.");
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/**
+ * A manager sets the pin himself: typed coordinates, or the spot this salesman
+ * punched in from most often over the last 30 days. Approved as it is set — the
+ * manager setting it IS the approval — and the old pin is kept as `replaced`
+ * so past days stay measured against what was in effect then.
+ */
+export async function setHomePin(input: {
+  userId: string;
+  from: "coordinates" | "usual_punch_in";
+  lat?: number;
+  lng?: number;
+  landmark?: string;
+}): Promise<Result> {
+  try {
+    const user = await requireSalesAccess(HOME_PIN_GATE());
+    if (input.userId === user.id) return err(NOT_YOURS_TO_DECIDE, "not_permitted");
+    if (await salesmanOutsideScope(input.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+
+    let lat = input.lat;
+    let lng = input.lng;
+    let source: "manager" | "punch_in_spot" = "manager";
+    if (input.from === "usual_punch_in") {
+      const spot = await usualPunchInSpot(input.userId);
+      if (!spot) return err("He has not punched in often enough from one place to know where that is.", "validation");
+      lat = spot.lat;
+      lng = spot.lng;
+      source = "punch_in_spot";
+    }
+    if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return err("Give the pin as two numbers, latitude then longitude — read them off the map.", "validation");
+    }
+
+    const now = new Date();
+    const id = gen("hpin");
+    await db.transaction(async (tx) => {
+      await tx
+        .update(mbosHomePins)
+        .set({ status: "replaced", updatedAt: now })
+        .where(and(eq(mbosHomePins.userId, input.userId), eq(mbosHomePins.status, "approved")));
+      await tx
+        .update(mbosHomePins)
+        .set({ status: "withdrawn", decidedAt: now, decidedById: user.id, updatedAt: now })
+        .where(and(eq(mbosHomePins.userId, input.userId), eq(mbosHomePins.status, "pending")));
+      await tx.insert(mbosHomePins).values({
+        id,
+        userId: input.userId,
+        lat,
+        lng,
+        landmark: input.landmark?.trim() || null,
+        source,
+        status: "approved",
+        proposedAt: now,
+        proposedById: user.id,
+        decidedAt: now,
+        decidedById: user.id,
+      });
+    });
+
+    await db.insert(auditLog).values({
+      id: gen("aud"),
+      actorId: user.id,
+      action: "mbos.home_pin.set",
+      entityType: "user",
+      entityId: input.userId,
+      beforeState: null as never,
+      afterState: { pinId: id, lat, lng, source } as never,
+    });
+
+    await remeasure(input.userId);
+    refreshHomePins();
+    return okVoid("Set. His home time is measured from this pin from today.");
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/**
+ * The spot most of his punch-ins over the last 30 days came from: punch-in
+ * fixes clustered to ~110 m cells, the busiest cell taken if it holds at least
+ * half of them and five days at the least, and its punch-ins averaged. Fewer
+ * than that is not a habit and nothing is guessed.
+ */
+async function usualPunchInSpot(
+  userId: string,
+): Promise<{ lat: number; lng: number; days: number; of: number } | null> {
+  const rows = (await db.execute<{ lat: number; lng: number; days: number; total: number }>(sql`
+    with ins as (
+      select check_in_lat as lat, check_in_lng as lng
+        from mbos_attendance_days
+       where user_id = ${userId}
+         and check_in_lat is not null
+         and check_in_lng is not null
+         and day >= (now() at time zone ${APP_TIMEZONE})::date - 30
+    ), cells as (
+      select round(lat::numeric, 3) as clat, round(lng::numeric, 3) as clng,
+             avg(lat) as lat, avg(lng) as lng, count(*)::int as days
+        from ins
+       group by 1, 2
+    )
+    select lat, lng, days, (select count(*)::int from ins) as total
+      from cells
+     order by days desc
+     limit 1
+  `)) as unknown as { lat: number; lng: number; days: number; total: number }[];
+  const top = rows[0];
+  if (!top || top.days < 5 || top.days * 2 < top.total) return null;
+  return { lat: Number(top.lat), lng: Number(top.lng), days: top.days, of: top.total };
+}
+
+/** A per-person near-home distance: null for the company setting, 0 to switch it off. */
+export async function setNearHomeKm(input: { userId: string; km: number | null }): Promise<Result> {
+  try {
+    const user = await requireSalesAccess(HOME_PIN_GATE());
+    if (input.userId === user.id) return err(NOT_YOURS_TO_DECIDE, "not_permitted");
+    if (await salesmanOutsideScope(input.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    if (input.km != null && (!Number.isFinite(input.km) || input.km < 0 || input.km > 100)) {
+      return err("Between 0 and 100 km, or leave it empty for the company's distance.", "validation");
+    }
+    const [before] = await db
+      .select({ km: users.mbosNearHomeKm })
+      .from(users)
+      .where(eq(users.id, input.userId))
+      .limit(1);
+    await db.update(users).set({ mbosNearHomeKm: input.km, updatedById: user.id }).where(eq(users.id, input.userId));
+    await db.insert(auditLog).values({
+      id: gen("aud"),
+      actorId: user.id,
+      action: "mbos.near_home_km.set",
+      entityType: "user",
+      entityId: input.userId,
+      beforeState: { km: before?.km ?? null } as never,
+      afterState: { km: input.km } as never,
+    });
+    await remeasure(input.userId);
+    refreshHomePins();
+    return okVoid(input.km === 0 ? "Switched off for him." : "Saved.");
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/**
+ * COUNT THE HOME TIME BACK — or undo that. The reason is required and kept:
+ * the trail still shows where he was, and whoever reads the day later must be
+ * able to see why it was counted anyway. Re-judges the day at once.
+ */
+export async function restoreHomeTime(input: { dayId: string; restore: boolean; reason?: string }): Promise<Result> {
+  try {
+    const user = await requireSalesAccess(HOME_PIN_GATE());
+    const [day] = await db
+      .select({
+        id: mbosAttendanceDays.id,
+        userId: mbosAttendanceDays.userId,
+        day: mbosAttendanceDays.day,
+        deduct: mbosAttendanceDays.homeDeductSeconds,
+        restoredAt: mbosAttendanceDays.homeRestoredAt,
+      })
+      .from(mbosAttendanceDays)
+      .where(eq(mbosAttendanceDays.id, input.dayId))
+      .limit(1);
+    if (!day) return err("That day is no longer here.", "not_found");
+    if (day.userId === user.id) return err(NOT_YOURS_TO_DECIDE, "not_permitted");
+    if (await salesmanOutsideScope(day.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    const reason = input.reason?.trim() ?? "";
+    if (input.restore && reason.length < 10) {
+      return err("Write why the time counts, in at least a sentence. It stays on the day.", "validation");
+    }
+    if (input.restore && !day.deduct) return err("Nothing was taken off this day.", "validation");
+
+    await db
+      .update(mbosAttendanceDays)
+      .set(
+        input.restore
+          ? { homeRestoredAt: new Date(), homeRestoredById: user.id, homeRestoreReason: reason }
+          : { homeRestoredAt: null, homeRestoredById: null, homeRestoreReason: null },
+      )
+      .where(eq(mbosAttendanceDays.id, day.id));
+
+    await db.insert(auditLog).values({
+      id: gen("aud"),
+      actorId: user.id,
+      action: input.restore ? "mbos.home_time.restore" : "mbos.home_time.unrestore",
+      entityType: "mbos_attendance",
+      entityId: day.id,
+      beforeState: { restored: day.restoredAt != null, deductSeconds: day.deduct } as never,
+      afterState: { restored: input.restore, reason: input.restore ? reason : null } as never,
+    });
+
+    const { recomputeAttendanceVerdicts } = await import("@/lib/services/attendance-verdict-service");
+    await recomputeAttendanceVerdicts({ from: day.day, to: day.day });
+    refreshHomePins();
+    return okVoid(input.restore ? "Counted back. The day has been judged again." : "Deducted again.");
   } catch (e) {
     return fromThrown(e);
   }

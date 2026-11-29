@@ -100,5 +100,19 @@
       </intent-filter>
     </receiver>
 
+    <!--
+      THE HOME GEOFENCE AND ACTIVITY RECOGNITION deliver here, from Play
+      services, through PendingIntents this app made. Not exported: nothing
+      else may tell this app he crossed his home circle or started driving.
+      ACTIVITY_RECOGNITION itself is declared in app.json, with every other
+      permission this app asks a salesman for.
+    -->
+    <receiver
+      android:name="expo.modules.locationservice.HomeFenceReceiver"
+      android:exported="false" />
+    <receiver
+      android:name="expo.modules.locationservice.ActivityReceiver"
+      android:exported="false" />
+
   </application>
 </manifest>

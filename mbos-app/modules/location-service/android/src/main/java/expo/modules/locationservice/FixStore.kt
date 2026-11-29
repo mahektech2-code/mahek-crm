@@ -66,7 +66,7 @@ internal class FixStore private constructor(context: Context) {
 
   /* --------------------------------------------------------------- the rows */
 
-  private class Helper(context: Context) : SQLiteOpenHelper(context, DB, null, 1) {
+  private class Helper(context: Context) : SQLiteOpenHelper(context, DB, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
       /*
        * The columns are the wire's, exactly: this table's whole job is to hold
@@ -84,16 +84,35 @@ internal class FixStore private constructor(context: Context) {
       db.execSQL(
         "CREATE TABLE IF NOT EXISTS fixes (" +
           "id TEXT PRIMARY KEY, at INTEGER NOT NULL, lat REAL NOT NULL, " +
-          "lng REAL NOT NULL, accuracy_m INTEGER)",
+          "lng REAL NOT NULL, accuracy_m INTEGER, mocked INTEGER, activity TEXT)",
       )
       db.execSQL("CREATE INDEX IF NOT EXISTS fixes_at ON fixes (at)")
+      createHomeEvents(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-      /* Nothing to do at version 1, and nothing to guess at. A buffer is not a
-         record: if a future version ever cannot read an old row, the honest
-         answer is to drop the table rather than to migrate somebody's half-sent
-         morning into a shape this build invented. */
+      /*
+       * VERSION 2: each reading carries Android's fake-location mark and the
+       * Activity Recognition state it was taken in, and the OS's geofence
+       * crossings of the home circle get a table of their own. Columns are
+       * ADDED, never rebuilt: the rows already here are somebody's half-sent
+       * morning, and they go up exactly as they were, with the two new fields
+       * null — "this reading could not say", which is the truth about it.
+       */
+      if (oldVersion < 2) {
+        db.execSQL("ALTER TABLE fixes ADD COLUMN mocked INTEGER")
+        db.execSQL("ALTER TABLE fixes ADD COLUMN activity TEXT")
+        createHomeEvents(db)
+      }
+    }
+
+    private fun createHomeEvents(db: SQLiteDatabase) {
+      /* The id is the crossing itself, so a redelivered transition is one row. */
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS home_events (" +
+          "id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, " +
+          "lat REAL, lng REAL, accuracy_m INTEGER, pin_id TEXT)",
+      )
     }
   }
 
@@ -120,7 +139,14 @@ internal class FixStore private constructor(context: Context) {
    * Otherwise a phone corrected an hour earlier would record nothing at all
    * until it caught up with a mark from a future it no longer believes in.
    */
-  fun keep(atMs: Long, lat: Double, lng: Double, accuracyM: Int?): Boolean {
+  fun keep(
+    atMs: Long,
+    lat: Double,
+    lng: Double,
+    accuracyM: Int?,
+    mocked: Boolean? = null,
+    activity: String? = null,
+  ): Boolean {
     val gap = keepEveryMs()
     val last = prefs.getLong(LAST_KEPT_AT, 0L)
     if (atMs < last) {
@@ -135,6 +161,8 @@ internal class FixStore private constructor(context: Context) {
       put("lat", lat)
       put("lng", lng)
       if (accuracyM != null) put("accuracy_m", accuracyM) else putNull("accuracy_m")
+      if (mocked != null) put("mocked", if (mocked) 1 else 0) else putNull("mocked")
+      if (activity != null) put("activity", activity) else putNull("activity")
     }
 
     val db = helper.writableDatabase
@@ -188,7 +216,7 @@ internal class FixStore private constructor(context: Context) {
   fun drain(limit: Int): List<Map<String, Any?>> {
     val out = ArrayList<Map<String, Any?>>()
     helper.readableDatabase.rawQuery(
-      "SELECT id, at, lat, lng, accuracy_m FROM fixes ORDER BY at ASC LIMIT ?",
+      "SELECT id, at, lat, lng, accuracy_m, mocked, activity FROM fixes ORDER BY at ASC LIMIT ?",
       arrayOf(limit.toString()),
     ).use { c ->
       while (c.moveToNext()) {
@@ -203,11 +231,103 @@ internal class FixStore private constructor(context: Context) {
             "lat" to c.getDouble(2),
             "lng" to c.getDouble(3),
             "accuracyM" to if (c.isNull(4)) null else c.getInt(4),
+            "mocked" to if (c.isNull(5)) null else c.getInt(5) == 1,
+            "activity" to if (c.isNull(6)) null else c.getString(6),
           ),
         )
       }
     }
     return out
+  }
+
+  /* ------------------------------------------------- the home geofence */
+
+  /** A crossing of the home circle, as the OS reported it. */
+  fun keepHomeEvent(kind: String, atMs: Long, lat: Double?, lng: Double?, accuracyM: Int?, pinId: String?) {
+    val values = ContentValues().apply {
+      put("id", "mbos_hev_${kind}_${atMs}")
+      put("kind", kind)
+      put("at", atMs)
+      if (lat != null) put("lat", lat) else putNull("lat")
+      if (lng != null) put("lng", lng) else putNull("lng")
+      if (accuracyM != null) put("accuracy_m", accuracyM) else putNull("accuracy_m")
+      if (pinId != null) put("pin_id", pinId) else putNull("pin_id")
+    }
+    helper.writableDatabase.insertWithOnConflict("home_events", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+  }
+
+  /** Crossings for JavaScript to send, oldest first. Nothing is deleted by reading. */
+  fun drainHomeEvents(limit: Int): List<Map<String, Any?>> {
+    val out = ArrayList<Map<String, Any?>>()
+    helper.readableDatabase.rawQuery(
+      "SELECT id, kind, at, lat, lng, accuracy_m, pin_id FROM home_events ORDER BY at ASC LIMIT ?",
+      arrayOf(limit.toString()),
+    ).use { c ->
+      while (c.moveToNext()) {
+        out.add(
+          mapOf(
+            "id" to c.getString(0),
+            "kind" to c.getString(1),
+            "at" to c.getLong(2).toDouble(),
+            "lat" to if (c.isNull(3)) null else c.getDouble(3),
+            "lng" to if (c.isNull(4)) null else c.getDouble(4),
+            "accuracyM" to if (c.isNull(5)) null else c.getInt(5),
+            "pinId" to if (c.isNull(6)) null else c.getString(6),
+          ),
+        )
+      }
+    }
+    return out
+  }
+
+  fun forgetHomeEvents(ids: List<String>) {
+    if (ids.isEmpty()) return
+    val db = helper.writableDatabase
+    for (id in ids) db.delete("home_events", "id = ?", arrayOf(id))
+  }
+
+  /** The home pin the geofence is drawn around, kept so a reboot can redraw it. */
+  fun setHomeFence(pinId: String?, lat: Double, lng: Double, radiusM: Float) {
+    prefs.edit()
+      .putString(FENCE_PIN, pinId)
+      .putLong(FENCE_LAT, java.lang.Double.doubleToRawLongBits(lat))
+      .putLong(FENCE_LNG, java.lang.Double.doubleToRawLongBits(lng))
+      .putFloat(FENCE_RADIUS, radiusM)
+      .apply()
+  }
+
+  fun clearHomeFence() {
+    prefs.edit().remove(FENCE_PIN).remove(FENCE_LAT).remove(FENCE_LNG).remove(FENCE_RADIUS).apply()
+  }
+
+  data class HomeFence(val pinId: String?, val lat: Double, val lng: Double, val radiusM: Float)
+
+  fun homeFence(): HomeFence? {
+    if (!prefs.contains(FENCE_LAT)) return null
+    return HomeFence(
+      prefs.getString(FENCE_PIN, null),
+      java.lang.Double.longBitsToDouble(prefs.getLong(FENCE_LAT, 0L)),
+      java.lang.Double.longBitsToDouble(prefs.getLong(FENCE_LNG, 0L)),
+      prefs.getFloat(FENCE_RADIUS, 150f),
+    )
+  }
+
+  /* --------------------------------------------- the current activity */
+
+  /** What Activity Recognition last said he was doing, and when. */
+  fun setActivity(activity: String, atMs: Long) {
+    prefs.edit().putString(ACTIVITY, activity).putLong(ACTIVITY_AT, atMs).apply()
+  }
+
+  /**
+   * The activity a reading taken at `atMs` was taken in: the last transition
+   * reported, if it is not older than an hour. Older than that is not a
+   * reading of now, and null is the honest answer.
+   */
+  fun activityAt(atMs: Long): String? {
+    val at = prefs.getLong(ACTIVITY_AT, 0L)
+    if (at == 0L || atMs - at > 60L * 60_000L || atMs < at - 60_000L) return null
+    return prefs.getString(ACTIVITY, null)
   }
 
   /** The second half of the drain: these reached `positions` and may go. */
@@ -575,6 +695,12 @@ internal class FixStore private constructor(context: Context) {
     private const val WANTED = "wanted"
     private const val WANTED_UNTIL = "wantedUntil"
     private const val LAST_KEPT_AT = "lastKeptAt"
+    private const val FENCE_PIN = "homeFencePin"
+    private const val FENCE_LAT = "homeFenceLat"
+    private const val FENCE_LNG = "homeFenceLng"
+    private const val FENCE_RADIUS = "homeFenceRadius"
+    private const val ACTIVITY = "activity"
+    private const val ACTIVITY_AT = "activityAt"
     private const val LAST_FIX_AT = "lastFixAt"
     private const val STARTS = "starts"
     private const val STARTS_DAY = "startsDay"

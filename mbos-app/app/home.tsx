@@ -24,6 +24,7 @@ import {
   checkOut,
   dayState,
   durationLabel,
+  fakeLocationRefusal,
   runningSince,
   setOverrideReason,
   todayRow,
@@ -56,6 +57,8 @@ import { lastAskedAt } from '../src/native/keepalive';
 import { shouldOfferSetup } from '../src/engines/oem-keepalive';
 import { withinGeofence } from '../src/engines/geo';
 import { fixOf, getFix, type Fix } from '../src/native/location';
+import { HomeTimeCard } from '../src/components/home/HomeTimeCard';
+import { askActivityPermissionOnce } from '../src/sync/field-integrity';
 import { ensureLocationPermission } from '../src/native/permissions';
 import { walkthroughDue } from '../src/data/setup-walkthrough';
 import { NotificationsPrompt } from '../src/components/setup/NotificationsPrompt';
@@ -875,6 +878,12 @@ export default function Home() {
       }
 
       const fix = fixOf(await fixing);
+      const fake = await fakeLocationRefusal(fix);
+      if (fake) {
+        dropShots(selfie.id, meter ? meter.photoId : null);
+        notify(fake, 'error');
+        return;
+      }
 
       const row = await checkIn({
         userId,
@@ -883,6 +892,8 @@ export default function Home() {
         mayOpen: gate.gate,
         homeLocation: base,
       });
+      /* Once per install, right after he tapped: the motion permission. */
+      void askActivityPermissionOnce();
 
       /* AFTER the punch-in, never before: the session is a journey belonging
          to a day that is now open, and a leg written first would have to guess
@@ -1139,6 +1150,12 @@ export default function Home() {
       const radius = await getConfig<number>('mbos.attendance.geofenceRadiusM', 200);
       const base = await getConfig<{ lat: number; lng: number } | null>('mbos.attendance.baseLocation', null);
       const fix = fixOf(await fixing);
+      const fake = await fakeLocationRefusal(fix);
+      if (fake) {
+        dropShots(selfie.id, meter ? meter.photoId : null);
+        notify(fake, 'error');
+        return;
+      }
       const row = await checkIn({ userId, fix, selfieMediaId: selfie.id, mayOpen: gate.gate, homeLocation: base });
       if (row.alreadyRunning) {
         dropShots(selfie.id, meter ? meter.photoId : null);
@@ -1428,6 +1445,9 @@ export default function Home() {
       heroTop={heroIdentity}
       hero={hero}
       contentStyle={{ paddingHorizontal: 14, paddingTop: 14, paddingBottom: 92, gap: 12 }}>
+      {/* Home time: still at home after punching in, back home before
+          punching out, or no home pin yet. See `HomeTimeCard`. */}
+      <HomeTimeCard running={!!day?.running} sessionInAt={day?.sessions.find((x) => x.outAt == null)?.inAt ?? null} />
       {/* ---- whether this phone will record the day at all ----
 
           THE SWITCHES NOBODY WAS EVER SHOWN. Autostart and the OEM battery

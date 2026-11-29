@@ -93,6 +93,20 @@ export type AttendanceDayInput = {
   onApprovedLeave: boolean;
   /** A row in `mbos_holidays` for this day. */
   isHoliday: boolean;
+  /**
+   * HOME TIME, from `home-time-service.ts`: what the trail proves was spent
+   * at home while punched in, past the grace. Taken off the sessions' total.
+   * Zero (or absent) where nothing was measured, where a manager counted it
+   * back, and on leave and holiday days. See
+   * docs/agents/home-time-and-field-integrity.md.
+   */
+  homeDeductSeconds?: number;
+  /**
+   * An open last session the trail shows ended at home, on the PHONE's clock
+   * like the sessions themselves. The session is read as closed here, which
+   * is what gives a day nobody punched out of a verdict at all.
+   */
+  homeClosedAt?: number | null;
 };
 
 export type AttendanceStatus =
@@ -139,15 +153,25 @@ const MAX_DAY_SECONDS = 24 * 60 * 60;
 export function workedSecondsOf(day: AttendanceDayInput): number | null {
   if (day.sessions.length === 0) {
     if (day.checkInAt == null) return 0;
-    if (day.checkOutAt == null) return null;
-    return clampSeconds(day.checkOutAt - day.checkInAt);
+    const out =
+      day.checkOutAt ?? (day.homeClosedAt != null && day.homeClosedAt > day.checkInAt ? day.homeClosedAt : null);
+    if (out == null) return null;
+    return clampSeconds(out - day.checkInAt - Math.max(0, day.homeDeductSeconds ?? 0) * 1000);
   }
 
   /* Milliseconds, like every other figure on the wire here, and rounded to
      seconds once at the end — rounding each session would drift a day of six
      short visits by a few seconds for no reason anybody could explain. */
   let total = 0;
-  for (const session of day.sessions) {
+  const lastIndex = day.sessions.length - 1;
+  for (const [index, raw] of day.sessions.entries()) {
+    /* The trail says the last open stretch ended at home: it closes there,
+       and only there — never an earlier session, never one that began after
+       the instant it names. */
+    const session =
+      raw.outAt == null && index === lastIndex && day.homeClosedAt != null && day.homeClosedAt > raw.inAt
+        ? { inAt: raw.inAt, outAt: day.homeClosedAt }
+        : raw;
     /* Still out there. The day is unmeasured, not short. */
     if (session.outAt == null) return null;
     /* A close at or before its own open measures nothing. It is a clock that
@@ -155,7 +179,9 @@ export function workedSecondsOf(day: AttendanceDayInput): number | null {
        take time OFF a day somebody worked. */
     if (session.outAt > session.inAt) total += session.outAt - session.inAt;
   }
-  return clampSeconds(total);
+  /* Home time comes off the total, never below zero. */
+  const deduct = Math.max(0, day.homeDeductSeconds ?? 0) * 1000;
+  return clampSeconds(total - deduct);
 }
 
 function clampSeconds(millis: number): number {

@@ -387,7 +387,12 @@ Notifications.setNotificationHandler({
    * never arrived. It stays in the
    * notification LIST either way, so it can be found later.
    */
-  handleNotification: async () => {
+  handleNotification: async (n) => {
+    /* A silent "the office changed something" push is for the sync loop and
+       nobody's eyes: nothing is drawn, listed or played for it. */
+    if ((n.request.content.data as { kind?: unknown } | null)?.kind === 'sync') {
+      return { shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false };
+    }
     const ours = bannerCanShow();
     return {
       shouldShowBanner: !ours,

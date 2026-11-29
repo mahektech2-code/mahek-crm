@@ -25,6 +25,7 @@ import {
 import type { RoutineCallConfig } from "@/lib/engines/queue";
 import { today } from "@/lib/recompute";
 import { recomputeAttendanceVerdicts } from "@/lib/services/attendance-verdict-service";
+import { recomputeHomeTime } from "@/lib/services/home-time-service";
 import { recomputeSalesPerformance } from "@/lib/services/performance-service";
 import { isLeadDead } from "@/lib/services/lead-dead-service";
 import { notifyUsers } from "./notify";
@@ -93,6 +94,12 @@ export async function closeOpenVisits(): Promise<Counted> {
  * measured"), and the trail behind it stops at `mbos.location.serviceMaxDayHours`
  * after the stretch began, on the phone and in the positions route alike.
  * A forgotten punch-out is corrected through regularisation, by a person.
+ *
+ * ONE EXCEPTION, and it is not this job coming back: a day the TRAIL shows
+ * ended at the salesman's approved home pin, an hour after he got back, is
+ * read as closed at the minute he got home (`home_closed_at`). It never fires
+ * on the road, so the night traveller above is untouched. See
+ * docs/agents/home-time-and-field-integrity.md.
  */
 
 /**
@@ -460,6 +467,10 @@ export async function mbosNightly(): Promise<Counted> {
     await closeOpenVisits(),
     /* Who each holiday reaches, before anything is judged against it. */
     await rebuildHolidays(),
+    /* Home time before the verdicts, over a week: positions arrive late from
+       a phone that was out of signal, and a day's deduction is only as good
+       as the trail that has reached the office. */
+    await measureHomeTime(7),
     /* AFTER the visit closer above, so what it closed is judged tonight. */
     await rebuildAttendanceVerdicts(),
     await ageLeads(),
@@ -546,7 +557,22 @@ async function sweepSelfies(): Promise<Counted> {
  * today. Anything older than that is the nightly's, which takes no
  * window at all.
  */
+/**
+ * HOME TIME for the last `days` days, today included — see
+ * `home-time-service.ts`. Runs before every verdict pass, because the verdict
+ * reads what this writes.
+ */
+export async function measureHomeTime(days: number): Promise<Counted> {
+  const day = await today();
+  const { read, written, measured } = await recomputeHomeTime({ from: addDays(day, -(days - 1)), to: day });
+  return {
+    recordsAffected: written,
+    detail: `home time: ${written} of ${read} days changed, ${measured} measured from the trail`,
+  };
+}
+
 async function judgeRecentDays(): Promise<Counted> {
+  await measureHomeTime(2);
   const day = await today();
   const { written, read } = await recomputeAttendanceVerdicts({
     from: addDays(day, -1),

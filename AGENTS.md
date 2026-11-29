@@ -308,6 +308,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/mbos-orders-statements-timeline.md` | timeline kinds, order statuses, field order edits, handset statements/customer accounts |
 | `docs/agents/samples-and-lead-qualification-flow.md` | samples, qualifyLead, validation calls, orders on leads |
 | `docs/agents/mbos-travel-punch-and-visits.md` | travel sessions, punch in/out, arrival, check-in radius, check-out, suspect visit cap |
+| `docs/agents/home-time-and-field-integrity.md` | home pins, home time, close-at-home, near-home flag, phone clock skew, location downgrade |
 | `docs/agents/mbos-lead-capture-and-media.md` | lead litres/GST, visit-order linking, bindMbosMedia, lead_manager_id |
 | `docs/agents/roles-access-security-ask.md` | can()/canFor, roles and levels, setAccess, passwords, OTP, team-ask SQL views, smart search, Ask AI |
 | `docs/agents/erp.md` | anything under src/lib/erp or src/app/erp |

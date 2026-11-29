@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, eq, gte, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { db } from "@/db";
 import { mbosAttendanceDays, mbosDevices, mbosPositions } from "@/db/schema";
 import { authenticate } from "@/lib/services/mbos-service";
@@ -147,6 +147,9 @@ function fixId(at: number, lat: number, lng: number): string {
   return `mbos_pos_${at}_${Math.round(lat * 1e6)}_${Math.round(lng * 1e6)}`;
 }
 
+/** What Activity Recognition can say. Anything else is dropped, never stored. */
+const ACTIVITIES = new Set(["still", "walking", "running", "on_bicycle", "in_vehicle", "unknown"]);
+
 export async function POST(request: Request) {
   const auth = await authenticate(request);
   if (!auth.ok) {
@@ -224,6 +227,11 @@ export async function POST(request: Request) {
         lng,
         accuracyM: Number.isFinite(Number(p.accuracyM)) ? Math.round(Number(p.accuracyM)) : null,
         deviceId: auth.principal.deviceId,
+        /* Android's own mark on a reading from a fake-location app: true,
+           false, or absent from a build too old to say. 1/0 from the phone's
+           SQLite are the same answer. */
+        mocked: p.mocked === true || p.mocked === 1 ? true : p.mocked === false || p.mocked === 0 ? false : null,
+        activity: ACTIVITIES.has(String(p.activity)) ? String(p.activity) : null,
       },
     ];
   });
@@ -346,6 +354,43 @@ export async function POST(request: Request) {
       .where(eq(mbosDevices.deviceId, auth.principal.deviceId));
   } catch (error) {
     console.error("mbos positions: device state not recorded", error);
+  }
+
+  /*
+   * LOCATION WEAKENED WHILE PUNCHED IN, and the day says so.
+   *
+   * A salesman can switch MBOS to "while using the app" — or switch location
+   * off — after punching in, and the trail then goes quiet the moment the
+   * phone locks. The FIRST such report on each open day this batch belongs to
+   * is kept, with what it was weakened to: the earliest moment is the one a
+   * manager asks about, and a later report must not move it. Only days still
+   * open: a report after the punch-out is not about that day. A courtesy like
+   * the device state above, so it can never fail the write.
+   */
+  const weakened =
+    state.locationServicesEnabled === false
+      ? "services_off"
+      : state.locationPermission && state.locationPermission !== "always"
+        ? state.locationPermission
+        : null;
+  if (weakened) {
+    try {
+      const openDays = sessions.filter((s) => !s.checkOutAt).map((s) => s.day);
+      if (openDays.length) {
+        await db
+          .update(mbosAttendanceDays)
+          .set({ locationDowngradedAt: new Date(), locationDowngradedTo: weakened })
+          .where(
+            and(
+              eq(mbosAttendanceDays.userId, auth.principal.user.id),
+              inArray(mbosAttendanceDays.day, openDays),
+              isNull(mbosAttendanceDays.locationDowngradedAt),
+            ),
+          );
+      }
+    } catch (error) {
+      console.error("mbos positions: location downgrade not recorded", error);
+    }
   }
 
   if (unfiled) {

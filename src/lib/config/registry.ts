@@ -3587,6 +3587,196 @@ export const SETTINGS = [
     min: 0,
     max: 360,
   },
+  /* --------------------------------------------------------- home time */
+  {
+    key: "mbos.sync.pingEverySeconds",
+    type: "integer",
+    category: "mbos-sync",
+    label: "How often an open app asks whether the office changed anything",
+    description:
+      "Seconds. While MBOS is open on screen, the phone asks the office this often whether anything it holds has changed — one tiny request that reads one row — and pulls only when something has. This is what makes a manager's approval, a reassigned shop or an approved home pin appear on the phone within seconds instead of at the next minute's sync. With the app closed, a silent push does the same job. Zero switches the asking off and leaves the once-a-minute sync.",
+    default: 15,
+    min: 0,
+    max: 300,
+  },
+  {
+    key: "mbos.sync.nudgeThrottleSeconds",
+    type: "integer",
+    category: "mbos-sync",
+    label: "Fewest seconds between two silent refresh pushes to one person",
+    description:
+      "An office change a salesman's phone holds sends that phone a silent push so it refreshes even with the app closed. Several changes inside this many seconds send one push, not several — ten approvals in a row are one refresh.",
+    default: 5,
+    min: 1,
+    max: 300,
+  },
+  {
+    key: "mbos.app.minimumVersion",
+    type: "text",
+    category: "mbos-sync",
+    label: "Oldest MBOS app version allowed to work",
+    description:
+      "An installed app older than this — 1.9.0, say — shows a full-screen \"Update MBOS\" with the download below and does nothing else until it is updated. Builds too old to know about this screen get an update banner on Home instead, and keep recording their day: an app cannot be switched off from here without losing the work already on it. Blank means no version is too old. Set it only after the new APK is published at the link below.",
+    default: "",
+  },
+  {
+    key: "mbos.app.updateUrl",
+    type: "text",
+    category: "mbos-sync",
+    label: "Where an out-of-date phone downloads MBOS",
+    description:
+      "The https link the Update MBOS screen and banner open — the published APK. Without one the screen says to ask the office for the new app.",
+    default: "",
+  },
+  {
+    key: "mbos.attendance.homeNotLeftNudgeMinutes",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Minutes after punch-in before \"you have not left home\"",
+    description:
+      "A salesman still inside his home circle this long after punching in gets one notification on the phone saying the time is not being counted. Zero sends none. Once a day, never repeated.",
+    default: 30,
+    min: 0,
+    max: 240,
+  },
+  {
+    key: "mbos.attendance.homeBackNudgeMinutes",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Minutes back home before \"you are home, punch out\"",
+    description:
+      "A salesman who came home and is still punched in this long gets one notification saying his day is counted only to the minute he got back, and when the app will close it. Zero sends none. Must be shorter than the auto-close minutes.",
+    default: 15,
+    min: 0,
+    max: 240,
+  },
+  {
+    key: "mbos.integrity.fakeLocation",
+    type: "text",
+    category: "mbos-attendance",
+    label: "What a fake-location reading does",
+    description:
+      "Android marks every reading that came from a fake-location (\"mock location\") app. FLAG records it on the day for the manager, with how many readings and when the first was — the day still saves. REFUSE also refuses a punch-in or a shop check-in taken from such a reading, with words, on phones that can tell. Readings from a fake app are never used to measure home time either way.",
+    default: "flag",
+    options: ["flag", "refuse"],
+  },
+  {
+    key: "mbos.integrity.signingCertSha256",
+    type: "text",
+    category: "mbos-attendance",
+    label: "MBOS release signing certificate (SHA-256)",
+    description:
+      "MBOS is a private app, not on Google Play, so Google cannot vouch for it from the Play Store. What it does report is the certificate the installed APK was signed with, and only the office holds the release key, so a modified copy cannot match. Paste the SHA-256 of the release key — keytool prints it as SHA256: AB:CD:… (run keytool -list -v -keystore <your release keystore>), and either spelling is accepted. Several, separated by commas, while moving to a new key. Blank checks only the phone, not the app.",
+    default: "",
+  },
+  {
+    key: "mbos.integrity.playIntegrityProject",
+    type: "text",
+    category: "mbos-attendance",
+    label: "Google Cloud project number for Play Integrity",
+    description:
+      "The NUMBER (not the name) of the Google Cloud project that has the Play Integrity API switched on. MBOS is not on Google Play, so this needs no Play Store listing. With it, the phone asks Google once a day whether it is a genuine, unmodified MBOS on a real, unrooted phone, and the office records the answer on the Handsets screen. The service-account key that lets the office read Google's answer is a secret, set as PLAY_INTEGRITY_SERVICE_ACCOUNT on the server. Blank switches the check off.",
+    default: "",
+  },
+  {
+    key: "mbos.attendance.homeRadiusM",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Home circle radius",
+    description:
+      "Metres around a salesman's approved home pin that count as being at home. A reading counts as HOME only when it lands inside this circle, and as AWAY only when it is outside it even after its own accuracy is taken off — so a wide, drifting reading indoors never makes a man look as if he left. Too small and a big house or a ground-floor shop next door reads as leaving; too large and the lane outside reads as home.",
+    default: 150,
+    min: 50,
+    max: 1000,
+  },
+  {
+    key: "mbos.attendance.homeGraceMinutes",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Minutes at home before it stops counting",
+    description:
+      "At each end of a punched-in stretch, this many minutes at home are still counted — getting ready to leave after punching in, and parking and walking in before punching out. Past it, every minute at home comes off the hours worked. It is taken off each stretch rather than being a cliff, so 16 minutes at home costs 1, not 16.",
+    default: 15,
+    min: 0,
+    max: 120,
+  },
+  {
+    key: "mbos.attendance.homeAutoPunchOutMinutes",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Minutes at home before the day closes itself",
+    description:
+      "A salesman still punched in who has been home this long has his day closed at the minute he got home. On the phone it is a real punch-out; in the office the same instant ends the counted day even if the phone never says so. It fires ONLY at the approved home pin — a man on the road, travelling overnight between cities, is never closed, which is why the old midnight close was removed and this is not it.",
+    default: 60,
+    min: 15,
+    max: 480,
+  },
+  {
+    key: "mbos.attendance.homeMaxGapMinutes",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Longest silence in the trail that still counts as one place",
+    description:
+      "Two readings further apart than this prove nothing about the time between them — the phone was off, out of signal or killed. Such a gap is counted as neither home nor work: it is reported on the day as unaccounted time for the manager to see, and it never stretches a stay at home or a stay away across it.",
+    default: 15,
+    min: 3,
+    max: 120,
+  },
+  {
+    key: "mbos.attendance.homeLeaveConfirmFixes",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Readings outside home that prove he left",
+    description:
+      "How many readings in a row must land outside the home circle before he is taken to have left. One stray reading in a concrete building can land two hundred metres away; two in a row a few seconds apart almost never do by accident. The time he left is the FIRST of them.",
+    default: 2,
+    min: 1,
+    max: 10,
+  },
+  {
+    key: "mbos.attendance.nearHomeKm",
+    type: "decimal",
+    category: "mbos-attendance",
+    label: "Distance from home a field day must reach",
+    description:
+      "Kilometres, straight line from the home pin. A day whose trail never goes this far from home — or goes there for less than the minutes below — is flagged \"stayed near home\", and every visit that day inside the circle is listed for the manager. It FLAGS and does not deduct: the manager decides. Set per salesman on the Home pins screen where somebody's beat really is his own neighbourhood; 0 switches it off.",
+    default: 3,
+    min: 0,
+    max: 100,
+  },
+  {
+    key: "mbos.attendance.nearHomeMinMinutesBeyond",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Minutes a field day must spend past that distance",
+    description:
+      "Riding just past the line and straight back is not a day in the field. The day must spend at least this many minutes in total beyond the near-home distance, counted between consecutive readings both outside it, or it is flagged all the same. Zero means crossing the line once is enough.",
+    default: 60,
+    min: 0,
+    max: 600,
+  },
+  {
+    key: "mbos.attendance.nearHomeBeatShare",
+    type: "decimal",
+    category: "mbos-attendance",
+    label: "Share of planned shops near home that excuses the day",
+    description:
+      "A salesman whose planned shops for the day mostly sit inside his near-home circle is doing his job by staying there. When at least this share of the day's planned stops (with a pin) are inside it, the day is marked exempt rather than flagged. 1 means every planned stop must be near home; 0 would excuse every day, so the minimum is 0.1.",
+    default: 0.5,
+    min: 0.1,
+    max: 1,
+  },
+  {
+    key: "mbos.attendance.clockSkewFlagSeconds",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Phone clock error that is flagged",
+    description:
+      "Every request from the phone says what its clock reads, and the office compares it with its own. A phone further out than this has its day flagged and its times corrected by the difference before home time is worked out — a phone set an hour fast would otherwise show a man leaving home an hour before he did.",
+    default: 120,
+    min: 30,
+    max: 3600,
+  },
   {
     key: "mbos.attendance.missedPunchOutWindowDays",
     type: "integer",
@@ -6711,6 +6901,32 @@ export function checkConsistency(config: Config): string[] {
     problems.push("The half-day hours must be below the hours needed to be present.");
   }
 
+  /* A near-home ring inside the home circle would flag every day that left
+     the house, and the gate must be wide enough that a home-circle reading
+     cannot also be "past the ring". Zero is the switch-off and is allowed. */
+  if (
+    config["mbos.attendance.nearHomeKm"] > 0 &&
+    config["mbos.attendance.nearHomeKm"] * 1000 < config["mbos.attendance.homeRadiusM"] * 4
+  ) {
+    problems.push("The near-home distance must be at least four times the home circle radius (or 0 to switch it off).");
+  }
+  /* The "you are home" reminder has to come before the close it warns of. */
+  if (
+    config["mbos.attendance.homeBackNudgeMinutes"] > 0 &&
+    config["mbos.attendance.homeBackNudgeMinutes"] >= config["mbos.attendance.homeAutoPunchOutMinutes"]
+  ) {
+    problems.push("The \"you are home\" reminder must come before the day closes itself at home.");
+  }
+  const updateUrl = config["mbos.app.updateUrl"].trim();
+  if (updateUrl && !/^https:\/\//.test(updateUrl)) {
+    problems.push("The MBOS download link must start with https://.");
+  }
+  /* The automatic close must outlast the grace, or a man parking his bike is
+     closed before the grace he is owed has run out. */
+  if (config["mbos.attendance.homeAutoPunchOutMinutes"] <= config["mbos.attendance.homeGraceMinutes"]) {
+    problems.push("The day may only close itself at home after the home grace minutes have passed.");
+  }
+
   /* A lightest weight above the heaviest would refuse every empty drum. */
   if (config["erp.drums.minEmptyKg"] >= config["erp.drums.maxEmptyKg"]) {
     problems.push("The lightest empty drum weight must be below the heaviest.");
@@ -7785,6 +8001,24 @@ export type Config = {
   "mbos.attendance.punchOutPromptHour": number;
   "mbos.attendance.punchOutSecondReminderMinutes": number;
   "mbos.attendance.missedPunchOutWindowDays": number;
+  "mbos.attendance.homeRadiusM": number;
+  "mbos.attendance.homeNotLeftNudgeMinutes": number;
+  "mbos.attendance.homeBackNudgeMinutes": number;
+  "mbos.sync.pingEverySeconds": number;
+  "mbos.sync.nudgeThrottleSeconds": number;
+  "mbos.app.minimumVersion": string;
+  "mbos.app.updateUrl": string;
+  "mbos.integrity.fakeLocation": "flag" | "refuse";
+  "mbos.integrity.playIntegrityProject": string;
+  "mbos.integrity.signingCertSha256": string;
+  "mbos.attendance.homeGraceMinutes": number;
+  "mbos.attendance.homeAutoPunchOutMinutes": number;
+  "mbos.attendance.homeMaxGapMinutes": number;
+  "mbos.attendance.homeLeaveConfirmFixes": number;
+  "mbos.attendance.nearHomeKm": number;
+  "mbos.attendance.nearHomeMinMinutesBeyond": number;
+  "mbos.attendance.nearHomeBeatShare": number;
+  "mbos.attendance.clockSkewFlagSeconds": number;
   "mbos.attendance.selfieRequired": boolean;
   "mbos.attendance.selfieRetentionHours": number;
 

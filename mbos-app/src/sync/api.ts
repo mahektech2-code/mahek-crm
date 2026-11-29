@@ -299,6 +299,9 @@ async function request<T>(
     /* The build on every request, so the office sees an upgrade on the first
        sync after it rather than at the next sign-in, which nobody does. */
     'x-mbos-app-version': versionHeader(),
+    /* The phone's clock, so the office can measure how far out it is and
+       correct every fix and punch by it (home-time-service.ts). */
+    'x-mbos-clock': String(Date.now()),
     ...updateStateHeaders(),
     ...(init.headers as Record<string, string> | undefined),
   };
@@ -497,6 +500,7 @@ async function authedForm<T>(
           ...(token ? { authorization: `Bearer ${token}` } : {}),
           'x-mbos-device': await deviceId(),
           'x-mbos-app-version': versionHeader(),
+          'x-mbos-clock': String(Date.now()),
           ...updateStateHeaders(),
         },
         body: build(),
@@ -1196,6 +1200,77 @@ export async function performanceForRange(
   }
 }
 
+/* -------------------------------------------------------------------- ping */
+
+/**
+ * "Has the office changed anything of mine?" — one row read on the far side,
+ * asked every few seconds while the app is open. `changedAt` and `serverTime`
+ * are both on the office's clock, so the caller compares like with like.
+ * Null on any failure: a ping that could not be asked is not a change.
+ */
+export async function ping(): Promise<{ changedAt: number; serverTime: number } | null> {
+  try {
+    const body = await request<{ ok: boolean; changedAt?: number; serverTime?: number }>('/api/mbos/ping', {
+      method: 'GET',
+      timeoutMs: 8_000,
+    });
+    if (!body?.ok || typeof body.changedAt !== 'number' || typeof body.serverTime !== 'number') return null;
+    return { changedAt: body.changedAt, serverTime: body.serverTime };
+  } catch {
+    return null;
+  }
+}
+
+/* --------------------------------------------------------- field integrity */
+
+/** Crossings of the home circle the OS reported. Answers the ids the office filed. */
+export async function postHomeEvents(
+  events: { id: string; kind: string; at: number; lat: number | null; lng: number | null; accuracyM: number | null; pinId: string | null }[],
+): Promise<string[] | null> {
+  try {
+    const body = await request<{ ok: boolean; filed?: string[] }>('/api/mbos/home-events', {
+      method: 'POST',
+      body: JSON.stringify({ events }),
+    });
+    return body?.ok && Array.isArray(body.filed) ? body.filed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the phone can say about itself (the IMEI question). */
+export async function postDeviceFacts(facts: Record<string, unknown>): Promise<boolean> {
+  try {
+    const body = await request<{ ok: boolean }>('/api/mbos/device-facts', { method: 'POST', body: JSON.stringify(facts) });
+    return !!body?.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** A one-time nonce for a Play Integrity request, or null where the office has the check off. */
+export async function integrityNonce(): Promise<{ nonce: string; cloudProject: number } | null> {
+  try {
+    const body = await request<{ ok: boolean; nonce?: string; cloudProject?: number }>('/api/mbos/integrity', { method: 'GET' });
+    return body?.ok && body.nonce && body.cloudProject ? { nonce: body.nonce, cloudProject: body.cloudProject } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function postIntegrity(nonce: string, token: string | null, error: string | null): Promise<boolean> {
+  try {
+    const body = await request<{ ok: boolean }>('/api/mbos/integrity', {
+      method: 'POST',
+      body: JSON.stringify({ nonce, token, error }),
+      timeoutMs: 20_000,
+    });
+    return !!body?.ok;
+  } catch {
+    return false;
+  }
+}
+
 /* --------------------------------------------------------------- last seen */
 
 export async function lastPullAt(): Promise<number> {
@@ -1216,7 +1291,7 @@ export async function markPulled(at = Date.now()): Promise<void> {
  * saying stop, which is an answer rather than a failure.
  */
 export async function postPositions(
-  positions: { id: string; at: number; lat: number; lng: number; accuracyM: number | null }[],
+  positions: { id: string; at: number; lat: number; lng: number; accuracyM: number | null; mocked?: number | boolean | null; activity?: string | null }[],
 ): Promise<{
   ok: boolean;
   stored: number;

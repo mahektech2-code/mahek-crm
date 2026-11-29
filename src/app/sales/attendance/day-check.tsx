@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import type { DayEvidence } from "@/lib/services/day-evidence-service";
 import { DayCheck } from "../people/[id]/day-check";
+import { HomeTimePanel, type HomePanelDay } from "./home-time-panel";
 
 /**
  * THE DAY CHECK, OPENED OVER THE ROLL-CALL IT WAS ASKED FROM.
@@ -38,6 +39,7 @@ export function DayCheckDialog({
   today,
   retentionHours,
   outstanding,
+  home,
 }: {
   salesmanId: string;
   salesmanName: string;
@@ -47,6 +49,8 @@ export function DayCheckDialog({
   retentionHours: number;
   /** How many marks nobody has answered yet, which is what the button says. */
   outstanding: number;
+  /** Home time for this day, off the roll-call's own row. Absent where he never punched in. */
+  home?: HomePanelDay | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -120,6 +124,7 @@ export function DayCheckDialog({
           </span>
         }
       >
+        {home ? <HomeTimePanel day={home} /> : null}
         {state === "loading" || state === "idle" ? (
           <p className="py-10 text-center text-[13px] text-muted">Reading his day…</p>
         ) : state === "failed" ? (

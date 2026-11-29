@@ -1,9 +1,11 @@
 import "server-only";
+import { getConfig } from "@/lib/config/store";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, mbosDevices, mbosRemoteItems } from "@/db/schema";
 import {
   resolveRemote,
+  withUpdateBanner,
   type Audience,
   type RemoteItem,
   type RemoteKind,
@@ -44,11 +46,12 @@ export async function remoteFor(principal: { user: { id: string }; role: string;
       .where(eq(mbosDevices.deviceId, principal.deviceId))
       .limit(1);
     const items = await allRemoteItems();
-    return resolveRemote(
+    const payload = resolveRemote(
       items,
       { userId: principal.user.id, role: principal.role, appVersion: device?.appVersion ?? null },
       Date.now(),
     );
+    return withUpdateBanner(payload, device?.appVersion ?? null, await getConfig());
   } catch (e) {
     console.warn("[mbos] remote items not sent", e);
     return null;
@@ -76,3 +79,5 @@ export async function previewRemoteFor(userId: string): Promise<{ who: Who; payl
   const who: Who = { userId, role: grant.role ?? "associate", appVersion: device?.appVersion ?? null };
   return { who, payload: resolveRemote(await allRemoteItems(), who, Date.now()) };
 }
+
+

@@ -22,6 +22,7 @@ export const ENTITY_LABEL: Record<string, string> = {
   expense_day: 'Day of travel',
   expense_day_submit: 'Day sent for payment',
   notification_read: 'Message read',
+  home_pin: 'Home location',
   travel_leg: 'Journey',
   leave: 'Leave request',
   tour: 'Tour request',

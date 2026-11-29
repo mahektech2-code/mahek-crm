@@ -39,6 +39,12 @@ dependencies {
   // answer.
   implementation 'com.google.android.gms:play-services-location:21.0.1'
   implementation 'androidx.work:work-runtime-ktx:2.9.1'
+  // GOOGLE PLAY INTEGRITY, the one artefact here that is genuinely new: the
+  // signed verdict that this is the published MBOS on a real, unrooted phone,
+  // asked for by `Integrity.kt` and verified by the office, never here.
+  // Geofencing and Activity Recognition need nothing new — both are in
+  // play-services-location above.
+  implementation 'com.google.android.play:integrity:1.4.0'
 }
 
 // NOT PUBLISHED, for the reason the two modules beside it give: the plugin

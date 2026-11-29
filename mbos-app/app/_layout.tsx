@@ -26,6 +26,10 @@ import '../src/sync/trail';
 /* Same reason, for the sync loop's own background task. See
    `sync/background-sync-task.ts`. */
 import '../src/sync/background-sync-task';
+/* And for the silent "the office changed something" push. See
+   `sync/live-refresh.ts`. */
+import '../src/sync/live-refresh';
+import { UpdateGate } from '../src/components/shell/UpdateGate';
 
 /* Called in global scope and deliberately not awaited — that is what its own
    documentation asks for, and awaiting it inside a hook races the first paint. */
@@ -169,6 +173,9 @@ export default function RootLayout() {
             its own frame, and a modal that runs a download must not open as
             several copies, one per screen behind the one he is looking at. */}
         <UpdatePrompt />
+        {/* Over every screen, and over the update card: an app below the
+            office's minimum shows nothing else. See `UpdateGate`. */}
+        <UpdateGate />
         {/* Over every screen, under the lock: a push that lands while the app
             is open is drawn by the app, and never over a locked screen — a
             refusal's reason is not for whoever picked the phone up. */}

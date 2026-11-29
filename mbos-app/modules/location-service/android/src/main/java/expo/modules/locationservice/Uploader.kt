@@ -526,6 +526,10 @@ internal class Uploader(context: Context) {
       item.put("lng", row["lng"])
       val accuracy = row["accuracyM"]
       if (accuracy == null) item.put("accuracyM", JSONObject.NULL) else item.put("accuracyM", accuracy)
+      /* Sent only where the reading could say: absent is "this build cannot
+         tell", which the office stores as null, never as "not fake". */
+      row["mocked"]?.let { item.put("mocked", it) }
+      row["activity"]?.let { item.put("activity", it) }
       positions.put(item)
     }
 

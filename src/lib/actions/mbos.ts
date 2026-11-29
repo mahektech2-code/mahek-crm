@@ -19,6 +19,7 @@ import {
   syncConflicts,
   mbosApprovals,
   mbosAttendanceDays,
+  mbosHomePins,
   mbosConflicts,
   mbosDevices,
   mbosExpenseDays,
@@ -964,6 +965,8 @@ async function dispatchItem(
       return handleExpense(principal, item);
     case "attendance":
       return handleAttendance(principal, item);
+    case "home_pin":
+      return handleHomePin(principal, item);
     case "customer":
       return handleCustomerEdit(principal, item);
     case "leave":
@@ -8032,6 +8035,12 @@ const attendanceSchema = z.object({
             outAt: z.number().nullish(),
             inSelfieId: z.string().nullish(),
             outSelfieId: z.string().nullish(),
+            /* Closed by the phone, not by him: he had been home for the
+               auto-close time (`closeDayAtHome`). Kept on the session so the
+               office can say "closed at home" — see
+               docs/agents/home-time-and-field-integrity.md. */
+            autoClosed: wireBoolean.nullish(),
+            closedBy: z.enum(["home"]).nullish(),
           }),
         )
         .max(12),
@@ -8133,7 +8142,10 @@ async function handleAttendance(
     outAt: x.outAt ?? null,
     inSelfieId: x.inSelfieId ?? null,
     outSelfieId: x.outSelfieId ?? null,
+    ...(x.autoClosed ? { autoClosed: true, closedBy: x.closedBy ?? "home" } : {}),
   }));
+  /* The last close was the phone's, at home, rather than his. */
+  const closedForHim = Boolean(sessions?.length && sessions[sessions.length - 1].outAt != null && sessions[sessions.length - 1].autoClosed);
 
   await db
     .insert(mbosAttendanceDays)
@@ -8237,7 +8249,7 @@ async function handleAttendance(
          * the media queue drains is what fills the two key columns in; the
          * jsonb list holds the ids from the first pass either way.
          */
-        ...(sessions ? { sessions } : {}),
+        ...(sessions ? { sessions, autoCheckedOut: closedForHim } : {}),
         ...(selfieRef(p.selfieId) ? { checkInSelfieId: selfieRef(p.selfieId) } : {}),
         ...(selfieRef(p.checkOutSelfieId)
           ? { checkOutSelfieId: selfieRef(p.checkOutSelfieId) }
@@ -8315,6 +8327,86 @@ async function knownAttachments(
 /** GPS accuracy arrives fractional; the columns it lands in are integers. */
 function round(value: number | null | undefined): number | null {
   return value == null ? null : Math.round(value);
+}
+
+
+/* ----------------------------------------------------------------- home pin */
+
+/**
+ * "I AM AT HOME — SAVE THIS", from the handset: a PROPOSAL, never a pin.
+ *
+ * A working day runs from leaving home to getting back to it, so where home is
+ * decides hours. The handset may only propose; a manager approves on the Home
+ * pins screen, and until then the previous approved pin (or none) stands. A
+ * second proposal withdraws the first rather than queueing behind it — the
+ * newest standing-at-home reading is the one worth a manager's look.
+ *
+ * Refused outright, with words, where the reading is too wide to stand behind:
+ * a pin dropped two hundred metres out would make every morning at home read
+ * as leaving. That costs the salesman a step outside and a second press, and
+ * nothing else — no day hangs off it.
+ */
+const homePinSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  accuracyM: z.number().min(0).max(100_000),
+  landmark: z.string().max(200).nullish(),
+});
+
+async function handleHomePin(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  const parsed = homePinSchema.safeParse(item.payload);
+  if (!parsed.success) return validationRejection(parsed.error);
+  const p = parsed.data;
+
+  const limit = (await getConfig())["mbos.location.gpsAccuracyThresholdM"];
+  if (p.accuracyM > limit) {
+    return {
+      kind: "rejected",
+      value: reject(
+        "validation",
+        `The phone could only place you within ${Math.round(p.accuracyM)} m. Stand near a window or step outside and save again. It needs to be within ${limit} m.`,
+      ),
+    };
+  }
+
+  /* Idempotent: the same proposal arriving twice is one proposal. */
+  const [already] = await db
+    .select({ id: mbosHomePins.id })
+    .from(mbosHomePins)
+    .where(eq(mbosHomePins.id, item.entityId))
+    .limit(1);
+  if (already) return { kind: "accepted", value: { serverId: already.id } };
+
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    await tx
+      .update(mbosHomePins)
+      .set({ status: "withdrawn", decidedAt: now, decidedById: principal.user.id, updatedAt: now })
+      .where(and(eq(mbosHomePins.userId, principal.user.id), eq(mbosHomePins.status, "pending")));
+    await tx.insert(mbosHomePins).values({
+      id: item.entityId,
+      userId: principal.user.id,
+      lat: p.lat,
+      lng: p.lng,
+      accuracyM: Math.round(p.accuracyM),
+      landmark: p.landmark?.trim() || null,
+      source: "handset",
+      status: "pending",
+      proposedAt: now,
+      proposedById: principal.user.id,
+      clientCreatedAt: new Date(item.clientCreatedAt),
+      deviceId: principal.deviceId,
+    });
+  });
+
+  await notifyManagers(
+    principal.user.id,
+    `${principal.user.name} saved a home pin`,
+    "Approve it on Home pins before his home time can be measured.",
+    "/sales/attendance/home-pins",
+  );
+
+  return { kind: "accepted", value: { serverId: item.entityId } };
 }
 
 /* -------------------------------------------------------------------- leave */

@@ -1444,7 +1444,16 @@ test("the book-reconcile field is spelled the same on both sides", () => {
    visiting card, from `leadScan.enabled` and the OpenAI key. */
 /* And `mbos.ai.leadVoice`: whether the same form may offer to be filled from
    what the salesman says, from `leadVoice.enabled` and either model key. */
-const INJECTED = new Set(["mbos.ai.dictation", "mbos.ai.visitAssistant", "mbos.ai.leadScan", "mbos.ai.leadVoice"]);
+/* And `mbos.me.homePin`: not a setting at all but HIS OWN approved home pin
+   and any proposal waiting, from `mbos_home_pins`, sent to him alone. A
+   manager changes it on the Home pins screen, never the Settings screen. */
+const INJECTED = new Set([
+  "mbos.ai.dictation",
+  "mbos.ai.visitAssistant",
+  "mbos.ai.leadScan",
+  "mbos.ai.leadVoice",
+  "mbos.me.homePin",
+]);
 
 test("the voice filler's answer is written under the key the handset reads", () => {
   const server = readFileSync("src/lib/services/mbos-service.ts", "utf8");

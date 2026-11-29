@@ -2,8 +2,9 @@ import React from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
 import { getKv, openDb, resetHandle, setKv } from '../db';
 import { recoverInterrupted, sweepOrphans } from '../sync/queue';
-import { startBackgroundSync, stopBackgroundSync } from '../sync/engine';
+import { startBackgroundSync, stopBackgroundSync, syncNow } from '../sync/engine';
 import { registerBackgroundSync, unregisterBackgroundSync } from '../sync/background-sync-task';
+import { startLiveRefresh, stopLiveRefresh } from '../sync/live-refresh';
 import * as trail from '../sync/trail';
 import { currentSession, sessionOpen, setSessionOpen, type Session } from '../data/session';
 import { loadFeedbackPrefs } from '../data/feedback-prefs';
@@ -118,6 +119,9 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
         /* Never for nobody: a resume after sign-out must not reopen tracking. */
         if (!sessionOpen()) return;
         void resumeTrailIfDayOpen(userId);
+        /* Back on screen: whatever the office changed while he was away is
+           fetched now, not at the next minute's tick. */
+        void syncNow();
         if (backgroundedAt != null && Date.now() - backgroundedAt >= 30 * 60_000) {
           void fetchUpdateQuietly().then((ota) => offerUpdateIfCalm(userId, ota, { force: true }));
         } else {
@@ -143,6 +147,7 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
         } else {
           setSessionOpen(false);
           stopBackgroundSync();
+          stopLiveRefresh();
           void unregisterBackgroundSync();
         }
       },
@@ -190,6 +195,7 @@ function onSessionStarted(s: Session): void {
   setSessionOpen(true);
   startBackgroundSync();
   void registerBackgroundSync();
+  void startLiveRefresh();
   void runDayBoundaryWork(s.user.id).then(() => resumeTrailIfDayOpen(s.user.id));
   /* Half-finished work put back on the screen that took it. An off-plan
      reason is typed on the route screen and spent by a visit two screens

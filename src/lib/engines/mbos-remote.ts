@@ -1,3 +1,5 @@
+import { buildIsBehind } from "../handset-health";
+
 /* ---------------------------------------------------------------------------
  * MBOS REMOTE CONTROL — what the office can change on a salesman's phone
  * without an APK and without an over-the-air bundle.
@@ -275,4 +277,39 @@ export function resolveRemote(items: RemoteItem[], who: Who, nowMs: number): Rem
 
   banners.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
   return { version: `${fnv(parts.join("|")).toString(16)}-${parts.length}`, flags, texts, banners };
+}
+
+/**
+ * AN APP TOO OLD FOR THE UPDATE SCREEN STILL READS BANNERS. A build below
+ * `mbos.app.minimumVersion` that predates the full-screen gate never learns it
+ * should stop, so it is told on Home through the one channel every build since
+ * 0346 already draws. It is not switched off — an app cannot be recalled, and
+ * one refused by the office would sit on a day's work it could not send.
+ */
+export function withUpdateBanner(
+  payload: RemotePayload,
+  appVersion: string | null,
+  config: { "mbos.app.minimumVersion": string; "mbos.app.updateUrl": string },
+): RemotePayload {
+  const minimum = config["mbos.app.minimumVersion"].trim();
+  if (!minimum || buildIsBehind(appVersion, minimum) !== true) return payload;
+  const url = config["mbos.app.updateUrl"].trim();
+  return {
+    ...payload,
+    version: `${payload.version}|update:${minimum}`,
+    banners: [
+      {
+        id: "mbos-update-required",
+        screen: "home",
+        tone: "warn",
+        title: "Update MBOS",
+        body: url
+          ? `This app is older than ${minimum}. Tap to download the new one and install it.`
+          : `This app is older than ${minimum}. Ask the office for the new MBOS app.`,
+        ...(url ? { url } : {}),
+        order: -1000,
+      },
+      ...payload.banners,
+    ],
+  };
 }

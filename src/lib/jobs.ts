@@ -1249,7 +1249,17 @@ export async function runJob(
           "punch-out-reminders",
           async () => {
             const { sendPunchOutReminders } = await import("./services/punch-out-reminder-service");
-            return sendPunchOutReminders();
+            /* Home time rides the same half hour: the office's "home, still
+               punched in" and the close-at-home for a phone that never says so
+               are then never more than thirty minutes stale. Before the
+               reminder, so a day the trail has just closed is not reminded. */
+            const { measureHomeTime } = await import("./mbos-jobs");
+            const { recomputeAttendanceVerdicts } = await import("./services/attendance-verdict-service");
+            const home = await measureHomeTime(1);
+            const day = await today();
+            await recomputeAttendanceVerdicts({ from: day, to: day });
+            const sent = await sendPunchOutReminders();
+            return { recordsAffected: home.recordsAffected + sent.recordsAffected, detail: `${home.detail} · ${sent.detail}` };
           },
           triggeredById,
         ),

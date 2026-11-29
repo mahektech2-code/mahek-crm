@@ -382,6 +382,7 @@ export async function authenticate(
     verified.claims.did,
     reportedVersion(request),
     parseUpdateState(request.headers.get("x-mbos-update-state")),
+    reportedClock(request),
   );
   return principal;
 }
@@ -423,11 +424,30 @@ export function reportedVersion(request: Request): string | null {
  * right to the quarter-minute. It never fails the request it rides on — a
  * heartbeat that could refuse a sync would cost the work to record a time.
  */
+/**
+ * THE PHONE'S CLOCK, as it read when it sent this request: `x-mbos-clock`,
+ * epoch milliseconds. Phone minus server is the error every fix, punch and
+ * visit from that phone carries, and `home-time-service.ts` corrects by it.
+ * Anything that is not a plausible instant is dropped rather than stored — a
+ * header is whatever somebody chose to send.
+ */
+export function reportedClock(request: Request): number | null {
+  const header = request.headers.get("x-mbos-clock");
+  if (!header || !/^\d{12,14}$/.test(header.trim())) return null;
+  const phone = Number(header.trim());
+  const skew = phone - Date.now();
+  /* More than a year out is not a clock, it is garbage. */
+  if (!Number.isFinite(skew) || Math.abs(skew) > 366 * 86_400_000) return null;
+  return Math.max(-2_147_000_000, Math.min(2_147_000_000, Math.round(skew)));
+}
+
 export async function recordHeartbeat(
   deviceId: string,
   version: string | null,
   /** What the phone last decided about the update on offer, when it says. */
   updateState: UpdateState | null = null,
+  /** Phone minus server, from `x-mbos-clock` — see `reportedClock`. */
+  clockSkewMs: number | null = null,
 ): Promise<void> {
   const stateJson = updateState ? JSON.stringify(updateState) : null;
   try {
@@ -436,6 +456,8 @@ export async function recordHeartbeat(
         last_request_at = now(),
         update_state = coalesce(${stateJson}::jsonb, update_state),
         update_state_at = case when ${stateJson}::text is null then update_state_at else now() end,
+        clock_skew_ms = coalesce(${clockSkewMs}::int, clock_skew_ms),
+        clock_skew_at = case when ${clockSkewMs}::int is null then clock_skew_at else now() end,
         app_version_reported_at = case when ${version}::text is null then app_version_reported_at else now() end,
         app_version_changed_at = case
           when ${version}::text is not null and app_version is distinct from ${version}::text then now()
@@ -569,13 +591,48 @@ export function decodeCursor(cursor: string | null | undefined): Date | null {
 
 /* -------------------------------------------------------------- the config */
 
+/** The approved pin and any waiting proposal, in the shape the handset reads. */
+async function homePinForHandset(userId: string): Promise<{
+  approved: { id: string; lat: number; lng: number; landmark: string | null; approvedAt: number } | null;
+  pending: { id: string; proposedAt: number } | null;
+  refused: { id: string; note: string | null; decidedAt: number } | null;
+}> {
+  const rows = (await db.execute<{
+    id: string; lat: number; lng: number; landmark: string | null; status: string;
+    proposedAt: string; decidedAt: string | null; note: string | null;
+  }>(sql`
+    select id, lat, lng, landmark, status,
+           proposed_at as "proposedAt", decided_at as "decidedAt", decision_note as note
+      from mbos_home_pins
+     where user_id = ${userId}
+       and status in ('approved', 'pending', 'refused')
+     order by proposed_at desc
+     limit 5
+  `)) as unknown as {
+    id: string; lat: number; lng: number; landmark: string | null; status: string;
+    proposedAt: string; decidedAt: string | null; note: string | null;
+  }[];
+  const approved = rows.find((r) => r.status === "approved") ?? null;
+  const pending = rows.find((r) => r.status === "pending") ?? null;
+  /* A refusal is news only until something newer was proposed. */
+  const newest = rows[0] ?? null;
+  const refused = newest?.status === "refused" ? newest : null;
+  return {
+    approved: approved
+      ? { id: approved.id, lat: approved.lat, lng: approved.lng, landmark: approved.landmark, approvedAt: new Date(approved.decidedAt!).getTime() }
+      : null,
+    pending: pending ? { id: pending.id, proposedAt: new Date(pending.proposedAt).getTime() } : null,
+    refused: refused ? { id: refused.id, note: refused.note, decidedAt: new Date(refused.decidedAt!).getTime() } : null,
+  };
+}
+
 /**
  * What the handset is allowed to know about configuration: every `mbos.*` key,
  * plus `products.priceSource` — which is not an MBOS setting but decides
  * whether the order form may show a value at all, and a handset that guessed
  * would put a confident wrong figure in front of a customer.
  */
-export async function mbosConfigPayload(): Promise<Record<string, unknown>> {
+export async function mbosConfigPayload(userId?: string): Promise<Record<string, unknown>> {
   const config = (await getConfig()) as unknown as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config)) {
@@ -711,6 +768,15 @@ export async function mbosConfigPayload(): Promise<Record<string, unknown>> {
    */
   const leadVoice = await leadVoiceAvailability().catch(() => null);
   out["mbos.ai.leadVoice"] = { available: leadVoice?.available === true };
+
+  /*
+   * HIS OWN HOME PIN, and nobody else's: the approved one the phone measures
+   * against, and whether a proposal is waiting. ALWAYS sent, null included —
+   * the handset upserts keys, so a pin a manager refused or replaced has to
+   * arrive as its new answer or the phone would go on believing the old one.
+   * Caught: a settings read failing must never fail the bootstrap.
+   */
+  if (userId) out["mbos.me.homePin"] = await homePinForHandset(userId).catch(() => null);
 
   return out;
 }
@@ -1279,7 +1345,7 @@ export async function buildBootstrap(
     // The epoch, so the cache's own `computed_at` gate lets everything through.
     performanceFor(principal.user.id, new Date(0).toISOString()),
     salaryFor(principal.user.id),
-    mbosConfigPayload(),
+    mbosConfigPayload(principal.user.id),
   ]);
   const own = await ownHistory(principal.user.id);
 
@@ -3867,7 +3933,7 @@ export async function buildPull(
       customers: [],
       products: [],
       timeline: [],
-      config: await mbosConfigPayload(),
+      config: await mbosConfigPayload(principal.user.id),
       remote: await remoteFor(principal),
       notifications: [],
       transcripts: [],
@@ -4234,7 +4300,7 @@ export async function buildPull(
     customers: [...changedCustomers.rows, ...missingCustomers] as unknown[],
     products: changedProducts as unknown[],
     timeline: [...newTimeline.rows, ...missingTimeline] as unknown[],
-    config: await mbosConfigPayload(),
+    config: await mbosConfigPayload(principal.user.id),
     remote: await remoteFor(principal),
     notifications: notificationsForWire(freshNotifications) as unknown[],
     transcripts: newTranscripts as unknown[],

@@ -19,6 +19,8 @@ export type Fix = {
   lng: number;
   accuracyM: number;
   at: number;
+  /** Android's own mark: this reading came from a fake-location app. */
+  mocked?: boolean;
 };
 
 export type FixResult =
@@ -148,6 +150,7 @@ export async function getFix(opts: { accuracyThresholdM: number; timeoutMs?: num
       lng: position.coords.longitude,
       accuracyM: Math.round(position.coords.accuracy ?? 9999),
       at: position.timestamp,
+      ...(position.mocked ? { mocked: true } : {}),
     };
 
     /* Worse than the configured threshold is not a valid location — but the
