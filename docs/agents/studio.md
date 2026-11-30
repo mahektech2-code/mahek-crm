@@ -249,3 +249,10 @@ its count read `studio_activities` handed to Kapso, with the status from the
 message row. The CRM's weekly limit counts the Studio's pictures and templates
 to that number, and deliberately not its typed replies, which would otherwise
 block a bill reminder after an ordinary conversation.
+
+**A RECEIVED FILE IS FETCHED, NEVER STORED.** `/api/studio/inbox/media/<id>`
+asks the same gate as the thread and follows the message's link only to
+`api.kapso.ai`; a redirect is followed once without the key. Only a picture, PDF,
+audio or video is shown; anything else downloads. Kapso does not document how
+long its link lasts, and the media id is not stored, so an expired file says so.
+"Load older chats" adds a hundred, to a thousand.

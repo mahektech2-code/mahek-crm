@@ -172,3 +172,43 @@ export async function sendImage(phoneNumberId: string, to: string, mediaId: stri
   });
   return r.ok ? wamidOf(r.data) : r;
 }
+
+/* ------------------------------------------------------------------ received files */
+
+/** The only host a file link is followed to. The link arrives in a webhook, and the request carries our key. */
+const MEDIA_HOST = "api.kapso.ai";
+export const MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+
+export function isKapsoMediaUrl(url: string | null | undefined): boolean {
+  try {
+    const u = new URL(url ?? "");
+    return u.protocol === "https:" && u.hostname === MEDIA_HOST && !u.port && !u.username;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A file somebody sent, from the link Kapso gave with the message. Redirects are followed by hand, once, over https and
+ * WITHOUT the key: wherever Kapso keeps the bytes, the key does not go there.
+ */
+export async function fetchMedia(url: string): Promise<{ ok: true; bytes: Uint8Array; contentType: string } | { ok: false }> {
+  if (!isKapsoMediaUrl(url)) return { ok: false };
+  const key = await readSecret("kapso.apiKey");
+  if (!key) return { ok: false };
+  try {
+    const signal = AbortSignal.timeout(TIMEOUT_MS);
+    let res = await fetchImpl(url, { headers: { "X-API-Key": key }, redirect: "manual", signal, cache: "no-store" });
+    if (res.status >= 300 && res.status < 400) {
+      const next = new URL(res.headers.get("location") ?? "", url);
+      if (next.protocol !== "https:") return { ok: false };
+      res = await fetchImpl(next.toString(), { redirect: "error", signal, cache: "no-store" });
+    }
+    if (!res.ok || Number(res.headers.get("content-length") ?? 0) > MEDIA_MAX_BYTES) return { ok: false };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > MEDIA_MAX_BYTES) return { ok: false };
+    return { ok: true, bytes, contentType: res.headers.get("content-type") ?? "application/octet-stream" };
+  } catch {
+    return { ok: false };
+  }
+}

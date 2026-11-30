@@ -22,6 +22,7 @@ import { POST as uploadRoute } from "@/app/api/studio/forwards/upload/route";
 import { POST as webhook } from "@/app/api/studio/whatsapp/webhook/route";
 import { signBody } from "./domain/inbox-signature";
 import { applyWebhook, connection, getConversation, listConversationRows, resetConnectionCache, resetRefreshThrottle, threadMessages } from "./inbox-service";
+import { GET as mediaRoute } from "@/app/api/studio/inbox/media/[id]/route";
 import { setKapsoFetch } from "./kapso";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
@@ -450,5 +451,47 @@ describe("the preview's pictures are generic and local-only", () => {
     assert.equal((await previewAssetRoute(new Request("http://x/api/studio/inbox/preview-asset?id=pvp-1"))).status, 404);
     const off = await sendPoster({ conversationId: dnd.id, posterId: "pvp-1", caption: "", clientKey: "clientkey-pv14" });
     assert.equal(off.ok, false, "with the preview off a preview picture id is just an unknown poster");
+  });
+});
+
+describe("files received, and older chats", () => {
+  const withFile = (wamid: string, url: string) => {
+    const b = inboundBody(wamid);
+    return { ...b, message: { ...b.message, type: "image", image: {}, kapso: { direction: "inbound", has_media: true, media_url: url } } };
+  };
+  const open = (messageId: string) => mediaRoute(new Request(`http://x/api/studio/inbox/media/${messageId}`), { params: Promise.resolve({ id: messageId }) });
+
+  test("is fetched from Kapso with the key, and the link never reaches the page", async () => {
+    await post("whatsapp.message.received", withFile("wamid.F1", "https://api.kapso.ai/media/abc"), "f1");
+    const [m] = await threadMessages("conv-1", null);
+    assert.equal(m!.hasFile, true);
+    assert.ok(!JSON.stringify(m).includes("api.kapso.ai"));
+    const asked: { url: string; key: string | undefined }[] = [];
+    setKapsoFetch(async (url, init) => {
+      asked.push({ url, key: (init?.headers as Record<string, string> | undefined)?.["X-API-Key"] });
+      return url.includes("/media/abc") ? new Response(null, { status: 302, headers: { location: "https://files.example.com/x" } }) : new Response("<script></script>", { headers: { "Content-Type": "text/html" } });
+    });
+    const res = await open(m!.id);
+    assert.equal(res.status, 200);
+    assert.deepEqual([res.headers.get("Content-Type"), res.headers.get("Content-Disposition")], ["application/octet-stream", "attachment"], "a page is never run here");
+    assert.deepEqual(asked.map((a) => [a.url, Boolean(a.key)]), [["https://api.kapso.ai/media/abc", true], ["https://files.example.com/x", false]]);
+  });
+
+  test("a link anywhere but Kapso is never fetched, and nobody without the Inbox gets a file", async () => {
+    await post("whatsapp.message.received", withFile("wamid.F2", "https://evil.example.com/steal"), "f2");
+    const [m] = await threadMessages("conv-1", null);
+    assert.equal(m!.hasFile, false);
+    const before = calls.length;
+    assert.equal((await open(m!.id)).status, 404);
+    assert.equal(calls.length, before);
+    setTestUser(await makeUser("No Inbox", ["studio.forward"]));
+    assert.equal((await open(m!.id)).status, 404);
+  });
+
+  test("the list holds a hundred, and asking for more brings the older ones", async () => {
+    resetConnectionCache();
+    await db.insert(studioWaConversations).values(Array.from({ length: 130 }, (_, i) => ({ id: `old-${i}`, phoneNumberId: "PN1", phone: `9198200${30000 + i}`, phoneKey: `98200${30000 + i}`, lastMessageAt: new Date(Date.now() - i * 60_000) })));
+    assert.equal((await listConversationRows({ scopeIds: null })).rows.length, 100);
+    assert.equal((await listConversationRows({ scopeIds: null, limit: 200 })).rows.length, 130);
   });
 });
