@@ -12,9 +12,9 @@ import { waLink } from "@/lib/erp/engines/logistics";
 import { conversationForNumber } from "@/lib/studio/inbox-service";
 import { resolveStudioScope } from "@/lib/studio/scope";
 import { err, ok, type Result } from "@/lib/result";
-import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_STATUSES, type ForwardStatus } from "@/lib/studio/domain/forward";
-import { alreadySentTo, getForward } from "@/lib/studio/forward-service";
-import { getRecipient, recipientsByIds } from "@/lib/studio/recipients";
+import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_STATUSES, SEND_CONFIRMED, SEND_LIVE, type ForwardStatus } from "@/lib/studio/domain/forward";
+import { alreadySentTo, forwardSends, getForward } from "@/lib/studio/forward-service";
+import { DEACTIVATED_REASON, getRecipient, recipientsByIds } from "@/lib/studio/recipients";
 
 /* ---------------------------------------------------------------------------
  * Upload & Bulk Forward — the writes. A server action is a URL: every one
@@ -53,13 +53,17 @@ export async function startForward(input: StartInput): Promise<Result<StartResul
   const skipped: { name: string; reason: string }[] = [];
   const usable = checked.ids.filter((id) => {
     const r = byId.get(id)!;
+    if (r.deactivated) {
+      skipped.push({ name: r.company, reason: "Deactivated" });
+      return false;
+    }
     if (r.doNotContact) {
       skipped.push({ name: r.company, reason: "Marked Do Not Contact" });
       return false;
     }
     return true;
   });
-  if (!usable.length) return err("Everybody chosen is marked Do Not Contact, so there is nobody to forward to.");
+  if (!usable.length) return err("Everybody chosen is marked Do Not Contact or deactivated, so there is nobody to forward to.");
 
   const earlier = await alreadySentTo(user.id, forward.sha256, forward.id, usable);
   const { fresh, repeats } = alreadyForwarded(usable, earlier);
@@ -172,16 +176,21 @@ export async function openRecipientChat(recipientId: string, where: "studio" | "
   const { scope } = await resolveScope();
   const rec = await getRecipient(scope.userIds, row.r.customerId);
   if (!rec) return err("The record is no longer in your book, so there is no number to open a chat on.");
+  if (rec.deactivated) return err(DEACTIVATED_REASON);
   if (rec.doNotContact) return err("Marked Do Not Contact — no chat is offered.");
   if (rec.whatsappDnd) return err("They asked not to be messaged on WhatsApp — no chat is offered.");
-  let href = waLink(rec.whatsappPhone, row.caption);
+  /* Where the company number has already sent to them, or may have, the chat still opens (it is how one looks whether it
+     arrived) but with no message written, so opening it does not invite a second send. */
+  const tried = (await forwardSends([recipientId])).get(recipientId)?.status ?? null;
+  const live = tried !== null && SEND_LIVE.includes(tried);
+  let href = waLink(rec.whatsappPhone, live ? "" : row.caption);
   if (!href) return err("There is no usable phone number on their record.");
   /* Whoever holds the Studio Inbox gets their chat there; the app link is what is left for everybody else. */
   if (where === "studio" && (await canOpenModule(user.id, "studio.inbox"))) {
     const conv = await conversationForNumber(rec.whatsappPhone, (await resolveStudioScope()).scope.userIds);
     href = conv ? `/studio/inbox?c=${encodeURIComponent(conv.id)}` : `/studio/inbox?new=${encodeURIComponent(row.r.customerId)}`;
   }
-  if (row.r.status === "pending") {
+  if (row.r.status === "pending" && !live) {
     await db
       .update(studioForwardRecipients)
       .set({ status: "opened", openedAt: new Date() })
@@ -199,6 +208,10 @@ export async function markRecipient(recipientId: string, status: ForwardStatus, 
   if (!row) return err("That recipient was not found.", "not_found");
   if (row.forwardStatus === "cancelled") return err(CANCELLED, "rule_violation");
   if (!canMove(row.r.status as ForwardStatus, status)) return ok(undefined);
+  if (status === "skipped") {
+    const said = (await forwardSends([recipientId])).get(recipientId)?.status ?? null;
+    if (said && SEND_CONFIRMED.includes(said)) return err("This picture has already gone to them from the company number.", "conflict");
+  }
   await db.transaction(async (tx) => {
     await tx
       .update(studioForwardRecipients)

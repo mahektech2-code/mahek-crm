@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { CAPTION_MAX, checkCaption, checkText, mergeStatus, normalizeMessage, parseWebhook, phoneKey, previewOf, sendableNumber, statusOf, windowState, listText, mediaWords } from "./inbox";
+import { isStopMessage, CAPTION_MAX, checkCaption, checkText, mergeStatus, normalizeMessage, parseWebhook, phoneKey, previewOf, sendableNumber, statusOf, windowState, listText, mediaWords } from "./inbox";
 import { signBody, verifySignature } from "./inbox-signature";
 
 describe("inbox — a status only moves forward", () => {
@@ -141,5 +141,14 @@ describe("inbox — webhook signature", () => {
     assert.equal(verifySignature(body, signBody(body, "s"), null), false);
     assert.equal(verifySignature(body, null, "s"), false);
     assert.equal(verifySignature(body, "nothex", "s"), false);
+  });
+});
+
+describe("a request to stop", () => {
+  test("is the whole message, in any case and punctuation", () => {
+    for (const t of ["STOP", "stop.", "  Unsubscribe ", "Band karo!", "mat bhejo", "बंद करो", "मत भेजो"]) assert.equal(isStopMessage(t), true, t);
+  });
+  test("is not a sentence that merely contains it", () => {
+    for (const t of ["machine did not stop", "stop nahi hua", "band karo kal ka order", "ok", ""]) assert.equal(isStopMessage(t), false, t);
   });
 });

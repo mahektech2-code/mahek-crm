@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_MAX, tally, titleProblem, uniqueIds } from "./forward";
+import { bucketOf, pickable, sendStatusOf, alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_MAX, tally, titleProblem, uniqueIds } from "./forward";
 
 describe("forward rules", () => {
   it("refuses an empty recipient list", () => {
@@ -32,5 +32,31 @@ describe("forward rules", () => {
   });
   it("tallies", () => {
     assert.deepEqual(tally(["sent", "sent", "pending", "skipped"]), { pending: 1, opened: 0, sent: 2, skipped: 1, total: 4 });
+  });
+});
+
+describe("which tab somebody is under", () => {
+  it("sent needs the person or Kapso to say so; an opened chat and an unanswered send are not sent", () => {
+    assert.equal(bucketOf("pending", null), "left");
+    assert.equal(bucketOf("opened", null), "incomplete");
+    assert.equal(bucketOf("pending", "unknown"), "incomplete");
+    assert.equal(bucketOf("sent", null), "sent");
+    assert.equal(bucketOf("pending", "delivered"), "sent");
+    assert.equal(bucketOf("pending", "failed"), "failed");
+    assert.equal(bucketOf("skipped", null), "skipped");
+  });
+  it("select all takes only the safe ones; an opened chat is by hand; a live or finished one never", () => {
+    assert.equal(pickable("pending", null), "yes");
+    assert.equal(pickable("pending", "failed"), "yes");
+    assert.equal(pickable("opened", null), "warn");
+    assert.equal(pickable("pending", "unknown"), "no");
+    assert.equal(pickable("pending", "sent"), "no");
+    assert.equal(pickable("sent", null), "no");
+  });
+  it("a failure nobody answered is unknown, a refusal is failed", () => {
+    assert.equal(sendStatusOf("failed", "unreachable", false), "unknown");
+    assert.equal(sendStatusOf("failed", "131047", false), "failed");
+    assert.equal(sendStatusOf("pending", null, false), "pending");
+    assert.equal(sendStatusOf("pending", null, true), "unknown");
   });
 });

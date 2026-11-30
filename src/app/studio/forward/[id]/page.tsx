@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui/primitives";
 import { canOpenModule } from "@/lib/access";
 import { requireUser } from "@/lib/auth";
 import type { ForwardStatus } from "@/lib/studio/domain/forward";
-import { forwardRecipients, getForward, imageUrlOf } from "@/lib/studio/forward-service";
+import { forwardRecipients, forwardSends, getForward, imageUrlOf } from "@/lib/studio/forward-service";
 import { ForwardRun } from "../../_ui/forward-run";
 import { ForwardSetup } from "../../_ui/forward-setup";
 import { CancelForwardButton } from "../../_ui/cancel-buttons";
@@ -20,6 +20,7 @@ export default async function ForwardPage({ params }: { params: Promise<{ id: st
   if (!forward) notFound();
   const imageUrl = imageUrlOf(forward.id);
   const rows = forward.status === "draft" ? [] : await forwardRecipients(forward.id);
+  const sends = await forwardSends(rows.map((r) => r.id));
   const notDone = rows.filter((r) => r.status === "pending" || r.status === "opened").length;
   const sent = rows.filter((r) => r.status === "sent").length;
   return (
@@ -36,7 +37,7 @@ export default async function ForwardPage({ params }: { params: Promise<{ id: st
       {forward.status === "cancelled" && !rows.length ? null : forward.status === "draft" ? (
         <ForwardSetup forwardId={forward.id} title={forward.title} imageUrl={imageUrl} />
       ) : (
-        <ForwardRun title={forward.title} imageUrl={imageUrl} cancelled={forward.status === "cancelled"} forwardId={forward.id} inbox={forward.status === "started" && (await canOpenModule(user.id, "studio.inbox"))} rows={rows.map((r) => ({ id: r.id, company: r.company, place: r.place, status: r.status as ForwardStatus }))} />
+        <ForwardRun title={forward.title} imageUrl={imageUrl} cancelled={forward.status === "cancelled"} forwardId={forward.id} inbox={forward.status === "started" && (await canOpenModule(user.id, "studio.inbox"))} rows={rows.map((r) => ({ id: r.id, company: r.company, place: r.place, status: r.status as ForwardStatus, send: sends.get(r.id) ?? null }))} />
       )}
     </div>
   );

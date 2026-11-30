@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Field, Select, checkboxClass, cx } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { makeBatch } from "@/lib/actions/studio";
 import type { RecipientList } from "@/lib/studio/recipients";
+import { Pager } from "./pager";
 
 /* ---------------------------------------------------------------------------
  * BULK: one design, one language, one greeting, up to fifty people. Anything
@@ -26,6 +27,8 @@ export type BulkDesignOption = {
 
 export type BulkRecipient = { id: string; company: string; contact: string | null; place: string; doNotContact: boolean };
 
+const PAGE = 50;
+
 export function BulkForm(props: { list: RecipientList; designs: BulkDesignOption[]; recipients: BulkRecipient[]; max: number; initialDesign: string | null }) {
   const router = useRouter();
   const toast = useToast();
@@ -36,7 +39,21 @@ export function BulkForm(props: { list: RecipientList; designs: BulkDesignOption
   const [variant, setVariant] = useState(wordings[0]?.id ?? "");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const allOnPage = useMemo(() => props.recipients.slice(0, props.max).map((r) => r.id), [props.recipients, props.max]);
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(props.recipients.length / PAGE));
+  const onPage = props.recipients.slice((Math.min(page, pageCount) - 1) * PAGE, Math.min(page, pageCount) * PAGE);
+  /* Do Not Contact is left to a deliberate tick: a poster may be made for them, but "select all" does not choose them. */
+  const choosable = onPage.filter((r) => !r.doNotContact).map((r) => r.id);
+  const pageTicked = choosable.length > 0 && choosable.every((id) => picked.has(id));
+  const tickPage = (on: boolean) =>
+    setPicked((cur) => {
+      const next = new Set(cur);
+      for (const id of choosable) {
+        if (!on) next.delete(id);
+        else if (next.size < props.max) next.add(id);
+      }
+      return next;
+    });
 
   const toggle = (id: string) =>
     setPicked((cur) => {
@@ -123,15 +140,16 @@ export function BulkForm(props: { list: RecipientList; designs: BulkDesignOption
             <input
               type="checkbox"
               className={checkboxClass}
-              checked={picked.size > 0 && allOnPage.every((id) => picked.has(id))}
-              onChange={(e) => setPicked(e.target.checked ? new Set(allOnPage) : new Set())}
+              checked={pageTicked}
+              disabled={!choosable.length}
+              onChange={(e) => tickPage(e.target.checked)}
             />
-            Tick the first {Math.min(props.max, props.recipients.length)}
+            Select all on this page ({choosable.length})
           </label>
           <span className="text-sm text-muted">{picked.size} ticked</span>
         </div>
         <ul className="max-h-[70vh] divide-y divide-divider overflow-y-auto">
-          {props.recipients.map((r) => (
+          {onPage.map((r) => (
             <li key={r.id}>
               <label className={cx("flex cursor-pointer items-center gap-3 px-4 py-2", picked.has(r.id) ? "bg-brand-soft" : null)}>
                 <input type="checkbox" className={checkboxClass} checked={picked.has(r.id)} onChange={() => toggle(r.id)} disabled={!picked.has(r.id) && picked.size >= props.max} />
@@ -144,6 +162,7 @@ export function BulkForm(props: { list: RecipientList; designs: BulkDesignOption
             </li>
           ))}
         </ul>
+        <Pager page={Math.min(page, pageCount)} pageCount={pageCount} onPage={setPage} />
         {!props.recipients.length ? <p className="px-4 py-6 text-sm text-muted">Nobody to list. Try a different search.</p> : null}
       </Card>
     </div>

@@ -64,6 +64,8 @@ const files = [
   "src/lib/studio/inbox-audit.integration.test.ts",
   // A poster sent as the approved template where WhatsApp takes nothing else: no chat yet, a closed window, the placeholder chat folding into Kapso's, every other safeguard.
   "src/lib/studio/inbox-template.integration.test.ts",
+  // Sending an uploaded poster: past fifty, only the ticked, failures and unanswered sends, deactivated, and STOP.
+  "src/lib/studio/forward-send.integration.test.ts",
   // The Locker: register scope, renewals that supersede, one reminder digest;
   // the vault's dual control, audit-before-plaintext, tamper and break-glass rules.
   "src/lib/locker/register.integration.test.ts",

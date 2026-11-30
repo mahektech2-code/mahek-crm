@@ -20,7 +20,7 @@ import { buildManifest, copyFromDraft, declaredLanguages, nameProblem, nextVersi
 import { istDateKey } from "@/lib/studio/date";
 import { isUniqueViolation } from "@/lib/studio/db-errors";
 import { newDesignId, previewDraft, stageDraftBackground } from "@/lib/studio/designs-service";
-import { audienceOf, getRecipient, recipientsByIds, type RecipientList, isRecipientList } from "@/lib/studio/recipients";
+import { audienceOf, DEACTIVATED_REASON, getRecipient, recipientsByIds, type RecipientList, isRecipientList } from "@/lib/studio/recipients";
 import { prepareRecipe, renderRecipe, type PosterRecipe } from "@/lib/studio/render-service";
 import { getStudioRegistry, validateCandidate } from "@/lib/studio/registry-service";
 import { recordActivity, recordBatchGenerated } from "@/lib/studio/timeline-service";
@@ -79,6 +79,7 @@ export async function makePoster(input: MakePosterInput): Promise<Result<{ id: s
   const { scope } = await resolveScope();
   const target = await getRecipient(scope.userIds, input.customerId);
   if (!target) return err("That lead or customer is not in your book.", "not_found");
+  if (target.deactivated) return err(DEACTIVATED_REASON, "rule_violation");
 
   let product = target.recipient.product;
   if (input.productId === "") product = null;
@@ -206,6 +207,10 @@ export async function makeBatch(input: MakeBatchInput): Promise<Result<{ id: str
     const r = found.get(cid);
     if (!r) {
       skipped.push({ customerId: cid, name: "—", reason: "Not in your book any more." });
+      continue;
+    }
+    if (r.deactivated) {
+      skipped.push({ customerId: cid, name: r.company, reason: "Deactivated" });
       continue;
     }
     if (audienceOf(r.list) !== audience) {
