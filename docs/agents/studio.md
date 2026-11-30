@@ -229,3 +229,10 @@ every record holding the number on WhatsApp DND (which the CRM reads too),
 writes `whatsapp_dnd_events` as "Customer reply" and tells the account's owner.
 It runs on the webhook and on messages a refresh finds new, never on a first
 fill's history.
+
+**A RECEIVED FILE IS FETCHED, NEVER STORED.** `/api/studio/inbox/media/<id>`
+asks the same gate as the thread and follows the message's link only to
+`api.kapso.ai`; a redirect is followed once without the key. Only a picture, PDF,
+audio or video is shown; anything else downloads. Kapso does not document how
+long its link lasts, and the media id is not stored, so an expired file says so.
+"Load older chats" adds a hundred, to a thousand.

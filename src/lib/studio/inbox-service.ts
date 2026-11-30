@@ -472,7 +472,10 @@ async function selectConversations(extra: ReturnType<typeof sql>, limit: number,
   return rows.map((r) => toRow(r, now));
 }
 
-export async function listConversationRows(opts: { q?: string; /** The viewer's reach (`scope.userIds`): null is the whole book. Required — there is no unscoped read. */ scopeIds: string[] | null }): Promise<{ connection: Connection; rows: ConversationRow[] }> {
+export const CONVERSATION_PAGE = 100;
+const CONVERSATION_MAX = 1000;
+
+export async function listConversationRows(opts: { q?: string; /** How many, newest first: one page, or more after "Load older chats". */ limit?: number; /** The viewer's reach (`scope.userIds`): null is the whole book. Required — there is no unscoped read. */ scopeIds: string[] | null }): Promise<{ connection: Connection; rows: ConversationRow[] }> {
   if (previewEnabled()) return { connection: { state: "preview" }, rows: await previewList(opts.q ?? "") };
   const conn = await connection();
   const own = connectedId(conn);
@@ -486,7 +489,8 @@ export async function listConversationRows(opts: { q?: string; /** The viewer's 
   const filter = q
     ? sql`conv.phone_number_id = ${numberId} and (conv.contact_name ilike ${"%" + q + "%"}${byPhone} or m.customer_name ilike ${"%" + q + "%"})`
     : sql`conv.phone_number_id = ${numberId}`;
-  return { connection: conn, rows: await selectConversations(filter, 100, opts.scopeIds) };
+  const limit = Math.min(Math.max(CONVERSATION_PAGE, Math.floor(opts.limit ?? 0) || 0), CONVERSATION_MAX);
+  return { connection: conn, rows: await selectConversations(filter, limit, opts.scopeIds) };
 }
 
 async function storedNumberId(): Promise<string | null> {
@@ -508,7 +512,20 @@ export type MessageView = {
   at: Date;
   sentByName: string | null;
   posterId: string | null;
+  /** There is a file this Inbox can fetch from Kapso for it. The link itself never reaches the page. */
+  hasFile?: boolean;
 };
+
+/** The file link of one message, through a conversation the viewer may see; anything else answers like nothing. */
+export async function messageFile(messageId: string, scopeIds: string[] | null): Promise<{ url: string; type: string } | null> {
+  const [m] = await db
+    .select({ conversationId: studioWaMessages.conversationId, url: studioWaMessages.mediaUrl, type: studioWaMessages.type })
+    .from(studioWaMessages)
+    .where(eq(studioWaMessages.id, messageId))
+    .limit(1);
+  if (!m?.url || !kapso.isKapsoMediaUrl(m.url) || !(await getConversation(m.conversationId, scopeIds))) return null;
+  return { url: m.url, type: m.type };
+}
 
 export async function getConversation(id: string, scopeIds: string[] | null): Promise<ConversationRow | null> {
   if (previewEnabled()) return previewConversation(id);
@@ -530,13 +547,13 @@ export async function threadMessages(conversationId: string, scopeIds: string[] 
   if (!(await getConversation(conversationId, scopeIds))) return [];
   const rows = (await db.execute(sql`
     select * from (
-      select m.id, m.direction, m.type, m.body, m.caption, m.has_media, m.media_type, m.status, m.error_text, m.origin, m.at, m.poster_id, u.name as sent_by_name
+      select m.id, m.direction, m.type, m.body, m.caption, m.has_media, m.media_type, m.status, m.error_text, m.origin, m.at, m.poster_id, m.media_url, u.name as sent_by_name
         from studio_wa_messages m left join users u on u.id = m.sent_by_id
        where m.conversation_id = ${conversationId}
        order by m.at desc, m.id desc limit ${limit}) t
      order by at asc, id asc`)) as unknown as {
     id: string; direction: "inbound" | "outbound"; type: string; body: string | null; caption: string | null; has_media: boolean; media_type: string | null;
-    status: MessageStatus | null; error_text: string | null; origin: string | null; at: Date; poster_id: string | null; sent_by_name: string | null;
+    status: MessageStatus | null; error_text: string | null; origin: string | null; at: Date; poster_id: string | null; media_url: string | null; sent_by_name: string | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -551,6 +568,7 @@ export async function threadMessages(conversationId: string, scopeIds: string[] 
     at: new Date(r.at),
     sentByName: r.sent_by_name,
     posterId: r.poster_id,
+    hasFile: kapso.isKapsoMediaUrl(r.media_url),
   }));
 }
 

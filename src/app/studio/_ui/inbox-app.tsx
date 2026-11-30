@@ -39,6 +39,7 @@ type Msg = {
   at: string;
   sentByName: string | null;
   posterId: string | null;
+  hasFile?: boolean;
 };
 type Snapshot = { connection: PublicConnection; conversations: Conv[]; active: Conv | null; messages: Msg[] };
 type Item = { id: string; title: string; sub?: string; thumb: string };
@@ -47,6 +48,9 @@ type Item = { id: string; title: string; sub?: string; thumb: string };
 type NewChat = { title: string; phone: string; poster: { id: string; thumb: string } | null };
 
 const POLL_MS = 4000;
+/** Chats shown at first, and added by each "Load older chats". */
+const CHAT_PAGE = 100;
+const CHAT_MAX = 1000;
 const newKey = () => `k${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
 
 const dayLabel = (iso: string) => stampDate(iso);
@@ -55,6 +59,7 @@ export function InboxApp({ initial, openId, readyPoster = null, newChat = null }
   const [snap, setSnap] = useState<Snapshot>(initial);
   const [openIdState, setOpenId] = useState<string | null>(openId);
   const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(CHAT_PAGE);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +72,7 @@ export function InboxApp({ initial, openId, readyPoster = null, newChat = null }
 
   const load = useCallback(async (openNow: string | null, query: string) => {
     try {
-      const url = `/api/studio/inbox?c=${encodeURIComponent(openNow ?? "")}&q=${encodeURIComponent(query)}`;
+      const url = `/api/studio/inbox?c=${encodeURIComponent(openNow ?? "")}&q=${encodeURIComponent(query)}&limit=${limit}`;
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as Snapshot & { ok: boolean };
@@ -75,7 +80,7 @@ export function InboxApp({ initial, openId, readyPoster = null, newChat = null }
     } catch {
       /* A poll that fails changes nothing on screen; the next one tries again. */
     }
-  }, []);
+  }, [limit]);
 
   /* Ask again a moment after the search or the open conversation changes, and every few seconds after that. A hidden tab does not ask. */
   useEffect(() => {
@@ -194,6 +199,13 @@ export function InboxApp({ initial, openId, readyPoster = null, newChat = null }
                 ))}
               </ul>
             )}
+            {snap.conversations.length >= limit && limit < CHAT_MAX ? (
+              <div className="p-3">
+                <Button size="sm" variant="ghost" className="w-full" onClick={() => setLimit((n) => n + CHAT_PAGE)}>
+                  Load older chats
+                </Button>
+              </div>
+            ) : null}
           </div>
         </aside>
 
@@ -331,6 +343,27 @@ function NewChatPane({ chat }: { chat: NewChat }) {
   );
 }
 
+/** The file of a message, fetched through the Studio. Kapso may no longer have it, and that is said. */
+function ReceivedFile({ id, type }: { id: string; type: string }) {
+  const [gone, setGone] = useState(false);
+  const src = `/api/studio/inbox/media/${encodeURIComponent(id)}`;
+  if (gone) return <div className="mb-1 rounded-control bg-surface-2 px-3 py-6 text-center text-[12px] text-muted">The file could not be fetched. Open it in WhatsApp.</div>;
+  if (type === "image" || type === "sticker")
+    return (
+      <a href={src} target="_blank" rel="noopener">
+        {/* eslint-disable-next-line @next/next/no-img-element -- streamed from Kapso per viewer */}
+        <img src={src} alt="Picture received" onError={() => setGone(true)} className="mb-1 max-h-60 w-auto rounded-control" />
+      </a>
+    );
+  if (type === "audio") return <audio controls preload="none" src={src} onError={() => setGone(true)} className="mb-1 max-w-full" />;
+  if (type === "video") return <video controls preload="metadata" src={src} onError={() => setGone(true)} className="mb-1 max-h-60 max-w-full rounded-control" />;
+  return (
+    <a href={src} target="_blank" rel="noopener" className="mb-1 block rounded-control bg-surface-2 px-3 py-3 text-[13px] font-medium">
+      📄 Open the file
+    </a>
+  );
+}
+
 function Bubble({ m }: { m: Msg }) {
   const out = m.direction === "outbound";
   return (
@@ -340,6 +373,8 @@ function Bubble({ m }: { m: Msg }) {
           m.posterId ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={/^pv[pf]-\d$/.test(m.posterId) ? `/api/studio/inbox/preview-asset?id=${m.posterId}` : `/api/studio/posters/${encodeURIComponent(m.posterId)}/image?format=jpeg`} alt="Poster sent" className="mb-1 max-h-60 w-auto rounded-control" />
+          ) : m.hasFile ? (
+            <ReceivedFile id={m.id} type={m.type} />
           ) : (
             <div className="mb-1 rounded-control bg-surface-2 px-3 py-6 text-center text-[12px] text-muted">{m.type === "image" ? "📷 Picture" : "Attachment"} — preview not available here</div>
           )
