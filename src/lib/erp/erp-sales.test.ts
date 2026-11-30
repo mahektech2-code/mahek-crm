@@ -656,6 +656,7 @@ describe("the billing view", () => {
       [
         { l: "Total can qty", v: { show: "3", copy: "3" } },
         { l: "Total box qty", v: { show: "1", copy: "1" } },
+        { l: "Total drum qty", v: { show: "0", copy: "0" } },
         { l: "Total weight", v: { show: "7.8 kg", copy: "7.8" } },
       ],
       "3 loose cans of 1.1 kg and one box of 4.5 kg: cans, boxes and weight are not money",

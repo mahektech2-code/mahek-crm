@@ -90,13 +90,13 @@ test("money somebody may not see is not built at all", () => {
   assert.equal(none.rows[0].rate, null);
   assert.equal(none.rows[0].discount, null);
   assert.equal(none.rows[0].amount, null);
-  assert.deepEqual(none.totals.map((t) => t.l), ["Total can qty", "Total box qty"], "no money lines, only the can and box counts");
+  assert.deepEqual(none.totals.map((t) => t.l), ["Total can qty", "Total box qty", "Total drum qty"], "no money lines, only the can, box and drum counts");
   assert.equal(none.rows[0].cans.copy, "10");
   assert.equal(none.rows[0].weight, null);
   assert.ok(!JSON.stringify(none).includes("1000.50"));
   const [rateOnly] = billingSheets([line()], { rates: true, amounts: false });
   assert.equal(rateOnly.rows[0].rate?.copy, "1000.50");
-  assert.deepEqual(rateOnly.totals.map((t) => t.l), ["Total can qty", "Total box qty"]);
+  assert.deepEqual(rateOnly.totals.map((t) => t.l), ["Total can qty", "Total box qty", "Total drum qty"]);
 });
 
 test("a line with no rate is said, and left out of the total", () => {
@@ -263,6 +263,22 @@ test("totals across several orders: loose cans, boxes and weight add up over eve
   assert.equal(total(s, "Total can qty"), "25", "loose cans only: 20 + 5");
   assert.equal(total(s, "Total box qty"), "6", "2 + 1 + 3");
   assert.equal(total(s, "Total weight"), "107.5");
+});
+
+test("total drum qty adds the drum lines, which are then not counted as cans", () => {
+  const [s] = billingSheets(
+    [
+      line({ orderNo: 1, description: "Loose", skuId: "a", qtyCans: 20 }),
+      line({ orderNo: 1, description: "Drum A", skuId: "b", type: "Drum", qtyCans: 2, litresPerCan: 210 }),
+      line({ orderNo: 2, description: "Drum B", skuId: "c", type: "Drum", qtyCans: 3, litresPerCan: 200 }),
+      line({ orderNo: 3, description: "Billed drum", skuId: "d", type: "Drum", qtyCans: 99, billed: true }),
+    ],
+    { rates: false, amounts: false },
+  );
+  assert.equal(total(s, "Total drum qty"), "5", "2 + 3, and the billed line adds nothing");
+  assert.equal(total(s, "Total can qty"), "20");
+  const [none] = billingSheets([line()], { rates: false, amounts: false });
+  assert.equal(total(none, "Total drum qty"), "0");
 });
 
 test("standing instructions sit under the consignee's phone, whole, and never on the buyer", () => {
