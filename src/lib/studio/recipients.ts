@@ -6,6 +6,7 @@ import { scopedToUsers } from "@/lib/access-control";
 import { stageLabel, type LeadStage } from "@/lib/lead-labels";
 import { likePattern, searchTerms } from "@/lib/promo-feed";
 import { frequentProducts } from "@/lib/services/product-service";
+import { sendableNumber, sendKey } from "./domain/inbox";
 import type { Product } from "./domain/product";
 import type { Recipient, RecipientKind } from "./domain/recipient";
 
@@ -45,6 +46,10 @@ export type RecipientRow = {
   doNotContact: boolean;
   /** The account is closed: never offered for a new poster or send; what was already made stays viewable. */
   deactivated: boolean;
+  /** Asked not to be messaged on WhatsApp. */
+  whatsappDnd: boolean;
+  /** Nothing on the record a WhatsApp message could go to. */
+  noNumber: boolean;
 };
 
 export type RecipientDetail = RecipientRow & {
@@ -52,7 +57,6 @@ export type RecipientDetail = RecipientRow & {
   recipient: Recipient;
   /** The number a WhatsApp chat opens on: the WhatsApp number where one is set, else the phone. */
   whatsappPhone: string | null;
-  whatsappDnd: boolean;
   /** What they buy, most often first — offered as the poster's product. */
   products: Product[];
 };
@@ -105,7 +109,26 @@ function shape(r: Raw): RecipientRow {
     stage: kind === "lead" && stage ? stageLabel(stage as LeadStage) : null,
     doNotContact: Boolean(r.doNotContact),
     deactivated: r.status === "deactivated",
+    whatsappDnd: Boolean(r.whatsappDnd),
+    noNumber: !sendableNumber(chatNumber(r)),
   };
+}
+
+/** The WhatsApp number where one is set, else the phone. */
+function chatNumber(r: { phone: unknown; whatsappPhone: unknown }): string | null {
+  return String(r.whatsappPhone ?? "").trim() || String(r.phone ?? "").trim() || null;
+}
+
+/** Which phone each record is reached on, for sending a thing once to a number two records share. Server only. */
+export async function numberKeys(ids: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!ids.length) return out;
+  const rows = await db.select({ id: customers.id, phone: customers.phone, whatsappPhone: customers.whatsappPhone }).from(customers).where(inArray(customers.id, [...ids]));
+  for (const r of rows) {
+    const key = sendKey(chatNumber(r));
+    if (key) out.set(r.id, key);
+  }
+  return out;
 }
 
 export const RECIPIENT_PAGE = 25;
@@ -176,13 +199,11 @@ export async function getRecipient(userIds: string[] | null, id: string): Promis
     seen.add(name.toLowerCase());
     products.push({ id: p.productId, code: p.productId, name });
   }
-  const phone = String(row.whatsappPhone ?? "").trim() || String(row.phone ?? "").trim() || null;
   return {
     ...base,
     audience: audienceOf(base.list),
     recipient: { contact: base.contact, company: base.company, city: base.city, state: base.state, product: products[0] ?? null },
-    whatsappPhone: phone,
-    whatsappDnd: Boolean(row.whatsappDnd),
+    whatsappPhone: chatNumber(row),
     products,
   };
 }

@@ -229,3 +229,12 @@ every record holding the number on WhatsApp DND (which the CRM reads too),
 writes `whatsapp_dnd_events` as "Customer reply" and tells the account's owner.
 It runs on the webhook and on messages a refresh finds new, never on a first
 fill's history.
+
+**ONE PHONE GETS ONE FORWARD, AND A PLACEHOLDER IS NOT A PHONE.**
+`sendableNumber` drops a leading 0 or 00 and answers nothing for one digit
+repeated or 1234567890. A forward leaves out, with the reason shown on the
+confirmation (`previewForward`), anybody on WhatsApp DND, without a usable
+number, or on the same number as somebody chosen before them; the bulk send
+checks the number again, because records change after a list is started. DND and
+no-number rows cannot be ticked in the forward picker. Making a poster for them
+is still allowed.

@@ -7,7 +7,8 @@ import { fileStorage } from "@/lib/storage";
 import { IMAGE_MAX_BYTES } from "@/lib/studio/domain/inbox";
 import { closeUnsureSend, forwardRecipients, forwardSendKey, forwardSends, getForward } from "@/lib/studio/forward-service";
 import { SEND_BATCH, pickable, SEND_LIVE } from "@/lib/studio/domain/forward";
-import { DEACTIVATED_REASON, getRecipient } from "@/lib/studio/recipients";
+import { DEACTIVATED_REASON, getRecipient, numberKeys } from "@/lib/studio/recipients";
+import { sendKey } from "@/lib/studio/domain/inbox";
 import { whatsappServiceState } from "@/lib/services/whatsapp-switch-service";
 import { auditLog } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
@@ -228,6 +229,13 @@ export async function sendForwardToRecipients(forwardId: string, recipientIds?: 
     ? all.filter((r) => want.has(r.id))
     : all.filter((r) => !live(r.id)).sort((a, b) => Number(sends.has(a.id)) - Number(sends.has(b.id))).slice(0, SEND_BATCH);
   if (!rows.length) return err(all.length ? "There is nobody left to send to." : "There is nobody on this list.", "not_found");
+  /* One phone gets one picture, however many records carry it: first, the numbers that already have it, or may. */
+  const numbers = await numberKeys(all.flatMap((r) => (r.customerId ? [r.customerId] : [])));
+  const reached = new Map<string, { id: string; company: string }>();
+  for (const r of all) {
+    const key = r.customerId ? numbers.get(r.customerId) : undefined;
+    if (key && (live(r.id) || r.status === "sent")) reached.set(key, { id: r.id, company: r.company });
+  }
   for (const row of rows) {
     const base = { recipientId: row.id, name: row.company };
     if (live(row.id)) {
@@ -256,12 +264,28 @@ export async function sendForwardToRecipients(forwardId: string, recipientIds?: 
       await notSent(DEACTIVATED_REASON, target.id);
       continue;
     }
+    if (target.doNotContact || target.whatsappDnd) {
+      await notSent(target.doNotContact ? "Marked Do Not Contact." : "They asked not to be messaged on WhatsApp.", target.id);
+      continue;
+    }
+    const number = sendKey(target.whatsappPhone);
+    if (!number) {
+      await notSent("There is no usable phone number on their record.", target.id);
+      continue;
+    }
+    const had = reached.get(number);
+    if (had && had.id !== row.id) {
+      await notSent(`Same number as ${had.company}, which has it or may have.`, target.id);
+      continue;
+    }
     const conv = await conversationForNumber(target.whatsappPhone, scope.userIds);
     if (!conv) {
       await notSent("They have not written to the company number, so there is no open WhatsApp window." + NO_TEMPLATE, target.id);
       continue;
     }
     const r = await sendPosterMessage(user.id, { scopeIds: scope.userIds, activity: { kind: "image", contentName: forward.title, contentRefType: "forward", contentRefId: forward.id, mode: "bulk", batchRef: forward.id, recipient: { customerId: target.id, name: row.company } }, conversationId: conv.id, caption: forward.caption, clientKey: forwardSendKey(row.id, sends.get(row.id)?.attempts ?? 0), posterId: null, image: pic.bytes, mime: pic.mime, filename: `${safe}.${pic.ext}` });
+    /* Short of a plain refusal, this number now has it or may. */
+    if (r.ok || (await forwardSends([row.id])).get(row.id)?.status === "unknown") reached.set(number, { id: row.id, company: row.company });
     if (r.ok) outcomes.push({ ...base, outcome: "sent", reason: null });
     else outcomes.push({ ...base, outcome: r.code === "rule_violation" || r.code === "not_found" ? "skipped" : "failed", reason: r.code === "rule_violation" && /24 hours/.test(r.error) ? r.error + NO_TEMPLATE : r.error });
   }
