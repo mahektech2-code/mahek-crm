@@ -6,6 +6,7 @@ import { canOpenModule } from "@/lib/access";
 import { resolveScope } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
 import { waLink } from "@/lib/erp/engines/logistics";
+import { sendableNumber } from "@/lib/studio/domain/inbox";
 import { stamp } from "@/lib/format";
 import { downloadFilename } from "@/lib/studio/domain/caption";
 import { LANGUAGE_NAMES, type Language } from "@/lib/studio/domain/language";
@@ -35,7 +36,7 @@ export default async function PosterPage({ params }: { params: Promise<{ id: str
   ]);
   const t = registry.getVersion(poster.templateId, poster.templateVersion);
   const caption = t ? captionFor(poster, t.manifest.category) : null;
-  const whatsappHref = recipient && !recipient.deactivated && !recipient.doNotContact && !recipient.whatsappDnd ? waLink(recipient.whatsappPhone, caption ?? "") : null;
+  const whatsappHref = recipient && !recipient.deactivated && !recipient.doNotContact && !recipient.whatsappDnd && sendableNumber(recipient.whatsappPhone) ? waLink(sendableNumber(recipient.whatsappPhone), caption ?? "") : null;
   const whatsappBlocked = !recipient
     ? "The record this poster was made for is no longer in your book, so there is no number to open a chat on."
     : recipient.deactivated

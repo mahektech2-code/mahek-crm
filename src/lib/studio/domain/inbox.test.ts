@@ -37,6 +37,9 @@ describe("inbox — two spellings of one mobile are one key", () => {
     assert.equal(sendableNumber("9820011111"), "919820011111");
     assert.equal(sendableNumber("+91 98200 11111"), "919820011111");
     assert.equal(sendableNumber("123"), null);
+    assert.equal(sendableNumber("09820011111"), "919820011111", "a leading 0 is dialling, not part of the number");
+    assert.equal(sendableNumber("00919820011111"), "919820011111");
+    for (const fake of ["0000000000", "9999999999", "1234567890", "+91 00000 00000"]) assert.equal(sendableNumber(fake), null, fake);
   });
 });
 

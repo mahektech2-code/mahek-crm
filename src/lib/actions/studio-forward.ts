@@ -14,7 +14,8 @@ import { resolveStudioScope } from "@/lib/studio/scope";
 import { err, ok, type Result } from "@/lib/result";
 import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_STATUSES, SEND_CONFIRMED, SEND_LIVE, type ForwardStatus } from "@/lib/studio/domain/forward";
 import { alreadySentTo, forwardSends, getForward } from "@/lib/studio/forward-service";
-import { DEACTIVATED_REASON, getRecipient, recipientsByIds } from "@/lib/studio/recipients";
+import { sendableNumber } from "@/lib/studio/domain/inbox";
+import { DEACTIVATED_REASON, getRecipient, numberKeys, recipientsByIds, type RecipientRow } from "@/lib/studio/recipients";
 
 /* ---------------------------------------------------------------------------
  * Upload & Bulk Forward — the writes. A server action is a URL: every one
@@ -28,6 +29,59 @@ async function guard() {
   const user = await requireUser();
   if (!(await canOpenModule(user.id, "studio.forward"))) return null;
   return user;
+}
+
+const NOT_IN_BOOK = "Some of those people are not in your book. Choose from your own list and try again.";
+type LeftOut = { id: string; name: string; reason: string };
+
+/**
+ * Who of those chosen a forward can go to, and why not for the rest: closed or Do Not Contact, asked not to be
+ * messaged on WhatsApp, no usable number, or the same number as somebody chosen before them (one phone gets one
+ * picture). Null where any of them is not in the asker's book: out of scope is simply absent, so a request naming
+ * one is refused whole and a tampered request cannot half-run.
+ */
+async function whoCanBeSent(ids: string[]): Promise<{ usable: string[]; skipped: LeftOut[]; byId: Map<string, RecipientRow> } | null> {
+  const { scope } = await resolveScope();
+  const found = await recipientsByIds(scope.userIds, ids);
+  if (found.length !== ids.length) return null;
+  const byId = new Map(found.map((r) => [r.id, r]));
+  const numbers = await numberKeys(ids);
+  const taken = new Map<string, string>();
+  const usable: string[] = [];
+  const skipped: LeftOut[] = [];
+  for (const id of ids) {
+    const r = byId.get(id)!;
+    const number = numbers.get(id);
+    const reason = r.deactivated
+      ? "Deactivated"
+      : r.doNotContact
+        ? "Marked Do Not Contact"
+        : r.whatsappDnd
+          ? "Asked not to be messaged on WhatsApp"
+          : !number
+            ? "No usable phone number"
+            : taken.has(number)
+              ? `Same number as ${taken.get(number)}`
+              : null;
+    if (reason) {
+      skipped.push({ id, name: r.company, reason });
+      continue;
+    }
+    taken.set(number!, r.company);
+    usable.push(id);
+  }
+  return { usable, skipped, byId };
+}
+
+/** Who would be left out if a forward to these people were started now, for the confirmation. Writes nothing. */
+export async function previewForward(customerIds: string[]): Promise<Result<{ leftOut: LeftOut[] }>> {
+  const user = await guard();
+  if (!user) return err("You do not have this part of the Studio.", "not_permitted");
+  const checked = checkRecipientIds(customerIds ?? []);
+  if (!checked.ok) return err(checked.error);
+  const sorted = await whoCanBeSent(checked.ids);
+  if (!sorted) return err(NOT_IN_BOOK, "not_permitted");
+  return ok({ leftOut: sorted.skipped });
 }
 
 export type StartInput = { forwardId: string; customerIds: string[]; caption: string; includeRepeats?: boolean };
@@ -44,26 +98,10 @@ export async function startForward(input: StartInput): Promise<Result<StartResul
   const checked = checkRecipientIds(input.customerIds ?? []);
   if (!checked.ok) return err(checked.error);
 
-  const { scope } = await resolveScope();
-  const found = await recipientsByIds(scope.userIds, checked.ids);
-  const byId = new Map(found.map((r) => [r.id, r]));
-  /* Anything out of scope is simply absent. A request naming one is refused whole, so a tampered request cannot half-run. */
-  if (found.length !== checked.ids.length) return err("Some of those people are not in your book. Choose from your own list and try again.", "not_permitted");
-
-  const skipped: { name: string; reason: string }[] = [];
-  const usable = checked.ids.filter((id) => {
-    const r = byId.get(id)!;
-    if (r.deactivated) {
-      skipped.push({ name: r.company, reason: "Deactivated" });
-      return false;
-    }
-    if (r.doNotContact) {
-      skipped.push({ name: r.company, reason: "Marked Do Not Contact" });
-      return false;
-    }
-    return true;
-  });
-  if (!usable.length) return err("Everybody chosen is marked Do Not Contact or deactivated, so there is nobody to forward to.");
+  const sorted = await whoCanBeSent(checked.ids);
+  if (!sorted) return err(NOT_IN_BOOK, "not_permitted");
+  const { usable, skipped, byId } = sorted;
+  if (!usable.length) return err("None of the people chosen can be sent to, so there is nobody to forward to.");
 
   const earlier = await alreadySentTo(user.id, forward.sha256, forward.id, usable);
   const { fresh, repeats } = alreadyForwarded(usable, earlier);
@@ -183,7 +221,8 @@ export async function openRecipientChat(recipientId: string, where: "studio" | "
      arrived) but with no message written, so opening it does not invite a second send. */
   const tried = (await forwardSends([recipientId])).get(recipientId)?.status ?? null;
   const live = tried !== null && SEND_LIVE.includes(tried);
-  let href = waLink(rec.whatsappPhone, live ? "" : row.caption);
+  const to = sendableNumber(rec.whatsappPhone);
+  let href = to ? waLink(to, live ? "" : row.caption) : null;
   if (!href) return err("There is no usable phone number on their record.");
   /* Whoever holds the Studio Inbox gets their chat there; the app link is what is left for everybody else. */
   if (where === "studio" && (await canOpenModule(user.id, "studio.inbox"))) {
@@ -231,7 +270,7 @@ export async function markRecipient(recipientId: string, status: ForwardStatus, 
   return ok(undefined);
 }
 
-export type PickRow = { id: string; company: string; contact: string | null; place: string; doNotContact: boolean };
+export type PickRow = { id: string; company: string; contact: string | null; place: string; doNotContact: boolean; whatsappDnd: boolean; noNumber: boolean };
 
 /** The picker's list, read through the same scope as every other Studio list. No phone number leaves the server. */
 export async function searchRecipients(list: string, q: string, page = 1): Promise<Result<{ rows: PickRow[]; total: number; pageCount: number }>> {
@@ -242,7 +281,7 @@ export async function searchRecipients(list: string, q: string, page = 1): Promi
   const { scope } = await resolveScope();
   const res = await listRecipients({ userIds: scope.userIds, list, q: q.slice(0, 80), page, pageSize: 50 });
   return ok({
-    rows: res.rows.map((r) => ({ id: r.id, company: r.company, contact: r.contact, place: [r.city, r.state].filter(Boolean).join(", "), doNotContact: r.doNotContact })),
+    rows: res.rows.map((r) => ({ id: r.id, company: r.company, contact: r.contact, place: [r.city, r.state].filter(Boolean).join(", "), doNotContact: r.doNotContact, whatsappDnd: r.whatsappDnd, noNumber: r.noNumber })),
     total: res.total,
     pageCount: res.pageCount,
   });

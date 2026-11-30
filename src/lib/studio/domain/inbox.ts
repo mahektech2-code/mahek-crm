@@ -56,12 +56,25 @@ export function phoneKey(raw: string | null | undefined): string | null {
   return d.length >= 10 ? d.slice(-10) : null;
 }
 
-/** The number a message is sent to: country code included, digits only. A bare ten-digit Indian number gets 91. */
+/** Typed to fill a required box: one digit repeated, or the digits in order. Nobody answers these. */
+const isPlaceholderNumber = (ten: string): boolean => /^(\d)\1{9}$/.test(ten) || ten === "1234567890" || ten === "0123456789";
+
+/**
+ * The number a message is sent to: country code included, digits only. A bare ten-digit Indian number gets 91, a
+ * leading 0 (or 00) is how a number is dialled and not part of it, and a placeholder is no number at all.
+ */
 export function sendableNumber(raw: string | null | undefined): string | null {
-  const d = digitsOnly(raw);
+  const d = digitsOnly(raw).replace(/^0+/, "");
+  if (isPlaceholderNumber(d.slice(-10))) return null;
   if (d.length === 10) return `91${d}`;
   if (d.length >= 11 && d.length <= 15) return d;
   return null;
+}
+
+/** The key by which two records are the same phone, for sending once to it; null where there is no usable number. */
+export function sendKey(raw: string | null | undefined): string | null {
+  const to = sendableNumber(raw);
+  return to ? phoneKey(to) : null;
 }
 
 /* ------------------------------------------------------------------ window */
