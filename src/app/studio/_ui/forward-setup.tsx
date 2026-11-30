@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Textarea, checkboxClass, cx } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
-import { searchRecipients, startForward, type PickRow } from "@/lib/actions/studio-forward";
+import { previewForward, searchRecipients, startForward, type PickRow } from "@/lib/actions/studio-forward";
 import { CAPTION_MAX, FORWARD_MAX } from "@/lib/studio/domain/forward";
 import { Pager } from "./pager";
 
@@ -22,6 +22,9 @@ const LISTS = [
   { id: "lost", label: "Lost leads" },
 ] as const;
 
+/** Why somebody on the list cannot be ticked, or null. */
+const blocked = (r: PickRow): string | null => (r.doNotContact ? "Do not contact" : r.whatsappDnd ? "WhatsApp DND" : r.noNumber ? "No number" : null);
+
 export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string; title: string; imageUrl: string }) {
   const router = useRouter();
   const toast = useToast();
@@ -37,6 +40,7 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
   const [step, setStep] = useState<"choose" | "confirm">("choose");
   const [busy, setBusy] = useState(false);
   const [repeats, setRepeats] = useState<{ id: string; name: string }[] | null>(null);
+  const [leftOut, setLeftOut] = useState<{ id: string; name: string; reason: string }[]>([]);
 
   const load = useCallback(async (l: string, query: string, at: number) => {
     setLoading(true);
@@ -54,7 +58,7 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
     return () => clearTimeout(t);
   }, [list, q, page, load]);
 
-  const choosable = rows.filter((r) => !r.doNotContact);
+  const choosable = rows.filter((r) => !blocked(r));
   const pageTicked = choosable.length > 0 && choosable.every((r) => picked.has(r.id));
   /** Ticks or unticks everybody on this page; what was ticked on other pages stays. */
   const tickPage = (on: boolean) =>
@@ -81,6 +85,16 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
       return next;
     });
 
+  /** The confirmation says who would be left out BEFORE anything is started. */
+  async function review() {
+    setBusy(true);
+    const res = await previewForward([...picked.keys()]);
+    setBusy(false);
+    if (!res.ok) return void toast.push(res.error, "error");
+    setLeftOut(res.data.leftOut);
+    setStep("confirm");
+  }
+
   async function start(includeRepeats: boolean) {
     setBusy(true);
     const res = await startForward({ forwardId, customerIds: [...picked.keys()], caption, includeRepeats });
@@ -92,6 +106,8 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
   }
 
   const chosen = [...picked.values()];
+  const out = new Set(leftOut.map((r) => r.id));
+  const going = chosen.filter((r) => !out.has(r.id));
 
   if (step === "confirm") {
     return (
@@ -103,16 +119,28 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
         <Card className="flex flex-col gap-3 p-4">
           <div className="text-base font-semibold text-ink">Confirm</div>
           <p className="text-sm text-ink">
-            Forward <b>{title}</b> to <b data-testid="confirm-count">{chosen.length}</b> {chosen.length === 1 ? "person" : "people"}. The same picture goes to everyone, unchanged.
+            Forward <b>{title}</b> to <b data-testid="confirm-count">{going.length}</b> {going.length === 1 ? "person" : "people"}. The same picture goes to everyone, unchanged.
           </p>
           <p className="text-[13px] text-muted">MahekOne will not send anything. You will get a list: for each person, open their chat, attach the poster and send it yourself, then mark it done.</p>
           <ul className="max-h-[32vh] divide-y divide-divider overflow-y-auto rounded-control border border-line">
-            {chosen.map((r) => (
+            {going.map((r) => (
               <li key={r.id} className="px-3 py-1.5 text-sm">
                 {r.company} <span className="text-muted">{r.place}</span>
               </li>
             ))}
           </ul>
+          {leftOut.length ? (
+            <div className="rounded-control border border-warn-line bg-warn-soft p-3 text-sm" data-testid="left-out">
+              <b>Left out ({leftOut.length}):</b>
+              <ul className="mt-1 max-h-[20vh] overflow-y-auto">
+                {leftOut.map((r) => (
+                  <li key={r.id}>
+                    {r.name} — {r.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {repeats ? (
             <div className="rounded-control border border-warn-line bg-warn-soft p-3 text-sm" data-testid="repeat-warning">
               <b>You already forwarded this same poster to:</b> {repeats.map((r) => r.name).join(", ")}.
@@ -130,8 +158,8 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
             <Button onClick={() => setStep("choose")} disabled={busy}>
               Back
             </Button>
-            <Button variant="primary" onClick={() => void start(false)} disabled={busy || !chosen.length}>
-              {busy ? "Starting…" : `Start forwarding to ${chosen.length}`}
+            <Button variant="primary" onClick={() => void start(false)} disabled={busy || !going.length}>
+              {busy ? "Starting…" : `Start forwarding to ${going.length}`}
             </Button>
           </div>
         </Card>
@@ -170,7 +198,7 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
             <p className="text-[13px] text-muted">Nobody chosen yet.</p>
           )}
         </div>
-        <Button variant="primary" onClick={() => setStep("confirm")} disabled={!chosen.length}>
+        <Button variant="primary" onClick={() => void review()} disabled={busy || !chosen.length}>
           Review and confirm
         </Button>
         <p className="text-[12.5px] text-muted">Up to {FORWARD_MAX} people at a time, from your own book.</p>
@@ -207,12 +235,12 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
           {rows.map((r) => (
             <li key={r.id}>
               <label className={cx("flex cursor-pointer items-center gap-3 px-4 py-2", picked.has(r.id) ? "bg-brand-soft" : null)}>
-                <input type="checkbox" className={checkboxClass} checked={picked.has(r.id)} onChange={() => toggle(r)} disabled={r.doNotContact} />
+                <input type="checkbox" className={checkboxClass} checked={picked.has(r.id)} onChange={() => toggle(r)} disabled={Boolean(blocked(r))} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-ink">{r.company}</span>
                   <span className="block truncate text-[12.5px] text-muted">{[r.contact, r.place].filter(Boolean).join(" · ") || "—"}</span>
                 </span>
-                {r.doNotContact ? <Badge tone="danger">Do not contact</Badge> : null}
+                {blocked(r) ? <Badge tone={blocked(r) === "No number" ? "warn" : "danger"}>{blocked(r)}</Badge> : null}
               </label>
             </li>
           ))}
