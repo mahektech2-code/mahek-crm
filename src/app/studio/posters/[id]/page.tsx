@@ -9,7 +9,7 @@ import { waLink } from "@/lib/erp/engines/logistics";
 import { stamp } from "@/lib/format";
 import { downloadFilename } from "@/lib/studio/domain/caption";
 import { LANGUAGE_NAMES, type Language } from "@/lib/studio/domain/language";
-import { DNC_WARNING, getRecipient } from "@/lib/studio/recipients";
+import { DEACTIVATED_REASON, DNC_WARNING, getRecipient } from "@/lib/studio/recipients";
 import { conversationForNumber, posterTemplateConfig } from "@/lib/studio/inbox-service";
 import { resolveStudioScope } from "@/lib/studio/scope";
 import { getStudioRegistry } from "@/lib/studio/registry-service";
@@ -35,9 +35,11 @@ export default async function PosterPage({ params }: { params: Promise<{ id: str
   ]);
   const t = registry.getVersion(poster.templateId, poster.templateVersion);
   const caption = t ? captionFor(poster, t.manifest.category) : null;
-  const whatsappHref = recipient && !recipient.doNotContact && !recipient.whatsappDnd ? waLink(recipient.whatsappPhone, caption ?? "") : null;
+  const whatsappHref = recipient && !recipient.deactivated && !recipient.doNotContact && !recipient.whatsappDnd ? waLink(recipient.whatsappPhone, caption ?? "") : null;
   const whatsappBlocked = !recipient
     ? "The record this poster was made for is no longer in your book, so there is no number to open a chat on."
+    : recipient.deactivated
+      ? DEACTIVATED_REASON
     : recipient.doNotContact
       ? "Marked Do Not Contact — no chat is offered."
       : recipient.whatsappDnd
@@ -52,7 +54,7 @@ export default async function PosterPage({ params }: { params: Promise<{ id: str
   let templateSend = false;
   /* Where the Inbox cannot send yet, the chat button still opens in the Studio rather than leaving for WhatsApp. */
   let studioChatHref: string | null = null;
-  if (recipient && !recipient.doNotContact && !recipient.whatsappDnd && (await canOpenModule(user.id, "studio.inbox"))) {
+  if (recipient && !recipient.deactivated && !recipient.doNotContact && !recipient.whatsappDnd && (await canOpenModule(user.id, "studio.inbox"))) {
     const studio = await resolveStudioScope();
     const conv = await conversationForNumber(recipient.whatsappPhone, studio.scope.userIds);
     const template = await posterTemplateConfig();

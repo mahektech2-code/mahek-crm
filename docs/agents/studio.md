@@ -191,3 +191,34 @@ uploader may Cancel forward (`cancelForward`, draft or started): status
 `openRecipientChat` / `markRecipient` refuse. `alreadySentTo` counts cancelled
 forwards too, so somebody already sent the same picture is still a repeat. Both
 dialogs are `ConfirmDialog`s that say what already went stays gone.
+
+**A BULK SEND GOES TO WHO WAS TICKED, AND EACH PERSON'S SEND IS READ BACK FROM
+THE INBOX.** `sendForwardToRecipients(forwardId, recipientIds?)` takes at most
+`SEND_BATCH` (50). With nobody named it leaves out everybody with a live send
+BEFORE taking the fifty, never-tried first: it used to take the first fifty rows
+every time, so a longer list never reached the rest. A send is reserved under
+the client key `fwd-<recipient>`, and `fwd-<recipient>-<n>` for the n-th retry
+after a refusal (`forwardSendKey`), so two presses at once make one message and
+a refused send can be tried again — one fixed key answered "Sent" for a send
+that had failed. Nothing is stored per recipient: `forwardSends` reads it.
+
+**NO ANSWER IS NOT A FAILURE.** A timeout, a dropped line, a 5xx or a missing
+message id on the SEND (never on the picture upload) is `unknown`
+(`UNSURE_CODES`): nothing goes to them again until the sender presses "It did
+not arrive" (`markSendNotArrived`). The forward screen's tabs are `bucketOf`:
+"Sent" needs Kapso or the person to say so, an opened chat alone is "Not
+confirmed", and an opened chat is sent to only when ticked by hand. A chat may
+still be opened for somebody already sent to, with no message written.
+
+**A DEACTIVATED CUSTOMER GETS NOTHING NEW.** Not listed in the Studio's pickers,
+skipped with the reason by a new poster, a bulk run, a forward, the bulk send,
+the poster send and the poster template. What was already made stays viewable,
+and a free-text reply or a picture attached inside an Inbox chat is not blocked.
+
+**A REPLY THAT IS ONLY "STOP" IS AN OPT-OUT.** `isStopMessage` takes the WHOLE
+message (stop, unsubscribe, band karo, mat bhejo, बंद करो, मत भेजो), never a
+sentence containing it. `optOut`, in the inbound message's own transaction, puts
+every record holding the number on WhatsApp DND (which the CRM reads too),
+writes `whatsapp_dnd_events` as "Customer reply" and tells the account's owner.
+It runs on the webhook and on messages a refresh finds new, never on a first
+fill's history.

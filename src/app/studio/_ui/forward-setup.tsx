@@ -6,6 +6,7 @@ import { Badge, Button, Card, Input, Textarea, checkboxClass, cx } from "@/compo
 import { useToast } from "@/components/ui/toast";
 import { searchRecipients, startForward, type PickRow } from "@/lib/actions/studio-forward";
 import { CAPTION_MAX, FORWARD_MAX } from "@/lib/studio/domain/forward";
+import { Pager } from "./pager";
 
 /* ---------------------------------------------------------------------------
  * CHOOSE, REVIEW, CONFIRM. The poster is fixed; what is chosen here is who it
@@ -28,6 +29,8 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<PickRow[]>([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageCount, setPageCount] = useState(1);
   const [loading, setLoading] = useState(false);
   const [picked, setPicked] = useState<Map<string, PickRow>>(new Map());
   const [caption, setCaption] = useState("");
@@ -35,20 +38,34 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
   const [busy, setBusy] = useState(false);
   const [repeats, setRepeats] = useState<{ id: string; name: string }[] | null>(null);
 
-  const load = useCallback(async (l: string, query: string) => {
+  const load = useCallback(async (l: string, query: string, at: number) => {
     setLoading(true);
-    const res = await searchRecipients(l, query);
+    const res = await searchRecipients(l, query, at);
     setLoading(false);
     if (res.ok) {
       setRows(res.data.rows);
       setTotal(res.data.total);
+      setPageCount(res.data.pageCount);
     }
   }, []);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(list, q), 250);
+    const t = setTimeout(() => void load(list, q, page), 250);
     return () => clearTimeout(t);
-  }, [list, q, load]);
+  }, [list, q, page, load]);
+
+  const choosable = rows.filter((r) => !r.doNotContact);
+  const pageTicked = choosable.length > 0 && choosable.every((r) => picked.has(r.id));
+  /** Ticks or unticks everybody on this page; what was ticked on other pages stays. */
+  const tickPage = (on: boolean) =>
+    setPicked((cur) => {
+      const next = new Map(cur);
+      for (const r of choosable) {
+        if (!on) next.delete(r.id);
+        else if (next.size < FORWARD_MAX) next.set(r.id, r);
+      }
+      return next;
+    });
 
   const toggle = (r: PickRow) =>
     setPicked((cur) => {
@@ -165,13 +182,26 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
             <button
               key={l.id}
               type="button"
-              onClick={() => setList(l.id)}
+              onClick={() => {
+                setList(l.id);
+                setPage(1);
+              }}
               className={cx("rounded-full border px-3 py-1 text-sm", list === l.id ? "border-brand bg-brand-soft text-brand" : "border-line text-muted")}
             >
               {l.label}
             </button>
           ))}
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, company or city" className="ml-auto w-[260px]" />
+          <Input value={q} onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }} placeholder="Search name, company or city" className="ml-auto w-[260px]" />
+        </div>
+        <div className="flex items-center justify-between border-b border-divider px-4 py-2.5 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className={checkboxClass} checked={pageTicked} disabled={!choosable.length || loading} onChange={(e) => tickPage(e.target.checked)} />
+            Select all on this page ({choosable.length})
+          </label>
+          <span className="text-muted">{total} in this list</span>
         </div>
         <ul className="max-h-[70vh] divide-y divide-divider overflow-y-auto">
           {rows.map((r) => (
@@ -188,7 +218,7 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
           ))}
         </ul>
         {!rows.length && !loading ? <p className="px-4 py-6 text-sm text-muted">Nobody to list. Try a different search.</p> : null}
-        {total > rows.length ? <p className="border-t border-divider px-4 py-2 text-[12.5px] text-muted">Showing {rows.length} of {total}. Search to find somebody further down.</p> : null}
+        <Pager page={Math.min(page, pageCount)} pageCount={pageCount} onPage={setPage} />
       </Card>
     </div>
   );

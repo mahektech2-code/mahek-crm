@@ -254,3 +254,16 @@ export function previewOf(m: Pick<NormalMessage, "type" | "body" | "caption" | "
   if (m.hasMedia) return m.type === "image" ? "📷 Photo" : m.type === "document" ? "📄 Document" : m.type === "audio" ? "🎤 Voice message" : m.type === "video" ? "🎞 Video" : "Attachment";
   return m.type === "reaction" ? "Reaction" : "Message";
 }
+
+/* ------------------------------------------------------------------ opting out */
+
+const STOP_MESSAGES = new Set(["stop", "unsubscribe", "band karo", "mat bhejo", "बंद करो", "मत भेजो"]);
+
+/**
+ * Is the WHOLE message a request to stop. Only the whole of it: "the machine
+ * did not stop" is not an opt-out, and silencing a customer by mistake is worse
+ * than leaving a longer sentence for a person to read in the Inbox.
+ */
+export function isStopMessage(text: string | null | undefined): boolean {
+  return STOP_MESSAGES.has(String(text ?? "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim());
+}

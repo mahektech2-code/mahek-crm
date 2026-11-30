@@ -1,8 +1,9 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, studioWaConversations, studioWaEvents, studioWaMessages } from "@/db/schema";
+import { auditLog, customers, studioWaConversations, studioWaEvents, studioWaMessages, whatsappDndEvents } from "@/db/schema";
+import { notifyUsers } from "@/lib/notify";
 import { scopedToUsers } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
 import { whatsappServiceState } from "@/lib/services/whatsapp-switch-service";
@@ -16,6 +17,7 @@ import {
   checkCaption,
   checkText,
   isMessageEvent,
+  isStopMessage,
   mergeStatus,
   normalizeConversation,
   normalizeMessage,
@@ -207,6 +209,45 @@ async function applyMessage(tx: Tx, conversationId: string, m: NormalMessage, op
   return { inserted };
 }
 
+/* ------------------------------------------------------------------ opting out */
+
+type Stopped = { word: string; people: { id: string; name: string; seat: string | null }[] };
+
+/**
+ * A reply that is only a request to stop puts every record holding that number on WhatsApp DND — messages go to the
+ * number, so the number is what has to be stopped. Written in the caller's transaction, so the message and the opt-out
+ * land together or not at all. A staff member's number is never a customer's.
+ */
+async function optOut(tx: Tx, phone: string | null, m: NormalMessage): Promise<Stopped | null> {
+  if (m.direction !== "inbound" || m.type !== "text" || !isStopMessage(m.body)) return null;
+  const key = String(phone ?? "").replace(/\D/g, "").slice(-10);
+  if (key.length < 10) return null;
+  const held = (col: string) => sql`right(regexp_replace(coalesce(${sql.raw(col)}, ''), '[^0-9]', '', 'g'), 10) = ${key}`;
+  const [staff] = (await tx.execute(sql`select 1 from users u where ${held("u.phone")} limit 1`)) as unknown as unknown[];
+  if (staff) return null;
+  const people = (await tx.execute(sql`
+    select customers.id, coalesce(nullif(trim(customers.company_name), ''), customers.name) as name,
+           coalesce(customers.sales_am_id, customers.owner_id) as seat
+      from customers
+     where customers.deleted_at is null and not customers.whatsapp_dnd
+       and (${held("customers.phone")} or ${held("customers.whatsapp_phone")} or ${held("customers.alt_phone")} or ${held("customers.payment_whatsapp_phone")}
+            or exists (select 1 from customer_contacts cc where cc.customer_id = customers.id and ${held("cc.phone")}))`)) as unknown as Stopped["people"];
+  if (!people.length) return null;
+  const word = String(m.body).trim().slice(0, 40);
+  const reason = `Replied "${word}" on WhatsApp to the Studio.`;
+  const now = new Date();
+  await tx.update(customers).set({ whatsappDnd: true, whatsappDndReason: reason, whatsappDndAt: now, whatsappDndByName: "Customer reply" }).where(inArray(customers.id, people.map((p) => p.id)));
+  await tx.insert(whatsappDndEvents).values(people.map((p) => ({ id: `wdnd_${randomUUID().replace(/-/g, "").slice(0, 20)}`, customerId: p.id, dnd: true, reason, changedById: null, changedByName: "Customer reply", at: now })));
+  return { word, people: [...people] };
+}
+
+/** Tells whoever the account is with. After the commit, and never able to undo it. */
+async function tellAboutStop(stopped: Stopped | null) {
+  if (!stopped) return;
+  const entries = stopped.people.flatMap((p) => (p.seat ? [{ userId: p.seat, title: `${p.name} asked us to stop messaging`, body: `They replied "${stopped.word}", so they are now on WhatsApp DND.`, href: "/studio/inbox", kind: "warn" as const }] : []));
+  await notifyUsers(entries).catch((e) => console.error("[studio] stop notification failed:", e instanceof Error ? e.message : e));
+}
+
 /* ----------------------------------------------------------------- webhooks */
 
 export type WebhookOutcome = { result: "stored" | "duplicate" | "ignored" | "unavailable"; reason?: string };
@@ -225,13 +266,17 @@ export async function applyWebhook(input: { event: string | null; key: string | 
   if (!own) return { result: "unavailable", reason: "the company number is not confirmed in Kapso, so the message cannot be filed yet" };
   if (parsed.phoneNumberId !== own) return { result: "ignored", reason: "another number" };
   const key = input.key?.trim() || `${input.event}:${parsed.message.wamid}:${parsed.message.status ?? ""}`;
-  return db.transaction(async (tx) => {
+  let stopped: Stopped | null = null;
+  const outcome = await db.transaction(async (tx) => {
     const fresh = await tx.insert(studioWaEvents).values({ key, event: input.event as string }).onConflictDoNothing().returning({ key: studioWaEvents.key });
     if (!fresh.length) return { result: "duplicate" } as WebhookOutcome;
     await upsertConversation(tx, parsed.conversation as NormalConversation, own);
-    await applyMessage(tx, (parsed.conversation as NormalConversation).id, parsed.message as NormalMessage, { countUnread: true });
+    const applied = await applyMessage(tx, (parsed.conversation as NormalConversation).id, parsed.message as NormalMessage, { countUnread: true });
+    if (applied.inserted) stopped = await optOut(tx, (parsed.conversation as NormalConversation).phone, parsed.message as NormalMessage);
     return { result: "stored" } as WebhookOutcome;
   });
+  await tellAboutStop(stopped);
+  return outcome;
 }
 
 /* ------------------------------------------------------------------ refresh */
@@ -315,14 +360,21 @@ export async function syncFromKapso(): Promise<Result<{ conversations: number; t
     threads++;
     const lastInbound = known?.inbound ? new Date(known.inbound) : null;
     const list = (page.data.data ?? []).map(normalizeMessage).filter((m): m is NormalMessage => Boolean(m)).reverse();
+    const stops: Stopped[] = [];
     await db.transaction(async (tx) => {
       for (const m of list) {
         /* Unread is counted only for messages newer than the last one already seen, and never on a first fill. */
         const countUnread = lastInbound !== null && m.at.getTime() > lastInbound.getTime();
         const r = await applyMessage(tx, c.id, m, { countUnread });
         if (r.inserted) messages++;
+        /* The webhook can give up on a delivery, so a new stop found here counts the same. Old history on a first fill does not. */
+        if (r.inserted && countUnread) {
+          const stop = await optOut(tx, c.phone, m);
+          if (stop) stops.push(stop);
+        }
       }
     });
+    for (const stop of stops) await tellAboutStop(stop);
   }
   return ok({ conversations: convs.length, threads, messages });
 }
@@ -633,18 +685,23 @@ async function dispatch(userId: string, conversationId: string, clientKey: strin
   }
 
   let sent: kapso.KapsoResult<{ wamid: string }>;
+  /* A picture that never got uploaded was certainly not sent, whatever the reason. */
+  let reachedSend = true;
   if (draft.kind === "text") {
     sent = await kapso.sendText(own, to, draft.body);
   } else {
     const up = await kapso.uploadImage(own, draft.image, draft.filename, draft.mime);
+    reachedSend = up.ok;
     sent = !up.ok ? up : draft.template ? await kapso.sendTemplate(own, to, { name: draft.template.name, language: draft.template.language, headerImageId: up.data.id, bodyParams: draft.template.params }) : await kapso.sendImage(own, to, up.data.id, draft.caption);
   }
   if (!sent.ok) {
     /* A refusal means nothing went. A timeout or lost connection does not say — so it is marked, never retried. */
-    const unsure = sent.code === "unreachable" || sent.code === "no_id";
+    const unsure = reachedSend && (sent.code === "unreachable" || sent.code === "no_id" || sent.status >= 500);
+    /* The code is what later tells "never heard back" from "refused", so an unanswered upload is not left looking unanswered. */
+    const errorCode = unsure ? (sent.code === "unreachable" || sent.code === "no_id" ? sent.code : "server_error") : sent.code === "unreachable" ? "upload_failed" : sent.code;
     await db
       .update(studioWaMessages)
-      .set({ status: "failed", errorText: unsure ? `${sent.error} It is not known whether this message went — check the conversation before sending it again.` : sent.error, errorCode: sent.code, updatedAt: sql`now()` })
+      .set({ status: "failed", errorText: unsure ? `${sent.error} It is not known whether this message went — check the conversation before sending it again.` : sent.error, errorCode, updatedAt: sql`now()` })
       .where(eq(studioWaMessages.id, rowId));
     /* It was attempted, so it has a row: Kapso's own answer on the message (failed, with its reason) is what the Timeline shows. */
     await note(rowId);

@@ -43,6 +43,8 @@ export type RecipientRow = {
   state: string;
   stage: string | null;
   doNotContact: boolean;
+  /** The account is closed: never offered for a new poster or send; what was already made stays viewable. */
+  deactivated: boolean;
 };
 
 export type RecipientDetail = RecipientRow & {
@@ -56,6 +58,10 @@ export type RecipientDetail = RecipientRow & {
 };
 
 function listClause(list: RecipientList): SQL | undefined {
+  return and(ne(customers.status, "deactivated"), kindClause(list));
+}
+
+function kindClause(list: RecipientList): SQL | undefined {
   if (list === "customer") return eq(customers.kind, "customer");
   if (list === "lost") return and(eq(customers.kind, "lead"), eq(customers.leadArchived, false), eq(customers.leadStage, "lost"));
   return and(eq(customers.kind, "lead"), eq(customers.leadArchived, false), or(isNull(customers.leadStage), ne(customers.leadStage, "lost")));
@@ -77,6 +83,7 @@ const COLUMNS = {
   leadStage: customers.leadStage,
   leadArchived: customers.leadArchived,
   doNotContact: customers.doNotContact,
+  status: customers.status,
   whatsappDnd: customers.whatsappDnd,
   phone: customers.phone,
   whatsappPhone: customers.whatsappPhone,
@@ -97,6 +104,7 @@ function shape(r: Raw): RecipientRow {
     state: String(r.stateName ?? "").trim(),
     stage: kind === "lead" && stage ? stageLabel(stage as LeadStage) : null,
     doNotContact: Boolean(r.doNotContact),
+    deactivated: r.status === "deactivated",
   };
 }
 
@@ -193,6 +201,9 @@ export async function recipientCounts(userIds: string[] | null): Promise<Record<
   );
   return { lead, customer, lost };
 }
+
+/** Why nothing new is made for or sent to a closed account. */
+export const DEACTIVATED_REASON = "This customer is deactivated, so no new poster or message goes to them.";
 
 /** Do-not-contact, for the sentence on the poster page. */
 export const DNC_WARNING = "This contact is marked Do Not Contact. You may make and download the poster, but do not send it to them.";

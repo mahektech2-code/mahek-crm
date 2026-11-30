@@ -16,7 +16,7 @@ export type ForwardStatus = (typeof FORWARD_STATUSES)[number];
 
 export const STATUS_LABEL: Record<ForwardStatus, string> = {
   pending: "Not done yet",
-  opened: "Chat opened",
+  opened: "Chat opened — not counted as sent",
   sent: "Marked sent by you",
   skipped: "Skipped",
 };
@@ -71,6 +71,57 @@ export function canMove(from: ForwardStatus, to: ForwardStatus): boolean {
   if (from === to) return false;
   return (FORWARD_STATUSES as readonly string[]).includes(to);
 }
+
+/* ------------------------------------------------------------------ where each person stands */
+
+/** What is known about the company-number send to one person: Kapso's word, or that nobody knows. */
+export type SendStatus = "pending" | "unknown" | "sent" | "delivered" | "read" | "failed";
+
+/** Kapso has the message. Nothing else counts as sent by Kapso. */
+export const SEND_CONFIRMED: readonly string[] = ["sent", "delivered", "read"];
+/** While a send is one of these there is a live message to that person: no second one goes. */
+export const SEND_LIVE: readonly string[] = ["pending", "unknown", ...SEND_CONFIRMED];
+/** Error codes that mean "we never heard back", so the message may have gone. */
+export const UNSURE_CODES: readonly string[] = ["unreachable", "no_id", "server_error"];
+
+/** A send's row read as one of those: an unanswered failure, or one left half way, is "unknown" and not "failed". */
+export function sendStatusOf(status: string | null, errorCode: string | null, stale: boolean): SendStatus {
+  if (status === "failed") return errorCode && UNSURE_CODES.includes(errorCode) ? "unknown" : "failed";
+  if (status === "pending" || !status) return stale ? "unknown" : "pending";
+  return status as SendStatus;
+}
+
+export const BUCKETS = ["left", "incomplete", "sent", "failed", "skipped"] as const;
+export type Bucket = (typeof BUCKETS)[number];
+export const BUCKET_LABEL: Record<Bucket, string> = { left: "Not done yet", incomplete: "Not confirmed", sent: "Sent", failed: "Not sent", skipped: "Skipped" };
+
+/**
+ * Which tab somebody sits under, from what the person marked AND what Kapso
+ * said. "Sent" needs one of the two to say so: an opened chat, or a send Kapso
+ * never answered about, is "Not confirmed" and never "Sent".
+ */
+export function bucketOf(status: ForwardStatus, send: SendStatus | null): Bucket {
+  if (send && SEND_CONFIRMED.includes(send)) return "sent";
+  if (status === "sent") return "sent";
+  if (status === "skipped") return "skipped";
+  if (status === "opened" || send === "unknown" || send === "pending") return "incomplete";
+  if (send === "failed") return "failed";
+  return "left";
+}
+
+/**
+ * May the company number send to them: "yes", and "select all" takes them;
+ * "warn", only when ticked by hand, because they may already have it from the
+ * opened chat; "no".
+ */
+export function pickable(status: ForwardStatus, send: SendStatus | null): "yes" | "warn" | "no" {
+  if (send && SEND_LIVE.includes(send)) return "no";
+  if (status === "sent" || status === "skipped") return "no";
+  return status === "opened" ? "warn" : "yes";
+}
+
+/** The most one press of Send carries. */
+export const SEND_BATCH = 50;
 
 export type Tally = Record<ForwardStatus, number> & { total: number };
 

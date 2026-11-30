@@ -5,8 +5,9 @@ import sharp from "sharp";
 import { db } from "@/db";
 import { fileStorage } from "@/lib/storage";
 import { IMAGE_MAX_BYTES } from "@/lib/studio/domain/inbox";
-import { forwardRecipients, getForward } from "@/lib/studio/forward-service";
-import { getRecipient } from "@/lib/studio/recipients";
+import { closeUnsureSend, forwardRecipients, forwardSendKey, forwardSends, getForward } from "@/lib/studio/forward-service";
+import { SEND_BATCH, pickable, SEND_LIVE } from "@/lib/studio/domain/forward";
+import { DEACTIVATED_REASON, getRecipient } from "@/lib/studio/recipients";
 import { whatsappServiceState } from "@/lib/services/whatsapp-switch-service";
 import { auditLog } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
@@ -72,6 +73,7 @@ export async function sendPoster(input: { conversationId: string; posterId: stri
   if (!drawn.ok) return err(drawn.error);
   const filename = downloadFilename(poster.templateId, poster.recipient.company, poster.language, drawn.data.format);
   const { scope } = await resolveStudioScope();
+  if (poster.customerId && (await getRecipient(scope.userIds, poster.customerId))?.deactivated) return err(DEACTIVATED_REASON, "rule_violation");
   const r = await sendPosterMessage(user.id, {
     scopeIds: scope.userIds,
     activity: { kind: "poster", contentName: `${poster.templateName} - ${poster.recipient.company}`.slice(0, 200), contentRefType: "poster", contentRefId: poster.id, mode: "inbox" },
@@ -99,6 +101,7 @@ export async function sendPosterTemplate(input: { posterId: string; clientKey: s
   const { scope } = await resolveStudioScope();
   const recipient = await getRecipient(scope.userIds, poster.customerId);
   if (!recipient) return err("That person is no longer in your book.", "not_found");
+  if (recipient.deactivated) return err(DEACTIVATED_REASON, "rule_violation");
   if (!recipient.whatsappPhone) return err("There is no usable phone number on their record.");
   const drawn = await renderRecipe(recipeOf(poster), "jpeg");
   if (!drawn.ok) return err(drawn.error);
@@ -194,14 +197,13 @@ export type ForwardOutcome = { recipientId: string; name: string; outcome: "sent
 const NO_TEMPLATE = " Outside the 24-hour window a poster can only go as an approved WhatsApp template, and template sending is not set up in the Studio yet - nothing was sent.";
 
 /**
- * Sends an uploaded poster, with the forward's caption, to every recipient on its
- * list through the company number - and says for EACH recipient what happened:
+ * Sends an uploaded poster, with the forward's caption, through the company number
+ * to the people ticked (or, with none named, the next fifty not yet sent to) - and says for EACH recipient what happened:
  * sent (Kapso took it), skipped (a safeguard or the 24-hour window stopped it,
- * with the reason) or failed (Kapso refused). Nothing is stored per recipient:
- * the answer is this live result, and each message appears in its own thread in
- * the Inbox. A recipient with no open window is never sent a free-form message.
+ * with the reason) or failed (Kapso refused). Each message appears in its own
+ * thread in the Inbox, and the forward's screen reads what happened from there. A recipient with no open window is never sent a free-form message.
  */
-export async function sendForwardToRecipients(forwardId: string): Promise<Result<{ outcomes: ForwardOutcome[] }>> {
+export async function sendForwardToRecipients(forwardId: string, recipientIds?: string[], options: { includeOpened?: boolean } = {}): Promise<Result<{ outcomes: ForwardOutcome[] }>> {
   const user = await guard();
   if (!user) return err("You do not have the WhatsApp Inbox.", "not_permitted");
   if (!(await canOpenModule(user.id, "studio.forward"))) return err("You do not have Upload & Bulk Forward, so its pictures are not offered.", "not_permitted");
@@ -214,8 +216,29 @@ export async function sendForwardToRecipients(forwardId: string): Promise<Result
   const { scope } = await resolveStudioScope();
   const safe = forward.title.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "poster";
   const outcomes: ForwardOutcome[] = [];
-  for (const row of (await forwardRecipients(forward.id)).slice(0, 50)) {
+  const want = recipientIds ? new Set(recipientIds) : null;
+  if (want && !want.size) return err("Tick at least one person.");
+  if (want && want.size > SEND_BATCH) return err(`At most ${SEND_BATCH} at a time - you ticked ${want.size}.`);
+  const all = await forwardRecipients(forward.id);
+  const sends = await forwardSends(all.map((r) => r.id));
+  const live = (id: string) => SEND_LIVE.includes(sends.get(id)?.status ?? "");
+  /* With nobody named: those already sent to are left out BEFORE the fifty are taken, and those never tried come first,
+     so a second press moves on instead of meeting the same fifty again. */
+  const rows = want
+    ? all.filter((r) => want.has(r.id))
+    : all.filter((r) => !live(r.id)).sort((a, b) => Number(sends.has(a.id)) - Number(sends.has(b.id))).slice(0, SEND_BATCH);
+  if (!rows.length) return err(all.length ? "There is nobody left to send to." : "There is nobody on this list.", "not_found");
+  for (const row of rows) {
     const base = { recipientId: row.id, name: row.company };
+    if (live(row.id)) {
+      const confirmed = pickable("pending", sends.get(row.id)!.status) === "no" && sends.get(row.id)!.status !== "unknown";
+      outcomes.push({ ...base, outcome: "skipped", reason: confirmed ? "Already sent from the company number." : "An earlier send is not confirmed. Check their chat first." });
+      continue;
+    }
+    if (row.status === "opened" && !options.includeOpened && want) {
+      outcomes.push({ ...base, outcome: "skipped", reason: "Their chat was opened by hand, so they may already have it." });
+      continue;
+    }
     if (row.status === "sent" || row.status === "skipped") {
       outcomes.push({ ...base, outcome: "skipped", reason: row.status === "sent" ? "You already marked this one as sent." : "You skipped this one." });
       continue;
@@ -229,15 +252,26 @@ export async function sendForwardToRecipients(forwardId: string): Promise<Result
       await notSent("No longer in your book, so there is no number to send to.", null);
       continue;
     }
+    if (target.deactivated) {
+      await notSent(DEACTIVATED_REASON, target.id);
+      continue;
+    }
     const conv = await conversationForNumber(target.whatsappPhone, scope.userIds);
     if (!conv) {
       await notSent("They have not written to the company number, so there is no open WhatsApp window." + NO_TEMPLATE, target.id);
       continue;
     }
-    const r = await sendPosterMessage(user.id, { scopeIds: scope.userIds, activity: { kind: "image", contentName: forward.title, contentRefType: "forward", contentRefId: forward.id, mode: "bulk", batchRef: forward.id, recipient: { customerId: target.id, name: row.company } }, conversationId: conv.id, caption: forward.caption, clientKey: `fwd-${row.id}`, posterId: null, image: pic.bytes, mime: pic.mime, filename: `${safe}.${pic.ext}` });
+    const r = await sendPosterMessage(user.id, { scopeIds: scope.userIds, activity: { kind: "image", contentName: forward.title, contentRefType: "forward", contentRefId: forward.id, mode: "bulk", batchRef: forward.id, recipient: { customerId: target.id, name: row.company } }, conversationId: conv.id, caption: forward.caption, clientKey: forwardSendKey(row.id, sends.get(row.id)?.attempts ?? 0), posterId: null, image: pic.bytes, mime: pic.mime, filename: `${safe}.${pic.ext}` });
     if (r.ok) outcomes.push({ ...base, outcome: "sent", reason: null });
     else outcomes.push({ ...base, outcome: r.code === "rule_violation" || r.code === "not_found" ? "skipped" : "failed", reason: r.code === "rule_violation" && /24 hours/.test(r.error) ? r.error + NO_TEMPLATE : r.error });
   }
-  if (!outcomes.length) return err("There is nobody on this list.", "not_found");
   return ok({ outcomes });
+}
+
+/** A person looked in the chat and the unconfirmed message is not there, so it may be sent again. */
+export async function markSendNotArrived(messageId: string): Promise<Result<null>> {
+  const user = await guard();
+  if (!user) return err("You do not have the WhatsApp Inbox.", "not_permitted");
+  if (!(await closeUnsureSend(user.id, String(messageId ?? ""), user.name))) return err("That message is not waiting to be checked.", "conflict");
+  return ok(null, "Noted. You can send it to them again.");
 }
