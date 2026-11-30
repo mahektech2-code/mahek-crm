@@ -13,6 +13,7 @@ import { createLimiter } from "./limiter";
 import { ASSETS_DIR } from "./paths";
 import { prepareRender } from "./prepare";
 import { isRenderError, renderCreative, type FieldReport, type OutputFormat } from "./renderer";
+import { TOO_LARGE_MESSAGE } from "./renderer/errors";
 import { getStudioRegistry } from "./registry-service";
 import type { LoadedTemplate } from "./templates/loader";
 import type { TemplateRegistry } from "./templates/registry";
@@ -140,6 +141,7 @@ export async function renderRecipe(recipe: PosterRecipe, format?: OutputFormat):
   if (!result) {
     if (isRenderError(last) && last.code === "FieldOverflow") return { ok: false, error: "A name or line of text is too long to fit this design. Shorten it on this poster, or choose a different design." };
     if (isRenderError(last) && last.code === "ValueMissing") return { ok: false, error: "This design needs something this record does not have, such as a product picture. Choose a different design." };
+    if (isRenderError(last) && last.code === "OutputTooLarge") return { ok: false, error: TOO_LARGE_MESSAGE };
     console.error("[studio] render failed:", last instanceof Error ? last.message : last);
     return { ok: false, error: "The poster could not be drawn. Try again; if it keeps failing, tell us with the Tell us button." };
   }

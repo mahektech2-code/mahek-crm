@@ -21,7 +21,8 @@ import { istDateKey } from "./date";
 import { createLimiter } from "./limiter";
 import { ASSETS_DIR } from "./paths";
 import { prepareRender } from "./prepare";
-import { isRenderError, renderCreative } from "./renderer";
+import { isRenderError, renderCreative, type OutputFormat } from "./renderer";
+import { TOO_LARGE_MESSAGE } from "./renderer/errors";
 import { SAMPLE_USER, sampleLead } from "./sample";
 import { shippedRegistry } from "./registry-service";
 import type { LoadedTemplate } from "./templates/loader";
@@ -115,7 +116,7 @@ export function templateForDraft(input: { id: string; placement: PlacementDraft;
 
 const label = (key: string) => (key in PLACEABLE ? PLACEABLE[key as keyof typeof PLACEABLE].label : key.replaceAll("_", " "));
 
-async function renderCase(template: LoadedTemplate, stress: boolean, language: Language = "en"): Promise<{ png?: Buffer; errors: string[]; shortened: string[] }> {
+async function renderCase(template: LoadedTemplate, stress: boolean, language: Language = "en", format?: OutputFormat): Promise<{ png?: Buffer; errors: string[]; shortened: string[] }> {
   const m = template.manifest;
   const has = (k: string) => m.fields.some((f) => f.key === k);
   const base = sampleLead(template);
@@ -139,11 +140,11 @@ async function renderCase(template: LoadedTemplate, stress: boolean, language: L
   if (!prepared.ok) return { errors: [prepared.error], shortened: [] };
   try {
     const result = await draftRenders.run(() =>
-      renderCreative({ template: { manifest: m, dir: template.dir, backgroundPath: template.backgroundPath }, values: prepared.data.values, language, fonts: shippedRegistry().fonts.families }),
+      renderCreative({ template: { manifest: m, dir: template.dir, backgroundPath: template.backgroundPath }, values: prepared.data.values, language, fonts: shippedRegistry().fonts.families, ...(format ? { format } : {}) }),
     );
     return { png: result.image, errors: [], shortened: result.report.filter((r) => r.status === "shortened").map((r) => r.key) };
   } catch (e) {
-    if (isRenderError(e)) return { errors: [`The design could not be drawn: ${e.message}`], shortened: [] };
+    if (isRenderError(e)) return { errors: [e.code === "OutputTooLarge" ? TOO_LARGE_MESSAGE : `The design could not be drawn: ${e.message}`], shortened: [] };
     throw e;
   }
 }
@@ -180,6 +181,9 @@ export async function previewDraft(input: { id: string; placement: PlacementDraf
       const stress = await renderCase(tpl.template, true, lang);
       for (const e of stress.errors) render.errors.push(named(lang, e));
       for (const k of stress.shortened) render.warnings.push(named(lang, `${label(k)}: a very long value would be shortened with "...". Make the box larger if that matters.`));
+      // WhatsApp sends and thumbnails draw JPEG: draw it here too, or a design publishes and fails at the first send.
+      const jpeg = await renderCase(tpl.template, true, lang, "jpeg");
+      for (const e of jpeg.errors) render.errors.push(named(lang, e));
     }
   }
   return { png: sample.png ?? (await background()), check, render };

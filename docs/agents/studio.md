@@ -104,6 +104,13 @@ normalised background (`source_ref`, `source_format`); `/tmp` holds only a
 rebuildable cache, and a registry built after a folder could not be written is
 never remembered, so the next request tries again.
 
+**AN OVERSIZED PICTURE IS COMPRESSED BEFORE IT IS REFUSED, AND NEVER RESIZED**
+(`renderer/output.ts`). A PNG over 3 MB is redrawn with a 256-colour palette; a
+JPEG aims for 400 KB and, at its lowest quality, is kept up to 2 MB. Artwork
+with a photograph or grain used to fail publishing with a byte count. Publishing
+also draws JPEG, because sends and thumbnails use it and a design must not
+publish and then fail at the first send.
+
 ## The WhatsApp Inbox
 
 **THE INBOX SHOWS WHAT KAPSO SAID ABOUT THE COMPANY NUMBER, AND NOTHING ELSE.**
