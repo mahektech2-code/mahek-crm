@@ -23,4 +23,7 @@ export class RenderError extends Error {
   }
 }
 
+/** What a person is told when a picture is still too large after compressing: the byte counts mean nothing to them. */
+export const TOO_LARGE_MESSAGE = "The finished picture is too large to send, even after compressing it. Use artwork with a plainer background (less fine texture or grain).";
+
 export const isRenderError = (e: unknown): e is RenderError => e instanceof RenderError;

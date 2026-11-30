@@ -104,6 +104,13 @@ normalised background (`source_ref`, `source_format`); `/tmp` holds only a
 rebuildable cache, and a registry built after a folder could not be written is
 never remembered, so the next request tries again.
 
+**AN OVERSIZED PICTURE IS COMPRESSED BEFORE IT IS REFUSED, AND NEVER RESIZED**
+(`renderer/output.ts`). A PNG over 3 MB is redrawn with a 256-colour palette; a
+JPEG aims for 400 KB and, at its lowest quality, is kept up to 2 MB. Artwork
+with a photograph or grain used to fail publishing with a byte count. Publishing
+also draws JPEG, because sends and thumbnails use it and a design must not
+publish and then fail at the first send.
+
 ## The WhatsApp Inbox
 
 **THE INBOX SHOWS WHAT KAPSO SAID ABOUT THE COMPANY NUMBER, AND NOTHING ELSE.**
@@ -222,6 +229,15 @@ every record holding the number on WhatsApp DND (which the CRM reads too),
 writes `whatsapp_dnd_events` as "Customer reply" and tells the account's owner.
 It runs on the webhook and on messages a refresh finds new, never on a first
 fill's history.
+
+**ONE PHONE GETS ONE FORWARD, AND A PLACEHOLDER IS NOT A PHONE.**
+`sendableNumber` drops a leading 0 or 00 and answers nothing for one digit
+repeated or 1234567890. A forward leaves out, with the reason shown on the
+confirmation (`previewForward`), anybody on WhatsApp DND, without a usable
+number, or on the same number as somebody chosen before them; the bulk send
+checks the number again, because records change after a list is started. DND and
+no-number rows cannot be ticked in the forward picker. Making a poster for them
+is still allowed.
 
 **A REPLY RINGS ONE BELL.** `tellAboutReply` tells whoever each record holding
 the number is with, or for a number on no record whoever last wrote to it from

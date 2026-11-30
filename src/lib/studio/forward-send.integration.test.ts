@@ -15,7 +15,7 @@ import { appAccess, appModuleAccess, appSettings, customers, notifications, stud
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { makePoster } from "@/lib/actions/studio";
-import { openRecipientChat, searchRecipients, startForward } from "@/lib/actions/studio-forward";
+import { openRecipientChat, previewForward, searchRecipients, startForward } from "@/lib/actions/studio-forward";
 import { markSendNotArrived, sendForwardToRecipients } from "@/lib/actions/studio-inbox";
 import { POST as uploadRoute } from "@/app/api/studio/forwards/upload/route";
 import { POST as webhook } from "@/app/api/studio/whatsapp/webhook/route";
@@ -289,8 +289,41 @@ describe("who gets nothing", () => {
     assert.equal(await dnd(), true);
     assert.deepEqual((await db.select().from(whatsappDndEvents)).map((e) => e.changedByName), ["Customer reply"]);
     assert.deepEqual((await db.select().from(notifications)).filter((n) => n.title.includes("stop")).map((n) => n.userId), [priya.id]);
-    const fid = await started([a.cid]);
-    await sendForwardToRecipients(fid);
+    const fid = await uploaded();
+    assert.equal((await startForward({ forwardId: fid, customerIds: [a.cid], caption: "" })).ok, false, "nobody left to forward to");
     assert.equal(sends().length, 0);
+  });
+
+  test("DND, no usable number and a shared number are left out of a forward, each with its reason", async () => {
+    const first = await writer(1);
+    const twin = await writer(2, { phone: `0${first.phone}` });
+    const dnd = await writer(3, { whatsappDnd: true });
+    const fake = await writer(4, { phone: "0000000000" });
+    const ids = [first.cid, twin.cid, dnd.cid, fake.cid];
+    const preview = await previewForward(ids);
+    assert.deepEqual(
+      preview.ok ? preview.data.leftOut.map((r) => [r.id, r.reason]) : [],
+      [
+        [twin.cid, "Same number as Shop 1"],
+        [dnd.cid, "Asked not to be messaged on WhatsApp"],
+        [fake.cid, "No usable phone number"],
+      ],
+    );
+    await started(ids);
+    assert.deepEqual((await db.select().from(studioForwardRecipients)).map((r) => r.customerId), [first.cid]);
+  });
+
+  test("records that come to share a number after the list is started get one picture between them", async () => {
+    const a = await writer(1);
+    const b = await writer(2);
+    const fid = await started([a.cid, b.cid]);
+    await db.update(customers).set({ phone: a.phone }).where(eq(customers.id, b.cid));
+    const res = await sendForwardToRecipients(fid);
+    assert.equal(sentCount(res), 1);
+    assert.equal(sends().length, 1);
+    assert.match(outcomes(res).find((o) => o.outcome === "skipped")!.reason ?? "", /Same number as/);
+    const again = await sendForwardToRecipients(fid);
+    assert.equal(sends().length, 1, "the next press does not send to the twin either");
+    assert.equal(sentCount(again), 0);
   });
 });

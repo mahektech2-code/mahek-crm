@@ -7,7 +7,7 @@ import { fontDescription, registerFonts } from "./fonts";
 import { candidateSizes, fitText, graphemes, type FitField } from "./text-fit";
 import { drawLine, escapeMarkup, inkWidth, normalizeForRender, scriptClass } from "./text-layer";
 import { parseColor } from "./color";
-import { MAX_JPEG_BYTES, MAX_PNG_BYTES } from "./output";
+import { encode, JPEG_TARGET_BYTES, MAX_JPEG_BYTES, MAX_PNG_BYTES } from "./output";
 import { isRenderError, renderCreative, type RenderInput, type RenderValue } from "./index";
 
 const root = path.resolve(process.cwd(), "studio");
@@ -199,7 +199,25 @@ describe("renderCreative", () => {
     const r = await renderCreative(input({ format: "jpeg" }));
     const meta = await sharp(r.image).metadata();
     assert.equal(meta.format, "jpeg");
-    assert.ok(r.image.length <= MAX_JPEG_BYTES);
+    assert.ok(r.image.length <= JPEG_TARGET_BYTES);
+  });
+
+  test("grainy artwork is compressed to fit rather than refused, at the same dimensions", async () => {
+    // pure noise is the worst case any artwork can be: it does not compress losslessly at all
+    const [w, h] = [1080, 1350];
+    const raw = Buffer.alloc(w * h * 3);
+    for (let i = 0, x = 1; i < raw.length; i++) {
+      x = (x * 48271) % 2147483647;
+      raw[i] = x & 255;
+    }
+    const noise = () => sharp(raw, { raw: { width: w, height: h, channels: 3 } });
+    assert.ok((await noise().png({ compressionLevel: 9 }).toBuffer()).length > MAX_PNG_BYTES, "lossless alone would be refused");
+    for (const [format, limit] of [["png", MAX_PNG_BYTES], ["jpeg", MAX_JPEG_BYTES]] as const) {
+      const out = await encode(noise(), format);
+      const meta = await sharp(out).metadata();
+      assert.deepEqual([meta.format, meta.width, meta.height], [format, w, h]);
+      assert.ok(out.length <= limit, `${format}: ${out.length}`);
+    }
   });
 
   test("deterministic: identical input gives identical bytes", async () => {

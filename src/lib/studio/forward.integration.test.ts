@@ -33,9 +33,10 @@ async function makeUser(name: string, modules?: string[]) {
   return row;
 }
 
+let phones = 0;
 async function makeCustomer(owner: string, over: Record<string, unknown> = {}) {
   const cid = id("cus");
-  await db.insert(customers).values({ id: cid, name: "Shree Paints", companyName: "Shree Paints", phone: "9820099001", city: "Nagpur", kind: "customer", ownerId: owner, salesAmId: owner, ...over } as never);
+  await db.insert(customers).values({ id: cid, name: "Shree Paints", companyName: "Shree Paints", phone: `98200${String(99001 + phones++)}`, city: "Nagpur", kind: "customer", ownerId: owner, salesAmId: owner, ...over } as never);
   return cid;
 }
 
@@ -250,9 +251,11 @@ describe("Working the list: per-recipient status", () => {
   async function started() {
     const fid = await uploadedId();
     const ok1 = await makeCustomer(priya.id, { name: "Open Shop", companyName: "Open Shop", phone: "9820011111" });
-    const nowa = await makeCustomer(priya.id, { name: "No WhatsApp", companyName: "No WhatsApp", whatsappDnd: true });
-    const nophone = await makeCustomer(priya.id, { name: "No Phone", companyName: "No Phone", phone: "" });
+    const nowa = await makeCustomer(priya.id, { name: "No WhatsApp", companyName: "No WhatsApp" });
+    const nophone = await makeCustomer(priya.id, { name: "No Phone", companyName: "No Phone" });
     assert.ok((await startForward({ forwardId: fid, customerIds: [ok1, nowa, nophone], caption: "Hello there" })).ok);
+    await db.update(customers).set({ whatsappDnd: true }).where(eq(customers.id, nowa));
+    await db.update(customers).set({ phone: "" }).where(eq(customers.id, nophone));
     const rows = await forwardRecipients(fid);
     const by = (c: string) => rows.find((r) => r.company === c)!;
     return { fid, open: by("Open Shop"), nowa: by("No WhatsApp"), nophone: by("No Phone") };
