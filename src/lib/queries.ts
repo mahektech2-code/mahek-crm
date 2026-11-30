@@ -1546,7 +1546,14 @@ function timelineBranch(
                u.name, coalesce(m.template_name, 'WhatsApp message'),
                concat_ws(' · ', m.resolved_destination, m.status)
           from wa_messages m join users u on u.id = m.user_id
-         where m.customer_id = ${customerId}`;
+         where m.customer_id = ${customerId}
+        union all
+        /* What the Studio sent from the company number: the CRM holds no row of its own for it. */
+        select a.id, 'WhatsApp', a.occurred_at, a.sender_name,
+               case when a.kind = 'message' then coalesce(a.caption, a.content_name) else a.content_name end,
+               concat_ws(' · ', 'Studio', sm.status)
+          from studio_activities a join studio_wa_messages sm on sm.id = a.wa_message_id
+         where a.customer_id = ${customerId} and a.channel = 'kapso' and a.action = 'kapso_handed'`;
     case "Order":
       return sql`
         select o.id, 'Order', o.ordered_at, coalesce(u.name, 'Order system'),
@@ -1736,7 +1743,9 @@ export async function customerTimelineCounts(
     select
       (select count(*)::int from calls where customer_id = ${customerId}) as "Call",
       (select count(*)::int from call_opportunities where customer_id = ${customerId}) as "Opportunity",
-      (select count(*)::int from wa_messages where customer_id = ${customerId}) as "WhatsApp",
+      ((select count(*)::int from wa_messages where customer_id = ${customerId})
+        + (select count(*)::int from studio_activities a join studio_wa_messages sm on sm.id = a.wa_message_id
+            where a.customer_id = ${customerId} and a.channel = 'kapso' and a.action = 'kapso_handed')) as "WhatsApp",
       (select count(*)::int from orders where customer_id = ${customerId}) as "Order",
       (select count(*)::int from reminders where customer_id = ${customerId}) as "Reminder",
       (select count(*)::int from complaints where customer_id = ${customerId}) as "Complaint",

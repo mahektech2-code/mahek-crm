@@ -238,3 +238,14 @@ number, or on the same number as somebody chosen before them; the bulk send
 checks the number again, because records change after a list is started. DND and
 no-number rows cannot be ticked in the forward picker. Making a poster for them
 is still allowed.
+
+**A REPLY RINGS ONE BELL.** `tellAboutReply` tells whoever each record holding
+the number is with, or for a number on no record whoever last wrote to it from
+the Studio; one unread notification per person per chat. Without the Inbox the
+bell opens the CRM record. A STOP rings its own bell instead.
+
+**THE CRM SEES WHAT THE STUDIO SENT.** The customer timeline's WhatsApp kind and
+its count read `studio_activities` handed to Kapso, with the status from the
+message row. The CRM's weekly limit counts the Studio's pictures and templates
+to that number, and deliberately not its typed replies, which would otherwise
+block a bill reminder after an ordinary conversation.
