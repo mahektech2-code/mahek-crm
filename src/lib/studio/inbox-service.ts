@@ -2,7 +2,8 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, customers, studioWaConversations, studioWaEvents, studioWaMessages, whatsappDndEvents } from "@/db/schema";
+import { auditLog, customers, notifications, studioWaConversations, studioWaEvents, studioWaMessages, whatsappDndEvents } from "@/db/schema";
+import { canOpenModule } from "@/lib/access";
 import { notifyUsers } from "@/lib/notify";
 import { scopedToUsers } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
@@ -211,7 +212,25 @@ async function applyMessage(tx: Tx, conversationId: string, m: NormalMessage, op
 
 /* ------------------------------------------------------------------ opting out */
 
-type Stopped = { word: string; people: { id: string; name: string; seat: string | null }[] };
+type Holder = { id: string; name: string; seat: string | null; dnd: boolean };
+type Stopped = { word: string; people: Holder[] };
+
+/** Every record holding a number, with who the account is with. A staff member's number is never a customer's. */
+async function holdersOf(tx: Tx | typeof db, phone: string | null): Promise<Holder[]> {
+  const key = String(phone ?? "").replace(/\D/g, "").slice(-10);
+  if (key.length < 10) return [];
+  const held = (col: string) => sql`right(regexp_replace(coalesce(${sql.raw(col)}, ''), '[^0-9]', '', 'g'), 10) = ${key}`;
+  const [staff] = (await tx.execute(sql`select 1 from users u where ${held("u.phone")} limit 1`)) as unknown as unknown[];
+  if (staff) return [];
+  return [...((await tx.execute(sql`
+    select customers.id, coalesce(nullif(trim(customers.company_name), ''), customers.name) as name,
+           coalesce(customers.sales_am_id, customers.owner_id) as seat, customers.whatsapp_dnd as dnd
+      from customers
+     where customers.deleted_at is null
+       and (${held("customers.phone")} or ${held("customers.whatsapp_phone")} or ${held("customers.alt_phone")} or ${held("customers.payment_whatsapp_phone")}
+            or exists (select 1 from customer_contacts cc where cc.customer_id = customers.id and ${held("cc.phone")}))
+     order by (customers.kind = 'customer') desc, customers.id`)) as unknown as Holder[])];
+}
 
 /**
  * A reply that is only a request to stop puts every record holding that number on WhatsApp DND — messages go to the
@@ -220,25 +239,14 @@ type Stopped = { word: string; people: { id: string; name: string; seat: string 
  */
 async function optOut(tx: Tx, phone: string | null, m: NormalMessage): Promise<Stopped | null> {
   if (m.direction !== "inbound" || m.type !== "text" || !isStopMessage(m.body)) return null;
-  const key = String(phone ?? "").replace(/\D/g, "").slice(-10);
-  if (key.length < 10) return null;
-  const held = (col: string) => sql`right(regexp_replace(coalesce(${sql.raw(col)}, ''), '[^0-9]', '', 'g'), 10) = ${key}`;
-  const [staff] = (await tx.execute(sql`select 1 from users u where ${held("u.phone")} limit 1`)) as unknown as unknown[];
-  if (staff) return null;
-  const people = (await tx.execute(sql`
-    select customers.id, coalesce(nullif(trim(customers.company_name), ''), customers.name) as name,
-           coalesce(customers.sales_am_id, customers.owner_id) as seat
-      from customers
-     where customers.deleted_at is null and not customers.whatsapp_dnd
-       and (${held("customers.phone")} or ${held("customers.whatsapp_phone")} or ${held("customers.alt_phone")} or ${held("customers.payment_whatsapp_phone")}
-            or exists (select 1 from customer_contacts cc where cc.customer_id = customers.id and ${held("cc.phone")}))`)) as unknown as Stopped["people"];
+  const people = (await holdersOf(tx, phone)).filter((p) => !p.dnd);
   if (!people.length) return null;
   const word = String(m.body).trim().slice(0, 40);
   const reason = `Replied "${word}" on WhatsApp to the Studio.`;
   const now = new Date();
   await tx.update(customers).set({ whatsappDnd: true, whatsappDndReason: reason, whatsappDndAt: now, whatsappDndByName: "Customer reply" }).where(inArray(customers.id, people.map((p) => p.id)));
   await tx.insert(whatsappDndEvents).values(people.map((p) => ({ id: `wdnd_${randomUUID().replace(/-/g, "").slice(0, 20)}`, customerId: p.id, dnd: true, reason, changedById: null, changedByName: "Customer reply", at: now })));
-  return { word, people: [...people] };
+  return { word, people };
 }
 
 /** Tells whoever the account is with. After the commit, and never able to undo it. */
@@ -246,6 +254,48 @@ async function tellAboutStop(stopped: Stopped | null) {
   if (!stopped) return;
   const entries = stopped.people.flatMap((p) => (p.seat ? [{ userId: p.seat, title: `${p.name} asked us to stop messaging`, body: `They replied "${stopped.word}", so they are now on WhatsApp DND.`, href: "/studio/inbox", kind: "warn" as const }] : []));
   await notifyUsers(entries).catch((e) => console.error("[studio] stop notification failed:", e instanceof Error ? e.message : e));
+}
+
+/* ----------------------------------------------------------------- replies */
+
+type Reply = { conversationId: string; phone: string | null; contactName: string | null; preview: string };
+
+const replyFrom = (c: NormalConversation, m: NormalMessage): Reply => ({ conversationId: c.id, phone: c.phone, contactName: c.contactName, preview: previewOf(m) });
+
+/**
+ * SOMEBODY REPLIED, so somebody is told: whoever each account holding the number is with, or, for a number on no
+ * record, whoever last wrote to it from the Studio. One unread bell per person per chat, so a customer typing five
+ * lines is one alert. A person without the Inbox is sent to the customer's CRM record instead. After the commit, and
+ * never able to undo it.
+ */
+async function tellAboutReply(reply: Reply) {
+  try {
+    const people = await holdersOf(db, reply.phone);
+    const told = new Map<string, { name: string; customerId: string | null }>();
+    for (const p of people) if (p.seat && !told.has(p.seat)) told.set(p.seat, { name: p.name, customerId: p.id });
+    if (!people.length) {
+      const [last] = await db
+        .select({ by: studioWaMessages.sentById })
+        .from(studioWaMessages)
+        .where(and(eq(studioWaMessages.conversationId, reply.conversationId), eq(studioWaMessages.direction, "outbound"), sql`${studioWaMessages.sentById} is not null`))
+        .orderBy(desc(studioWaMessages.at))
+        .limit(1);
+      if (last?.by) told.set(last.by, { name: reply.contactName || reply.phone || "An unknown number", customerId: null });
+    }
+    for (const [userId, who] of told) {
+      const href = (await canOpenModule(userId, "studio.inbox")) ? `/studio/inbox?c=${encodeURIComponent(reply.conversationId)}` : who.customerId ? `/crm/customers/${who.customerId}` : null;
+      if (!href) continue;
+      const title = `${who.name} replied on WhatsApp`;
+      const [waiting] = await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(and(eq(notifications.userId, userId), eq(notifications.href, href), eq(notifications.title, title), eq(notifications.read, false)))
+        .limit(1);
+      if (!waiting) await notifyUsers([{ userId, title, body: reply.preview.slice(0, 200), href }]);
+    }
+  } catch (e) {
+    console.error("[studio] reply notification failed:", e instanceof Error ? e.message : e);
+  }
 }
 
 /* ----------------------------------------------------------------- webhooks */
@@ -267,15 +317,22 @@ export async function applyWebhook(input: { event: string | null; key: string | 
   if (parsed.phoneNumberId !== own) return { result: "ignored", reason: "another number" };
   const key = input.key?.trim() || `${input.event}:${parsed.message.wamid}:${parsed.message.status ?? ""}`;
   let stopped: Stopped | null = null;
+  let reply: Reply | null = null;
   const outcome = await db.transaction(async (tx) => {
     const fresh = await tx.insert(studioWaEvents).values({ key, event: input.event as string }).onConflictDoNothing().returning({ key: studioWaEvents.key });
     if (!fresh.length) return { result: "duplicate" } as WebhookOutcome;
     await upsertConversation(tx, parsed.conversation as NormalConversation, own);
     const applied = await applyMessage(tx, (parsed.conversation as NormalConversation).id, parsed.message as NormalMessage, { countUnread: true });
-    if (applied.inserted) stopped = await optOut(tx, (parsed.conversation as NormalConversation).phone, parsed.message as NormalMessage);
+    if (applied.inserted) {
+      const [c, m] = [parsed.conversation as NormalConversation, parsed.message as NormalMessage];
+      stopped = await optOut(tx, c.phone, m);
+      /* A stop already rings its own bell. */
+      if (!stopped && m.direction === "inbound") reply = replyFrom(c, m);
+    }
     return { result: "stored" } as WebhookOutcome;
   });
   await tellAboutStop(stopped);
+  if (reply) await tellAboutReply(reply);
   return outcome;
 }
 
@@ -361,6 +418,7 @@ export async function syncFromKapso(): Promise<Result<{ conversations: number; t
     const lastInbound = known?.inbound ? new Date(known.inbound) : null;
     const list = (page.data.data ?? []).map(normalizeMessage).filter((m): m is NormalMessage => Boolean(m)).reverse();
     const stops: Stopped[] = [];
+    let reply: Reply | null = null;
     await db.transaction(async (tx) => {
       for (const m of list) {
         /* Unread is counted only for messages newer than the last one already seen, and never on a first fill. */
@@ -371,10 +429,12 @@ export async function syncFromKapso(): Promise<Result<{ conversations: number; t
         if (r.inserted && countUnread) {
           const stop = await optOut(tx, c.phone, m);
           if (stop) stops.push(stop);
+          else if (m.direction === "inbound") reply = replyFrom(c, m);
         }
       }
     });
     for (const stop of stops) await tellAboutStop(stop);
+    if (reply) await tellAboutReply(reply);
   }
   return ok({ conversations: convs.length, threads, messages });
 }
@@ -673,7 +733,7 @@ async function dispatch(userId: string, conversationId: string, clientKey: strin
   const { own, to, conv } = g.data;
   const ctx: ActivityContext = draft.activity ?? { kind: draft.kind === "poster" ? "image" : "message", contentName: draft.kind === "poster" ? draft.caption.slice(0, 60) || "Picture" : draft.body.slice(0, 60), contentRefType: draft.kind === "poster" ? (draft.posterId ? "poster" : null) : "message", contentRefId: draft.kind === "poster" ? draft.posterId : null, mode: "inbox" };
   const note = (waMessageId: string) =>
-    recordActivity({ kind: ctx.kind, contentName: ctx.contentName, contentRefType: ctx.contentRefType ?? null, contentRefId: ctx.contentRefId ?? null, caption: draft.kind === "poster" ? draft.caption || null : draft.body, senderId: userId, customerId: conv.customerId, recipientName: conv.title, mode: ctx.mode, channel: "kapso", action: "kapso_handed", waMessageId, batchRef: ctx.batchRef ?? null });
+    recordActivity({ kind: ctx.kind, contentName: ctx.contentName, contentRefType: ctx.contentRefType ?? null, contentRefId: ctx.contentRefId ?? null, caption: draft.kind === "poster" ? draft.caption || null : draft.body, senderId: userId, customerId: ctx.recipient?.customerId ?? conv.customerId, recipientName: conv.title, mode: ctx.mode, channel: "kapso", action: "kapso_handed", waMessageId, batchRef: ctx.batchRef ?? null });
   const rowId = randomUUID();
   /* Reserve the send under the browser's own key: a second press of Send finds this row and sends nothing. */
   const reserved = await db

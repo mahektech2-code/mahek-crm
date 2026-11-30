@@ -310,7 +310,8 @@ describe("bulk-sending an uploaded poster answers every recipient and never free
 describe("design approval routing is off and picks only an explicit holder", () => {
   test("off: nothing is resolved and nobody is notified", async () => {
     assert.deepEqual(await designApproverFor(priya.id), { enabled: false });
-    assert.equal((await db.select().from(notifications)).length, 0);
+    // customers writing in ring their own bell; this is about the approval routing ringing none
+    assert.equal((await db.select().from(notifications)).filter((n) => !n.title.endsWith("replied on WhatsApp")).length, 0);
   });
 
   test("past the switch it climbs the Org Chart past managers who were not explicitly given Approve designs", async () => {
@@ -332,7 +333,8 @@ describe("design approval routing is off and picks only an explicit holder", () 
     const r = await designApproverFor(priya.id, { ignoreSwitch: true });
     assert.ok(r.enabled && r.ok, JSON.stringify(r));
     assert.equal(r.enabled && r.ok ? r.approverId : "", boss.id, "neither the plain manager nor the whole-app admin has the explicit permission");
-    assert.equal((await db.select().from(notifications)).length, 0);
+    // customers writing in ring their own bell; this is about the approval routing ringing none
+    assert.equal((await db.select().from(notifications)).filter((n) => !n.title.endsWith("replied on WhatsApp")).length, 0);
   });
 });
 
