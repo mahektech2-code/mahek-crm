@@ -785,11 +785,20 @@ async function sendAutomaticAs(
   // exercising judgement, a button that sends is not. Zero means no limit.
   const limit = config["whatsapp.contactsPerWeekLimit"];
   if (limit > 0) {
+    /* Pictures the Studio sent this number count too. Its typed chat replies do not: answering somebody who wrote
+       must not use up the week and block their bill reminder. */
     const [week] = await db.execute<{ n: number }>(sql`
-      select count(*)::int as n from wa_messages m
-      where m.customer_id = ${message.customerId}
-        and m.status in ('sent_manually','sent','delivered','read')
-        and coalesce(m.confirmed_sent_at, m.sent_at) > now() - interval '7 days'
+      select (
+        (select count(*) from wa_messages m
+          where m.customer_id = ${message.customerId}
+            and m.status in ('sent_manually','sent','delivered','read')
+            and coalesce(m.confirmed_sent_at, m.sent_at) > now() - interval '7 days')
+        +
+        (select count(*) from studio_wa_messages sm join studio_wa_conversations sc on sc.id = sm.conversation_id
+          where sc.phone_key = ${last10} and sm.direction = 'outbound' and sm.type = 'image' and sm.sent_by_id is not null
+            and sm.status in ('sent','delivered','read')
+            and sm.at > now() - interval '7 days')
+      )::int as n
     `);
     if (Number(week?.n ?? 0) >= limit) {
       return err(

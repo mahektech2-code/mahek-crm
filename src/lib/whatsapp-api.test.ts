@@ -34,6 +34,9 @@ import {
   waTemplates,
   whatsappDndEvents,
   whatsappServiceEvents,
+  appSettings,
+  studioWaConversations,
+  studioWaMessages,
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
@@ -291,6 +294,27 @@ test("an unlinked template is refused rather than sent as something else", async
   if (r.ok) return;
   assert.match(r.error, /not linked/);
   assert.equal(sends.length, 0);
+});
+
+test("pictures the Studio sent this number count towards the week; its typed replies do not", async () => {
+  await switchOn();
+  await db.update(appSettings).set({ value: 1 }).where(eq(appSettings.key, "whatsapp.contactsPerWeekLimit"));
+  invalidateConfig();
+  const conversationId = id("conv");
+  await db.insert(studioWaConversations).values({ id: conversationId, phoneNumberId: "pn", phone: "919820011001", phoneKey: "9820011001" });
+  const studioSend = (type: "text" | "image") =>
+    db.insert(studioWaMessages).values({ id: id("swm"), conversationId, wamid: id("wamid"), direction: "outbound", type, status: "sent", sentById: caller.id, at: new Date() });
+
+  await studioSend("text");
+  const first = await send();
+  assert.equal(first.ok, true, first.ok ? "" : first.error);
+
+  await db.execute(sql`delete from wa_messages`);
+  await studioSend("image");
+  const second = await send();
+  assert.equal(second.ok, false);
+  if (second.ok) return;
+  assert.match(second.error, /this week — the limit is 1/);
 });
 
 test("a number shared by several companies still gets each company's reminder", async () => {

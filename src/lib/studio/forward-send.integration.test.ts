@@ -19,6 +19,7 @@ import { openRecipientChat, searchRecipients, startForward } from "@/lib/actions
 import { markSendNotArrived, sendForwardToRecipients } from "@/lib/actions/studio-inbox";
 import { POST as uploadRoute } from "@/app/api/studio/forwards/upload/route";
 import { POST as webhook } from "@/app/api/studio/whatsapp/webhook/route";
+import { customerTimeline, customerTimelineCounts } from "@/lib/queries";
 import { signBody } from "./domain/inbox-signature";
 import { resetConnectionCache, resetRefreshThrottle } from "./inbox-service";
 import { forwardRecipients, forwardSends } from "./forward-service";
@@ -254,6 +255,30 @@ describe("who gets nothing", () => {
     assert.equal((await makePoster({ customerId: open.cid, templateId: "any", language: "en", showProduct: false })).ok, false);
   });
 
+  test("a reply rings the account's owner once until it is read", async () => {
+    const a = await writer(1);
+    const from = `91${a.phone}`;
+    const bells = () => db.select().from(notifications);
+    assert.equal((await bells()).length, 1, "their first message");
+    await post("whatsapp.message.received", inboundBody("wamid.R2", { conv: "conv-1", phone: from, text: "rate?" }), "r2");
+    assert.equal((await bells()).length, 1, "no second alert while the first is unread");
+    assert.deepEqual((await bells()).map((n) => [n.userId, n.href, n.title]), [[priya.id, "/studio/inbox?c=conv-1", "Shop 1 replied on WhatsApp"]]);
+    await db.update(notifications).set({ read: true });
+    await post("whatsapp.message.received", inboundBody("wamid.R3", { conv: "conv-1", phone: from, text: "hello?" }), "r3");
+    assert.equal((await bells()).length, 2);
+  });
+
+  test("a Studio send shows on the CRM timeline and is counted there", async () => {
+    const a = await writer(1);
+    const fid = await started([a.cid]);
+    assert.equal(sentCount(await sendForwardToRecipients(fid)), 1);
+    const page = await customerTimeline(a.cid, { kind: "WhatsApp" });
+    assert.deepEqual(page.entries.map((e) => [e.content, e.meta]), [["Diwali", "Studio · sent"]]);
+    assert.equal((await customerTimeline(a.cid)).entries.length, 1);
+    const counts = await customerTimelineCounts(a.cid);
+    assert.deepEqual([counts.WhatsApp, counts.all], [1, 1]);
+  });
+
   test("a reply that is only STOP puts them on WhatsApp DND with its history and a bell; a sentence containing it does not", async () => {
     const a = await writer(1);
     const from = `91${a.phone}`;
@@ -263,7 +288,7 @@ describe("who gets nothing", () => {
     await post("whatsapp.message.received", inboundBody("wamid.S2", { conv: "conv-1", phone: from, text: "STOP." }), "s2");
     assert.equal(await dnd(), true);
     assert.deepEqual((await db.select().from(whatsappDndEvents)).map((e) => e.changedByName), ["Customer reply"]);
-    assert.deepEqual((await db.select().from(notifications)).map((n) => n.userId), [priya.id]);
+    assert.deepEqual((await db.select().from(notifications)).filter((n) => n.title.includes("stop")).map((n) => n.userId), [priya.id]);
     const fid = await started([a.cid]);
     await sendForwardToRecipients(fid);
     assert.equal(sends().length, 0);
