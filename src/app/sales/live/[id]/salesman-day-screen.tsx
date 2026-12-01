@@ -31,6 +31,7 @@ import { avatarTone } from "../../avatar-tone";
 import { CardGrid } from "@/components/ui/card-grid";
 import { StreetMap } from "../street-map";
 import { useLiveFeed } from "../use-live-feed";
+import { DayCalendar } from "./day-calendar";
 
 /* ---------------------------------------------------------------------------
  * One salesman's day: his map on the left, everything he did on the right.
@@ -243,7 +244,8 @@ export function SalesmanDayScreen({
           </div>
         </div>
         <div className="flex flex-none items-center gap-2">
-          <div className="inline-flex h-9 items-stretch overflow-hidden rounded-[8px] border border-line bg-surface text-[13px] shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+          {/* No `overflow-hidden`: it would clip the calendar that drops out of this. */}
+          <div className="inline-flex h-9 items-stretch rounded-[8px] border border-line bg-surface text-[13px] shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
             <Link
               href={`${base}?day=${addDays(day, -1)}`}
               className="inline-flex w-9 items-center justify-center text-body no-underline hover:bg-canvas hover:no-underline"
@@ -252,10 +254,7 @@ export function SalesmanDayScreen({
             >
               <SalesIcon name="chevron" size={16} className="rotate-180" />
             </Link>
-            <span className="inline-flex min-w-[120px] items-center justify-center gap-1.5 border-x border-line px-3 font-medium whitespace-nowrap text-ink">
-              <SalesIcon name="cal" size={15} className="text-muted" />
-              {isToday ? "Today" : longDay(day)}
-            </span>
+            <DayCalendar day={day} today={today} base={base} label={isToday ? "Today" : longDay(day)} />
             {isToday ? (
               <span className="inline-flex w-9 items-center justify-center text-line-strong" aria-hidden>
                 <SalesIcon name="chevron" size={16} />
