@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, customers, notifications, studioWaConversations, studioWaEvents, studioWaMessages, whatsappDndEvents } from "@/db/schema";
+import { auditLog, customers, notifications, studioWaConversations, studioWaEvents, studioWaMessages, studioWaStops, whatsappDndEvents } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
 import { notifyUsers } from "@/lib/notify";
 import { scopedToUsers } from "@/lib/access-control";
@@ -12,7 +12,9 @@ import type { ActivityKind, ActivityMode } from "./domain/timeline";
 import { recordActivity } from "./timeline-service";
 import { readSecret } from "@/lib/secrets";
 import {
+  BLOCKED,
   CAPTION_MAX,
+  type Blocked,
   IMAGE_MAX_BYTES,
   WINDOW_CLOSED_MESSAGE,
   checkCaption,
@@ -239,9 +241,17 @@ async function holdersOf(tx: Tx | typeof db, phone: string | null): Promise<Hold
  */
 async function optOut(tx: Tx, phone: string | null, m: NormalMessage): Promise<Stopped | null> {
   if (m.direction !== "inbound" || m.type !== "text" || !isStopMessage(m.body)) return null;
-  const people = (await holdersOf(tx, phone)).filter((p) => !p.dnd);
-  if (!people.length) return null;
+  const key = phoneKey(phone);
+  if (!key) return null;
+  const holders = await holdersOf(tx, phone);
   const word = String(m.body).trim().slice(0, 40);
+  if (!holders.length) {
+    /* On no record, so there is no flag to set: the number itself is remembered. */
+    await tx.insert(studioWaStops).values({ phoneKey: key, word }).onConflictDoUpdate({ target: studioWaStops.phoneKey, set: { word, stoppedAt: new Date(), liftedAt: null, liftedById: null } });
+    return null;
+  }
+  const people = holders.filter((p) => !p.dnd);
+  if (!people.length) return null;
   const reason = `Replied "${word}" on WhatsApp to the Studio.`;
   const now = new Date();
   await tx.update(customers).set({ whatsappDnd: true, whatsappDndReason: reason, whatsappDndAt: now, whatsappDndByName: "Customer reply" }).where(inArray(customers.id, people.map((p) => p.id)));
@@ -254,6 +264,26 @@ async function tellAboutStop(stopped: Stopped | null) {
   if (!stopped) return;
   const entries = stopped.people.flatMap((p) => (p.seat ? [{ userId: p.seat, title: `${p.name} asked us to stop messaging`, body: `They replied "${stopped.word}", so they are now on WhatsApp DND.`, href: "/studio/inbox", kind: "warn" as const }] : []));
   await notifyUsers(entries).catch((e) => console.error("[studio] stop notification failed:", e instanceof Error ? e.message : e));
+}
+
+/** Whether a number on no record asked us to stop, and nobody has lifted it. */
+export async function hasStopped(phone: string | null): Promise<boolean> {
+  const key = phoneKey(phone);
+  if (!key) return false;
+  const [row] = await db.select({ key: studioWaStops.phoneKey }).from(studioWaStops).where(and(eq(studioWaStops.phoneKey, key), sql`${studioWaStops.liftedAt} is null`)).limit(1);
+  return Boolean(row);
+}
+
+/** Somebody with the Inbox says a number that asked to stop wants messages again. False where it had not stopped. */
+export async function liftStop(userId: string, phone: string | null): Promise<boolean> {
+  const key = phoneKey(phone);
+  if (!key) return false;
+  const rows = await db
+    .update(studioWaStops)
+    .set({ liftedAt: new Date(), liftedById: userId })
+    .where(and(eq(studioWaStops.phoneKey, key), sql`${studioWaStops.liftedAt} is null`))
+    .returning({ key: studioWaStops.phoneKey });
+  return rows.length > 0;
 }
 
 /* ----------------------------------------------------------------- replies */
@@ -456,7 +486,7 @@ export type ConversationRow = {
   windowOpen: boolean;
   windowClosesAt: Date | null;
   /** Why this customer may not be messaged from the Studio, where they may not. */
-  blocked: "do_not_contact" | "whatsapp_dnd" | null;
+  blocked: Blocked | null;
 };
 
 type RawConversation = {
@@ -471,6 +501,8 @@ type RawConversation = {
   customer_name: string | null;
   dnc: boolean | null;
   wdnd: boolean | null;
+  closed: boolean | null;
+  stopped: boolean;
 };
 
 const MATCH = (col: ReturnType<typeof sql>) => sql`right(regexp_replace(coalesce(${col}, ''), '\\D', '', 'g'), 10) = conv.phone_key`;
@@ -490,7 +522,7 @@ function toRow(r: RawConversation, now: Date): ConversationRow {
     unread: Number(r.unread ?? 0),
     windowOpen: w.open,
     windowClosesAt: w.closesAt,
-    blocked: r.dnc ? "do_not_contact" : r.wdnd ? "whatsapp_dnd" : null,
+    blocked: r.dnc ? "do_not_contact" : r.wdnd ? "whatsapp_dnd" : r.stopped ? "number_stopped" : r.closed ? "deactivated" : null,
   };
 }
 
@@ -505,7 +537,8 @@ function toRow(r: RawConversation, now: Date): ConversationRow {
 async function selectConversations(extra: ReturnType<typeof sql>, limit: number, scopeIds: string[] | null): Promise<ConversationRow[]> {
   const rows = (await db.execute(sql`
     select conv.id, conv.phone, conv.contact_name, conv.last_message_text, conv.last_message_at, conv.last_inbound_at, conv.unread,
-           m.customer_id, m.customer_name, d.dnc, d.wdnd
+           m.customer_id, m.customer_name, d.dnc, d.wdnd, d.closed,
+           exists (select 1 from studio_wa_stops s where s.phone_key = conv.phone_key and s.lifted_at is null) as stopped
       from studio_wa_conversations conv
       left join lateral (
         select customers.id as customer_id, customers.name as customer_name
@@ -519,7 +552,9 @@ async function selectConversations(extra: ReturnType<typeof sql>, limit: number,
       ) m on true
       left join lateral (
         /* A number is not messaged if ANY record that holds it says so - whether or not the viewer may see that record. */
-        select bool_or(customers.do_not_contact) as dnc, bool_or(customers.whatsapp_dnd) as wdnd
+        select bool_or(customers.do_not_contact) as dnc, bool_or(customers.whatsapp_dnd) as wdnd,
+               /* closed only where EVERY record on the number is: a live account sharing it can still be written to */
+               bool_and(customers.status = 'deactivated') filter (where customers.deleted_at is null) as closed
           from customers
          where conv.phone_key is not null
            and (${MATCH(sql`customers.phone`)} or ${MATCH(sql`customers.whatsapp_phone`)} or ${MATCH(sql`customers.alt_phone`)} or ${MATCH(sql`customers.payment_whatsapp_phone`)}
@@ -705,8 +740,7 @@ async function gate(conversationId: string, scopeIds: string[] | null, opts: { t
   if (!conv) return fail("not_found", "That conversation was not found.");
   /* THE FOUNDER'S SWITCH, read on every send like the CRM's: off means nothing goes, from the Inbox or from a bulk send. */
   if (!(await whatsappServiceState()).active) return fail("rule_violation", "The founder has WhatsApp sending switched off, so nothing was sent.");
-  if (conv.blocked === "do_not_contact") return fail("rule_violation", "This customer is marked do not contact, so nothing can be sent to them from the Studio.");
-  if (conv.blocked === "whatsapp_dnd") return fail("rule_violation", "This customer has asked not to be messaged on WhatsApp, so nothing can be sent to them from the Studio.");
+  if (conv.blocked) return fail("rule_violation", BLOCKED[conv.blocked].reason);
   const to = sendableNumber(conv.phone);
   if (!to) return fail("rule_violation", "This conversation has no phone number to send to.");
   const refused = await contactSafeguards(conv);

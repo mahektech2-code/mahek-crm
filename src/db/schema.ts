@@ -19331,6 +19331,16 @@ export const studioWaEvents = pgTable("studio_wa_events", {
   receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** A STOP from a number on no customer record; a record's own STOP is `customers.whatsapp_dnd`. Lifted, never deleted. */
+export const studioWaStops = pgTable("studio_wa_stops", {
+  /** The number's last ten digits. */
+  phoneKey: text("phone_key").primaryKey(),
+  word: text("word").notNull(),
+  stoppedAt: timestamp("stopped_at", { withTimezone: true }).notNull().defaultNow(),
+  liftedAt: timestamp("lifted_at", { withTimezone: true }),
+  liftedById: text("lifted_by_id").references(() => users.id, { onDelete: "set null" }),
+});
+
 /* ===========================================================================
  * LOCKER — the company's licences, policies, contracts, subscriptions and
  * company records, each with an end date somebody owns; and the vault of

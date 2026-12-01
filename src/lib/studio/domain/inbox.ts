@@ -91,6 +91,17 @@ export function windowState(lastInboundAt: Date | null, now: Date): { open: bool
 export const WINDOW_CLOSED_MESSAGE =
   "WhatsApp only lets you send a free-form message or poster within 24 hours of the customer's last message. This conversation is outside that window, so it needs an approved template.";
 
+/* --------------------------------------------------------------- blocked */
+
+/** Why nothing may be sent to a conversation, with what the screen calls it and says about it. */
+export type Blocked = "do_not_contact" | "whatsapp_dnd" | "number_stopped" | "deactivated";
+export const BLOCKED: Record<Blocked, { badge: string; reason: string }> = {
+  do_not_contact: { badge: "Do not contact", reason: "This customer is marked do not contact, so nothing can be sent to them from the Studio." },
+  whatsapp_dnd: { badge: "WhatsApp DND", reason: "This customer has asked not to be messaged on WhatsApp, so nothing can be sent to them from the Studio." },
+  number_stopped: { badge: "Asked to stop", reason: "This number replied asking us to stop, so nothing can be sent to it from the Studio." },
+  deactivated: { badge: "Deactivated", reason: "This customer is deactivated, so no new poster or message goes to them." },
+};
+
 /* --------------------------------------------------------------- limits */
 
 export const TEXT_MAX = 4096;

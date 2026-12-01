@@ -9,7 +9,7 @@ import { resolveScope } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
 import { recordActivity } from "@/lib/studio/timeline-service";
 import { waLink } from "@/lib/erp/engines/logistics";
-import { conversationForNumber } from "@/lib/studio/inbox-service";
+import { conversationForNumber, hasStopped } from "@/lib/studio/inbox-service";
 import { resolveStudioScope } from "@/lib/studio/scope";
 import { err, ok, type Result } from "@/lib/result";
 import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_STATUSES, SEND_CONFIRMED, SEND_LIVE, type ForwardStatus } from "@/lib/studio/domain/forward";
@@ -222,6 +222,7 @@ export async function openRecipientChat(recipientId: string, where: "studio" | "
   const tried = (await forwardSends([recipientId])).get(recipientId)?.status ?? null;
   const live = tried !== null && SEND_LIVE.includes(tried);
   const to = sendableNumber(rec.whatsappPhone);
+  if (to && (await hasStopped(to))) return err("This number replied asking us to stop — no chat is offered.");
   let href = to ? waLink(to, live ? "" : row.caption) : null;
   if (!href) return err("There is no usable phone number on their record.");
   /* Whoever holds the Studio Inbox gets their chat there; the app link is what is left for everybody else. */
