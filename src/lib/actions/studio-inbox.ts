@@ -17,7 +17,7 @@ import { recordActivity } from "@/lib/studio/timeline-service";
 import { resolveStudioScope } from "@/lib/studio/scope";
 import { err, ok, type Result } from "@/lib/result";
 import { downloadFilename } from "@/lib/studio/domain/caption";
-import { claimRefresh, conversationForNumber, markRead, posterTemplateConfig, sendPosterAsTemplate, sendPosterMessage, sendPreviewPosterMessage, sendTextMessage, syncFromKapso } from "@/lib/studio/inbox-service";
+import { claimRefresh, conversationForNumber, markRead, posterTemplateConfig, sendPosterAsTemplate, sendPosterMessage, sendPreviewPosterMessage, sendTextMessage, syncFromKapso, getConversation, liftStop } from "@/lib/studio/inbox-service";
 import { previewEnabled } from "@/lib/studio/inbox-preview";
 import { isPreviewAsset } from "@/lib/studio/inbox-preview-assets";
 import { renderRecipe } from "@/lib/studio/render-service";
@@ -164,6 +164,19 @@ export async function sendForward(input: { conversationId: string; forwardId: st
   if (!r.ok) return err(r.error);
   await audit(user.id, "studio.inbox.sent", input.conversationId, { kind: "forward", forwardId: forward.id, messageId: r.data.messageId });
   return ok({ messageId: r.data.messageId });
+}
+
+/** Lets messages go again to a number that replied asking us to stop. Only for a number on no record: a record's own
+    do-not-message is changed in the CRM. */
+export async function allowMessagesAgain(conversationId: string): Promise<Result<null>> {
+  const user = await guard();
+  if (!user) return err("You do not have the WhatsApp Inbox.", "not_permitted");
+  const { scope } = await resolveStudioScope();
+  const conv = await getConversation(String(conversationId ?? ""), scope.userIds);
+  if (!conv) return err("That conversation was not found.", "not_found");
+  if (conv.blocked !== "number_stopped" || !(await liftStop(user.id, conv.phone))) return err("This number has not asked to stop.", "conflict");
+  await audit(user.id, "studio.inbox.stop_lifted", conv.id, {});
+  return ok(null, "Messages can be sent to this number again.");
 }
 
 export async function openConversation(conversationId: string): Promise<Result<null>> {

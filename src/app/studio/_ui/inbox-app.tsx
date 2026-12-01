@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { ConfirmDialog } from "@/components/ui/overlays";
 import { Badge, Button, Callout, Input } from "@/components/ui/primitives";
-import { openConversation, refreshFromKapso, sendForward, sendPoster, sendText } from "@/lib/actions/studio-inbox";
+import { allowMessagesAgain, openConversation, refreshFromKapso, sendForward, sendPoster, sendText } from "@/lib/actions/studio-inbox";
 import { clock, stamp, stampDate } from "@/lib/format";
-import { CAPTION_MAX, STATUS_LABEL, WINDOW_CLOSED_MESSAGE, type MessageStatus } from "@/lib/studio/domain/inbox";
+import { BLOCKED, CAPTION_MAX, STATUS_LABEL, WINDOW_CLOSED_MESSAGE, type Blocked, type MessageStatus } from "@/lib/studio/domain/inbox";
 import type { PublicConnection } from "@/lib/studio/inbox-view";
 
 /* The Studio's WhatsApp Inbox. The server is the source of truth: this screen
@@ -24,7 +25,7 @@ type Conv = {
   unread: number;
   windowOpen: boolean;
   windowClosesAt: string | null;
-  blocked: "do_not_contact" | "whatsapp_dnd" | null;
+  blocked: Blocked | null;
 };
 type Msg = {
   id: string;
@@ -230,7 +231,7 @@ export function InboxApp({ initial, openId, readyPoster = null, newChat = null }
                   {preview ? <Badge tone="warn">SAMPLE DATA</Badge> : null}
                   {active.blocked ? (
                     <Badge tone="danger" title="Nothing can be sent to this customer from the Studio">
-                      {active.blocked === "do_not_contact" ? "Do not contact" : "WhatsApp DND"}
+                      {BLOCKED[active.blocked].badge}
                     </Badge>
                   ) : (
                     <Badge tone={active.windowOpen ? "success" : "warn"} title={active.windowClosesAt ? `Window closes ${stamp(active.windowClosesAt)}` : "The customer has not messaged yet"}>
@@ -254,7 +255,10 @@ export function InboxApp({ initial, openId, readyPoster = null, newChat = null }
               <footer className="border-t border-line p-3">
                 {error ? <Callout tone="danger" className="mb-2">{error}</Callout> : null}
                 {active.blocked ? (
-                  <Callout tone="warn">{active.blocked === "do_not_contact" ? "This customer is marked do not contact. Nothing can be sent to them from the Studio." : "This customer has asked not to be messaged on WhatsApp. Nothing can be sent to them from the Studio."}</Callout>
+                  <>
+                    <Callout tone="warn">{BLOCKED[active.blocked].reason}</Callout>
+                    {active.blocked === "number_stopped" ? <AllowAgain key={active.id} conversationId={active.id} onDone={() => void load(active.id, q)} /> : null}
+                  </>
                 ) : !active.windowOpen ? (
                   <Callout tone="warn">{WINDOW_CLOSED_MESSAGE}</Callout>
                 ) : !ready ? (
@@ -340,6 +344,33 @@ function NewChatPane({ chat }: { chat: NewChat }) {
         </div>
       </footer>
     </>
+  );
+}
+
+/** Undoing a STOP is a person's decision, asked for twice. */
+function AllowAgain({ conversationId, onDone }: { conversationId: string; onDone: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="mt-2">
+      <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>
+        They want messages again
+      </Button>
+      {error ? <span className="ml-2 text-[12px] text-danger">{error}</span> : null}
+      <ConfirmDialog
+        open={asking}
+        title="Send to this number again?"
+        body={<p className="m-0">Do this only if they have told you they want to hear from us. Your name is recorded.</p>}
+        confirmLabel="Allow messages"
+        cancelLabel="Keep it stopped"
+        onClose={() => setAsking(false)}
+        onConfirm={async () => {
+          const r = await allowMessagesAgain(conversationId);
+          setError(r.ok ? null : r.error);
+          onDone();
+        }}
+      />
+    </div>
   );
 }
 

@@ -21,8 +21,9 @@ import { GET as previewAssetRoute } from "@/app/api/studio/inbox/preview-asset/r
 import { POST as uploadRoute } from "@/app/api/studio/forwards/upload/route";
 import { POST as webhook } from "@/app/api/studio/whatsapp/webhook/route";
 import { signBody } from "./domain/inbox-signature";
-import { applyWebhook, connection, getConversation, listConversationRows, resetConnectionCache, resetRefreshThrottle, threadMessages } from "./inbox-service";
+import { applyWebhook, connection, getConversation, listConversationRows, resetConnectionCache, resetRefreshThrottle, sendTextMessage, threadMessages } from "./inbox-service";
 import { GET as mediaRoute } from "@/app/api/studio/inbox/media/[id]/route";
+import { allowMessagesAgain } from "@/lib/actions/studio-inbox";
 import { setKapsoFetch } from "./kapso";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
@@ -493,5 +494,37 @@ describe("files received, and older chats", () => {
     await db.insert(studioWaConversations).values(Array.from({ length: 130 }, (_, i) => ({ id: `old-${i}`, phoneNumberId: "PN1", phone: `9198200${30000 + i}`, phoneKey: `98200${30000 + i}`, lastMessageAt: new Date(Date.now() - i * 60_000) })));
     assert.equal((await listConversationRows({ scopeIds: null })).rows.length, 100);
     assert.equal((await listConversationRows({ scopeIds: null, limit: 200 })).rows.length, 130);
+  });
+});
+
+describe("who nothing goes to from a chat", () => {
+  const stopFrom = (wamid: string, phone: string) => post("whatsapp.message.received", inboundBody(wamid, { phone, text: "STOP" }), wamid);
+  const reply = (key: string) => sendTextMessage(priya.id, { conversationId: "conv-1", body: "hello", clientKey: `key-${key}-123456`, scopeIds: null });
+
+  test("a STOP from a number on no record is kept, and lifted only when somebody says so", async () => {
+    await stopFrom("wamid.U1", "919811100001");
+    assert.equal((await getConversation("conv-1", null))?.blocked, "number_stopped");
+    const refused = await reply("a");
+    assert.match(refused.ok ? "" : refused.error, /asking us to stop/);
+    assert.equal(sends().length, 0);
+    /* the record added afterwards carries no flag, and still gets nothing */
+    await db.insert(customers).values({ id: id("cus"), name: "Later Shop", phone: "9811100001", city: "Nagpur", kind: "customer", ownerId: priya.id } as never);
+    assert.equal((await reply("b")).ok, false);
+    assert.ok((await allowMessagesAgain("conv-1")).ok);
+    assert.equal((await getConversation("conv-1", null))?.blocked, null);
+    assert.equal((await reply("c")).ok, true);
+    assert.equal((await allowMessagesAgain("conv-1")).ok, false, "nothing left to lift");
+  });
+
+  test("a deactivated customer gets no typed reply, unless a live account shares the number", async () => {
+    const closed = id("cus");
+    await db.insert(customers).values({ id: closed, name: "Closed Shop", phone: "9820011111", city: "Nagpur", kind: "customer", ownerId: priya.id, status: "deactivated" } as never);
+    await post("whatsapp.message.received", inboundBody("wamid.C1"), "c1");
+    assert.equal((await getConversation("conv-1", null))?.blocked, "deactivated");
+    const refused = await reply("d");
+    assert.match(refused.ok ? "" : refused.error, /deactivated/);
+    assert.equal(sends().length, 0);
+    await db.insert(customers).values({ id: id("cus"), name: "Open Branch", phone: "9820011111", city: "Nagpur", kind: "customer", ownerId: priya.id } as never);
+    assert.equal((await reply("e")).ok, true);
   });
 });

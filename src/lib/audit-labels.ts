@@ -430,6 +430,7 @@ const DESCRIBE: Record<string, Describer> = {
   "studio.batch.cancelled": () => ["cancelled a bulk poster run, taking off the posters nobody had shared"],
   "studio.inbox.sent": () => ["sent a WhatsApp message or poster from the Studio's WhatsApp Inbox"],
   "studio.inbox.synced": () => ["refreshed the Studio's WhatsApp Inbox from Kapso"],
+  "studio.inbox.stop_lifted": () => ["allowed Studio messages again to a number that had asked to stop"],
   "studio.date.created": () => ["added a shared birthday or anniversary"],
   "studio.date.edited": () => ["changed a shared birthday or anniversary"],
   "studio.date.deleted": () => ["deleted a shared birthday or anniversary"],

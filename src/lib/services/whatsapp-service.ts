@@ -780,6 +780,10 @@ async function sendAutomaticAs(
     );
   }
 
+  /* A number that told the Studio to stop while it was on no record may be on one now. */
+  const [stopped] = await db.execute(sql`select 1 from studio_wa_stops where phone_key = ${last10} and lifted_at is null limit 1`);
+  if (stopped) return err(`${message.resolvedDestination} replied asking us to stop messaging, so nothing was sent.`, "rule_violation");
+
   // `whatsapp.contactsPerWeekLimit` was configurable for a long time and read
   // by nothing. Enforced here, on the API route: a person pasting by hand is
   // exercising judgement, a button that sends is not. Zero means no limit.

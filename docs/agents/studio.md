@@ -256,3 +256,12 @@ asks the same gate as the thread and follows the message's link only to
 audio or video is shown; anything else downloads. Kapso does not document how
 long its link lasts, and the media id is not stored, so an expired file says so.
 "Load older chats" adds a hundred, to a thousand.
+
+**A NUMBER ON NO RECORD CAN STILL SAY STOP** (`studio_wa_stops`, `0385`). Its
+last ten digits are kept; the Inbox, bulk sends, the manual chat button of a
+forward and the CRM's automatic send all refuse it, including after a record is
+added for it. "They want messages again" lifts it (confirmed, audited, never
+deleted). A record's own STOP is still `whatsapp_dnd`, changed in the CRM.
+
+**A CHAT WITH A DEACTIVATED CUSTOMER SENDS NOTHING**, typed replies included,
+unless a live record shares the number.

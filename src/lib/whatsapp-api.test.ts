@@ -296,6 +296,16 @@ test("an unlinked template is refused rather than sent as something else", async
   assert.equal(sends.length, 0);
 });
 
+test("a number that told the Studio to stop is not sent to", async () => {
+  await switchOn();
+  await db.execute(sql`insert into studio_wa_stops (phone_key, word) values ('9820011001', 'STOP') on conflict (phone_key) do update set lifted_at = null`);
+  const r = await send();
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /asking us to stop/);
+  assert.equal(sends.length, 0);
+  await db.execute(sql`delete from studio_wa_stops`);
+});
+
 test("pictures the Studio sent this number count towards the week; its typed replies do not", async () => {
   await switchOn();
   await db.update(appSettings).set({ value: 1 }).where(eq(appSettings.key, "whatsapp.contactsPerWeekLimit"));

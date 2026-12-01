@@ -2640,6 +2640,13 @@
       "when": 1795900200000,
       "tag": "0384_field_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 378,
+      "version": "7",
+      "when": 1795900300000,
+      "tag": "0385_studio_wa_stops",
+      "breakpoints": true
     }
   ]
 }
