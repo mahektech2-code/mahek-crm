@@ -54,6 +54,17 @@ null falls through to `/notifications`, which carries the reason in the body —
 the honest default `notify.ts` names, and better than a deep link that is
 confidently pointed at nothing.
 
+**"ADD ANOTHER ORDER" BELONGS TO ONE PENDING ORDER, not to the customer.** The
+button sits beside each pending TeleCRM order on the customer record's Orders
+tab and opens the call form as an Order Received. It makes a separate order with
+its own approval; nothing links the two but `addedFromOrderId` in the audit row.
+`addAnotherOrderSql` (`lib/order-status.ts`) is the one rule, read by the screen
+and by `saveInteraction`, which locks THAT row inside its transaction so a
+decision cannot slip in between. `source = 'crm'` alone is not "taken in
+TeleCRM": the Order Hub's adoption rewrites it to `erp` before Accounts have
+decided, so the TO's `origin` is asked too. It is not a limit on ordering — Call
+→ Order Received is unchanged.
+
 **EACH APP'S BELL IS THAT APP'S, AND THE APP IS READ OFF THE LINK.** The bell
 used to be one list per person in every header, so the ERP's badge on a godown
 tablet counted CRM leads. A notification belongs to the app its `href` opens —

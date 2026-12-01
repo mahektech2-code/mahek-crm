@@ -11,6 +11,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, customers, reminders, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
+import { addDays } from "@/lib/business-date";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { logQualificationCall } from "@/lib/actions/lead-calling-desk";
 import {
@@ -18,11 +19,14 @@ import {
   leadUpcomingFollowUps,
   moveLeadFollowUpsTo,
 } from "@/lib/services/lead-followup-service";
+import { today } from "@/lib/recompute";
 import { testPhone } from "@/lib/test-phone";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
-const D1 = "2026-12-01";
-const D2 = "2026-12-09";
+/* Relative to today: a call closes a reminder that is already due, so a date
+   written out here changes what these tests mean on the day it arrives. */
+let D1: string;
+let D2: string;
 
 let desk: typeof users.$inferSelect;
 let other: typeof users.$inferSelect;
@@ -85,6 +89,8 @@ beforeEach(async () => {
   `);
   invalidateConfig();
   await seedConfig();
+  D1 = addDays(await today(), 7);
+  D2 = addDays(D1, 8);
   desk = await makeUser("Desk Caller");
   other = await makeUser("Other Caller");
   setTestUser(desk);

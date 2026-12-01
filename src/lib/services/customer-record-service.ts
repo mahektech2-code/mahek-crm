@@ -1,15 +1,18 @@
 import "server-only";
-import { desc, eq, or, sql } from "drizzle-orm";
+import { desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bills,
+  calls,
   complaints,
   customers,
+  interactionProductLines,
   orders,
   paymentReceipts,
+  products,
   reminders,
 } from "@/db/schema";
-import { orderCountsSql } from "@/lib/order-status";
+import { addAnotherOrderSql, orderCountsSql } from "@/lib/order-status";
 
 /* ---------------------------------------------------------------------------
  * Everything the customer record should have been showing.
@@ -58,7 +61,6 @@ export type RecordOrder = {
   orderedAt: string;
   amount: number;
   status: string;
-  lines: number;
   /** Where the goods went, when that was not the billing party. */
   deliveredTo: string | null;
   /**
@@ -70,6 +72,10 @@ export type RecordOrder = {
   counts: boolean;
   /** The customer's order tracking page (an ERP order, once verified) — the delivery party's view when this customer is not the one billed. */
   trackingPath: string | null;
+  /** What was ordered, in cans — how a row with no number and no value is told apart. */
+  items: { product: string; cans: number }[];
+  /** A pending TeleCRM order billed to THIS customer: its row offers "Add another order". */
+  canAddAnother: boolean;
 };
 
 export type RecordComplaint = {
@@ -112,10 +118,33 @@ export type CustomerRecordDetail = {
   };
 };
 
+/**
+ * The products of orders taken on a call, which live on the CALL. One query for
+ * the lot: nothing indexes `calls.order_id`, so asking once per row would read
+ * the calls table up to two hundred times.
+ */
+async function callLines(orderIds: string[]): Promise<Map<string, RecordOrder["items"]>> {
+  const out = new Map<string, RecordOrder["items"]>();
+  if (!orderIds.length) return out;
+  const rows = await db
+    .select({ orderId: calls.orderId, product: products.name, cans: interactionProductLines.quantity })
+    .from(calls)
+    .innerJoin(interactionProductLines, eq(interactionProductLines.interactionId, calls.id))
+    .innerJoin(products, eq(products.id, interactionProductLines.productId))
+    .where(inArray(calls.orderId, orderIds))
+    .orderBy(products.name);
+  for (const r of rows) out.set(r.orderId!, [...(out.get(r.orderId!) ?? []), { product: r.product, cans: r.cans }]);
+  return out;
+}
+
 export async function customerRecordDetail(
   customerId: string,
   today: string,
 ): Promise<CustomerRecordDetail> {
+  /* Only an order this customer is BILLED for: the form it opens bills them, so
+     a shop's page never offers it on an order its distributor is billed for. */
+  const canAddAnother = sql<boolean>`(orders.customer_id = ${customerId} and ${addAnotherOrderSql("orders")})`;
+
   const [
     billRows,
     receiptRows,
@@ -163,7 +192,6 @@ export async function customerRecordDetail(
         orderedAt: sql<string>`to_char(${orders.orderedAt} at time zone 'Asia/Kolkata', 'YYYY-MM-DD')`,
         amount: orders.totalAmount,
         status: orders.status,
-        lines: sql<number>`coalesce(jsonb_array_length(${orders.lineItems}), 0)::int`,
         deliveredTo: sql<string | null>`(
           select c.name from customers c where c.id = orders.delivery_customer_id
         )`,
@@ -178,10 +206,24 @@ export async function customerRecordDetail(
              and k.order_no = substring(orders.external_ref from '^ERP-([0-9]+)$')::int
            limit 1
         )`,
+        /* The book's own lines where it has them, else the TO's, which carry any
+           change made since. A plain TeleCRM order has neither — see
+           `callLines` below. `numeric`, because the sheet writes part cans. */
+        items: sql<RecordOrder["items"] | null>`coalesce(
+          (select json_agg(json_build_object('product', l.value->>'product', 'cans', (l.value->>'quantity')::numeric))
+             from jsonb_array_elements(orders.line_items) l),
+          (select json_agg(json_build_object('product', p.name, 'cans', l.qty_cans) order by l.position)
+             from erp_order_intakes i
+             join erp_order_intake_lines l on l.intake_id = i.id
+             join products p on p.id = l.sku_id
+            where i.origin_order_id = orders.id))`,
+        canAddAnother,
       })
       .from(orders)
       .where(or(eq(orders.customerId, customerId), eq(orders.deliveryCustomerId, customerId)))
-      .orderBy(desc(orders.orderedAt))
+      /* Eligible rows first, so the cap can never cut off an order somebody
+         still has a button on; put back into date order below. */
+      .orderBy(desc(canAddAnother), desc(orders.orderedAt))
       .limit(LIMIT),
 
     db
@@ -226,6 +268,8 @@ export async function customerRecordDetail(
       .then((r) => r[0]),
   ]);
 
+  const fromCalls = await callLines(orderRows.filter((o) => !o.items).map((o) => o.id));
+
   return {
     bills: billRows.map((b) => {
       const stated = b.position !== "unstated";
@@ -253,7 +297,9 @@ export async function customerRecordDetail(
       };
     }),
     receipts: receiptRows,
-    orders: orderRows,
+    orders: orderRows
+      .map((o) => ({ ...o, items: o.items ?? fromCalls.get(o.id) ?? [] }))
+      .sort((a, b) => b.orderedAt.localeCompare(a.orderedAt)),
     complaints: complaintRows,
     reminders: reminderRows,
     counts: counts ?? {

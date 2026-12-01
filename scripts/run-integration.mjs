@@ -45,6 +45,8 @@ const files = [
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",
   "src/lib/journeys.test.ts",
+  // The call panel: area, transport name and standing instructions, and which source answered.
+  "src/lib/customer-dispatch-facts.integration.test.ts",
   // The Tasks app: closing with proof, transfers with consent, a manager's move.
   "src/lib/tasks/tasks.integration.test.ts",
   // The Studio: posters only for your own book, recipes that redraw, bulk skips
@@ -96,6 +98,8 @@ const files = [
   "src/lib/manager-authority.test.ts",
   // Editing a field order before approval, and asking to change it after.
   "src/lib/order-change.test.ts",
+  // "Add another order" on a customer record: judged against the exact pending order clicked.
+  "src/lib/add-another-order.test.ts",
   // A field payment's remainder is on account once, not twice.
   "src/lib/mbos-payment-on-account.test.ts",
   // Money at the edges of a field sync: a settled bill named, the overdue

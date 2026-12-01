@@ -45,8 +45,11 @@ export async function GET(request: Request) {
   if (!customerId) return NextResponse.json({ customer: null }, { status: 400 });
 
   try {
-    const info = await customerInformation(customerId);
-    if (!info) return NextResponse.json({ customer: null }, { status: 200 });
+    const full = await customerInformation(customerId);
+    if (!full) return NextResponse.json({ customer: null }, { status: 200 });
+    /* Standing instructions can carry payment and discount terms, and this
+       popup does not show them — so its doors are not handed them either. */
+    const info = { ...full, dispatch: undefined };
     const customer = await getCustomer(customerId);
     return NextResponse.json({ customer, info });
   } catch {
