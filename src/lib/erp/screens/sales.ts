@@ -33,7 +33,7 @@ import { isMahekVehicle, MAHEK_VEHICLE } from "../engines/logistics";
 import { erpAudit, erpId, int, num, paise, rupeesField, stampLine, text, visibleCols, withoutHidden, type ScreenModule } from "../server";
 import { newFormIn } from "../lazy-forms";
 import type { ActionSpec, BulkSpec, CellValue, FieldSpec, FormSpec, ListRow, StatSpec } from "../ui";
-import { fd, inr, nf, withFills } from "../ui";
+import { fd, fillOf, inr, nf, withFills } from "../ui";
 import {
   addDaysIso,
   allocationState,
@@ -679,9 +679,27 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
       si: standingInstructions({ instructions: p.p?.standingInstructions ?? null, deliveryType: p.deliveryType, paymentType: p.freightTerm, weightType: p.p?.weightType ?? null }),
       t: p.p?.transporter ?? "",
     };
-  /* A party whose own transporter is our vehicle opens on it. */
+  /* THE PARTY'S USUAL TRANSPORTER, filled into the order as its default and
+     changeable there; an order never writes it back to the party. A party
+     whose own transporter is our vehicle opens on it. A saved name the list
+     does not carry is still shown, and says so. */
+  const offered = carriers.filter((c) => !isMahekVehicle(c));
+  const listed = new Map(carriers.map((c) => [c.trim().toLowerCase(), c]));
   const ownDefault: Record<string, string> = {};
-  for (const [name, v] of Object.entries(party)) if (isMahekVehicle(v.t)) ownDefault[name] = MAHEK_VEHICLE;
+  const usual: Record<string, string> = {};
+  const notListed: Record<string, string> = {};
+  const noteUnlisted = (name: string) => {
+    if (name && !isMahekVehicle(name) && !listed.has(name.trim().toLowerCase())) notListed[name] = `${name} — Not on the list`;
+  };
+  for (const [name, v] of Object.entries(party)) {
+    if (isMahekVehicle(v.t)) ownDefault[name] = MAHEK_VEHICLE;
+    else if (v.t.trim()) {
+      usual[name] = listed.get(v.t.trim().toLowerCase()) ?? v.t;
+      noteUnlisted(usual[name]);
+    }
+  }
+  noteUnlisted(fixed?.transporter ?? "");
+  const byReceiver = { by: ["delivery", "billing"], first: true };
   const skuList = [...skus.values()].sort((a, b) => a.name.localeCompare(b.name));
   const cpb: Record<string, number> = {};
   const loose: Record<string, boolean> = {};
@@ -733,9 +751,9 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
         req: true,
         opts: [...DELIVERED_BY],
         hint: "A Mahek Vehicle carries no LR — the customer-signed copy closes the delivery.",
-        fillBy: { by: ["delivery"], map: ownDefault },
+        fillBy: { ...byReceiver, map: ownDefault, otherwise: "Transporter" },
       },
-      { k: "transporter", l: "Transporter", t: "select", opts: carriers.filter((c) => !isMahekVehicle(c)), when: { k: "deliveredBy", eq: "Transporter" }, hint: "Blank uses the delivery party's transporter. From the transporter list — a new one is added under Transporters first." },
+      { k: "transporter", l: "Transporter", t: "select", opts: offered, optLabels: notListed, when: { k: "deliveredBy", eq: "Transporter" }, hint: "Starts as the delivery party's usual transporter. A change here is for this order only.", fillBy: { ...byReceiver, map: usual, otherwise: "" } },
       { k: "dispatchOn", l: "Dispatch on", t: "date", hint: "The day it should leave — the requested date, if the customer gave one. The lists say today, tomorrow or late from it." },
       ...(pricing ? ([{ k: "priceList", l: "Price list", t: "text", readOnly: true, untagged: true, fillBy: { by: ["billing"], map: pricing.list, otherwise: "" } }] as FieldSpec[]) : []),
       ...(pricing && seeAmounts
@@ -794,6 +812,13 @@ export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeL
   const partyName = new Map(parties.map((p) => [p.id, p.name]));
   const godownName = gds.find((g) => g.id === intake.godownId)?.name ?? "";
   const taken = !!intake.orderSource && (TAKEN_SOURCES as readonly string[]).includes(intake.orderSource);
+  const billing = partyName.get(intake.billingCustomerId) ?? "";
+  const delivery = intake.deliveryCustomerId && intake.deliveryCustomerId !== intake.billingCustomerId ? (partyName.get(intake.deliveryCustomerId) ?? "") : "";
+  /* The TO's own transporter stands; only a blank one shows the party's usual. Nothing is written until Save. */
+  const carrierField = base.header.find((f) => f.k === "transporter")!;
+  const saved = intake.transporter ?? "";
+  const transporter = isMahekVehicle(saved) ? "" : saved || (fillOf(carrierField, { delivery, billing }) ?? "");
+  const unlisted = saved && !isMahekVehicle(saved) && !carrierField.opts?.some((o) => o.toLowerCase() === saved.trim().toLowerCase());
   return {
     ...base,
     screen,
@@ -805,15 +830,16 @@ export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeL
     review: base.review ? { ...base.review, dup: undefined, notice: "Saving clears both checks. It stays a TO until both are done again." } : undefined,
     /* A TO taken on a call or on the Salesman App keeps where it was taken. */
     header: base.header
-      .map((f) => (f.k === "source" && taken ? { ...f, opts: [intake.orderSource!], readOnly: true } : f)),
+      .map((f) => (f.k === "source" && taken ? { ...f, opts: [intake.orderSource!], readOnly: true } : f))
+      .map((f) => (f.k === "transporter" && unlisted ? { ...f, optLabels: { ...f.optLabels, [saved]: `${saved} — Not on the list` } } : f)),
     init: {
       date: intake.orderDate,
       source: taken ? intake.orderSource! : intake.orderSource && (ORDER_SOURCES as readonly string[]).includes(intake.orderSource) ? intake.orderSource : "Other",
       godown: godownName,
-      billing: partyName.get(intake.billingCustomerId) ?? "",
-      delivery: intake.deliveryCustomerId && intake.deliveryCustomerId !== intake.billingCustomerId ? (partyName.get(intake.deliveryCustomerId) ?? "") : "",
+      billing,
+      delivery,
       deliveredBy: isMahekVehicle(intake.transporter) ? MAHEK_VEHICLE : "Transporter",
-      transporter: isMahekVehicle(intake.transporter) ? "" : (intake.transporter ?? ""),
+      transporter,
       dispatchOn: intake.dispatchOn ?? "",
     },
     initLines: lines.map((l) => ({
@@ -2498,7 +2524,10 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
   const named = await deliveryByName(text(h.delivery), billing);
   if (!named.ok) return named;
   const delivery = named.data;
-  const carrier = await listedTransporterName(db, text(carrierOf(h)), head.o.transporter);
+  /* What may be saved unlisted: the order's own, or the receiving party's usual, which the form fills in. */
+  const typed = text(carrierOf(h));
+  const usual = delivery.p?.transporter;
+  const carrier = await listedTransporterName(db, typed, typed && usual?.trim().toLowerCase() === typed.toLowerCase() ? usual : head.o.transporter);
   if (!carrier.ok) return fieldErr("transporter", carrier.error);
   const [skus, prices, authority] = await Promise.all([skuCatalogue(), priceBook([billing.id]), priceAuthorityOf(ctx)]);
   const byName = new Map([...skus.values()].map((x) => [x.name, x]));

@@ -162,8 +162,13 @@ export type FieldSpec = {
    * field filled this way moves the line fields that read it, so one pick can
    * fill a chain. The SFG batch's quantity per batch reads the recipe this way,
    * and an order line's rate reads the billing party's price list.
+   *
+   * `first`: the key is the first of `by` that is filled in, not all of them
+   * joined — an order reads its delivery party, and the billing party only
+   * where delivery is blank. It refills only when that key changes, so editing
+   * a party the order is not reading leaves a hand-picked value alone.
    */
-  fillBy?: { by: string[]; map: Record<string, string>; otherwise?: string };
+  fillBy?: { by: string[]; map: Record<string, string>; otherwise?: string; first?: boolean };
   when?: When;
   /** Numeric bounds, checked in the browser and again on the server. */
   min?: number;
@@ -1042,10 +1047,21 @@ export function cellText(col: ColSpec, v: CellValue | undefined): string {
   return v == null || v === "" ? "—" : String(v);
 }
 
+function fillKey(rule: NonNullable<FieldSpec["fillBy"]>, values: Record<string, string>): string {
+  const picked = rule.by.map((k) => values[k] ?? "");
+  return rule.first ? (picked.find(Boolean) ?? "") : picked.join("|");
+}
+
 /** What a field's `fillBy` puts in it for these values: its entry, else `otherwise`, else undefined — left as it was. */
 export function fillOf(f: FieldSpec, values: Record<string, string>): string | undefined {
   if (!f.fillBy) return undefined;
-  return f.fillBy.map[f.fillBy.by.map((k) => values[k] ?? "").join("|")] ?? f.fillBy.otherwise;
+  return f.fillBy.map[fillKey(f.fillBy, values)] ?? f.fillBy.otherwise;
+}
+
+/** `fillOf` for a change somebody just made: a `first` rule whose key did not move fills nothing. */
+export function refillOf(f: FieldSpec, before: Record<string, string>, after: Record<string, string>): string | undefined {
+  if (f.fillBy?.first && fillKey(f.fillBy, before) === fillKey(f.fillBy, after)) return undefined;
+  return fillOf(f, after);
 }
 
 /**

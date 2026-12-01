@@ -48,7 +48,9 @@ import { screenModule } from "@/lib/erp/screens";
 import { fgLots, packLots } from "@/lib/erp/stock";
 import { dueOf, orderForm } from "@/lib/erp/screens/sales";
 import { dispatchLabels } from "@/lib/erp/label-data";
-import { withFills, type FieldSpec } from "@/lib/erp/ui";
+import { fillOf, refillOf, withFills, type FieldSpec, type FormSpec } from "@/lib/erp/ui";
+import { runCalc } from "@/lib/erp/calc";
+import "@/lib/erp/calcs/sales";
 import { impactReport } from "@/lib/impact/registry";
 import { IMPACT_FIELD, type ImpactReport } from "@/lib/impact/types";
 import { testPhone } from "@/lib/test-phone";
@@ -700,5 +702,118 @@ describe("deleting a line", () => {
     const report = await impactReport("erp-order-line", held.orderId);
     assert.ok(report.ok, report.ok ? "" : report.error);
     assert.ok(report.data.blockers.length >= 1, JSON.stringify(report.data.blockers));
+  });
+});
+
+/* What the dialog does when somebody picks a value on a header field. */
+function pick(form: FormSpec, h: Record<string, string>, k: string, v: string): Record<string, string> {
+  let nh = { ...h, [k]: v };
+  for (const g of form.header) {
+    if (!g.fillBy?.by.includes(k)) continue;
+    const x = refillOf(g, h, nh);
+    if (x != null) nh = { ...nh, [g.k]: x };
+  }
+  return nh;
+}
+
+describe("an order starts from the party's saved area and usual transporter", () => {
+  const field = (form: FormSpec, k: string) => form.header.find((f) => f.k === k) as FieldSpec;
+  const area = (form: FormSpec, h: Record<string, string>) => runCalc("order.area", { h, l: {}, lines: [], i: -1, data: form.data ?? {} });
+  const profileOf = async (customerId: string) => (await db.select().from(erpCustomerProfiles).where(eq(erpCustomerProfiles.customerId, customerId)))[0]?.transporter ?? null;
+
+  before(async () => {
+    await db.insert(customers).values([
+      { id: "cus_af_bill", name: "AF Billing", city: "Pune", phone: "9876500101", kind: "customer", area: "Camp" },
+      { id: "cus_af_ship", name: "AF Receiver", city: "Thane", phone: "9876500102", kind: "customer", area: "Naupada" },
+      { id: "cus_af_none", name: "AF Nothing Saved", city: "Thane", phone: "9876500103", kind: "customer" },
+      { id: "cus_af_own", name: "AF Our Vehicle", city: "Thane", phone: "9876500104", kind: "customer" },
+      { id: "cus_af_odd", name: "AF Unlisted", city: "Thane", phone: "9876500105", kind: "customer" },
+    ]);
+    await db.insert(erpCustomerProfiles).values([
+      { customerId: "cus_af_bill", transporter: "VRL" },
+      { customerId: "cus_af_ship", transporter: "shree roadways" },
+      { customerId: "cus_af_own", transporter: "Mahek Vehicle" },
+      { customerId: "cus_af_odd", transporter: "Old Lorry Wala" },
+    ]);
+  });
+
+  test("delivery party first, billing only where delivery is blank, and nothing carried over from the last party", async () => {
+    const form = await orderForm(await as(admin));
+    let h = pick(form, { ...form.init! }, "billing", "AF Billing");
+    assert.deepEqual([area(form, h), h.transporter], ["Camp", "VRL"]);
+    h = pick(form, h, "delivery", "AF Receiver");
+    assert.deepEqual([area(form, h), h.transporter], ["Naupada", "Shree Roadways"], "the list's spelling, so the box can select it");
+    h = pick(form, h, "delivery", "AF Nothing Saved");
+    assert.deepEqual([area(form, h), h.transporter], ["", ""], "no borrowing from the billing party");
+    h = pick(form, h, "delivery", "");
+    assert.deepEqual([area(form, h), h.transporter], ["Camp", "VRL"]);
+  });
+
+  test("a transporter picked by hand stays while the receiving party does not change", async () => {
+    const form = await orderForm(await as(admin));
+    let h = pick(form, pick(form, { ...form.init! }, "billing", "AF Billing"), "delivery", "AF Receiver");
+    h = pick(form, h, "transporter", "VRL");
+    h = pick(form, h, "billing", "AF Our Vehicle");
+    assert.equal(h.transporter, "VRL", "billing is not read while delivery is set");
+    assert.equal(h.deliveredBy, "Transporter");
+  });
+
+  test("our own vehicle follows the receiving party and does not carry to the next", async () => {
+    const form = await orderForm(await as(admin));
+    let h = pick(form, { ...form.init! }, "billing", "AF Our Vehicle");
+    assert.deepEqual([h.deliveredBy, h.transporter], ["Mahek Vehicle", ""]);
+    h = pick(form, h, "billing", "AF Billing");
+    assert.deepEqual([h.deliveredBy, h.transporter], ["Transporter", "VRL"]);
+  });
+
+  test("a saved transporter the list does not carry is shown, and says so", async () => {
+    const form = await orderForm(await as(admin));
+    const h = pick(form, { ...form.init! }, "billing", "AF Unlisted");
+    assert.equal(h.transporter, "Old Lorry Wala");
+    assert.equal(field(form, "transporter").optLabels?.["Old Lorry Wala"], "Old Lorry Wala — Not on the list");
+    assert.ok(!field(form, "transporter").opts?.includes("Old Lorry Wala"), "not offered for anybody else");
+    assert.equal(fillOf(field(form, "transporter"), { billing: "AF Billing" }), "VRL");
+  });
+
+  test("another transporter on a TO and on its order never changes the party's own, and survives reopening", async () => {
+    const ctx = await as(admin);
+    const head = { source: "Phone", date: TODAY, godown: "Bhiwandi", billing: "AF Billing", deliveredBy: "Transporter" };
+    const made = await mod("orders").forms!.new(ctx, { ...head, transporter: "Shree Roadways" }, [{ sku: LOOSE, qty: "61", rate: "300" }]);
+    assert.ok(made.ok, JSON.stringify(made));
+    const toNo = Number(/TO-(\d+)/.exec(String(made.message))![1]);
+    const [to] = await db.select().from(erpOrderIntakes).where(eq(erpOrderIntakes.toNo, toNo));
+    assert.equal(to.transporter, "Shree Roadways");
+    assert.equal(await profileOf("cus_af_bill"), "VRL");
+    const reopened = await mod("orderHub").formLoaders!.editTo(ctx, to.id);
+    assert.equal(reopened?.init?.transporter, "Shree Roadways", "the TO's own, not the party's");
+
+    /* A TO saved with none shows the party's, and opening it writes nothing. */
+    await db.update(erpOrderIntakes).set({ transporter: null }).where(eq(erpOrderIntakes.id, to.id));
+    const blank = await mod("orderHub").formLoaders!.editTo(ctx, to.id);
+    assert.equal(blank?.init?.transporter, "VRL");
+    assert.equal((await db.select().from(erpOrderIntakes).where(eq(erpOrderIntakes.id, to.id)))[0].transporter, null);
+  });
+
+  test("Edit order keeps a saved transporter, shows the party's where blank, and writes only on Save", async () => {
+    const ctx = await as(admin);
+    const placed = await placeOrder(ctx, { source: "Phone", date: TODAY, godown: "Bhiwandi", billing: "AF Billing", deliveredBy: "Transporter", transporter: "Shree Roadways" }, [{ sku: LOOSE, qty: "62", rate: "300" }]);
+    assert.ok(placed.ok, JSON.stringify(placed));
+    const [line] = await db.select().from(erpOrders).where(eq(erpOrders.orderNo, placed.orderNo!));
+    const saved = async () => (await db.select().from(erpOrders).where(eq(erpOrders.id, line.id)))[0].transporter;
+    assert.equal((await mod("orders").formLoaders!.editOrder(ctx, line.id))?.init?.transporter, "Shree Roadways");
+
+    await db.update(erpOrders).set({ transporter: null }).where(eq(erpOrders.id, line.id));
+    assert.equal((await mod("orders").formLoaders!.editOrder(ctx, line.id))?.init?.transporter, "VRL");
+    assert.equal(await saved(), null, "opening writes nothing");
+
+    /* Changing to a party whose saved name is unlisted can be saved as filled in. */
+    const form = (await mod("orders").formLoaders!.editOrder(ctx, line.id))!;
+    const h = pick(form, { ...form.init! }, "delivery", "AF Unlisted");
+    assert.equal(h.transporter, "Old Lorry Wala");
+    const r = await mod("orders").forms!.editOrder(ctx, h, [{ lineId: line.id, sku: LOOSE, qty: "62", rate: "300" }], line.id);
+    assert.ok(r.ok, msg(r));
+    assert.equal(await saved(), "Old Lorry Wala");
+    assert.equal(await profileOf("cus_af_odd"), "Old Lorry Wala");
+    assert.equal(await profileOf("cus_af_bill"), "VRL");
   });
 });

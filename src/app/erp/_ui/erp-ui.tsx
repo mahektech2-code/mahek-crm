@@ -10,7 +10,7 @@ import { DialogBody, DialogTitle, DialogFooter, DialogHeader, ErpDialog, StepBar
 import { pageOfError, planPages, plural } from "./form-pages";
 import { useToast } from "@/components/ui/toast";
 import type { ActionSpec, BulkSpec, FieldSpec, FormSpec, PromptSpec, ToolResult, ToolSpec } from "@/lib/erp/ui";
-import { fd, fillOf, impactPart, inr, inrRate, resolveField, whenHolds } from "@/lib/erp/ui";
+import { fd, fillOf, refillOf, impactPart, inr, inrRate, resolveField, whenHolds } from "@/lib/erp/ui";
 import { runCalc } from "@/lib/erp/calc";
 import "@/lib/erp/calcs";
 import type { Result } from "@/lib/result";
@@ -735,7 +735,7 @@ function FormDialog({
           const moved = [f.k];
           for (const g of spec.header) {
             if (!g.fillBy || !g.fillBy.by.includes(f.k)) continue;
-            const x = fillOf(g, nh);
+            const x = refillOf(g, h, nh);
             if (x != null) {
               nh = { ...nh, [g.k]: x };
               moved.push(g.k);
