@@ -14,6 +14,12 @@ import {
 } from "@/components/ui/primitives";
 import { ConfirmDialog, useEscape } from "@/components/ui/overlays";
 import { VoiceTextarea } from "@/components/ui/dictate";
+import {
+  FACT_SOURCE_LABEL,
+  NOT_RECORDED,
+  type DispatchFacts,
+  type Fact,
+} from "@/lib/customer-dispatch-facts";
 import { useToast } from "@/components/ui/toast";
 import { Icon } from "@/components/shell/icons";
 import { NextStepDialog } from "@/components/crm/next-step-dialog";
@@ -296,6 +302,7 @@ function scriptBlocks(script: ScriptOption, fill: Record<string, string> = {}) {
 
 /** §7 — what the information strip shows. Derived server-side. */
 export type CustomerInfo = {
+  dispatch: DispatchFacts;
   kind: "lead" | "customer";
   lead: {
     source: string | null;
@@ -2147,6 +2154,10 @@ function CallPanelForm({
             ) : null}
             <span className="flex-1" />
           </div>
+
+          {/* Between the summary and the reasons, and above the tabs, so it
+              stays in view on all three. */}
+          <DispatchStrip facts={info?.dispatch} loading={loading} />
 
           {/* Every reason this customer is in front of you, in the queue's own
               words, strongest first — and NOTHING cut short. A reason a
@@ -4151,6 +4162,58 @@ function PendingHoldBanner({
 }
 
 /** One figure in the header strip. */
+/**
+ * Standing instructions, area and transport name.
+ *
+ * "Not recorded" is said only once the read has answered: while it is loading,
+ * or where it failed, claiming there is no instruction would be untrue.
+ */
+function DispatchStrip({ facts, loading }: { facts?: DispatchFacts; loading: boolean }) {
+  const pending = loading ? "Loading…" : facts ? null : "Could not load";
+  const value = (fact: Fact | undefined) =>
+    pending ? (
+      <span className="text-muted">{pending}</span>
+    ) : fact ? (
+      <>
+        {fact.value}
+        {FACT_SOURCE_LABEL[fact.source] ? (
+          <Badge tone="neutral" className="ml-1.5 align-middle">
+            {FACT_SOURCE_LABEL[fact.source]}
+          </Badge>
+        ) : null}
+      </>
+    ) : (
+      <span className="text-muted">{NOT_RECORDED}</span>
+    );
+  const label = "text-[11px] font-medium tracking-[0.04em] text-muted uppercase";
+
+  return (
+    <dl className="m-0 flex-none border-b border-divider px-6 py-2.5">
+      <div className="grid grid-cols-2 gap-5">
+        <div className="min-w-0">
+          <dt className={label}>Area</dt>
+          <dd className="m-0 text-sm break-words text-ink">{value(facts?.area)}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className={label}>Transport name</dt>
+          <dd className="m-0 text-sm break-words text-ink">{value(facts?.transportName)}</dd>
+        </div>
+      </div>
+      <div className="mt-2">
+        <dt className={label}>Standing instructions</dt>
+        {/* Wraps, and scrolls past about three lines so a long one cannot push
+            the form off the screen. Focusable so the keyboard can scroll it. */}
+        <dd
+          tabIndex={0}
+          className="m-0 max-h-[66px] overflow-y-auto text-sm leading-[22px] break-words whitespace-pre-wrap text-ink"
+        >
+          {value(facts?.standingInstructions)}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function StatDivider() {
   return <span className="h-7 w-px flex-none bg-line" />;
 }
