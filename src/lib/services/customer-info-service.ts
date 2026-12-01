@@ -1,8 +1,18 @@
 import "server-only";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { billedInMonthSql } from "../order-status";
-import { bills, calls, customerContacts, customers } from "@/db/schema";
+import {
+  bills,
+  calls,
+  customerContacts,
+  customers,
+  erpCustomerProfiles,
+  places,
+  sheetPartyRows,
+} from "@/db/schema";
+import { dispatchFacts, type DispatchFacts } from "../customer-dispatch-facts";
+import { sheetKeys } from "../customer-rename";
 import { upcomingBirthdays, type UpcomingBirthday } from "../customer-contacts";
 import { assertCustomerInScope } from "../access-control";
 import { getConfig } from "../config/store";
@@ -112,7 +122,50 @@ export type CustomerInformation = {
    * soonest first — said on the call drawer so the telecaller can mention it.
    */
   birthdays: UpcomingBirthday[];
+  /** Area, transport and standing instructions, each saying where it came from. */
+  dispatch: DispatchFacts;
 };
+
+/**
+ * Read-only: nothing here is written back onto the customer. A sheet or map
+ * value stands in for a blank on the screen and nowhere else.
+ */
+async function dispatchFor(customer: typeof customers.$inferSelect): Promise<DispatchFacts> {
+  // The same name keys the party projection and the ERP profile copy match on.
+  const keys = sheetKeys(customer);
+  // Only a GPS pin counts as the map's word; `geocode`, `pincode` and `sheet`
+  // are readings of typed text.
+  const mapAreaId = customer.placeSource === "gps" ? customer.resolvedAreaId : null;
+
+  const [[profile], sheet, [mapArea]] = await Promise.all([
+    db
+      .select({
+        standingInstructions: erpCustomerProfiles.standingInstructions,
+        transporter: erpCustomerProfiles.transporter,
+      })
+      .from(erpCustomerProfiles)
+      .where(eq(erpCustomerProfiles.customerId, customer.id)),
+    db
+      .select({
+        partyKey: sheetPartyRows.partyKey,
+        area: sheetPartyRows.area,
+        standingInstructions: sheetPartyRows.standingInstructions,
+        transportDetail: sheetPartyRows.transportDetail,
+      })
+      .from(sheetPartyRows)
+      .where(and(inArray(sheetPartyRows.partyKey, keys), eq(sheetPartyRows.status, "present"))),
+    mapAreaId
+      ? db.select({ name: places.name }).from(places).where(eq(places.id, mapAreaId))
+      : Promise.resolve([] as { name: string }[]),
+  ]);
+
+  return dispatchFacts({
+    profile: profile ?? null,
+    customerArea: customer.area,
+    sheet: [...sheet].sort((a, b) => keys.indexOf(a.partyKey) - keys.indexOf(b.partyKey)),
+    mapArea: mapArea?.name,
+  });
+}
 
 /**
  * Calendar days, per §13.7 — chosen once and applied to every "days ago"
@@ -370,6 +423,7 @@ export async function customerInformation(
       day,
       config["customers.birthdayHeadsUpDays"],
     ),
+    dispatch: await dispatchFor(customer),
     productHistorySource: "crm",
     productHistorySyncedAt: null,
     pendingHold,

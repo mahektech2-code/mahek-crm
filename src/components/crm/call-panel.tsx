@@ -14,6 +14,12 @@ import {
 } from "@/components/ui/primitives";
 import { ConfirmDialog, useEscape } from "@/components/ui/overlays";
 import { VoiceTextarea } from "@/components/ui/dictate";
+import {
+  FACT_SOURCE_LABEL,
+  NOT_RECORDED,
+  type DispatchFacts,
+  type Fact,
+} from "@/lib/customer-dispatch-facts";
 import { useToast } from "@/components/ui/toast";
 import { Icon } from "@/components/shell/icons";
 import { NextStepDialog } from "@/components/crm/next-step-dialog";
@@ -296,6 +302,7 @@ function scriptBlocks(script: ScriptOption, fill: Record<string, string> = {}) {
 
 /** §7 — what the information strip shows. Derived server-side. */
 export type CustomerInfo = {
+  dispatch: DispatchFacts;
   kind: "lead" | "customer";
   lead: {
     source: string | null;
@@ -2096,7 +2103,8 @@ function CallPanelForm({
               all present: an empty "Open complaint - None" column takes space to
               say nothing, and reads as a thing to check when it is not. Each
               figure appears only when it has something to report. */}
-          <div className="flex items-center gap-5 overflow-hidden border-y border-divider bg-canvas px-6 py-2.5">
+          <div className="border-y border-divider bg-canvas px-6 py-2.5">
+          <div className="flex items-center gap-5 overflow-hidden">
             {/* A lead and a customer are different conversations, so the strip
                 carries different facts. Outstanding and target gap on a record
                 that has never ordered would both read zero, which looks like a
@@ -2157,6 +2165,8 @@ function CallPanelForm({
               </>
             ) : null}
             <span className="flex-1" />
+          </div>
+            <DispatchFields facts={info?.dispatch} loading={loading} />
           </div>
 
           {/* Every reason this customer is in front of you, in the queue's own
@@ -4170,6 +4180,57 @@ function PendingHoldBanner({
 }
 
 /** One figure in the header strip. */
+/**
+ * Area, transport name and standing instructions: the second row of the
+ * summary block.
+ *
+ * "Not recorded" is said only once the read has answered: while it is loading,
+ * or where it failed, claiming there is no instruction would be untrue.
+ */
+function DispatchFields({ facts, loading }: { facts?: DispatchFacts; loading: boolean }) {
+  const pending = loading ? "Loading…" : facts ? null : "Could not load";
+  const value = (fact: Fact | undefined) =>
+    pending ? (
+      <span className="font-normal text-muted">{pending}</span>
+    ) : fact ? (
+      <>
+        {fact.value}
+        {FACT_SOURCE_LABEL[fact.source] ? (
+          <Badge tone="neutral" className="ml-1.5 align-middle">
+            {FACT_SOURCE_LABEL[fact.source]}
+          </Badge>
+        ) : null}
+      </>
+    ) : (
+      <span className="font-normal text-muted">{NOT_RECORDED}</span>
+    );
+  const label = "text-[11px] font-medium tracking-[0.04em] text-muted uppercase";
+  const text = "m-0 text-sm font-medium break-words text-ink";
+
+  return (
+    <dl className="m-0 mt-2.5 flex items-start gap-5">
+      <div className="max-w-[190px] min-w-0 flex-none">
+        <dt className={label}>Area</dt>
+        <dd className={text}>{value(facts?.area)}</dd>
+      </div>
+      <span className="w-px flex-none self-stretch bg-line" />
+      <div className="max-w-[220px] min-w-0 flex-none">
+        <dt className={label}>Transport name</dt>
+        <dd className={text}>{value(facts?.transportName)}</dd>
+      </div>
+      <span className="w-px flex-none self-stretch bg-line" />
+      <div className="min-w-0 flex-1">
+        <dt className={label}>Standing instructions</dt>
+        {/* Wraps, and scrolls past three lines so a long one cannot push the
+            form off the screen. Focusable so the keyboard can scroll it. */}
+        <dd tabIndex={0} className={cx(text, "max-h-[60px] overflow-y-auto whitespace-pre-wrap")}>
+          {value(facts?.standingInstructions)}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function StatDivider() {
   return <span className="h-7 w-px flex-none bg-line" />;
 }
