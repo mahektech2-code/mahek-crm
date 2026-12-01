@@ -450,6 +450,13 @@ type CallPanelProps = {
    * use for valuing orders is a confident wrong number on a target screen.
    */
   useListForOrderValue?: boolean;
+  /**
+   * "Add another order" on the customer record: the pending order it was pressed
+   * on. The panel opens on the order form as an Order Received and stays one —
+   * the server refuses anything else, and refuses once Accounts have decided
+   * that order. Absent, the panel is the ordinary call form.
+   */
+  addFromOrderId?: string;
 };
 
 type FormProps = CallPanelProps & {
@@ -492,7 +499,7 @@ export function CallPanel(props: CallPanelProps) {
   // TAB is not — stepping to the next customer while reading Information
   // should leave you on Information, not throw you back a tab.
   const [tab, setTab] = React.useState<"log" | "information" | "script">(
-    "information",
+    props.addFromOrderId ? "log" : "information",
   );
 
   /*
@@ -599,6 +606,7 @@ function CallPanelForm({
   discountAuthority,
   gstBp,
   useListForOrderValue = false,
+  addFromOrderId,
 }: FormProps) {
   useEscape(onClose);
   // No router here: the refresh belongs to the dialog's dismissal, one level
@@ -606,7 +614,9 @@ function CallPanelForm({
   // been read.
   const { run, push } = useToast();
 
-  const [type, setType] = React.useState<InteractionType | null>(null);
+  const [type, setType] = React.useState<InteractionType | null>(
+    addFromOrderId ? "order_received" : null,
+  );
   const [outcome, setOutcome] = React.useState<string | null>(null);
   const [notes, setNotes] = React.useState("");
   const [picked, setPicked] = React.useState<string[]>([]);
@@ -1634,6 +1644,7 @@ function CallPanelForm({
           aiDraftId: aiDraftId.current ?? undefined,
           sameOrderAs: dupAnswer?.sameOrderAs,
           duplicateDecision: dupAnswer?.duplicateDecision,
+          addFromOrderId,
         }),
       );
       setDup(null);
@@ -1682,7 +1693,7 @@ function CallPanelForm({
 
   function reset() {
     setStep("happened");
-    setType(null);
+    setType(addFromOrderId ? "order_received" : null);
     setOutcome(null);
     setNotes("");
     setPicked([]);
@@ -2635,7 +2646,9 @@ function CallPanelForm({
 
                         {/* ============================== 1 · what happened */}
                         <div data-call-step="happened" className={step === "happened" ? "block" : "hidden"}>
-                    {!saved && target ? (
+                    {/* Not on "Add another order": the assistant proposes call
+                        types and outcomes, and this form has only one. */}
+                    {!saved && target && !addFromOrderId ? (
                       <CallAssistant
                         key={target.customerId}
                         customerId={target.customerId}
@@ -2697,6 +2710,12 @@ function CallPanelForm({
                                   key={t.key}
                                   type="button"
                                   aria-pressed={type === t.key}
+                                  disabled={Boolean(addFromOrderId) && t.key !== "order_received"}
+                                  title={
+                                    addFromOrderId && t.key !== "order_received"
+                                      ? "Adding another order — this one is an Order Received"
+                                      : undefined
+                                  }
                                   onClick={() => {
                                     if (type === t.key) return;
                                     /* An outcome the new direction does not
@@ -2718,7 +2737,7 @@ function CallPanelForm({
                                     }
                                   }}
                                   className={cx(
-                                    "flex cursor-pointer items-center gap-3 rounded-[4px] border px-3 py-2.5 text-left",
+                                    "flex cursor-pointer items-center gap-3 rounded-[4px] border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-50",
                                     type === t.key
                                       ? "border-brand bg-brand-soft"
                                       : "border-line bg-surface hover:border-brand",
