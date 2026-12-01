@@ -1,15 +1,20 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { customers, erpCustomerProfiles, erpRefValues, erpTransporters, sheetPartyRows } from "@/db/schema";
-import { listedTransporter } from "./engines/lr-read";
+import { customers, erpCustomerProfiles, erpRefValues, sheetPartyRows } from "@/db/schema";
 import { sheetKeys } from "@/lib/customer-rename";
 import { erpId } from "./server";
 
 /* ---------------------------------------------------------------------------
  * The ERP customer profile starts from what the Sales Party sheet already
- * says — transporter, grade, weight type, standing instructions, counter
- * types, the party's own status — rather than from nothing (spec §4.4).
+ * says — grade, weight type, segment, counter types, the allocation email —
+ * rather than from nothing (spec §4.4).
+ *
+ * NEVER THE TRANSPORTER OR THE STANDING INSTRUCTIONS. The sheet carries no
+ * customer id and customer names are not unique, so a copy by name can put one
+ * shop's carrier and terms on another's record, where it reads as saved and
+ * flows onto orders. Those two are typed by a person until a sheet row can
+ * name its customer. What is already saved is left exactly as it is.
  *
  * Matched on the SAME name key the party projection uses, so a customer the
  * CRM matched to a sheet row is the customer this matches too. It fills
@@ -23,10 +28,7 @@ import { erpId } from "./server";
  * parties is a placeholder and is skipped.
  *
  * It also seeds the open reference lists with the values the sheet actually
- * uses. Not the transporter: that is picked from the Transporters list, so the
- * sheet's "Transport Detail" fills the profile only where it IS a listed
- * transporter (as the list spells it) and is left blank where it is not —
- * the sheet does not get to add a fourth spelling of one company.
+ * uses.
  * ------------------------------------------------------------------------- */
 
 /** "Abc @gmail .com" → "abc@gmail.com"; null where what is left is not an address. */
@@ -54,7 +56,6 @@ export async function seedErpCustomerProfiles(): Promise<{ matched: number; crea
   let customersFilled = 0;
   // A renamed party is still found under the name the sheet uses.
   const byKey = new Map(all.flatMap((c) => sheetKeys(c).map((k) => [k, c.id] as const)));
-  const carriers = (await db.select({ name: erpTransporters.name }).from(erpTransporters)).map((t) => t.name);
   const existing = new Map(
     (await db.select().from(erpCustomerProfiles)).map((p) => [p.customerId, p]),
   );
@@ -72,11 +73,9 @@ export async function seedErpCustomerProfiles(): Promise<{ matched: number; crea
       .filter(Boolean);
     const fromSheet = {
       state: p.state,
-      transporter: p.transportDetail?.trim() ? listedTransporter(p.transportDetail, carriers).name : null,
       weightType: p.weightType,
       segment: p.segment,
       grade: p.grade,
-      standingInstructions: p.standingInstructions,
       allocateEmail: p.allocateEmail,
     };
     /* The party's own email and legal name, onto the customer record — blanks only, like the profile. */

@@ -46,7 +46,9 @@ npm run jobs -- recompute-order-holds      # just the rebuild — the Taken Orde
                            # rows, or the ERP's open lines once it takes the
                            # orders. Also hourly, the hold's only schedule then
 npm run jobs -- erp-seed-profiles          # ERP customer profiles from the Sales
-                           # Party sheet — fills blanks only, re-runnable
+                           # Party sheet — fills blanks only, re-runnable.
+                           # Never transport or standing instructions: the
+                           # sheet has no customer id
 npm run jobs -- erp-cycle-counts           # today's ABC cycle counts (Inventory
                            # Accuracy Control) — they also open hourly
 npm run jobs -- erp-alerts                 # the ERP's unusual-activity checks —

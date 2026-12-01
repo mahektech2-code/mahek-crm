@@ -5,6 +5,9 @@
 -- For somebody authorised to read production. On the droplet, from /opt/mahekone:
 --   docker compose exec -T postgres psql -U mahek -d mahekone < report-dispatch-mapping.sql
 --
+-- "confirmed" below is mapping evidence for a person to weigh. The panel shows
+-- no sheet transport or instructions at all, and every sheet area as unverified.
+--
 -- One result, in sections:
 --   1 counts   per field: what the panel would show, and why not
 --   2 review   customers whose sheet row is ambiguous, conflicting or name-only
@@ -96,22 +99,17 @@ quality as (
 shown as (
   select kind, '1 area' as field,
          case when saved_area is not null then 'saved'
-              when verdict = 'confirmed' and s_area is not null then 'from sheet'
-              when verdict = 'name_only' and s_area is not null then 'from sheet - unverified'
+              when verdict in ('confirmed', 'name_only') and s_area is not null then 'from sheet - unverified'
               when has_map then 'from map'
               else 'not recorded (' || verdict || ')' end as result
     from quality
   union all
   select kind, '2 transport',
-         case when saved_transport is not null then 'saved'
-              when verdict = 'confirmed' and s_transport is not null then 'from sheet'
-              else 'not recorded (' || verdict || ')' end
+         case when saved_transport is not null then 'saved' else 'not recorded (sheet not used)' end
     from quality
   union all
   select kind, '3 instructions',
-         case when saved_instr is not null then 'saved'
-              when verdict = 'confirmed' and s_instr is not null then 'from sheet'
-              else 'not recorded (' || verdict || ')' end
+         case when saved_instr is not null then 'saved' else 'not recorded (sheet not used)' end
     from quality
 )
 select '1 counts' as section, kind::text as kind, field as item, result as detail,

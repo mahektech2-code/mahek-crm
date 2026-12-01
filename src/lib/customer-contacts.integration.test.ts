@@ -337,14 +337,14 @@ describe("E — the full edit form", () => {
     const typed = await makeCustomer({ name: "Typed Paints", email: "own@typed.in" });
     const blank = await makeCustomer({ name: "Blank Paints" });
     const shared = await makeCustomer({ name: "Shared Paints" });
-    await db.insert(erpCustomerProfiles).values({ customerId: typed.id, transporter: "Our Transport" });
+    await db.insert(erpCustomerProfiles).values({ customerId: typed.id, transporter: "Our Transport", standingInstructions: "Our instruction" });
     const [run] = await db.insert(sheetSyncRuns).values({ id: id("ssr"), source: "party", spreadsheetId: "x", tabTitle: "Sales Party" }).returning();
     const row = (n: number, name: string, over: Partial<typeof sheetPartyRows.$inferInsert>) => ({
       id: id("spr"), syncId: run.id, rowNumber: n, partyName: name, partyKey: foldName(name), raw: {}, rowHash: String(n), ...over,
     });
     await db.insert(sheetPartyRows).values([
-      row(1, "Typed Paints", { email: "sheet@typed.in", transportDetail: "Sheet Transport", grade: "B", partyStatus: "Pending" }),
-      row(2, "Blank Paints", { email: "Blank @Paints .in", companyName: "Blank Paints LLP", transportDetail: "SHEET TRANSPORT PVT LTD", counterType: "Paint, Hardware", partyStatus: "Pending" }),
+      row(1, "Typed Paints", { email: "sheet@typed.in", transportDetail: "Sheet Transport", standingInstructions: "Sheet instruction", grade: "B", partyStatus: "Pending" }),
+      row(2, "Blank Paints", { email: "Blank @Paints .in", companyName: "Blank Paints LLP", transportDetail: "SHEET TRANSPORT PVT LTD", standingInstructions: "Sheet instruction", grade: "C", weightType: "Heavy", segment: "Retail", allocateEmail: "desk@mahek.in", counterType: "Paint, Hardware", partyStatus: "Pending" }),
       row(3, "Shared Paints", { email: "abc@gmail.com", transportDetail: "Some Lorry Wala" }),
       row(4, "Nobody A", { email: "abc@gmail.com" }),
       row(5, "Nobody B", { email: "ABC@gmail.com" }),
@@ -359,8 +359,13 @@ describe("E — the full edit form", () => {
     assert.equal(profiles.get(typed.id)!.transporter, "Our Transport", "a typed transporter stands");
     assert.equal(profiles.get(typed.id)!.grade, "B", "a blank one is filled");
     assert.deepEqual(profiles.get(blank.id)!.counterTypes, ["Paint", "Hardware"]);
-    assert.equal(profiles.get(blank.id)!.transporter, "Sheet Transport", "the sheet's spelling of a listed transporter is the list's");
-    assert.equal(profiles.get(shared.id)?.transporter ?? null, null, "a transporter the list does not have is left blank, not added");
+    assert.equal(profiles.get(blank.id)!.transporter, null, "the sheet's transporter is never copied by name");
+    assert.equal(profiles.get(blank.id)!.standingInstructions, null, "nor its standing instructions");
+    // Everything else the seed carries still arrives.
+    const filled = profiles.get(blank.id)!;
+    assert.deepEqual([filled.grade, filled.weightType, filled.segment, filled.allocateEmail], ["C", "Heavy", "Retail", "desk@mahek.in"]);
+    assert.equal(profiles.get(typed.id)!.standingInstructions, "Our instruction", "a saved instruction stands");
+    assert.equal(profiles.get(shared.id)?.transporter ?? null, null);
     assert.equal((await db.execute(sql`select 1 from erp_transporters where name ilike 'some lorry%'`)).length, 0);
     assert.ok([...profiles.values()].every((p) => !p.pendingActivation), "the sheet's Pending never holds a party");
     const again = await seedErpCustomerProfiles();
