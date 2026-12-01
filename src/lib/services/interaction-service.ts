@@ -41,6 +41,7 @@ import type { NextStep, NextStepKind } from "../engines/next-step";
 import { consecutiveNoAnswerSql, nextStepForCustomer } from "./queue-service";
 import { closeRemindersOnEvidence } from "./worklist-services";
 import { addDays, onOrAfterWorkingDay } from "../business-date";
+import { addAnotherOrderSql } from "../order-status";
 import { err, ok, type Result } from "../result";
 import { money, shortDate } from "../format";
 import { CRM_EVENT, callTimelineSummary, writeTimelineEvents } from "../timeline";
@@ -347,7 +348,18 @@ export const saveInteractionSchema = z.object({
   duplicateDecision: z
     .object({ decision: z.literal("different"), ofId: z.string().min(1), reason: z.string().trim().min(1).max(300) })
     .optional(),
+
+  /**
+   * "Add another order", pressed beside one pending order on the customer
+   * record: THAT order's id. The save is refused unless it is still a TeleCRM
+   * order of the billed customer that Accounts have not decided. It makes an
+   * ordinary separate order; absent on every other save.
+   */
+  addFromOrderId: z.string().min(1).optional(),
 });
+
+/** Thrown inside the save's transaction so that nothing of the call is written. */
+class AddAnotherRefused extends Error {}
 
 export type SaveInteractionInput = z.input<typeof saveInteractionSchema>;
 
@@ -519,6 +531,13 @@ export async function saveInteraction(
       );
     }
     deliveryCustomerId = shop.id;
+  }
+
+  /* Another order from a pending one is an order received, billed to the
+     customer whose record it was pressed on. Whether that order is still open
+     to it is asked inside the transaction. */
+  if (input.addFromOrderId && (!isOrderReceived || billingCustomer.id !== customer.id)) {
+    return err("Another order is added for the same customer, as an order received.", "rule_violation");
   }
 
   /* ------------------------------------------------------------ validation */
@@ -1142,7 +1161,35 @@ export async function saveInteraction(
     sameOrderToNo = match.toNo;
   }
   let toIntakeId: string | null = null;
-  await db.transaction(async (tx) => {
+  const write = db.transaction(async (tx) => {
+    /* ------------------------------------------- the order it was added from
+     *
+     * THAT row, locked until this save commits: Accounts' approve and decline
+     * both update it `where status = 'pending_approval'`, so a decision made a
+     * moment earlier is seen here and one made now waits its turn.
+     */
+    if (input.addFromOrderId) {
+      const [from] = (await tx.execute(sql`
+        select o.customer_id as "customerId", o.status::text as status, ${addAnotherOrderSql("o")} as eligible
+          from orders o
+         where o.id = ${input.addFromOrderId}
+           for update`)) as unknown as { customerId: string; status: string; eligible: boolean }[];
+      if (!from || from.customerId !== customer.id) {
+        throw new AddAnotherRefused("That order is not one of this customer's orders.");
+      }
+      if (!from.eligible) {
+        throw new AddAnotherRefused(
+          from.status === "declined"
+            ? "That order has already been declined by Accounts, so another cannot be added from it."
+            : from.status === "cancelled"
+              ? "That order has been cancelled, so another cannot be added from it."
+              : from.status === "pending_approval"
+                ? "Another order cannot be added from that one. It is only for pending TeleCRM orders Accounts have not decided."
+                : "That order has already been approved by Accounts, so another cannot be added from it.",
+        );
+      }
+    }
+
     /* ------------------------------------------------------------- order */
     if ((isOrderReceived || input.outcome === "order_taken") && sameOrderToNo == null) {
       // Rates are not held in the system yet, so an order records quantities
@@ -2015,6 +2062,8 @@ export async function saveInteraction(
       afterState: {
         interactionType: input.interactionType,
         outcome: input.outcome ?? null,
+        /* The one record that this order was added beside another. */
+        ...(input.addFromOrderId ? { addedFromOrderId: input.addFromOrderId } : {}),
         /* The two answers with consequences beyond this call: a standing
            instruction that silences every future one, and the coded reason a
            report is going to be built on. Both belong in the audit row rather
@@ -2030,6 +2079,13 @@ export async function saveInteraction(
       } as never,
     });
   });
+
+  try {
+    await write;
+  } catch (e) {
+    if (e instanceof AddAnotherRefused) return err(e.message, "conflict");
+    throw e;
+  }
 
   /* ------------------------------------- telling the people it was handed to
    *

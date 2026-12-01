@@ -400,6 +400,8 @@ export function RecordScreen({
   // `?call=1` opens the call panel straight away — how a Tasks row's Call button lands here.
   const params = useSearchParams();
   const [calling, setCalling] = React.useState(() => params.get("call") === "1");
+  // The pending order "Add another order" was pressed on, while its form is open.
+  const [addFromOrderId, setAddFromOrderId] = React.useState<string | null>(null);
   const [remOpen, setRemOpen] = React.useState(false);
   const [cmpOpen, setCmpOpen] = React.useState(false);
   const [converting, setConverting] = React.useState(false);
@@ -933,8 +935,21 @@ export function RecordScreen({
                   }
                   sub={
                     <>
+                      {/* What was ordered: a TeleCRM order has no number and no
+                          value, so this is how one row is told from the next.
+                          One product to a line, wrapped and never cut short. */}
+                      {o.items.length ? (
+                        <ul className="m-0 list-none p-0 break-words text-body">
+                          {o.items.map((i, n) => (
+                            <li key={n}>
+                              {i.product} × {i.cans} can{i.cans === 1 ? "" : "s"}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="text-body">No products recorded</div>
+                      )}
                       {shortDate(o.orderedAt)} · {o.status.replace(/_/g, " ")}
-                      {o.lines ? ` · ${o.lines} line${o.lines === 1 ? "" : "s"}` : ""}
                       {/* An order accounts have not agreed to is not a sale,
                           and the figures above do not count it. */}
                       {o.counts ? "" : " · not counted as a sale"}
@@ -951,6 +966,13 @@ export function RecordScreen({
                   }
                   right={money(o.amount)}
                   tone={o.counts ? undefined : "muted"}
+                  action={
+                    o.canAddAnother ? (
+                      <Button variant="secondary" size="sm" onClick={() => setAddFromOrderId(o.id)}>
+                        Add Another Order
+                      </Button>
+                    ) : null
+                  }
                 />
               ))}
             </TabList>
@@ -1446,8 +1468,10 @@ export function RecordScreen({
         />
       ) : null}
 
-      {calling ? (
+      {calling || addFromOrderId ? (
         <CallPanel
+          key={addFromOrderId ?? "call"}
+          addFromOrderId={addFromOrderId ?? undefined}
           target={callTarget}
           customerId={customer.id}
           discountAuthority={discountAuthority}
@@ -1461,7 +1485,12 @@ export function RecordScreen({
           searchMinChars={searchMinChars}
           userName={userName}
           products={products}
-          onClose={() => setCalling(false)}
+          onClose={() => {
+            setCalling(false);
+            setAddFromOrderId(null);
+            // Accounts may have decided it while the form was open; its button goes.
+            if (addFromOrderId) router.refresh();
+          }}
         />
       ) : null}
 
@@ -2010,11 +2039,14 @@ function RowLine({
   right,
   sub,
   tone,
+  action,
 }: {
   left: React.ReactNode;
   right?: React.ReactNode;
   sub?: React.ReactNode;
   tone?: "danger" | "warn" | "muted";
+  /** A control belonging to this one row. */
+  action?: React.ReactNode;
 }) {
   return (
     <div className="flex items-start justify-between gap-3 border-b border-divider py-2 last:border-b-0">
@@ -2032,8 +2064,13 @@ function RowLine({
         </div>
         {sub ? <div className="text-[12px] text-muted">{sub}</div> : null}
       </div>
-      {right !== undefined ? (
-        <div className="shrink-0 text-right text-sm tabular-nums text-ink">{right}</div>
+      {/* One right-hand column, so every row's amount lines up whether or not
+          it carries a control. */}
+      {right !== undefined || action ? (
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          {right !== undefined ? <div className="text-right text-sm tabular-nums text-ink">{right}</div> : null}
+          {action}
+        </div>
       ) : null}
     </div>
   );

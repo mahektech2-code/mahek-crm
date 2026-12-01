@@ -201,6 +201,28 @@ export function billedInMonthSql(customerId: string, key: string) {
 }
 
 /**
+ * MAY ANOTHER ORDER BE ADDED FROM THIS ONE — a TeleCRM order Accounts have not
+ * decided. Read by the customer record, to draw the button beside the row, and
+ * by the save, against the exact order clicked. `alias` names the `orders`
+ * table in the caller's query.
+ *
+ * `source = 'crm'` alone is not "taken in TeleCRM". Once the Order Hub has made
+ * both checks the book adopts the row under its order number and writes
+ * `source = 'erp'`, while Accounts may still not have decided it — so the TO
+ * that names the row is asked too.
+ *
+ * `approved_at` is Accounts' decision (approve and decline both write it), and
+ * the hub can stamp it a moment before the status follows.
+ */
+export function addAnotherOrderSql(alias: string) {
+  const o = sql.raw(alias);
+  return sql`(${o}.status = 'pending_approval'
+    and ${o}.approved_at is null
+    and (${o}.source = 'crm' or exists (
+      select 1 from erp_order_intakes i where i.origin_order_id = ${o}.id and i.origin = 'crm')))`;
+}
+
+/**
  * "Waiting on Accounts" — the ONE reading of the Accounts approval queue, for
  * every screen, badge, deadline and task that counts it. A TeleCRM or handset
  * order is still a TO in the Order Hub until both checks are made (Accounts

@@ -261,6 +261,8 @@ export type SaveInteractionActionInput = {
   sameOrderAs?: string;
   /** "Different order - create it", with the reason. See the service. */
   duplicateDecision?: { decision: "different"; ofId: string; reason: string };
+  /** The pending order "Add another order" was pressed on. See the service. */
+  addFromOrderId?: string;
 };
 
 /**
@@ -313,6 +315,7 @@ export async function saveInteractionAction(
       aiDraftId: raw.aiDraftId,
       sameOrderAs: raw.sameOrderAs,
       duplicateDecision: raw.duplicateDecision,
+      addFromOrderId: raw.addFromOrderId,
     });
     if (!result.ok) return result;
 
