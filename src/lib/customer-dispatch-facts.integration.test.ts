@@ -5,7 +5,9 @@
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
+import postgres from "postgres";
 
 import { db } from "@/db";
 import {
@@ -62,7 +64,7 @@ async function makeCustomer(extra: Partial<typeof customers.$inferInsert> = {}) 
   return row;
 }
 
-async function sheetRow(name: string) {
+async function sheetRow(name: string, extra: Partial<typeof sheetPartyRows.$inferInsert> = {}) {
   const syncId = id("sync");
   await db
     .insert(sheetSyncRuns)
@@ -78,6 +80,7 @@ async function sheetRow(name: string) {
     area: "Sheet area",
     standingInstructions: "Sheet note",
     transportDetail: "Sheet carrier",
+    ...extra,
   });
 }
 
@@ -124,9 +127,9 @@ describe("call panel dispatch facts", () => {
     });
   });
 
-  test("blanks fall back to the sheet, and nothing is written back", async () => {
+  test("blanks fall back to a confirmed sheet row, and nothing is written back", async () => {
     const c = await makeCustomer(await pinArea("gps"));
-    await sheetRow(c.name);
+    await sheetRow(c.name, { mobileNo: c.phone.replace(/\D/g, "").slice(-10) });
     const facts = (await customerInformation(c.id))!.dispatch;
     assert.deepEqual(facts.standingInstructions, { value: "Sheet note", source: "sheet" });
     assert.deepEqual(facts.area, { value: "Sheet area", source: "sheet" });
@@ -157,6 +160,101 @@ describe("call panel dispatch facts", () => {
       area: null,
       transportName: null,
     });
+  });
+
+  const hidden = { standingInstructions: null, transportName: null };
+  const unverified = { value: "Sheet area", source: "sheet_unverified" };
+
+  test("name only: the area, unverified; transport and instructions hidden", async () => {
+    const c = await makeCustomer();
+    await sheetRow(c.name);
+    assert.deepEqual((await customerInformation(c.id))!.dispatch, { ...hidden, area: unverified });
+  });
+
+  test("a matching GST number confirms; a different one rejects the row", async () => {
+    const ok = await makeCustomer({ gstin: "27ABCDE1234F1Z5" });
+    await sheetRow(ok.name, { gstNumber: "27ABCDE1234F1Z5" });
+    assert.equal((await customerInformation(ok.id))!.dispatch.transportName?.source, "sheet");
+
+    const wrong = await makeCustomer({ gstin: "27ZZZZZ9999Z9Z9" });
+    await sheetRow(wrong.name, {
+      gstNumber: "27ABCDE1234F1Z5",
+      mobileNo: wrong.phone.replace(/\D/g, "").slice(-10),
+    });
+    assert.deepEqual((await customerInformation(wrong.id))!.dispatch, { ...hidden, area: null });
+  });
+
+  test("two customers of one name are shown neither's sheet row", async () => {
+    const a = await makeCustomer({ name: "Twin Traders", gstin: "27ABCDE1234F1Z5" });
+    const b = await makeCustomer({ name: "  twin   traders " });
+    await sheetRow(a.name, { gstNumber: "27ABCDE1234F1Z5" });
+    for (const c of [a, b]) {
+      assert.deepEqual((await customerInformation(c.id))!.dispatch, { ...hidden, area: null });
+    }
+  });
+
+  test("a name another customer holds as its sheet name is shared", async () => {
+    const c = await makeCustomer({ name: "New Corner Shop" });
+    await makeCustomer({ name: "Renamed Since", sheetName: "New Corner Shop" });
+    await sheetRow(c.name);
+    assert.equal((await customerInformation(c.id))!.dispatch.area, null);
+  });
+
+  test("two rows, under the current and the sheet name, are ambiguous", async () => {
+    const c = await makeCustomer({ sheetName: "Earlier Name" });
+    await sheetRow(c.name);
+    await sheetRow("Earlier Name");
+    assert.equal((await customerInformation(c.id))!.dispatch.area, null);
+  });
+
+  test("a mobile another shop also carries does not confirm", async () => {
+    const c = await makeCustomer();
+    await makeCustomer({ phone: c.phone });
+    await sheetRow(c.name, { mobileNo: c.phone.replace(/\D/g, "").slice(-10) });
+    assert.deepEqual((await customerInformation(c.id))!.dispatch, { ...hidden, area: unverified });
+  });
+
+  test("the production report reaches the same verdicts, and writes nothing", async () => {
+    const ten = (p: string) => p.replace(/\D/g, "").slice(-10);
+    const confirmed = await makeCustomer({ gstin: "27ABCDE1234F1Z5" });
+    await sheetRow(confirmed.name, { gstNumber: "27ABCDE1234F1Z5" });
+    const byMobile = await makeCustomer();
+    await sheetRow(byMobile.name, { mobileNo: ten(byMobile.phone) });
+    const nameOnly = await makeCustomer();
+    await sheetRow(nameOnly.name);
+    const conflict = await makeCustomer({ gstin: "27ZZZZZ9999Z9Z9" });
+    await sheetRow(conflict.name, { gstNumber: "27ABCDE1234F1Z5" });
+    const twin = await makeCustomer({ name: "Twin Traders" });
+    const other = await makeCustomer({ name: "twin  traders" });
+    await sheetRow(twin.name);
+    await db.insert(erpCustomerProfiles).values({ customerId: twin.id, transporter: "Unlisted Carrier" });
+
+    type Line = { section: string; detail: string; customer_id: string | null; item: string; kind: string; customers: number };
+    // Its own connection: the script opens a read-only transaction, as it does on the droplet.
+    const one = postgres(process.env.DATABASE_URL!, { max: 1 });
+    const results = (await one.unsafe(readFileSync("scripts/report-dispatch-mapping.sql", "utf8")).simple()) as unknown as Line[][];
+    await one.end();
+    const lines = results.find((r) => r.length)!;
+
+    const review = new Map(lines.filter((l) => l.section === "2 review").map((l) => [l.customer_id, l.detail]));
+    assert.equal(review.get(confirmed.id), undefined);
+    assert.equal(review.get(byMobile.id), undefined);
+    assert.equal(review.get(nameOnly.id), "name_only");
+    assert.equal(review.get(conflict.id), "gst_conflict");
+    assert.equal(review.get(twin.id), "ambiguous_shared_name");
+    assert.equal(review.get(other.id), "ambiguous_shared_name");
+
+    const count = (item: string, detail: string) =>
+      lines.find((l) => l.section === "1 counts" && l.item === item && l.detail === detail)?.customers ?? 0;
+    assert.equal(count("2 transport", "from sheet"), 2);
+    assert.equal(count("1 area", "from sheet - unverified"), 1);
+    assert.equal(count("2 transport", "saved"), 1);
+    assert.deepEqual(lines.filter((l) => l.section === "3 saved").map((l) => l.customer_id), [twin.id]);
+    assert.ok(lines.some((l) => l.section === "4 carrier" && l.detail === "Unlisted Carrier"));
+
+    // The app agrees about the one that matters most.
+    assert.equal((await customerInformation(byMobile.id))!.dispatch.transportName?.source, "sheet");
+    assert.equal((await db.select().from(erpCustomerProfiles)).length, 1);
   });
 
   test("somebody outside the book is still refused", async () => {
