@@ -23,12 +23,18 @@ names. The addresses are the `tally.hosts` setting, tried in order.
 voucher for voucher on 2 December 2026. So the second PC is a standby, not a
 second source, and nothing is summed across them.
 
-**The PCs are on about 10:30 to 6pm.** The half-hourly cycle
-(`sheet-sync.sh cycle` → `?mode=tally-sync`) runs around the clock anyway: a
-run that finds every PC off records itself `offline` — not a failure — in
-about a second, and the next run that finds one reads the WHOLE year again,
-so nothing entered meanwhile is missed. `tally.expectedByHour` (noon) is when
-the Admin Console turns red if nothing was read today.
+**The PCs are on from about 10am to 5:30pm, and Tally is read only then.**
+The half-hourly cycle (`sheet-sync.sh cycle` → `?mode=tally-sync`, at :07 and
+:37 past each hour India time) calls the job round the clock, but outside
+`tally.readFrom`–`tally.readUntil` (10:00–17:30) it returns at once, asks no
+PC and records no run — a night of "PCs off" rows said nothing (the window is
+`lib/tally/window.ts`, pure). With 17:30 the first read is 10:07 and the last
+17:07. Read Tally now — any run a person started — is not held to the window.
+A blank or unreadable time means read round the clock, never read never.
+Inside the window, a run that finds every PC off records itself `offline` —
+not a failure — and the next run that finds one reads the WHOLE year again, so
+nothing entered meanwhile is missed. `tally.expectedByHour` (noon) is when the
+Admin Console turns red if nothing was read today.
 
 **Why a TDL report and not Tally's collections.** Asked for its Voucher
 collection, Tally sends every field of every voucher whatever FETCH or
@@ -75,4 +81,6 @@ Debtors, Vouchers). Settings: Accounts → Payments → Tally.
 
 **Testing against the real Tally from a laptop.** Tunnel through the droplet,
 `ssh -L 19000:100.113.96.54:9000 deploy@<droplet>`, set `tally.hosts` to
-`127.0.0.1:19000` in the local database, and `npm run jobs -- tally-sync`.
+`127.0.0.1:19000` in the local database, and `npm run jobs -- tally-sync`
+(outside office hours, blank `tally.readFrom` first: a terminal run is held
+to the window like the cycle).

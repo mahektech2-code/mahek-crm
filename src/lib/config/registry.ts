@@ -1129,6 +1129,24 @@ export const SETTINGS = [
     default: "100.113.96.54:9000, 100.125.119.81:9000",
   },
   {
+    key: "tally.readFrom",
+    type: "text",
+    category: "payments",
+    label: "Read Tally from (India time)",
+    description:
+      "The half-hourly cycle reads Tally only between this time and the next one, 24-hour clock, e.g. 10:00 — the hours the office PCs are on. Outside them nothing is asked and nothing is recorded. Read Tally now works at any hour. Blank, or a time that cannot be read, means read round the clock.",
+    default: "10:00",
+  },
+  {
+    key: "tally.readUntil",
+    type: "text",
+    category: "payments",
+    label: "Read Tally until (India time)",
+    description:
+      "The last time of day the half-hourly cycle reads Tally, 24-hour clock, e.g. 17:30. The cycle runs at 7 and 37 minutes past each hour, so with 17:30 the last read is at 17:07.",
+    default: "17:30",
+  },
+  {
     key: "tally.company",
     type: "text",
     category: "payments",
@@ -7630,6 +7648,8 @@ export type Config = {
   "bankStatements.maxPdfMb": number;
   "tally.enabled": boolean;
   "tally.hosts": string;
+  "tally.readFrom": string;
+  "tally.readUntil": string;
   "tally.company": string;
   "tally.timeoutSeconds": number;
   "tally.salesVoucherTypes": string;

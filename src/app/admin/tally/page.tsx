@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { ADMIN } from "@/lib/admin-routes";
-import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
+import { APP_TIMEZONE, calendarDate, localMinutesSince } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
 import { clock, nowMs, shortDate } from "@/lib/format";
 import { currentTallyCompany, tallyCopyCounts } from "@/lib/services/tally-read-service";
@@ -9,6 +9,7 @@ import { lastGoodTallyRun, probeTallyHosts, tallyRuns } from "@/lib/services/tal
 import { AdminPage } from "../_shell/admin-page";
 import { requirePlatformAdmin } from "../_shell/context";
 import { BtnLink, Card, CardHead, DataTable, Dot, Mono, Pill, TD, TH } from "../_shell/kit";
+import { clockText, insideWindow, readWindow } from "@/lib/tally/window";
 import { ReadNowButton } from "./read-now-button";
 
 export const metadata = { title: "Tally — Admin Console — MahekOne" };
@@ -29,18 +30,28 @@ export default async function TallyAdminPage() {
   const today = calendarDate(new Date(now));
   const when = (d: Date | null) => (!d ? "Never" : calendarDate(d) === today ? `${clock(d)} today` : `${shortDate(d)}, ${clock(d)}`);
 
-  // Late: a working day, past the hour Tally should have answered by, and no good read since midnight.
+  const window = readWindow(config["tally.readFrom"], config["tally.readUntil"]);
+  const hours = window ? `between ${clockText(window.from)} and ${clockText(window.until)} India time` : "round the clock";
+  const minute = localMinutesSince(today, now) ?? 0;
+  // Outside office hours the PCs are SUPPOSED to be off: nothing is red then.
+  const officeHours = insideWindow(minute, window);
+
+  // Late: a working day, inside office hours, past the hour Tally should have
+  // answered by, and no good read since midnight. Red at 11pm told somebody to
+  // go and switch on a PC in an empty office.
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: APP_TIMEZONE, hour: "numeric", hourCycle: "h23", weekday: "short" }).formatToParts(new Date(now));
   const hour = Number(parts.find((x) => x.type === "hour")?.value ?? 0);
   const sunday = parts.find((x) => x.type === "weekday")?.value === "Sun";
   const readToday = good?.finishedAt ? calendarDate(good.finishedAt) === today : false;
-  const late = config["tally.enabled"] && !sunday && hour >= config["tally.expectedByHour"] && !readToday;
+  const late = config["tally.enabled"] && !sunday && officeHours && hour >= config["tally.expectedByHour"] && !readToday;
+  // The day's window has closed with nothing read: worth saying, not alarming.
+  const missedToday = config["tally.enabled"] && !sunday && !officeHours && window !== null && minute > window.until && !readToday;
   const last = runs[0] ?? null;
 
   return (
     <AdminPage
       title="Tally"
-      subtitle="TallyPrime on the office PCs, read every half hour over Tailscale. Read-only."
+      subtitle={`TallyPrime on the office PCs, read every half hour ${hours} over Tailscale. Read-only.`}
       actions={
         <>
           <BtnLink href="/accounts/tally">Open in Accounts</BtnLink>
@@ -76,19 +87,26 @@ export default async function TallyAdminPage() {
           <b className="text-danger">Tally has not been read today.</b> It is past {config["tally.expectedByHour"]}:00. Check that a Tally PC is switched on, TallyPrime is open
           with the company loaded, and Tailscale shows Connected on it. The PCs&apos; status is below.
         </Card>
+      ) : missedToday ? (
+        <Card className="px-[18px] py-3.5 text-sm text-muted">
+          <b className="text-ink">Tally was not read today.</b> Office hours are over, so the PCs being off now is expected. Reads start again at{" "}
+          {window ? clockText(window.from) : ""} on the next working day.
+        </Card>
       ) : null}
 
       <div className="grid items-start gap-[18px]" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.6fr)" }}>
         <Card>
           <CardHead title="Office PCs">
-            <span className="text-xs text-muted">asked just now, in the order they are tried</span>
+            <span className="text-xs text-muted">
+              asked just now, in the order they are tried{officeHours ? "" : " · outside office hours, so off is expected"}
+            </span>
           </CardHead>
           <Suspense fallback={<div className="px-[18px] py-4 text-sm text-muted">Asking each PC…</div>}>
-            <Probes />
+            <Probes offExpected={!officeHours} />
           </Suspense>
           <div className="border-t border-divider px-[18px] py-3 text-xs text-muted">
             Both PCs open one set of books (stored on Tallyserver), so whichever answers first is read. A PC needs to be on, with Tailscale connected and TallyPrime
-            open with the company loaded and its server on port 9000.
+            open with the company loaded and its server on port 9000. Read automatically {hours}; Read Tally now works at any hour.
           </div>
         </Card>
 
@@ -126,7 +144,7 @@ export default async function TallyAdminPage() {
               {runs.length === 0 ? (
                 <tr>
                   <TD colSpan={6} className="py-6 text-center text-muted">
-                    Not tried yet. The half-hourly cycle tries next, or press Read Tally now.
+                    Not tried yet. The half-hourly cycle tries next ({hours}), or press Read Tally now.
                   </TD>
                 </tr>
               ) : null}
@@ -138,14 +156,14 @@ export default async function TallyAdminPage() {
   );
 }
 
-async function Probes() {
+async function Probes({ offExpected }: { offExpected: boolean }) {
   const probes = await probeTallyHosts();
   if (probes.length === 0) return <div className="px-[18px] py-4 text-sm text-muted">No PCs are set — add them in Settings.</div>;
   return (
     <>
       {probes.map((p, i) => (
         <div key={p.host} className="flex items-center gap-3 border-b border-divider px-[18px] py-3 text-sm last:border-b-0">
-          <Dot tone={p.online ? "ok" : "danger"} />
+          <Dot tone={p.online ? "ok" : offExpected ? "muted" : "danger"} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <Mono>{p.host}</Mono>
