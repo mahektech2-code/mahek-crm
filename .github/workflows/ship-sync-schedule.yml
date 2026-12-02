@@ -45,5 +45,12 @@ jobs:
       - name: Copy, check on the droplet, swap in
         run: |
           scp deploy/sheet-sync.sh deploy@${{ secrets.DROPLET_HOST }}:/opt/mahekone/sheet-sync.sh.new
-          ssh deploy@${{ secrets.DROPLET_HOST }} \
-            "bash -n /opt/mahekone/sheet-sync.sh.new && mv /opt/mahekone/sheet-sync.sh.new /opt/mahekone/sheet-sync.sh && grep -c field-activity /opt/mahekone/sheet-sync.sh"
+          # The check is that the file now in place IS this commit's, byte for
+          # byte. It used to grep for a mode name (field-activity); once that
+          # mode left the cycle the grep counted 0 and failed a run that had
+          # swapped the file in perfectly well.
+          want=$(sha256sum deploy/sheet-sync.sh | cut -d' ' -f1)
+          got=$(ssh deploy@${{ secrets.DROPLET_HOST }} \
+            "bash -n /opt/mahekone/sheet-sync.sh.new && mv /opt/mahekone/sheet-sync.sh.new /opt/mahekone/sheet-sync.sh && sha256sum /opt/mahekone/sheet-sync.sh" | cut -d' ' -f1)
+          echo "installed $got"
+          test "$got" = "$want"

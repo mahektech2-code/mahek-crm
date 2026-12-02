@@ -66,7 +66,9 @@ function decode(buf: ArrayBuffer): string {
 function whyNot(e: unknown): string {
   const cause = (e as { cause?: { code?: string } })?.cause?.code;
   const name = (e as { name?: string })?.name;
-  if (name === "TimeoutError" || name === "AbortError") return "did not answer in time";
+  // Over Tailscale a PC that is off or asleep does not refuse — the packets go
+  // nowhere and the wait runs out. So a timeout is, almost always, a PC off.
+  if (name === "TimeoutError" || name === "AbortError") return "no answer — the PC is off or asleep, or Tailscale is not connected on it";
   if (cause === "ECONNREFUSED") return "PC is on but Tally is closed, or its server is off";
   if (cause === "EHOSTUNREACH" || cause === "ENETUNREACH" || cause === "UND_ERR_CONNECT_TIMEOUT") return "PC is off or not on Tailscale";
   return e instanceof Error ? e.message : String(e);
