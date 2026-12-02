@@ -14,6 +14,7 @@ import sharp from "sharp";
 import { db } from "@/db";
 import { appAccess, appModuleAccess, customers, studioActivities, studioForwards, studioWaMessages, users, whatsappServiceEvents } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
+import { calendarDate } from "@/lib/business-date";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { sendForward, sendForwardToRecipients, sendText } from "@/lib/actions/studio-inbox";
 import { markRecipient, openRecipientChat, startForward } from "@/lib/actions/studio-forward";
@@ -259,7 +260,9 @@ describe("who may read the Timeline — page read and history API alike", () => 
     assert.equal((await all([manager.id, priya.id, rakesh.id], { sender: "Rakesh" })).length, 1);
     assert.equal((await all([manager.id, priya.id, rakesh.id], { kind: "image" })).length, 2);
     assert.equal((await all([manager.id, priya.id, rakesh.id], { kind: "poster" })).length, 0);
-    const today = new Date().toISOString().slice(0, 10);
+    // The filter's days are India's. A UTC date is yesterday from midnight to
+    // 05:30 IST, and this failed on main at 01:09 IST.
+    const today = calendarDate(new Date());
     assert.equal((await all(null, { from: today, to: today })).length, 2);
     assert.equal((await all(null, { to: "2020-01-01" })).length, 0);
     assert.equal((await all(null, { from: "not-a-date" })).length, 2, "a bad date is dropped, not guessed");
