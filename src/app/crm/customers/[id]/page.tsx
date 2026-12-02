@@ -437,6 +437,7 @@ export default async function CustomerRecordPage({
         content: t.content,
         meta: t.meta ?? null,
         detail: t.detail ?? null,
+        products: t.products,
       }))}
       timelineCursor={timeline.cursor}
       timelineMore={timeline.more}

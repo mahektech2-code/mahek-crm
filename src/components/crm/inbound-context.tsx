@@ -5,6 +5,8 @@ import { Input, cx } from "@/components/ui/primitives";
 import { shortDate } from "@/lib/format";
 import { CALLER_ROLE_LABEL } from "@/lib/call-reasons";
 import type { CallContextSnapshot } from "@/lib/call-detail";
+import { NOTHING_RECORDED, type OrderProducts } from "@/lib/order-lines";
+import { OrderLines } from "@/components/orders/order-lines";
 
 /* ---------------------------------------------------------------------------
  * WHAT THE ERP ALREADY KNOWS, put in front of the telecaller mid-call.
@@ -50,7 +52,7 @@ function useCallContext<T>(url: string | null, pick: (body: Record<string, unkno
 
 /* ---------------------------------------------------------------- delivery */
 
-type Order = NonNullable<CallContextSnapshot["delivery"]> & { orderDate: string | null; lines: number };
+type Order = NonNullable<CallContextSnapshot["delivery"]> & { orderDate: string | null; lines: number; products: OrderProducts };
 
 export function DeliveryOrders({
   customerId,
@@ -110,6 +112,7 @@ export function DeliveryOrders({
                   <span className="text-muted">
                     {o.orderDate ? ` · ${shortDate(o.orderDate)}` : ""}
                   </span>
+                  <OrderLines products={o.products ?? NOTHING_RECORDED} />
                   <span className="block text-body">
                     {[
                       o.transporter ? `Transporter ${o.transporter}` : "No transporter recorded",

@@ -5,6 +5,9 @@ import { APP_TIMEZONE } from "../business-date";
 import type { LeadStage } from "../lead-labels";
 import type { TimelineRow } from "./lead-console-service";
 import { leadsVisible, managerScope } from "./sales-service";
+import { MBOS_EVENT } from "../timeline";
+import { orderIdOfEvent, orderProductsFor } from "./order-lines-service";
+import { NOTHING_RECORDED } from "../order-lines";
 
 /* ---------------------------------------------------------------------------
  * The reads the RECORD page needs and the console's list service does not.
@@ -199,6 +202,14 @@ export async function leadTimelinePage(
   const page = rows.slice(0, take - 1);
   const last = page[page.length - 1];
   const more = rows.length === take && last;
+
+  /* The products behind each order event on this page. A failed read leaves
+     them absent, so a row never claims nothing was recorded. */
+  const orderEvents = page.filter((r) => r.eventType === MBOS_EVENT.order);
+  const products = await orderProductsFor(orderEvents.flatMap((r) => orderIdOfEvent(r.sourceRecordId) ?? [])).catch(() => null);
+  if (products) {
+    for (const r of orderEvents) r.products = products.get(orderIdOfEvent(r.sourceRecordId) ?? "") ?? NOTHING_RECORDED;
+  }
 
   return {
     rows: page,

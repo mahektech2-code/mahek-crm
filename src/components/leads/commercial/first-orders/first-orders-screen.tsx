@@ -6,6 +6,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { money, shortDate } from "@/lib/format";
+import { OrderLines } from "@/components/orders/order-lines";
 import { nextStage } from "@/lib/engines/lead-ladder";
 import { salesTypeLabel, stageLabel, type LeadStage } from "@/lib/lead-labels";
 import type { LeadOrderRow, LeadReceiptRow } from "@/lib/services/lead-console-service";
@@ -247,14 +248,16 @@ export function FirstOrdersScreen({
                       </>
                     )}
                   </Cell>
-                  <Cell truncate={250}>
+                  {/* No width cap or ellipsis: the products are named whole. */}
+                  <Cell>
                     {r.latestOrderId ? (
                       <>
-                        <span className="block truncate text-body">
+                        <span className="block text-body">
                           {r.latestOrderNo ?? "No number"} ·{" "}
                           {statusWords(r.latestOrderStatus)}
                         </span>
-                        <span className="block truncate text-[12px] text-muted">
+                        <OrderLines products={r.latestOrderProducts} className="text-[13px] text-body" />
+                        <span className="block text-[12px] text-muted">
                           {r.latestOrderAt ? shortDate(r.latestOrderAt) : "—"}
                           {r.latestOrderValuePaise != null
                             ? ` · ${money(r.latestOrderValuePaise)}`
@@ -364,14 +367,17 @@ export function FirstOrdersScreen({
             ) : (
               <ul className="mt-2 space-y-1.5 text-[13px]">
                 {orders.slice(0, 8).map((o) => (
-                  <li key={o.id} className="flex items-baseline justify-between gap-3">
-                    <span className="min-w-0 truncate text-body">
+                  <li key={o.id}>
+                    <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 break-words text-body">
                       {o.orderNo ?? "No number"} · {statusWords(o.status)}
                       {o.declineReason ? ` — ${o.declineReason}` : ""}
                     </span>
                     <span className="flex-none tabular-nums text-muted">
                       {shortDate(o.orderedAt)} · {money(o.totalAmountPaise)}
                     </span>
+                    </div>
+                    <OrderLines products={o.products} />
                   </li>
                 ))}
               </ul>

@@ -12,6 +12,8 @@ import { figuresAreStale } from "./lead-service";
 import type { LeadFilters } from "../lead-filters";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
 import { orderCountsSql } from "../order-status";
+import { orderProductsFor } from "./order-lines-service";
+import { NOTHING_RECORDED } from "../order-lines";
 import { leadsVisible, managerScope } from "./sales-service";
 import { leadFilterClause } from "@/lib/services/sales-service";
 
@@ -678,6 +680,11 @@ export async function leadStream(
       },
     ];
   });
+
+  /* The products on each order entry; its key is `order:<id>`. */
+  const orderEntries = entries.filter((e) => e.kind === "order");
+  const products = await orderProductsFor(orderEntries.map((e) => e.key.slice("order:".length)));
+  for (const e of orderEntries) e.payload = { ...e.payload, products: products.get(e.key.slice("order:".length)) ?? NOTHING_RECORDED };
 
   const last = entries[entries.length - 1];
   return {

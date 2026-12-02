@@ -2,6 +2,8 @@ import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import Link from "next/link";
 import { money, stamp } from "@/lib/format";
 import { cx } from "@/components/ui/primitives";
+import { OrderLines } from "@/components/orders/order-lines";
+import { NOTHING_RECORDED, orderStatusLabel, type OrderProducts } from "@/lib/order-lines";
 import {
   DISTRIBUTOR_CONDITIONS,
   PROSPECT_CONDITIONS,
@@ -27,7 +29,10 @@ import type {
   TransitionsHead,
 } from "@/lib/services/lead-board-service";
 import type { ActionOwnerCandidate } from "@/lib/services/lead-actions-service";
-import { Empty, Pill, ScreenHeader, plural } from "@/components/console/parts";
+import { Empty, Pill, ScreenHeader } from "@/components/console/parts";
+/* The pure module: this screen renders on the server, and the one `parts`
+   re-exports is a client function it cannot call. */
+import { plural } from "@/components/console/words";
 import { ParkLead } from "../park-lead";
 
 /* ---------------------------------------------------------------------------
@@ -520,12 +525,13 @@ function Order({ p }: { p: Record<string, unknown> }) {
         <Pill
           tone={status === "declined" ? "danger" : status === "pending_approval" ? "warn" : "neutral"}
         >
-          {status.replace(/_/g, " ")}
+          {orderStatusLabel(status)}
         </Pill>
         <span className="text-[13px] text-body tabular-nums">
           {money(Number(p.amountPaise ?? 0))}
         </span>
       </div>
+      <OrderLines products={(p.products as OrderProducts | undefined) ?? NOTHING_RECORDED} className="mt-1 text-[13px] text-body" />
       {/* The status is the ORDER's, written by accounts and by the sheet
           projection. Nothing on this screen has an opinion about it — a
           funnel-owned copy would be overwritten every thirty minutes or land in
