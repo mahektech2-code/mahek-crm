@@ -64,7 +64,7 @@ const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0])
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 const DAY = "2026-09-24";
-const tomorrow = "2026-12-01";
+const tomorrow = "2099-12-01";
 
 let desk: typeof users.$inferSelect;
 let other: typeof users.$inferSelect;
@@ -1185,7 +1185,7 @@ describe("round three: the record reads the way V6 draws it", () => {
       customerId: lead.id,
       outcome: "spoke_callback",
       answers: call1(),
-      next: { kind: "call", text: "the rest", date: "2026-12-05" },
+      next: { kind: "call", text: "the rest", date: "2099-12-05" },
     });
     assert.ok(one.ok);
     assert.equal(said(one), "Call 1 saved. Call 2 due 5 Dec.");
@@ -1198,7 +1198,7 @@ describe("round three: the record reads the way V6 draws it", () => {
       customerId: other.id,
       outcome: "spoke_callback",
       answers: {},
-      next: { kind: "message", text: "Send the price list", date: "2026-12-06" },
+      next: { kind: "message", text: "Send the price list", date: "2099-12-06" },
     });
     assert.equal(said(msg), "Call 1 saved. Message due 6 Dec.");
 

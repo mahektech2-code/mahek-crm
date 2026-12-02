@@ -135,7 +135,7 @@ const convert = (customerId: string) =>
     customerType: "manufacturer",
     gstin: "27ABCDE1234F1Z5",
     nextAction: "Call back with the price list",
-    nextActionDate: "2026-12-01",
+    nextActionDate: "2099-12-01",
   });
 const as = (u: U) => setTestUser(u);
 
@@ -294,7 +294,7 @@ describe("every door that makes a Prospect hands it to its verifier", () => {
       customerType: "manufacturer",
       gstin: "27ABCDE1234F1Z5",
       leadNextAction: "Call back",
-      leadNextActionDate: "2026-12-01",
+      leadNextActionDate: "2099-12-01",
       leadNextActionOwnerId: tele.id,
     });
     as(tele);
@@ -302,7 +302,7 @@ describe("every door that makes a Prospect hands it to its verifier", () => {
       customerId: lead.id,
       to: "prospect",
       reasonCode: "regular_requirement",
-      nextAction: { action: "Call back with the price list", date: "2026-12-01", ownerId: tele.id },
+      nextAction: { action: "Call back with the price list", date: "2099-12-01", ownerId: tele.id },
     });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
     const after = await row(lead.id);

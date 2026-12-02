@@ -155,7 +155,7 @@ const convert = (customerId: string) =>
     customerType: "manufacturer",
     gstin: "27ABCDE1234F1Z5",
     nextAction: "Call back with the price list",
-    nextActionDate: "2026-12-01",
+    nextActionDate: "2099-12-01",
   });
 const fallbacks = async (leadId: string) =>
   (await db.select().from(timelineEvents).where(eq(timelineEvents.customerId, leadId))).filter(

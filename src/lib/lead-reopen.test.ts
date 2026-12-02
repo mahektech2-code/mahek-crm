@@ -50,7 +50,7 @@ const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0])
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 const DAY = "2026-10-01";
-const LATER = "2026-12-01";
+const LATER = "2099-12-01";
 
 let desk: typeof users.$inferSelect;
 let other: typeof users.$inferSelect;

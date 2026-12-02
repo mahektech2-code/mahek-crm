@@ -392,7 +392,7 @@ describe("C — assignment and what each person sees", () => {
       customerId: leadId,
       outcome: "spoke_callback",
       answers: { monthlyLitres: 150 },
-      next: { kind: "call", text: "the rest", date: "2026-12-01" },
+      next: { kind: "call", text: "the rest", date: "2099-12-01" },
     });
     assert.ok(call.ok, call.ok ? "" : call.error);
 

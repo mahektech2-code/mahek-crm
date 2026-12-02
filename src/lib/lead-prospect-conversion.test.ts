@@ -26,7 +26,7 @@ import { advanceLeadStage } from "@/lib/actions/leads";
 import { testPhone } from "@/lib/test-phone";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
-const FUTURE = "2026-12-01";
+const FUTURE = "2099-12-01";
 
 let desk: typeof users.$inferSelect;
 let manager: typeof users.$inferSelect;
