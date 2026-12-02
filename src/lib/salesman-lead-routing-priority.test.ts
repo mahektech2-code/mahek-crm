@@ -31,6 +31,11 @@ import { verifyProspect } from "@/lib/actions/sales-manager-pipeline";
 import { canVerifyLeadById } from "@/lib/services/lead-verifier";
 import { CRM_EVENT } from "@/lib/timeline";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
+
+/* A next-step day a little ahead. The server refuses a next step dated before the real today, so a literal date
+   here goes stale the day the calendar passes it — it is relative to today instead. */
+const NEXT_STEP_DAY = addDays(today(), 7);
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 type Level = "associate" | "manager" | "admin";
@@ -155,7 +160,7 @@ const convert = (customerId: string) =>
     customerType: "manufacturer",
     gstin: "27ABCDE1234F1Z5",
     nextAction: "Call back with the price list",
-    nextActionDate: "2026-12-01",
+    nextActionDate: NEXT_STEP_DAY,
   });
 const fallbacks = async (leadId: string) =>
   (await db.select().from(timelineEvents).where(eq(timelineEvents.customerId, leadId))).filter(

@@ -24,9 +24,12 @@ import { invalidateConfig, seedConfig, updateSetting } from "@/lib/config/store"
 import { convertLeadToProspect, requestProspect } from "@/lib/actions/lead-calling-desk";
 import { advanceLeadStage } from "@/lib/actions/leads";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
-const FUTURE = "2026-12-01";
+/* A next-step day a little ahead. The server refuses a next step dated before the real today, so a literal date
+   here goes stale the day the calendar passes it — it is relative to today instead. */
+const FUTURE = addDays(today(), 7);
 
 let desk: typeof users.$inferSelect;
 let manager: typeof users.$inferSelect;
