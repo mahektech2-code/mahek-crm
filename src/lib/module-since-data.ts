@@ -80,6 +80,7 @@ export const MODULE_SINCE: Readonly<Record<string, string>> = {
   "accounts.bank-statements": "2026-10-21",
   "accounts.bank-reconcile": "2026-10-21",
   "accounts.bank-uploads": "2026-10-21",
+  "accounts.tally": "2026-12-02",
   "accounts.import": "2026-09-01",
   "accounts.audit": "2026-09-01",
   "sales.today": "2026-09-01",

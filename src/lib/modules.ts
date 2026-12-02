@@ -628,6 +628,12 @@ export const APP_MODULES: AppModule[] = [
     "Every bank line matched to a customer receipt, a vendor payout or a Petty Cash entry, marked by hand, or set aside. Matching confirms money, so it is the Accounts manager's.",
   ),
   accounts("bank-uploads", "Upload history", "Bank statement management", "Every statement uploaded, what it brought in, and how long its PDF is kept."),
+  accounts(
+    "tally",
+    "Tally",
+    "Tally",
+    "TallyPrime's books, read-only: every Tally bill against MahekOne's, what each customer owes in both, and the vouchers themselves.",
+  ),
   accounts("import", "Sheet import", "System", "Runs the projection against the live database."),
   accounts("audit", "Audit log", "System"),
 

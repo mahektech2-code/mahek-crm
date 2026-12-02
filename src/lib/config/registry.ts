@@ -1109,6 +1109,76 @@ export const SETTINGS = [
     min: 1,
     max: 90,
   },
+  /* ----------------------------------------------------------- Tally */
+  {
+    key: "tally.enabled",
+    type: "boolean",
+    category: "payments",
+    label: "Read Tally",
+    description:
+      "Every half hour MahekOne reads the ledgers and vouchers from TallyPrime on the office PCs, over Tailscale. Read-only: nothing is ever written to Tally. Off, the sync does nothing and says so.",
+    default: true,
+  },
+  {
+    key: "tally.hosts",
+    type: "text",
+    category: "payments",
+    label: "Tally PCs, in order",
+    description:
+      "The Tally PCs' Tailscale addresses as host:port, separated by commas. The first that answers is read, so put the PC that holds the books first and the others as standbys.",
+    default: "100.113.96.54:9000, 100.125.119.81:9000",
+  },
+  {
+    key: "tally.company",
+    type: "text",
+    category: "payments",
+    label: "Tally company",
+    description:
+      "The company to read, exactly as Tally names it. Blank reads whichever open company has the newest books — this year's, not last year's left open beside it.",
+    default: "",
+  },
+  {
+    key: "tally.timeoutSeconds",
+    type: "integer",
+    category: "payments",
+    label: "Seconds to wait for Tally",
+    description:
+      "How long one report may take before the PC is treated as not answering. A year of vouchers takes about two seconds; a PC that is off is known at once.",
+    default: 60,
+    min: 5,
+    max: 240,
+  },
+  {
+    key: "tally.salesVoucherTypes",
+    type: "text",
+    category: "payments",
+    label: "Tally voucher types that are bills",
+    description:
+      "Which Tally voucher types are compared with MahekOne's bills, separated by commas. Cancelled and optional vouchers are never compared.",
+    default: "Sales",
+  },
+  {
+    key: "tally.amountTolerancePaise",
+    type: "integer",
+    category: "payments",
+    label: "Difference ignored when comparing (paise)",
+    description:
+      "A Tally voucher and a MahekOne bill that differ by this much or less are the same amount. 100 is one rupee — the round off either side may put on a bill.",
+    default: 100,
+    min: 0,
+    max: 100000,
+  },
+  {
+    key: "tally.expectedByHour",
+    type: "integer",
+    category: "payments",
+    label: "Tally should have answered by (hour)",
+    description:
+      "On a working day, if Tally has not been read since this hour (24-hour clock, India time), the Tally screen says so in red so somebody checks the PC is on and Tally is open.",
+    default: 12,
+    min: 0,
+    max: 23,
+  },
   {
     key: "bankStatements.maxPdfMb",
     type: "integer",
@@ -7558,6 +7628,13 @@ export type Config = {
   "bankStatements.model": string;
   "bankStatements.pdfRetentionDays": number;
   "bankStatements.maxPdfMb": number;
+  "tally.enabled": boolean;
+  "tally.hosts": string;
+  "tally.company": string;
+  "tally.timeoutSeconds": number;
+  "tally.salesVoucherTypes": string;
+  "tally.amountTolerancePaise": number;
+  "tally.expectedByHour": number;
   "bankStatements.lowConfidencePercent": number;
   "bankStatements.largeCreditPaise": number;
   "bankStatements.matchWindowDays": number;

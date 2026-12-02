@@ -2647,6 +2647,13 @@
       "when": 1795900300000,
       "tag": "0385_studio_wa_stops",
       "breakpoints": true
+    },
+    {
+      "idx": 379,
+      "version": "7",
+      "when": 1795900400000,
+      "tag": "0386_tally_read_sync",
+      "breakpoints": true
     }
   ]
 }

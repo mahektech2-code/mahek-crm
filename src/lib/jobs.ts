@@ -97,6 +97,8 @@ const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 
 export type JobName =
   | "nightly"
+  /** TallyPrime's ledgers and vouchers, read-only, over Tailscale — every half hour from the cycle. */
+  | "tally-sync"
   | "hourly"
   | "task-routines"
   | "task-automations"
@@ -1505,6 +1507,14 @@ export async function runJob(
       return [await runTakenOrderSync(job, triggeredById)];
     case "party-sync":
       return [await runPartySync(triggeredById)];
+    case "tally-sync":
+      return [
+        await run(
+          "tally-sync",
+          async () => (await import("./services/tally-sync-service")).syncTally(),
+          triggeredById,
+        ),
+      ];
     case "erp-alerts":
       return [await run("erp-alerts", erpAlertsStep, triggeredById)];
     case "website-review-expiry":
