@@ -11,6 +11,8 @@ import { money, shortDate, stamp } from "@/lib/format";
 import { CallDetail, UpcomingFollowUpCard } from "@/components/leads/record/followup-and-calls";
 import type { LeadCallEntry, UpcomingFollowUp } from "@/lib/services/lead-followup-service";
 import { cx } from "@/components/ui/primitives";
+import { OrderLines } from "@/components/orders/order-lines";
+import { orderStatusLabel } from "@/lib/order-lines";
 import {
   FEEDBACK_FIELDS,
   VERIFICATION_QUESTIONS,
@@ -2557,8 +2559,11 @@ function LedgerPanel({
             </>
           }
         >
-          {orders.map((o, i) => (
-            <Row key={o.id} striped={i % 2 === 1}>
+          {orders.map((o) => (
+            <React.Fragment key={o.id}>
+            {/* No alternate shading here: an order and its products are one block, and the
+                theme draws a shaded full-width row as a group heading. */}
+            <Row striped={false} joined>
               <Cell truncate={140}>{o.orderNo ?? o.id.slice(0, 8)}</Cell>
               {/* The date alone: a CRM order is stamped 09:00 on the day it is
                   FOR, and printing that clock beside a name reads as a claim
@@ -2577,7 +2582,7 @@ function LedgerPanel({
                           : "neutral"
                   }
                 >
-                  {o.status.replace(/_/g, " ")}
+                  {orderStatusLabel(o.status)}
                 </Pill>
                 {o.declineReason ? (
                   <span className="block truncate text-[12px] text-muted">{o.declineReason}</span>
@@ -2601,6 +2606,13 @@ function LedgerPanel({
                 )}
               </Cell>
             </Row>
+            {/* Its own full-width row, so a long name is never squeezed into a column. */}
+            <Row striped={false}>
+              <Cell colSpan={6}>
+                <OrderLines products={o.products} className="text-[13px] text-body" />
+              </Cell>
+            </Row>
+            </React.Fragment>
           ))}
         </Table>
       )}
@@ -2923,6 +2935,7 @@ function TimelinePanel({
                     <Pill tone="neutral">{e.eventType.replace(/_/g, " ")}</Pill>
                     <span className="text-[13px] text-body">{e.summary}</span>
                   </span>
+                  {e.products ? <OrderLines products={e.products} className="text-[13px] text-body" /> : null}
                   <span className="block text-[12px] text-muted">
                     {stamp(e.occurredAt)} · <span className={mark.name}>{who.name}</span> ·{" "}
                     {who.what}

@@ -2,6 +2,8 @@ import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { journeyOf, type ErpOrderFacts, type IntakeFacts, type Journey } from "@/lib/order-journey";
+import { NOTHING_RECORDED, type OrderItem, type OrderProducts } from "@/lib/order-lines";
+import { orderProductsFor } from "@/lib/services/order-lines-service";
 
 /* ---------------------------------------------------------------------------
  * THE FACTS BEHIND AN ORDER'S JOURNEY, read once for a page of orders. The
@@ -25,7 +27,9 @@ export type OrderRow = {
   declineReason: string | null;
   totalPaise: number;
   /** "Nano Thinner - 20 Liter (Loose) × 6", one per line. */
-  lines: { product: string; cans: number }[];
+  lines: OrderItem[];
+  /** What the CRM screens draw. Absent on the handset's reading. */
+  products?: OrderProducts;
   litres: number | null;
   source: string;
   intakeId: string | null;
@@ -201,14 +205,30 @@ async function assemble(base: Base[]): Promise<OrderRow[]> {
   });
 }
 
+/**
+ * What TeleCRM draws as an order's products: the one CRM reading
+ * (`order-lines-service`), which also sees the lines saved on a call. The
+ * litres are the TO's, so they stay only while the TO says what is shown.
+ * Not applied to `journeysForOrders` — the handset keeps its own reading.
+ */
+async function withSharedLines(rows: OrderRow[]): Promise<OrderRow[]> {
+  const products = await orderProductsFor(rows.map((r) => r.id));
+  const shape = (lines: OrderItem[]) => lines.map((l) => `${l.product}|${Number(l.cans)}`).sort().join(";;");
+  return rows.map((r) => {
+    const shown = products.get(r.id) ?? NOTHING_RECORDED;
+    const lines = shown.items;
+    return { ...r, products: shown, lines, litres: lines.length && shape(lines) === shape(r.lines) ? r.litres : null };
+  });
+}
+
 /** The orders a person took, newest first — TeleCRM's My orders. */
 export async function ordersTakenBy(userId: string, limit = 300): Promise<OrderRow[]> {
-  return assemble(await readBase(sql`o.user_id = ${userId} and o.ordered_at > now() - interval '120 days'`, limit));
+  return withSharedLines(await assemble(await readBase(sql`o.user_id = ${userId} and o.ordered_at > now() - interval '120 days'`, limit)));
 }
 
 /** A customer's orders, newest first — the order thread on the customer record. */
 export async function customerOrderThreads(customerId: string, limit = 30): Promise<OrderRow[]> {
-  return assemble(await readBase(sql`o.customer_id = ${customerId}`, limit));
+  return withSharedLines(await assemble(await readBase(sql`o.customer_id = ${customerId}`, limit)));
 }
 
 /** The journey of each of a salesman's own orders, for the handset's sync. */

@@ -100,6 +100,8 @@ const files = [
   "src/lib/order-change.test.ts",
   // "Add another order" on a customer record: judged against the exact pending order clicked.
   "src/lib/add-another-order.test.ts",
+  // The products on an order: the one reading every CRM screen shares.
+  "src/lib/order-products.test.ts",
   // A field payment's remainder is on account once, not twice.
   "src/lib/mbos-payment-on-account.test.ts",
   // Money at the edges of a field sync: a settled bill named, the overdue

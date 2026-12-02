@@ -3,6 +3,8 @@
 import * as React from "react";
 import { Badge, Button, Card, EmptyState, PageHeader, Td, Th, type Tone } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import { OrderLines } from "@/components/orders/order-lines";
+import { NOTHING_RECORDED } from "@/lib/order-lines";
 import { CancelToDialog, EditToDialog, JourneyEvents, TONE } from "@/components/orders/order-journey";
 import { stamp } from "@/lib/format";
 import type { Journey } from "@/lib/order-journey";
@@ -72,7 +74,10 @@ function Row({ r }: { r: OrderRow }) {
           {r.customerName}
         </a>
       </Td>
-      <Td className="align-top">{goods(r)}</Td>
+      <Td className="min-w-[260px] align-top whitespace-normal">
+        <OrderLines products={r.products ?? NOTHING_RECORDED} />
+        {r.lines.length ? <div className="mt-0.5 text-[12.5px] text-muted">{goods(r)}</div> : null}
+      </Td>
       <Td className="align-top whitespace-normal">
         <Badge tone={p.tone}>{p.label}</Badge>
         {quote ? <div className="mt-1 text-[12.5px] text-body">&ldquo;{quote}&rdquo;</div> : null}
@@ -108,6 +113,9 @@ function Row({ r }: { r: OrderRow }) {
         {open ? (
           <Modal open onClose={() => setOpen(false)} width={640} title={`${j.title} · ${r.customerName}`}>
             {j.banner ? <p className="mb-2 text-[13px] text-body">{j.banner}</p> : null}
+            <div className="mb-3 text-[13px]">
+              <OrderLines products={r.products ?? NOTHING_RECORDED} />
+            </div>
             <div className="rounded-card border border-divider px-3">
               <JourneyEvents journey={j} />
             </div>

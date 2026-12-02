@@ -56,6 +56,7 @@ export default async function HistoryPage() {
         outcome: r.outcome,
         note: r.note,
         produced: r.produced,
+        orderProducts: r.orderProducts,
         nextStep: r.nextStep,
         detail: r.detail,
       }))}

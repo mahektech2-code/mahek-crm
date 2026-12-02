@@ -36,6 +36,8 @@ import { personDirectory } from "./services/person-identity-service";
 import { placeFilterOptions, placeFilterSql } from "./services/place-filter-service";
 import type { PlaceFilterOptions, PlaceFilterValues, PlaceNames } from "./place-filters";
 import { callDetailsFor } from "./services/call-detail-service";
+import { NOTHING_RECORDED, type OrderProducts } from "./order-lines";
+import { orderProductsFor } from "./services/order-lines-service";
 import type { CallDetailView } from "./call-detail";
 import { getConfig } from "./config/store";
 import { upcomingBirthdays, type UpcomingBirthday } from "./customer-contacts";
@@ -1449,6 +1451,8 @@ export type TimelineEntry = {
    * on every call that predates those columns, which draw as they always did.
    */
   detail?: CallDetailView | null;
+  /** What an ORDER entry may show of its products. Absent on every other kind. */
+  products?: OrderProducts;
 };
 
 /** Where a page of the timeline stopped, so the next one can carry on. */
@@ -1566,7 +1570,7 @@ function timelineBranch(
                            from erp_order_intakes i where i.origin_order_id = o.id)
                  when o.status = 'pending_approval' then 'Order waiting for approval'
                  when o.status = 'declined' then 'Order declined'
-                 else concat('Order ', o.status)
+                 else concat('Order ', replace(o.status::text, '_', ' '))
                end,
                -- A declined order says why on the timeline. The telecaller has
                -- to ring the customer back, and hunting for the reason is how
@@ -1714,6 +1718,15 @@ export async function customerTimeline(
   const details = await callDetailsFor(callIds).catch(() => new Map<string, CallDetailView>());
   for (const e of entries) {
     if (e.kind === "Call") (e as TimelineEntry).detail = details.get(e.id) ?? null;
+  }
+  /* The products on each ORDER entry, read the same way. A failed read leaves
+     them absent, so the row never claims nothing was recorded. */
+  const orderEntryIds = entries.filter((e) => e.kind === "Order").map((e) => e.id);
+  const entryProducts = await orderProductsFor(orderEntryIds).catch(() => null);
+  if (entryProducts) {
+    for (const e of entries) {
+      if (e.kind === "Order") (e as TimelineEntry).products = entryProducts.get(e.id) ?? NOTHING_RECORDED;
+    }
   }
   const last = entries[entries.length - 1];
 
@@ -1964,6 +1977,8 @@ export type InteractionRow = {
   nextStep: StoredNextStep | null;
   /** Why they rang, who rang, the answers and the next action. Null where the call recorded none. */
   detail: CallDetailView | null;
+  /** The products of the order this call produced. */
+  orderProducts?: OrderProducts;
 };
 
 export async function listInteractions(limit = 400): Promise<InteractionRow[]> {
@@ -1982,10 +1997,13 @@ export async function listInteractions(limit = 400): Promise<InteractionRow[]> {
   const details = await callDetailsFor(rows.map((r) => r.call.id)).catch(
     () => new Map<string, CallDetailView>(),
   );
+  const callProducts = await orderProductsFor(rows.flatMap((r) => r.call.orderId ?? [])).catch(() => null);
 
   return rows.map(({ call: c, customerName, userName }) => ({
     id: c.id,
     detail: details.get(c.id) ?? null,
+    /* Only a call that produced an order; absent where the products could not be read. */
+    orderProducts: c.orderId && callProducts ? (callProducts.get(c.orderId) ?? NOTHING_RECORDED) : undefined,
     occurredAt: c.startedAt,
     customerId: c.customerId,
     customerName,

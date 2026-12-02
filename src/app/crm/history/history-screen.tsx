@@ -26,6 +26,8 @@ import {
 } from "@/components/crm/next-call-cell";
 import { NEXT_STEP_LABELS } from "@/lib/next-step-labels";
 import type { CallDetailView } from "@/lib/call-detail";
+import type { OrderProducts } from "@/lib/order-lines";
+import { OrderLines } from "@/components/orders/order-lines";
 
 type Row = {
   id: string;
@@ -38,6 +40,8 @@ type Row = {
   outcome: string | null;
   note: string | null;
   produced: string | null;
+  /** The products of the order the call produced. */
+  orderProducts?: OrderProducts;
   /** What this call said would happen next. Null on calls logged before it existed. */
   nextStep: StoredNextStep | null;
   /** Why they rang, who rang, the answers, the next action. Null where none was recorded. */
@@ -421,6 +425,7 @@ export function HistoryScreen({
                   </Td>
                   <Td className={r.produced ? "font-medium text-success" : "text-muted"}>
                     {r.produced ?? "-"}
+                    {r.orderProducts ? <OrderLines products={r.orderProducts} className="min-w-[240px] font-normal text-body" /> : null}
                   </Td>
                 </Tr>
               ))}

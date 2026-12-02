@@ -153,7 +153,8 @@ describe("add another order", () => {
     assert.deepEqual(await offering(), [a, b].sort());
 
     const detail = await customerRecordDetail(customerId, TODAY);
-    assert.deepEqual(detail.orders[0].items, [{ product: "Nano Thinner - 5 Liter (Loose)", cans: 6 }]);
+    assert.deepEqual(detail.orders[0].products.items, [{ product: "Nano Thinner - 5 Liter (Loose)", cans: 6 }]);
+    assert.equal(detail.orders[0].products.heading, "Requested — awaiting approval");
   });
 
   test("every line is returned whole, however long the name or the order", async () => {
@@ -170,7 +171,7 @@ describe("add another order", () => {
 
     const detail = await customerRecordDetail(customerId, TODAY);
     assert.deepEqual(
-      detail.orders[0].items,
+      detail.orders[0].products.items,
       names.map((product, i) => ({ product, cans: 1000 + i })),
     );
   });
@@ -182,7 +183,7 @@ describe("add another order", () => {
       .set({ lineItems: [{ product: "Loose thinner", quantity: 2.5, unitPrice: 0, amount: 0 }] })
       .where(eq(orders.id, a));
     const detail = await customerRecordDetail(customerId, TODAY);
-    assert.deepEqual(detail.orders[0].items, [{ product: "Loose thinner", cans: 2.5 }]);
+    assert.deepEqual(detail.orders[0].products.items, [{ product: "Loose thinner", cans: 2.5 }]);
   });
 
   test("approving or declining one removes only that order's button", async () => {
@@ -305,7 +306,7 @@ describe("add another order", () => {
     assert.deepEqual(await offering(), [a]);
 
     const detail = await customerRecordDetail(customerId, TODAY);
-    assert.equal(detail.orders[0].items[0]?.cans, 6, "products still named, from the TO");
+    assert.equal(detail.orders[0].products.items[0]?.cans, 6, "products still named, from the TO");
 
     setTestUser(accounts);
     const declined = await declineIntake(accounts.id, intake.id, "Over limit");

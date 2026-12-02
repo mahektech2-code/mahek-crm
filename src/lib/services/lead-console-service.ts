@@ -15,6 +15,8 @@ import type { LeadPriority } from "../lead-priority";
 import { OPEN_LEAD, unworkedWindow } from "../lead-action-window";
 import { APP_TIMEZONE, asDate } from "../business-date";
 import { orderCountsSql } from "../order-status";
+import { NOTHING_RECORDED, type OrderProducts } from "../order-lines";
+import { orderProductsFor } from "./order-lines-service";
 import { MBOS_EVENT, sourceIdField } from "../timeline";
 import { leadsVisible, managerScope, onlyMine } from "./sales-service";
 import { inSalesManagersBook } from "./crm-sales-manager-scope";
@@ -1021,6 +1023,8 @@ export type TimelineRow = {
   occurredAt: Date;
   actorName: string | null;
   summary: string;
+  /** The products behind an `order` event, read now — the stored summary is never rewritten. */
+  products?: OrderProducts;
 };
 
 export type LeadOrderRow = {
@@ -1036,6 +1040,8 @@ export type LeadOrderRow = {
   billAmountPaise: number | null;
   billPaidPaise: number | null;
   billPaymentPosition: string | null;
+  /** What the order may show of its products. */
+  products: OrderProducts;
 };
 
 export type LeadReceiptRow = {
@@ -1815,7 +1821,7 @@ export async function leadTimeline(
  * rows that already exist.
  */
 export async function leadOrders(customerId: string): Promise<LeadOrderRow[]> {
-  return db.execute<LeadOrderRow>(sql`
+  const rows = (await db.execute(sql`
     select o.id, o.order_no as "orderNo", o.ordered_at as "orderedAt",
            o.total_amount as "totalAmountPaise",
            o.status::text as status,
@@ -1831,7 +1837,9 @@ export async function leadOrders(customerId: string): Promise<LeadOrderRow[]> {
      where o.customer_id = ${customerId}
      order by o.ordered_at desc, o.id desc
      limit 50
-  `) as unknown as LeadOrderRow[];
+  `)) as unknown as Omit<LeadOrderRow, "products">[];
+  const products = await orderProductsFor(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, products: products.get(r.id) ?? NOTHING_RECORDED }));
 }
 
 /** §20 — money against this account, in every state it can be in. */

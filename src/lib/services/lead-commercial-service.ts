@@ -3,6 +3,8 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { APP_TIMEZONE } from "../business-date";
 import { orderCountsSql } from "../order-status";
+import { orderProductsFor } from "./order-lines-service";
+import { NOTHING_RECORDED, type OrderProducts } from "../order-lines";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
 import { leadsVisible, managerScope } from "./sales-service";
 import { commitmentRecordedSql, confirmedCommitmentSql } from "../lead-commitment";
@@ -521,6 +523,8 @@ export type FirstOrderRow = {
   pendingOrders: number;
   declinedOrders: number;
   latestOrderId: string | null;
+  /** What that order may show of its products. */
+  latestOrderProducts: OrderProducts;
   latestOrderNo: string | null;
   latestOrderStatus: string | null;
   latestOrderAt: string | null;
@@ -675,5 +679,9 @@ export async function firstOrderDesk(
     awaitingApproval += Number(c.pending);
   }
 
+
+  /* What was on each account latest order — the shared reading, one pass. */
+  const latest = await orderProductsFor(rows.flatMap((r) => r.latestOrderId ?? []));
+  for (const r of rows) r.latestOrderProducts = (r.latestOrderId ? latest.get(r.latestOrderId) : undefined) ?? NOTHING_RECORDED;
   return { rows, total, byStage, awaitingTheOrder, awaitingApproval };
 }
