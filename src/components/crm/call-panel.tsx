@@ -3297,7 +3297,7 @@ function CallPanelForm({
                                 <div className="mb-2.5 text-[11px] font-medium tracking-[0.04em] text-muted uppercase">
                                   Frequently purchased
                                 </div>
-                                <CardGrid min={200} gap="gap-2.5">
+                                <CardGrid min={270} gap="gap-2.5">
                                   {visibleFrequent.map((p) => {
                                     const raw = quantities[p.id];
                                     // Chosen means a real quantity. A box holding
@@ -3317,7 +3317,7 @@ function CallPanelForm({
                                       >
                                         <span className="flex items-start gap-1.5">
                                           <span
-                                            className="block min-w-0 flex-1 truncate text-sm font-medium text-ink"
+                                            className="block min-w-0 flex-1 text-sm font-medium break-words text-ink"
                                             title={productLabel(p)}
                                           >
                                             {productRow(p).lead}
@@ -3333,9 +3333,9 @@ function CallPanelForm({
                                             </button>
                                           ) : null}
                                         </span>
-                                        <span className="mt-2 flex items-center justify-between gap-2">
+                                        <span className="mt-2 flex items-end justify-between gap-2">
                                           <span
-                                            className="min-w-0 truncate text-xs text-muted"
+                                            className="min-w-0 flex-1 text-xs break-words text-muted"
                                             title={productLabel(p)}
                                           >
                                             {productRow(p).detail ?? ""}
