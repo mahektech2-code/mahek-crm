@@ -127,13 +127,13 @@ describe("call panel dispatch facts", () => {
     });
   });
 
-  test("blanks fall back to a confirmed sheet row, and nothing is written back", async () => {
+  test("blanks take only an unverified area from the sheet, and nothing is written back", async () => {
     const c = await makeCustomer(await pinArea("gps"));
     await sheetRow(c.name, { mobileNo: c.phone.replace(/\D/g, "").slice(-10) });
     const facts = (await customerInformation(c.id))!.dispatch;
-    assert.deepEqual(facts.standingInstructions, { value: "Sheet note", source: "sheet" });
-    assert.deepEqual(facts.area, { value: "Sheet area", source: "sheet" });
-    assert.deepEqual(facts.transportName, { value: "Sheet carrier", source: "sheet" });
+    assert.equal(facts.standingInstructions, null);
+    assert.deepEqual(facts.area, { value: "Sheet area", source: "sheet_unverified" });
+    assert.equal(facts.transportName, null);
 
     const [stored] = await db.select().from(customers).where(eq(customers.id, c.id));
     assert.equal(stored.area, null);
@@ -165,22 +165,19 @@ describe("call panel dispatch facts", () => {
   const hidden = { standingInstructions: null, transportName: null };
   const unverified = { value: "Sheet area", source: "sheet_unverified" };
 
-  test("name only: the area, unverified; transport and instructions hidden", async () => {
+  test("name only: the area, unverified", async () => {
     const c = await makeCustomer();
     await sheetRow(c.name);
     assert.deepEqual((await customerInformation(c.id))!.dispatch, { ...hidden, area: unverified });
   });
 
-  test("a matching GST number confirms; a different one rejects the row", async () => {
-    const ok = await makeCustomer({ gstin: "27ABCDE1234F1Z5" });
-    await sheetRow(ok.name, { gstNumber: "27ABCDE1234F1Z5" });
-    assert.equal((await customerInformation(ok.id))!.dispatch.transportName?.source, "sheet");
+  test("a matching GST number reveals nothing more; a different one rejects the row", async () => {
+    const same = await makeCustomer({ gstin: "27ABCDE1234F1Z5" });
+    await sheetRow(same.name, { gstNumber: "27ABCDE1234F1Z5" });
+    assert.deepEqual((await customerInformation(same.id))!.dispatch, { ...hidden, area: unverified });
 
     const wrong = await makeCustomer({ gstin: "27ZZZZZ9999Z9Z9" });
-    await sheetRow(wrong.name, {
-      gstNumber: "27ABCDE1234F1Z5",
-      mobileNo: wrong.phone.replace(/\D/g, "").slice(-10),
-    });
+    await sheetRow(wrong.name, { gstNumber: "27ABCDE1234F1Z5" });
     assert.deepEqual((await customerInformation(wrong.id))!.dispatch, { ...hidden, area: null });
   });
 
@@ -205,13 +202,6 @@ describe("call panel dispatch facts", () => {
     await sheetRow(c.name);
     await sheetRow("Earlier Name");
     assert.equal((await customerInformation(c.id))!.dispatch.area, null);
-  });
-
-  test("a mobile another shop also carries does not confirm", async () => {
-    const c = await makeCustomer();
-    await makeCustomer({ phone: c.phone });
-    await sheetRow(c.name, { mobileNo: c.phone.replace(/\D/g, "").slice(-10) });
-    assert.deepEqual((await customerInformation(c.id))!.dispatch, { ...hidden, area: unverified });
   });
 
   test("the production report reaches the same verdicts, and writes nothing", async () => {
@@ -246,14 +236,15 @@ describe("call panel dispatch facts", () => {
 
     const count = (item: string, detail: string) =>
       lines.find((l) => l.section === "1 counts" && l.item === item && l.detail === detail)?.customers ?? 0;
-    assert.equal(count("2 transport", "from sheet"), 2);
-    assert.equal(count("1 area", "from sheet - unverified"), 1);
+    assert.equal(count("2 transport", "from sheet"), 0);
+    assert.equal(count("2 transport", "not recorded (sheet not used)") > 0, true);
+    assert.equal(count("1 area", "from sheet - unverified"), 3);
     assert.equal(count("2 transport", "saved"), 1);
     assert.deepEqual(lines.filter((l) => l.section === "3 saved").map((l) => l.customer_id), [twin.id]);
     assert.ok(lines.some((l) => l.section === "4 carrier" && l.detail === "Unlisted Carrier"));
 
     // The app agrees about the one that matters most.
-    assert.equal((await customerInformation(byMobile.id))!.dispatch.transportName?.source, "sheet");
+    assert.equal((await customerInformation(byMobile.id))!.dispatch.transportName, null);
     assert.equal((await db.select().from(erpCustomerProfiles)).length, 1);
   });
 

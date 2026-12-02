@@ -11,7 +11,7 @@ import {
   places,
   sheetPartyRows,
 } from "@/db/schema";
-import { dispatchFacts, matchSheet, mobileKey, type DispatchFacts } from "../customer-dispatch-facts";
+import { dispatchFacts, matchSheet, type DispatchFacts } from "../customer-dispatch-facts";
 import { sheetKeys } from "../customer-rename";
 import { upcomingBirthdays, type UpcomingBirthday } from "../customer-contacts";
 import { assertCustomerInScope } from "../access-control";
@@ -129,67 +129,33 @@ export type CustomerInformation = {
 /** `foldName`, in SQL: spaces (and the non-breaking one) collapsed, upper case. */
 const foldedSql = (column: unknown) =>
   sql<string>`upper(trim(regexp_replace(translate(${column}, chr(160), ' '), '\\s+', ' ', 'g')))`;
-const tenDigitsSql = (column: unknown) =>
-  sql<string>`right(regexp_replace(coalesce(${column}, ''), '\\D', '', 'g'), 10)`;
 
 /**
- * The Sales Party row for this customer, only as far as it can be trusted —
- * see `matchSheet`. The sheet carries no customer id, so everything that could
- * make a name point at the wrong shop is read here.
+ * The Sales Party row for this customer, for its AREA alone — see
+ * `matchSheet`. Its transport and instructions are deliberately not selected.
  */
 async function sheetMatchFor(customer: typeof customers.$inferSelect) {
-  // The same name keys the party projection and the ERP profile copy match on.
+  // The same name keys the party projection matches on.
   const keys = sheetKeys(customer);
   const rows = await db
-    .select({
-      area: sheetPartyRows.area,
-      standingInstructions: sheetPartyRows.standingInstructions,
-      transportDetail: sheetPartyRows.transportDetail,
-      gstNumber: sheetPartyRows.gstNumber,
-      mobileNo: sheetPartyRows.mobileNo,
-      whatsappNo: sheetPartyRows.whatsappNo,
-    })
+    .select({ area: sheetPartyRows.area, gstNumber: sheetPartyRows.gstNumber })
     .from(sheetPartyRows)
     .where(and(inArray(sheetPartyRows.partyKey, keys), eq(sheetPartyRows.status, "present")));
   if (!rows.length) return null;
 
-  const otherLive = and(ne(customers.id, customer.id), isNull(customers.deletedAt));
   const [namesake] = await db
     .select({ id: customers.id })
     .from(customers)
-    .where(and(otherLive, or(inArray(foldedSql(customers.name), keys), inArray(foldedSql(customers.sheetName), keys))))
+    .where(
+      and(
+        ne(customers.id, customer.id),
+        isNull(customers.deletedAt),
+        or(inArray(foldedSql(customers.name), keys), inArray(foldedSql(customers.sheetName), keys)),
+      ),
+    )
     .limit(1);
 
-  // A mobile on a second shop, here or on the sheet, identifies neither.
-  const mobiles = [
-    ...new Set(
-      rows.flatMap((r) => [r.mobileNo, r.whatsappNo]).map(mobileKey).filter((m): m is string => m !== null),
-    ),
-  ];
-  const shared = new Set<string>();
-  if (mobiles.length) {
-    const [others, onSheet] = await Promise.all([
-      db
-        .select({ a: tenDigitsSql(customers.phone), b: tenDigitsSql(customers.whatsappPhone) })
-        .from(customers)
-        .where(and(otherLive, or(inArray(tenDigitsSql(customers.phone), mobiles), inArray(tenDigitsSql(customers.whatsappPhone), mobiles)))),
-      db
-        .select({ key: sheetPartyRows.partyKey, a: sheetPartyRows.mobileNo, b: sheetPartyRows.whatsappNo })
-        .from(sheetPartyRows)
-        .where(and(eq(sheetPartyRows.status, "present"), or(inArray(sheetPartyRows.mobileNo, mobiles), inArray(sheetPartyRows.whatsappNo, mobiles)))),
-    ]);
-    for (const o of [...others, ...onSheet.filter((r) => !keys.includes(r.key))]) {
-      for (const m of [o.a, o.b]) if (m) shared.add(m);
-    }
-  }
-
-  return matchSheet({
-    nameShared: Boolean(namesake),
-    rows: rows.map((r) => ({ ...r, mobiles: [r.mobileNo, r.whatsappNo] })),
-    gstin: customer.gstin,
-    mobiles: [customer.phone, customer.whatsappPhone],
-    sharedMobiles: shared,
-  });
+  return matchSheet({ nameShared: Boolean(namesake), rows, gstin: customer.gstin });
 }
 
 /**

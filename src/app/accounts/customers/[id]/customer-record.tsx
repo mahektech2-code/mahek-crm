@@ -314,7 +314,7 @@ export function CustomerRecord({
       {sheet ? (
         <Section title="What the Sales Party sheet says">
           <Facts items={sheet} />
-          <p className="mt-3 text-[12px] text-muted">The row as the sheet holds it today. Blank fields above are filled from it; anything typed here wins.</p>
+          <p className="mt-3 text-[12px] text-muted">The row as the sheet holds it today, found by name. Some blank fields above are filled from it; anything typed here wins. Its transport and standing instructions are not shown or copied, because a name cannot prove the row is this customer&apos;s.</p>
         </Section>
       ) : null}
 

@@ -8,6 +8,7 @@ import { getConfig } from "@/lib/config/store";
 import { getCustomer, listAmChanges, listBackOfficeCandidates, salesManagerSuggestions, today } from "@/lib/queries";
 import { customerStatusLabel } from "@/lib/format";
 import { sheetKeys } from "@/lib/customer-rename";
+import { withoutUnverifiedDispatch } from "@/lib/sheet-parse";
 import { deliveryAddressesFor, distributorsFor } from "@/lib/services/distributor-service";
 import { listCustomerContacts } from "@/lib/services/customer-contact-service";
 import type { Row } from "@/components/customers/customers-screen";
@@ -155,7 +156,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             }
           : null
       }
-      sheet={sheet ? Object.entries((sheet.raw ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "").trim()] as [string, string]).filter(([, v]) => v) : null}
+      sheet={sheet ? Object.entries(withoutUnverifiedDispatch((sheet.raw ?? {}) as Record<string, unknown>)).map(([k, v]) => [k, String(v ?? "").trim()] as [string, string]).filter(([, v]) => v) : null}
       contacts={contacts}
       distributors={distributors}
       deliveryAddresses={deliveryAddresses}

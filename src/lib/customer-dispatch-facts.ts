@@ -6,21 +6,22 @@
  * saved on this customer, and the telecaller about to repeat it should know.
  *
  * THE SHEET HAS NO CUSTOMER ID. A row is found by name, and customer names are
- * not unique, so a name alone is never proof that a row is about this shop:
+ * not unique, so nothing read from it is proof about this shop. The GST number
+ * and mobile cannot settle it either: the party sync copies both onto a blank
+ * record by that same name, so their agreeing may only be the copy agreeing
+ * with itself. So:
  *
- *   confirmed   one customer has the name, one row answers to it, and the GST
- *               number or a mobile agrees — all three fields may be used
- *   name only   the same, with nothing to confirm it — the area alone, marked
- *               unverified; transport and instructions are not shown
- *   ambiguous   a shared name, two rows, or two different GST numbers — none
- *               of the sheet is used
+ *   transport, instructions   what is saved on the account, or nothing
+ *   area                      saved, else the sheet's marked UNVERIFIED, else
+ *                             the GPS pin's
  *
- * Getting this wrong reads one shop's transport and terms out to another.
+ * and the sheet's area is not used at all for a shared name, two rows, or two
+ * different GST numbers.
  *
  * PURE: the panel runs in the browser and reads the labels from here.
  * ------------------------------------------------------------------------- */
 
-export type FactSource = "saved" | "sheet" | "sheet_unverified" | "map";
+export type FactSource = "saved" | "sheet_unverified" | "map";
 
 export type Fact = { value: string; source: FactSource } | null;
 
@@ -32,7 +33,6 @@ export type DispatchFacts = {
 
 export const FACT_SOURCE_LABEL: Record<FactSource, string | null> = {
   saved: null,
-  sheet: "From Sheet",
   sheet_unverified: "From Sheet – Unverified",
   map: "From Map",
 };
@@ -43,50 +43,29 @@ type Text = string | null | undefined;
 
 export type SheetCandidate = {
   area: Text;
-  standingInstructions: Text;
-  transportDetail: Text;
   gstNumber: Text;
-  mobiles: Text[];
 };
 
-export type SheetMatch = { row: SheetCandidate; confirmed: boolean } | null;
-
-/** A GSTIN is fifteen characters; "NA", "-" and half-typed ones prove nothing. */
+/** A GSTIN is fifteen characters; "NA", "-" and half-typed ones say nothing. */
 export function gstinKey(raw: Text): string | null {
   const v = (raw ?? "").replace(/\s+/g, "").toUpperCase();
   return /^\d{2}[A-Z0-9]{13}$/.test(v) ? v : null;
 }
 
-/** The ten digits of an Indian mobile, or nothing. */
-export function mobileKey(raw: Text): string | null {
-  const v = (raw ?? "").replace(/\D+/g, "").slice(-10);
-  return /^[6-9]\d{9}$/.test(v) ? v : null;
-}
-
+/** The one row that may be this customer's, or none. */
 export function matchSheet(input: {
   /** Another live customer answers to one of this one's names. */
   nameShared: boolean;
   /** Present rows under this customer's current name or sheet name. */
   rows: SheetCandidate[];
   gstin: Text;
-  mobiles: Text[];
-  /** Mobiles another customer or another sheet row also carries. */
-  sharedMobiles: ReadonlySet<string>;
-}): SheetMatch {
+}): SheetCandidate | null {
   if (input.nameShared || input.rows.length !== 1) return null;
   const [row] = input.rows;
-
   const ours = gstinKey(input.gstin);
   const theirs = gstinKey(row.gstNumber);
-  // Two real, different GST numbers: two businesses, whatever else agrees.
-  if (ours && theirs && ours !== theirs) return null;
-
-  const mine = new Set(input.mobiles.map(mobileKey).filter(Boolean));
-  const mobileAgrees = row.mobiles
-    .map(mobileKey)
-    .some((m) => m !== null && mine.has(m) && !input.sharedMobiles.has(m));
-
-  return { row, confirmed: Boolean(ours && theirs) || mobileAgrees };
+  // Two real, different GST numbers: two businesses.
+  return ours && theirs && ours !== theirs ? null : row;
 }
 
 function first(...candidates: [Text, FactSource][]): Fact {
@@ -102,26 +81,18 @@ export function dispatchFacts(input: {
   profile: { standingInstructions: Text; transporter: Text } | null;
   /** `customers.area`. */
   customerArea: Text;
-  sheet: SheetMatch;
+  sheet: SheetCandidate | null;
   /** The area the shop's GPS pin falls in. Never a geocoded or typed guess. */
   mapArea: Text;
 }): DispatchFacts {
-  const { profile, sheet } = input;
-  const confirmed = sheet?.confirmed ? sheet.row : null;
-
+  const { profile } = input;
   return {
-    standingInstructions: first(
-      [profile?.standingInstructions, "saved"],
-      [confirmed?.standingInstructions, "sheet"],
-    ),
+    standingInstructions: first([profile?.standingInstructions, "saved"]),
     area: first(
       [input.customerArea, "saved"],
-      [sheet?.row.area, sheet?.confirmed ? "sheet" : "sheet_unverified"],
+      [input.sheet?.area, "sheet_unverified"],
       [input.mapArea, "map"],
     ),
-    transportName: first(
-      [profile?.transporter, "saved"],
-      [confirmed?.transportDetail, "sheet"],
-    ),
+    transportName: first([profile?.transporter, "saved"]),
   };
 }

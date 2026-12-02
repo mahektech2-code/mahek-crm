@@ -606,6 +606,16 @@ export function parseIndianMobile(raw: string): string | null {
 export const partyNameKey = (name: string) =>
   name.trim().replace(/\s+/g, " ").toUpperCase();
 
+/**
+ * A raw Sales Party row without its transport and standing instructions, for
+ * showing beside a customer. The row is found by name alone, so those two may
+ * be another shop's.
+ */
+export function withoutUnverifiedDispatch<T>(raw: Record<string, T>): Record<string, T> {
+  const hidden = new Set<string>([PARTY_COL.transportDetail, PARTY_COL.standingInstructions]);
+  return Object.fromEntries(Object.entries(raw).filter(([k]) => !hidden.has(k.trim())));
+}
+
 export type ParsedPartyRow = {
   partyName: string;
   partyKey: string;
