@@ -561,7 +561,12 @@ export function computeLeg(
       });
     }
     const proofAt = proofThresholdFor(policy, subject, `travel_mode:${leg.modeKey}`);
-    const proofRequired = proofAt !== null && claimed >= proofAt;
+    /* A ticket proves what was PAID. Where the policy asks for proof at any
+       amount (a threshold of ₹0, "needed with every claim") a journey with no
+       fare entered would satisfy `0 >= 0` and be flagged for a ticket nobody
+       can attach, against a claim nobody made. Nothing claimed, nothing to
+       prove: a fare that IS entered still needs its ticket exactly as before. */
+    const proofRequired = claimed > 0 && proofAt !== null && claimed >= proofAt;
     if (proofRequired && !leg.hasTicketProof) {
       exceptions.push({
         kind: "missing_proof",
@@ -1167,7 +1172,8 @@ export function computeDay(
       proofRule?.travelLogCounts === true &&
       (line.kind === "travel" || line.kind === "local_transport") &&
       day.legs.some((l) => (l.gpsMetres ?? 0) > 0 || (l.odometerMetres ?? 0) > 0 || (l.manualMetres ?? 0) > 0);
-    if (proofAt !== null && line.claimedPaise >= proofAt && !line.hasProof && !loggedTrip) {
+    /* Same rule as a leg's ticket: a line claiming ₹0 has nothing to prove. */
+    if (proofAt !== null && line.claimedPaise > 0 && line.claimedPaise >= proofAt && !line.hasProof && !loggedTrip) {
       exceptions.push({
         kind: "missing_proof",
         severity: "block_route",
