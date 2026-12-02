@@ -329,13 +329,30 @@ An R2 copy needs the private key. Either scp it to `/tmp` for the restore and
 own machine (`gpg --decrypt`) and scp the plain `.sql.gz` across instead, so the
 private key never touches the droplet at all.
 
+## Tailscale, to reach Tally
+
+The droplet is on the company Tailscale network so the app can read TallyPrime
+on the office PCs (docs/agents/tally.md). It was joined once, as root, with a
+single-use auth key:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+tailscale up --authkey=<tskey-auth-…> --hostname=mahekone-droplet --accept-dns=false
+```
+
+`--accept-dns=false` leaves the droplet's name resolution alone, so Docker and
+the app are untouched; the Tally PCs are addressed by their `100.x` addresses
+(the `tally.hosts` setting). Key expiry is disabled for the droplet and both
+PCs in the Tailscale admin page — with it on, the read stops after 180 days
+with nothing failing loudly. A rebuilt droplet needs this again.
+
 ## What the droplet runs on a schedule
 
 The host clock is **UTC**, so the crontab is written in UTC.
 
 | UTC | IST | What |
 |---|---|---|
-| `:07`, `:37` hourly | — | `sheet-sync.sh cycle` — append, taken, payments, parties, then project, then the EMP 2.0 activity tab and its projection, then the punch-out reminders |
+| `:07`, `:37` hourly | — | `sheet-sync.sh cycle` — the punch-out reminders, then the Tally read (read-only, over Tailscale; finds the office PCs off outside about 10:30–6pm and says so) |
 | `:22` hourly | — | `sheet-sync.sh hourly` — the salesman score, the MBOS sweeps and escalations |
 | `20:13` | 01:43 | `sheet-sync.sh nightly` — reconcile, project, the activity tab's full compare, then the recomputes |
 | `20:45` | 02:15 | `backup.sh` — dump to R2, after the nightly has settled |

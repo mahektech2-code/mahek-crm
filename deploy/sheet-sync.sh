@@ -18,7 +18,8 @@
 # cron is a real cron, and it can call the app it is hosting. The reason the
 # schedule lived somewhere else was that there was nowhere else to put it.
 #
-#   bash sheet-sync.sh cycle     the half-hourly clock: punch-out reminders. The
+#   bash sheet-sync.sh cycle     the half-hourly clock: punch-out reminders and
+#                                the Tally read. The
 #                                sheets it used to read are retired (2026-11-18)
 #   bash sheet-sync.sh hourly    the salesman score and the MBOS sweeps
 #   bash sheet-sync.sh nightly   the recomputes
@@ -97,6 +98,11 @@ case "${1:-cycle}" in
     # Not a sheet mode — it rides this cycle for its clock. `hourly` runs at
     # :52 IST, which would send a six o'clock reminder at ten to seven.
     sync punch-out-reminders
+    # TallyPrime on the office PCs, read-only, over Tailscale (docs/agents/
+    # tally.md). The PCs are on about 10:30 to 6pm; outside that it finds
+    # nobody, records itself offline in a second, and the next run that finds
+    # a PC reads the whole year again — nothing entered meanwhile is missed.
+    sync tally-sync
     ;;
   hourly)
     # THE ONE CYCLE THAT HAD NO CALLER. `runHourly` shipped with the MBOS

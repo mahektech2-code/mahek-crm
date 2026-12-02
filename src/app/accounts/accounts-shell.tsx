@@ -232,6 +232,11 @@ export function AccountsShell({
         { href: "/accounts/bank-uploads", label: "Upload history", icon: "upload" },
       ],
     },
+    /* TallyPrime's books, read-only, beside MahekOne's (docs/agents/tally.md). */
+    {
+      label: "Tally",
+      items: [{ href: "/accounts/tally", label: "Tally", icon: "reconcile" }],
+    },
     {
       label: "System",
       items: [

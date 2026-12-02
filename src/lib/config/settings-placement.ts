@@ -218,6 +218,7 @@ const RULES: Rule[] = [
   { test: /^payments\./, page: "accounts", tab: "payments", group: "Recording and confirming money" },
   { test: /^accountsSla\./, page: "accounts", tab: "payments", group: "Approval deadline" },
   { test: /^bankStatements\./, page: "accounts", tab: "payments", group: "Bank statement management" },
+  { test: /^tally\./, page: "accounts", tab: "payments", group: "Tally" },
   { test: /^pricing\./, page: "accounts", tab: "price-lists" },
 
   /* ------------------------------------------------------------------- ERP */

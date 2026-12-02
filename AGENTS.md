@@ -49,6 +49,8 @@ npm run jobs -- erp-seed-profiles          # ERP customer profiles from the Sale
                            # Party sheet — fills blanks only, re-runnable
 npm run jobs -- erp-cycle-counts           # today's ABC cycle counts (Inventory
                            # Accuracy Control) — they also open hourly
+npm run jobs -- tally-sync                 # read TallyPrime on the office PCs
+                           # (read-only, over Tailscale) — also every half hour
 npm run jobs -- erp-alerts                 # the ERP's unusual-activity checks —
                            # they also run hourly
 npm run jobs -- erp-digest                 # yesterday's owner summary — it also
@@ -362,6 +364,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/website-cms.md` | website_content, review workflow |
 | `docs/agents/studio.md` | src/lib/studio |
 | `docs/agents/locker.md` | src/lib/locker |
+| `docs/agents/tally.md` | TallyPrime reads, tally_* tables, Tailscale to the office PCs |
 
 ## Branch names
 

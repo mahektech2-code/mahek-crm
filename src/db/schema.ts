@@ -19848,3 +19848,105 @@ export const studioActivities = pgTable(
   ],
 );
 export type StudioActivity = typeof studioActivities.$inferSelect;
+
+/* ------------------------------------------------------------------- Tally */
+/*
+ * TALLY, READ-ONLY. TallyPrime on the office PCs is reached over Tailscale
+ * and read every half hour while the PCs are on (docs/agents/tally.md). These
+ * three tables are Tally's own word, kept apart from `bills` and `customers`:
+ * nothing here writes to the ledger, and nothing in the ledger is derived from
+ * here. They exist so Accounts can see Tally and compare it with MahekOne.
+ */
+
+/** One attempt to read Tally — including the ones that found every PC off. */
+export const tallySyncRuns = pgTable(
+  "tally_sync_runs",
+  {
+    id: text("id").primaryKey(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    /** Which PC answered, as host:port. Null when none did. */
+    host: text("host"),
+    company: text("company"),
+    ok: boolean("ok"),
+    /** Every PC was off or Tally was closed: not a failure, and said apart from one. */
+    offline: boolean("offline").notNull().default(false),
+    error: text("error"),
+    ledgers: integer("ledgers").notNull().default(0),
+    vouchers: integer("vouchers").notNull().default(0),
+    added: integer("added").notNull().default(0),
+    changed: integer("changed").notNull().default(0),
+    removed: integer("removed").notNull().default(0),
+    /** How long Tally took to answer, both reports together. */
+    tallyMs: integer("tally_ms"),
+  },
+  (t) => [index("tally_sync_runs_started_idx").on(t.startedAt.desc())],
+);
+export type TallySyncRun = typeof tallySyncRuns.$inferSelect;
+
+/** A Tally ledger as Tally last said it. */
+export const tallyLedgers = pgTable(
+  "tally_ledgers",
+  {
+    /** Tally's GUID — survives a rename, unlike the name. */
+    guid: text("guid").notNull(),
+    /**
+     * The Tally company this came from — Tally starts a new one each financial
+     * year ("… (from 1-Apr-27)"), and a voucher missing from one company's read
+     * must not be marked removed because another company was the one open.
+     */
+    company: text("company").notNull(),
+    name: text("name").notNull(),
+    parent: text("parent"),
+    primaryGroup: text("primary_group"),
+    /** Paise, SIGNED: positive is a debit balance (a debtor owes us), negative a credit. */
+    openingPaise: bigint("opening_paise", { mode: "number" }).notNull().default(0),
+    closingPaise: bigint("closing_paise", { mode: "number" }).notNull().default(0),
+    gstin: text("gstin"),
+    phone: text("phone"),
+    alterId: bigint("alter_id", { mode: "number" }),
+    /** Hash of what was read, so an unchanged ledger costs no write. */
+    hash: text("hash").notNull(),
+    /** No longer in Tally (deleted or merged there). Cleared if it comes back. */
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.company, t.guid] }), index("tally_ledgers_company_group_idx").on(t.company, t.primaryGroup), index("tally_ledgers_name_idx").on(t.name)],
+);
+export type TallyLedger = typeof tallyLedgers.$inferSelect;
+
+/** A Tally voucher's header as Tally last said it. Lines are not read. */
+export const tallyVouchers = pgTable(
+  "tally_vouchers",
+  {
+    guid: text("guid").notNull(),
+    /**
+     * The Tally company this came from — Tally starts a new one each financial
+     * year ("… (from 1-Apr-27)"), and a voucher missing from one company's read
+     * must not be marked removed because another company was the one open.
+     */
+    company: text("company").notNull(),
+    voucherDate: date("voucher_date").notNull(),
+    voucherType: text("voucher_type").notNull(),
+    voucherNumber: text("voucher_number"),
+    party: text("party"),
+    /** Paise, unsigned: the voucher's value as Tally shows it. */
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull().default(0),
+    cancelled: boolean("cancelled").notNull().default(false),
+    /** Tally's optional (memorandum) vouchers — not in the books. */
+    optional: boolean("optional").notNull().default(false),
+    alterId: bigint("alter_id", { mode: "number" }),
+    hash: text("hash").notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.company, t.guid] }),
+    index("tally_vouchers_type_date_idx").on(t.company, t.voucherType, t.voucherDate.desc()),
+    index("tally_vouchers_number_idx").on(t.voucherNumber),
+    index("tally_vouchers_date_idx").on(t.company, t.voucherDate.desc()),
+  ],
+);
+export type TallyVoucher = typeof tallyVouchers.$inferSelect;

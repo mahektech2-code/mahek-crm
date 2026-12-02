@@ -133,6 +133,8 @@ export const ADMIN = {
   sheets: (tab?: TabsOf<"sheets">) => withTab("/admin/sheets", tab),
   deletedLeads: "/admin/deleted-leads",
   integrations: "/admin/integrations",
+  /** TallyPrime on the office PCs: are they answering, every read, and Read now. */
+  tally: "/admin/tally",
   handsets: "/admin/handsets",
   /** Switches, sentences and banners on salesmen's phones, changed without a release. */
   mbosControl: "/admin/mbos-control",
@@ -200,6 +202,7 @@ export const ADMIN_GROUPS: AdminNavGroup[] = [
       { href: ADMIN.settings, label: "Settings", icon: "sliders", match: ["/admin/settings"] },
       { href: ADMIN.changes, label: "Change history", icon: "history", platform: true },
       { href: ADMIN.integrations, label: "Integrations & keys", icon: "plug", platform: true },
+      { href: ADMIN.tally, label: "Tally", icon: "pulse", platform: true },
       { href: ADMIN.expensePolicy(), label: "Expense policy", icon: "wallet" },
     ],
   },

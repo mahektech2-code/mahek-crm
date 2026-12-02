@@ -1,0 +1,290 @@
+import "server-only";
+import { createHash, randomUUID } from "node:crypto";
+import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { tallyLedgers, tallySyncRuns, tallyVouchers } from "@/db/schema";
+import { getConfig } from "@/lib/config/store";
+import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
+import {
+  COMPANIES_REQUEST,
+  ledgerHash,
+  ledgersRequest,
+  parseCompanies,
+  parseLedgers,
+  parseVouchers,
+  pickCompany,
+  tallyError,
+  voucherHash,
+  vouchersRequest,
+  type TallyLedgerRow,
+  type TallyVoucherRow,
+} from "@/lib/tally/xml";
+
+/* ---------------------------------------------------------------------------
+ * READING TALLY. See docs/agents/tally.md.
+ *
+ * TallyPrime runs on two office PCs that open ONE set of books (the data
+ * folder lives on Tallyserver; the desktop opens it over the network), so
+ * either PC gives the same answer. They are tried in `tally.hosts` order and
+ * the first that answers is read. They are on from about 10:30 to 6pm: a run
+ * outside that finds nobody, records itself as OFFLINE — which is not a
+ * failure — and the next run that finds a PC reads the whole year again, so
+ * nothing entered while this was not looking is missed.
+ *
+ * The WHOLE year every time, not a cursor. Tally answers a year of vouchers in
+ * about two seconds with the compact reports in lib/tally/xml.ts, and a full
+ * read is the only way to see a voucher deleted in Tally; an AlterID cursor
+ * sees edits and never deletions. Only rows whose content changed are written.
+ * ------------------------------------------------------------------------- */
+
+/** A run still `running` after this long was killed, not slow. */
+const STALE_RUN_MS = 10 * 60 * 1000;
+/** Offline runs are kept this long — long enough to show a pattern, short enough not to pile up. */
+const RUN_RETENTION_DAYS = 90;
+
+export function parseHosts(raw: string): string[] {
+  return raw
+    .split(/[,\s]+/)
+    .map((h) => h.trim().replace(/^https?:\/\//, "").replace(/\/+$/, ""))
+    .filter(Boolean)
+    .map((h) => (/:\d+$/.test(h) ? h : `${h}:9000`));
+}
+
+/** Tally answers in UTF-8, or in UTF-16 with a byte-order mark when its export is set so. */
+function decode(buf: ArrayBuffer): string {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(b);
+  return new TextDecoder("utf-8").decode(b);
+}
+
+/** Why a PC did not answer, in words for the screen. */
+function whyNot(e: unknown): string {
+  const cause = (e as { cause?: { code?: string } })?.cause?.code;
+  const name = (e as { name?: string })?.name;
+  if (name === "TimeoutError" || name === "AbortError") return "did not answer in time";
+  if (cause === "ECONNREFUSED") return "PC is on but Tally is closed, or its server is off";
+  if (cause === "EHOSTUNREACH" || cause === "ENETUNREACH" || cause === "UND_ERR_CONNECT_TIMEOUT") return "PC is off or not on Tailscale";
+  return e instanceof Error ? e.message : String(e);
+}
+
+class TallyUnreachable extends Error {}
+
+async function ask(host: string, body: string, timeoutMs: number): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`http://${host}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/xml; charset=utf-8" },
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+    });
+  } catch (e) {
+    throw new TallyUnreachable(whyNot(e));
+  }
+  if (!res.ok) throw new Error(`Tally answered HTTP ${res.status}`);
+  const text = decode(await res.arrayBuffer());
+  const err = tallyError(text);
+  if (err) throw new Error(`Tally refused the report: ${err}`);
+  return text;
+}
+
+export type TallyProbe = { host: string; online: boolean; detail: string; ms: number };
+
+/** Is each PC answering right now — Tally's own "Server is Running" page, nothing read. */
+export async function probeTallyHosts(timeoutMs = 4000): Promise<TallyProbe[]> {
+  const config = await getConfig();
+  return Promise.all(
+    parseHosts(config["tally.hosts"]).map(async (host) => {
+      const started = Date.now();
+      try {
+        const res = await fetch(`http://${host}`, { signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+        const text = await res.text();
+        const online = /TallyPrime Server is Running|Tally.*Server is Running/i.test(text);
+        return { host, online, detail: online ? "Tally is open and answering" : `answered, but not as Tally (HTTP ${res.status})`, ms: Date.now() - started };
+      } catch (e) {
+        return { host, online: false, detail: whyNot(e), ms: Date.now() - started };
+      }
+    }),
+  );
+}
+
+const sha1 = (s: string) => createHash("sha1").update(s).digest("hex");
+
+type Counts = { added: number; changed: number; removed: number };
+
+/**
+ * Write what changed for one company: new and changed rows upserted, rows no
+ * longer in Tally marked removed (never deleted — the screen says what went),
+ * and a removed row that reappears brought back.
+ */
+async function store<Row extends { guid: string }>(
+  company: string,
+  fresh: Row[],
+  table: typeof tallyLedgers | typeof tallyVouchers,
+  fingerprint: (r: Row) => string,
+  toValues: (r: Row, hash: string) => Record<string, unknown>,
+): Promise<Counts> {
+  const existing = await db
+    .select({ guid: table.guid, hash: table.hash, removedAt: table.removedAt })
+    .from(table)
+    .where(eq(table.company, company));
+  const known = new Map(existing.map((e) => [e.guid, e]));
+
+  const byGuid = new Map<string, Row>();
+  for (const r of fresh) byGuid.set(r.guid, r);
+
+  const writes: Record<string, unknown>[] = [];
+  let added = 0;
+  let changed = 0;
+  for (const r of byGuid.values()) {
+    const hash = sha1(fingerprint(r));
+    const k = known.get(r.guid);
+    if (!k) added++;
+    else if (k.hash !== hash || k.removedAt) changed++;
+    else continue;
+    writes.push({ ...toValues(r, hash), company, guid: r.guid, removedAt: null, changedAt: new Date() });
+  }
+
+  const now = new Date();
+  for (let i = 0; i < writes.length; i += 500) {
+    const chunk = writes.slice(i, i + 500);
+    const set: Record<string, unknown> = {};
+    for (const key of Object.keys(chunk[0])) {
+      if (key === "company" || key === "guid") continue;
+      const col = (table as unknown as Record<string, { name: string }>)[key];
+      set[key] = sql.raw(`excluded."${col.name}"`);
+    }
+    await db
+      .insert(table)
+      .values(chunk as never)
+      .onConflictDoUpdate({ target: [table.company, table.guid], set: set as never });
+  }
+
+  const gone = existing.filter((e) => !e.removedAt && !byGuid.has(e.guid)).map((e) => e.guid);
+  for (let i = 0; i < gone.length; i += 500) {
+    await db
+      .update(table)
+      .set({ removedAt: now, changedAt: now })
+      .where(and(eq(table.company, company), inArray(table.guid, gone.slice(i, i + 500))));
+  }
+  return { added, changed, removed: gone.length };
+}
+
+export type TallySyncResult = { recordsAffected: number; detail: string };
+
+export async function syncTally(): Promise<TallySyncResult> {
+  const config = await getConfig();
+  if (!config["tally.enabled"]) return { recordsAffected: 0, detail: "Tally reading is off (Settings → Accounts → Tally) — nothing read" };
+
+  const [running] = await db
+    .select({ startedAt: tallySyncRuns.startedAt })
+    .from(tallySyncRuns)
+    .where(and(isNull(tallySyncRuns.finishedAt), gt(tallySyncRuns.startedAt, new Date(Date.now() - STALE_RUN_MS))))
+    .limit(1);
+  if (running) throw new SyncAlreadyRunningError("Tally", running.startedAt);
+
+  const runId = `tsr_${randomUUID().slice(0, 12)}`;
+  await db.insert(tallySyncRuns).values({ id: runId, startedAt: new Date() });
+  const finish = (v: Partial<typeof tallySyncRuns.$inferInsert>) =>
+    db.update(tallySyncRuns).set({ finishedAt: new Date(), ...v }).where(eq(tallySyncRuns.id, runId));
+
+  // Housekeeping, cheap and indexed: old runs and runs a killed process left open.
+  await db.delete(tallySyncRuns).where(lt(tallySyncRuns.startedAt, new Date(Date.now() - RUN_RETENTION_DAYS * 86_400_000)));
+  await db
+    .update(tallySyncRuns)
+    .set({ finishedAt: new Date(), ok: false, error: "never finished — the process was stopped" })
+    .where(and(isNull(tallySyncRuns.finishedAt), lt(tallySyncRuns.startedAt, new Date(Date.now() - STALE_RUN_MS))));
+
+  const hosts = parseHosts(config["tally.hosts"]);
+  if (hosts.length === 0) {
+    await finish({ ok: false, error: "No Tally PCs are set (Settings → Accounts → Tally)." });
+    return { recordsAffected: 0, detail: "no Tally PCs set" };
+  }
+  const timeoutMs = config["tally.timeoutSeconds"] * 1000;
+  const unreachable: string[] = [];
+
+  for (const host of hosts) {
+    try {
+      const started = Date.now();
+      const companies = parseCompanies(await ask(host, COMPANIES_REQUEST, timeoutMs));
+      const company = pickCompany(companies, config["tally.company"]);
+      if (!company) {
+        // Tally is open on this PC but not with the company: another PC may have it.
+        unreachable.push(
+          `${host}: ${companies.length === 0 ? "Tally is open with no company loaded" : `"${config["tally.company"]}" is not open (open: ${companies.map((c) => c.name).join(", ")})`}`,
+        );
+        continue;
+      }
+      const ledgerXml = await ask(host, ledgersRequest(company.name), timeoutMs);
+      const voucherXml = await ask(host, vouchersRequest(company.name), timeoutMs);
+      const tallyMs = Date.now() - started;
+      const ledgers = parseLedgers(ledgerXml);
+      const vouchers = parseVouchers(voucherXml);
+
+      // An empty answer from a company that had a book is Tally mid-load, not a
+      // year of deletions. Refuse it rather than mark everything removed.
+      const [had] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(tallyVouchers)
+        .where(and(eq(tallyVouchers.company, company.name), isNull(tallyVouchers.removedAt)));
+      if (vouchers.length === 0 && (had?.n ?? 0) > 0) {
+        await finish({ ok: false, host, company: company.name, tallyMs, error: `Tally sent no vouchers for a company holding ${had.n} — nothing changed` });
+        return { recordsAffected: 0, detail: `${host} sent no vouchers; refused` };
+      }
+
+      const l = await store(company.name, ledgers, tallyLedgers, ledgerHash, (r: TallyLedgerRow, hash) => ({
+        name: r.name,
+        parent: r.parent,
+        primaryGroup: r.primaryGroup,
+        openingPaise: r.openingPaise,
+        closingPaise: r.closingPaise,
+        gstin: r.gstin,
+        phone: r.phone,
+        alterId: r.alterId,
+        hash,
+      }));
+      const v = await store(company.name, vouchers, tallyVouchers, voucherHash, (r: TallyVoucherRow, hash) => ({
+        voucherDate: r.date,
+        voucherType: r.type,
+        voucherNumber: r.number,
+        party: r.party,
+        amountPaise: r.amountPaise,
+        cancelled: r.cancelled,
+        optional: r.optional,
+        alterId: r.alterId,
+        hash,
+      }));
+
+      const counts = { added: l.added + v.added, changed: l.changed + v.changed, removed: l.removed + v.removed };
+      await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts });
+      return {
+        recordsAffected: counts.added + counts.changed + counts.removed,
+        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s`,
+      };
+    } catch (e) {
+      if (e instanceof TallyUnreachable) {
+        unreachable.push(`${host}: ${e.message}`);
+        continue;
+      }
+      await finish({ ok: false, host, error: e instanceof Error ? e.message : String(e) });
+      throw e;
+    }
+  }
+
+  // Nobody answered: the PCs are off for the night, or Tally is closed.
+  await finish({ ok: false, offline: true, error: unreachable.join(" · ") });
+  return { recordsAffected: 0, detail: `no Tally PC answered — ${unreachable.join(" · ")}` };
+}
+
+/* ------------------------------------------------------------------ reads */
+
+export async function tallyRuns(limit = 50) {
+  return db.select().from(tallySyncRuns).orderBy(desc(tallySyncRuns.startedAt)).limit(limit);
+}
+
+export async function lastGoodTallyRun() {
+  const [r] = await db.select().from(tallySyncRuns).where(eq(tallySyncRuns.ok, true)).orderBy(desc(tallySyncRuns.startedAt)).limit(1);
+  return r ?? null;
+}

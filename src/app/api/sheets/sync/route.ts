@@ -122,6 +122,9 @@ const JOBS: Record<string, JobName> = {
      answers from the clock before it reads a row. */
   "punch-out-reminders": "punch-out-reminders",
   "top-customers": "top-customers-report",
+  /* TallyPrime, read-only, over Tailscale. Rides the half-hourly cycle; outside
+     office hours it finds the PCs off and records that in a second. */
+  "tally-sync": "tally-sync",
 };
 
 export async function GET(request: Request) {
