@@ -1,15 +1,69 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dispatchFacts } from "./customer-dispatch-facts";
+import { dispatchFacts, matchSheet, type SheetCandidate } from "./customer-dispatch-facts";
 
-const row = { area: "Sheet area", standingInstructions: "Sheet note", transportDetail: "Sheet carrier" };
+const GST = "27ABCDE1234F1Z5";
+const OTHER_GST = "27ZZZZZ9999Z9Z9";
 
-test("saved values win over the sheet and the map", () => {
+const row: SheetCandidate = {
+  area: "Sheet area",
+  standingInstructions: "Sheet note",
+  transportDetail: "Sheet carrier",
+  gstNumber: GST,
+  mobiles: ["9876543210"],
+};
+
+const match = (over: Partial<Parameters<typeof matchSheet>[0]> = {}) =>
+  matchSheet({ nameShared: false, rows: [row], gstin: null, mobiles: [], sharedMobiles: new Set(), ...over });
+
+const facts = (sheet: ReturnType<typeof matchSheet>) =>
+  dispatchFacts({ profile: null, customerArea: null, sheet, mapArea: "Map area" });
+
+test("a GST number or a mobile confirms a unique name", () => {
+  assert.equal(match({ gstin: ` ${GST.toLowerCase()} ` })?.confirmed, true);
+  assert.equal(match({ mobiles: ["+91 98765 43210"] })?.confirmed, true);
+  assert.deepEqual(facts(match({ gstin: GST })), {
+    standingInstructions: { value: "Sheet note", source: "sheet" },
+    area: { value: "Sheet area", source: "sheet" },
+    transportName: { value: "Sheet carrier", source: "sheet" },
+  });
+});
+
+test("name only: the area, unverified, and nothing else", () => {
+  assert.deepEqual(facts(match()), {
+    standingInstructions: null,
+    area: { value: "Sheet area", source: "sheet_unverified" },
+    transportName: null,
+  });
+});
+
+test("a shared name, two rows or no row use none of the sheet", () => {
+  for (const sheet of [
+    match({ nameShared: true, gstin: GST }),
+    match({ rows: [row, row], gstin: GST }),
+    match({ rows: [] }),
+  ]) {
+    assert.equal(sheet, null);
+    assert.deepEqual(facts(sheet).area, { value: "Map area", source: "map" });
+  }
+});
+
+test("different GST numbers beat an agreeing mobile", () => {
+  assert.equal(match({ gstin: OTHER_GST, mobiles: ["9876543210"] }), null);
+});
+
+test("placeholders and shared mobiles confirm nothing", () => {
+  const blankGst = [{ ...row, gstNumber: "NA", mobiles: ["0000000000"] }];
+  assert.equal(match({ rows: blankGst, gstin: "NA", mobiles: ["0000000000"] })?.confirmed, false);
+  assert.equal(match({ mobiles: ["9876543210"], sharedMobiles: new Set(["9876543210"]) })?.confirmed, false);
+});
+
+test("saved values win, and need no sheet match", () => {
   assert.deepEqual(
     dispatchFacts({
       profile: { standingInstructions: "Saved note", transporter: "Saved carrier" },
       customerArea: "Saved area",
-      sheet: [row],
+      sheet: match({ gstin: GST }),
       mapArea: "Map area",
     }),
     {
@@ -18,36 +72,4 @@ test("saved values win over the sheet and the map", () => {
       transportName: { value: "Saved carrier", source: "saved" },
     },
   );
-});
-
-test("a blank saved value falls back to the sheet, which beats the map", () => {
-  const facts = dispatchFacts({
-    profile: { standingInstructions: "  ", transporter: null },
-    customerArea: "",
-    sheet: [row],
-    mapArea: "Map area",
-  });
-  assert.deepEqual(facts.standingInstructions, { value: "Sheet note", source: "sheet" });
-  assert.deepEqual(facts.area, { value: "Sheet area", source: "sheet" });
-  assert.deepEqual(facts.transportName, { value: "Sheet carrier", source: "sheet" });
-});
-
-test("only the area has a map fallback", () => {
-  const facts = dispatchFacts({ profile: null, customerArea: null, sheet: [], mapArea: "Map area" });
-  assert.deepEqual(facts, {
-    standingInstructions: null,
-    area: { value: "Map area", source: "map" },
-    transportName: null,
-  });
-});
-
-test("a second sheet row fills what the first leaves blank", () => {
-  const facts = dispatchFacts({
-    profile: null,
-    customerArea: null,
-    sheet: [{ area: null, standingInstructions: null, transportDetail: " " }, row],
-    mapArea: null,
-  });
-  assert.equal(facts.transportName?.value, "Sheet carrier");
-  assert.equal(facts.area?.value, "Sheet area");
 });
