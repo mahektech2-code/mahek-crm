@@ -1511,7 +1511,8 @@ export async function runJob(
       return [
         await run(
           "tally-sync",
-          async () => (await import("./services/tally-sync-service")).syncTally(),
+          // Somebody pressed Read Tally now: not held to the office-hours window.
+          async () => (await import("./services/tally-sync-service")).syncTally({ manual: !!triggeredById }),
           triggeredById,
         ),
       ];

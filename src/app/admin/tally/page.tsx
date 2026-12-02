@@ -9,6 +9,7 @@ import { lastGoodTallyRun, probeTallyHosts, tallyRuns } from "@/lib/services/tal
 import { AdminPage } from "../_shell/admin-page";
 import { requirePlatformAdmin } from "../_shell/context";
 import { BtnLink, Card, CardHead, DataTable, Dot, Mono, Pill, TD, TH } from "../_shell/kit";
+import { clockText, readWindow } from "@/lib/tally/window";
 import { ReadNowButton } from "./read-now-button";
 
 export const metadata = { title: "Tally — Admin Console — MahekOne" };
@@ -36,11 +37,13 @@ export default async function TallyAdminPage() {
   const readToday = good?.finishedAt ? calendarDate(good.finishedAt) === today : false;
   const late = config["tally.enabled"] && !sunday && hour >= config["tally.expectedByHour"] && !readToday;
   const last = runs[0] ?? null;
+  const window = readWindow(config["tally.readFrom"], config["tally.readUntil"]);
+  const hours = window ? `between ${clockText(window.from)} and ${clockText(window.until)} India time` : "round the clock";
 
   return (
     <AdminPage
       title="Tally"
-      subtitle="TallyPrime on the office PCs, read every half hour over Tailscale. Read-only."
+      subtitle={`TallyPrime on the office PCs, read every half hour ${hours} over Tailscale. Read-only.`}
       actions={
         <>
           <BtnLink href="/accounts/tally">Open in Accounts</BtnLink>
@@ -88,7 +91,7 @@ export default async function TallyAdminPage() {
           </Suspense>
           <div className="border-t border-divider px-[18px] py-3 text-xs text-muted">
             Both PCs open one set of books (stored on Tallyserver), so whichever answers first is read. A PC needs to be on, with Tailscale connected and TallyPrime
-            open with the company loaded and its server on port 9000.
+            open with the company loaded and its server on port 9000. Read automatically {hours}; Read Tally now works at any hour.
           </div>
         </Card>
 
@@ -126,7 +129,7 @@ export default async function TallyAdminPage() {
               {runs.length === 0 ? (
                 <tr>
                   <TD colSpan={6} className="py-6 text-center text-muted">
-                    Not tried yet. The half-hourly cycle tries next, or press Read Tally now.
+                    Not tried yet. The half-hourly cycle tries next ({hours}), or press Read Tally now.
                   </TD>
                 </tr>
               ) : null}

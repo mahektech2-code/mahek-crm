@@ -99,9 +99,10 @@ case "${1:-cycle}" in
     # :52 IST, which would send a six o'clock reminder at ten to seven.
     sync punch-out-reminders
     # TallyPrime on the office PCs, read-only, over Tailscale (docs/agents/
-    # tally.md). The PCs are on about 10:30 to 6pm; outside that it finds
-    # nobody, records itself offline in a second, and the next run that finds
-    # a PC reads the whole year again — nothing entered meanwhile is missed.
+    # tally.md). Read only inside tally.readFrom–tally.readUntil (10:00–17:30
+    # India time, the hours the PCs are on): outside them the job returns at
+    # once and asks nobody. Inside, a run that finds the PCs off records itself
+    # offline, and the next run that finds one reads the whole year again.
     sync tally-sync
     ;;
   hourly)

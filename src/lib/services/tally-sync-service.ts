@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { tallyLedgers, tallySyncRuns, tallyVouchers } from "@/db/schema";
+import { calendarDate, localMinutesSince } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
 import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
 import {
@@ -19,6 +20,7 @@ import {
   type TallyLedgerRow,
   type TallyVoucherRow,
 } from "@/lib/tally/xml";
+import { clockText, insideWindow, readWindow } from "@/lib/tally/window";
 
 /* ---------------------------------------------------------------------------
  * READING TALLY. See docs/agents/tally.md.
@@ -26,10 +28,12 @@ import {
  * TallyPrime runs on two office PCs that open ONE set of books (the data
  * folder lives on Tallyserver; the desktop opens it over the network), so
  * either PC gives the same answer. They are tried in `tally.hosts` order and
- * the first that answers is read. They are on from about 10:30 to 6pm: a run
- * outside that finds nobody, records itself as OFFLINE — which is not a
- * failure — and the next run that finds a PC reads the whole year again, so
- * nothing entered while this was not looking is missed.
+ * the first that answers is read. They are on from about 10am to 5:30pm, so
+ * the cycle reads only inside `tally.readFrom`–`tally.readUntil` and skips the
+ * rest of the day without recording anything (lib/tally/window.ts). A run
+ * inside the window that finds every PC off records itself as OFFLINE — which
+ * is not a failure — and the next run that finds a PC reads the whole year
+ * again, so nothing entered while this was not looking is missed.
  *
  * The WHOLE year every time, not a cursor. Tally answers a year of vouchers in
  * about two seconds with the compact reports in lib/tally/xml.ts, and a full
@@ -174,9 +178,22 @@ async function store<Row extends { guid: string }>(
 
 export type TallySyncResult = { recordsAffected: number; detail: string };
 
-export async function syncTally(): Promise<TallySyncResult> {
+/**
+ * `manual` is Read Tally now: somebody pressed it, so the office-hours window
+ * does not apply — they are looking at the screen and want an answer.
+ */
+export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallySyncResult> {
   const config = await getConfig();
   if (!config["tally.enabled"]) return { recordsAffected: 0, detail: "Tally reading is off (Settings → Accounts → Tally) — nothing read" };
+
+  const window = readWindow(config["tally.readFrom"], config["tally.readUntil"]);
+  if (!opts.manual && window) {
+    const now = new Date();
+    const minute = localMinutesSince(calendarDate(now), now) ?? 0;
+    if (!insideWindow(minute, window)) {
+      return { recordsAffected: 0, detail: `outside office hours (${clockText(window.from)}–${clockText(window.until)} India time) — Tally not asked` };
+    }
+  }
 
   const [running] = await db
     .select({ startedAt: tallySyncRuns.startedAt })
