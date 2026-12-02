@@ -272,3 +272,52 @@ test("a travel bill with no photo needs none on a day the app recorded a trip", 
   );
   assert.ok(!logged.exceptions.some((e) => e.kind === "missing_proof"));
 });
+
+/* "Needed with every claim" is a threshold of ₹0, and `0 >= 0` is true — so a
+   journey with no fare entered used to be flagged for a ticket nobody could
+   attach, against a claim nobody made. 57 of those sat open on the Flagged
+   expenses screen. A ticket proves what was paid; nothing paid, nothing to
+   prove. */
+
+test("a public transport leg with no fare entered asks for no ticket", () => {
+  for (const ticketAmountPaise of [0, null]) {
+    const r = computeLeg(
+      STANDARD_POLICY,
+      subject,
+      leg({ modeKey: "public_transport", ticketAmountPaise, hasTicketProof: false }),
+    );
+    assert.equal(r.proofRequired, false);
+    assert.ok(!r.exceptions.some((e) => e.kind === "missing_proof"));
+  }
+});
+
+test("a fare that IS entered still needs its ticket, even a rupee of it", () => {
+  const r = computeLeg(
+    STANDARD_POLICY,
+    subject,
+    leg({ modeKey: "bus", ticketAmountPaise: 100, hasTicketProof: false }),
+  );
+  assert.equal(r.proofRequired, true);
+  assert.ok(r.exceptions.some((e) => e.kind === "missing_proof"));
+  const ok = computeLeg(
+    STANDARD_POLICY,
+    subject,
+    leg({ modeKey: "bus", ticketAmountPaise: 100, hasTicketProof: true }),
+  );
+  assert.ok(!ok.exceptions.some((e) => e.kind === "missing_proof"));
+});
+
+test("a logged expense line of ₹0 asks for no bill, and a real one still does", () => {
+  const zero = computeDay(
+    STANDARD_POLICY,
+    subject,
+    day({ lines: [{ id: "z", kind: "other", claimedPaise: 0, hasProof: false }] }),
+  );
+  assert.ok(!zero.exceptions.some((e) => e.kind === "missing_proof"));
+  const real = computeDay(
+    STANDARD_POLICY,
+    subject,
+    day({ lines: [{ id: "r", kind: "other", claimedPaise: 100, hasProof: false }] }),
+  );
+  assert.ok(real.exceptions.some((e) => e.kind === "missing_proof"));
+});
