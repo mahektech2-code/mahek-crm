@@ -49,6 +49,7 @@ import { createEnquiryFromWebsite } from "@/lib/services/enquiry-service";
 import { callingDesk, deskLeadRecord } from "@/lib/services/lead-calling-desk-service";
 import { DESK_MODULE, deskAssigners, deskHolders } from "@/lib/services/lead-desk-assignment-service";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
 
 /* Every call needs a remark now; the tests that are not about that supply one. */
 const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0]) =>
@@ -392,7 +393,7 @@ describe("C — assignment and what each person sees", () => {
       customerId: leadId,
       outcome: "spoke_callback",
       answers: { monthlyLitres: 150 },
-      next: { kind: "call", text: "the rest", date: "2099-12-01" },
+      next: { kind: "call", text: "the rest", date: addDays(today(), 7) },
     });
     assert.ok(call.ok, call.ok ? "" : call.error);
 

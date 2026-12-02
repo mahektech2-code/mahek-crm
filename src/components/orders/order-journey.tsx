@@ -7,6 +7,8 @@ import { Modal } from "@/components/ui/modal";
 import { ReasonImpactDialog } from "@/components/ui/reason-impact-dialog";
 import { useToast } from "@/components/ui/toast";
 import { ProductCombobox } from "@/components/products/product-combobox";
+import { OrderLines } from "@/components/orders/order-lines";
+import { NOTHING_RECORDED } from "@/lib/order-lines";
 import { cancelMyToAction, editMyToAction, loadMyToAction } from "@/lib/actions/my-orders";
 import { money, stamp } from "@/lib/format";
 import type { Journey, JourneyTone } from "@/lib/order-journey";
@@ -24,12 +26,6 @@ const DOT: Record<JourneyTone, string> = { info: "bg-brand", good: "bg-success",
 
 export function JourneyBadge({ journey }: { journey: Journey }) {
   return <Badge tone={TONE[journey.tone]}>{journey.status}</Badge>;
-}
-
-export function orderSummary(r: OrderRow): string {
-  const first = r.lines.slice(0, 2).map((l) => `${l.product} × ${l.cans}`).join(", ");
-  const more = r.lines.length > 2 ? ` + ${r.lines.length - 2} more` : "";
-  return `${first}${more}${r.litres != null ? ` · ${r.litres} L` : ""}`;
 }
 
 export function JourneyEvents({ journey }: { journey: Journey }) {
@@ -73,7 +69,10 @@ export function OrderThread({ row, canEdit, defaultOpen = false, showCustomer = 
         </span>
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-body">
-        <span className="min-w-0">{orderSummary(row)}</span>
+        <div className="min-w-0">
+          <OrderLines products={row.products ?? NOTHING_RECORDED} />
+          {row.litres != null ? <div className="text-muted">{row.litres} L</div> : null}
+        </div>
         {editable ? (
           <span className="ml-auto flex gap-2">
             {j.state === "correction" ? (
@@ -255,6 +254,9 @@ export function OrderThreads({ rows, viewerId }: { rows: OrderRow[]; viewerId: s
             {[picked.litres != null ? `${picked.litres} L` : null, picked.totalPaise ? money(picked.totalPaise) : null, `source ${sourceWord(picked.source)}`].filter(Boolean).join(" · ")}
           </span>
         </div>
+        <div className="mb-2 text-[13px]">
+          <OrderLines products={picked.products ?? NOTHING_RECORDED} />
+        </div>
         {j.banner ? <div className="mb-2 rounded-control bg-warn-soft px-3 py-2 text-[13px] text-warn-ink">{j.banner}</div> : null}
         <JourneyEvents journey={j} />
         {j.editable && picked.intakeId && picked.userId === viewerId ? (
@@ -268,11 +270,14 @@ export function OrderThreads({ rows, viewerId }: { rows: OrderRow[]; viewerId: s
       {others.length ? (
         <ul className="divide-y divide-divider rounded-card border border-line bg-surface">
           {others.map((r) => (
-            <li key={r.id} className="grid grid-cols-[130px_minmax(0,1fr)_150px_90px_70px] items-center gap-3 px-5 py-3 text-sm">
+            <li key={r.id} className="grid grid-cols-[130px_minmax(0,1fr)_150px_90px_70px] items-start gap-3 px-5 py-3 text-sm">
               <button type="button" onClick={() => setPickedId(r.id)} className="cursor-pointer text-left font-semibold text-ink hover:text-brand">
                 {r.journey.title}
               </button>
-              <span className="truncate text-body">{orderSummary(r)}</span>
+              <div className="min-w-0">
+                <OrderLines products={r.products ?? NOTHING_RECORDED} />
+                {r.litres != null ? <div className="text-[13px] text-muted">{r.litres} L</div> : null}
+              </div>
               <span>
                 <JourneyBadge journey={r.journey} />
               </span>

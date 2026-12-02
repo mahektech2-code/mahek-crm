@@ -6,6 +6,8 @@ import { assertCustomerInScope } from "../access-control";
 import { fgLots, packLots } from "../erp/stock";
 import { openBillsFor } from "./receipt-service";
 import type { CallContextSnapshot } from "../call-detail";
+import { orderProducts, type OrderProducts } from "../order-lines";
+import { bookStatus } from "../erp/book";
 
 /* ---------------------------------------------------------------------------
  * WHAT THE CALL PANEL IS TOLD ABOUT THE ERP, and what the call keeps of it.
@@ -36,7 +38,42 @@ export async function scopedCustomer(customerId: string) {
 export type DeliveryOrder = NonNullable<CallContextSnapshot["delivery"]> & {
   orderDate: string | null;
   lines: number;
+  /** What the order may show of its products. For the picker only — never stored on the call. */
+  products: OrderProducts;
 };
+
+type ErpLine = {
+  product: string;
+  cans: number;
+  status: string;
+  partyStatus: string | null;
+  accountsCheck: string | null;
+  verification: string | null;
+};
+
+/**
+ * An ERP order's products under the CRM's one rule. A cancelled line is not on
+ * the order; where the book has not already said cancelled or declined, the
+ * lines answer the same question the book asks of them (`bookStatus`).
+ */
+function erpProducts(lines: ErpLine[], inBook: string | null, approvedAt: string | null): OrderProducts {
+  const live = lines.filter((l) => l.status !== "Cancel");
+  const decided = inBook ? { status: inBook, approvedAt: approvedAt ? new Date(approvedAt) : null } : null;
+  const status =
+    inBook === "cancelled" || inBook === "declined"
+      ? inBook
+      : live.length && live.every((l) => l.accountsCheck === "Declined")
+        ? "declined"
+        : bookStatus(lines, null, decided);
+  return orderProducts({
+    status,
+    erpBook: true,
+    hasIntake: false,
+    own: live.map((l) => ({ product: l.product, cans: l.cans })),
+    to: null,
+    call: null,
+  });
+}
 
 /**
  * The orders this customer is on, as the ERP holds them — billed to them or
@@ -69,6 +106,9 @@ export async function deliveryOrdersFor(
     stage: string | null;
     status: string | null;
     lines: number;
+    erpLines: ErpLine[] | null;
+    bookStatus: string | null;
+    bookApprovedAt: string | null;
   }>(sql`
     select o.order_no as "orderNo",
            min(o.order_date)::text as "orderDate",
@@ -79,8 +119,15 @@ export async function deliveryOrdersFor(
            max(d.dispatch_date)::text as "dispatchedOn",
            max(t.material_stage) as "stage",
            string_agg(distinct o.status, ', ') as "status",
-           count(*)::int as "lines"
+           count(*)::int as "lines",
+           json_agg(json_build_object(
+             'product', p.name, 'cans', o.qty_cans, 'status', o.status, 'partyStatus', o.party_status,
+             'accountsCheck', o.accounts_check, 'verification', d.verification) order by p.name) as "erpLines",
+           /* The order's row in MahekOne's book, where the ERP writes one. */
+           (select b.status::text from orders b where b.external_ref = 'ERP-' || o.order_no) as "bookStatus",
+           (select b.approved_at::text from orders b where b.external_ref = 'ERP-' || o.order_no) as "bookApprovedAt"
       from erp_orders o
+      join products p on p.id = o.sku_id
       left join erp_order_details d on d.order_id = o.id
       /* An order may leave in more than one consignment (0279); the newest one speaks for it. */
       left join lateral (
@@ -104,6 +151,7 @@ export async function deliveryOrdersFor(
     stage: r.stage,
     status: r.status,
     lines: Number(r.lines),
+    products: erpProducts(r.erpLines ?? [], r.bookStatus, r.bookApprovedAt),
   }));
 }
 

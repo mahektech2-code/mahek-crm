@@ -46,6 +46,8 @@ import { CustomerContactsPanel } from "@/components/customers/customer-contacts-
 import type { CustomerContact } from "@/lib/services/customer-contact-service";
 import { NextCallCell, type StoredNextStep } from "@/components/crm/next-call-cell";
 import { CallDetailBlock } from "@/components/crm/call-detail-block";
+import { OrderLines } from "@/components/orders/order-lines";
+import { orderStatusLabel, type OrderProducts } from "@/lib/order-lines";
 import type { CallDetailView } from "@/lib/call-detail";
 import { TIMELINE_KINDS, type TimelineKind } from "@/lib/timeline-kinds";
 import {
@@ -109,6 +111,8 @@ type Entry = {
   meta: string | null;
   /** Why they rang, who rang, the answers, the next action — calls only. */
   detail?: CallDetailView | null;
+  /** The products of an order entry. */
+  products?: OrderProducts;
 };
 
 /** One kind of history at a time — see the tab strip on the record. */
@@ -873,6 +877,7 @@ export function RecordScreen({
                         </span>
                       </div>
                       <div className="mt-1 text-sm text-ink">{t.content}</div>
+                      {t.products ? <OrderLines products={t.products} className="mt-0.5 text-sm text-body" /> : null}
                       {t.meta ? (
                         <div className="mt-0.5 text-[13px] text-muted">{readableMeta(t.meta)}</div>
                       ) : null}
@@ -938,18 +943,8 @@ export function RecordScreen({
                       {/* What was ordered: a TeleCRM order has no number and no
                           value, so this is how one row is told from the next.
                           One product to a line, wrapped and never cut short. */}
-                      {o.items.length ? (
-                        <ul className="m-0 list-none p-0 break-words text-body">
-                          {o.items.map((i, n) => (
-                            <li key={n}>
-                              {i.product} × {i.cans} can{i.cans === 1 ? "" : "s"}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <div className="text-body">No products recorded</div>
-                      )}
-                      {shortDate(o.orderedAt)} · {o.status.replace(/_/g, " ")}
+                      <OrderLines products={o.products} />
+                      {shortDate(o.orderedAt)} · {orderStatusLabel(o.status)}
                       {/* An order accounts have not agreed to is not a sale,
                           and the figures above do not count it. */}
                       {o.counts ? "" : " · not counted as a sale"}

@@ -44,6 +44,11 @@ import {
 } from "@/lib/services/qualification-approver";
 import { CRM_EVENT } from "@/lib/timeline";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
+
+/* A next-step day a little ahead. The server refuses a next step dated before the real today, so a literal date
+   here goes stale the day the calendar passes it — it is relative to today instead. */
+const NEXT_STEP_DAY = addDays(today(), 7);
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 type Level = "associate" | "manager" | "admin";
@@ -135,7 +140,7 @@ const convert = (customerId: string) =>
     customerType: "manufacturer",
     gstin: "27ABCDE1234F1Z5",
     nextAction: "Call back with the price list",
-    nextActionDate: "2099-12-01",
+    nextActionDate: NEXT_STEP_DAY,
   });
 const as = (u: U) => setTestUser(u);
 
@@ -294,7 +299,7 @@ describe("every door that makes a Prospect hands it to its verifier", () => {
       customerType: "manufacturer",
       gstin: "27ABCDE1234F1Z5",
       leadNextAction: "Call back",
-      leadNextActionDate: "2099-12-01",
+      leadNextActionDate: NEXT_STEP_DAY,
       leadNextActionOwnerId: tele.id,
     });
     as(tele);
@@ -302,7 +307,7 @@ describe("every door that makes a Prospect hands it to its verifier", () => {
       customerId: lead.id,
       to: "prospect",
       reasonCode: "regular_requirement",
-      nextAction: { action: "Call back with the price list", date: "2099-12-01", ownerId: tele.id },
+      nextAction: { action: "Call back with the price list", date: NEXT_STEP_DAY, ownerId: tele.id },
     });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
     const after = await row(lead.id);

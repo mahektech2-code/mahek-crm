@@ -415,11 +415,14 @@ export function Cell({
 export function Row({
   striped,
   selected,
+  joined,
   onClick,
   children,
 }: {
   striped: boolean;
   selected?: boolean;
+  /** The next row continues this one, so no rule is drawn between them. */
+  joined?: boolean;
   onClick?: () => void;
   children: React.ReactNode;
 }) {
@@ -427,7 +430,8 @@ export function Row({
     <tr
       onClick={onClick}
       className={cx(
-        "border-b border-divider border-l-[3px] last:border-b-0",
+        "border-divider border-l-[3px] last:border-b-0",
+        joined ? "" : "border-b",
         selected
           ? "border-l-brand bg-brand-soft"
           : cx("border-l-transparent", striped ? "bg-canvas" : "bg-surface"),

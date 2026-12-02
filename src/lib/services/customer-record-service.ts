@@ -1,18 +1,17 @@
 import "server-only";
-import { desc, eq, inArray, or, sql } from "drizzle-orm";
+import { desc, eq, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bills,
-  calls,
   complaints,
   customers,
-  interactionProductLines,
   orders,
   paymentReceipts,
-  products,
   reminders,
 } from "@/db/schema";
 import { addAnotherOrderSql, orderCountsSql } from "@/lib/order-status";
+import { NOTHING_RECORDED, type OrderProducts } from "@/lib/order-lines";
+import { orderProductsFor } from "@/lib/services/order-lines-service";
 
 /* ---------------------------------------------------------------------------
  * Everything the customer record should have been showing.
@@ -73,7 +72,7 @@ export type RecordOrder = {
   /** The customer's order tracking page (an ERP order, once verified) — the delivery party's view when this customer is not the one billed. */
   trackingPath: string | null;
   /** What was ordered, in cans — how a row with no number and no value is told apart. */
-  items: { product: string; cans: number }[];
+  products: OrderProducts;
   /** A pending TeleCRM order billed to THIS customer: its row offers "Add another order". */
   canAddAnother: boolean;
 };
@@ -117,25 +116,6 @@ export type CustomerRecordDetail = {
     reminders: number;
   };
 };
-
-/**
- * The products of orders taken on a call, which live on the CALL. One query for
- * the lot: nothing indexes `calls.order_id`, so asking once per row would read
- * the calls table up to two hundred times.
- */
-async function callLines(orderIds: string[]): Promise<Map<string, RecordOrder["items"]>> {
-  const out = new Map<string, RecordOrder["items"]>();
-  if (!orderIds.length) return out;
-  const rows = await db
-    .select({ orderId: calls.orderId, product: products.name, cans: interactionProductLines.quantity })
-    .from(calls)
-    .innerJoin(interactionProductLines, eq(interactionProductLines.interactionId, calls.id))
-    .innerJoin(products, eq(products.id, interactionProductLines.productId))
-    .where(inArray(calls.orderId, orderIds))
-    .orderBy(products.name);
-  for (const r of rows) out.set(r.orderId!, [...(out.get(r.orderId!) ?? []), { product: r.product, cans: r.cans }]);
-  return out;
-}
 
 export async function customerRecordDetail(
   customerId: string,
@@ -206,17 +186,6 @@ export async function customerRecordDetail(
              and k.order_no = substring(orders.external_ref from '^ERP-([0-9]+)$')::int
            limit 1
         )`,
-        /* The book's own lines where it has them, else the TO's, which carry any
-           change made since. A plain TeleCRM order has neither — see
-           `callLines` below. `numeric`, because the sheet writes part cans. */
-        items: sql<RecordOrder["items"] | null>`coalesce(
-          (select json_agg(json_build_object('product', l.value->>'product', 'cans', (l.value->>'quantity')::numeric))
-             from jsonb_array_elements(orders.line_items) l),
-          (select json_agg(json_build_object('product', p.name, 'cans', l.qty_cans) order by l.position)
-             from erp_order_intakes i
-             join erp_order_intake_lines l on l.intake_id = i.id
-             join products p on p.id = l.sku_id
-            where i.origin_order_id = orders.id))`,
         canAddAnother,
       })
       .from(orders)
@@ -268,7 +237,7 @@ export async function customerRecordDetail(
       .then((r) => r[0]),
   ]);
 
-  const fromCalls = await callLines(orderRows.filter((o) => !o.items).map((o) => o.id));
+  const products = await orderProductsFor(orderRows.map((o) => o.id));
 
   return {
     bills: billRows.map((b) => {
@@ -298,7 +267,7 @@ export async function customerRecordDetail(
     }),
     receipts: receiptRows,
     orders: orderRows
-      .map((o) => ({ ...o, items: o.items ?? fromCalls.get(o.id) ?? [] }))
+      .map((o) => ({ ...o, products: products.get(o.id) ?? NOTHING_RECORDED }))
       .sort((a, b) => b.orderedAt.localeCompare(a.orderedAt)),
     complaints: complaintRows,
     reminders: reminderRows,

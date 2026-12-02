@@ -56,6 +56,7 @@ import {
 import { verificationQueue } from "@/lib/services/lead-console-service";
 import { questionsForCall } from "@/lib/engines/lead-calling-desk";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
 
 /* Every call needs a remark now; the tests that are not about that supply one. */
 const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0]) =>
@@ -64,7 +65,9 @@ const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0])
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 const DAY = "2026-09-24";
-const tomorrow = "2099-12-01";
+/* The day a call is promised for. The server refuses a next step dated before the real today, so a literal date
+   here goes stale the day the calendar passes it — it is relative to today instead. */
+const tomorrow = addDays(today(), 7);
 
 let desk: typeof users.$inferSelect;
 let other: typeof users.$inferSelect;
@@ -1185,7 +1188,7 @@ describe("round three: the record reads the way V6 draws it", () => {
       customerId: lead.id,
       outcome: "spoke_callback",
       answers: call1(),
-      next: { kind: "call", text: "the rest", date: "2099-12-05" },
+      next: { kind: "call", text: "the rest", date: "2026-12-05" },
     });
     assert.ok(one.ok);
     assert.equal(said(one), "Call 1 saved. Call 2 due 5 Dec.");
@@ -1198,7 +1201,7 @@ describe("round three: the record reads the way V6 draws it", () => {
       customerId: other.id,
       outcome: "spoke_callback",
       answers: {},
-      next: { kind: "message", text: "Send the price list", date: "2099-12-06" },
+      next: { kind: "message", text: "Send the price list", date: "2026-12-06" },
     });
     assert.equal(said(msg), "Call 1 saved. Message due 6 Dec.");
 

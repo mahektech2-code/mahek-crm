@@ -139,3 +139,23 @@ for whoever holds the ERP app — the order in Billing & dispatch
 there is no order page of its own). Bill rows on Accounts › Bills and Sales ›
 Invoices link the same way (`components/bills/bill-links.tsx`, numbers from
 `erpOrderNosFor`), each link only for a reader the destination admits.
+
+**WHAT AN ORDER'S PRODUCTS MAY BE SHOWN AS IS ONE RULE (Dec 2026).** Products
+live in three places — the order's own `line_items`, its Order Hub temporary
+order, the lines saved on the call — and falling back from one to the next
+without reading the status showed a cancelled ERP order the goods first asked
+for. `orderProducts` in `lib/order-lines.ts` decides, `orderProductsFor` reads,
+and every CRM screen draws it through `OrderLines`:
+
+- cancelled: "Order cancelled — no active products", never a list or fallback;
+- an ERP order whose list is empty: "No active products", no fallback;
+- pending approval: "Requested — awaiting approval", then the products;
+- declined: "Requested — declined", then the products;
+- approved or later with its own lines: those lines;
+- approved or later, an ERP order with only temporary-order or call lines:
+  "Requested products — final lines not recorded";
+- an approved phone order the ERP never took: the lines saved on the call;
+- nothing recorded: "Products not recorded".
+
+The delivery picker reads `erp_orders` directly and leaves cancelled lines out
+under the same rule. The handset's `journeysForOrders` reading is not changed.

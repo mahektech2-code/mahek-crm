@@ -42,6 +42,7 @@ import { buildPull, type MbosPrincipal } from "@/lib/services/mbos-service";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
 import type { SyncItem } from "@/lib/mbos/types";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
 
 /* Every call needs a remark now; the tests that are not about that supply one. */
 const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0]) =>
@@ -50,7 +51,9 @@ const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0])
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 const DAY = "2026-10-01";
-const LATER = "2099-12-01";
+/* A later day. The server refuses a next step dated before the real today, so a literal date
+   here goes stale the day the calendar passes it — it is relative to today instead. */
+const LATER = addDays(today(), 7);
 
 let desk: typeof users.$inferSelect;
 let other: typeof users.$inferSelect;

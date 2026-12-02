@@ -1179,6 +1179,7 @@ export async function loadCustomerTimeline(
         content: e.content,
         meta: e.meta ?? null,
         detail: e.detail ?? null,
+        products: e.products,
       })),
       cursor: page.cursor,
       more: page.more,

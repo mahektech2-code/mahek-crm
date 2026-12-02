@@ -50,6 +50,11 @@ import { canVerifyLeadById, fieldRouteFor } from "@/lib/services/lead-verifier";
 import type { MbosPrincipal } from "@/lib/services/mbos-service";
 import type { SyncItem } from "@/lib/mbos/types";
 import { testPhone } from "@/lib/test-phone";
+import { addDays, today } from "@/lib/format";
+
+/* A next-step day a little ahead. The server refuses a next step dated before the real today, so a literal date
+   here goes stale the day the calendar passes it — it is relative to today instead. */
+const NEXT_STEP_DAY = addDays(today(), 7);
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 type Level = "associate" | "manager" | "admin";
@@ -153,7 +158,7 @@ async function raisedBy(leadId: string, by: U, how: "desk" | "handset", level: L
 }
 
 const convert = (customerId: string) =>
-  convertLeadToProspect({ customerId, reasonCode: "regular_requirement", customerType: "manufacturer", gstin: "27ABCDE1234F1Z5", nextAction: "Call back with the price list", nextActionDate: "2099-12-01" });
+  convertLeadToProspect({ customerId, reasonCode: "regular_requirement", customerType: "manufacturer", gstin: "27ABCDE1234F1Z5", nextAction: "Call back with the price list", nextActionDate: NEXT_STEP_DAY });
 const verify = (customerId: string) =>
   verifyProspect({ customerId, outcome: "verified", answers: { current_product: "Asian Paints PU" }, corrections: [] });
 
@@ -304,7 +309,7 @@ describe("a lead currently assigned to a Salesman is Seema's, whoever raised it"
       .where(eq(customers.id, lead.id));
     await db.insert(mbosTasks).values({
       id: id("task"), title: "Validation call", assignedToUserId: pritesh.id, assignedByUserId: tele.id,
-      priority: "high", dueDate: "2099-12-01", customerId: lead.id, status: "open",
+      priority: "high", dueDate: NEXT_STEP_DAY, customerId: lead.id, status: "open",
       sourceType: "lead_validation", sourceId: lead.id, createdById: tele.id, updatedById: tele.id,
     });
 
