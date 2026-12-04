@@ -1137,3 +1137,54 @@ leaves out what the person's Edit / Delete ticks do not allow; every write is
 still `erpQuoteApply`, checked per op by `quoteOpTick`. The old "Latest rate /
 Lowest rate" foot rows are gone: the panel and the green say both.
 
+
+## Bill requested (Dec 2026)
+
+**Accounts make every bill; the factory asks for it.** Nobody in the ERP types
+a new Tally invoice number any more. `requestBill` (the **Request bills**
+power, owned by the Orders page's Edit tick) inserts an `erp_bill_requests`
+row; Accounts work it on **Accounts → Bills to make in Tally**
+(`accounts.tally-bills`, granted like any Accounts page — the user decided
+that anybody holding the page may confirm). `confirmBills` runs `doBill`
+itself, so every rule Bill it had (blockers, one party per invoice, a shared
+number only on its own date) is asked again at Confirm, and the request is
+closed INSIDE the bill's transaction — a bill without its request, or a
+request marked billed without a bill, cannot exist. A row that was already
+closed by somebody else makes the transaction throw `BillRaceError` and the
+whole confirm is refused as a conflict. The ERP's own `bill` handler refuses;
+there is deliberately no administrator bypass (the user said no).
+
+**One OPEN request per order** (`requested` or `in_progress`), enforced by the
+partial unique index `erp_bill_requests_one_open`, never only in code: two
+people pressing Request bill at once get one row and one "already requested".
+Rows are never deleted; a resend is a new row, so the order's whole story is
+its rows oldest first. `OrderLine.billRequest` is the LATEST row, read by one
+probe of `erp_bill_requests_order_idx` in `readLines`.
+
+**While a request is open the order is LOCKED** (`lockedByRequest`): status
+changes, hold, Edit order and delete all refuse, naming what to do (withdraw,
+or ask Accounts to send it back once they have started). A path that changes
+an order some other way is still caught at Confirm, because `doBill` re-reads
+`billBlockersFor` — Accounts see "Changed since it was asked" on the row and
+send it back.
+
+**Undo billing reopens the request** (status back to `requested`, a note
+appended) rather than dropping the order onto Ready to bill: the bill exists
+in Tally and only Accounts can cancel or reuse it.
+
+**The confirmer is the biller.** `erp_order_details.created_by_id` is the
+Accounts person who confirmed, so the invoice check's "somebody else checks
+it" rule now keeps Accounts from checking their own bills. The audit row is
+written with `actor_app = 'accounts'` (`erpAudit`'s last argument).
+
+**Found in Tally** (`findTallyBill`, pure) offers a voucher only when exactly
+one live sales voucher fits — same party by name or by a Tally ledger with the
+customer's GSTIN, same total within `tally.amountTolerancePaise`, dated no
+earlier than the day before the request, and whose number no order carries.
+Two that fit is none: the page never guesses between bills.
+
+The day-one grant (in 0389) gives `requestBill` to everybody who billed an
+order in the last 90 days and still holds the ERP, so the floor did not stop
+the morning it shipped. The amber and red waiting limits are
+`erp.billRequests.amberMinutes` / `redMinutes`, placed on the Accounts
+settings page beside Tally because Accounts are the ones waited on.

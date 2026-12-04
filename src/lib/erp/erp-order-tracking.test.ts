@@ -9,6 +9,7 @@
  *
  * Needs `mahekone_test` (npm run test:db). It truncates what it touches.
  */
+import { billIt } from "@/lib/erp/test-bill";
 import { clearGates, placeOrder } from "./test-orders";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -182,7 +183,7 @@ describe("customer order tracking", () => {
       .values({ id: id("att"), filename: "MMI-1.pdf", storedRef: `pg:${tag}`, contentType: "application/pdf", sizeBytes: 10, status: "available", uploadedById: admin.id })
       .returning();
     assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG7BH", qty: "4" }, [], o.id)).ok);
-    assert.ok((await mod("orders").actions!.bill(ctx, o.id, { invoiceNo: `MMI/${tag}/1`, invoiceDate: TODAY, invoiceFile: pdf.id })).ok);
+    assert.ok((await billIt(ctx, [o.id], { invoiceNo: `MMI/${tag}/1`, invoiceDate: TODAY, invoiceFile: pdf.id })).ok);
     assert.equal((await db.select().from(attachments).where(eq(attachments.id, pdf.id)))[0].parentId, String(no), "the PDF is the order's");
     assert.equal((await steps(no)).includes("invoice"), false, "a bill waiting for its check is not shown");
     assert.equal(await T.publicDocument(t.token, "invoice"), null);

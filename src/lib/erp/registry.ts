@@ -211,6 +211,7 @@ export const ERP_GROUPS: ErpGroup[] = [
         v("verifyOrders", "Older orders to verify"),
         v("readyOrders", "Production"),
         v("toBill", "Ready to bill"),
+        v("billRequested", "Bill requested"),
         v("invoiceCheck", "Invoice check"),
         v("labels", "Dispatch stickers"),
         v("orderDetails", "Billing & dispatch"),

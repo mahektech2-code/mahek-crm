@@ -1,4 +1,5 @@
 import "server-only";
+import { isOpenRequest } from "./engines/bill-request";
 import { drumsInUse } from "./drums";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -340,13 +341,13 @@ export async function dashboardSections(ctx: ErpContext, godownName: string | nu
       }
     const ready = open.filter((l) => l.o.status === "Ready" && l.o.entryStatus !== "Done");
     const short = ready.filter((l) => l.allocation === "Add More Quantity").map((l) => l.o.id);
-    const toBill = ready.filter((l) => l.allocation === "Done").map((l) => l.o.id);
+    const toBill = ready.filter((l) => l.allocation === "Done" && !isOpenRequest(l.billRequest?.status)).map((l) => l.o.id);
     /* The planned dispatch date, said as today and late — never a status. */
     const dueToday = open.filter((l) => l.due === "today").map((l) => l.o.id);
     const late = open.filter((l) => l.due === "late").map((l) => l.o.id);
     const screen = has("readyOrders") ? "readyOrders" : "orders";
     sales.push({ l: "Allocation short", v: nf(short.length), sub: "ready, lots still to allocate", tone: short.length ? "warn" : undefined, href: tileHref(screen, short, "Allocation short") });
-    sales.push({ l: "Ready to bill", v: nf(toBill.length), sub: "allocated, waiting for the bill no. and rate", href: tileHref(screen, toBill, "Ready to bill") });
+    sales.push({ l: "Ready to bill", v: nf(toBill.length), sub: "allocated, bill not yet requested from Accounts", href: tileHref(screen, toBill, "Ready to bill") });
     sales.push({ l: "Dispatch today", v: nf(dueToday.length), sub: "planned for today", href: tileHref("orders", dueToday, "Dispatch today") });
     sales.push({ l: "Dispatch late", v: nf(late.length), sub: "planned for a day already past", tone: late.length ? "danger" : undefined, href: tileHref("orders", late, "Dispatch late") });
     const missing = ls.filter((l) => l.o.status !== "Cancel" && (!l.o.tallyBillNo || l.o.ratePaise == null)).map((l) => l.o.id);

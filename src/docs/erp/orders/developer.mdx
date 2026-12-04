@@ -26,29 +26,26 @@ The Orders screen is ten tabs, each its own server module: nine built in `screen
 
 ## A request, end to end
 
-<Flow caption="Bill it on Ready to bill" chart={`
+<Flow caption="Request bill, then Accounts confirm it" chart={`
 sequenceDiagram
   autonumber
   participant UI as ListScreen (client)
   participant Act as actions/erp.ts
   participant Mod as sales.ts lineHandlers
+  participant Acc as Accounts tally-bills
   participant DB as Postgres
   participant Book as book.ts
-  UI->>Act: erpRunAction("toBill", "bill", id, invoiceNo, invoiceDate)
-  Act->>Act: requireErpWrite("toBill")
-  Act->>Mod: actions.bill(ctx, id, values)
-  Mod->>Mod: readInvoice, wholeOrders, billBlockersFor(order)
-  alt something missing
-    Mod-->>UI: Order 1256 cannot be billed yet - it needs ...
-  else invoice no. on another order for another party or date
-    Mod-->>UI: Invoice X is already on order N, billed to P / dated D
-  else nothing missing
-    Mod->>DB: one transaction - tally no and date on every live line, entry_status Done, erp_order_details (invoice_check Pending), erp_order_reviews submitted
-    Mod->>DB: audit erp.order.bill
-    Mod->>Book: syncBookOrders(order number)
-    Mod->>Mod: tell(holders of checkInvoices)
-    Mod-->>UI: Order 1256 billed - waiting for the invoice check
-  end
+  UI->>Act: erpRunAction("toBill", "requestBill", id, note)
+  Act->>Mod: actions.requestBill(ctx, id, values)
+  Mod->>Mod: power requestBill, wholeOrders, billBlockersFor(order)
+  Mod->>DB: insert erp_bill_requests (requested) - one open per order
+  Mod->>Acc: tell everybody holding accounts.tally-bills
+  Acc->>Mod: startBills (in_progress), then confirmBills(user, ids, invoice)
+  Mod->>Mod: doBill - readInvoice, billBlockersFor, invoiceShareRefusal
+  Mod->>DB: one transaction - tally no and date, entry_status Done, erp_order_details, reviews, request billed
+  Mod->>DB: audit erp.order.bill (actor_app accounts)
+  Mod->>Book: syncBookOrders(order numbers)
+  Mod->>Mod: tell checkInvoices holders and the requester
 `} />
 
 ## The one reading
@@ -61,7 +58,7 @@ Which lines each tab shows:
 
 <Code file="src/lib/erp/screens/sales.ts" symbol="inScope" />
 
-Each scope has its own rule, exported for the badges in `counts.ts`: `isToVerifyLine`, `isToBillLine`, `isInvoiceToCheckLine`, `isStickerLine`, `isPendingLine`, `isWorkingLine`.
+Each scope has its own rule, exported for the badges in `counts.ts`: `isToVerifyLine`, `isToBillLine`, `isBillRequestedLine`, `isInvoiceToCheckLine`, `isStickerLine`, `isPendingLine`, `isWorkingLine`.
 
 The status words every list prints come from one function over the line:
 
@@ -126,7 +123,7 @@ A line added to an existing order (`orderFixed`) is refused when the order is bi
 
 <Code file="src/lib/erp/screens/sales.ts" symbol="doBill" collapsed />
 
-`invoiceHolders` compares `upper(regexp_replace(tally_bill_no, '[[:space:]]', '', 'g'))` across every other order not cancelled — the same key as `invoiceKey` — and returns each holder's party, date and spelling. `invoiceShareRefusal` accepts them only when every holder has the same billing party and invoice date; `doBill` takes many ids (the row's **Bill it** and the bulk **Bill together**) and `doChangeInvoice` moves every undispatched order on the old number together. Goods that go later leave through `doMoveOut`, which splits the line with `splitForMove` and inserts the moved cans under a new `nextNumber(tx, "order")` with `linked_from_order_no`.
+`invoiceHolders` compares `upper(regexp_replace(tally_bill_no, '[[:space:]]', '', 'g'))` across every other order not cancelled — the same key as `invoiceKey` — and returns each holder's party, date and spelling. `invoiceShareRefusal` accepts them only when every holder has the same billing party and invoice date; `doBill` takes many ids — Accounts' **Confirm bill** and **Bill together** through `confirmBills`, which closes the `erp_bill_requests` rows in the same transaction; the ERP's own `bill` action now refuses. `doChangeInvoice` moves every undispatched order on the old number together. Goods that go later leave through `doMoveOut`, which splits the line with `splitForMove` and inserts the moved cans under a new `nextNumber(tx, "order")` with `linked_from_order_no`.
 
 ## The invoice check
 

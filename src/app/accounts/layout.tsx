@@ -14,6 +14,8 @@ import { pendingOrderChangeCount } from "@/lib/services/order-change-service";
 import { queueUrgency } from "@/lib/services/accounts-queue-service";
 import { overduePayoutCount } from "@/lib/services/vendor-payout-service";
 import { bankToDoCount } from "@/lib/services/bank-statement-service";
+import { openBillRequestCount } from "@/lib/erp/screens/sales";
+import { waitTone, waitedMinutes } from "@/lib/erp/engines/bill-request";
 import { AccountsShell } from "./accounts-shell";
 import { DeadlineGate } from "./deadline-gate";
 import { deadlineItemsFor, sweepAccountsSla } from "@/lib/services/accounts-sla-service";
@@ -47,7 +49,7 @@ export default async function OrdersLayout({
   const modules = await listUserModules(user.id, "accounts");
   if (modules.length === 0) redirect("/apps");
 
-  const [orderCount, paymentCount, creditCount, urgency, config, changeCount, payoutsOverdue, bankToDo, held] = await Promise.all([
+  const [orderCount, paymentCount, creditCount, urgency, config, changeCount, payoutsOverdue, bankToDo, held, tallyBills] = await Promise.all([
     pendingOrderCount(),
     pendingReceiptCount(),
     pendingCreditNoteCount(),
@@ -58,6 +60,7 @@ export default async function OrdersLayout({
     modules.some((m) => m.key === "accounts.cash-flow") ? overduePayoutCount() : Promise.resolve(0),
     modules.some((m) => m.key === "accounts.bank-reconcile") ? bankToDoCount() : Promise.resolve(0),
     modules.some((m) => m.key === "accounts.approvals") ? heldOrders().then((h) => h.length).catch(() => 0) : Promise.resolve(0),
+    modules.some((m) => m.key === "accounts.tally-bills") ? openBillRequestCount().catch(() => ({ n: 0, oldestAt: null })) : Promise.resolve({ n: 0, oldestAt: null }),
   ]);
   const staleHours = config["payments.confirmationAgeWarningHours"];
 
@@ -97,6 +100,10 @@ export default async function OrdersLayout({
           ordersHeld: held,
           payoutsOverdue,
           bankToDo,
+          tallyBills: tallyBills.n,
+          tallyBillsUrgent:
+            !!tallyBills.oldestAt &&
+            waitTone(waitedMinutes(tallyBills.oldestAt.getTime(), nowMs()), config["erp.billRequests.amberMinutes"], config["erp.billRequests.redMinutes"]) === "late",
         }}
         allowed={modules.map((m) => m.href)}
         // Drawn for everybody, one app or several: the switcher is also the
