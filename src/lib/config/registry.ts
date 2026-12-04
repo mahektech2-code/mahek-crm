@@ -3578,6 +3578,17 @@ export const SETTINGS = [
     max: 60,
   },
   {
+    key: "expenses.odometerVarianceMinMetres",
+    type: "integer",
+    category: "expenses",
+    label: "Smallest odometer and track gap that is flagged",
+    description:
+      "Metres. The odometer and the day's track are only questioned when they differ by at least this much AND by more than the policy's percentage. Without it, a phone drifting 300 m beside an unmoved meter reads as 100% apart.",
+    default: 1000,
+    min: 0,
+    max: 20000,
+  },
+  {
     key: "expenses.eodReopenWindowDays",
     type: "integer",
     category: "expenses",
@@ -8087,6 +8098,7 @@ export type Config = {
   "expenses.duplicateWindowDays": number;
   "expenses.anomalyLookbackDays": number;
   "expenses.anomalyMinHistoryDays": number;
+  "expenses.odometerVarianceMinMetres": number;
   "expenses.eodReopenWindowDays": number;
   "expenses.trendMonths": number;
 
