@@ -7,7 +7,7 @@ import { notifyUsers } from "@/lib/notify";
 import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import { erpId, nextNumber } from "./server";
 import { erpLink } from "./registry";
-import { bothChecked, decisionRefusal, duplicateLine, intakeEditable, nextCheck, sameOrder, CHECK_LABEL, type Checker, type CheckKind, type DuplicateDecision } from "./engines/order-hub";
+import { bothChecked, decisionRefusal, duplicateLine, intakeEditable, intakeLockedWhy, nextCheck, sameOrder, CHECK_LABEL, type Checker, type CheckKind, type DuplicateDecision } from "./engines/order-hub";
 import { getConfig } from "@/lib/config/store";
 
 /* ---------------------------------------------------------------------------
@@ -394,9 +394,9 @@ export async function editIntake(userId: string, id: string, header: Partial<Omi
   const got = await intakeById(id);
   if (!got) return err("That TO no longer exists.", "not_found");
   const { intake } = got;
-  if (!intakeEditable(intake.status)) return err(intake.status === "verified" ? `TO-${intake.toNo} has its order number (${intake.orderNo}), so it can no longer be changed.` : intake.status === "hold" ? `TO-${intake.toNo} is on hold; release it first.` : `TO-${intake.toNo} is cancelled.`, "rule_violation");
+  if (!intakeEditable(intake.status)) return err(intakeLockedWhy(intake.toNo, intake.status, intake.orderNo), "rule_violation");
   if (lines && !lines.length) return err("A TO needs at least one line.");
-  await db.transaction(async (tx) => {
+  const lost = await db.transaction(async (tx) => {
     const [row] = await tx
       .update(erpOrderIntakes)
       .set({
@@ -420,12 +420,15 @@ export async function editIntake(userId: string, id: string, header: Partial<Omi
       })
       .where(and(eq(erpOrderIntakes.id, id), inArray(erpOrderIntakes.status, ["open", "correction"])))
       .returning({ id: erpOrderIntakes.id });
-    if (!row) throw new Error("conflict");
+    /* Accounts decided it between the read above and this write. Nothing is written. */
+    if (!row) return true;
     if (lines) {
       await tx.delete(erpOrderIntakeLines).where(eq(erpOrderIntakeLines.intakeId, id));
       await writeLines(tx, id, lines);
     }
+    return false;
   });
+  if (lost) return err(`TO-${intake.toNo} changed while you were editing it. Open it again.`, "conflict");
   /* A TeleCRM or handset TO: its `orders` row says what the TO now says. The
      handset's own edit has already rewritten that row in its transaction. */
   if (intake.originOrderId && opts.syncOrigin !== false) {

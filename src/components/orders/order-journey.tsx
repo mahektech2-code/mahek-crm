@@ -9,7 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import { ProductCombobox } from "@/components/products/product-combobox";
 import { OrderLines } from "@/components/orders/order-lines";
 import { NOTHING_RECORDED } from "@/lib/order-lines";
-import { cancelMyToAction, editMyToAction, loadMyToAction } from "@/lib/actions/my-orders";
+import { cancelMyToAction, editMyToAction, loadMyToAction, myTosClosedAction } from "@/lib/actions/my-orders";
 import { money, stamp } from "@/lib/format";
 import type { Journey, JourneyTone } from "@/lib/order-journey";
 import type { OrderRow } from "@/lib/services/order-journey-service";
@@ -120,12 +120,16 @@ export function EditToDialog({ intakeId, onClose, correcting = false }: { intake
     loadMyToAction(intakeId).then((res) => {
       if (!live) return;
       if (res.ok) setState({ toNo: res.data.toNo, remark: res.data.remark ?? "", lines: res.data.lines.map((l) => ({ ...l, qtyCans: String(l.qtyCans) })) });
-      else setError(res.error);
+      else {
+        setError(res.error);
+        /* Approved since the page was drawn: redraw it, so the button goes. */
+        router.refresh();
+      }
     });
     return () => {
       live = false;
     };
-  }, [intakeId]);
+  }, [intakeId, router]);
 
   async function save() {
     if (!state) return;
@@ -140,7 +144,10 @@ export function EditToDialog({ intakeId, onClose, correcting = false }: { intake
       if (res.ok) {
         onClose();
         router.refresh();
-      } else setError(res.error);
+      } else {
+        setError(res.error);
+        router.refresh();
+      }
     } finally {
       setBusy(false);
     }
@@ -230,16 +237,39 @@ export function CancelToDialog({ intakeId, title, onClose }: { intakeId: string;
   );
 }
 
+/** How often an open record asks whether Accounts have decided a TO it offers Edit on. */
+const APPROVAL_POLL_MS = 10_000;
+
+/** Redraws the page once any of these TOs can no longer be changed. Asks only while the tab is on screen. */
+function useRefreshOnceClosed(intakeIds: string) {
+  const router = useRouter();
+  React.useEffect(() => {
+    if (!intakeIds) return;
+    const ask = async () => {
+      if (document.visibilityState !== "visible") return;
+      const res = await myTosClosedAction(intakeIds.split(",")).catch(() => null);
+      if (res?.ok && res.data) router.refresh();
+    };
+    const timer = window.setInterval(ask, APPROVAL_POLL_MS);
+    document.addEventListener("visibilitychange", ask);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", ask);
+    };
+  }, [intakeIds, router]);
+}
+
 /**
  * THE CUSTOMER RECORD'S ORDERS, as the mockup draws them: the order picked
  * (the newest, until another is clicked) as a card with its whole thread, and
  * every other order beneath as one line — its number, goods, status and day,
- * with Edit beside a TO the viewer took.
+ * with Edit on a TO the viewer took, until Accounts decide it.
  */
 export function OrderThreads({ rows, viewerId }: { rows: OrderRow[]; viewerId: string }) {
   const [pickedId, setPickedId] = React.useState(rows[0]?.id ?? null);
   const [editing, setEditing] = React.useState<string | null>(null);
   const picked = rows.find((r) => r.id === pickedId) ?? rows[0];
+  useRefreshOnceClosed(rows.flatMap((r) => (r.journey.editable && r.intakeId && r.userId === viewerId ? [r.intakeId] : [])).join(","));
   if (!picked) return null;
   const j = picked.journey;
   const others = rows.filter((r) => r.id !== picked.id);
@@ -262,7 +292,7 @@ export function OrderThreads({ rows, viewerId }: { rows: OrderRow[]; viewerId: s
         {j.editable && picked.intakeId && picked.userId === viewerId ? (
           <div className="mt-2 flex justify-end">
             <Button size="sm" onClick={() => setEditing(picked.intakeId)}>
-              Change this TO
+              Edit
             </Button>
           </div>
         ) : null}
