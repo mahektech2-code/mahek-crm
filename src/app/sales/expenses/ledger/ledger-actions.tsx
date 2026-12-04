@@ -12,16 +12,18 @@ const field =
   "w-full rounded-[4px] border border-line bg-surface px-2.5 py-2 text-sm text-ink outline-none focus:border-brand";
 
 /**
- * Record money handed over against a salesman's expense balance.
+ * Record money handed over against ONE MONTH of a salesman's expenses.
  *
- * The amount starts at what he is owed, so settling the balance is one press.
- * It is paid against the BALANCE — the ledger works out which expenses it
- * covered, oldest first — so nothing here asks which bill it was for.
+ * Offered only in a month view with something still owed. The amount starts at
+ * what that month owes, so settling it is one press; less is a part payment.
+ * The ledger works out which of the month's expenses it covered, oldest first.
  */
 export function RecordPayment({
   userId,
   who,
   duePaise,
+  month,
+  monthName,
   today,
   size = "md",
   tone = "primary",
@@ -29,7 +31,12 @@ export function RecordPayment({
 }: {
   userId: string;
   who: string;
+  /** What `month` still owes — the most this payment may be. */
   duePaise: number;
+  /** `YYYY-MM`, the month of the expenses being settled. */
+  month: string;
+  /** "November 2026". */
+  monthName: string;
   /** `YYYY-MM-DD`, the server's business date — a client must not read the clock in render. */
   today: string;
   size?: "sm" | "md";
@@ -49,7 +56,7 @@ export function RecordPayment({
 
   const typed = Number(amount.replace(/[^0-9.]/g, ""));
   const asPaise = Number.isFinite(typed) ? Math.round(typed * 100) : 0;
-  const advance = asPaise > duePaise ? asPaise - duePaise : 0;
+  const over = asPaise > duePaise ? asPaise - duePaise : 0;
 
   const start = () => {
     setAmount(
@@ -69,6 +76,7 @@ export function RecordPayment({
     const r = await recordExpensePayout({
       userId,
       amountPaise: asPaise,
+      month,
       paidOn,
       mode: mode.trim() || undefined,
       reference: reference.trim() || undefined,
@@ -91,7 +99,7 @@ export function RecordPayment({
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title={`Pay ${who}`}
+        title={`Pay ${who} · ${monthName}`}
         width={460}
       >
         {open ? (
@@ -127,10 +135,9 @@ export function RecordPayment({
                 />
               </label>
             </div>
-            {advance > 0 ? (
+            {over > 0 ? (
               <p className="mt-1.5 text-[12px] text-warn-ink">
-                {inr(advance)} more than he is owed — it is kept as an advance
-                against what is still waiting.
+                {inr(over)} more than is owed for {monthName}.
               </p>
             ) : null}
 
@@ -196,8 +203,14 @@ export function RecordPayment({
               </Button>
               <Button
                 tone="primary"
-                disabled={busy || asPaise <= 0 || !paidOn}
-                title={asPaise <= 0 ? "Type the amount paid." : undefined}
+                disabled={busy || asPaise <= 0 || over > 0 || !paidOn}
+                title={
+                  asPaise <= 0
+                    ? "Type the amount paid."
+                    : over > 0
+                      ? `Only ${inr(duePaise)} is owed for ${monthName}.`
+                      : undefined
+                }
                 onClick={save}
               >
                 {busy

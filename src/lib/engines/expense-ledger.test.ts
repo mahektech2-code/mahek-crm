@@ -22,16 +22,19 @@ const line = (over: Partial<LedgerLine> & { id: string }): LedgerLine => ({
   approvedAmountPaise: null,
   ...over,
 });
+/* A payment settles the month it was made in unless the test says otherwise. */
 const pay = (
   id: string,
   paidOn: string,
   amountPaise: number,
   voided = false,
+  months: [string, number][] = [[paidOn.slice(0, 7), amountPaise]],
 ): LedgerPayout => ({
   id,
   paidOn,
   amountPaise,
   voided,
+  months: months.map(([month, n]) => ({ month, amountPaise: n })),
 });
 
 test("what a line is worth: allowance whole, approved at what was allowed, nothing while waiting or refused", () => {
@@ -147,7 +150,7 @@ test("payouts settle the oldest payable lines first, and a voided one counts for
   assert.equal(a.paidByLine.get("mid"), 1_000);
   assert.equal(a.paidByLine.get("late"), 0);
   assert.equal(a.paidByLine.has("waiting"), false);
-  assert.equal(a.advancePaise, 0);
+  assert.equal(a.advanceByMonth.size, 0);
   assert.equal(payStatusOf(lines[1], a), "paid");
   assert.equal(payStatusOf(lines[3], a), "part_paid");
   assert.equal(payStatusOf(lines[0], a), "unpaid");
@@ -157,7 +160,7 @@ test("payouts settle the oldest payable lines first, and a voided one counts for
 test("paying more than is owed is an advance, not a negative balance", () => {
   const lines = [line({ id: "x", state: "approved", claimedPaise: 1_000 })];
   const a = allocatePayouts(lines, [pay("p", "2026-10-02", 1_500)]);
-  assert.equal(a.advancePaise, 500);
+  assert.equal(a.advanceByMonth.get("2026-10"), 500);
   const t = ledgerTotals(lines, [pay("p", "2026-10-02", 1_500)]);
   assert.equal(t.duePaise, 0);
   assert.equal(t.advancePaise, 500);
@@ -237,4 +240,110 @@ test("the statement runs in date order, lines before payouts on a day, and ends 
     [6_000, 6_000, 6_000, 10_000, 5_000],
   );
   assert.equal(s.at(-1)!.balancePaise, ledgerTotals(lines, payouts).duePaise);
+});
+
+/* ============================================ every month settles on its own */
+
+const approved = (id: string, day: string, claimedPaise: number) =>
+  line({ id, day, state: "approved", claimedPaise });
+const monthOf = (y: number, m: number) => {
+  const key = `${y}-${String(m).padStart(2, "0")}`;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${key}-01`, to: `${key}-${last}` };
+};
+
+test("money for one month never reduces another, across a year end and far ahead", () => {
+  for (const year of [2025, 2026, 2031]) {
+    const lines = [
+      approved("dec", `${year}-12-31`, 40_000),
+      approved("jan", `${year + 1}-01-01`, 25_000),
+    ];
+    /* Paid in January, for December. */
+    const payouts = [
+      pay("p", `${year + 1}-01-05`, 15_000, false, [[`${year}-12`, 15_000]]),
+    ];
+    const dec = ledgerTotals(lines, payouts, monthOf(year, 12));
+    const jan = ledgerTotals(lines, payouts, monthOf(year + 1, 1));
+    assert.deepEqual([dec.paidPaise, dec.duePaise], [15_000, 25_000]);
+    assert.deepEqual([jan.paidPaise, jan.duePaise], [0, 25_000]);
+    assert.equal(ledgerTotals(lines, payouts).duePaise, 50_000);
+  }
+});
+
+test("a month paid in full owes nothing, and an unpaid earlier month is untouched", () => {
+  const lines = [
+    approved("o", "2026-10-10", 600_00),
+    approved("n", "2026-11-10", 4_130_00),
+  ];
+  const payouts = [pay("p", "2026-11-30", 4_130_00)];
+  assert.equal(ledgerTotals(lines, payouts, monthOf(2026, 11)).duePaise, 0);
+  const oct = ledgerTotals(lines, payouts, monthOf(2026, 10));
+  assert.deepEqual([oct.paidPaise, oct.duePaise], [0, 600_00]);
+});
+
+test("one payment over two months counts each share in its own month", () => {
+  const lines = [
+    approved("o", "2026-10-28", 600_00),
+    approved("n1", "2026-11-02", 1_135_00),
+    approved("n2", "2026-11-06", 2_995_00),
+    approved("d", "2026-12-01", 230_00),
+  ];
+  const payouts = [
+    pay("p", "2026-11-06", 1_735_00, false, [
+      ["2026-10", 600_00],
+      ["2026-11", 1_135_00],
+    ]),
+  ];
+  const figures = (m: number) => {
+    const t = ledgerTotals(lines, payouts, monthOf(2026, m));
+    return [t.payablePaise, t.paidPaise, t.duePaise];
+  };
+  assert.deepEqual(figures(10), [600_00, 600_00, 0]);
+  assert.deepEqual(figures(11), [4_130_00, 1_135_00, 2_995_00]);
+  assert.deepEqual(figures(12), [230_00, 0, 230_00]);
+  const all = ledgerTotals(lines, payouts);
+  assert.deepEqual([all.paidPaise, all.duePaise], [1_735_00, 3_225_00]);
+
+  /* A single day is only what is dated in it. */
+  const day = ledgerTotals(lines, payouts, {
+    from: "2026-11-02",
+    to: "2026-11-02",
+  });
+  assert.deepEqual([day.paidPaise, day.duePaise], [1_135_00, 0]);
+
+  const s = statement(lines, payouts);
+  assert.deepEqual(
+    s.map((e) => [e.month, e.kind, e.balancePaise]),
+    [
+      ["2026-10", "line", 600_00],
+      ["2026-10", "payout", 0],
+      ["2026-11", "line", 1_135_00],
+      ["2026-11", "line", 4_130_00],
+      ["2026-11", "payout", 2_995_00],
+      ["2026-12", "line", 230_00],
+    ],
+  );
+});
+
+test("an excess stays on its month: it is not netted against what another month owes", () => {
+  const lines = [
+    approved("o", "2026-10-01", 1_000),
+    approved("n", "2026-11-01", 5_000),
+  ];
+  const payouts = [pay("p", "2026-10-20", 3_000)];
+  const all = ledgerTotals(lines, payouts);
+  assert.deepEqual(
+    [all.paidPaise, all.duePaise, all.advancePaise],
+    [3_000, 5_000, 2_000],
+  );
+});
+
+test("a late approval reopens its month, and a voided payment gives every month back", () => {
+  const lines = [approved("a", "2026-10-01", 1_000)];
+  const payouts = [pay("p", "2026-10-20", 1_000)];
+  const later = [...lines, approved("late", "2026-10-02", 400)];
+  assert.equal(ledgerTotals(later, payouts, monthOf(2026, 10)).duePaise, 400);
+  const voided = [{ ...payouts[0]!, voided: true }];
+  const t = ledgerTotals(later, voided);
+  assert.deepEqual([t.paidPaise, t.duePaise], [0, 1_400]);
 });

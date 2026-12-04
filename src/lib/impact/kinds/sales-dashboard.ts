@@ -1,9 +1,9 @@
 import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { mbosCourses, mbosDocuments, mbosExpensePayouts, mbosTaskCampaigns, users } from "@/db/schema";
+import { mbosCourses, mbosDocuments, mbosExpensePayoutMonths, mbosExpensePayouts, mbosTaskCampaigns, users } from "@/db/schema";
 import { foldShopName } from "@/lib/field-activity-match";
-import { longDate, money } from "@/lib/format";
+import { longDate, money, monthLabel } from "@/lib/format";
 import { scopeCovers } from "@/lib/sales-gate";
 import { managerScope, onlyMine } from "@/lib/services/sales-service";
 import type { ImpactBody, ImpactSource } from "../registry";
@@ -196,6 +196,14 @@ export const expensePayoutVoidImpact: ImpactSource = {
       .where(eq(mbosExpensePayouts.id, id));
     if (!p) return null;
     const amount = money(Number(p.amount));
+    const months = await db
+      .select({ month: mbosExpensePayoutMonths.month, amount: mbosExpensePayoutMonths.amountPaise })
+      .from(mbosExpensePayoutMonths)
+      .where(eq(mbosExpensePayoutMonths.payoutId, id))
+      .orderBy(mbosExpensePayoutMonths.month);
+    const shares = months
+      .map((m) => `${money(Number(m.amount))} of ${monthLabel(String(m.month).slice(0, 7))} ${String(m.month).slice(0, 4)}`)
+      .join(" and ");
     return {
       title: `${amount} paid to ${p.who} on ${longDate(String(p.paidOn))}`,
       verb: "Void payment",
@@ -206,7 +214,7 @@ export const expensePayoutVoidImpact: ImpactSource = {
           label: `${p.who}'s reimbursement balance`,
           effect: "changed",
           count: p.voidedAt ? 0 : 1,
-          note: `The ${amount} stops counting as paid to him, so what he is owed rises by ${amount}.`,
+          note: `The ${amount} stops counting as paid to him. It settled ${shares}, so ${months.length > 1 ? "those months are" : "that month is"} owed again.`,
         },
         {
           app: "Sales Dashboard",

@@ -7870,11 +7870,11 @@ export const mbosExpenses = pgTable(
  * A REIMBURSEMENT HANDED OVER — the money that settles what the expense
  * ledger says a salesman is owed.
  *
- * It is paid against his BALANCE, never against one expense: one transfer at
- * the end of the week covers a dozen fares and a hotel, and pinning it to
- * lines would make the ordinary case a chore. Which lines it covered is worked
- * out oldest first by `lib/engines/expense-ledger.ts` on every read, so the
- * per-line "paid" is a reading of this table and never a second copy of it.
+ * It is paid against a MONTH'S balance, never against one expense: which month
+ * (or months) is recorded in `mbosExpensePayoutMonths`, and money for one month
+ * never reduces another. Which lines of that month it covered is worked out
+ * oldest first by `lib/engines/expense-ledger.ts` on every read, so the
+ * per-line "paid" is a reading of these tables and never a second copy.
  *
  * A wrong entry is VOIDED with a reason, never deleted or edited: "we paid
  * ₹4,000 and then took it back" is a fact about his money that the statement
@@ -7901,6 +7901,25 @@ export const mbosExpensePayouts = pgTable(
     voidReason: text("void_reason"),
   },
   (t) => [index("mbos_expense_payouts_user_idx").on(t.userId, t.paidOn)],
+);
+
+/**
+ * WHICH MONTH'S EXPENSES a reimbursement settles, and how much of it.
+ *
+ * The rows of one payout add up to exactly its amount — a deferred constraint
+ * trigger (0388) refuses a commit where they do not, so a payment can never be
+ * saved without its month. `month` is the first day of the month.
+ */
+export const mbosExpensePayoutMonths = pgTable(
+  "mbos_expense_payout_months",
+  {
+    payoutId: text("payout_id")
+      .notNull()
+      .references(() => mbosExpensePayouts.id, { onDelete: "cascade" }),
+    month: date("month").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.payoutId, t.month] })],
 );
 
 /* ------------------------------------------------- the expense POLICY */

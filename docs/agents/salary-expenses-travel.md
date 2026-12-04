@@ -154,19 +154,34 @@ approval. The per-day approvals already decided stay as the record they are;
 `0240` deleted only the pending ones and the ₹0 lines the old close-the-day
 wrote.
 
-**THE EXPENSE LEDGER IS DERIVED, AND A REIMBURSEMENT IS PAID AGAINST THE
-BALANCE.** Expenses → Ledger (`/sales/expenses/ledger`, and one salesman's
-statement under `/[userId]`) answers what he claimed, what the policy allows
-and why (`mbos_expense_exceptions` per line), what was approved, cut or
-refused with the remark, what is waiting, what his work log earned, what has
-been paid and what is owed now. `mbos_expense_payouts` (0245) is the only new
-record: money handed over, never pinned to an expense — one transfer covers a
-week — so `lib/engines/expense-ledger.ts` (pure) allocates it to approved lines
-OLDEST FIRST on every read for the per-line Paid / Part paid / Not paid. "Owed
-now" is all-time (a payment in October settles a September fare); a month only
-narrows the rows drawn. A wrong payment is VOIDED with a reason, never deleted.
-Recording one is a sales manager's (`sales.expenses`), audited, and the
-salesman is told on his phone. Nothing here touches the policy.
+**THE EXPENSE LEDGER IS DERIVED, AND EVERY MONTH SETTLES ON ITS OWN.**
+Expenses → Ledger (`/sales/expenses/ledger`, and one salesman's statement under
+`/[userId]`) answers what he claimed, what the policy allows and why
+(`mbos_expense_exceptions` per line), what was approved, cut or refused with the
+remark, what is waiting, what his work log earned, what has been paid and what
+is owed. This is a permanent rule for every salesman and every month, and a
+REVERSAL: it used to pay against one all-time balance, oldest first, so a
+month's "Paid" was the money handed over in it and "Owed now" never matched
+approved less paid. A line belongs to the month of its EXPENSE DATE, whenever it
+is approved or paid. A payment records the month it settles in
+`mbos_expense_payout_months` (0388), and money for one month never reduces
+another — not what is owed, and not an excess, which stays on its month as an
+advance (a refusal or cut after payment is how one arises). A range or all time
+adds the months up and never nets them. Within a month,
+`lib/engines/expense-ledger.ts` (pure) allocates oldest first on every read for
+the per-line Paid / Part paid / Not paid. The statement's balance starts again
+each month. **Pay is offered on a month view only**, where something is owed, and
+`recordExpensePayout` refuses more than that month owes, behind a per-person
+advisory lock so two presses cannot both settle it. **A payment cannot exist
+without its months:** a deferred constraint trigger refuses a commit where they
+do not add up to the amount, so no reader needs a fallback that would mix months
+again. Payments made before 0388 were given the months the old oldest-first
+reading showed them against, and one may span two. The handset salary screen's
+"paid back this month" is still by the day the money was handed over — a
+different question. A wrong payment is VOIDED with a reason, never deleted.
+Recording one is a sales manager's (`sales.expenses`), audited, and the salesman
+is told on his phone. Nothing here touches the policy.
+`scripts/expense-payout-months-check.sql` reconciles payments against months.
 
 **THE OFFICE CAN ADD AN EXPENSE FOR A SALESMAN, AND IT IS HIS EXPENSE.**
 "+ Add expense" on every Expenses screen (`add-expense.tsx`, `addExpenseFor`)
