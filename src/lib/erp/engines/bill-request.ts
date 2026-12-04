@@ -9,6 +9,8 @@
  * Everything here takes its facts and the clock as arguments and does no I/O.
  * ------------------------------------------------------------------------- */
 
+import { addDaysIso } from "./sales";
+
 export const BILL_REQUEST_STATUSES = ["requested", "in_progress", "billed", "sent_back", "withdrawn"] as const;
 export type BillRequestStatus = (typeof BILL_REQUEST_STATUSES)[number];
 
@@ -90,7 +92,7 @@ export function findTallyBill(
 ): TallyBillCandidate | null {
   const names = new Set(want.partyNames.map(partyKey).filter(Boolean));
   if (!names.size) return null;
-  const earliest = dayBefore(want.requestedOn);
+  const earliest = addDaysIso(want.requestedOn, -1);
   const fits = vouchers.filter(
     (v) =>
       !v.taken &&
@@ -100,10 +102,4 @@ export function findTallyBill(
       Math.abs(v.amountPaise - want.totalPaise) <= want.tolerancePaise,
   );
   return fits.length === 1 ? fits[0] : null;
-}
-
-function dayBefore(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
 }

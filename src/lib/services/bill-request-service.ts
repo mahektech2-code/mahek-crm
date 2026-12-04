@@ -5,6 +5,8 @@ import { customers, tallyLedgers, tallyVouchers } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { findTallyBill, partyKey, waitTone } from "@/lib/erp/engines/bill-request";
 import { invoiceKey } from "@/lib/erp/engines/order-flow";
+import { addDaysIso } from "@/lib/erp/engines/sales";
+import { calendarDate } from "@/lib/business-date";
 import { openBillRequests, type BillRequestRow } from "@/lib/erp/screens/sales";
 import { currentTallyCompany } from "./tally-read-service";
 
@@ -38,7 +40,8 @@ export async function billsToMake(nowMs: number): Promise<BillsToMake> {
   const amber = config["erp.billRequests.amberMinutes"];
   const red = config["erp.billRequests.redMinutes"];
   const found = current ? await foundInTally(rows, current.company, config["tally.salesVoucherTypes"], config["tally.amountTolerancePaise"]) : new Map<string, FoundInTally>();
-  const day = (iso: string) => iso.slice(0, 10);
+  /* The Indian day it was asked on: a request at 1am IST is that day, not the UTC day before. */
+  const day = (iso: string) => calendarDate(new Date(iso));
   return {
     amberMinutes: amber,
     redMinutes: red,
@@ -66,9 +69,8 @@ async function foundInTally(rows: BillRequestRow[], company: string, typesRaw: s
   if (!rows.length) return out;
   const types = typesRaw.split(",").map((s) => s.trim()).filter(Boolean);
   if (!types.length) return out;
-  const earliest = rows.reduce((m, r) => (r.requestedAt < m ? r.requestedAt : m), rows[0].requestedAt).slice(0, 10);
-  const since = new Date(`${earliest}T00:00:00Z`);
-  since.setUTCDate(since.getUTCDate() - 1);
+  const earliest = calendarDate(new Date(rows.reduce((m, r) => (r.requestedAt < m ? r.requestedAt : m), rows[0].requestedAt)));
+  const since = addDaysIso(earliest, -1);
   const vouchers = await db
     .select({ number: tallyVouchers.voucherNumber, date: tallyVouchers.voucherDate, party: tallyVouchers.party, amountPaise: tallyVouchers.amountPaise })
     .from(tallyVouchers)
@@ -79,7 +81,7 @@ async function foundInTally(rows: BillRequestRow[], company: string, typesRaw: s
         eq(tallyVouchers.cancelled, false),
         eq(tallyVouchers.optional, false),
         isNull(tallyVouchers.removedAt),
-        gte(tallyVouchers.voucherDate, since.toISOString().slice(0, 10)),
+        gte(tallyVouchers.voucherDate, since),
       ),
     );
   if (!vouchers.length) return out;
@@ -113,7 +115,7 @@ async function foundInTally(rows: BillRequestRow[], company: string, typesRaw: s
   const candidates = vouchers.map((v) => ({ voucherNumber: v.number, voucherDate: v.date, party: v.party, amountPaise: v.amountPaise, taken: taken.has(invoiceKey(v.number) ?? "") }));
   for (const r of rows) {
     const names = [r.billingName, ...(namesByGstin.get(gstinOf.get(r.billingId) ?? "") ?? [])];
-    const hit = findTallyBill({ partyNames: names, totalPaise: r.totalPaise, requestedOn: r.requestedAt.slice(0, 10), tolerancePaise }, candidates);
+    const hit = findTallyBill({ partyNames: names, totalPaise: r.totalPaise, requestedOn: calendarDate(new Date(r.requestedAt)), tolerancePaise }, candidates);
     if (hit?.voucherNumber) out.set(r.requestId, { number: hit.voucherNumber, date: hit.voucherDate, party: hit.party, amountPaise: hit.amountPaise });
   }
   /* One voucher is one bill: where it fits two requests (two orders of the same total), it is offered to neither. */
