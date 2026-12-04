@@ -13,6 +13,7 @@
 
 import { allocateByLitres, type Allocation } from "./transport-cost";
 import { freightKey } from "./logistics";
+import { fd, fdLong } from "../ui";
 
 export const PAYMENT_MODES = ["bank", "upi", "cash"] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
@@ -131,3 +132,31 @@ export function undoPaymentRefusal(status: FreightBillStatus, manager: boolean):
 
 /** Paise per litre, unrounded; null with no litres. */
 export const costPerLitrePaise = (amountPaise: number, litres: number): number | null => (litres > 0 ? amountPaise / litres : null);
+
+/* ---------------------------------------------------------------- invoice dates */
+
+/** The invoice dates behind one transport bill: the earliest, the latest, and how many of its sales bills have none. */
+export type InvoiceDates = { from: string | null; to: string | null; missing: number };
+
+/**
+ * Counted per SALES BILL, not per order line: three lines of one undated
+ * invoice are one missing date. Only recorded invoice dates are read — a bill
+ * with none stays blank, never filled from the dispatch or the bill date.
+ */
+export function invoiceDates(lines: { orderId: string; billNo: string | null; invoiceDate?: string | null }[]): InvoiceDates {
+  const bills = new Map<string, string | null>();
+  for (const l of lines) {
+    const k = l.billNo?.trim().toUpperCase() || `order:${l.orderId}`;
+    bills.set(k, bills.get(k) ?? l.invoiceDate ?? null);
+  }
+  const dated = [...bills.values()].filter((d): d is string => !!d).sort();
+  return { from: dated[0] ?? null, to: dated[dated.length - 1] ?? null, missing: bills.size - dated.length };
+}
+
+/** "30 Oct", "30 Oct – 3 Nov", "30 Dec 2026 – 3 Jan 2027", with "· 1 missing" where some have none, and "—" where none do. */
+export function invoiceDatesText(d: InvoiceDates): string {
+  if (!d.from || !d.to) return "—";
+  const f = d.from.slice(0, 4) === d.to.slice(0, 4) ? fd : fdLong;
+  const text = d.from === d.to ? fd(d.from) : `${f(d.from)} – ${f(d.to)}`;
+  return d.missing ? `${text} · ${d.missing} missing` : text;
+}

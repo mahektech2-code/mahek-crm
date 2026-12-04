@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { billProblems, editRefusal, freightBillName, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
+import { billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
 
 test("the PRD's own example: ₹1,000 over 500 L is ₹2 a litre, and the shares are the bill", () => {
   const r = splitBill(100000, [
@@ -115,4 +115,15 @@ test("a paid bill cannot be edited; a stale one cannot be paid; only a manager u
 
 test("a bill is named by its number and its LR", () => {
   assert.equal(freightBillName(1041, "88213"), "TB-1041 · LR 88213");
+});
+
+test("a bill's invoice dates: one, a range, years apart, and the missing ones counted per sales bill", () => {
+  const line = (orderId: string, billNo: string | null, invoiceDate: string | null) => ({ orderId, billNo, invoiceDate });
+  const text = (...l: ReturnType<typeof line>[]) => invoiceDatesText(invoiceDates(l));
+  assert.equal(text(line("a", "M/1", "2026-10-30"), line("b", "M/2", "2026-10-30")), "30 Oct");
+  assert.equal(text(line("a", "M/1", "2026-11-03"), line("b", "M/2", "2026-10-30")), "30 Oct – 3 Nov");
+  assert.equal(text(line("a", "M/1", "2026-12-30"), line("b", "M/2", "2027-01-03")), "30 Dec 2026 – 3 Jan 2027");
+  assert.equal(text(line("a", "M/1", "2026-10-30"), line("b", "M/2", null), line("c", "m/2", null)), "30 Oct · 1 missing");
+  assert.equal(text(line("a", "M/1", null), line("b", null, null)), "—");
+  assert.deepEqual(invoiceDates([line("a", "M/1", null), line("b", null, null)]), { from: null, to: null, missing: 2 });
 });

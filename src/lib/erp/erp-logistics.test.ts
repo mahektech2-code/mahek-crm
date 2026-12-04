@@ -402,6 +402,12 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.equal(bills[0].party, party.name);
     if (t.billNo) assert.equal(bills[0].billNo, t.billNo.trim());
     assert.equal(bills[0].billDate, day);
+    /* Invoice date is the one recorded on the order, never the dispatch day: blank until there is one. */
+    const [ordered] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    assert.equal(bills[0].invoiceDate, ordered.tallyBillNo && ordered.invoiceDate ? ordered.invoiceDate : null);
+    await db.update(erpOrders).set({ invoiceDate: "2026-01-05" }).where(eq(erpOrders.id, vl.orderId));
+    const dated = (await F.waitingBills(3650)).find((w) => w.vehicleNo === "MH04 KL 2231");
+    assert.equal(dated?.invoiceDate, ordered.tallyBillNo ? "2026-01-05" : null);
     assert.equal(bills[0].dispatchOn, waiting?.dispatchOn);
     assert.equal(bills[0].lines, 1);
     assert.equal(bills[0].litres, 10);
@@ -416,6 +422,11 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.equal((await F.recentVehicles(3650)).find((v) => v.vehicleNo === "MH04 KL 2231")?.unbilledLines, 0);
     assert.equal((await F.waitingBills(3650)).filter((w) => w.vehicleNo === "MH04 KL 2231").length, 0, "a sales bill on a transport bill stops waiting");
     let [bill] = await F.freightBills({ status: "pending", ids: [billId] });
+    /* The saved bill and the by-order report read the order's invoice date; the bill's own date is untouched. */
+    const invoice = ordered.tallyBillNo ? "2026-01-05" : null;
+    assert.equal(bill.shares[0].invoiceDate, invoice);
+    assert.equal(bill.billDate, day);
+    assert.equal((await F.freightReport(day, day)).byOrder.find((r) => r.key === vl.orderId)?.invoiceDate, invoice);
     assert.equal(bill.shares.length, 1);
     assert.equal(bill.shares[0].amountPaise, 25000, "one line carries the whole bill");
     /* The same LR from the same transporter is the same bill; the same line cannot carry freight twice. */
