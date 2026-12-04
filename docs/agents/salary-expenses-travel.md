@@ -164,7 +164,7 @@ REVERSAL: it used to pay against one all-time balance, oldest first, so a
 month's "Paid" was the money handed over in it and "Owed now" never matched
 approved less paid. A line belongs to the month of its EXPENSE DATE, whenever it
 is approved or paid. A payment records the month it settles in
-`mbos_expense_payout_months` (0387), and money for one month never reduces
+`mbos_expense_payout_months` (0388), and money for one month never reduces
 another — not what is owed, and not an excess, which stays on its month as an
 advance (a refusal or cut after payment is how one arises). A range or all time
 adds the months up and never nets them. Within a month,
@@ -175,7 +175,7 @@ each month. **Pay is offered on a month view only**, where something is owed, an
 advisory lock so two presses cannot both settle it. **A payment cannot exist
 without its months:** a deferred constraint trigger refuses a commit where they
 do not add up to the amount, so no reader needs a fallback that would mix months
-again. Payments made before 0387 were given the months the old oldest-first
+again. Payments made before 0388 were given the months the old oldest-first
 reading showed them against, and one may span two. The handset salary screen's
 "paid back this month" is still by the day the money was handed over — a
 different question. A wrong payment is VOIDED with a reason, never deleted.

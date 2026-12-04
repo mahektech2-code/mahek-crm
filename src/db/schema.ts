@@ -7907,7 +7907,7 @@ export const mbosExpensePayouts = pgTable(
  * WHICH MONTH'S EXPENSES a reimbursement settles, and how much of it.
  *
  * The rows of one payout add up to exactly its amount — a deferred constraint
- * trigger (0387) refuses a commit where they do not, so a payment can never be
+ * trigger (0388) refuses a commit where they do not, so a payment can never be
  * saved without its month. `month` is the first day of the month.
  */
 export const mbosExpensePayoutMonths = pgTable(

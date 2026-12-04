@@ -2,7 +2,7 @@
  * EVERY MONTH OF EXPENSES SETTLES ON ITS OWN — against a real database.
  *
  * The real payment action, the real ledger reads, the constraint that stops a
- * payment being saved without its month, and migration 0387's own statement
+ * payment being saved without its month, and migration 0388's own statement
  * giving older payments the months they were already shown against.
  */
 import { after, before, test } from "node:test";
@@ -185,7 +185,7 @@ test("no payment can be saved without months that add up to it", async () => {
 });
 
 test("the migration gives older payments their months, exactly and only once", async () => {
-  const backfill = readFileSync("drizzle/0387_expense_payout_months.sql", "utf8")
+  const backfill = readFileSync("drizzle/0388_expense_payout_months.sql", "utf8")
     .split("--> statement-breakpoint")
     .find((s) => s.includes("INSERT INTO mbos_expense_payout_months"))!;
 

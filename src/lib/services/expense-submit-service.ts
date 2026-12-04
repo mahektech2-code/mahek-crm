@@ -10,7 +10,7 @@ import {
 } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { type PolicyException } from "@/lib/engines/expense-policy";
-import { kmAnomalies, spendAnomalies } from "@/lib/engines/expense-fraud";
+import { dropSmallDistanceGaps, kmAnomalies, spendAnomalies } from "@/lib/engines/expense-fraud";
 import {
   priceDay,
   ownDayHistory,
@@ -400,7 +400,11 @@ export async function refreshDayMoney(userId: string, day: string): Promise<void
       lineId: d.claimId,
     }),
   );
-  await replaceExceptions(userId, priced.day.id, [...c.exceptions, ...anomalies, ...duplicates]);
+  const minGap = (await getConfig())["expenses.odometerVarianceMinMetres"];
+  await replaceExceptions(userId, priced.day.id, [
+    ...dropSmallDistanceGaps([...c.exceptions, ...anomalies], minGap),
+    ...duplicates,
+  ]);
 }
 
 /**

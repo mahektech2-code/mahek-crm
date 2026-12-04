@@ -1,5 +1,5 @@
 -- READ-ONLY. Reconciles expense reimbursements against the months they settle
--- (migration 0387). Run it in the database container:
+-- (migration 0388). Run it in the database container:
 --   psql -U mahek -d mahekone -f - < scripts/expense-payout-months-check.sql
 --
 -- Before the deploy only the first query runs: keep its output and compare it
