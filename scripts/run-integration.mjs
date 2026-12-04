@@ -152,6 +152,8 @@ const files = [
   "src/lib/erp/erp-book.test.ts",
   // The Order Hub, Option A: Accounts approve the TO, duplicates, editing until Bill it.
   "src/lib/erp/order-hub-accounts.test.ts",
+  // One catalogue on every order form: held products through Accounts, lead orders priced off the list.
+  "src/lib/shared-catalogue.test.ts",
   "src/lib/erp/erp-scale.test.ts",
   "src/lib/erp/erp-ai.test.ts",
   "src/lib/erp/erp-ai-reading.test.ts",

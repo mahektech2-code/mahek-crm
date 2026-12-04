@@ -2668,6 +2668,13 @@
       "when": 1795900600000,
       "tag": "0388_expense_payout_months",
       "breakpoints": true
+    },
+    {
+      "idx": 382,
+      "version": "7",
+      "when": 1795900700000,
+      "tag": "0389_shared_sku_catalogue",
+      "breakpoints": true
     }
   ]
 }

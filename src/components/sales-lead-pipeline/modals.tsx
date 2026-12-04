@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { LeadOrderLines, type LeadOrderValue } from "@/components/leads/lead-order-lines";
 import { Button, Callout, Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
 import { ProductField } from "@/components/products/product-field";
@@ -1182,11 +1183,8 @@ function ConfirmOrderModal({ lead, onClose }: ModalProps) {
   const width = useProtoWidth(540, 520);
   const { doConfirmOrder, today } = useLeadPipeline();
   const [orderedOn, setOrderedOn] = React.useState(today);
-  const [value, setValue] = React.useState("");
   const [ref, setRef] = React.useState("");
-  const [cans, setCans] = React.useState(lead.commitment?.cans ? String(lead.commitment.cans) : "");
-  const paise = rupeesToPaise(value);
-  const canCount = cans ? wholeNumber(cans) : undefined;
+  const [order, setOrder] = React.useState<LeadOrderValue>({ lines: [], ready: false });
 
   return (
     <Modal
@@ -1203,8 +1201,8 @@ function ConfirmOrderModal({ lead, onClose }: ModalProps) {
         <Footer
           onClose={onClose}
           label="Create order for approval"
-          disabled={!paise || !ref.trim() || !orderedOn || !lead.caps.canCaptureOrder}
-          onSave={() => void doConfirmOrder({ orderedOn, valuePaise: paise!, reference: ref.trim(), cans: canCount || undefined })}
+          disabled={!order.ready || !ref.trim() || !orderedOn || !lead.caps.canCaptureOrder}
+          onSave={() => void doConfirmOrder({ orderedOn, reference: ref.trim(), lines: order.lines })}
         />
       }
     >
@@ -1223,12 +1221,9 @@ function ConfirmOrderModal({ lead, onClose }: ModalProps) {
       <Field label="Day they placed it" className="mt-3 mb-2.5">
         <Input type="date" value={orderedOn} max={today} onChange={(e) => setOrderedOn(e.target.value)} />
       </Field>
-      <Field label="Order value (₹)" className="mb-2.5">
-        <Input inputMode="decimal" placeholder="e.g. 45000" value={value} onChange={(e) => setValue(cleanDecimal(e.target.value))} />
-      </Field>
-      <Field label="Quantity (cans, optional)" className="mb-2.5">
-        <Input inputMode="numeric" value={cans} onChange={(e) => setCans(cleanWhole(e.target.value))} />
-      </Field>
+      <div className="mb-2.5">
+        <LeadOrderLines customerId={lead.id} orderedOn={orderedOn} onChange={setOrder} />
+      </div>
       <Field label="Order reference / confirmation no.">
         <Input placeholder="e.g. PO number or confirmation reference" value={ref} onChange={(e) => setRef(e.target.value)} />
       </Field>

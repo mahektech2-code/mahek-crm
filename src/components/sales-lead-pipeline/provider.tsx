@@ -110,7 +110,7 @@ type Ctx = {
 
   /* --- negotiation and the first order --- */
   doAskOrder: (input: { answers: Record<string, string>; expectedDate: string; expectedCans?: number; expectedValuePaise?: number }) => Promise<boolean>;
-  doConfirmOrder: (input: { orderedOn: string; valuePaise: number; reference: string; cans?: number }) => Promise<boolean>;
+  doConfirmOrder: (input: { orderedOn: string; reference: string; lines: { productId: string; qtyCans: number }[] }) => Promise<boolean>;
 
   /* --- the distributor track --- */
   doSubmitManagement: (note: string) => Promise<boolean>;

@@ -2,6 +2,7 @@
 
 import { calendarDate } from "@/lib/business-date";
 import * as React from "react";
+import { productMatches } from "@/lib/product-match";
 import { useRouter } from "next/navigation";
 import {
   Badge,
@@ -757,7 +758,7 @@ function CallPanelForm({
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetch(
-        `/api/product-search?q=${encodeURIComponent(q)}&customerId=${target.customerId}`,
+        `/api/product-search?orders=1&q=${encodeURIComponent(q)}&customerId=${target.customerId}`,
         { signal: controller.signal },
       )
         .then((r) => (r.ok ? r.json() : { products: [] }))
@@ -1114,8 +1115,26 @@ function CallPanelForm({
    * name afterwards, even once the search that found it has been typed over,
    * so anything seen is remembered for as long as the panel is open.
    */
+  /* The whole active catalogue, fetched the first time the search box is used,
+     so every product can be browsed without typing a word. */
+  const [catalogue, setCatalogue] = React.useState<ProductOption[] | null>(null);
+  const [browsing, setBrowsing] = React.useState(false);
+  function browse() {
+    setBrowsing(true);
+    if (catalogue) return;
+    fetch("/api/product-search?all=1")
+      .then((r) => (r.ok ? r.json() : { products: [] }))
+      .then((d) =>
+        setCatalogue(
+          (d.products ?? []).map((x: ProductOption & { productId: string }) => ({ ...x, id: x.productId })),
+        ),
+      )
+      .catch(() => {});
+  }
+
   const known = React.useMemo(() => {
     const map = new Map<string, ProductOption>();
+    for (const p of catalogue ?? []) map.set(p.id, p);
     for (const p of products) map.set(p.id, p);
     // Read from `info` rather than from `frequent`, which is derived from it —
     // one source per dependency, so the memo says what it actually depends on.
@@ -1132,7 +1151,7 @@ function CallPanelForm({
     for (const p of remote?.items ?? []) map.set(p.id, p);
     for (const p of aiProducts) if (!map.has(p.id)) map.set(p.id, p);
     return map;
-  }, [products, info, remote, aiProducts]);
+  }, [products, info, remote, aiProducts, catalogue]);
 
   // What the list shows. Nothing typed: the starter list, which is the book's
   // best sellers. Typed: whatever the server found, because it matches the
@@ -1140,17 +1159,16 @@ function CallPanelForm({
   // as Nano, Astar Nano and M5x4 Thinner.
   const matches = React.useMemo(() => {
     const typed = productQuery.trim();
-    if (!typed) return products;
+    if (!typed) return catalogue ?? products;
     if (remote && remote.q === typed) return remote.items;
 
     // Until the server answers, filter what is already here — including the
     // formulation, so a telecaller typing "M5x4" is not told there is no such
     // thing by a list that simply has not looked yet.
-    const q = typed.toLowerCase();
     return [...known.values()].filter((p) =>
-      `${p.name} ${p.packSize ?? ""} ${p.subtitle ?? ""}`.toLowerCase().includes(q),
+      productMatches(typed, `${p.name} ${p.packSize ?? ""} ${p.subtitle ?? ""}`),
     );
-  }, [products, productQuery, remote, known]);
+  }, [products, productQuery, remote, known, catalogue]);
 
   // Typed something, but not yet enough to ask the catalogue. A fourth thing
   // an empty list can mean, and it must not borrow either of the other two
@@ -1174,7 +1192,7 @@ function CallPanelForm({
   // keeps the rest one click away.
   const PRODUCT_PREVIEW = 8;
   const visibleProducts =
-    showAllProducts || matches.length <= PRODUCT_PREVIEW
+    showAllProducts || browsing || matches.length <= PRODUCT_PREVIEW
       ? matches
       : matches.slice(0, PRODUCT_PREVIEW);
   const hasMoreProducts = visibleProducts.length < matches.length;
@@ -3377,6 +3395,7 @@ function CallPanelForm({
                                 </span>
                                 <input
                                   value={productQuery}
+                                  onFocus={browse}
                                   onChange={(e) => setProductQuery(e.target.value)}
                                   placeholder="Search product to add…"
                                   aria-label="Search the catalogue"
@@ -3398,8 +3417,8 @@ function CallPanelForm({
                                 quantity boxes: choosing the product and saying how
                                 much of it are two decisions, and merging them is
                                 how a stray keystroke becomes an order line. */}
-                            {productQuery.trim() ? (
-                              <div className="mb-2.5 overflow-hidden rounded-[4px] border border-line shadow-[0_1px_2px_rgba(22,22,22,0.06)]">
+                            {productQuery.trim() || browsing ? (
+                              <div className="mb-2.5 max-h-72 overflow-y-auto rounded-[4px] border border-line shadow-[0_1px_2px_rgba(22,22,22,0.06)]">
                                 {visibleProducts.map((p) => {
                                   const added = quantities[p.id] !== undefined;
                                   return (

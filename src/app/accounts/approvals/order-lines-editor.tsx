@@ -4,6 +4,7 @@ import * as React from "react";
 import { Button, DecimalInput, PaiseInput, controlClass, cx } from "@/components/ui/primitives";
 import { money } from "@/lib/format";
 import { plural } from "../parts";
+import { productMatches } from "@/lib/product-match";
 
 /* ---------------------------------------------------------------------------
  * THE LINES ACCOUNTS MAY CHANGE while approving (Option A): product, cans,
@@ -52,6 +53,30 @@ export function lineErrors(lines: EditLine[], opts: { rateRequired: boolean }): 
   return e;
 }
 
+/** A line's product, searched by name and pack. `keptOnly` ones show on the line that has them and are never offered. */
+function ProductSelect({ value, products, disabled, invalid, onPick }: { value: string; products: { id: string; name: string; keptOnly?: boolean }[]; disabled: boolean; invalid: boolean; onPick: (id: string) => void }) {
+  const [typed, setTyped] = React.useState<string | null>(null);
+  const chosen = products.find((p) => p.id === value)?.name ?? "";
+  const shown = products.filter((p) => !p.keptOnly && productMatches(typed ?? "", p.name));
+  return (
+    <div className="relative min-w-[170px]" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setTyped(null); }}>
+      <input aria-label="Product" role="combobox" aria-controls="to-product-list" aria-expanded={typed !== null} autoComplete="off" disabled={disabled} value={typed ?? chosen} title={chosen} placeholder="Search a product" onFocus={() => setTyped("")} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setTyped(null); }} className={controlClass({ invalid, className: "h-8 w-full text-[13px]" })} />
+      {typed !== null && !disabled ? (
+        <ul id="to-product-list" className="mt-1 max-h-40 w-full overflow-y-auto rounded-[4px] border border-line bg-surface shadow-md">
+          {shown.map((p) => (
+            <li key={p.id}>
+              <button type="button" className="block w-full cursor-pointer px-2.5 py-1.5 text-left text-[13px] hover:bg-divider" onClick={() => { onPick(p.id); setTyped(null); }}>
+                {p.name}
+              </button>
+            </li>
+          ))}
+          {shown.length === 0 ? <li className="px-2.5 py-1.5 text-[12.5px] text-muted">No product matches.</li> : null}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 export function OrderLinesEditor({
   lines,
   setLines,
@@ -61,7 +86,7 @@ export function OrderLinesEditor({
 }: {
   lines: EditLine[];
   setLines: React.Dispatch<React.SetStateAction<EditLine[]>>;
-  products: { id: string; name: string }[];
+  products: { id: string; name: string; keptOnly?: boolean }[];
   errs: Record<string, string>;
   editable: boolean;
 }) {
@@ -97,14 +122,7 @@ export function OrderLinesEditor({
               return (
                 <tr key={l.key} className="border-b border-divider align-top">
                   <td className="px-1.5 py-1.5">
-                    <select aria-label="Product" disabled={!editable} value={l.skuId} onChange={(e) => patch(l.key, { skuId: e.target.value })} className={controlClass({ invalid: !!errs[`l${i}.skuId`], className: "h-8 w-full text-[13px]" })}>
-                      <option value="">Pick a product</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                    <ProductSelect value={l.skuId} products={products} disabled={!editable} invalid={!!errs[`l${i}.skuId`]} onPick={(skuId) => patch(l.key, { skuId })} />
                     {l.ratePaise == null ? <div className="mt-0.5 text-[11.5px] font-semibold text-danger">No rate - add it to approve</div> : null}
                     {errs[`l${i}.skuId`] || errs[`l${i}.qtyCans`] ? <div className="mt-0.5 text-[11.5px] text-danger">{errs[`l${i}.skuId`] ?? errs[`l${i}.qtyCans`]}</div> : null}
                   </td>

@@ -611,7 +611,7 @@ async function accountsEditable(orderId: string): Promise<Result<{ ctx: Awaited<
   return { ok: true, data: { ctx, order, no } };
 }
 
-export type AccountsOrderEditView = import("../erp/screens/sales").AccountsOrderEdit & { products: { id: string; name: string }[] };
+export type AccountsOrderEditView = import("../erp/screens/sales").AccountsOrderEdit & { products: { id: string; name: string; keptOnly?: boolean }[] };
 
 /** The order's lines for Accounts' Edit order dialog, with the products a line may become. */
 export async function accountsOrderEdit(orderId: string): Promise<Result<AccountsOrderEditView>> {
@@ -622,7 +622,7 @@ export async function accountsOrderEdit(orderId: string): Promise<Result<Account
   if (!got.ok) return got;
   /* A line on a product since retired still shows as itself. */
   const known = new Set(products.map((p) => p.id));
-  const kept = got.data.lines.filter((l) => !known.has(l.skuId)).map((l) => ({ id: l.skuId, name: l.name }));
+  const kept = got.data.lines.filter((l) => !known.has(l.skuId)).map((l) => ({ id: l.skuId, name: l.name, keptOnly: true }));
   return { ok: true, data: { ...got.data, products: [...products, ...kept] } };
 }
 

@@ -4,7 +4,8 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/overlays";
 import { useToast } from "@/components/ui/toast";
-import { cleanWhole, money, parseRupees, shortDate } from "@/lib/format";
+import { money, shortDate } from "@/lib/format";
+import { LeadOrderLines, type LeadOrderValue } from "@/components/leads/lead-order-lines";
 import { commitmentSizeLabel } from "@/lib/lead-commitment";
 import { confirmFirstOrder } from "@/lib/actions/leads";
 import { Button } from "@/components/console/parts";
@@ -73,9 +74,8 @@ export function ConfirmOrderPanel({
 
   const [open, setOpen] = React.useState(false);
   const [date, setDate] = React.useState("");
-  const [value, setValue] = React.useState("");
+  const [order, setOrder] = React.useState<LeadOrderValue>({ lines: [], ready: false });
   const [reference, setReference] = React.useState("");
-  const [cans, setCans] = React.useState(expectedOrderCans ? String(expectedOrderCans) : "");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -86,16 +86,14 @@ export function ConfirmOrderPanel({
   );
 
   async function submit() {
-    const paise = parseRupees(value);
     setBusy(true);
     setError(null);
     let result;
     try {
       result = await confirmFirstOrder(customerId, {
         orderedOn: date,
-        valuePaise: paise ?? 0,
         reference: reference.trim(),
-        cans: parseCans(cans) ?? undefined,
+        lines: order.lines,
       });
     } finally {
       setBusy(false);
@@ -187,21 +185,6 @@ export function ConfirmOrderPanel({
           </label>
           <label className="block">
             <span className="mb-1 block text-[13px] font-medium text-ink">
-              Order value, rupees · required
-            </span>
-            <input
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              inputMode="decimal"
-              className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
-            />
-            <span className="mt-1 block text-[12px] text-muted">
-              What the order is worth. This is the figure that separates it from the
-              forecast, and every screen it feeds reads it.
-            </span>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[13px] font-medium text-ink">
               Their reference · required
             </span>
             <input
@@ -215,21 +198,10 @@ export function ConfirmOrderPanel({
               Accounts match against this.
             </span>
           </label>
-          <label className="block">
-            <span className="mb-1 block text-[13px] font-medium text-ink">
-              Quantity (cans)
-            </span>
-            <input
-              value={cans}
-              onChange={(e) => setCans(cleanWhole(e.target.value))}
-              inputMode="numeric"
-              className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
-            />
-            <span className="mt-1 block text-[12px] text-muted">
-              Carried forward from what they promised. Recorded with the confirmation and
-              never priced — nothing in MahekOne can value a can yet.
-            </span>
-          </label>
+        </div>
+
+        <div className="mt-4">
+          <LeadOrderLines customerId={customerId} orderedOn={date} onChange={setOrder} />
         </div>
 
         {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
@@ -240,12 +212,12 @@ export function ConfirmOrderPanel({
           </Button>
           <Button
             tone="danger"
-            disabled={busy || !date || !reference.trim() || !parseRupees(value)}
+            disabled={busy || !date || !reference.trim() || !order.ready}
             title={
               !date
                 ? "The day they placed it."
-                : !parseRupees(value)
-                  ? "What the order is worth. A confirmation with no value is a forecast."
+                : !order.ready
+                  ? "Every line needs a product, its cans and a price-list rate."
                   : !reference.trim()
                     ? "Their confirmation number, or the reference the office gave it."
                     : undefined
@@ -260,14 +232,3 @@ export function ConfirmOrderPanel({
   );
 }
 
-/**
- * Cans, as a whole number. The same reading `FirstOrderPanel` does, and for
- * the same reason: a can does not come in halves at this end of the funnel,
- * and "2.5" would be stored as two or three by whoever rounded it first.
- */
-function parseCans(input: string): number | null {
-  const cleaned = cleanWhole(input);
-  if (!cleaned) return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}

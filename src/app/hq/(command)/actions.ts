@@ -143,12 +143,13 @@ export async function optionsAction(kind: string, q: string): Promise<{ v: strin
   const term = q.trim();
   const like = `%${term.replace(/[%_]/g, "")}%`;
   if (kind === "product") {
-    if (term.length < 2) return [];
-    const rows = await db.execute<{ id: string; name: string }>(sql`
-      select id, name from products where active and (name ilike ${like} or similarity(name, ${term}) > 0.25)
-       order by similarity(name, ${term}) desc limit 12
-    `);
-    return rows.map((r) => ({ v: r.id, l: r.name }));
+    /* An order's product box: the whole catalogue before anything is typed. */
+    const { listActiveProducts, searchOrderProducts } = await import("@/lib/services/product-service");
+    const { productMatches } = await import("@/lib/product-match");
+    const all = await listActiveProducts();
+    const worded = term ? all.filter((p) => productMatches(term, `${p.name} ${p.subtitle ?? ""} ${p.brand ?? ""}`)) : all;
+    const rows = term.length < 2 ? worded : await searchOrderProducts(term);
+    return rows.map((r) => ({ v: r.productId, l: r.name }));
   }
   if (kind === "staff" || kind === "caller" || kind === "salesman") {
     const app = kind === "caller" ? "crm" : kind === "salesman" ? "field" : null;
