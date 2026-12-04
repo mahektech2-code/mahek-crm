@@ -1,5 +1,5 @@
 import "server-only";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import {
@@ -10,9 +10,13 @@ import {
 import { scopeCovers } from "@/lib/sales-gate";
 import {
   ledgerTotals,
+  monthOfDay,
+  payablePaise,
+  touchesMonth,
   type LedgerLine,
   type LedgerLineState,
   type LedgerPayout,
+  type LedgerPeriod,
   type LedgerTotals,
 } from "@/lib/engines/expense-ledger";
 import { expenseLines, type ExpenseLineRow } from "./expense-claims-service";
@@ -22,8 +26,8 @@ import { managerScope, onlyMine } from "./sales-service";
  * THE EXPENSE LEDGER, read.
  *
  * Two questions, two functions. The team view asks "who is owed what" and
- * reads every line and payout of everybody in scope, lean, because a balance
- * is all-time — a payout in October settles a September fare. The person view
+ * reads every line and payout of everybody in scope, lean, and lets the engine
+ * settle each month on its own. The person view
  * asks "explain his money" and reads one salesman's whole history in full:
  * each line with its bills, the decision and its remark, and everything the
  * policy said about it.
@@ -33,7 +37,7 @@ import { managerScope, onlyMine } from "./sales-service";
  * the claims list, the salary screen and the handset make.
  * ------------------------------------------------------------------------- */
 
-export type Period = { from: string; to: string } | null;
+export type Period = LedgerPeriod;
 
 export type PayoutRow = LedgerPayout & {
   userId: string;
@@ -50,19 +54,17 @@ export type PayoutRow = LedgerPayout & {
 export type LedgerTeamRow = {
   userId: string;
   userName: string;
-  /** The period's own figures — what was spent and decided in it. */
+  /** The period's own figures, each month settled on its own. */
   period: LedgerTotals;
-  /** All-time: what he is owed now, and any advance. */
-  balance: LedgerTotals;
+  /** The latest payment that settles a month of the period. */
   lastPaidOn: string | null;
 };
 
-const inPeriod = (day: string, p: Period) =>
-  !p || (day >= p.from && day <= p.to);
+type Executor = Pick<typeof db, "execute">;
 
-async function leanLines() {
-  const scope = await managerScope();
-  return db.execute<{
+/** The columns the engine needs, for whichever lines `where` picks. */
+async function readLines(ex: Executor, where: SQL) {
+  return ex.execute<{
     id: string;
     userId: string;
     userName: string;
@@ -86,8 +88,40 @@ async function leanLines() {
       from mbos_expenses e
       join users u on u.id = e.user_id
      where e.superseded_by_id is null
-       ${onlyMine(scope, "e.user_id")}
+       ${where}
   `);
+}
+
+async function leanLines() {
+  const scope = await managerScope();
+  return readLines(db, onlyMine(scope, "e.user_id"));
+}
+
+/**
+ * What ONE MONTH still owes ONE PERSON — the ceiling a payment is held to.
+ * Read through the transaction that is about to write, behind its lock.
+ */
+export async function monthDuePaise(
+  ex: Executor,
+  userId: string,
+  month: string,
+): Promise<number> {
+  const lines = await readLines(
+    ex,
+    sql`and e.user_id = ${userId} and to_char(e.expense_date, 'YYYY-MM') = ${month}`,
+  );
+  const [paid] = await ex.execute<{ paise: number | string }>(sql`
+    select coalesce(sum(m.amount_paise), 0) as paise
+      from mbos_expense_payout_months m
+      join mbos_expense_payouts p on p.id = m.payout_id
+     where p.user_id = ${userId} and p.voided_at is null
+       and m.month = ${`${month}-01`}::date
+  `);
+  const payable = lines
+    .map(toLedgerLine)
+    .filter((l) => monthOfDay(l.day) === month)
+    .reduce((n, l) => n + payablePaise(l), 0);
+  return Math.max(0, payable - Number(paid.paise));
 }
 
 function toLedgerLine(r: {
@@ -128,6 +162,7 @@ async function payoutRows(userId?: string): Promise<PayoutRow[]> {
     voidedByName: string | null;
     voidedAt: string | null;
     voidReason: string | null;
+    months: { month: string; amountPaise: number | string }[] | string;
   }>(sql`
     select p.id, p.user_id as "userId", p.paid_on::text as "paidOn", p.amount_paise as "amountPaise",
            p.mode, p.reference, p.note,
@@ -135,7 +170,12 @@ async function payoutRows(userId?: string): Promise<PayoutRow[]> {
            to_char(p.recorded_at at time zone ${APP_TIMEZONE}, 'YYYY-MM-DD"T"HH24:MI') as "recordedAt",
            vb.name as "voidedByName",
            to_char(p.voided_at at time zone ${APP_TIMEZONE}, 'YYYY-MM-DD"T"HH24:MI') as "voidedAt",
-           p.void_reason as "voidReason"
+           p.void_reason as "voidReason",
+           coalesce((select json_agg(json_build_object(
+                              'month', to_char(m.month, 'YYYY-MM'),
+                              'amountPaise', m.amount_paise) order by m.month)
+                       from mbos_expense_payout_months m
+                      where m.payout_id = p.id), '[]'::json) as months
       from mbos_expense_payouts p
       left join users rb on rb.id = p.recorded_by_id
       left join users vb on vb.id = p.voided_by_id
@@ -148,10 +188,14 @@ async function payoutRows(userId?: string): Promise<PayoutRow[]> {
     ...r,
     amountPaise: Number(r.amountPaise),
     voided: r.voidedAt !== null,
+    months: (typeof r.months === "string"
+      ? (JSON.parse(r.months) as { month: string; amountPaise: number }[])
+      : r.months
+    ).map((m) => ({ month: m.month, amountPaise: Number(m.amountPaise) })),
   }));
 }
 
-/** Everybody in scope with a line or a payout: the period's figures and the balance. */
+/** Everybody in scope with something in the period. */
 export async function expenseLedgerTeam(
   period: Period,
 ): Promise<LedgerTeamRow[]> {
@@ -186,25 +230,21 @@ export async function expenseLedgerTeam(
   return [...byUser.entries()]
     .map(([userId, s]) => {
       const counted = s.payouts
-        .filter((p) => !p.voided)
+        .filter(
+          (p) =>
+            !p.voided && p.months.some((m) => touchesMonth(period, m.month)),
+        )
         .map((p) => p.paidOn)
         .sort();
       return {
         userId,
         userName: names.get(userId) ?? "Unknown",
-        period: ledgerTotals(
-          s.lines.filter((l) => inPeriod(l.day, period)),
-          s.payouts.filter((p) => inPeriod(p.paidOn, period)),
-        ),
-        balance: ledgerTotals(s.lines, s.payouts),
+        period: ledgerTotals(s.lines, s.payouts, period),
         lastPaidOn: counted.at(-1) ?? null,
       };
     })
     .filter(
       (r) =>
-        r.balance.duePaise > 0 ||
-        r.balance.advancePaise > 0 ||
-        r.balance.pendingCount > 0 ||
         r.period.claimedCount + r.period.allowanceCount > 0 ||
         r.period.paidPaise > 0,
     );

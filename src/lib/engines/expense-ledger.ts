@@ -6,17 +6,20 @@
  * the reimbursements actually handed over (`mbos_expense_payouts`). Nothing is
  * stored beside them, so nothing can disagree with them.
  *
- * A PAYOUT IS PAID AGAINST THE BALANCE, never against one bill. That is how
- * reimbursement works here — one transfer at the end of the week covers a
- * dozen fares and a hotel — and pinning each transfer to lines would make the
- * ordinary case a chore. Which lines a payout covered is then worked out
- * OLDEST FIRST, the same rule the receivables ledger uses, so the per-line
- * "paid / part paid / unpaid" is a reading of the balance rather than a second
- * record of it. A line approved late slots into its own date; the allocation
- * is re-derived on every read, so it can never drift.
+ * EVERY MONTH SETTLES ON ITS OWN. A line belongs to the month of the day the
+ * money was spent, whenever it was decided or paid. A payment records which
+ * month it settles (`mbos_expense_payout_months`), and money for one month
+ * never reduces another: not what is owed, and not an excess either, which
+ * stays on its own month as an advance.
+ *
+ * A PAYOUT IS PAID AGAINST A MONTH'S BALANCE, never against one bill. Which
+ * lines of that month it covered is worked out OLDEST FIRST on every read, so
+ * the per-line "paid / part paid / unpaid" is a reading of the month's balance
+ * rather than a second record of it.
  *
  * Pure, like every engine: no I/O, no clock.
  */
+import { endOfMonth } from "@/lib/business-date";
 
 export type LedgerLineState =
   | "allowance"
@@ -48,7 +51,33 @@ export type LedgerPayout = {
   amountPaise: number;
   /** A voided payout is shown and never counted. */
   voided: boolean;
+  /** The months it settles. Together they are the whole of `amountPaise`. */
+  months: MonthShare[];
 };
+
+export type MonthShare = {
+  /** `YYYY-MM`. */
+  month: string;
+  amountPaise: number;
+};
+
+/** Inclusive `YYYY-MM-DD` bounds; null is all time. */
+export type LedgerPeriod = { from: string; to: string } | null;
+
+export const monthOfDay = (day: string): string => day.slice(0, 7);
+
+/** Every day of the month is inside the period. */
+export function coversMonth(p: LedgerPeriod, month: string): boolean {
+  return !p || (p.from <= `${month}-01` && p.to >= endOfMonth(month));
+}
+
+/** Some day of the month is inside the period. */
+export function touchesMonth(p: LedgerPeriod, month: string): boolean {
+  return !p || (p.from <= endOfMonth(month) && p.to >= `${month}-01`);
+}
+
+const dayInside = (p: LedgerPeriod, day: string) =>
+  !p || (day >= p.from && day <= p.to);
 
 /** What the line is worth to him once decided — 0 while waiting or refused. */
 export function payablePaise(l: LedgerLine): number {
@@ -101,29 +130,43 @@ function lineOrder(a: LedgerLine, b: LedgerLine): number {
 export type PayStatus = "paid" | "part_paid" | "unpaid" | "nothing_to_pay";
 
 export type Allocation = {
-  /** How much of each payable line the payouts have covered. */
+  /** How much of each payable line its own month's payments have covered. */
   paidByLine: Map<string, number>;
-  /** Paid beyond everything payable — an advance against what is still waiting. */
-  advancePaise: number;
+  /** Paid beyond what is payable, month by month. Never carried across. */
+  advanceByMonth: Map<string, number>;
 };
 
-/** Spread every counted payout over the payable lines, oldest first. */
+/** What the counted payouts put against each month. */
+export function paidByMonth(payouts: LedgerPayout[]): Map<string, number> {
+  const months = new Map<string, number>();
+  for (const p of payouts) {
+    if (p.voided) continue;
+    for (const s of p.months)
+      months.set(s.month, (months.get(s.month) ?? 0) + s.amountPaise);
+  }
+  return months;
+}
+
+/** Spread each month's payments over that month's payable lines, oldest first. */
 export function allocatePayouts(
   lines: LedgerLine[],
   payouts: LedgerPayout[],
 ): Allocation {
-  let left = payouts
-    .filter((p) => !p.voided)
-    .reduce((n, p) => n + p.amountPaise, 0);
+  const left = paidByMonth(payouts);
   const paidByLine = new Map<string, number>();
   for (const l of [...lines].sort(lineOrder)) {
     const owed = payablePaise(l);
     if (owed <= 0) continue;
-    const take = Math.min(owed, Math.max(0, left));
+    const month = monthOfDay(l.day);
+    const available = left.get(month) ?? 0;
+    const take = Math.min(owed, available);
     paidByLine.set(l.id, take);
-    left -= take;
+    if (take) left.set(month, available - take);
   }
-  return { paidByLine, advancePaise: Math.max(0, left) };
+  return {
+    paidByLine,
+    advanceByMonth: new Map([...left].filter(([, n]) => n > 0)),
+  };
 }
 
 export function payStatusOf(l: LedgerLine, alloc: Allocation): PayStatus {
@@ -159,24 +202,31 @@ export type LedgerTotals = {
   allowanceCount: number;
   /** Approved + allowances: what he is owed in all. */
   payablePaise: number;
-  /** Reimbursements handed over (voided ones never count). */
+  /** Paid against the period's own lines, whenever it was handed over. */
   paidPaise: number;
-  /** Owed and not yet paid. */
+  /** Owed on the period's lines and not yet paid. */
   duePaise: number;
-  /** Paid beyond what is owed. */
+  /** Paid beyond what a month is owed; stays on that month. */
   advancePaise: number;
 };
 
 /**
- * Totals over the lines and payouts GIVEN. Narrow both to a period for the
- * period's figures; pass everything for the balance. `due` and `advance` are
- * only meaningful over everything — a payout in October settles a September
- * fare — which is why the screens take the balance from an all-time call.
+ * The figures for one period. Give it EVERY line and payout he has and say
+ * which period: it never narrows by the day a payment was made, because what
+ * a payment counts towards is the month it settles.
+ *
+ * `paid` and `due` are read line by line, so a day or a week shows only what
+ * belongs to the expenses dated in it. A whole month inside the period also
+ * counts its excess, so a month view shows everything paid against it. A
+ * range or all time adds the months up and never nets one against another.
  */
 export function ledgerTotals(
-  lines: LedgerLine[],
+  allLines: LedgerLine[],
   payouts: LedgerPayout[],
+  period: LedgerPeriod = null,
 ): LedgerTotals {
+  const alloc = allocatePayouts(allLines, payouts);
+  const lines = allLines.filter((l) => dayInside(period, l.day));
   const t: LedgerTotals = {
     claimedPaise: 0,
     claimedCount: 0,
@@ -199,7 +249,11 @@ export function ledgerTotals(
     advancePaise: 0,
   };
   for (const l of lines) {
-    t.payablePaise += payablePaise(l);
+    const owed = payablePaise(l);
+    const paid = alloc.paidByLine.get(l.id) ?? 0;
+    t.payablePaise += owed;
+    t.paidPaise += paid;
+    t.duePaise += owed - paid;
     if (l.allowance) {
       t.allowancePaise += l.claimedPaise;
       t.allowanceCount += 1;
@@ -226,86 +280,112 @@ export function ledgerTotals(
       if (l.state === "partially_approved") t.partCount += 1;
     }
   }
-  t.paidPaise = payouts
-    .filter((p) => !p.voided)
-    .reduce((n, p) => n + p.amountPaise, 0);
-  t.duePaise = Math.max(0, t.payablePaise - t.paidPaise);
-  t.advancePaise = Math.max(0, t.paidPaise - t.payablePaise);
+  for (const [month, extra] of alloc.advanceByMonth) {
+    if (!coversMonth(period, month)) continue;
+    t.advancePaise += extra;
+    t.paidPaise += extra;
+  }
   return t;
 }
 
 export type StatementEntry =
   | {
       kind: "line";
+      month: string;
+      day: string;
       line: LedgerLine;
       creditPaise: number;
       balancePaise: number;
     }
   | {
       kind: "payout";
+      month: string;
+      day: string;
       payout: LedgerPayout;
+      /** The part of the payment that settles this month. */
+      sharePaise: number;
       debitPaise: number;
       balancePaise: number;
     };
 
 /**
- * The statement: every line and every payout in date order, with the balance
- * he is owed after each. A line counts at what it is PAYABLE — a waiting or
- * refused line moves nothing, and is still listed so the statement explains
- * itself. On one day lines come before payouts: the fare is spent before it
- * is repaid. A voided payout is listed and moves nothing.
+ * The statement, month by month: each month's lines and the payments that
+ * settle it, in date order, with what that month is still owed after each. THE
+ * BALANCE STARTS AGAIN EVERY MONTH. A payment appears in each month it
+ * settles, for that month's share, under the day it was actually made. A line
+ * counts at what it is PAYABLE — a waiting or refused line moves nothing, and
+ * is still listed so the statement explains itself. On one day lines come
+ * before payments. A voided payment is listed and moves nothing.
  */
 export function statement(
   lines: LedgerLine[],
   payouts: LedgerPayout[],
 ): StatementEntry[] {
   type Item = {
+    month: string;
     day: string;
     rank: number;
     key: string;
     line?: LedgerLine;
     payout?: LedgerPayout;
+    share?: number;
   };
   const items: Item[] = [
     ...lines.map((l) => ({
+      month: monthOfDay(l.day),
       day: l.day,
       rank: 0,
       key: `${l.loggedAt ?? ""}|${l.id}`,
       line: l,
     })),
-    ...payouts.map((p) => ({ day: p.paidOn, rank: 1, key: p.id, payout: p })),
+    ...payouts.flatMap((p) =>
+      p.months.map((m) => ({
+        month: m.month,
+        day: p.paidOn,
+        rank: 1,
+        key: p.id,
+        payout: p,
+        share: m.amountPaise,
+      })),
+    ),
   ];
-  items.sort((a, b) =>
-    a.day !== b.day
-      ? a.day < b.day
-        ? -1
-        : 1
-      : a.rank !== b.rank
-        ? a.rank - b.rank
-        : a.key < b.key
-          ? -1
-          : a.key > b.key
-            ? 1
-            : 0,
+  const by = <T extends string | number>(a: T, b: T) =>
+    a < b ? -1 : a > b ? 1 : 0;
+  items.sort(
+    (a, b) =>
+      by(a.month, b.month) ||
+      by(a.day, b.day) ||
+      by(a.rank, b.rank) ||
+      by(a.key, b.key),
   );
   let balance = 0;
+  let month = "";
   return items.map((it) => {
+    if (it.month !== month) {
+      month = it.month;
+      balance = 0;
+    }
     if (it.line) {
       const credit = payablePaise(it.line);
       balance += credit;
       return {
         kind: "line",
+        month,
+        day: it.day,
         line: it.line,
         creditPaise: credit,
         balancePaise: balance,
       };
     }
     const p = it.payout!;
-    const debit = p.voided ? 0 : p.amountPaise;
+    const debit = p.voided ? 0 : it.share!;
     balance -= debit;
     return {
       kind: "payout",
+      month,
+      day: it.day,
       payout: p,
+      sharePaise: it.share!,
       debitPaise: debit,
       balancePaise: balance,
     };

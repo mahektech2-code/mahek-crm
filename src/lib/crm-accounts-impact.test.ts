@@ -29,6 +29,7 @@ import {
   focusCustomers,
   mbosCourseProgress,
   mbosCourses,
+  mbosExpensePayoutMonths,
   mbosExpensePayouts,
   mbosSamples,
   orders,
@@ -341,7 +342,10 @@ test("Sales Dashboard: a course withdrawn keeps the progress, a voided payment n
   assert.ok(c.items.some((i) => /finished/.test(i.label) && i.count === 1), where(c.items));
 
   const payout = id("exp");
-  await db.insert(mbosExpensePayouts).values({ id: payout, userId: admin.id, paidOn: TODAY, amountPaise: 3_200_00 });
+  await db.transaction(async (tx) => {
+    await tx.insert(mbosExpensePayouts).values({ id: payout, userId: admin.id, paidOn: TODAY, amountPaise: 3_200_00 });
+    await tx.insert(mbosExpensePayoutMonths).values({ payoutId: payout, month: `${TODAY.slice(0, 7)}-01`, amountPaise: 3_200_00 });
+  });
   const v = await body(expensePayoutVoidImpact, payout);
   assert.equal(v.confirmWord, "VOID");
   assert.ok(v.items.some((i) => /balance/.test(i.label) && i.effect === "changed"), where(v.items));

@@ -42,11 +42,11 @@ export const metadata = {
 /**
  * THE EXPENSE LEDGER, one row per salesman.
  *
- * The month's figures — what he claimed, what was allowed, what was refused or
- * cut, what is still waiting, what the work log earned him, what was paid —
- * beside the one figure that is never a month's: what he is OWED NOW. A
- * payout in October settles a September fare, so "due" is always all-time,
- * and the column says so. A name opens his full statement.
+ * The period's figures — what he claimed, what was allowed, what was refused or
+ * cut, what is still waiting, what the work log earned him, what was paid
+ * against those expenses and what is still owed on them. Every month settles on
+ * its own, so nothing from another month is mixed in. Pay is offered on a month
+ * view with something owed. A name opens his full statement.
  */
 const KEYS = [
   "period",
@@ -89,8 +89,10 @@ export default async function Page({
   )
     ? query.show!
     : "all";
-  const owed = all.filter((r) => r.balance.duePaise > 0);
-  const waiting = all.filter((r) => r.balance.pendingCount > 0);
+  /* Pay settles one named month, so only a month view offers it. */
+  const payMonth = period.kind === "month" ? period.from!.slice(0, 7) : null;
+  const owed = all.filter((r) => r.period.duePaise > 0);
+  const waiting = all.filter((r) => r.period.pendingCount > 0);
   const refusedSome = all.filter((r) => r.period.disallowedPaise > 0);
   const paidSome = all.filter((r) => r.period.paidPaise > 0);
   const rows =
@@ -214,7 +216,7 @@ export default async function Page({
           },
           {
             label: "Owed now",
-            value: inrExact(sum((r) => r.balance.duePaise)),
+            value: inrExact(sum((r) => r.period.duePaise)),
             sub: `to ${plural(owed.length, "salesman", "salesmen")}`,
             tone: owed.length ? "warn" : undefined,
           },
@@ -362,13 +364,13 @@ export default async function Page({
               <Cell align="right">{inrExact(r.period.paidPaise)}</Cell>
               <Cell align="right">
                 <span
-                  className={`font-semibold ${r.balance.duePaise ? "text-ink" : "text-muted"}`}
+                  className={`font-semibold ${r.period.duePaise ? "text-ink" : "text-muted"}`}
                 >
-                  {inrExact(r.balance.duePaise)}
+                  {inrExact(r.period.duePaise)}
                 </span>
-                {r.balance.advancePaise ? (
+                {r.period.advancePaise ? (
                   <span className="block text-[12px] text-warn-ink">
-                    {inrExact(r.balance.advancePaise)} advance
+                    {inrExact(r.period.advancePaise)} advance
                   </span>
                 ) : null}
               </Cell>
@@ -380,11 +382,14 @@ export default async function Page({
                 )}
               </Cell>
               <Cell align="right">
-                {canPay ? (
+                {canPay && payMonth && r.period.duePaise > 0 ? (
                   <RecordPayment
+                    key={payMonth}
                     userId={r.userId}
                     who={r.userName}
-                    duePaise={r.balance.duePaise}
+                    duePaise={r.period.duePaise}
+                    month={payMonth}
+                    monthName={period.label}
                     today={now}
                     size="sm"
                     tone="default"
@@ -397,10 +402,9 @@ export default async function Page({
         </Table>
       )}
       <p className="mt-3 text-[12px] text-muted">
-        Claimed, approved, refused, waiting, allowances and paid are for{" "}
-        {period.label}. Owed now is everything approved and earned to date, less
-        everything paid to date — a payment this month can settle last
-        month&apos;s expenses.
+        Every figure is for {period.label}. Paid and Owed now count only the
+        expenses dated in it, whenever the money was handed over — each month is
+        settled on its own. Open one month to record a payment.
       </p>
     </div>
   );
@@ -414,5 +418,5 @@ const COLUMNS: SortColumns<LedgerTeamRow> = {
   pending: (r) => r.period.pendingPaise,
   allowance: (r) => r.period.allowancePaise,
   paid: (r) => r.period.paidPaise,
-  due: (r) => r.balance.duePaise,
+  due: (r) => r.period.duePaise,
 };

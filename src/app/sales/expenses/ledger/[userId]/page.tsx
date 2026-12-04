@@ -17,6 +17,9 @@ import {
   eligibilityOf,
   ledgerTotals,
   payStatusOf,
+  coversMonth,
+  monthOfDay,
+  touchesMonth,
   payablePaise,
   disallowedPaise,
   statement,
@@ -66,9 +69,10 @@ export const metadata = {
  * Every expense he logged and every allowance he earned, each with what he
  * asked for, what the policy allows and why, what his manager decided and
  * said, and whether it has been paid — and every payment handed over, in
- * date order, with what he is owed after each. The balance is all-time; a
- * month or a chip only narrows which rows are drawn, never the balance
- * beside them.
+ * date order, with what that month is still owed after each. Every month
+ * settles on its own and its balance starts again; a payment that settled two
+ * months is listed in both, for each one's share. A chip only narrows which
+ * rows are drawn, never the balance beside them.
  */
 const SHOWS = [
   "all",
@@ -109,6 +113,10 @@ export default async function Page({
   const me = await requireUser();
   const period = readPeriod(query, now);
   const from = period.from;
+  const range =
+    period.from && period.to ? { from: period.from, to: period.to } : null;
+  /* Pay settles one named month, so only a month view offers it. */
+  const payMonth = period.kind === "month" ? period.from!.slice(0, 7) : null;
   const inPeriod = (day: string) => inPeriodOf(period, day);
   const lineFilters: LineFilters = {
     kind: query.kind,
@@ -133,17 +141,18 @@ export default async function Page({
   const rowsById = new Map(ledger.lines.map((r) => [r.id, r]));
   const lines = ledger.lines.map(ledgerLineOf);
   const alloc = allocatePayouts(lines, ledger.payouts);
-  const balance = ledgerTotals(lines, ledger.payouts);
-  const periodLines = lines.filter((l) => inPeriod(l.day));
-  const periodPayouts = ledger.payouts.filter((p) => inPeriod(p.paidOn));
-  const t = ledgerTotals(periodLines, periodPayouts);
+  const t = ledgerTotals(lines, ledger.payouts, range);
+  /* A payment counts in the period by the month it settles, not the day made. */
+  const periodPayments = ledger.payouts.filter(
+    (p) => !p.voided && p.months.some((m) => touchesMonth(range, m.month)),
+  );
 
   const entries = statement(lines, ledger.payouts);
+  /* Only a period that starts mid-month has anything before it: a month's
+     balance starts at nothing. */
   const opening = from
     ? (entries
-        .filter(
-          (e) => (e.kind === "line" ? e.line.day : e.payout.paidOn) < from,
-        )
+        .filter((e) => e.month === monthOfDay(from) && e.day < from)
         .at(-1)?.balancePaise ?? 0)
     : 0;
 
@@ -151,7 +160,7 @@ export default async function Page({
      leaves the view while any of them is on; the balance column still reads
      the whole statement, so it never changes with a filter. */
   const inView = entries.filter((e) => {
-    if (e.kind === "payout") return !narrowed && inPeriod(e.payout.paidOn);
+    if (e.kind === "payout") return !narrowed && coversMonth(range, e.month);
     return (
       inPeriod(e.line.day) && matchesLine(rowsById.get(e.line.id)!, lineFilters)
     );
@@ -169,11 +178,6 @@ export default async function Page({
   });
   const here = `/sales/expenses/ledger/${userId}`;
   const label = period.noun;
-  const unpaidTotal = lines.reduce(
-    (n, l) =>
-      n + Math.max(0, payablePaise(l) - (alloc.paidByLine.get(l.id) ?? 0)),
-    0,
-  );
 
   return (
     <div className="p-6">
@@ -215,33 +219,36 @@ export default async function Page({
       <ExpenseTabs current="ledger" query={{ ...query, who: userId }} />
 
       <Banner
-        tone={balance.duePaise > 0 ? "warn" : "info"}
+        tone={t.duePaise > 0 ? "warn" : "info"}
         action={
-          canPay ? (
+          canPay && payMonth && t.duePaise > 0 ? (
             <RecordPayment
+              key={payMonth}
               userId={userId}
               who={ledger.userName}
-              duePaise={balance.duePaise}
+              duePaise={t.duePaise}
+              month={payMonth}
+              monthName={period.label}
               today={now}
             />
           ) : undefined
         }
         title={
-          balance.advancePaise > 0
-            ? `${inrExact(balance.advancePaise)} paid in advance`
-            : balance.duePaise > 0
-              ? `${inrExact(balance.duePaise)} owed to ${ledger.userName} now`
-              : `Nothing owed to ${ledger.userName} now`
+          t.duePaise > 0
+            ? `${inrExact(t.duePaise)} owed to ${ledger.userName} for ${period.label}`
+            : t.advancePaise > 0
+              ? `${inrExact(t.advancePaise)} paid in advance for ${period.label}`
+              : `Nothing owed to ${ledger.userName} for ${period.label}`
         }
         body={
           <>
-            {inrExact(balance.payablePaise)} approved and earned to date,{" "}
-            {inrExact(balance.paidPaise)} paid.
-            {balance.pendingCount
-              ? ` ${plural(balance.pendingCount, "expense")} worth ${inrExact(balance.pendingPaise)} still waiting for a decision — not counted until approved.`
+            {inrExact(t.payablePaise)} approved and earned,{" "}
+            {inrExact(t.paidPaise)} paid against it.
+            {t.pendingCount
+              ? ` ${plural(t.pendingCount, "expense")} worth ${inrExact(t.pendingPaise)} still waiting for a decision — not counted until approved.`
               : ""}
-            {balance.advancePaise > 0
-              ? " The advance is set against expenses as they are approved."
+            {t.advancePaise > 0
+              ? " An advance stays on its own month."
               : ""}
           </>
         }
@@ -286,10 +293,7 @@ export default async function Page({
           {
             label: `Paid ${label}`,
             value: inrExact(t.paidPaise),
-            sub: plural(
-              periodPayouts.filter((p) => !p.voided).length,
-              "payment",
-            ),
+            sub: plural(t.paidPaise ? periodPayments.length : 0, "payment"),
           },
         ]}
       />
@@ -388,8 +392,9 @@ export default async function Page({
           {drawn.map((e, i) =>
             e.kind === "payout" ? (
               <PayoutRowView
-                key={e.payout.id}
+                key={`${e.payout.id}:${e.month}`}
                 payout={ledger.payouts.find((p) => p.id === e.payout.id)!}
+                share={e.sharePaise}
                 balance={e.balancePaise}
                 striped={i % 2 === 1}
                 canVoid={canPay}
@@ -408,7 +413,7 @@ export default async function Page({
               />
             ),
           )}
-          {from && !narrowed && (show === "all" || show === "payments") ? (
+          {from && !from.endsWith("-01") && !narrowed && (show === "all" || show === "payments") ? (
             <Row striped={drawn.length % 2 === 1}>
               <Cell>{shortDate(from)}</Cell>
               <Cell colSpan={6}>
@@ -426,12 +431,13 @@ export default async function Page({
         </Table>
       )}
       <p className="mt-3 text-[12px] text-muted">
-        Newest first. Balance is what he was owed after each entry — approved
-        expenses and allowances add to it, payments take from it; a waiting or
-        refused expense moves nothing. Payments settle the oldest approved
+        Newest first. Balance is what that month was still owed after each entry
+        and starts again each month — approved expenses and allowances add to
+        it, payments for that month take from it; a waiting or refused expense
+        moves nothing. A month&apos;s payments settle its oldest approved
         expenses first
-        {unpaidTotal
-          ? `; ${inrExact(unpaidTotal)} of approved money is not paid yet`
+        {t.duePaise
+          ? `; ${inrExact(t.duePaise)} of approved money is not paid yet`
           : ""}
         .
       </p>
@@ -751,11 +757,14 @@ function DecisionView({ row }: { row: ExpenseLineRow }) {
 
 function PayoutRowView({
   payout,
+  share,
   balance,
   striped,
   canVoid,
 }: {
   payout: PayoutRow;
+  /** What of this payment settles the month the row sits in. */
+  share: number;
   balance: number;
   striped: boolean;
   canVoid: boolean;
@@ -807,8 +816,13 @@ function PayoutRowView({
         <span
           className={`tabular-nums font-medium ${payout.voided ? "text-muted line-through" : "text-ink"}`}
         >
-          − {inrExact(payout.amountPaise)}
+          − {inrExact(share)}
         </span>
+        {share !== payout.amountPaise ? (
+          <span className="block text-[12px] text-muted">
+            of {inrExact(payout.amountPaise)}
+          </span>
+        ) : null}
         {payout.voided ? (
           <span className="block text-[12px] text-muted">Not counted</span>
         ) : null}

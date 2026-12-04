@@ -1,6 +1,8 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { monthLabel } from "@/lib/format";
+import { monthDuePaise } from "@/lib/services/expense-ledger-service";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { and, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
@@ -23,6 +25,7 @@ import {
   mbosDeletions,
   mbosDocuments,
   mbosExpenses,
+  mbosExpensePayoutMonths,
   mbosExpensePayouts,
   mbosHolidays,
   mbosHolidayAssignments,
@@ -1086,6 +1089,8 @@ export async function canRecordExpensePayouts(): Promise<boolean> {
 const payoutSchema = z.object({
   userId: z.string().min(1),
   amountPaise: z.number().int().positive("The amount has to be more than ₹0."),
+  /** The month of the expenses this settles. */
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Pick the month this payment settles."),
   paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the day it was paid."),
   mode: z.string().trim().max(60).optional(),
   reference: z.string().trim().max(120).optional(),
@@ -1093,13 +1098,13 @@ const payoutSchema = z.object({
 });
 
 /**
- * RECORD MONEY HANDED OVER against a salesman's expense balance.
+ * RECORD MONEY HANDED OVER against ONE MONTH of a salesman's expenses.
  *
- * Paid against the balance, never against one expense — the ledger works out
- * which lines it covered, oldest first. Paying more than is owed is allowed
- * and shown as an advance, because an advance before a tour is ordinary; a day
- * in the future is not, because a payout that has not happened is a plan.
- * Same gate as deciding an expense, and only for somebody in your team.
+ * Paid against the month's balance, never against one expense — the ledger
+ * works out which of its lines it covered, oldest first. Never more than that
+ * month still owes: nothing carries to another month, so an excess would only
+ * sit there. A day in the future is refused too, because a payout that has not
+ * happened is a plan. Same gate as deciding an expense, and only for somebody in your team.
  */
 export async function recordExpensePayout(input: z.input<typeof payoutSchema>): Promise<Result<{ id: string }>> {
   try {
@@ -1111,16 +1116,33 @@ export async function recordExpensePayout(input: z.input<typeof payoutSchema>): 
     if (p.paidOn > (await today())) return err("A payment cannot be dated in the future.", "validation");
 
     const id = gen("mbpay");
-    await db.insert(mbosExpensePayouts).values({
-      id,
-      userId: p.userId,
-      paidOn: p.paidOn,
-      amountPaise: p.amountPaise,
-      mode: p.mode || null,
-      reference: p.reference || null,
-      note: p.note || null,
-      recordedById: user.id,
+    /* The lock is per person, so two presses — or two managers — cannot both
+       read the same balance and pay it twice. */
+    const refusal = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"expense-payout:" + p.userId}))`);
+      const due = await monthDuePaise(tx, p.userId, p.month);
+      const named = `${monthLabel(p.month)} ${p.month.slice(0, 4)}`;
+      if (due <= 0) return `Nothing is owed for ${named}.`;
+      if (p.amountPaise > due)
+        return `Only ₹${(due / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} is owed for ${named}.`;
+      await tx.insert(mbosExpensePayouts).values({
+        id,
+        userId: p.userId,
+        paidOn: p.paidOn,
+        amountPaise: p.amountPaise,
+        mode: p.mode || null,
+        reference: p.reference || null,
+        note: p.note || null,
+        recordedById: user.id,
+      });
+      await tx.insert(mbosExpensePayoutMonths).values({
+        payoutId: id,
+        month: `${p.month}-01`,
+        amountPaise: p.amountPaise,
+      });
+      return null;
     });
+    if (refusal) return err(refusal, "conflict");
     await db.insert(auditLog).values({
       id: gen("aud"),
       actorId: user.id,
