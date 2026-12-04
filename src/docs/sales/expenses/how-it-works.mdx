@@ -77,7 +77,7 @@ The Sales Dashboard's **Expense policy** page shows any active policy in plain w
 | Missing proof | Missing a bill | A claim above the proof threshold has no bill. |
 | Over a cap | To check | A claim exceeds the limit for its kind. |
 | Over the daily km ceiling | To check | More kilometres in a day than the policy calls normal. |
-| GPS and odometer disagree | To check | Beyond the policy's variance. |
+| GPS and odometer disagree | To check | Beyond the policy's variance, and at least <Setting k="expenses.odometerVarianceMinMetres" /> metres apart. |
 | Typed distance disagrees | To check | A hand-typed distance against what was measured. |
 | Unpriced mode / unpriced hotel | To check | The policy names no rate — so nothing is paid, and the flag is the only thing saying so. |
 | Possible duplicate | Missing a bill / to check / note | A bill that looks like one already claimed — by number, amount, date. |
@@ -99,7 +99,7 @@ Answering a flag — **Allow**, **Corrected** or **Refuse** — always needs a s
 
 ## Settings that change this
 
-<SettingsTable keys={["expenses.duplicateWindowDays", "expenses.anomalyLookbackDays", "expenses.anomalyMinHistoryDays", "expenses.gpsMinCoveragePct", "expenses.gpsRoadFactorBps", "expenses.odometerPhotoRandomPct", "expenses.trendMonths"]} />
+<SettingsTable keys={["expenses.duplicateWindowDays", "expenses.anomalyLookbackDays", "expenses.anomalyMinHistoryDays", "expenses.gpsMinCoveragePct", "expenses.gpsRoadFactorBps", "expenses.odometerVarianceMinMetres", "expenses.odometerPhotoRandomPct", "expenses.trendMonths"]} />
 
 ## Where the code and the intent disagree today
 

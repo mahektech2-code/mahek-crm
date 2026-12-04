@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   duplicateCandidates,
+  dropSmallDistanceGaps,
   kmAnomalies,
   median,
   ownerAlerts,
@@ -158,6 +159,34 @@ describe("abnormal distance and spending", () => {
       bands,
     );
     assert.equal(out[0]!.kind, "gps_odometer_variance");
+  });
+
+  test("a few hundred metres between the meter and the track is not a finding", () => {
+    const drift = kmAnomalies(
+      { totalMetres: 0, gpsMetres: 300, odometerMetres: 0 },
+      { dailyMetres: [] },
+      bands,
+    );
+    assert.equal(drift.length, 1);
+    assert.deepEqual(dropSmallDistanceGaps(drift, 1000), []);
+  });
+
+  test("a gap of a kilometre or more is still a finding, printed to one decimal", () => {
+    const out = dropSmallDistanceGaps(
+      kmAnomalies({ totalMetres: 0, gpsMetres: 1_400, odometerMetres: 0 }, { dailyMetres: [] }, bands),
+      1000,
+    );
+    assert.equal(out.length, 1);
+    assert.match(out[0]!.message, /0.0 km across the day and the track says 1.4 km/);
+  });
+
+  test("the floor touches no other kind of finding", () => {
+    const over = kmAnomalies(
+      { totalMetres: 420_000, gpsMetres: null, odometerMetres: null },
+      { dailyMetres: [] },
+      bands,
+    );
+    assert.deepEqual(dropSmallDistanceGaps(over, 1000), over);
   });
 
   test("spending above his own is a warning; above the team's is a note", () => {

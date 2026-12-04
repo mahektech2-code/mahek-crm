@@ -193,6 +193,31 @@ export function median(values: readonly number[]): number | null {
 
 const km = (metres: number) => `${(metres / 1000).toFixed(0)} km`;
 
+/** One decimal, because two distances that differ must not print the same. */
+const shortKm = (metres: number) => `${(metres / 1000).toFixed(1)} km`;
+
+/**
+ * Drop the odometer-against-track findings whose gap is too small to mean
+ * anything.
+ *
+ * The check beneath it is a PERCENTAGE, and a percentage of nearly nothing is
+ * large: an odometer at 0 m beside a track of 300 m is "100% apart", and a
+ * phone lying on a table drifts that far. So a finding has to clear both, the
+ * band and a distance somebody could actually go and ask about. It covers the
+ * whole day and a single journey alike, because both raise the same kind with
+ * the same two figures.
+ */
+export function dropSmallDistanceGaps(
+  list: readonly PolicyException[],
+  minGapMetres: number,
+): PolicyException[] {
+  return list.filter(
+    (e) =>
+      e.kind !== "gps_odometer_variance" ||
+      Math.abs(Number(e.detail.gpsMetres) - Number(e.detail.odometerMetres)) >= minGapMetres,
+  );
+}
+
 /**
  * A day's distance held against the person's own recent days.
  *
@@ -253,7 +278,7 @@ export function kmAnomalies(
         out.push({
           kind: "gps_odometer_variance",
           severity: "warn",
-          message: `The odometer says ${km(day.odometerMetres)} across the day and the track says ${km(day.gpsMetres)}.`,
+          message: `The odometer says ${shortKm(day.odometerMetres)} across the day and the track says ${shortKm(day.gpsMetres)}.`,
           detail: { gpsMetres: day.gpsMetres, odometerMetres: day.odometerMetres, varianceBps: bps },
         });
       }
