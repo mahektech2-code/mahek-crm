@@ -14,7 +14,7 @@
  * ------------------------------------------------------------------------- */
 
 import { validPeriod } from "./period";
-import { aggsOf, cellText, type ColSpec, type ListRow, type ListSpec, type ListSubtab, type SelectSum, type StatSpec, type Tone } from "./ui";
+import { aggsOf, cellText, inr, type ColSpec, type ListRow, type ListSpec, type ListSubtab, type SelectSum, type StatSpec, type Tone } from "./ui";
 
 export type ListSort = { k: string; d: 1 | -1 };
 
@@ -786,7 +786,16 @@ export function listCsv(spec0: ListSpec, rows: ListRow[], query: ListQuery, flag
 }
 
 /** One figure of the selection bar, added up. `missing` counts the ticked rows with no value. */
-export type SelectionTotal = { k: string; l: string; v: number; missing: number; missingLabel?: string; allMissing?: boolean };
+export type SelectionTotal = {
+  k: string;
+  l: string;
+  v: number;
+  missing: number;
+  missingLabel?: string;
+  allMissing?: boolean;
+  /** Summed off a money column, so `v` is PAISE and is said in rupees. */
+  money?: boolean;
+};
 
 /** One total as the bar says it: "1,240 kg", "1 order", "(2 without a weight)". */
 export function selectionTotalText(t: SelectionTotal): string {
@@ -794,7 +803,8 @@ export function selectionTotalText(t: SelectionTotal): string {
   const label = t.missingLabel ?? "with no value";
   /* Not one ticked row carries the figure: "0 kg" would read as weightless goods. */
   if (t.allMissing) return `— ${t.l} (all ${n(t.missing)} ${label})`;
-  return `${n(t.v)} ${t.l}${t.missing ? ` (${n(t.missing)} ${label})` : ""}`;
+  /* A money column holds paise: printed as a bare number, ₹2,000 read "2,00,000". */
+  return `${t.money ? inr(t.v) : n(t.v)} ${t.l}${t.missing ? ` (${n(t.missing)} ${label})` : ""}`;
 }
 
 /**
@@ -803,7 +813,7 @@ export function selectionTotalText(t: SelectionTotal): string {
  * is how many of the ticked ids were found — a paged register cannot add up a
  * row outside the period it read, and says so rather than pretending.
  */
-export function selectionTotals(spec: Pick<ListSpec, "selectSum">, rows: ListRow[], ids: string[]): { counted: number; totals: SelectionTotal[] } {
+export function selectionTotals(spec: Pick<ListSpec, "selectSum"> & Partial<Pick<ListSpec, "cols">>, rows: ListRow[], ids: string[]): { counted: number; totals: SelectionTotal[] } {
   const want = new Set(ids);
   const picked = rows.flatMap((r) => [r, ...(r.sub ?? [])]).filter((r) => want.has(r.id));
   const totals = (spec.selectSum ?? []).map((f: SelectSum): SelectionTotal => {
@@ -820,6 +830,7 @@ export function selectionTotals(spec: Pick<ListSpec, "selectSum">, rows: ListRow
       missing: f.missing ? missing : 0,
       ...(f.missing ? { missingLabel: f.missing } : {}),
       ...(f.missing && picked.length > 0 && missing === picked.length ? { allMissing: true } : {}),
+      ...(f.kind !== "distinct" && spec.cols?.find((c) => c.k === f.k)?.t === "m" ? { money: true } : {}),
     };
   });
   return { counted: new Set(picked.map((r) => r.id)).size, totals };

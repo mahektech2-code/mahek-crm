@@ -237,6 +237,21 @@ describe("what the ticked rows add up to", () => {
   });
 });
 
+test("a money column is added up in paise and said in rupees", () => {
+  const spec: Pick<ListSpec, "selectSum" | "cols"> = {
+    cols: [
+      { k: "amount", l: "Amount", t: "m" },
+      { k: "litres", l: "Litres", t: "n" },
+    ],
+    selectSum: [
+      { k: "amount", l: "amount" },
+      { k: "litres", l: "L" },
+    ],
+  };
+  const r = selectionTotals(spec, [{ id: "x", v: { amount: 1_50_000, litres: 400 }, flags: [] }, { id: "y", v: { amount: 50_050, litres: 100 }, flags: [] }], ["x", "y"]);
+  assert.deepEqual(r.totals.map(selectionTotalText), ["₹2,000.50 amount", "500 L"]);
+});
+
 test("a figure no ticked row carries reads as unknown, never as zero", () => {
   const r = selectionTotals({ selectSum: [{ k: "qty", l: "kg", missing: "without a weight" }] }, [{ id: "x", v: { qty: null }, flags: [] }, { id: "y", v: { qty: "" }, flags: [] }], ["x", "y"]);
   assert.equal(selectionTotalText(r.totals[0]), "— kg (all 2 without a weight)");
