@@ -43,9 +43,6 @@ import {
   mbosUserTerritories,
   notifications,
   orders,
-  priceListRates,
-  priceListScopes,
-  priceLists,
   products,
   users,
 } from "@/db/schema";
@@ -206,7 +203,7 @@ beforeEach(async () => {
     truncate table lead_stage_transitions, lead_verification_corrections, mbos_lead_validations, mbos_tasks,
       mbos_samples, sample_feedback, mbos_approvals, mbos_documents, distributor_profiles, orders, bills,
       calls, notifications, timeline_events, audit_log, app_module_access, app_access, mbos_user_territories,
-      customers, products, users, app_settings, price_lists
+      customers, products, users, app_settings
     restart identity cascade
   `);
   invalidateConfig();
@@ -798,28 +795,20 @@ describe("M — every mutation persists, and the screen is told what the databas
     assert.equal(rec.gate.kind, "confirmOrder");
     assert.match(rec.gate.kind === "confirmOrder" ? rec.gate.note : "", /pending approval/i, "the screen says a real order is created");
 
-    /* The value is the shop's own price list's, never a typed one: ₹400 a can before GST. */
-    const [list] = await db.insert(priceLists).values({ id: id("pl"), name: `Pipeline ${lead.id}`, effectiveFrom: "2026-01-01", status: "published" }).returning();
-    await db.insert(priceListScopes).values({ id: id("pls"), priceListId: list.id, scopeKind: "customer", scopeValue: lead.id, scopeLabel: lead.name });
-    await db.insert(priceListRates).values({ id: id("plr"), priceListId: list.id, productId, rateExGstPaise: 40_000, rateInclGstPaise: 47_200 });
-    const lines = [{ productId, qtyCans: 22 }];
-    const total = 1_038_400; // 22 × ₹400 = ₹8,800, plus 18% GST
-
-    const noRef = await confirmFirstOrder(lead.id, { orderedOn: DAY, reference: "", lines });
+    const noRef = await confirmFirstOrder(lead.id, { orderedOn: DAY, valuePaise: 4_500_000, reference: "" });
     assert.equal(noRef.ok, false);
-    const placed = await confirmFirstOrder(lead.id, { orderedOn: DAY, reference: "PO-7781", lines });
+    const placed = await confirmFirstOrder(lead.id, { orderedOn: DAY, valuePaise: 4_500_000, reference: "PO-7781", cans: 22 });
     assert.equal(placed.ok, true, placed.ok ? "" : placed.error);
 
     const real = await db.select().from(orders).where(eq(orders.customerId, lead.id));
     assert.equal(real.length, 1);
     assert.equal(real[0].status, "pending_approval", "it goes to Accounts like every other order");
-    assert.equal(real[0].totalAmount, total);
-    assert.equal(real[0].netAmountPaise, 880_000);
+    assert.equal(real[0].totalAmount, 4_500_000);
 
     rec = (await pipelineLead(lead.id, DAY))!.lead;
     assert.equal(rec.orders.length, 1);
     assert.equal(rec.orders[0].status, "pending_approval");
-    assert.equal(rec.orders[0].amountPaise, total);
+    assert.equal(rec.orders[0].amountPaise, 4_500_000);
   });
 
   test("a day with no size is recorded as an expected order and not called a commitment", async () => {

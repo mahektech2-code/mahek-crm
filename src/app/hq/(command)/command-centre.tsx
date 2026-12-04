@@ -1890,7 +1890,7 @@ function SearchPick({ field, value, bad, onPick }: { field: FieldSpec; value: st
         >
           {opts.length === 0 ? (
             <span style={{ display: "block", padding: "9px 12px", fontSize: 13, color: C.muted }}>
-              {kind === "product" && !q.trim() ? "Loading the catalogue…" : kind !== "product" && kind !== "staff" && kind !== "caller" && kind !== "salesman" && q.trim().length < 2 ? "Keep typing to search." : "Nothing matches that."}
+              {kind !== "staff" && kind !== "caller" && kind !== "salesman" && q.trim().length < 2 ? "Keep typing to search." : "Nothing matches that."}
             </span>
           ) : (
             opts.map((o) => (

@@ -27,7 +27,6 @@ import {
   hatsFor,
 } from "@/lib/access-control";
 import { today } from "@/lib/recompute";
-import { quoteLeadOrder, type LeadOrderQuote } from "@/lib/services/lead-order-pricing";
 import { getConfig } from "@/lib/config/store";
 import { writeTimelineEvent, CRM_EVENT, MBOS_EVENT } from "@/lib/timeline";
 import { err, fromThrown, ok, type FieldError, type Result } from "@/lib/result";
@@ -2560,28 +2559,6 @@ export async function askForFirstOrder(
 
 /* ══════════════════════════════════════ §5.5 confirming the actual order */
 
-const leadOrderLines = z
-  .array(z.object({ productId: z.string().min(1), qtyCans: z.number().int().positive() }))
-  .min(1, "Add at least one product.")
-  .max(40);
-
-/** What a lead's order would come to, from the billing shop's price list. Writes nothing. */
-export async function quoteFirstOrder(
-  customerId: string,
-  input: { orderedOn: string; lines: { productId: string; qtyCans: number }[] },
-): Promise<Result<LeadOrderQuote>> {
-  try {
-    await requireCapability("order.capture");
-    const found = await reachableLead(customerId);
-    if (!found.ok) return found.refusal;
-    const lines = leadOrderLines.safeParse(input.lines);
-    if (!lines.success) return zodErr(lines.error);
-    return ok(await quoteLeadOrder(customerId, lines.data, input.orderedOn));
-  } catch (e) {
-    return fromThrown(e);
-  }
-}
-
 /**
  * §7's own fork, and the one instruction on the ladder with nowhere to go.
  *
@@ -2650,22 +2627,36 @@ export async function confirmFirstOrder(
   input: {
     /** The day the customer placed it, which is not always today. */
     orderedOn: string;
-    /** Their confirmation number, PO or the office reference. */
+    /** PAISE. Money is paise everywhere and rupees only on the way to a screen. */
+    valuePaise: number;
+    /** Their confirmation number, PO or the office's own reference. */
     reference: string;
-    /** What was ordered. Priced by the billing shop list; no value is typed. */
-    lines: { productId: string; qtyCans: number }[];
+    /** CANS, carried forward from the commitment. Recorded, never priced. */
+    cans?: number;
   },
 ): Promise<Result<null>> {
   try {
     const parsed = z
       .object({
         orderedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Give the day as a date."),
+        /*
+         * A REAL VALUE IS WHAT SEPARATES THIS FROM THE FORECAST, so zero is
+         * refused rather than stored. `askForFirstOrder` accepts a day with no
+         * size because the salesman genuinely may not have been told one; here
+         * the order has been placed, and an order nobody can value is one that
+         * reads as ₹0 on every target, every EOD figure and every bill raised
+         * against it.
+         */
+        valuePaise: z
+          .number()
+          .int()
+          .positive("What the order is worth. A confirmation with no value is a forecast."),
         reference: z
           .string()
           .trim()
           .min(1, "Their confirmation number, or the reference the office gave it.")
           .max(64),
-        lines: leadOrderLines,
+        cans: z.number().int().positive().optional(),
       })
       .safeParse(input);
     if (!parsed.success) return zodErr(parsed.error);
@@ -2758,15 +2749,6 @@ export async function confirmFirstOrder(
       ]);
     }
 
-    /* Priced here whatever the screen showed: the list is the only source of a value. */
-    const quote = await quoteLeadOrder(customerId, p.lines, p.orderedOn);
-    if (quote.refusal || !quote.billingId) {
-      return err(quote.refusal ?? "Price not available.", "rule_violation", [{ field: "lines", message: quote.refusal ?? "Price not available" }]);
-    }
-    const billingId = quote.billingId;
-    const valuePaise = quote.totalPaise;
-    const cans = p.lines.reduce((n, l) => n + l.qtyCans, 0);
-
     const config = await getConfig();
     const creditDays = row.creditDays ?? config["customers.defaultCreditDays"];
     const orderId = gen("ord");
@@ -2792,9 +2774,7 @@ export async function confirmFirstOrder(
         externalRef: p.reference,
         status: "pending_approval",
         orderedAt,
-        totalAmount: valuePaise,
-        netAmountPaise: quote.netPaise,
-        lineItems: quote.lines.map((l) => ({ product: l.name, productId: l.productId, quantity: l.qtyCans, unitPrice: l.rateExGstPaise!, amount: l.netPaise! })),
+        totalAmount: p.valuePaise,
         creditDays,
         paymentDueDate: addDays(p.orderedOn, creditDays),
       });
@@ -2814,29 +2794,6 @@ export async function confirmFirstOrder(
         })
         .where(eq(customers.id, customerId));
 
-      /* The same ERP entry a call-panel order makes, in the same transaction:
-         neither is saved without the other. */
-      if (config["erp.orders.live"] === true) {
-        const { createIntake } = await import("@/lib/erp/order-hub");
-        await createIntake(
-          ctx.user.id,
-          {
-            origin: "crm",
-            originOrderId: orderId,
-            orderSource: "TeleCRM",
-            orderDate: p.orderedOn,
-            godownId: null,
-            billingId,
-            deliveryId: customerId,
-            remark: `Customer reference ${p.reference}`,
-            takenById: ctx.user.id,
-            lines: quote.lines.map((l) => ({ skuId: l.productId, qtyCans: l.qtyCans, ratePaise: l.rateExGstPaise, discountBp: null, listRatePaise: l.rateExGstPaise })),
-          },
-          tx as never,
-          { onDuplicate: "flag" },
-        );
-      }
-
       await writeTimelineEvent(tx, {
         customerId,
         eventType: CRM_EVENT.order,
@@ -2846,7 +2803,7 @@ export async function confirmFirstOrder(
            Tuesday belongs on Tuesday's line of the history. */
         occurredAt: orderedAt,
         actorUserId: ctx.user.id,
-        summary: `Order confirmed by ${ctx.user.name} — ${money(valuePaise)}, ref ${p.reference}, awaiting approval by accounts`,
+        summary: `Order confirmed by ${ctx.user.name} — ${money(p.valuePaise)}, ref ${p.reference}, awaiting approval by accounts`,
       });
 
       await tx.insert(auditLog).values({
@@ -2860,9 +2817,8 @@ export async function confirmFirstOrder(
         afterState: {
           customerId,
           reference: p.reference,
-          valuePaise,
-          cans,
-          lines: p.lines,
+          valuePaise: p.valuePaise,
+          cans: p.cans ?? null,
           orderedOn: p.orderedOn,
           /* What it supersedes, kept beside what replaced it: "they promised
              400 cans on the 12th and placed ₹2,10,000 on the 19th" is the one
@@ -2889,7 +2845,7 @@ export async function confirmFirstOrder(
     refresh(customerId);
     return ok(
       null,
-      `Order recorded against ${lead.name} — ${money(valuePaise)}, ref ${p.reference}. It is with accounts, and the rung moves the day they accept it.`,
+      `Order recorded against ${lead.name} — ${money(p.valuePaise)}, ref ${p.reference}. It is with accounts, and the rung moves the day they accept it.`,
     );
   } catch (e) {
     return fromThrown(e);

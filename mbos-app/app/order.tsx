@@ -77,7 +77,7 @@ import { useBoot } from '../src/state/boot';
  * concluded we do not stock it. The line under the list is the other half of
  * the fix: a cap nobody is told about is the same bug at twenty.
  */
-const SEARCH_LIMIT = 250;
+const SEARCH_LIMIT = 20;
 
 type Product = {
   id: string;
@@ -417,7 +417,7 @@ export default function OrderScreen() {
      the answer to what is typed is DERIVED from the two strings rather than
      tracked in a second piece of state that could disagree with them. */
   React.useEffect(() => {
-    /* An empty box lists the whole catalogue, so anything can be browsed to. */
+    if (!query) return;
     let live = true;
     void searchOrderProducts(query, SEARCH_LIMIT).then((rows) => {
       if (!live) return;
@@ -430,7 +430,7 @@ export default function OrderScreen() {
     };
   }, [query, remember]);
 
-  const searching = resultsFor !== query;
+  const searching = !!query && resultsFor !== query;
   const shown = searching ? [] : results;
 
   const lines: CartLine[] = React.useMemo(
@@ -1330,7 +1330,7 @@ export default function OrderScreen() {
             />
           </View>
 
-          {query || results.length ? (
+          {query ? (
             <RowsCard style={{ marginTop: 10 }}>
               {shown.map((k, i) => (
                 <ProductRow
