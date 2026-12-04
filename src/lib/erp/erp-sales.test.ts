@@ -716,16 +716,16 @@ function pick(form: FormSpec, h: Record<string, string>, k: string, v: string): 
   return nh;
 }
 
-describe("an order starts from the party's saved area and usual transporter", () => {
+describe("an order starts from the party's saved city and usual transporter", () => {
   const field = (form: FormSpec, k: string) => form.header.find((f) => f.k === k) as FieldSpec;
-  const area = (form: FormSpec, h: Record<string, string>) => runCalc("order.area", { h, l: {}, lines: [], i: -1, data: form.data ?? {} });
+  const city = (form: FormSpec, h: Record<string, string>) => runCalc("order.city", { h, l: {}, lines: [], i: -1, data: form.data ?? {} });
   const profileOf = async (customerId: string) => (await db.select().from(erpCustomerProfiles).where(eq(erpCustomerProfiles.customerId, customerId)))[0]?.transporter ?? null;
 
   before(async () => {
     await db.insert(customers).values([
       { id: "cus_af_bill", name: "AF Billing", city: "Pune", phone: "9876500101", kind: "customer", area: "Camp" },
       { id: "cus_af_ship", name: "AF Receiver", city: "Thane", phone: "9876500102", kind: "customer", area: "Naupada" },
-      { id: "cus_af_none", name: "AF Nothing Saved", city: "Thane", phone: "9876500103", kind: "customer" },
+      { id: "cus_af_none", name: "AF Nothing Saved", city: "", phone: "9876500103", kind: "customer" },
       { id: "cus_af_own", name: "AF Our Vehicle", city: "Thane", phone: "9876500104", kind: "customer" },
       { id: "cus_af_odd", name: "AF Unlisted", city: "Thane", phone: "9876500105", kind: "customer" },
     ]);
@@ -740,13 +740,13 @@ describe("an order starts from the party's saved area and usual transporter", ()
   test("delivery party first, billing only where delivery is blank, and nothing carried over from the last party", async () => {
     const form = await orderForm(await as(admin));
     let h = pick(form, { ...form.init! }, "billing", "AF Billing");
-    assert.deepEqual([area(form, h), h.transporter], ["Camp", "VRL"]);
+    assert.deepEqual([city(form, h), h.transporter], ["Pune", "VRL"]);
     h = pick(form, h, "delivery", "AF Receiver");
-    assert.deepEqual([area(form, h), h.transporter], ["Naupada", "Shree Roadways"], "the list's spelling, so the box can select it");
+    assert.deepEqual([city(form, h), h.transporter], ["Thane", "Shree Roadways"], "the list's spelling, so the box can select it");
     h = pick(form, h, "delivery", "AF Nothing Saved");
-    assert.deepEqual([area(form, h), h.transporter], ["", ""], "no borrowing from the billing party");
+    assert.deepEqual([city(form, h), h.transporter], ["", ""], "no borrowing from the billing party");
     h = pick(form, h, "delivery", "");
-    assert.deepEqual([area(form, h), h.transporter], ["Camp", "VRL"]);
+    assert.deepEqual([city(form, h), h.transporter], ["Pune", "VRL"]);
   });
 
   test("a transporter picked by hand stays while the receiving party does not change", async () => {

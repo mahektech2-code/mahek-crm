@@ -672,10 +672,10 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
   const active = parties.filter((p) => partyStatus(p) !== "Deactive");
   const names = active.map((p) => p.name);
   const deliveryNames = withShops(names, shops);
-  const party: Record<string, { a: string; si: string; t: string }> = {};
+  const party: Record<string, { c: string; si: string; t: string }> = {};
   for (const p of [...shops, ...active])
     party[p.name] = {
-      a: p.area ?? "",
+      c: p.city ?? "",
       si: standingInstructions({ instructions: p.p?.standingInstructions ?? null, deliveryType: p.deliveryType, paymentType: p.freightTerm, weightType: p.p?.weightType ?? null }),
       t: p.p?.transporter ?? "",
     };
@@ -742,7 +742,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
       godownField(gds, { readOnly: !!fixed }),
       { k: "billing", l: "Billing party", t: "select", req: true, opts: names, readOnly: !!fixed },
       { k: "delivery", l: "Delivery party", t: "select", opts: deliveryNames, hint: "Blank delivers to the billing party. Third-party shops are listed too.", readOnly: !!fixed },
-      { k: "area", l: "Area", t: "derived", calc: "order.area" },
+      { k: "city", l: "City", t: "derived", calc: "order.city" },
       { k: "si", l: "Standing instructions", t: "derived", calc: "order.si" },
       {
         k: "deliveredBy",
