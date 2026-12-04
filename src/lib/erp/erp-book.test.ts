@@ -7,6 +7,7 @@
  *
  *   npm run test:integration
  */
+import { billIt } from "@/lib/erp/test-bill";
 import { placeOrder } from "./test-orders";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -97,7 +98,7 @@ async function send(o: typeof erpOrders.$inferSelect, bill: string, date: string
   const ctx = await as(admin);
   assert.ok((await mod("orders").actions!.ready(ctx, o.id, {})).ok);
   assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG1BH", qty: String(o.qtyCans) }, [], o.id)).ok);
-  const billed = await mod("orders").actions!.bill(ctx, o.id, { invoiceNo: bill, invoiceDate: date });
+  const billed = await billIt(ctx, [o.id], { invoiceNo: bill, invoiceDate: date });
   assert.ok(billed.ok, JSON.stringify(billed));
   await attachInvoicePdf(o.id, ctx.user.id);
   assert.ok((await mod("orders").actions!.approveInvoice(ctx, o.id, {})).ok);
@@ -252,20 +253,20 @@ describe("one Tally invoice over several orders", () => {
     const ctx = await as(admin);
     const a = await prep("One Invoice Traders", 71);
     const b = await prep("One Invoice Traders", 72);
-    const together = await mod("orders").bulk!.bill(ctx, [a.id, b.id], { invoiceNo: "MMI/26-27/900", invoiceDate: "2026-09-14" });
+    const together = await billIt(ctx, [a.id, b.id], { invoiceNo: "MMI/26-27/900", invoiceDate: "2026-09-14" });
     assert.ok(together.ok, JSON.stringify(together));
     assert.equal(await billNo(a), "MMI/26-27/900");
     assert.equal(await billNo(b), "MMI/26-27/900");
 
     const c = await prep("One Invoice Traders", 73);
-    assert.match(said(await mod("orders").actions!.bill(ctx, c.id, { invoiceNo: "MMI/26-27/900", invoiceDate: "2026-09-15" })), /dated 2026-09-14/, "an invoice has one date");
-    const joined = await mod("orders").actions!.bill(ctx, c.id, { invoiceNo: "mmi/26-27/ 900", invoiceDate: "2026-09-14" });
+    assert.match(said(await billIt(ctx, [c.id], { invoiceNo: "MMI/26-27/900", invoiceDate: "2026-09-15" })), /dated 2026-09-14/, "an invoice has one date");
+    const joined = await billIt(ctx, [c.id], { invoiceNo: "mmi/26-27/ 900", invoiceDate: "2026-09-14" });
     assert.ok(joined.ok, JSON.stringify(joined));
     assert.equal(await billNo(c), "MMI/26-27/900", "it joins under the number as already written");
 
     const d = await prep("Other Paints", 74);
-    assert.match(said(await mod("orders").actions!.bill(ctx, d.id, { invoiceNo: "MMI/26-27/900", invoiceDate: "2026-09-14" })), /billed to One Invoice Traders/, "an invoice has one party");
-    assert.match(said(await mod("orders").bulk!.bill(ctx, [a.id, d.id], { invoiceNo: "MMI/26-27/950", invoiceDate: "2026-09-14" })), /already billed/);
+    assert.match(said(await billIt(ctx, [d.id], { invoiceNo: "MMI/26-27/900", invoiceDate: "2026-09-14" })), /billed to One Invoice Traders/, "an invoice has one party");
+    assert.match(said(await billIt(ctx, [a.id, d.id], { invoiceNo: "MMI/26-27/950", invoiceDate: "2026-09-14" })), /already billed/);
 
     /* Changing the invoice changes it on every order it covers. */
     assert.ok((await mod("orders").actions!.changeInvoice(ctx, a.id, { invoiceNo: "MMI/26-27/901", invoiceDate: "2026-09-14" })).ok);
@@ -292,7 +293,7 @@ describe("a Pending customer goes to the Accounts queue", () => {
     const b = await book(o.orderNo);
     assert.equal(b.status, "pending_approval");
     const ctx = await as(admin);
-    const blocked = await mod("orders").actions!.bill(ctx, o.id, { invoiceNo: "MMI/PENDING/1", invoiceDate: "2026-09-10" });
+    const blocked = await billIt(ctx, [o.id], { invoiceNo: "MMI/PENDING/1", invoiceDate: "2026-09-10" });
     assert.match(blocked.ok ? "" : (blocked.error ?? ""), /approval for this Pending customer/);
     assert.ok(!(await mod("orders").actions!.approve(ctx, o.id, {})).ok, "the ERP's own approval is gone while the ERP is live");
     setTestUser(ledger);

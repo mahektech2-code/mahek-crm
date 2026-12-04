@@ -14,8 +14,10 @@ flowchart TD
   R -- "Yes" --> RD["Ready"]
   RD --> B{"Every live line Ready,<br/>rates, approved party?"}
   B -- "A line goes later" --> M["Move to a new order<br/>(linked order number)"]
-  B -- "Yes" --> BI["Bill it: Tally invoice no. and date<br/>for the whole order"]
-  BI --> IC{"Invoice checker<br/>approves?"}
+  B -- "Yes" --> RQ["Request bill<br/>(the factory asks Accounts)"]
+  RQ --> AC{"Accounts make it in Tally<br/>and confirm it?"}
+  AC -- "Send back, with reason" --> RD
+  AC -- "Confirm: Tally invoice no.,<br/>date and PDF" --> IC{"Invoice checker<br/>approves?"}
   IC -- "Reject, with reason" --> FX["Correct the invoice"] --> IC
   IC -- "Approved" --> ST["Print and apply dispatch stickers"]
   ST --> SC{"Every box scanned?"}
@@ -29,7 +31,8 @@ flowchart TD
 |---|---|
 | **To verify** | Orders not cancelled, not billed, whose back-office check is Pending or sent back for correction. |
 | **Production** | Lines **Under Process** or **Ready** and not yet billed. |
-| **Ready to bill** | Ready lines of verified orders, not yet billed — the material waiting for its bill. |
+| **Ready to bill** | Ready lines of verified orders, not yet billed and whose bill nobody has asked Accounts for — the material waiting for **Request bill**. An order Accounts sent back is here too, with their reason. |
+| **Bill requested** | Orders whose bill is asked of Accounts and not yet confirmed: waiting, or being made in Tally (and by whom). |
 | **Invoice check** | Billed orders whose invoice is waiting for the checker, or was rejected. |
 | **Dispatch stickers** | Lines under process or ready, or billed, whose goods have not left: what the stickers are printed for. |
 | **Billing & dispatch** | Every billed line: the invoice check, the dispatch, the vehicle, the bill's figures. |
@@ -46,7 +49,7 @@ A line carries several teams' answers at once, and none may overwrite another (P
 |---|---|
 | **Order** | Verification Pending, Correction Required, Verified, On Hold, Cancelled, Closed (delivered) |
 | **Production** | Under Process, Ready — and nothing else. There is no *Partially Ready*. |
-| **Billing** | Invoice Pending, Verification Pending, Approved, Correction Required |
+| **Billing** | Invoice Pending, Bill Requested, Being Made in Tally, Sent Back, Verification Pending, Approved, Correction Required |
 | **Dispatch** | Pending, Scanning / Verification Pending, Ready to Dispatch, Dispatched |
 | **Logistics** | Logistics Pending, In Transit, Delivery Pending Confirmation, Delivered / Closed, Exception — once the goods have left |
 
@@ -83,7 +86,7 @@ Before billing, changing a verified order's quantity, delivery party, rate or di
 A line is marked Ready only where its godown holds what it still needs — **boxes** from packing stock for a boxed SKU, **cans** from FG stock for a loose one — after subtracting what every line **already Ready and not yet allocated** will take. Lines marked Ready together are judged in order, each spending what it needs, so two lines can never both claim the last box.
 </Rule>
 
-When every live line of an order is Ready, the back office is told the order is **Ready to bill**.
+When every live line of an order is Ready, whoever holds **Request bills** is told the order is **Ready to bill**.
 
 <Rule title="A status moves either way">
 Until a line is dispatched it can be put at any status, back as well as forward. Ready needs the order verified and the stock on the shelf; **Cancel** needs the line unbilled and its batch codes released. When several lines are moved together, the ones that pass move and the rest are named.
@@ -121,8 +124,16 @@ Allocation happens at the [Dispatch desk](/docs/erp/dispatch), by scanning boxes
 
 ## One order, one complete bill
 
-<Rule title="Bill it bills the whole order">
-One order number is one Tally invoice (PRD rule 1). **Bill it** needs:
+<Rule title="Accounts make the bill; the factory asks for it">
+Nobody in the ERP types a new Tally invoice number. On a Ready order the factory presses **Request bill** (the **Request bills** power), with an optional note for Accounts. The order shows **Bill Requested** and is locked: it cannot be edited, put on hold, moved back to Under Process, cancelled or deleted until the request is withdrawn or Accounts send it back.
+
+On **Accounts → Bills to make in Tally**, Accounts press **Start** (the order shows **Being Made in Tally**, with their name, and nobody else can confirm it), make the bill in Tally, then **Confirm bill** with the invoice number, date and PDF. Where MahekOne's last read of Tally already holds a sales bill for the same customer and total, the page says **Found** and fills the number in. Only on Confirm is the order billed.
+
+**Withdraw bill request** takes it back before Accounts start. **Send back** returns it to Ready to bill with Accounts' reason (**Sent Back**); the factory fixes it and presses **Fix and request again**. A request waiting past the amber and red limits (Settings → Accounts) changes colour on Accounts' page.
+</Rule>
+
+<Rule title="Confirm bill bills the whole order">
+One order number is one Tally invoice (PRD rule 1). Confirming a bill needs:
 
 1. the order **verified** by the back office;
 2. **every line not cancelled Ready**;
@@ -135,16 +146,16 @@ It asks for the **Tally invoice no.** and **invoice date**, writes them on every
 <Rule title="One invoice can cover several orders, for one party on one date">
 One Tally invoice may cover several orders. An invoice number already on another order is accepted when that order is billed to the **same party** with the **same invoice date**, and the new order takes the number exactly as it is already written. A different party or a different date is refused, naming the order that holds the number. Numbers are compared without case or spaces, so *mmi/26-27/ 1119* is *MMI/26-27/1119*.
 
-**Bill together** on the bulk bar bills every selected order onto one invoice in one go: all of them or none, and each must be ready to bill on its own. In the book each order still gets its own bill — the first under the Tally number, the rest as *MMI/26-27/1119/ERP1257* — because outstanding and collections are kept per bill.
+**Bill together**, on Accounts' page, confirms one customer's requests from the same day onto one invoice in one go: all of them or none, and each must be ready to bill on its own. In the book each order still gets its own bill — the first under the Tally number, the rest as *MMI/26-27/1119/ERP1257* — because outstanding and collections are kept per bill.
 
-**Change invoice** on a shared invoice changes it on every order it covers, and is refused once any of them is dispatch-verified. To take one order off a shared invoice, **Undo billing** and bill it again.
+**Change invoice** on a shared invoice changes it on every order it covers, and is refused once any of them is dispatch-verified. To take one order off a shared invoice, **Undo billing** and confirm it again.
 </Rule>
 
 <Rule title="Goods that go later go on a new order">
 A line that will not leave with this bill is **moved to a new order** — the whole line, or part of it in whole boxes, as long as it has no batch codes. The new order number is linked both ways: the new line says *Moved out of order 1256*, the old order says *Continued on order 1260*. There is no partly-ready order.
 </Rule>
 
-**Undo billing** takes the whole order back out of billing until it is dispatched; its invoice check goes with it. **Change invoice** changes the number or date on a billed order.
+**Undo billing** takes the whole order back out of billing until it is dispatched; its invoice check goes with it. An order Accounts billed on request goes back to **Bill Requested**, on their page — the bill exists in Tally, and only Accounts can cancel it there or confirm it again. **Change invoice** changes the number or date on a billed order.
 
 ## The independent invoice check
 
@@ -183,7 +194,7 @@ When the back office verifies an order (and Accounts have approved a new custome
 </Rule>
 
 <Rule title="The invoice PDF reaches the customer only once it is approved">
-Bill it takes the Tally invoice as a PDF (or **Invoice PDF** adds it later). The customer can open it from their link once the invoice check approves it — never a delivery party's link, which shows no invoice.
+Confirm bill takes the Tally invoice as a PDF (or **Invoice PDF** adds it later). The customer can open it from their link once the invoice check approves it — never a delivery party's link, which shows no invoice.
 </Rule>
 
 The order's **Customer tracking** tab shows the link, what the customer sees now, the hold, and every message with Copy and Open WhatsApp for those waiting to be sent by hand.
@@ -239,4 +250,4 @@ The inbox turns a customer's message into a **draft**, never an order: the custo
 - **Lines copied in from the Taken Order tab look like any other line.** They carry `source = sheet`, and the order book never writes them, but the tabs draw them unmarked.
 - **A line marked Not Verify can never be dispatched again.** Confirm dispatch accepts only a blank or Pending verification; the way back is to undo billing and bill again.
 - **The "Ready but not billed" alert dates Ready from the line's last change**, not from when it became Ready.
-- **Ready to bill lists lines, not whole orders.** A Ready line of a verified order is listed even when another line of the same order is still Under Process; Bill it then names what holds the bill.
+- **Ready to bill lists lines, not whole orders.** A Ready line of a verified order is listed even when another line of the same order is still Under Process; Request bill then names what holds the bill.

@@ -6,6 +6,7 @@ import { db } from "@/db";
 import {
   customers,
   erpBatchCodes,
+  erpBillRequests,
   erpFollowups,
   erpGodowns,
   erpOrderDetails,
@@ -94,6 +95,7 @@ import { confirmImpact } from "@/lib/impact/registry";
 import { impactBatchKey } from "@/lib/impact/batch-key";
 import { readConfirmation } from "@/lib/impact/types";
 import { roundedTotal } from "@/lib/bill-round";
+import { isOpenRequest, lockedByRequest, waitedMinutes, waitedText } from "../engines/bill-request";
 
 /* ---------------------------------------------------------------------------
  * Sales orders (spec §11): the taken-order line, its lot allocations, the
@@ -307,6 +309,8 @@ export type OrderLine = {
   invoiceCheckNote: string | null;
   /** Who billed the line — the person the invoice checker must not be. */
   billedById: string | null;
+  /** The order's LATEST bill request (`erp_bill_requests`), whatever its status, or null where none was ever made. */
+  billRequest: BillRequestRef | null;
   gstBp: number | null;
   vehicleNo: string | null;
   /** The bill's transport record, once the line has left. */
@@ -314,6 +318,20 @@ export type OrderLine = {
   due: Due;
   si: string;
   by: string | null;
+};
+
+export type BillRequestRef = {
+  id: string;
+  status: string;
+  note: string | null;
+  reason: string | null;
+  requestedById: string | null;
+  requestedBy: string | null;
+  requestedAt: Date;
+  startedBy: string | null;
+  startedAt: Date | null;
+  decidedBy: string | null;
+  decidedAt: Date | null;
 };
 
 /**
@@ -396,6 +414,8 @@ async function readLines(f: LineFilter): Promise<OrderLine[]> {
       vehicleNo: erpOrderDetails.vehicleNo,
       /* The bill's transport record, for the logistics word — one row by primary key. */
       transport: sql<{ stage: string | null; hasLr: boolean; issue: string | null } | null>`(select json_build_object('stage', t.material_stage, 'hasLr', (t.lr_id is not null or coalesce(t.lr_no, '') <> ''), 'issue', t.issue) from erp_transports t where t.id = "erp_order_details"."transport_id")`,
+      /* The order's latest bill request — one probe of erp_bill_requests_order_idx. */
+      billRequest: sql<Record<string, string | null> | null>`(select json_build_object('id', r.id, 'status', r.status, 'note', r.note, 'reason', r.reason, 'requestedById', r.requested_by_id, 'requestedBy', ru.name, 'requestedAt', r.requested_at, 'startedBy', su.name, 'startedAt', r.started_at, 'decidedBy', du.name, 'decidedAt', r.decided_at) from erp_bill_requests r left join users ru on ru.id = r.requested_by_id left join users su on su.id = r.started_by_id left join users du on du.id = r.decided_by_id where r.order_no = "erp_orders"."order_no" order by r.requested_at desc limit 1)`,
       /* What is allocated to the line and in how many batch codes: one probe of the order index, not two. */
       alloc: sql<[number, number]>`(select json_build_array(coalesce(sum(b.quantity), 0)::float8, count(*)) from erp_batch_codes b where b.order_id = "erp_orders"."id")`,
     })
@@ -446,6 +466,7 @@ async function readLines(f: LineFilter): Promise<OrderLine[]> {
       invoiceCheckedAt: r.invoiceCheckedAt ? new Date(r.invoiceCheckedAt) : null,
       invoiceCheckNote: r.invoiceCheckNote ?? null,
       billedById: r.billedById ?? null,
+      billRequest: billRequestRef(r.billRequest),
       gstBp: r.gstBp == null ? null : Number(r.gstBp),
       vehicleNo: r.vehicleNo ?? null,
       transport: r.transport ? { stage: r.transport.stage ?? null, hasLr: !!r.transport.hasLr, issue: r.transport.issue ?? null } : null,
@@ -455,6 +476,24 @@ async function readLines(f: LineFilter): Promise<OrderLine[]> {
     });
   }
   return out;
+}
+
+function billRequestRef(j: Record<string, string | null> | null): BillRequestRef | null {
+  if (!j?.id) return null;
+  const at = (v: string | null | undefined) => (v ? new Date(v) : null);
+  return {
+    id: j.id,
+    status: j.status ?? "requested",
+    note: j.note ?? null,
+    reason: j.reason ?? null,
+    requestedById: j.requestedById ?? null,
+    requestedBy: j.requestedBy ?? null,
+    requestedAt: at(j.requestedAt) ?? new Date(0),
+    startedBy: j.startedBy ?? null,
+    startedAt: at(j.startedAt),
+    decidedBy: j.decidedBy ?? null,
+    decidedAt: at(j.decidedAt),
+  };
 }
 
 /**
@@ -533,7 +572,7 @@ export function billBlockersFor(order: OrderLine[]): string[] {
 
 /** The PRD's separate status words for one line (rule 4): each its own domain, none overwriting another. */
 export function lineDomains(l: OrderLine, toScan: string | null = null) {
-  const facts = { status: l.o.status, orderCheck: l.o.orderCheck, billed: l.inDetails, invoiceCheck: l.invoiceCheck, toScan, dispatched: l.dispatched, transport: l.transport };
+  const facts = { status: l.o.status, orderCheck: l.o.orderCheck, billed: l.inDetails, invoiceCheck: l.invoiceCheck, toScan, dispatched: l.dispatched, transport: l.transport, request: l.billRequest?.status ?? null };
   return { order: orderStatusOf(facts), production: productionOf(l.o.status), billing: billingOf(facts), dispatch: dispatchOf(facts), logistics: logisticsOf(facts) };
 }
 
@@ -546,6 +585,8 @@ function lineFlags(l: OrderLine): string[] {
   if (l.o.status === "Under Process") f.push("underProcess");
   if (l.o.status === "Ready" && l.o.entryStatus !== "Done") f.push(l.allocation === "Done" ? "readyAlloc" : "readyShort");
   if (!l.inDetails && l.o.ratePaise == null) f.push("billMissing");
+  if (!l.inDetails && l.o.status !== "Cancel" && isOpenRequest(l.billRequest?.status)) f.push(l.billRequest!.status === "in_progress" ? "billInTally" : "billRequested");
+  if (!l.inDetails && l.o.status !== "Cancel" && l.billRequest?.status === "sent_back") f.push("billSentBack");
   if (l.o.partyStatus === "Pending") f.push("pendingParty");
   if (l.inDetails && !l.dispatched) f.push(l.invoiceCheck === "Approved" ? "invoiceApproved" : l.invoiceCheck === "Rejected" ? "invoiceRejected" : "invoiceToCheck");
   if (l.o.linkedFromOrderNo) f.push("linkedOrder");
@@ -1019,13 +1060,14 @@ const orderCols = (keys: (keyof typeof ORDER_COL)[], over: Partial<Record<string
  * THE ORDERS TABS, one step of the PRD's flow each:
  *   verifyOrders   orders awaiting the back office's verification (step 2)
  *   readyOrders    under production and Ready (steps 3–4)
- *   toBill         Ready material awaiting billing (step 5)
+ *   toBill         Ready material whose bill nobody has asked for yet (step 5)
+ *   billRequested  bills asked of Accounts, waiting for them to confirm (step 5b)
  *   invoiceCheck   invoices awaiting the independent check, or rejected (step 6)
  *   labels         approved invoices whose dispatch stickers are due (step 7)
  *   pendingOrders  what the office is holding
  *   orders         the register: every line
  */
-type Scope = "orders" | "pendingOrders" | "readyOrders" | "labels" | "verifyOrders" | "toBill" | "invoiceCheck";
+type Scope = "orders" | "pendingOrders" | "readyOrders" | "labels" | "verifyOrders" | "toBill" | "billRequested" | "invoiceCheck";
 
 /**
  * THE FIGURE CARDS over each Orders tab: what the lines come to, and the one
@@ -1044,7 +1086,8 @@ const dueToday: StatSpec = { l: "Due today", where: { flag: "dueToday" }, tone: 
 const ORDER_STATS: Record<Scope, StatSpec[]> = {
   verifyOrders: [...ORDER_FIGURES, { l: "Pending party", where: { flag: "pendingParty" }, tone: "warn" }, late],
   readyOrders: [...ORDER_FIGURES, { l: "Short of allocation", where: { flag: "readyShort" }, tone: "danger" }, late],
-  toBill: [...ORDER_FIGURES, dueToday, late],
+  toBill: [...ORDER_FIGURES, { l: "Sent back", where: { flag: "billSentBack" }, tone: "danger" }, dueToday, late],
+  billRequested: [{ l: "Lines" }, { l: "Orders", kind: "distinct", k: "orderNo" }, { l: "Waiting for Accounts", where: { flag: "billRequested" }, tone: "warn" }, { l: "Being made in Tally", where: { flag: "billInTally" }, tone: "info" }, dueToday, late],
   invoiceCheck: [{ l: "Lines" }, { l: "Invoices", kind: "distinct", k: "bill" }, { l: "Weight", kind: "sum", k: "weight", missing: "without a weight" }, { l: "To check", where: { flag: "invoiceToCheck" }, tone: "warn" }, { l: "Rejected", where: { flag: "invoiceRejected" }, tone: "danger" }],
   labels: [{ l: "Lines" }, { l: "Orders", kind: "distinct", k: "orderNo" }, { l: "Stickers", kind: "sum", k: "labels" }, { l: "Weight", kind: "sum", k: "weight", missing: "without a weight" }, dueToday, late],
   pendingOrders: [...ORDER_FIGURES, late],
@@ -1085,9 +1128,14 @@ export function isToVerifyLine(l: OrderLine): boolean {
   return l.o.status !== "Cancel" && !l.inDetails && l.o.orderCheck !== "Verified";
 }
 
-/** Ready material awaiting billing: Ready, the order verified, not yet billed. */
+/** Ready material awaiting billing: Ready, the order verified, not yet billed, and its bill not already asked of Accounts. */
 export function isToBillLine(l: OrderLine): boolean {
-  return l.o.status === "Ready" && l.o.orderCheck === "Verified" && !l.inDetails;
+  return l.o.status === "Ready" && l.o.orderCheck === "Verified" && !l.inDetails && !isOpenRequest(l.billRequest?.status);
+}
+
+/** A bill asked of Accounts and not yet confirmed: the Bill requested tab, and Accounts' own page. */
+export function isBillRequestedLine(l: OrderLine): boolean {
+  return l.o.status !== "Cancel" && !l.inDetails && isOpenRequest(l.billRequest?.status);
 }
 
 /** An invoice for the checker: billed, not yet approved, not gone. */
@@ -1113,6 +1161,7 @@ function inScope(scope: Scope, l: OrderLine, detailedOrders: Set<number>): boole
   if (scope === "pendingOrders") return isPendingLine(l, detailedOrders);
   if (scope === "verifyOrders") return isToVerifyLine(l);
   if (scope === "toBill") return isToBillLine(l);
+  if (scope === "billRequested") return isBillRequestedLine(l);
   if (scope === "invoiceCheck") return isInvoiceToCheckLine(l);
   if (scope === "labels") return isStickerLine(l);
   return isWorkingLine(l);
@@ -1162,6 +1211,7 @@ const NO_DATA: Record<Scope, string> = {
   readyOrders: "Nothing under process or ready.",
   verifyOrders: "Every order has been verified by the back office.",
   toBill: "No Ready material waiting for its bill.",
+  billRequested: "No bill is waiting for Accounts.",
   invoiceCheck: "No invoice waiting for its check.",
   labels: "Nothing under process or ready is waiting for its dispatch stickers.",
 };
@@ -1232,6 +1282,37 @@ const CORRECTION_PROMPT = (what: string): NonNullable<ActionSpec["prompt"]> => (
   fields: [{ k: "reason", l: "What needs correcting", t: "area", req: true, mic: true }],
 });
 
+/* ------------------------------------------- step 5: the bill, made by Accounts */
+
+/** The Request bill dialog: nothing to type but an optional note, because Accounts make the bill. */
+const REQUEST_PROMPT = (orderNo: number | null, lines: number): NonNullable<ActionSpec["prompt"]> => ({
+  title: orderNo ? `Ask Accounts to make the bill · order ${orderNo}` : "Ask Accounts to make these bills",
+  sub: orderNo
+    ? `Accounts make one bill in Tally for the whole order — ${plural(lines)}. Until they confirm it the order shows Bill requested and cannot be changed.`
+    : "Accounts make the bills in Tally; one customer's orders may go on one invoice. Until they confirm a bill its order shows Bill requested and cannot be changed.",
+  submit: "Request bill",
+  fields: [{ k: "note", l: "Note for Accounts (optional)", t: "area", wide: true, mic: true, hint: "e.g. the customer wants the bill before 3 pm, or which transporter it goes with." }],
+});
+
+/** What an unbilled order offers about its bill: ask for it, take the ask back, or say who is making it. */
+function billRequestActions(l: OrderLine, live: OrderLine[], blockers: string[], requester: boolean): ActionSpec[] {
+  const r = l.billRequest;
+  const noPower = requester ? "" : "Asking Accounts for a bill needs the Request bills power";
+  if (r?.status === "requested")
+    return [{ id: "withdrawBill", l: "Withdraw bill request", why: noPower, confirm: `Take the bill request for order ${l.o.orderNo} back from Accounts? It goes back to Ready to bill.` }];
+  if (r?.status === "in_progress")
+    return [{ id: "withdrawBill", l: "Withdraw bill request", why: `${r.startedBy ?? "Accounts"} started making it in Tally: ask them to send it back` }];
+  return [
+    {
+      id: "requestBill",
+      l: r?.status === "sent_back" ? "Fix and request again" : "Request bill",
+      primary: !blockers.length && requester,
+      why: noPower || (blockers.length ? `Needs ${blockers.join("; ")}` : ""),
+      prompt: REQUEST_PROMPT(l.o.orderNo, live.length),
+    },
+  ];
+}
+
 function orderList(scope: Scope): ScreenModule {
   return {
     key: scope,
@@ -1278,6 +1359,7 @@ function orderList(scope: Scope): ScreenModule {
       const approver = ctx.powers.has("approveParty") && !(await erpOrdersLive());
       const verifier = ctx.powers.has("verifyOrders");
       const checker = ctx.powers.has("checkInvoices");
+      const requester = ctx.powers.has("requestBill");
       const holdKit = await holdSentences("hold");
       /* Reading only, so any ticked line can take it, whatever state its order is in. */
       const billingViewBulk: BulkSpec = { id: "billingView", l: "Billing view", client: "billingView", fits: false };
@@ -1295,21 +1377,9 @@ function orderList(scope: Scope): ScreenModule {
               /* Which of the selection can be cancelled, and what the order book does with it. */
               { id: "cancel", l: "Cancel", impact: { kind: "erp-order-cancel" } },
               ...(approver ? [{ id: "approve", l: "Approved By Admin" }] : []),
-              /* Several orders for one party onto one Tally invoice. */
-              ...(scope === "toBill" || scope === "readyOrders" || scope === "orders"
-                ? [
-                    {
-                      id: "bill",
-                      l: "Bill together",
-                      prompt: invoicePrompt(
-                        "Bill these orders on one invoice",
-                        "Enter the one invoice made in Tally for every selected order. They must all be billed to the same party, and each must be ready to bill.",
-                        { invoiceNo: "", invoiceDate: today() },
-                        true,
-                      ),
-                    },
-                  ]
-                : []),
+              /* Bills are made by Accounts: the factory asks for several at once. Accounts may put one customer's on one Tally invoice. */
+              ...(requester && (scope === "toBill" || scope === "readyOrders" || scope === "orders") ? [{ id: "requestBill", l: "Request bills", prompt: REQUEST_PROMPT(null, 0) }] : []),
+              ...(requester && scope === "billRequested" ? [{ id: "withdrawBill", l: "Withdraw requests", confirm: "Take these bill requests back from Accounts? Only a request Accounts have not started is withdrawn." }] : []),
               /* Every billed line carries the invoice PDF action, and only a billed line has an invoice to print. */
               ...(scope === "orders" ? [{ id: "printInvoices", l: "Print invoices", client: "printInvoices" as const, fits: "invoiceFile" }] : []),
             ];
@@ -1403,20 +1473,7 @@ function orderList(scope: Scope): ScreenModule {
                         prompt: invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, "An approved invoice goes back to the checker.", { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() }),
                       } as ActionSpec,
                     ]
-                  : [
-                      {
-                        id: "bill",
-                        l: "Bill it",
-                        primary: !blockers.length,
-                        why: blockers.length ? `Needs ${blockers.join("; ")}` : "",
-                        prompt: invoicePrompt(
-                          `Bill order ${l.o.orderNo}`,
-                          `Enter the invoice made in Tally for the whole order — ${live.length} line${live.length === 1 ? "" : "s"}. The invoice is checked before the order can be dispatched.`,
-                          { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: today() },
-                          true,
-                        ),
-                      } as ActionSpec,
-                    ]),
+                  : billRequestActions(l, live, blockers, requester)),
                 ...(checker && l.inDetails && !l.dispatched
                   ? [
                       {
@@ -1436,7 +1493,7 @@ function orderList(scope: Scope): ScreenModule {
                   : []),
                 ...(approver && (l.o.partyStatus === "Pending" || l.o.accountsCheck === "Pending") ? [{ id: "approve", l: "Approved By Admin" } as ActionSpec] : []),
                 ...(editsOrders(ctx) && l.o.status !== "Cancel"
-                  ? [{ id: "editOrder", l: "Edit order", loadsForm: true, why: billed ? "Billed: undo billing to change it" : dispatched ? "It has left" : "" } as ActionSpec]
+                  ? [{ id: "editOrder", l: "Edit order", loadsForm: true, why: billed ? "Billed: undo billing to change it" : dispatched ? "It has left" : (lockedByRequest(l.billRequest?.status, l.o.orderNo) ?? "") } as ActionSpec]
                   : []),
                 { id: "edit", l: "Dispatch details", loadsForm: true, why: l.o.status === "Cancel" ? "This line is cancelled" : "" },
                 { id: "select", l: "Show the whole order", href: erpLink("orders", { f: order.map((x) => x.o.id).join(","), fl: `Order ${l.o.orderNo}` }) },
@@ -1651,8 +1708,8 @@ async function tellReadyToBill(ids: string[]) {
     if (live.length && live.every((l) => l.o.status === "Ready" && !l.inDetails)) ready.push(live[0]);
   }
   if (!ready.length) return;
-  const to = await holdersOf("verifyOrders");
-  for (const l of ready) await tell(to, `Ready to bill · order ${l.o.orderNo}`, `${l.billing.name}: the material is Ready. Make the bill in Tally and record its number.`, erpLink("toBill", {}));
+  const to = await holdersOf("requestBill");
+  for (const l of ready) await tell(to, `Ready to bill · order ${l.o.orderNo}`, `${l.billing.name}: the material is Ready. Request its bill from Accounts.`, erpLink("toBill", {}));
 }
 
 /**
@@ -1678,6 +1735,8 @@ function statusActions(l: OrderLine, hold?: { prompt: NonNullable<ActionSpec["pr
     if (l.o.status === st) continue;
     const why = l.dispatched
       ? "It has been dispatch-verified"
+      : lockedByRequest(l.billRequest?.status, l.o.orderNo)
+        ? "The bill is requested from Accounts"
       : st === "Cancel" && l.inDetails
         ? "It is billed; undo billing first"
         : st === "Cancel" && l.allocations
@@ -1697,6 +1756,11 @@ async function doStatus(ctx: ErpContext, ids: string[], status: string) {
   const refused: string[] = [];
   const ok: string[] = [];
   for (const l of ls) {
+    const locked = lockedByRequest(l.billRequest?.status, l.o.orderNo);
+    if (locked) {
+      refused.push(locked.charAt(0).toLowerCase() + locked.slice(1));
+      continue;
+    }
     const why = l.dispatched
       ? "dispatch-verified"
       : status === "Cancel" && l.inDetails
@@ -1829,6 +1893,7 @@ async function doPutOnHold(ctx: ErpContext, ids: string[], values: Record<string
     if (!live.length) refused.push(`order ${no} is cancelled`);
     else if (!here.length) refused.push(`order ${no} has left the factory — report a delay on Logistics`);
     else if (open.get(no)) refused.push(`order ${no} is already on hold`);
+    else if (lockedByRequest(order[0].billRequest?.status, no)) refused.push(lockedByRequest(order[0].billRequest?.status, no)!.replace(/^A/, "a"));
     else {
       const lineStatuses = Object.fromEntries(here.map((l) => [l.o.id, l.o.status]));
       let res: Result<{ holdId: string }> | null = null;
@@ -1977,7 +2042,7 @@ function readInvoice(values: Record<string, string>): { no: string; key: string;
  * Tally number for the first and `<tally>/ERP<order>` for the rest, because
  * outstanding, collections and allocation are all kept per bill.
  */
-async function doBill(ctx: ErpContext, ids: string[], values: Record<string, string>) {
+async function doBill(ctx: ErpContext, ids: string[], values: Record<string, string>, opts: { requests?: { ids: string[]; app: "erp" | "accounts" } } = {}) {
   const inv = readInvoice(values);
   if ("ok" in inv) return inv;
   const orders = [...(await wholeOrders(ids)).entries()];
@@ -2002,6 +2067,7 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
      sees one spelling — "mmi/26-27/ 900" would be a different bill number. */
   if (holders.length) inv.no = holders[0].spelled;
   const live = orders.flatMap(([, order]) => order.filter((l) => l.o.status !== "Cancel"));
+  try {
   await db.transaction(async (tx) => {
     await tx
       .update(erpOrders)
@@ -2013,6 +2079,15 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
       .onConflictDoNothing();
     /* The PDF is the invoice's: attached once, to the first order it covers; every order sharing the invoice shows it. */
     await bindInvoiceFile(tx as unknown as typeof db, text(values.invoiceFile), nos[0], ctx.user.id);
+    /* Accounts confirming their requests: the request is closed in the same transaction as the bill, so neither is ever half-done. */
+    if (opts.requests?.ids.length) {
+      const closed = await tx
+        .update(erpBillRequests)
+        .set({ status: "billed", decidedById: ctx.user.id, decidedAt: new Date(), tallyBillNo: inv.no, invoiceDate: inv.date })
+        .where(and(inArray(erpBillRequests.id, opts.requests.ids), inArray(erpBillRequests.status, ["requested", "in_progress"])))
+        .returning({ id: erpBillRequests.id });
+      if (closed.length !== opts.requests.ids.length) throw new BillRaceError();
+    }
     for (const no of nos) {
       const mine = live.filter((l) => l.o.orderNo === no);
       await addReview(tx, ctx, no, "invoice", "submitted", `Invoice ${inv.no} of ${fd(inv.date)}`, {
@@ -2022,11 +2097,285 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
       });
     }
   });
-  await erpAudit(ctx, "erp.order.bill", "erp_order", live.map((l) => l.o.id).join(","), null, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos });
+  } catch (e) {
+    if (e instanceof BillRaceError) return err("Somebody else confirmed, sent back or withdrew one of these requests a moment ago. Reload and look again.", "conflict");
+    throw e;
+  }
+  await erpAudit(ctx, "erp.order.bill", "erp_order", live.map((l) => l.o.id).join(","), null, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos }, opts.requests?.app);
   await syncBookOrders(nos);
   const which = `order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`;
   await tell(await holdersOf("checkInvoices"), `Invoice to check · ${which}`, `${party.name}: invoice ${inv.no}, ${plural(live.length)}${sharedWith(holders)}.`, erpLink("invoiceCheck", {}));
   return okVoid(`${nos.length === 1 ? "Order" : "Orders"} ${nos.join(", ")} billed · invoice ${inv.no}${sharedWith(holders)}`);
+}
+
+
+class BillRaceError extends Error {}
+
+/* --------------------------------------- step 5: asking Accounts for the bill */
+
+/**
+ * REQUEST BILL. The factory no longer makes the bill: it asks Accounts, who
+ * make it in Tally and confirm it with the invoice number (`confirmBills`).
+ * Each order is checked as Bill it checked it — the whole order, verified,
+ * every line Ready, rates in, cleared — and a request already open is said,
+ * not doubled (the unique index would refuse it anyway). Several at once is
+ * several requests; whether they share a Tally invoice is Accounts' call.
+ */
+async function doRequestBill(ctx: ErpContext, ids: string[], values: Record<string, string>) {
+  if (!ctx.powers.has("requestBill")) return err("Asking Accounts for a bill needs the Request bills power.", "not_permitted");
+  const orders = [...(await wholeOrders(ids)).entries()];
+  if (!orders.length) return err("That line no longer exists.", "not_found");
+  const note = text(values.note);
+  const refused: string[] = [];
+  const asked: { no: number; party: string; lines: number }[] = [];
+  for (const [no, order] of orders) {
+    const live = order.filter((l) => l.o.status !== "Cancel");
+    const r = order[0].billRequest;
+    if (!live.length) refused.push(`order ${no} is cancelled`);
+    else if (live.some((l) => l.inDetails)) refused.push(`order ${no} is already billed`);
+    else if (isOpenRequest(r?.status)) refused.push(`order ${no} is already requested`);
+    else {
+      const blockers = billBlockersFor(order);
+      if (blockers.length) refused.push(`order ${no} needs ${blockers.join("; ")}`);
+      else asked.push({ no, party: live[0].billing.name, lines: live.length });
+    }
+  }
+  if (!asked.length) return err(`Not requested: ${refused.join("; ")}.`, "rule_violation");
+  const made: number[] = [];
+  for (const a of asked) {
+    const [row] = await db
+      .insert(erpBillRequests)
+      .values({ id: erpId("brq"), orderNo: a.no, note, requestedById: ctx.user.id })
+      .onConflictDoNothing()
+      .returning({ id: erpBillRequests.id });
+    if (row) made.push(a.no);
+    else refused.push(`order ${a.no} was requested by somebody else a moment ago`);
+  }
+  if (made.length) {
+    await erpAudit(ctx, "erp.order.requestBill", "erp_order_no", made.join(","), null, { note });
+    const told = asked.filter((a) => made.includes(a.no));
+    await tellAccountsBillers(
+      `Bill to make in Tally · ${told.length === 1 ? `order ${told[0].no}` : `${told.length} orders`}`,
+      `${[...new Set(told.map((a) => a.party))].join(", ")}${note ? ` — “${note}”` : ""}`,
+    );
+  }
+  if (!made.length) return err(`Not requested: ${refused.join("; ")}.`, "conflict");
+  const said = `Bill requested from Accounts · order${made.length === 1 ? "" : "s"} ${made.join(", ")}`;
+  return okVoid(refused.length ? `${said}. Not requested: ${refused.join("; ")}.` : said);
+}
+
+/** WITHDRAW: the factory takes its request back — only while nobody in Accounts has started it. */
+async function doWithdrawBill(ctx: ErpContext, ids: string[]) {
+  if (!ctx.powers.has("requestBill")) return err("Withdrawing a bill request needs the Request bills power.", "not_permitted");
+  const orders = [...(await wholeOrders(ids)).entries()];
+  const back: number[] = [];
+  const refused: string[] = [];
+  for (const [no, order] of orders) {
+    const r = order[0].billRequest;
+    if (r?.status === "in_progress") refused.push(`${r.startedBy ?? "Accounts"} started making order ${no}'s bill in Tally — ask them to send it back`);
+    else if (r?.status !== "requested") refused.push(`order ${no} has no open bill request`);
+    else {
+      const done = await db
+        .update(erpBillRequests)
+        .set({ status: "withdrawn", decidedById: ctx.user.id, decidedAt: new Date() })
+        .where(and(eq(erpBillRequests.id, r.id), eq(erpBillRequests.status, "requested")))
+        .returning({ id: erpBillRequests.id });
+      if (done.length) back.push(no);
+      else refused.push(`Accounts started order ${no}'s bill a moment ago`);
+    }
+  }
+  if (!back.length) return err(`Not withdrawn: ${refused.join("; ")}.`, "rule_violation");
+  await erpAudit(ctx, "erp.order.withdrawBill", "erp_order_no", back.join(","));
+  await tellAccountsBillers(`Bill request withdrawn · order${back.length === 1 ? "" : "s"} ${back.join(", ")}`, "The factory took it back; there is nothing to make in Tally for it.");
+  const said = `Bill request withdrawn · order${back.length === 1 ? "" : "s"} ${back.join(", ")}`;
+  return okVoid(refused.length ? `${said}. Not withdrawn: ${refused.join("; ")}.` : said);
+}
+
+/** The Accounts people who make bills: whoever holds the Accounts app with its Bills to make in Tally page. */
+async function accountsBillers(): Promise<string[]> {
+  const rows = (await db.execute(sql`select distinct a.user_id as id from app_access a join users u on u.id = a.user_id where a.app = 'accounts' and u.active`)) as unknown as { id: string }[];
+  const { canOpenModule } = await import("@/lib/access");
+  const out: string[] = [];
+  for (const r of rows) if (await canOpenModule(r.id, "accounts.tally-bills")) out.push(r.id);
+  return out;
+}
+
+async function tellAccountsBillers(title: string, body: string, kind: "info" | "warn" = "info") {
+  await tell(await accountsBillers().catch(() => []), title, body, "/accounts/tally-bills", kind);
+}
+
+/* ----------------------------------------- Accounts' side of the request */
+
+export type BillRequestRow = {
+  requestId: string;
+  status: "requested" | "in_progress";
+  orderNo: number;
+  billingId: string;
+  billingName: string;
+  city: string | null;
+  lines: { sku: string; qty: number; ratePaise: number | null; discountBp: number | null; amountPaise: number }[];
+  /** The bill's total as Tally will print it: every line with GST, rounded to the rupee. */
+  totalPaise: number;
+  beforeGstPaise: number;
+  gstPaise: number;
+  roundOffPaise: number;
+  note: string | null;
+  requestedBy: string | null;
+  requestedById: string | null;
+  requestedAt: string;
+  startedBy: string | null;
+  startedById: string | null;
+  startedAt: string | null;
+  waitedMinutes: number;
+  waited: string;
+  /** Why it could not be billed now, if the order moved since it was asked (it would be refused at Confirm). */
+  blockers: string[];
+  dispatchOn: string | null;
+  transporter: string | null;
+};
+
+/**
+ * EVERY OPEN BILL REQUEST, oldest first — Accounts' Bills to make in Tally
+ * page and its badge. Read off the open book like every working list, so the
+ * page and the ERP's Bill requested tab cannot disagree about which orders
+ * are waiting.
+ */
+export async function openBillRequests(nowMs: number): Promise<BillRequestRow[]> {
+  const ls = (await orderLines({ openWork: true })).filter(isBillRequestedLine);
+  if (!ls.length) return [];
+  const nos = [...new Set(ls.map((l) => l.o.orderNo))];
+  const whole = await linesOfOrders(ls, nos, false);
+  const byNo = new Map<number, OrderLine[]>();
+  for (const l of whole) byNo.set(l.o.orderNo, [...(byNo.get(l.o.orderNo) ?? []), l]);
+  const starters = new Map<string, string | null>();
+  const ids = [...new Set(ls.map((l) => l.billRequest!.id))];
+  for (const r of await db.select({ id: erpBillRequests.id, by: erpBillRequests.startedById }).from(erpBillRequests).where(inArray(erpBillRequests.id, ids))) starters.set(r.id, r.by);
+  const out: BillRequestRow[] = [];
+  for (const no of nos) {
+    const order = byNo.get(no) ?? [];
+    const live = order.filter((l) => l.o.status !== "Cancel");
+    const first = live[0];
+    const r = first?.billRequest;
+    if (!first || !r || !isOpenRequest(r.status)) continue;
+    let exact = 0;
+    let before = 0;
+    const lines = live.map((l) => {
+      const f = billFigures({ type: l.type, qtyCans: l.o.qtyCans, litresPerCan: l.sku.litresPerCan, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, transportCostPaise: l.o.transportCostPaise, gstBp: l.gstBp ?? 1800 });
+      exact += f.finalPaise ?? 0;
+      before += f.discountedPaise ?? f.amountPaise ?? 0;
+      return { sku: l.sku.name, qty: l.o.qtyCans, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, amountPaise: f.discountedPaise ?? f.amountPaise ?? 0 };
+    });
+    const total = roundedTotal(exact);
+    const mins = waitedMinutes(r.requestedAt.getTime(), nowMs);
+    out.push({
+      requestId: r.id,
+      status: r.status as "requested" | "in_progress",
+      orderNo: no,
+      billingId: first.billing.id,
+      billingName: first.billing.name,
+      city: first.billing.city ?? null,
+      lines,
+      totalPaise: total,
+      beforeGstPaise: before,
+      gstPaise: Math.round(exact) - before,
+      roundOffPaise: total - Math.round(exact),
+      note: r.note,
+      requestedBy: r.requestedBy,
+      requestedById: r.requestedById,
+      requestedAt: r.requestedAt.toISOString(),
+      startedBy: r.startedBy,
+      startedById: starters.get(r.id) ?? null,
+      startedAt: r.startedAt?.toISOString() ?? null,
+      waitedMinutes: mins,
+      waited: waitedText(mins),
+      blockers: billBlockersFor(order),
+      dispatchOn: first.o.dispatchOn ?? null,
+      transporter: first.o.transporter ?? first.delivery.p?.transporter ?? null,
+    });
+  }
+  return out.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+}
+
+/** How many bills Accounts have to make, and how long the oldest has waited — the sidebar badge. One indexed read, not the page's build. */
+export async function openBillRequestCount(): Promise<{ n: number; oldestAt: Date | null }> {
+  const [r] = (await db.execute(sql`
+    select count(distinct r.order_no)::int as n, min(r.requested_at) as oldest from erp_bill_requests r
+     where r.status in ('requested', 'in_progress')
+       and exists (select 1 from erp_orders o where o.order_no = r.order_no and o.status <> 'Cancel')
+       and not exists (select 1 from erp_orders o join erp_order_details d on d.order_id = o.id where o.order_no = r.order_no)
+  `)) as unknown as { n: number; oldest: string | Date | null }[];
+  return { n: Number(r?.n ?? 0), oldestAt: r?.oldest ? new Date(r.oldest) : null };
+}
+
+/** The ERP context an Accounts person acts with here: their own account, no ERP powers, and every write audited as Accounts. */
+function accountsCtx(user: ErpContext["user"]): ErpContext {
+  return { user, actor: user, viewingAs: null, level: null, administrator: false, powers: new Set(), screens: new Set(), assignedGodowns: [], workingGodown: null, designation: null, department: null };
+}
+
+async function openRequestsById(ids: string[]) {
+  if (!ids.length) return [];
+  return db.select().from(erpBillRequests).where(inArray(erpBillRequests.id, ids));
+}
+
+/** START: "I am making this one in Tally", so two people never make the same bill. */
+export async function startBills(user: ErpContext["user"], requestIds: string[]): Promise<Result> {
+  const rows = await openRequestsById(requestIds);
+  const taken = rows.filter((r) => r.status === "in_progress" && r.startedById !== user.id);
+  const closed = rows.filter((r) => !isOpenRequest(r.status));
+  if (!rows.length || closed.length === rows.length) return err("That request is no longer open: it was confirmed, sent back or withdrawn.", "conflict");
+  const mine = rows.filter((r) => r.status === "requested").map((r) => r.id);
+  if (mine.length) {
+    await db
+      .update(erpBillRequests)
+      .set({ status: "in_progress", startedById: user.id, startedAt: new Date() })
+      .where(and(inArray(erpBillRequests.id, mine), eq(erpBillRequests.status, "requested")));
+    await erpAudit(accountsCtx(user), "erp.order.startBill", "erp_order_no", rows.filter((r) => mine.includes(r.id)).map((r) => r.orderNo).join(","), null, null, "accounts");
+  }
+  if (taken.length && !mine.length) return err(`Somebody else is already making order ${taken.map((r) => r.orderNo).join(", ")}'s bill.`, "conflict");
+  return okVoid(`Making it in Tally · order${rows.length === 1 ? "" : "s"} ${rows.map((r) => r.orderNo).join(", ")}`);
+}
+
+/**
+ * CONFIRM BILL: Accounts made it in Tally and give its number, date and PDF.
+ * This is Bill it, done by Accounts — every check it made is made again here
+ * (`doBill`), the requests close in the same transaction as the bill, and the
+ * person confirming is recorded as the one who entered it, so they are not the
+ * one who checks the invoice. Several requests for one party may share one
+ * invoice (Bill together).
+ */
+export async function confirmBills(user: ErpContext["user"], requestIds: string[], values: Record<string, string>): Promise<Result> {
+  const rows = await openRequestsById(requestIds);
+  if (rows.length !== requestIds.length || rows.some((r) => !isOpenRequest(r.status)))
+    return err("One of these requests is no longer open: it was confirmed, sent back or withdrawn. Reload and look again.", "conflict");
+  const other = rows.find((r) => r.status === "in_progress" && r.startedById && r.startedById !== user.id);
+  if (other) return err(`Order ${other.orderNo}'s bill is being made by somebody else.`, "conflict");
+  const lineIds = (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id);
+  if (!lineIds.length) return err("That order no longer exists.", "not_found");
+  const res = await doBill(accountsCtx(user), lineIds, values, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
+  if (!res.ok) return res;
+  const asked = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
+  const nos = rows.map((r) => r.orderNo);
+  await tell(asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${text(values.invoiceNo) ?? ""}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
+  return res;
+}
+
+/** SEND BACK: Accounts cannot make this bill as asked — the reason goes to whoever requested it, and the order is Ready to bill again. */
+export async function sendBackBills(user: ErpContext["user"], requestIds: string[], reason: string): Promise<Result> {
+  const why = reason.trim();
+  if (!why) return fieldErr("reason", "Say what needs fixing — the factory reads it.");
+  const rows = (await openRequestsById(requestIds)).filter((r) => isOpenRequest(r.status));
+  if (!rows.length) return err("That request is no longer open: it was confirmed, sent back or withdrawn.", "conflict");
+  const other = rows.find((r) => r.status === "in_progress" && r.startedById && r.startedById !== user.id);
+  if (other) return err(`Order ${other.orderNo}'s bill is being made by somebody else; they send it back.`, "conflict");
+  await db
+    .update(erpBillRequests)
+    .set({ status: "sent_back", reason: why, decidedById: user.id, decidedAt: new Date() })
+    .where(and(inArray(erpBillRequests.id, rows.map((r) => r.id)), inArray(erpBillRequests.status, ["requested", "in_progress"])));
+  const nos = rows.map((r) => r.orderNo);
+  await erpAudit(accountsCtx(user), "erp.order.sendBackBill", "erp_order_no", nos.join(","), null, { reason: why }, "accounts");
+  const to = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
+  await tell(to, `Bill sent back · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts: “${why}”. Fix it and request the bill again.`, erpLink("toBill", {}), "warn");
+  return okVoid(`Sent back to the factory · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`);
 }
 
 /** Taking an order back out of billing, until it has been dispatch-verified. Its invoice check goes with it. */
@@ -2050,6 +2399,19 @@ async function doUnbill(ctx: ErpContext, ids: string[]) {
   });
   await erpAudit(ctx, "erp.order.unbill", "erp_order", ids2.join(","));
   await syncBookOrders(nos);
+  /* An order Accounts billed on request goes back to THEM, not to Ready to
+     bill: the Tally bill exists, and only Accounts can cancel or reuse it. */
+  const reopened = await db
+    .update(erpBillRequests)
+    .set({ status: "requested", startedById: null, startedAt: null, decidedById: null, decidedAt: null, note: sql`case when coalesce(${erpBillRequests.note}, '') = '' then 'Billing undone in the ERP: cancel or reuse the Tally bill' else ${erpBillRequests.note} || ' · Billing undone in the ERP: cancel or reuse the Tally bill' end` })
+    .where(and(inArray(erpBillRequests.orderNo, nos), eq(erpBillRequests.status, "billed"), sql`${erpBillRequests.id} in (select distinct on (order_no) id from erp_bill_requests where order_no in ${nos} order by order_no, requested_at desc)`))
+    .returning({ orderNo: erpBillRequests.orderNo, bill: erpBillRequests.tallyBillNo });
+  if (reopened.length)
+    await tellAccountsBillers(
+      `Billing undone · order${reopened.length === 1 ? "" : "s"} ${reopened.map((r) => r.orderNo).join(", ")}`,
+      `The ERP took ${reopened.map((r) => r.bill ?? "the bill").join(", ")} back out of billing. Cancel it in Tally or confirm it again.`,
+      "warn",
+    );
   return okVoid(`Order${nos.length === 1 ? "" : "s"} ${nos.join(", ")} back out of billing`);
 }
 
@@ -2173,7 +2535,9 @@ function lineHandlers(scope: Scope): Pick<ScreenModule, "actions" | "bulk" | "fo
         return refusal ?? doUnbill(ctx, ids);
       },
       approve: (ctx, ids) => doApprove(ctx, ids),
-      bill: (ctx, ids, values) => doBill(ctx, ids, values),
+      requestBill: (ctx, ids, values) => doRequestBill(ctx, ids, values ?? {}),
+      withdrawBill: (ctx, ids) => doWithdrawBill(ctx, ids),
+      bill: async () => err("Accounts make bills now: use Request bill, and they confirm it on Bills to make in Tally.", "rule_violation"),
     },
     actions: {
       verifyOrder: (ctx, id) => doVerifyOrder(ctx, [id]),
@@ -2188,7 +2552,9 @@ function lineHandlers(scope: Scope): Pick<ScreenModule, "actions" | "bulk" | "fo
         const refusal = await confirmImpact("erp-order-cancel", id, readConfirmation(values));
         return refusal ?? doStatus(ctx, [id], "Cancel");
       },
-      bill: (ctx, id, values) => doBill(ctx, [id], values),
+      requestBill: (ctx, id, values) => doRequestBill(ctx, [id], values ?? {}),
+      withdrawBill: (ctx, id) => doWithdrawBill(ctx, [id]),
+      bill: async () => err("Accounts make bills now: use Request bill, and they confirm it on Bills to make in Tally.", "rule_violation"),
       async unbill(ctx, id, values) {
         const refusal = await confirmImpact("erp-order-unbill", id, readConfirmation(values));
         return refusal ?? doUnbill(ctx, [id]);
@@ -2202,6 +2568,8 @@ function lineHandlers(scope: Scope): Pick<ScreenModule, "actions" | "bulk" | "fo
         const [l] = await lines([id]);
         if (!l) return err("That line no longer exists.", "not_found");
         if (l.inDetails) return err("A billed line is not deleted; undo its billing first.", "rule_violation");
+        const locked = lockedByRequest(l.billRequest?.status, l.o.orderNo);
+        if (locked) return err(`${locked}.`, "rule_violation");
         if (l.allocations) return err("Release its batch codes first; they hold stock.", "rule_violation");
         /* Also refuses — as a sentence, not a foreign-key error — a line a box
            was scanned against, a dispatch override names, or a return came back on. */
@@ -2516,6 +2884,8 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
   const all = (await orderLines({ orderNos: [no] })).filter((l) => l.o.status !== "Cancel");
   if (!all.length) return err(`Order ${no} is cancelled.`, "rule_violation");
   if (all.some((l) => l.inDetails || l.dispatched)) return err(`Order ${no} is billed, so it can no longer be changed. Undo billing first.`, "rule_violation");
+  const locked = lockedByRequest(all[0].billRequest?.status, no);
+  if (locked) return err(`${locked}.`, "rule_violation");
   if (!ls.length) return err("An order keeps at least one line. To drop the whole order, cancel it.", "rule_violation");
   const head = all[0];
   const billing = await partyByName(text(h.billing) ?? head.billing.name);
@@ -3758,6 +4128,7 @@ export const SALES_SCREENS: ScreenModule[] = [
   orderList("pendingOrders"),
   orderList("readyOrders"),
   orderList("toBill"),
+  orderList("billRequested"),
   orderList("invoiceCheck"),
   batchCodes,
   orderList("labels"),

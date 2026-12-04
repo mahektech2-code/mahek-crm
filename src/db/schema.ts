@@ -14319,6 +14319,51 @@ export const erpOrderReviews = pgTable(
   ],
 );
 
+/* ---- 0389: the Bill requested step. See "Bill requested" in docs/agents/erp.md. ---- */
+
+/**
+ * A BILL ASKED OF ACCOUNTS, one row per order per request. The factory does
+ * not make the bill: it presses Request bill on a Ready order, Accounts make
+ * the bill in Tally and confirm it here with the invoice number, and only then
+ * is the order billed (`erp_order_details`). The row is the request's whole
+ * story — who asked, who started it, who confirmed it or sent it back and why
+ * — and is never deleted; a later request for the same order is a new row.
+ *
+ * Status: requested (waiting for Accounts) · in_progress (somebody in
+ * Accounts pressed Start) · billed (confirmed; the order is billed) ·
+ * sent_back (Accounts need something fixed, `reason` says what) · withdrawn
+ * (the factory took it back before Accounts started). One OPEN request
+ * (requested or in_progress) per order, enforced by the partial unique index.
+ */
+export const erpBillRequests = pgTable(
+  "erp_bill_requests",
+  {
+    id: text("id").primaryKey(),
+    orderNo: integer("order_no").notNull(),
+    status: text("status").notNull().default("requested"),
+    note: text("note"),
+    requestedById: text("requested_by_id").references(() => users.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    startedById: text("started_by_id").references(() => users.id),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    /** Who confirmed, sent back or withdrew it, and when. */
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Why Accounts sent it back. */
+    reason: text("reason"),
+    /** The Tally invoice it was confirmed with — a copy for the history; the order's own columns are the truth. */
+    tallyBillNo: text("tally_bill_no"),
+    invoiceDate: date("invoice_date"),
+  },
+  (t) => [
+    index("erp_bill_requests_order_idx").on(t.orderNo, t.requestedAt.desc()),
+    index("erp_bill_requests_open_idx").on(t.status).where(sql`${t.status} in ('requested', 'in_progress')`),
+    uniqueIndex("erp_bill_requests_one_open").on(t.orderNo).where(sql`${t.status} in ('requested', 'in_progress')`),
+    check("erp_bill_requests_status_check", sql`${t.status} in ('requested', 'in_progress', 'billed', 'sent_back', 'withdrawn')`),
+  ],
+);
+export type ErpBillRequest = typeof erpBillRequests.$inferSelect;
+
 /* ---- 0292: customer order tracking. See "## Customer order tracking" in AGENTS.md. ---- */
 
 /**

@@ -5377,6 +5377,28 @@ export const SETTINGS = [
     max: 100000,
   },
   {
+    key: "erp.billRequests.amberMinutes",
+    type: "integer",
+    category: "erp",
+    label: "Bill request waiting: amber after (minutes)",
+    description:
+      "On Accounts → Bills to make in Tally, a bill the factory asked for turns amber once it has waited this long without being confirmed. It changes nothing but the colour: the request stays where it is.",
+    default: 60,
+    min: 1,
+    max: 10080,
+  },
+  {
+    key: "erp.billRequests.redMinutes",
+    type: "integer",
+    category: "erp",
+    label: "Bill request waiting: red after (minutes)",
+    description:
+      "The same page turns a request red once it has waited this long, and the oldest waiting time at the top turns red with it. Read as the amber limit if it is set lower.",
+    default: 120,
+    min: 1,
+    max: 10080,
+  },
+  {
     key: "erp.money.approvalAbovePaise",
     type: "integer",
     category: "erp",
@@ -7850,6 +7872,8 @@ export type Config = {
   "erp.purchase.rmStockHideBelow": number;
   "erp.purchase.poWatiTemplate": string;
   "erp.purchase.poGstPercent": number;
+  "erp.billRequests.amberMinutes": number;
+  "erp.billRequests.redMinutes": number;
   "erp.money.approvalAbovePaise": number;
   "erp.money.advanceBillsDays": number;
   "erp.money.bankMatchDays": number;

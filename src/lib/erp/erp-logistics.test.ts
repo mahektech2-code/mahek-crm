@@ -7,6 +7,7 @@
  *
  * Needs `mahekone_test` (npm run test:db). It truncates what it touches.
  */
+import { billIt } from "@/lib/erp/test-bill";
 import { placeOrder } from "./test-orders";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -98,7 +99,7 @@ async function dispatch(date: string, qty: number, bill: string, dispatched: str
   await mod("orders").actions!.ready(ctx, o.id, {});
   assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG1BH", qty: String(qty) }, [], o.id)).ok);
   await mod("orders").forms!.edit(ctx, { status: "Ready", delivery: "Shree Paints", qty: String(qty), rate: "300", bill, transport: "0" }, [], o.id);
-  assert.ok((await mod("orders").actions!.bill(ctx, o.id, { invoiceNo: bill, invoiceDate: dispatched })).ok);
+  assert.ok((await billIt(ctx, [o.id], { invoiceNo: bill, invoiceDate: dispatched })).ok);
   /* Likewise the independent invoice check (0285): approved, so dispatch may go. */
   await db.execute(sql`update erp_order_details set invoice_check = 'Approved' where order_id in (select id from erp_orders where order_no = ${o.orderNo})`);
   assert.ok((await mod("orderDetails").actions!.verify(ctx, o.id, { date: dispatched })).ok);
@@ -780,7 +781,7 @@ describe("every dispatch reaches Logistics (0279)", () => {
       assert.ok((await mod("orders").forms!.allocate(ctx, { lot, qty: String(o.qtyCans) }, [], o.id)).ok);
     }
     /* One order is one bill: billing records the invoice against the whole order. */
-    assert.equal(msg(await mod("orders").actions!.bill(ctx, ls[0].id, { invoiceNo: bill, invoiceDate: date })), "ok");
+    assert.equal(msg(await billIt(ctx, [ls[0].id], { invoiceNo: bill, invoiceDate: date })), "ok");
     await db.execute(sql`update erp_order_details set invoice_check = 'Approved' where order_id in (select id from erp_orders where order_no = ${ls[0].orderNo})`);
     return ls;
   }
@@ -1032,7 +1033,7 @@ describe("delivery proof: an LR for a transporter, a signed copy for a Mahek Veh
     assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG2BH", qty: String(qty) }, [], o.id)).ok);
     const ed = await mod("orders").forms!.edit(ctx, { status: "Ready", delivery: "Shree Paints", deliveredBy: "Mahek Vehicle", qty: String(qty), rate: "300", transport: "0" }, [], o.id);
     assert.ok(ed.ok, msg(ed));
-    const billed = await mod("orders").actions!.bill(ctx, o.id, { invoiceNo: bill, invoiceDate: dispatched });
+    const billed = await billIt(ctx, [o.id], { invoiceNo: bill, invoiceDate: dispatched });
     assert.ok(billed.ok, msg(billed));
     await db.execute(sql`update erp_order_details set invoice_check = 'Approved' where order_id in (select id from erp_orders where order_no = ${o.orderNo})`);
     return { o, verify: () => mod("orderDetails").actions!.verify(ctx, o.id, { date: dispatched, ...verify }) };

@@ -46,6 +46,7 @@ export const ERP_POWER_OWNERS: Record<ErpPower, Owner[]> = {
   verifyOrders: [e("erp.underProcess")],
   productionCheck: [e("erp.mrpCheck")],
   editOrders: [e("erp.orders")],
+  requestBill: [e("erp.orders")],
   checkInvoices: [e("erp.dispatchRegister")],
   decideRequests: [e("erp.requests")],
   employeeAdmin: [e("erp.godowns")],

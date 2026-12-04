@@ -10,6 +10,7 @@
  *
  * Needs `mahekone_test` (npm run test:db). It truncates what it touches.
  */
+import { billIt } from "@/lib/erp/test-bill";
 import { placeOrder } from "./test-orders";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -160,7 +161,7 @@ describe("the dispatch desk", () => {
     lineId = o.id;
     assert.ok((await mod("orders").actions!.ready(a, lineId, {})).ok);
     assert.ok((await mod("orders").forms!.allocate(a, { lot: "FP1BH", qty: "3" }, [], lineId)).ok);
-    assert.ok((await mod("orders").actions!.bill(a, lineId, { invoiceNo: "INV-261008-00456", invoiceDate: TODAY })).ok);
+    assert.ok((await billIt(a, [lineId], { invoiceNo: "INV-261008-00456", invoiceDate: TODAY })).ok);
     await attachInvoicePdf(lineId, a.user.id);
     assert.ok((await mod("orders").actions!.approveInvoice(a, lineId, {})).ok);
   });
@@ -421,7 +422,7 @@ describe("confirming dispatch from the desk", () => {
     const [o] = (await db.execute(sql`select o.id, o.order_no as no from erp_orders o join products p on p.id = o.sku_id where p.name = ${LOOSE1} order by o.order_no desc limit 1`)) as unknown as { id: string; no: number }[];
     const no = Number(o.no);
     assert.ok((await mod("orders").actions!.ready(a, o.id, {})).ok);
-    const billed = await mod("orders").actions!.bill(a, o.id, { invoiceNo: `MMI/T/${tag}`, invoiceDate: TODAY });
+    const billed = await billIt(a, [o.id], { invoiceNo: `MMI/T/${tag}`, invoiceDate: TODAY });
     assert.ok(billed.ok, msg(billed));
 
     const board = await dispatchBoard(no);

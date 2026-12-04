@@ -362,6 +362,7 @@ export function powerRefusal(power: ErpPower): string {
     verifyOrders: "Only the back office verifies an order.",
     productionCheck: "Only the Production Head makes this check.",
     editOrders: "Only the Production Head, or somebody given Edit orders, changes an order.",
+    requestBill: "Only somebody given Request bills asks Accounts for a bill.",
     checkInvoices: "Only the invoice checker approves or rejects an invoice.",
     decideRequests: "Only the CEO or an admin decides a customer request.",
     employeeAdmin: "Only an ERP administrator manages godowns and ERP powers.",

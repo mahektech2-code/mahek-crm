@@ -219,6 +219,8 @@ const RULES: Rule[] = [
   { test: /^accountsSla\./, page: "accounts", tab: "payments", group: "Approval deadline" },
   { test: /^bankStatements\./, page: "accounts", tab: "payments", group: "Bank statement management" },
   { test: /^tally\./, page: "accounts", tab: "payments", group: "Tally" },
+  /* Accounts wait on these requests, so their colours are Accounts' settings, beside Tally. */
+  { test: /^erp\.billRequests\./, page: "accounts", tab: "payments", group: "Bills to make in Tally" },
   { test: /^pricing\./, page: "accounts", tab: "price-lists" },
 
   /* ------------------------------------------------------------------- ERP */
