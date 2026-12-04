@@ -20,7 +20,7 @@ import {
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
-import { billProblems, costPerLitrePaise, freightBillNo, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
+import { billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
 import { shortDay } from "@/lib/erp/engines/logistics";
 import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
@@ -356,8 +356,8 @@ function MonthPicker({ base, month }: { base: string; month: string }) {
 type View = "lines" | "customer" | "product";
 
 function grouped(bill: Pick<FreightBillView, "shares">, by: View) {
-  if (by === "lines") return bill.shares.map((s) => ({ key: s.orderId, a: s.customer, b: `Order ${s.orderNo}${s.billNo ? ` · ${s.billNo}` : ""}`, c: s.product, litres: s.litres, amount: s.amountPaise }));
-  const m = new Map<string, { key: string; a: string; b: string; c: string; litres: number; amount: number; n: number }>();
+  if (by === "lines") return bill.shares.map((s) => ({ key: s.orderId, invoiceDate: s.invoiceDate, a: s.customer, b: `Order ${s.orderNo}${s.billNo ? ` · ${s.billNo}` : ""}`, c: s.product, litres: s.litres, amount: s.amountPaise }));
+  const m = new Map<string, { key: string; invoiceDate?: string | null; a: string; b: string; c: string; litres: number; amount: number; n: number }>();
   for (const s of bill.shares) {
     const k = by === "customer" ? s.customerId : s.product;
     const g = m.get(k) ?? { key: k, a: by === "customer" ? s.customer : s.product, b: "", c: "", litres: 0, amount: 0, n: 0 };
@@ -370,8 +370,10 @@ function grouped(bill: Pick<FreightBillView, "shares">, by: View) {
   return [...m.values()].sort((x, y) => y.amount - x.amount);
 }
 
-function SplitTable({ bill, by }: { bill: Pick<FreightBillView, "shares" | "amountPaise" | "litres">; by: View }) {
+/** `dated`: a saved bill's line view also says each line's invoice date. The add and edit forms do not. */
+function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "shares" | "amountPaise" | "litres">; by: View; dated?: boolean }) {
   const rows = grouped(bill, by);
+  const showDate = dated && by === "lines";
   return (
     <div className="overflow-x-auto rounded-control border border-line">
       <table className="w-full text-sm">
@@ -389,7 +391,10 @@ function SplitTable({ bill, by }: { bill: Pick<FreightBillView, "shares" | "amou
           {rows.map((r) => (
             <Tr key={r.key}>
               <Td className="font-medium">{r.a}</Td>
-              <Td>{r.b}</Td>
+              <Td>
+                {r.b}
+                {showDate ? <span className="block text-meta text-muted">Invoice date {r.invoiceDate ? fd(r.invoiceDate) : "—"}</span> : null}
+              </Td>
               {by === "lines" ? <Td>{r.c}</Td> : null}
               <Td align="right">{nf(r.litres)}</Td>
               <Td align="right">{perLitre(r.amount, r.litres)}</Td>
@@ -535,7 +540,11 @@ function BillDialog({
                     return (
                       <Tr key={r.share.orderId} className={cx(r.why && "bg-danger-soft")}>
                         <Td className="font-medium">{r.share.customer}</Td>
-                        <Td>Order {r.share.orderNo}</Td>
+                        <Td>
+                          Order {r.share.orderNo}
+                          {r.share.billNo ? ` · ${r.share.billNo}` : ""}
+                          <span className="block text-meta text-muted">Invoice date {r.share.invoiceDate ? fd(r.share.invoiceDate) : "—"}</span>
+                        </Td>
                         <Td>{r.share.product}</Td>
                         <Td align="right">{r.why ?? nf(r.litres ?? 0)}</Td>
                         <Td align="right" className="text-muted">
@@ -556,7 +565,7 @@ function BillDialog({
             <p className="text-meta text-muted">The bill amount does not change, only how it is shared over the orders.</p>
           </>
         ) : null}
-        {!preview && tab === "lines" ? <SplitTable bill={bill} by="lines" /> : null}
+        {!preview && tab === "lines" ? <SplitTable bill={bill} by="lines" dated /> : null}
         {tab === "customer" || tab === "product" ? <SplitTable bill={bill} by={tab} /> : null}
         {tab === "bill" ? (
           <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
@@ -711,7 +720,9 @@ function BatchPayDialog({
                     <Tr key={b.id}>
                       <Td>
                         <span className="block font-medium text-ink">{b.name}</span>
-                        <span className="block text-meta text-muted">Bill {fd(b.billDate)}</span>
+                        <span className="block text-meta text-muted">
+                          Bill {fd(b.billDate)} · Invoice {invoiceDatesText(invoiceDates(b.shares))}
+                        </span>
                       </Td>
                       <Td>{b.vehicleNo}</Td>
                       <Td align="right">{nf(b.litres)} L</Td>
@@ -1187,8 +1198,9 @@ function waitingSpec(days: number, canWrite: boolean): ListSpec {
     screen: "freightWaiting",
     cols: [
       { k: "transporter", l: "Transporter", t: "t" },
-      { k: "trip", l: "Trip", t: "b" },
+      { k: "invoiceDate", l: "Invoice date", t: "d" },
       { k: "billNo", l: "Sales bill", t: "mono" },
+      { k: "trip", l: "Trip", t: "t" },
       { k: "party", l: "Billing party", t: "t" },
       { k: "goods", l: "Description of goods", t: "t" },
       { k: "qty", l: "Order qty (cans)", t: "n" },
@@ -1198,12 +1210,13 @@ function waitingSpec(days: number, canWrite: boolean): ListSpec {
       { k: "days", l: "Waiting (days)", t: "n" },
     ],
     hidden: [],
+    offScreen: ["trip"],
     groups: ["transporter"],
     groupHead: ["transporter"],
     groupSel: true,
     agg: { k: "litres", l: "L" },
     colFilters: true,
-    filters: ["transporter", "party", "trip", "days"],
+    filters: ["transporter", "party", "invoiceDate", "trip", "days"],
     sortDefault: ["days", -1],
     selectSum: [
       { k: "litres", l: "L" },
@@ -1222,6 +1235,7 @@ function waitingRow(w: WaitingBill, today: string, canWrite: boolean): ListRow {
     id: waitingId(w),
     v: {
       transporter: w.transporter?.trim() || NO_TRANSPORTER,
+      invoiceDate: w.invoiceDate,
       trip: `${w.vehicleNo} · left ${shortDay(w.dispatchOn)}`,
       billNo: w.billNo,
       party: w.party,
@@ -1244,6 +1258,7 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
     cols: [
       { k: "transporter", l: "Transporter", t: "t" },
       { k: "name", l: "Bill / LR", t: "b" },
+      { k: "invoiceDate", l: "Invoice date", t: "t", sortKey: "invoiceFrom" },
       { k: "billDate", l: "Bill date", t: "d" },
       { k: "vehicle", l: "Vehicle", t: "mono" },
       { k: "litres", l: "Litres", t: "n" },
@@ -1259,12 +1274,14 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
       { k: "status", l: "Status", t: "s" },
     ],
     hidden: [],
+    /* The transporter's own date: still searched, filtered, sorted by and exported. */
+    offScreen: ["billDate"],
     groups: ["transporter"],
     groupHead: ["transporter"],
     groupSel: true,
     agg: { k: "amount", l: "amount" },
     colFilters: true,
-    filters: paid ? ["transporter", "mode", "vehicle", "amount"] : ["transporter", "status", "vehicle", "amount", "days"],
+    filters: paid ? ["transporter", "mode", "vehicle", "amount", "invoiceDate", "billDate"] : ["transporter", "status", "vehicle", "amount", "days", "invoiceDate", "billDate"],
     sortDefault: paid ? ["paidOn", -1] : ["billDate", 1],
     selectSum: [
       { k: "amount", l: "amount" },
@@ -1279,6 +1296,7 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
 
 function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: boolean): ListRow {
   const perL = costPerLitrePaise(b.amountPaise, b.litres);
+  const invoiced = invoiceDates(b.shares);
   const actions: ActionSpec[] = [];
   if (canWrite && b.status === "pending" && !b.stale.length) actions.push({ id: "pay", l: "Pay", primary: true });
   if (canWrite && manager && b.status === "paid") actions.push({ id: "unpay", l: "Undo payment" });
@@ -1288,6 +1306,8 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
     v: {
       transporter: b.transporter,
       name: b.name,
+      invoiceDate: invoiceDatesText(invoiced),
+      invoiceFrom: invoiced.from,
       billDate: b.billDate,
       vehicle: b.vehicleNo,
       litres: b.litres,
@@ -1694,6 +1714,8 @@ function Reports({ report, base }: { report: FreightReport; base: string }) {
                 <thead>
                   <tr>
                     <Th>{by === "order" ? "Order" : by[0].toUpperCase() + by.slice(1)}</Th>
+                    {by === "order" ? <Th>Sales bill</Th> : null}
+                    {by === "order" ? <Th>Invoice date</Th> : null}
                     <Th align="right">Bills</Th>
                     <Th align="right">Litres</Th>
                     <Th align="right">Cost / L</Th>
@@ -1708,6 +1730,8 @@ function Reports({ report, base }: { report: FreightReport; base: string }) {
                         {r.label}
                         {r.sub ? <span className="block text-meta font-normal text-muted">{r.sub}</span> : null}
                       </Td>
+                      {by === "order" ? <Td className="font-mono text-meta">{r.salesBill ?? "—"}</Td> : null}
+                      {by === "order" ? <Td>{r.invoiceDate ? fd(r.invoiceDate) : "—"}</Td> : null}
                       <Td align="right">{r.bills}</Td>
                       <Td align="right">{nf(r.litres)}</Td>
                       <Td align="right">{perLitre(r.pendingPaise + r.paidPaise, r.litres)}</Td>

@@ -599,7 +599,7 @@ export function ListScreen({
      a header that says Bhiwandi is noise. */
   /* A sub-tab may leave out columns that say nothing on it (`ListSubtab.hide`) — they stay in the record and the export. */
   const stHide = subtabOf(spec, query)?.hide;
-  const lineCols = (gk ? cols.filter((c) => !headCols.includes(c) && !gk.includes(c.k)) : cols).filter((c) => !stHide?.includes(c.k));
+  const lineCols = (gk ? cols.filter((c) => !headCols.includes(c) && !gk.includes(c.k)) : cols).filter((c) => !stHide?.includes(c.k) && !spec.offScreen?.includes(c.k));
   /* The longest badge each status and flags column will draw, over every row rather than this page, so widths hold still from page to page. */
   const badgeChars = lp.badgeChars;
   /* A row's actions take a narrow column of their own at the end. A screen

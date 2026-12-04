@@ -429,9 +429,10 @@ export function queryRows(
   const byDefault = st?.sort ?? spec.sortDefault;
   const sort = query.sort ?? (byDefault ? { k: byDefault[0], d: byDefault[1] } : null);
   if (sort) {
+    const by = cols.find((c) => c.k === sort.k)?.sortKey ?? sort.k;
     all = all.slice().sort((a, b) => {
-      const x = a.v[sort.k];
-      const y = b.v[sort.k];
+      const x = a.v[by];
+      const y = b.v[by];
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x ?? "").localeCompare(String(y ?? ""));
       return c * sort.d;
     });

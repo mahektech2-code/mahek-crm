@@ -48,6 +48,9 @@ const vehicleKey = (v: string | null | undefined) => (v ?? "").replace(/\s+/g, "
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const rupees = (p: number) => inr(p);
 
+/** The order's invoice date, and only where its invoice is the one the row names (`t` the transport record, `o` the order). */
+const INVOICE_DATE = sql`case when upper(trim(coalesce(t.bill_no, o.tally_bill_no))) = upper(trim(o.tally_bill_no)) then o.invoice_date end`;
+
 /* ================================================================ the lines on a vehicle */
 
 /** A dispatched order line, as the bill sees it. */
@@ -232,6 +235,8 @@ export type WaitingBill = {
   /** The sales bill number, or null where the dispatch carries none yet. */
   billNo: string | null;
   billDate: string | null;
+  /** The Tally invoice's date as recorded at "Bill it" (`erp_orders.invoice_date`). Null where none was recorded — never filled from the dispatch day, which is what `billDate` above holds. */
+  invoiceDate: string | null;
   party: string;
   vehicleNo: string;
   dispatchOn: string;
@@ -267,6 +272,7 @@ export async function waitingBills(days = FREIGHT_TRIP_DAYS): Promise<WaitingBil
              case when coalesce(pk.box_type, '') like 'Empty Box%' and coalesce(p.cans_per_box, 0) > 1
                   then ceil(o.qty_cans::numeric / p.cans_per_box) else o.qty_cans end as boxes,
              nullif(trim(coalesce(t.bill_no, o.tally_bill_no)), '') as bill_no, t.bill_date, c.name as party,
+             ${INVOICE_DATE} as invoice_date,
              coalesce(t.transporter, o.transporter) as transporter,
              (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres
         from erp_order_details d
@@ -280,7 +286,7 @@ export async function waitingBills(days = FREIGHT_TRIP_DAYS): Promise<WaitingBil
          and lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) = 'paid'
          and not exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live)
     )
-    select bill_no as "billNo", max(bill_date)::text as "billDate", mode() within group (order by party) as party,
+    select bill_no as "billNo", max(bill_date)::text as "billDate", max(invoice_date)::text as "invoiceDate", mode() within group (order by party) as party,
            min(vehicle_no) as "vehicleNo", dispatch_date::text as "dispatchOn", mode() within group (order by transporter) as transporter,
            count(*)::int as lines, coalesce(sum(litres), 0)::float8 as litres,
            array_agg(oid::text) as "orderIds",
@@ -293,6 +299,7 @@ export async function waitingBills(days = FREIGHT_TRIP_DAYS): Promise<WaitingBil
   return rows.map((r) => ({
     billNo: s(r.billNo),
     billDate: s(r.billDate),
+    invoiceDate: s(r.invoiceDate),
     party: String(r.party),
     vehicleNo: String(r.vehicleNo),
     dispatchOn: String(r.dispatchOn),
@@ -319,6 +326,8 @@ export type FreightShare = {
   orderId: string;
   orderNo: number;
   billNo: string | null;
+  /** That sales bill's invoice date. Absent on a split not saved yet; null where none is recorded. */
+  invoiceDate?: string | null;
   customer: string;
   customerId: string;
   product: string;
@@ -385,6 +394,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
   const [shareRows, eventRows] = await Promise.all([
     db.execute(sql`
       select bl.bill_id as "billId", bl.order_id as "orderId", o.order_no as "orderNo", coalesce(t.bill_no, o.tally_bill_no) as "billNo",
+             (${INVOICE_DATE})::text as "invoiceDate",
              c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product,
              bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
         from erp_freight_bill_lines bl
@@ -403,7 +413,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
   const sharesOf = new Map<string, FreightShare[]>();
   for (const r of shareRows) {
     const a = sharesOf.get(String(r.billId)) ?? [];
-    a.push({ orderId: String(r.orderId), orderNo: Number(r.orderNo), billNo: s(r.billNo), customer: String(r.customer), customerId: String(r.customerId), product: String(r.product), litres: Number(r.litres), amountPaise: Number(r.amountPaise) });
+    a.push({ orderId: String(r.orderId), orderNo: Number(r.orderNo), billNo: s(r.billNo), invoiceDate: s(r.invoiceDate), customer: String(r.customer), customerId: String(r.customerId), product: String(r.product), litres: Number(r.litres), amountPaise: Number(r.amountPaise) });
     sharesOf.set(String(r.billId), a);
   }
   const eventsOf = new Map<string, FreightBillEvent[]>();
@@ -739,7 +749,18 @@ export async function deleteFreightBill(ctx: ErpContext, billId: string, reason:
 
 /* ================================================================ reports */
 
-export type FreightReportRow = { key: string; label: string; sub: string | null; bills: number; litres: number; pendingPaise: number; paidPaise: number };
+export type FreightReportRow = {
+  key: string;
+  label: string;
+  sub: string | null;
+  bills: number;
+  litres: number;
+  pendingPaise: number;
+  paidPaise: number;
+  /** The order's sales bill and its invoice date — on the by-order report only. */
+  salesBill?: string | null;
+  invoiceDate?: string | null;
+};
 export type FreightReport = {
   from: string;
   to: string;
@@ -763,12 +784,14 @@ export async function freightReport(from: string, to: string): Promise<FreightRe
     select b.id as "billId", b.status, b.transporter, to_char(b.bill_date, 'YYYY-MM') as month,
            bl.order_id as "orderId", o.order_no as "orderNo", c.id as "customerId", c.name as customer,
            coalesce(p.id, '') as "productId", coalesce(p.name, 'Unknown product') as product,
-           bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
+           bl.litres::float8 as litres, bl.amount_paise as "amountPaise",
+           coalesce(t.bill_no, o.tally_bill_no) as "salesBill", (${INVOICE_DATE})::text as "invoiceDate"
       from erp_freight_bills b
       join erp_freight_bill_lines bl on bl.bill_id = b.id and bl.live
       join erp_orders o on o.id = bl.order_id
       join customers c on c.id = o.billing_customer_id
       left join products p on p.id = o.sku_id
+      left join erp_transports t on t.id = bl.transport_id
      where b.status <> 'deleted' and b.bill_date between ${f}::date and ${t}::date
   `)) as unknown as Row[];
   const group = (key: (r: Row) => string, label: (r: Row) => string, sub: (r: Row) => string | null) => {
@@ -804,7 +827,10 @@ export async function freightReport(from: string, to: string): Promise<FreightRe
     bills: billIds.size,
     byCustomer: group((r) => String(r.customerId), (r) => String(r.customer), () => null),
     byProduct: group((r) => String(r.productId), (r) => String(r.product), () => null),
-    byOrder: group((r) => String(r.orderId), (r) => `Order ${r.orderNo}`, (r) => `${r.customer} · ${r.product}`),
+    byOrder: group((r) => String(r.orderId), (r) => `Order ${r.orderNo}`, (r) => `${r.customer} · ${r.product}`).map((g) => {
+      const r = rows.find((x) => String(x.orderId) === g.key)!;
+      return { ...g, salesBill: s(r.salesBill), invoiceDate: s(r.invoiceDate) };
+    }),
     byTransporter: group((r) => String(r.transporter).trim().toLowerCase(), (r) => String(r.transporter), () => null),
     monthly: [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, v]) => ({ month, amountPaise: v.amountPaise, litres: Math.round(v.litres * 1000) / 1000 })),
   };
