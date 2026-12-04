@@ -2,6 +2,7 @@
 
 import { calendarDate } from "@/lib/business-date";
 import * as React from "react";
+import { productMatches } from "@/lib/product-match";
 import { useRouter } from "next/navigation";
 import {
   Badge,
@@ -757,7 +758,7 @@ function CallPanelForm({
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetch(
-        `/api/product-search?q=${encodeURIComponent(q)}&customerId=${target.customerId}`,
+        `/api/product-search?orders=1&q=${encodeURIComponent(q)}&customerId=${target.customerId}`,
         { signal: controller.signal },
       )
         .then((r) => (r.ok ? r.json() : { products: [] }))
@@ -1146,9 +1147,8 @@ function CallPanelForm({
     // Until the server answers, filter what is already here — including the
     // formulation, so a telecaller typing "M5x4" is not told there is no such
     // thing by a list that simply has not looked yet.
-    const q = typed.toLowerCase();
     return [...known.values()].filter((p) =>
-      `${p.name} ${p.packSize ?? ""} ${p.subtitle ?? ""}`.toLowerCase().includes(q),
+      productMatches(typed, `${p.name} ${p.packSize ?? ""} ${p.subtitle ?? ""}`),
     );
   }, [products, productQuery, remote, known]);
 

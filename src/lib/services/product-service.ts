@@ -1,3 +1,4 @@
+import { productMatches } from "@/lib/product-match";
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -325,6 +326,31 @@ export async function searchProducts(
 }
 
 /**
+ * THE ORDER FORMS' SEARCH. The same ranked search every picker uses, with the
+ * word matches it misses ("500 ml" for "0.5 liter", words in any order) added,
+ * and no short cap, because every product has to be reachable on an order.
+ *
+ * Separate on purpose: sample pickers share `searchProducts` and stay as they are.
+ */
+export async function searchOrderProducts(
+  query: string,
+  customerId?: string,
+): ReturnType<typeof searchProducts> {
+  const q = query.trim();
+  if (!q) return [];
+  const [ranked, all] = await Promise.all([searchProducts(q, customerId), listActiveProducts()]);
+  const worded = all.filter((p) => productMatches(q, `${p.name} ${p.subtitle ?? ""} ${p.brand ?? ""}`));
+  const inWords = new Set(worded.map((p) => p.productId));
+  const found = new Set(ranked.map((p) => p.productId));
+  /* An exact or prefix hit stays first; then word matches; then the merely similar. */
+  return [
+    ...ranked.filter((p) => inWords.has(p.productId)),
+    ...worded.filter((p) => !found.has(p.productId)).map((p) => ({ ...p, matchedOn: null, boughtBefore: false })),
+    ...ranked.filter((p) => !inWords.has(p.productId)),
+  ];
+}
+
+/**
  * EVERY ACTIVE PRODUCT, for a picker that has to show the whole catalogue.
  *
  * `searchProducts` needs a query, and the order forms rightly never ship the
@@ -345,6 +371,9 @@ export async function listActiveProducts(): Promise<
     displayName: string;
     subtitle: string | null;
     brand: string | null;
+    packSize: string | null;
+    millilitresPerCan: number | null;
+    cansPerBox: number;
   }>
 > {
   const rows = await db.execute<{
@@ -352,8 +381,12 @@ export async function listActiveProducts(): Promise<
     name: string;
     formulation: string | null;
     brand: string | null;
+    pack_size: string | null;
+    millilitres_per_can: number | null;
+    cans_per_box: number;
   }>(sql`
-    select p.id as product_id, p.name, f.name as formulation, b.name as brand
+    select p.id as product_id, p.name, f.name as formulation, b.name as brand,
+           p.pack_size, p.millilitres_per_can, p.cans_per_box
       from products p
       left join product_formulations f on f.id = p.formulation_id
       left join product_brands b on b.id = p.brand_id
@@ -366,6 +399,9 @@ export async function listActiveProducts(): Promise<
     displayName: r.name,
     subtitle: r.formulation,
     brand: r.brand,
+    packSize: r.pack_size,
+    millilitresPerCan: r.millilitres_per_can,
+    cansPerBox: Number(r.cans_per_box) || 1,
   }));
 }
 

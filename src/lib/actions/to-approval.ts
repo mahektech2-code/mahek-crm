@@ -37,7 +37,7 @@ async function run<T>(f: () => Promise<Result<T>>): Promise<Result<T>> {
 export async function loadToReviewAction(id: string): Promise<Result<{ review: ToReview; products: { id: string; name: string }[] }>> {
   try {
     await requireCapability("order.approve");
-    const [review, products] = await Promise.all([toReview(id), approvableProducts()]);
+    const [review, products] = await Promise.all([toReview(id), approvableProducts(id)]);
     if (!review) return { ok: false, error: "That TO no longer exists.", code: "not_found" };
     return ok({ review, products });
   } catch (e) {

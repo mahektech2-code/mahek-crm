@@ -224,9 +224,16 @@ export async function toReview(id: string): Promise<ToReview | null> {
   };
 }
 
-/** The products a line may be changed to: every active SKU, by name. */
-export async function approvableProducts(): Promise<{ id: string; name: string }[]> {
-  return db.select({ id: products.id, name: products.name }).from(products).where(and(eq(products.active, true))).orderBy(asc(products.name));
+/** The products a line may be changed to: every active SKU, by name — plus
+ *  whatever the TO already carries, so a held or retired line stays itself. */
+export async function approvableProducts(intakeId?: string): Promise<{ id: string; name: string; keptOnly?: boolean }[]> {
+  const active = await db.select({ id: products.id, name: products.name }).from(products).where(and(eq(products.active, true))).orderBy(asc(products.name));
+  if (!intakeId) return active;
+  const carried = (await db.execute(sql`
+    select distinct p.id, p.name from erp_order_intake_lines l join products p on p.id = l.sku_id
+     where l.intake_id = ${intakeId} and not p.active
+  `)) as unknown as { id: string; name: string }[];
+  return [...active, ...[...carried].map((p) => ({ ...p, keptOnly: true }))];
 }
 
 /* --------------------------------------------------------------- decisions */
@@ -246,8 +253,20 @@ async function audit(id: string, action: string, after: Record<string, unknown>)
   return ctx;
 }
 
+/** Accounts may keep what a TO carries, held or retired; anything ADDED must be active. */
+async function addedInactive(id: string, lines: ApprovalLine[]): Promise<boolean> {
+  const carried = new Set((await intakeById(id))?.lines.map((l) => l.skuId) ?? []);
+  const added = new Set(lines.map((l) => l.skuId).filter((s) => s && !carried.has(s)));
+  if (!added.size) return false;
+  const live = new Set((await approvableProducts()).map((p) => p.id));
+  return [...added].some((s) => !live.has(s));
+}
+
+const NOT_ACTIVE = "A product you added is not in the active catalogue. Pick another.";
+
 export async function approveTo(id: string, lines: ApprovalLine[] | null): Promise<Result<{ orderNo: number; toNo: number }>> {
   const ctx = await requireCapability("order.approve");
+  if (lines && (await addedInactive(id, lines))) return err(NOT_ACTIVE, "validation");
   const r = await approveIntake(ctx.user.id, id, lines);
   if (r.ok) await audit(id, "order.to.approve", { orderNo: r.data.orderNo, toNo: r.data.toNo, edited: !!lines });
   return r;
@@ -261,6 +280,7 @@ export async function approveTo(id: string, lines: ApprovalLine[] | null): Promi
 export async function saveToLines(id: string, lines: ApprovalLine[]): Promise<Result<{ toNo: number }>> {
   const ctx = await requireCapability("order.approve");
   if (!(await listUserApps(ctx.user.id)).includes("accounts")) return err("Only the Accounts team edits an order while approving it.", "not_permitted");
+  if (await addedInactive(id, lines)) return err(NOT_ACTIVE, "validation");
   const before = await intakeById(id);
   const r = await saveIntakeLinesByAccounts(ctx.user.id, id, lines);
   if (r.ok) {

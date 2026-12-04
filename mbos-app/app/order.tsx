@@ -21,7 +21,7 @@ import {
   getCustomer,
   listCustomersPage,
   productsByIds,
-  searchProducts,
+  searchOrderProducts,
   shopOrderBlock,
   type BillingChoice,
   type Customer,
@@ -419,7 +419,7 @@ export default function OrderScreen() {
   React.useEffect(() => {
     if (!query) return;
     let live = true;
-    void searchProducts(query, SEARCH_LIMIT).then((rows) => {
+    void searchOrderProducts(query, SEARCH_LIMIT).then((rows) => {
       if (!live) return;
       setResults(rows);
       setResultsFor(query);
