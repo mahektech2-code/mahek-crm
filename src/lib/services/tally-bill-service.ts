@@ -188,13 +188,16 @@ export type TallyBillAsk = {
  */
 export async function createBillInTally(a: TallyBillAsk): Promise<Result<TallyBillMade>> {
   const config = await getConfig();
+  /* `app_settings.value` is jsonb: a text setting typed as 27 is stored, and read back, as the NUMBER 27. */
+  const t = (k: "tally.billNumberFormat" | "tally.billVoucherType" | "tally.salesLedger" | "tally.cgstLedger" | "tally.sgstLedger" | "tally.igstLedger" | "tally.roundOffLedger" | "tally.freightLedger" | "tally.godown" | "tally.batch" | "tally.companyStateCode") =>
+    String(config[k] ?? "").trim();
   const hosts = parseHosts(config["tally.hosts"]);
   if (!hosts.length) return err("No Tally PCs are set (Settings → Accounts → Tally), so the bill cannot be created.", "rule_violation");
 
   const links = await tallyLinksFor(a.customer, a.lines.map((l) => ({ id: l.productId, name: l.productName })));
   const missing = [...(links.party.ledger ? [] : [`${a.customer.name} is not linked to a Tally party ledger`]), ...links.items.filter((i) => i.problem).map((i) => `${i.productName}: ${i.problem}`)];
   if (missing.length) return err(`Not created in Tally: ${missing.join("; ")}. Link ${missing.length === 1 ? "it" : "them"} and confirm again.`, "rule_violation");
-  const place = placeOfSupply({ gstin: a.customer.gstin, state: a.customer.state }, config["tally.companyStateCode"]);
+  const place = placeOfSupply({ gstin: a.customer.gstin, state: a.customer.state }, t("tally.companyStateCode"));
   if ("error" in place) return err(`Not created in Tally: ${place.error}.`, "rule_violation");
   const itemOf = new Map(links.items.map((i) => [i.productId, i]));
   const vlines: VoucherLineInput[] = a.lines.map((l) => ({
@@ -253,28 +256,28 @@ export async function createBillInTally(a: TallyBillAsk): Promise<Result<TallyBi
       await db.update(tallyBillWrites).set({ status: "failed", error: `${w.error ? `${w.error} · ` : ""}not in Tally when looked again`, finishedAt: new Date() }).where(eq(tallyBillWrites.id, w.id));
     }
 
-    const prefix = billPrefix(config["tally.billNumberFormat"], a.date);
+    const prefix = billPrefix(t("tally.billNumberFormat"), a.date);
     const ours = await tx.select({ n: erpOrders.tallyBillNo }).from(erpOrders).where(ilike(erpOrders.tallyBillNo, `${prefix.replace(/[%_]/g, "\\$&")}%`));
     const sent = await tx.select({ n: tallyBillWrites.voucherNumber }).from(tallyBillWrites).where(and(eq(tallyBillWrites.company, company), ne(tallyBillWrites.status, "failed")));
     const number = nextBillNumber(prefix, [...taken, ...ours.map((r) => r.n), ...sent.map((r) => r.n)]);
 
     const voucher = buildSalesVoucher({
       company,
-      voucherType: config["tally.billVoucherType"],
+      voucherType: t("tally.billVoucherType"),
       number,
       date: a.date,
       party: { ledger: links.party.ledger!, gstin: a.customer.gstin?.trim().toUpperCase() || null, state: place.state, interstate: place.interstate },
       lines: vlines,
       ledgers: {
-        sales: config["tally.salesLedger"],
-        cgst: config["tally.cgstLedger"],
-        sgst: config["tally.sgstLedger"],
-        igst: config["tally.igstLedger"],
-        roundOff: config["tally.roundOffLedger"],
-        freight: config["tally.freightLedger"],
+        sales: t("tally.salesLedger"),
+        cgst: t("tally.cgstLedger"),
+        sgst: t("tally.sgstLedger"),
+        igst: t("tally.igstLedger"),
+        roundOff: t("tally.roundOffLedger"),
+        freight: t("tally.freightLedger"),
       },
-      godown: config["tally.godown"],
-      batch: config["tally.batch"],
+      godown: t("tally.godown"),
+      batch: t("tally.batch"),
       dispatch: a.dispatch,
       narration: `MahekOne order${a.orderNos.length === 1 ? "" : "s"} ${a.orderNos.join(", ")}`,
     });

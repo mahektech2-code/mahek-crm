@@ -48,7 +48,7 @@ export function placeOfSupply(p: { gstin: string | null; state: string | null },
     if (!state) return { error: `the party's state "${p.state.trim()}" is not one GST knows` };
   }
   if (!state) return { error: "the party has no GSTIN and no state, so the bill cannot say CGST and SGST or IGST" };
-  const home = GST_STATES[companyStateCode.trim()];
+  const home = GST_STATES[String(companyStateCode).trim().padStart(2, "0")];
   if (!home) return { error: `the company's state code "${companyStateCode}" is not a GST state (Settings → Accounts → Tally)` };
   return { state, interstate: state !== home };
 }

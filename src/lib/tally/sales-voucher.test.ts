@@ -139,6 +139,8 @@ test("place of supply comes from the GSTIN, else the state, never a guess", () =
   assert.deepEqual(placeOfSupply({ gstin: "24AAAAA0000A1Z5", state: "Maharashtra" }, "27"), { state: "Gujarat", interstate: true });
   assert.deepEqual(placeOfSupply({ gstin: null, state: "karnataka" }, "27"), { state: "Karnataka", interstate: true });
   assert.ok("error" in placeOfSupply({ gstin: null, state: null }, "27"));
+  // A text setting of 27 comes back from the jsonb column as the number 27 (CI, 5 December 2026).
+  assert.deepEqual(placeOfSupply({ gstin: "27ABIPK2688M1Z0", state: null }, 27 as unknown as string), { state: "Maharashtra", interstate: false });
   assert.ok("error" in placeOfSupply({ gstin: null, state: "Narnia" }, "27"));
 });
 
