@@ -99,7 +99,7 @@ export function CoversScreen({
   const mostOpen = Math.max(1, figures.underCover + figures.doneSince);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-4 px-6 pt-6 pb-14">
       <PageHeader
         title="Covers"
         subtitle="When somebody is away or busy elsewhere, their work goes to others for those dates, and comes back when the cover ends."
@@ -372,7 +372,7 @@ export function CoverDetailScreen({ view, today }: { view: CoverDetailView; toda
   const peopleN = view.people.length;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-4 px-6 pt-6 pb-14">
       <Link href="/tasks/team/covers" className="inline-flex items-center gap-1 text-[13px] font-medium">
         ‹ Covers
       </Link>
