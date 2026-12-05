@@ -366,7 +366,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/website-cms.md` | website_content, review workflow |
 | `docs/agents/studio.md` | src/lib/studio |
 | `docs/agents/locker.md` | src/lib/locker |
-| `docs/agents/tally.md` | TallyPrime reads, tally_* tables, Tailscale to the office PCs |
+| `docs/agents/tally.md` | TallyPrime reads, creating the bill in Tally, tally_* tables, Tailscale to the office PCs |
 
 ## Branch names
 

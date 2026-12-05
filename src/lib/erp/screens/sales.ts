@@ -19,7 +19,8 @@ import {
   users,
   type PriceDiscountKind,
 } from "@/db/schema";
-import { err, fieldErr, okVoid, type Result } from "@/lib/result";
+import { err, fieldErr, okVoid, type Err, type Result } from "@/lib/result";
+import { createBillInTally, tallyBillRecorded, tallyBillUnrecorded, tallyLinksFor, type TallyBillLine } from "@/lib/services/tally-bill-service";
 import { resolvePriceList, type CustomerGeo, type Resolution } from "@/lib/engines/price-resolution";
 import { discountTermSentence } from "@/lib/price-list-labels";
 import { weightFor } from "@/lib/catalogue";
@@ -30,7 +31,7 @@ import { stamp } from "@/lib/format";
 import { activeScopesAndLists, chainedRate, geographyOf, resolveOptions, rowsForLists } from "@/lib/services/price-list-service";
 import type { ErpContext } from "../access";
 import { listedTransporterName, transporterChoices } from "../transporter-rename";
-import { isMahekVehicle, MAHEK_VEHICLE } from "../engines/logistics";
+import { freightWord, isMahekVehicle, MAHEK_VEHICLE } from "../engines/logistics";
 import { erpAudit, erpId, int, num, paise, rupeesField, stampLine, text, visibleCols, withoutHidden, type ScreenModule } from "../server";
 import { newFormIn } from "../lazy-forms";
 import type { ActionSpec, BulkSpec, CellValue, FieldSpec, FormSpec, ListRow, StatSpec } from "../ui";
@@ -2047,18 +2048,9 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
   if ("ok" in inv) return inv;
   const orders = [...(await wholeOrders(ids)).entries()];
   if (!orders.length) return err("That line no longer exists.", "not_found");
-  const refused: string[] = [];
-  for (const [no, order] of orders) {
-    if (order.some((l) => l.inDetails)) refused.push(`order ${no} is already billed`);
-    else {
-      const blockers = billBlockersFor(order);
-      if (blockers.length) refused.push(`order ${no} needs ${blockers.join("; ")}`);
-    }
-  }
-  if (refused.length) return err(`Not billed: ${refused.join("; ")}.`, "rule_violation");
+  const notBillable = billRefusal(orders);
+  if (notBillable) return notBillable;
   const party = orders[0][1][0].billing;
-  const otherParty = orders.find(([, order]) => order[0].billing.id !== party.id);
-  if (otherParty) return err(`One invoice is for one party: order ${orders[0][0]} is billed to ${party.name} and order ${otherParty[0]} to ${otherParty[1][0].billing.name}.`, "rule_violation");
   const nos = orders.map(([no]) => no);
   const holders = await invoiceHolders(nos, inv.key);
   const refusal = invoiceShareRefusal(inv.no, party.id, inv.date, holders);
@@ -2110,6 +2102,115 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
 
 
 class BillRaceError extends Error {}
+
+/** Why these orders cannot be one bill — asked by Bill it, and asked BEFORE a voucher is sent to Tally, not after. */
+function billRefusal(orders: Array<[number, OrderLine[]]>): Err | null {
+  const refused: string[] = [];
+  for (const [no, order] of orders) {
+    if (order.some((l) => l.inDetails)) refused.push(`order ${no} is already billed`);
+    else {
+      const blockers = billBlockersFor(order);
+      if (blockers.length) refused.push(`order ${no} needs ${blockers.join("; ")}`);
+    }
+  }
+  if (refused.length) return err(`Not billed: ${refused.join("; ")}.`, "rule_violation");
+  const party = orders[0][1][0].billing;
+  const otherParty = orders.find(([, order]) => order[0].billing.id !== party.id);
+  if (otherParty) return err(`One invoice is for one party: order ${orders[0][0]} is billed to ${party.name} and order ${otherParty[0]} to ${otherParty[1][0].billing.name}.`, "rule_violation");
+  return null;
+}
+
+/**
+ * What a voucher for these orders carries, line by line, off `billFigures` —
+ * the same figures the bill here is made of. Null for a line with no rate
+ * (Bill it refuses those anyway).
+ */
+function tallyLinesOf(live: OrderLine[]): TallyBillLine[] {
+  return live.map((l) => {
+    const f = billFigures({ type: l.type, qtyCans: l.o.qtyCans, litresPerCan: l.sku.litresPerCan, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, transportCostPaise: l.o.transportCostPaise, gstBp: l.gstBp ?? 1800 });
+    return {
+      productId: l.o.skuId,
+      productName: l.sku.name,
+      qty: l.o.qtyCans,
+      grossPaise: f.amountPaise ?? 0,
+      discountBp: l.o.discountBp ?? 0,
+      discountPaise: f.discountedPaise ?? 0,
+      transportPaise: l.o.transportCostPaise || 0,
+      gstBp: l.gstBp ?? 1800,
+    };
+  });
+}
+
+/** The party, place and dispatch a voucher for these lines names — the billing party's GSTIN and state, the delivery party's transport. */
+function tallyBillFacts(live: OrderLine[]) {
+  const first = live[0];
+  const d = first.delivery;
+  return {
+    customer: { id: first.billing.id, name: first.billing.name, gstin: first.billing.gstin ?? null, state: first.billing.p?.state ?? null },
+    dispatch: {
+      shippedBy: first.o.transporter ?? d.p?.transporter ?? null,
+      destination: d.city ?? null,
+      terms: [d.deliveryType, freightWord(d.freightTerm)].filter((t): t is string => !!t && !!t.trim()),
+    },
+  };
+}
+
+/** A bill with no GST is Mylac's, and Mylac's bills are not in this Tally company: those keep the typed number. */
+const isMylacBill = (live: OrderLine[]) => live.every((l) => (l.gstBp ?? 1800) === 0);
+
+/**
+ * WHAT CONFIRM WOULD SEND TO TALLY for these requests — the Tally names it
+ * would use and the ones still to link, the totals, and whether it is a bill
+ * this Tally makes at all. Read by the Confirm dialog before anything is sent.
+ */
+export async function tallyBillPreview(requestIds: string[]) {
+  const rows = await openRequestsById(requestIds);
+  const lineIds = rows.length ? (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id) : [];
+  const orders = lineIds.length ? [...(await wholeOrders(lineIds)).entries()] : [];
+  const live = orders.flatMap(([, order]) => order.filter((l) => l.o.status !== "Cancel"));
+  if (!live.length) return { refusal: "These orders have no lines to bill.", mylac: false, links: null };
+  const refusal = billRefusal(orders);
+  if (isMylacBill(live)) return { refusal: refusal?.error ?? null, mylac: true, links: null };
+  if (live.some((l) => (l.gstBp ?? 1800) === 0)) return { refusal: "Some lines carry GST and some do not: a Mahek Marketing India bill and a Mylac bill cannot be one invoice.", mylac: false, links: null };
+  const facts = tallyBillFacts(live);
+  const links = await tallyLinksFor(facts.customer, live.map((l) => ({ id: l.o.skuId, name: l.sku.name })));
+  return { refusal: refusal?.error ?? null, mylac: false, links, customerId: facts.customer.id };
+}
+
+/**
+ * CONFIRM, CREATING THE BILL IN TALLY (`tally.createBills`). Every rule Bill
+ * it asks is asked first; then the voucher is sent and Tally gives it the next
+ * number; only then is the bill recorded here, with that number. If recording
+ * fails after Tally made it, the write is marked `unrecorded` and the refusal
+ * says which voucher now stands in Tally alone.
+ */
+async function confirmInTally(user: ErpContext["user"], rows: Awaited<ReturnType<typeof openRequestsById>>, lineIds: string[], values: Record<string, string>): Promise<Result & { invoiceNo?: string }> {
+  const orders = [...(await wholeOrders(lineIds)).entries()];
+  if (!orders.length) return err("That order no longer exists.", "not_found");
+  const refusal = billRefusal(orders);
+  if (refusal) return refusal;
+  const live = orders.flatMap(([, order]) => order.filter((l) => l.o.status !== "Cancel"));
+  if (live.some((l) => (l.gstBp ?? 1800) === 0)) return err("Some lines carry GST and some do not: a Mahek Marketing India bill and a Mylac bill cannot be one invoice.", "rule_violation");
+  const facts = tallyBillFacts(live);
+  const made = await createBillInTally({
+    userId: user.id,
+    requestIds: rows.map((r) => r.id),
+    orderNos: orders.map(([no]) => no),
+    customer: facts.customer,
+    lines: tallyLinesOf(live),
+    dispatch: facts.dispatch,
+    date: calendarDate(new Date()),
+  });
+  if (!made.ok) return made;
+  const { writeId, number, date } = made.data;
+  const res = await doBill(accountsCtx(user), lineIds, { invoiceNo: number, invoiceDate: date, invoiceFile: values.invoiceFile ?? "" }, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
+  if (!res.ok) {
+    await tallyBillUnrecorded(writeId, res.error);
+    return err(`${number} WAS created in Tally, but the bill could not be recorded here: ${res.error} — ${number} now stands in Tally alone. Fix that and Confirm again (it records ${number}, it does not make another), or cancel ${number} in Tally. It is listed under Accounts → Tally.`, "conflict");
+  }
+  await tallyBillRecorded(writeId);
+  return { ...res, invoiceNo: number, message: `Created in Tally as ${number} · ${res.message ?? "billed"}` };
+}
 
 /* --------------------------------------- step 5: asking Accounts for the bill */
 
@@ -2262,8 +2363,12 @@ export async function openBillRequests(nowMs: number): Promise<BillRequestRow[]>
     const lines = live.map((l) => {
       const f = billFigures({ type: l.type, qtyCans: l.o.qtyCans, litresPerCan: l.sku.litresPerCan, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, transportCostPaise: l.o.transportCostPaise, gstBp: l.gstBp ?? 1800 });
       exact += f.finalPaise ?? 0;
-      before += f.discountedPaise ?? f.amountPaise ?? 0;
-      return { sku: l.sku.name, qty: l.o.qtyCans, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, amountPaise: f.discountedPaise ?? f.amountPaise ?? 0 };
+      /* `discountedPaise` is the DISCOUNT, not what is left after it: read as the
+         net it showed ₹0 for every line without one. The line is the amount
+         less the discount; transport is taxed with it, so it is before GST too. */
+      const net = (f.amountPaise ?? 0) - (f.discountedPaise ?? 0);
+      before += net + (l.o.transportCostPaise || 0);
+      return { sku: l.sku.name, qty: l.o.qtyCans, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, amountPaise: net };
     });
     const total = roundedTotal(exact);
     const mins = waitedMinutes(r.requestedAt.getTime(), nowMs);
@@ -2351,12 +2456,28 @@ export async function confirmBills(user: ErpContext["user"], requestIds: string[
   if (other) return err(`Order ${other.orderNo}'s bill is being made by somebody else.`, "conflict");
   const lineIds = (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id);
   if (!lineIds.length) return err("That order no longer exists.", "not_found");
-  const res = await doBill(accountsCtx(user), lineIds, values, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
-  if (!res.ok) return res;
+  /* With bills made in Tally from here, only a Mylac bill (no GST, not in this Tally) still takes a typed number. */
+  let invoiceNo = text(values.invoiceNo) ?? "";
+  let res: Result;
+  const inTally = (await getConfig())["tally.createBills"] && !isMylacBill((await linesOfRequests(lineIds)));
+  if (inTally) {
+    const r = await confirmInTally(user, rows, lineIds, values);
+    if (!r.ok) return r;
+    invoiceNo = r.invoiceNo ?? invoiceNo;
+    res = r;
+  } else {
+    res = await doBill(accountsCtx(user), lineIds, values, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
+    if (!res.ok) return res;
+  }
   const asked = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
   const nos = rows.map((r) => r.orderNo);
-  await tell(asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${text(values.invoiceNo) ?? ""}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
+  await tell(asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${invoiceNo}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
   return res;
+}
+
+/** The live lines of these order lines' orders — to tell a Mylac bill before deciding how to confirm it. */
+async function linesOfRequests(lineIds: string[]): Promise<OrderLine[]> {
+  return [...(await wholeOrders(lineIds)).values()].flat().filter((l) => l.o.status !== "Cancel");
 }
 
 /** SEND BACK: Accounts cannot make this bill as asked — the reason goes to whoever requested it, and the order is Ready to bill again. */
