@@ -57,6 +57,7 @@ import { verificationQueue } from "@/lib/services/lead-console-service";
 import { questionsForCall } from "@/lib/engines/lead-calling-desk";
 import { testPhone } from "@/lib/test-phone";
 import { addDays, today } from "@/lib/format";
+import { shortDay } from "@/lib/calling-desk-labels";
 
 /* Every call needs a remark now; the tests that are not about that supply one. */
 const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0]) =>
@@ -1183,15 +1184,20 @@ describe("round three: the record reads the way V6 draws it", () => {
   });
 
   test("the toasts use V6's words, with the short date and the manager's own name", async () => {
+    /* Dates ahead of today, never written in: "2026-12-05" read as next week
+       until 5 December 2026, when the call due that day was closed by Call 2
+       and the toast grew a sentence the test did not expect. */
+    const callDay = addDays(today(), 10);
+    const messageDay = addDays(today(), 11);
     const lead = await makeLead();
     const one = await logQualificationCall({
       customerId: lead.id,
       outcome: "spoke_callback",
       answers: call1(),
-      next: { kind: "call", text: "the rest", date: "2026-12-05" },
+      next: { kind: "call", text: "the rest", date: callDay },
     });
     assert.ok(one.ok);
-    assert.equal(said(one), "Call 1 saved. Call 2 due 5 Dec.");
+    assert.equal(said(one), `Call 1 saved. Call 2 due ${shortDay(callDay)}.`);
 
     const two = await logQualificationCall({ customerId: lead.id, outcome: "spoke_collected", answers: call2() });
     assert.equal(said(two), "Call 2 saved. Everything a Prospect needs is in — Ready for Prospect.");
@@ -1201,9 +1207,9 @@ describe("round three: the record reads the way V6 draws it", () => {
       customerId: other.id,
       outcome: "spoke_callback",
       answers: {},
-      next: { kind: "message", text: "Send the price list", date: "2026-12-06" },
+      next: { kind: "message", text: "Send the price list", date: messageDay },
     });
-    assert.equal(said(msg), "Call 1 saved. Message due 6 Dec.");
+    assert.equal(said(msg), `Call 1 saved. Message due ${shortDay(messageDay)}.`);
 
     const closed = await logQualificationCall({ customerId: other.id, outcome: "not_interested", answers: {} });
     assert.equal(said(closed), "Customer not interested — lead marked Lost.");
