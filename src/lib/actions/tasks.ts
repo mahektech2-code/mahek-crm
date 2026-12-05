@@ -37,6 +37,8 @@ import { audienceProblems, audienceWords, type Audience } from "@/lib/tasks/audi
 import { appClock } from "@/lib/tasks/clock";
 import { markMissedRoutineTasks } from "@/lib/tasks/routine-service";
 import { audienceOptions, resolveFor, type AudienceOptions } from "@/lib/tasks/audience-service";
+import { liveRoutingFor, recordCoverArrival, routeForPerson } from "@/lib/tasks/cover-service";
+import type { CoverWhy } from "@/lib/tasks/covers";
 
 /* ---------------------------------------------------------------------------
  * EVERY WRITE IN THE TASKS APP.
@@ -98,6 +100,8 @@ export type CreateTaskInput = {
   assigneeIds: string[];
   /** Include/exclude rules; resolved here, never trusted from the screen's preview. */
   audience?: Audience | null;
+  /** For somebody away under a cover: give it to whoever covers them (the default), or to them anyway. */
+  coverChoice?: "cover" | "anyway";
 };
 
 export async function createTask(input: CreateTaskInput): Promise<Result<{ ids: string[] }>> {
@@ -144,9 +148,22 @@ export async function createTask(input: CreateTaskInput): Promise<Result<{ ids: 
     });
   }
 
-  const names = new Map((await db.execute<{ id: string; name: string }>(sql`select id, name from users where id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)).map((r) => [r.id, r.name]));
+  /* Somebody away under a COVER: unless the giver said "give it to them
+     anyway", it goes to whoever covers this work, and comes back with the rest. */
+  const covered = new Map<string, { coverId: string; toId: string; why: CoverWhy }>();
+  if (input.coverChoice !== "anyway") {
+    const live = await liveRoutingFor(ids.filter((i) => i !== user.id));
+    const day = await today();
+    for (const id of ids) {
+      const route = routeForPerson(live, id, { id: "new", app: input.app, customerId: input.customerId || null, routineId: null, kind: "assigned", dueDate: input.dueDate }, "new", day);
+      if (route && route.toId !== user.id && (await canReceive(route.toId, input.app))) covered.set(id, route);
+    }
+  }
+  const nameIds = [...ids, ...[...covered.values()].map((c) => c.toId)];
+  const names = new Map((await db.execute<{ id: string; name: string }>(sql`select id, name from users where id in (${sql.join(nameIds.map((i) => sql`${i}`), sql`, `)})`)).map((r) => [r.id, r.name]));
   const checklist = checklistFrom(input.checklist);
-  const rows = ids.map((assigneeId) => ({
+  const rows = ids.map((meantFor) => ({ meantFor, assigneeId: covered.get(meantFor)?.toId ?? meantFor })).map(({ meantFor, assigneeId }) => ({
+    meantFor,
     id: newId("tsk"),
     title,
     note: input.note?.trim() ? input.note.trim().slice(0, NOTE_MAX) : null,
@@ -162,23 +179,27 @@ export async function createTask(input: CreateTaskInput): Promise<Result<{ ids: 
     remarkRequired: input.remarkRequired ?? true,
     checklist: checklist.map((c) => ({ ...c })),
   }));
-  await db.insert(tasks).values(rows);
+  await db.insert(tasks).values(rows.map((r) => ({ ...r, meantFor: undefined })));
   await db.insert(taskEvents).values(
     rows.map((r) => ({
       id: newId("tev"),
       taskId: r.id,
       actorId: user.id,
       kind: "created",
-      body: r.assigneeId === user.id ? "Added it." : `Gave it to ${first(names.get(r.assigneeId) ?? "them")}.`,
+      body: r.assigneeId === user.id ? "Added it." : `Gave it to ${first(names.get(r.meantFor) ?? "them")}.`,
     })),
   );
-  for (const r of rows) await audit(user.id, "task.created", r.id, { title, assigneeId: r.assigneeId, app: r.app });
+  for (const r of rows) {
+    await audit(user.id, "task.created", r.id, { title, assigneeId: r.assigneeId, app: r.app });
+    const c = covered.get(r.meantFor);
+    if (c) await recordCoverArrival(r.id, c.coverId, r.meantFor, c.toId, c.why, { from: names.get(r.meantFor) ?? "", to: names.get(c.toId) ?? "" });
+  }
 
   const others = rows.filter((r) => r.assigneeId !== user.id);
   await notifyUsers(
     others.map((r) => ({
       userId: r.assigneeId,
-      title: `New task from ${first(user.name)}`,
+      title: r.meantFor !== r.assigneeId ? `New task for ${first(names.get(r.meantFor) ?? "them")} — you're covering` : `New task from ${first(user.name)}`,
       body: `${title}${r.proofRequired ? " — a screenshot is needed to close it" : ""}`,
       href: taskHref(r),
     })),

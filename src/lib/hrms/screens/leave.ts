@@ -42,6 +42,8 @@ import { fromOld, HOLIDAY_CATEGORIES, LEAVE_WAITING } from "../values";
 import { managerUserIdsOf, powerHolderUserIds, tell, tellEmployees } from "../services/notify";
 import { mirrorToField, removeEverywhere, renameEverywhere } from "@/lib/services/holiday-calendar";
 import { confirmImpact } from "@/lib/impact/registry";
+import { users } from "@/db/schema";
+import { coverForApprovedLeave } from "@/lib/tasks/cover-service";
 import { readConfirmation } from "@/lib/impact/types";
 
 /* ---------------------------------------------------------------------------
@@ -58,6 +60,24 @@ type Holiday = Awaited<ReturnType<typeof holidays>>[number];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH = /^\d{4}-\d{2}$/;
 const NOT_LINKED = "Your account is not linked to an employee record yet. Ask HR to link it on the Access screen.";
+
+/* ------------------------------------------------------------ covers */
+
+const COVER_LATER = "later";
+type CoverPickOptions = { ids: string[]; labels: Record<string, string>; userOf: Map<string, string> };
+
+/** Who can cover a leave's tasks: everybody active who holds Tasks. Read once per list. */
+async function coverPickOptions(): Promise<CoverPickOptions> {
+  const rows = await db.execute<{ id: string; name: string; employee_id: string | null; tasks: boolean }>(sql`
+    select u.id, u.name, u.employee_id, exists (select 1 from app_access a where a.user_id = u.id and a.app::text = 'tasks') as tasks
+      from users u where u.active = true order by u.name`);
+  const holders = rows.filter((r) => r.tasks);
+  return {
+    ids: holders.map((r) => r.id),
+    labels: Object.fromEntries(holders.map((r) => [r.id, r.name])),
+    userOf: new Map(rows.flatMap((r) => (r.employee_id ? [[r.employee_id, r.id] as [string, string]] : []))),
+  };
+}
 const hasP = (ctx: HrmsContext) => (p: string) => has(ctx, p as HrmsPower);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const at = (d: Date | null | undefined) => (d ? stampLine(null, d).replace(/^Created /, "") : "");
@@ -170,7 +190,7 @@ function leaveFlags(r: Req): string[] {
   return f;
 }
 
-function leaveActions(ctx: HrmsContext, r: Req, name: string, bal: Balances): ActionSpec[] {
+function leaveActions(ctx: HrmsContext, r: Req, name: string, bal: Balances, cover?: CoverPickOptions): ActionSpec[] {
   const approver = decidesLeaveFor(ctx, r.employeeId);
   const own = r.employeeId === ctx.employee?.id;
   const days = Number(r.days);
@@ -185,10 +205,23 @@ function leaveActions(ctx: HrmsContext, r: Req, name: string, bal: Balances): Ac
         title: `Approve ${first(name)}’s leave`,
         sub: `${span(r)} · ${plural(days, "day")} · available paid ${bal.paid}, unpaid ${bal.unpaid}`,
         submit: "Approve",
-        init: { paid: String(Math.min(days, bal.paid)) },
+        init: { paid: String(Math.min(days, bal.paid)), cover: COVER_LATER },
         fields: [
           { k: "paid", l: "Paid days", t: "num", req: true, min: 0, max: days, hint: `Up to ${days}. The rest is unpaid.` },
           { k: "remark", l: "Approver’s remark", t: "text" },
+          /* COVERS (docs/agents/tasks.md): who takes their tasks while they are away — one person for the whole leave. */
+          ...(cover && cover.ids.length
+            ? [
+                {
+                  k: "cover",
+                  l: `Who covers ${first(name)}’s tasks?`,
+                  t: "select" as const,
+                  opts: [COVER_LATER, ...cover.ids.filter((u) => u !== cover.userOf.get(r.employeeId))],
+                  optLabels: { [COVER_LATER]: "Nobody for now — decide later in Tasks › Covers", ...cover.labels },
+                  hint: "One person, for the whole leave; unfinished tasks go back after it. To choose task by task, leave this for now and use Tasks › Covers.",
+                },
+              ]
+            : []),
         ],
       },
     });
@@ -251,7 +284,7 @@ function fieldLeaveRow(r: LeaveRef, p: Person | undefined, hiddenKeys: string[])
   };
 }
 
-function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: BalBook; hol: Holiday[]; hiddenKeys: string[] }): ListRow {
+function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: BalBook; hol: Holiday[]; hiddenKeys: string[]; cover?: CoverPickOptions }): ListRow {
   const name = p?.name ?? "";
   const bal = balOf(x.book, r.employeeId, r.startDate);
   const holIn = holidaysInside(x.hol, r.employeeId, p?.office ?? null, r.startDate, r.endDate);
@@ -308,7 +341,7 @@ function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: Ba
     header: `${r.type} · ${span(r)} · ${plural(Number(r.days), "day")} · ${r.status}`,
     fields,
     contacts,
-    actions: leaveActions(ctx, r, name, bal),
+    actions: leaveActions(ctx, r, name, bal, x.cover),
     by: stampLine(null, r.createdAt),
     hiddenFields: split ? undefined : 2,
   };
@@ -600,7 +633,14 @@ const LEAVE_ACTIONS: HrmsScreenModule["actions"] = {
     const { r, unpaid } = box.done;
     await hrmsAudit(ctx, "hrms.leave.approve", "hrms_leave_requests", id, { status: r.status }, { status: "Approved", paid, unpaid });
     await tellEmployee(ctx, r, `Approved · ${span(r)} · ${paid} paid, ${unpaid} unpaid${text(v.remark) ? ` · ${text(v.remark)}` : ""}`, "success");
-    return okVoid(`Approved ${first(await nameOf(r.employeeId))}’s leave · ${paid} paid, ${unpaid} unpaid`);
+    let covered = "";
+    const coverId = text(v.cover);
+    if (coverId && coverId !== COVER_LATER) {
+      const c = await coverForApprovedLeave(ctx.user.id, id, coverId);
+      const [who] = await db.select({ name: users.name }).from(users).where(eq(users.id, coverId));
+      covered = "error" in c ? ` · No cover: ${c.error}` : ` · ${first(who?.name ?? "")} covers their tasks`;
+    }
+    return okVoid(`Approved ${first(await nameOf(r.employeeId))}’s leave · ${paid} paid, ${unpaid} unpaid${covered}`);
   },
   async reject(ctx, id, v) {
     if (!decidesLeave(ctx)) return err("Only someone who approves leave can do this", "not_permitted");
@@ -694,6 +734,7 @@ const leave: HrmsScreenModule = {
     const people = await allPeople();
     const { scope, options } = scopeFor(ctx, q, "approveLeave", "hr");
     const ids = visibleIds(ctx, scope);
+    const cover = decidesLeave(ctx) ? await coverPickOptions() : undefined;
     const [reqs, book, hol, form, field] = await Promise.all([
       requestsFor(ids),
       balBook(ids ? [...ids] : null),
@@ -720,7 +761,7 @@ const leave: HrmsScreenModule = {
         },
       },
       rows: [
-        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys: vc.hiddenKeys })),
+        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys: vc.hiddenKeys, cover })),
         ...field.map((r) => fieldLeaveRow(r, pb.get(r.employeeId), vc.hiddenKeys)),
       ],
     };
@@ -737,6 +778,7 @@ const approvals: HrmsScreenModule = {
     const { scope, options } = scopeFor(ctx, q, "approveLeave", "hr");
     const ids = visibleIds(ctx, scope);
     const reqs = (await requestsFor(ids)).filter((r) => r.status === LEAVE_WAITING);
+    const cover = decidesLeave(ctx) ? await coverPickOptions() : undefined;
     const [book, hol] = await Promise.all([balBook([...new Set(reqs.map((r) => r.employeeId))]), holidays()]);
     const pb = byId(people);
     const approver = decidesLeave(ctx);
@@ -772,7 +814,7 @@ const approvals: HrmsScreenModule = {
       },
       /* The queue draws no paid/unpaid columns, but the row's data still went to
          the browser; somebody without the split power must not receive it. */
-      rows: reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys: visibleCols(LEAVE_COLS, hasP(ctx)).hiddenKeys })),
+      rows: reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys: visibleCols(LEAVE_COLS, hasP(ctx)).hiddenKeys, cover })),
     };
   },
   actions: LEAVE_ACTIONS,
@@ -791,6 +833,7 @@ const leaveCal: HrmsScreenModule = {
     const { scope, options } = scopeFor(ctx, q, "approveLeave", "hr");
     const ids = visibleIds(ctx, scope);
     const reqs = (await requestsFor(ids)).filter((r) => r.status !== "Rejected" && r.startDate <= to && r.endDate >= from);
+    const cover = decidesLeave(ctx) ? await coverPickOptions() : undefined;
     const [book, hol] = await Promise.all([balBook([...new Set(reqs.map((r) => r.employeeId))]), holidays()]);
     const pb = byId(people);
     const hiddenKeys = visibleCols(LEAVE_COLS, hasP(ctx)).hiddenKeys;
@@ -819,7 +862,7 @@ const leaveCal: HrmsScreenModule = {
         },
       },
       rows: [
-        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys })),
+        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys, cover })),
         ...(await fieldLeave({ employeeIds: ids ? [...ids] : null, states: ["pending", "approved"], from, to })).map((r) => fieldLeaveRow(r, pb.get(r.employeeId), hiddenKeys)),
       ],
     };

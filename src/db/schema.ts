@@ -19019,6 +19019,148 @@ export const taskTransfers = pgTable(
   ],
 );
 
+/**
+ * A COVER: one person's work handed to others for a span of days, for any
+ * reason — leave (linked to an HRMS request, whose dates it then follows),
+ * training, travel, a project. A manager sets it. While it runs, the work
+ * goes where its rules and per-task picks say, and the rest to the main
+ * cover; when it ends, what is unfinished goes back (or stays, as chosen).
+ * Rules are pure in lib/tasks/covers.ts; reads and the start/end in
+ * lib/tasks/cover-service.ts; writes in lib/actions/task-covers.ts.
+ */
+export const taskCovers = pgTable(
+  "task_covers",
+  {
+    id: text("id").primaryKey(),
+    awayId: text("away_id")
+      .notNull()
+      .references(() => users.id),
+    createdById: text("created_by_id")
+      .notNull()
+      .references(() => users.id),
+    /** leave · sick · training · travel · project · role_change · other */
+    reason: text("reason").notNull(),
+    /** Words of its own — what "other" is, or anything else worth saying. */
+    reasonNote: text("reason_note"),
+    /** A line for the people covering. */
+    note: text("note"),
+    /** The HRMS leave it follows, where it is for one. */
+    hrmsLeaveId: text("hrms_leave_id").references(() => hrmsLeaveRequests.id, { onDelete: "set null" }),
+    startsOn: date("starts_on").notNull(),
+    /** Null: until somebody ends it. */
+    endsOn: date("ends_on"),
+    mainCoverId: text("main_cover_id")
+      .notNull()
+      .references(() => users.id),
+    moveLate: boolean("move_late").notNull().default(true),
+    redirectNew: boolean("redirect_new").notNull().default(true),
+    followAuto: boolean("follow_auto").notNull().default(true),
+    tellManager: boolean("tell_manager").notNull().default(true),
+    /** back · keep · ask — what happens to what is unfinished when it ends. */
+    onEnd: text("on_end").notNull().default("back"),
+    /** scheduled · active · ended · cancelled */
+    status: text("status").notNull().default("scheduled"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedById: text("ended_by_id").references(() => users.id),
+    endNote: text("end_note"),
+    /** For `ask`: set once somebody has decided, after it ended. */
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("task_covers_away_idx").on(t.awayId, t.status),
+    index("task_covers_live_idx").on(t.status, t.startsOn).where(sql`status in ('scheduled','active')`),
+    index("task_covers_leave_idx").on(t.hrmsLeaveId),
+    check("task_covers_reason", sql`${t.reason} in ('leave','sick','training','travel','project','role_change','other')`),
+    check("task_covers_status", sql`${t.status} in ('scheduled','active','ended','cancelled')`),
+    check("task_covers_on_end", sql`${t.onEnd} in ('back','keep','ask')`),
+    check("task_covers_dates", sql`${t.endsOn} is null or ${t.endsOn} >= ${t.startsOn}`),
+    check("task_covers_not_self", sql`${t.awayId} <> ${t.mainCoverId}`),
+  ],
+);
+
+/**
+ * A cover's rules, applied in `position` order before the main cover: every
+ * task of an app, about a customer, from a routine, or of a kind goes to
+ * `to_id` — null keeps it with the person who is away.
+ */
+export const taskCoverRules = pgTable(
+  "task_cover_rules",
+  {
+    id: text("id").primaryKey(),
+    coverId: text("cover_id")
+      .notNull()
+      .references(() => taskCovers.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    /** app · customer · routine · kind */
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    toId: text("to_id").references(() => users.id),
+  },
+  (t) => [index("task_cover_rules_cover_idx").on(t.coverId, t.position), check("task_cover_rules_kind", sql`${t.kind} in ('app','customer','routine','kind')`)],
+);
+
+/**
+ * One task's (or one routine's) own destination under a cover — the
+ * task-by-task step. A pick beats every rule. Null `to_id` keeps it with the
+ * person who is away.
+ */
+export const taskCoverPicks = pgTable(
+  "task_cover_picks",
+  {
+    coverId: text("cover_id")
+      .notNull()
+      .references(() => taskCovers.id, { onDelete: "cascade" }),
+    /** task · routine */
+    refKind: text("ref_kind").notNull(),
+    refId: text("ref_id").notNull(),
+    toId: text("to_id").references(() => users.id),
+  },
+  (t) => [primaryKey({ name: "task_cover_picks_pk", columns: [t.coverId, t.refKind, t.refId] }), check("task_cover_picks_kind", sql`${t.refKind} in ('task','routine')`)],
+);
+
+/**
+ * Every task a cover moved, and what became of it. A move is LIVE until it
+ * is settled — sent back, kept, done by the cover, or moved on by somebody
+ * else — and one task has at most one live move, which is what the task's
+ * "Covering Rakesh" mark and its return are read from.
+ */
+export const taskCoverMoves = pgTable(
+  "task_cover_moves",
+  {
+    id: text("id").primaryKey(),
+    coverId: text("cover_id")
+      .notNull()
+      .references(() => taskCovers.id, { onDelete: "cascade" }),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    fromId: text("from_id")
+      .notNull()
+      .references(() => users.id),
+    toId: text("to_id")
+      .notNull()
+      .references(() => users.id),
+    /** main · rule · pick · new · routine · auto — why it went where it did. */
+    why: text("why").notNull(),
+    movedAt: timestamp("moved_at", { withTimezone: true }).notNull().defaultNow(),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    /** returned · kept · done · moved_on · cancelled */
+    outcome: text("outcome"),
+    /** When the cover's manager was told it went late — once. */
+    lateToldAt: timestamp("late_told_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("task_cover_moves_live_key").on(t.taskId).where(sql`settled_at is null`),
+    index("task_cover_moves_cover_idx").on(t.coverId),
+    index("task_cover_moves_to_idx").on(t.toId).where(sql`settled_at is null`),
+    check("task_cover_moves_why", sql`${t.why} in ('main','rule','pick','new','routine','auto')`),
+    check("task_cover_moves_settled", sql`(${t.settledAt} is null) = (${t.outcome} is null)`),
+  ],
+);
+
 /* ---------------------------------------------------------------- STUDIO */
 /*
  * The Studio: a personalised festival or promotional poster for a lead or a

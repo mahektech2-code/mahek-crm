@@ -10,6 +10,8 @@ import { resolveFor } from "./audience-service";
 import { MISSED_FROM, missedRemark, routineMissed, type TaskApp, type TaskPriority } from "./rules";
 import { appClock, tasksNow } from "./clock";
 import { routineDeadlineSql, routineGraceMinutes, teamOf } from "./service";
+import { liveRoutingFor, recordCoverArrival, routeForPerson } from "./cover-service";
+import type { CoverWhy } from "./covers";
 
 /* ---------------------------------------------------------------------------
  * ROUTINES: who sees which, and the tasks they write.
@@ -193,14 +195,47 @@ export async function writeRoutineTasks(day: string, opts: { assigneeId?: string
   }
   if (!rows.length) return 0;
 
+  /* A COVER running on this day sends the person's routine task where the
+     cover says (lib/tasks/covers.ts). A day whose task a cover already
+     handled for this person — moved, kept by the cover, sent back — is not
+     written again under their own name. */
+  const live = await liveRoutingFor([...new Set(rows.map((r) => r.assigneeId))]);
+  const arrivals = new Map<string, { coverId: string; fromId: string; toId: string; why: CoverWhy }>();
+  let routed = rows;
+  if (live.size) {
+    const handled = new Set(
+      (
+        await db.execute<{ k: string }>(sql`
+          select t.routine_id || ':' || m.from_id as k from task_cover_moves m join tasks t on t.id = m.task_id
+           where t.routine_day = ${day}::date and t.routine_id is not null`)
+      ).map((r) => r.k),
+    );
+    routed = [];
+    for (const r of rows) {
+      if (handled.has(`${r.routineId}:${r.assigneeId}`)) continue;
+      const route = routeForPerson(live, r.assigneeId, { id: r.id!, app: r.app ?? "tasks", customerId: null, routineId: r.routineId ?? null, kind: "routine", dueDate: r.dueDate }, "routine", day);
+      if (route) {
+        arrivals.set(r.id!, { coverId: route.coverId, fromId: r.assigneeId, toId: route.toId, why: route.why });
+        routed.push({ ...r, assigneeId: route.toId });
+      } else routed.push(r);
+    }
+  }
+
   let written = 0;
-  for (let i = 0; i < rows.length; i += 200) {
-    const landed = await db.insert(tasks).values(rows.slice(i, i + 200)).onConflictDoNothing().returning({ id: tasks.id });
+  for (let i = 0; i < routed.length; i += 200) {
+    const landed = await db.insert(tasks).values(routed.slice(i, i + 200)).onConflictDoNothing().returning({ id: tasks.id });
     if (!landed.length) continue;
     written += landed.length;
     await db.insert(taskEvents).values(
       landed.map((t) => ({ id: `tev_${randomUUID().replace(/-/g, "").slice(0, 16)}`, taskId: t.id, actorId: null, kind: "created", body: "From a routine." })),
     );
+    for (const t of landed) {
+      const a = arrivals.get(t.id);
+      if (!a) continue;
+      const names = await db.execute<{ id: string; name: string }>(sql`select id, name from users where id in (${a.fromId}, ${a.toId})`);
+      const n = new Map(names.map((x) => [x.id, x.name]));
+      await recordCoverArrival(t.id, a.coverId, a.fromId, a.toId, a.why, { from: n.get(a.fromId) ?? "", to: n.get(a.toId) ?? "" });
+    }
   }
   return written;
 }

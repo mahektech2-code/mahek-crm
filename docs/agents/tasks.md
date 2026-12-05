@@ -193,3 +193,55 @@ except "done" again on a done task, which is accepted without writing, so a
 resend whose first answer was lost is not a refusal. On the phone a refused
 Done restores the task to open (`restoreBeforeEdit`), so it does not drop off
 the list while the office still holds it open.
+
+## Covers — somebody's work handed to others for a span of days
+
+`/tasks/team/covers` (My team module). A cover moves one person's open tasks to
+others from a first day to a last day — or with no last day, until somebody ends
+it — for any reason: leave, sick, training, travel, a project, a role change,
+anything typed. Tables: `task_covers`, `task_cover_rules`, `task_cover_picks`,
+`task_cover_moves`. Rules are pure in `lib/tasks/covers.ts`; reads, start, end
+and the sweep in `lib/tasks/cover-service.ts`; writes in
+`lib/actions/task-covers.ts`; screens in `app/tasks/_ui/covers.tsx`.
+
+- **Where a task goes is decided in ONE place, `coverTarget`**, in one order:
+  the task's own pick, then its routine's pick, then the rules in the order
+  written, then the main cover. A pick or rule may KEEP a task with the person
+  away (`toId: null`). The six-step popup previews with the same function the
+  server moves with, so what it shows is what happens.
+- **Who may set one**: somebody above the person (`teamOf(viewer, "manage")`),
+  sending work only to people they may give tasks to, each of whom must be able
+  to open the task's app (`canReceive`'s rule: holding Tasks is enough). All
+  checked in `saveCover`, not by the popup.
+- **The window** is due on a day it runs, plus already-late work when "late
+  tasks move too" is on. Tasks mid-transfer, and (with "automatic tasks follow"
+  off) automatic tasks, are not moved.
+- **Every move is a `task_cover_moves` row**; at most one live (unsettled) row
+  per task. `TASK_COLUMNS` joins it, so every task row carries `cover` (whose
+  work it is, when it ends) — the "Covering Rakesh" badge and the drawer's note.
+- **While it runs, three doors route through it** (`routeForPerson`): a task
+  given to them (`createTask`, unless `coverChoice: "anyway"` — the review step
+  asks), their routine's day (`writeRoutineTasks`, which also skips a day a
+  cover already handled for that person so a "keep" is not written twice), and
+  an automatic task raised for them (`syncAutomation`). Automatic tasks go back
+  to the record's person on the first sync after the cover ends, whatever was
+  chosen — the app that raises them decides who holds them.
+- **Ending** settles every live move by `endPlan`: done stays with whoever did
+  it; handed on since is left alone; the rest go back (`back`, unless the
+  person has left) or stay (`keep`). `ask` leaves the moves live and tells the
+  creator; the cover's page asks, and `decideCover` settles them.
+- **`syncCovers(today)`** runs hourly, nightly (before routines, so a covered
+  day's routine task is written straight to the cover) and when Tasks opens.
+  It starts and ends covers by their dates, keeps a leave-linked one in step
+  with its leave (new dates follow; a leave no longer Approved calls it off
+  and sends everything back), and tells the creator ONCE per task when a
+  covered task goes late (`late_told_at`).
+- **HRMS**: the leave approve prompt carries "Who covers their tasks?" — one
+  person for the whole leave, or later. Choosing creates a linked cover with
+  the approver as creator (`coverForApprovedLeave`; HRMS checked the leave
+  power). Approved leave with work due and no cover shows as "Needs a cover" on
+  the Covers screen and turns the sidebar count red.
+- A running cover's first day cannot move; its last day can. Changing who gets
+  what on a running cover re-routes its live moves (`rerouteCover`).
+- Activity is in `audit_log`, `entity_type = 'task_cover'`, text in
+  `after_state.text`.
