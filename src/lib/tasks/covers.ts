@@ -132,8 +132,15 @@ export function daysInclusive(a: string, b: string): number {
   return Math.round((utc(b) - utc(a)) / DAY_MS) + 1;
 }
 
+/* A calendar day on a UTC midnight, read back by its UTC parts — no stored instant whose zone could be lost. */
+function ymd(t: number): string {
+  const d = new Date(t);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+}
+
 export function addDays(d: string, n: number): string {
-  return new Date(utc(d) + n * DAY_MS).toISOString().slice(0, 10);
+  return ymd(utc(d) + n * DAY_MS);
 }
 
 /** Every day of a span, for the day strip. Capped, because a cover with no end has no last day. */
@@ -158,8 +165,7 @@ export function quickEnd(startsOn: string, span: "7d" | "15d" | "1m" | "6m"): st
   const m = Number(startsOn.slice(5, 7)) - 1 + months;
   const d = Number(startsOn.slice(8, 10));
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  const end = new Date(Date.UTC(y, m, Math.min(d, last)));
-  return addDays(end.toISOString().slice(0, 10), -1);
+  return addDays(ymd(Date.UTC(y, m, Math.min(d, last))), -1);
 }
 
 /* ------------------------------------------------------------ checking */

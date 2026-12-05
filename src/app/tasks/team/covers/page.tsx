@@ -1,6 +1,7 @@
 import { requireUser } from "@/lib/auth";
 import { today } from "@/lib/recompute";
 import { coverFigures, coverList, uncoveredLeaves, type CoverTab } from "@/lib/tasks/cover-service";
+import { plusDays } from "@/lib/tasks/rules";
 import { CoversScreen } from "../../_ui/covers";
 
 export const metadata = { title: "Covers" };
@@ -14,10 +15,7 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
   const asked = String(Array.isArray(sp.tab) ? sp.tab[0] : (sp.tab ?? "active")) as CoverTab;
   const tab = TABS.includes(asked) ? asked : "active";
   const [list, uncovered] = await Promise.all([coverList(user, tab, day), uncoveredLeaves(user, day)]);
-  const figures = await coverFigures(user, day, uncovered.filter((u) => u.startsOn <= addDaysIso(day, 7)).length);
+  const figures = await coverFigures(user, day, uncovered.filter((u) => u.startsOn <= plusDays(day, 7)).length);
   return <CoversScreen rows={list.rows} counts={list.counts} tab={tab} figures={figures} uncovered={uncovered} today={day} />;
 }
 
-function addDaysIso(d: string, n: number) {
-  return new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-}
