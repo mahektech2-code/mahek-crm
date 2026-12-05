@@ -12,7 +12,7 @@
  * show up here without any cursor to keep.
  *
  * Every report is read-only (`TALLYREQUEST` Export). Nothing here can write
- * to Tally.
+ * to Tally — the one request that does is `sales-voucher.ts`, kept apart.
  * ------------------------------------------------------------------------- */
 
 /** Text placed inside the request's XML. */
@@ -97,6 +97,28 @@ export const vouchersRequest = (company?: string) => report(
     ["O", "$IsOptional"],
   ],
   "GUID, AlterID, Date, VoucherTypeName, VoucherNumber, PartyLedgerName, Amount, IsCancelled, IsOptional",
+  company,
+);
+
+/**
+ * Every stock item: the exact name a Sales voucher must carry, and the unit
+ * its lines are counted in ("Can", 6 to a "Box"). `$Denominator` is how many
+ * base units make one alternate unit — 6 for "6 Can = 1 Box".
+ */
+export const stockItemsRequest = (company?: string) => report(
+  "MahekItems",
+  "StockItem",
+  "I",
+  [
+    ["G", "$GUID"],
+    ["A", "$AlterID"],
+    ["N", "$Name"],
+    ["P", "$Parent"],
+    ["U", "$BaseUnits"],
+    ["X", "$AdditionalUnits"],
+    ["D", "$Denominator"],
+  ],
+  "GUID, AlterID, Name, Parent, BaseUnits, AdditionalUnits, Denominator",
   company,
 );
 
@@ -253,6 +275,44 @@ export function parseVouchers(xml: string): TallyVoucherRow[] {
     });
   }
   return out;
+}
+
+export type TallyStockItemRow = {
+  guid: string;
+  alterId: number | null;
+  name: string;
+  parent: string | null;
+  baseUnit: string | null;
+  altUnit: string | null;
+  perAltUnit: number | null;
+};
+
+/* Tally says "Primary" and "Not Applicable" for no group and no second unit, with a stray &#4; before them. */
+const notApplicable = (s: string | undefined) => {
+  const v = orNull(s);
+  return v && !/^(primary|not applicable)$/i.test(v) ? v : null;
+};
+
+export function parseStockItems(xml: string): TallyStockItemRow[] {
+  return rows(xml, "I")
+    .filter((r) => r.G && r.N)
+    .map((r) => {
+      const altUnit = notApplicable(r.X);
+      const per = Number((r.D ?? "").trim());
+      return {
+        guid: r.G,
+        alterId: intOrNull(r.A),
+        name: r.N,
+        parent: notApplicable(r.P),
+        baseUnit: orNull(r.U),
+        altUnit,
+        perAltUnit: altUnit && Number.isFinite(per) && per > 0 ? per : null,
+      };
+    });
+}
+
+export function stockItemHash(i: TallyStockItemRow): string {
+  return [i.name, i.parent, i.baseUnit, i.altUnit, i.perAltUnit, i.alterId].join("\u0001");
 }
 
 /**

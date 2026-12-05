@@ -8,7 +8,7 @@ import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { money, shortDate, stamp } from "@/lib/format";
 import { waitedText } from "@/lib/erp/engines/bill-request";
-import { confirmBillAction, sendBackBillAction, startBillAction } from "@/lib/actions/bill-requests";
+import { confirmBillAction, linkTallyItemAction, linkTallyPartyAction, sendBackBillAction, startBillAction, tallyBillPreviewAction } from "@/lib/actions/bill-requests";
 import type { BillToMake, BillsToMake } from "@/lib/services/bill-request-service";
 
 /* ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@ const TONE_TEXT = { ok: "text-muted", warn: "text-warn-ink", late: "text-danger"
 /** The order in the ERP, for somebody who holds it. */
 const orderHref = (orderNo: number) => `/erp/orders?view=billRequested&q=${orderNo}`;
 
-export function BillsScreen({ data, me, erp, today }: { data: BillsToMake; me: string; erp: boolean; today: string }) {
+export function BillsScreen({ data, me, erp, today, inTally }: { data: BillsToMake; me: string; erp: boolean; today: string; inTally: boolean }) {
   const router = useRouter();
   const { run } = useToast();
   const [chip, setChip] = React.useState<Chip>("all");
@@ -66,7 +66,9 @@ export function BillsScreen({ data, me, erp, today }: { data: BillsToMake; me: s
         Bills to make in Tally
       </h1>
       <p className="mb-4 text-[13px] text-muted">
-        Orders the factory has asked to be billed. Press Start, make the bill in Tally, then Confirm it here with the invoice number. Until you confirm it the order is not billed.
+        {inTally
+          ? "Orders the factory has asked to be billed. Press Confirm: MahekOne creates the bill in Tally with the next number and records it here. Until you confirm it the order is not billed."
+          : "Orders the factory has asked to be billed. Press Start, make the bill in Tally, then Confirm it here with the invoice number. Until you confirm it the order is not billed."}
       </p>
 
       <div className="mb-4 grid grid-cols-2 overflow-hidden rounded-card border border-line bg-surface sm:grid-cols-4">
@@ -220,6 +222,7 @@ export function BillsScreen({ data, me, erp, today }: { data: BillsToMake; me: s
           key={confirming.join(",")}
           rows={confirming.map((id) => byId.get(id)).filter((r): r is BillToMake => !!r)}
           today={today}
+          inTally={inTally}
           onClose={() => setConfirming(null)}
           onSendBack={() => {
             setSending(confirming);
@@ -261,8 +264,31 @@ function Pill({ tone, children }: { tone: "success" | "brand" | "muted"; childre
   return <span className={cx("inline-block rounded-full px-2.5 py-0.5 text-[12.5px] font-medium", c)}>{children}</span>;
 }
 
-function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: BillToMake[]; today: string; onClose: () => void; onSendBack: () => void; onDone: () => void }) {
+type Preview = Extract<Awaited<ReturnType<typeof tallyBillPreviewAction>>, { ok: true }>["data"];
+
+function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { rows: BillToMake[]; today: string; inTally: boolean; onClose: () => void; onSendBack: () => void; onDone: () => void }) {
   const { run } = useToast();
+  /* With bills made in Tally from here, the dialog first asks what the voucher would carry. */
+  const [preview, setPreview] = React.useState<Preview | null>(null);
+  const [previewErr, setPreviewErr] = React.useState("");
+  const [reload, setReload] = React.useState(0);
+  const ids = rows.map((r) => r.requestId).join(",");
+  React.useEffect(() => {
+    if (!inTally || !ids) return;
+    let live = true;
+    tallyBillPreviewAction(ids.split(",")).then((res) => {
+      if (!live) return;
+      if (res.ok) {
+        setPreview(res.data);
+        setPreviewErr("");
+      } else setPreviewErr(res.error);
+    });
+    return () => {
+      live = false;
+    };
+  }, [inTally, ids, reload]);
+  const creates = inTally && !!preview && !preview.mylac;
+  const missing = creates && preview?.links ? (preview.links.party.ledger ? 0 : 1) + preview.links.items.filter((i) => i.problem).length : 0;
   const first = rows[0];
   const found = rows.length === 1 ? first?.found : null;
   const [invoiceNo, setInvoiceNo] = React.useState(found?.number ?? "");
@@ -318,9 +344,15 @@ function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: Bil
             <Button onClick={onClose} disabled={saving}>
               Cancel
             </Button>
-            <Button variant="success" onClick={save} disabled={saving || uploading || !invoiceNo.trim() || !invoiceDate}>
-              {saving ? "Confirming…" : "Confirm bill"}
-            </Button>
+            {creates ? (
+              <Button variant="success" onClick={save} disabled={saving || uploading || missing > 0 || !!preview?.refusal}>
+                {saving ? "Creating in Tally…" : "Create in Tally & confirm"}
+              </Button>
+            ) : (
+              <Button variant="success" onClick={save} disabled={saving || uploading || !invoiceNo.trim() || !invoiceDate || (inTally && !preview)}>
+                {saving ? "Confirming…" : "Confirm bill"}
+              </Button>
+            )}
           </span>
         </div>
       }
@@ -373,14 +405,23 @@ function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: Bil
         </table>
       </div>
 
-      {found ? (
+      {inTally && !preview && !previewErr ? <p className="mt-3 text-[13px] text-muted">Checking the Tally names this bill needs…</p> : null}
+      {previewErr ? <p className="mt-3 text-[13px] text-danger">{previewErr}</p> : null}
+      {preview?.refusal ? <p className="mt-3 rounded-card border border-danger bg-danger-soft/40 px-4 py-2.5 text-[13px] text-danger">{preview.refusal}</p> : null}
+      {creates && preview?.links ? (
+        <TallyNames links={preview.links} customerId={preview.customerId ?? ""} billingName={first.billingName} onLinked={() => setReload((n) => n + 1)} />
+      ) : null}
+
+      {!creates && found ? (
         <div className="mt-3 rounded-card border-2 border-success bg-success-soft/50 px-4 py-2.5 text-[13px]">
           <b className="text-success">✓ Found in Tally</b> {found.number} · {shortDate(found.date)} · {found.party ?? first.billingName} · {money(found.amountPaise)}
           <div className="text-[12.5px] text-body">Same customer and total. The number and date below are filled in from it; check them before confirming.</div>
         </div>
       ) : null}
 
+      {creates ? null : (
       <div className="mt-3 grid grid-cols-2 gap-3">
+        {preview?.mylac ? <p className="col-span-2 text-[12.5px] text-muted">No GST on these lines, so this is a Mylac bill — not in this Tally company. Make it as before and type its number.</p> : null}
         <label className="block text-[13px] font-medium text-ink">
           Tally invoice no.
           <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal" />
@@ -390,6 +431,7 @@ function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: Bil
           <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal" />
         </label>
       </div>
+      )}
       <label className="mt-3 block text-[13px] font-medium text-ink">
         Invoice PDF <span className="font-normal text-muted">(the checker needs it; it can be added later from the order)</span>
         <span className="mt-1 flex h-12 cursor-pointer items-center gap-2.5 rounded-card border border-dashed border-line-strong bg-canvas px-3.5 font-normal text-body">
@@ -399,9 +441,74 @@ function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: Bil
         {upErr ? <span className="mt-1 block font-normal text-danger">{upErr}</span> : null}
       </label>
       <p className="mt-3 text-[12.5px] text-muted">
+        {creates ? <>MahekOne creates the Sales voucher in Tally dated today with the next bill number, then records it here. The e-invoice and e-way bill are still made in Tally. </> : null}
         After you confirm, the order shows <b className="text-success">Billed</b>, its amount is added to what {first.billingName} owes, and somebody else checks the invoice before the goods leave.
       </p>
     </Modal>
+  );
+}
+
+/** The Tally names the voucher will carry, and a box to link each one that is missing — once, remembered for every bill after. */
+function TallyNames({ links, customerId, billingName, onLinked }: { links: NonNullable<Preview["links"]>; customerId: string; billingName: string; onLinked: () => void }) {
+  return (
+    <div className="mt-3 rounded-card border border-line px-4 py-3 text-[13px]">
+      <div className="mb-2 font-medium text-ink">In Tally this bill is made out as</div>
+      <NameRow
+        label={billingName}
+        value={links.party.ledger}
+        problem={links.party.ledger ? null : "not linked to a Tally party ledger"}
+        suggestions={links.party.suggestions}
+        save={(name) => linkTallyPartyAction(customerId, name)}
+        onLinked={onLinked}
+      />
+      {links.items.map((i) => (
+        <NameRow key={i.productId} label={i.productName} value={i.item} problem={i.problem} suggestions={i.suggestions} save={(name) => linkTallyItemAction(i.productId, name)} onLinked={onLinked} />
+      ))}
+      {links.company ? <div className="mt-2 text-[12px] text-muted">Names as Tally had them at its last read ({links.company}).</div> : null}
+    </div>
+  );
+}
+
+function NameRow({ label, value, problem, suggestions, save, onLinked }: { label: string; value: string | null; problem: string | null; suggestions: string[]; save: (name: string) => ReturnType<typeof linkTallyItemAction>; onLinked: () => void }) {
+  const { run } = useToast();
+  const [name, setName] = React.useState(suggestions[0] ?? "");
+  const [busy, setBusy] = React.useState(false);
+  const listId = React.useId();
+  if (!problem)
+    return (
+      <div className="flex justify-between gap-3 border-t border-divider py-1.5 first:border-t-0">
+        <span className="text-body">{label}</span>
+        <span className="text-right text-ink">✓ {value}</span>
+      </div>
+    );
+  return (
+    <div className="border-t border-divider py-2 first:border-t-0">
+      <div className="text-body">
+        {label} — <span className="text-danger">{problem}</span>
+      </div>
+      <div className="mt-1 flex gap-2">
+        <input list={listId} value={name} onChange={(e) => setName(e.target.value)} placeholder="Its exact name in Tally" className="h-8 flex-1 rounded-control border border-line-strong bg-surface px-2.5" />
+        <datalist id={listId}>
+          {suggestions.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+        <Button
+          disabled={busy || !name.trim()}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const res = await run(save(name));
+              if (res.ok) onLinked();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Linking…" : "Link"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

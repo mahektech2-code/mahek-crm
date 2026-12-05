@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { tallyLedgers, tallySyncRuns, tallyVouchers } from "@/db/schema";
+import { tallyLedgers, tallyStockItems, tallySyncRuns, tallyVouchers } from "@/db/schema";
 import { calendarDate, localMinutesSince } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
 import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
@@ -12,12 +12,16 @@ import {
   ledgersRequest,
   parseCompanies,
   parseLedgers,
+  parseStockItems,
   parseVouchers,
   pickCompany,
+  stockItemHash,
+  stockItemsRequest,
   tallyError,
   voucherHash,
   vouchersRequest,
   type TallyLedgerRow,
+  type TallyStockItemRow,
   type TallyVoucherRow,
 } from "@/lib/tally/xml";
 import { clockText, insideWindow, readWindow } from "@/lib/tally/window";
@@ -74,9 +78,10 @@ function whyNot(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-class TallyUnreachable extends Error {}
+export class TallyUnreachable extends Error {}
 
-async function ask(host: string, body: string, timeoutMs: number): Promise<string> {
+/** One request to one PC: Tally's answer, decoded — a refusal thrown, a PC that is off thrown as `TallyUnreachable`. */
+export async function ask(host: string, body: string, timeoutMs: number): Promise<string> {
   let res: Response;
   try {
     res = await fetch(`http://${host}`, {
@@ -128,7 +133,7 @@ type Counts = { added: number; changed: number; removed: number };
 async function store<Row extends { guid: string }>(
   company: string,
   fresh: Row[],
-  table: typeof tallyLedgers | typeof tallyVouchers,
+  table: typeof tallyLedgers | typeof tallyVouchers | typeof tallyStockItems,
   fingerprint: (r: Row) => string,
   toValues: (r: Row, hash: string) => Record<string, unknown>,
 ): Promise<Counts> {
@@ -238,9 +243,11 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
       }
       const ledgerXml = await ask(host, ledgersRequest(company.name), timeoutMs);
       const voucherXml = await ask(host, vouchersRequest(company.name), timeoutMs);
+      const itemXml = await ask(host, stockItemsRequest(company.name), timeoutMs);
       const tallyMs = Date.now() - started;
       const ledgers = parseLedgers(ledgerXml);
       const vouchers = parseVouchers(voucherXml);
+      const items = parseStockItems(itemXml);
 
       // An empty answer from a company that had a book is Tally mid-load, not a
       // year of deletions. Refuse it rather than mark everything removed.
@@ -276,11 +283,24 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
         hash,
       }));
 
-      const counts = { added: l.added + v.added, changed: l.changed + v.changed, removed: l.removed + v.removed };
+      /* An empty item list is Tally mid-load as surely as an empty voucher list: keep what is known. */
+      const i = items.length
+        ? await store(company.name, items, tallyStockItems, stockItemHash, (r: TallyStockItemRow, hash) => ({
+            name: r.name,
+            parent: r.parent,
+            baseUnit: r.baseUnit,
+            altUnit: r.altUnit,
+            perAltUnit: r.perAltUnit,
+            alterId: r.alterId,
+            hash,
+          }))
+        : { added: 0, changed: 0, removed: 0 };
+
+      const counts = { added: l.added + v.added + i.added, changed: l.changed + v.changed + i.changed, removed: l.removed + v.removed + i.removed };
       await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts });
       return {
         recordsAffected: counts.added + counts.changed + counts.removed,
-        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s`,
+        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s`,
       };
     } catch (e) {
       if (e instanceof TallyUnreachable) {

@@ -1116,7 +1116,7 @@ export const SETTINGS = [
     category: "payments",
     label: "Read Tally",
     description:
-      "Every half hour MahekOne reads the ledgers and vouchers from TallyPrime on the office PCs, over Tailscale. Read-only: nothing is ever written to Tally. Off, the sync does nothing and says so.",
+      "Every half hour MahekOne reads the ledgers, vouchers and stock items from TallyPrime on the office PCs, over Tailscale. Reading writes nothing to Tally (only Confirm creates the bill in Tally does, and only when it is on). Off, the sync does nothing and says so.",
     default: true,
   },
   {
@@ -1196,6 +1196,114 @@ export const SETTINGS = [
     default: 12,
     min: 0,
     max: 23,
+  },
+  {
+    key: "tally.createBills",
+    type: "boolean",
+    category: "payments",
+    label: "Confirm creates the bill in Tally",
+    description:
+      "On, Confirm on Bills to make in Tally creates the Sales voucher in Tally itself, numbered next in the series, and records the bill here with that number — nobody types a bill into Tally or a number into MahekOne. If Tally cannot be reached, nothing is billed. Off, Accounts make the bill in Tally by hand and type its number, as before.",
+    default: false,
+  },
+  {
+    key: "tally.billNumberFormat",
+    type: "text",
+    category: "payments",
+    label: "Bill number series",
+    description:
+      "The bill numbers MahekOne gives, with {fy} for the financial year — MMI/{fy}/ numbers bills MMI/26-27/2199, MMI/26-27/2200 … and starts again at 1 each April.",
+    default: "MMI/{fy}/",
+  },
+  {
+    key: "tally.billVoucherType",
+    type: "text",
+    category: "payments",
+    label: "Voucher type for bills",
+    description:
+      "The Tally voucher type a bill is created as, exactly as Tally names it.",
+    default: "Sales",
+  },
+  {
+    key: "tally.salesLedger",
+    type: "text",
+    category: "payments",
+    label: "Sales ledger",
+    description:
+      "The Tally ledger every bill line is sold into, exactly as Tally names it.",
+    default: "GST Sales",
+  },
+  {
+    key: "tally.cgstLedger",
+    type: "text",
+    category: "payments",
+    label: "CGST ledger",
+    description:
+      "Where the CGST half of a bill to a party in the company's own state goes.",
+    default: "CGST Outward",
+  },
+  {
+    key: "tally.sgstLedger",
+    type: "text",
+    category: "payments",
+    label: "SGST ledger",
+    description:
+      "Where the SGST half of a bill to a party in the company's own state goes.",
+    default: "SGST Outward",
+  },
+  {
+    key: "tally.igstLedger",
+    type: "text",
+    category: "payments",
+    label: "IGST ledger",
+    description:
+      "Where the GST of a bill to a party in another state goes.",
+    default: "IGST Outward",
+  },
+  {
+    key: "tally.roundOffLedger",
+    type: "text",
+    category: "payments",
+    label: "Round off ledger",
+    description:
+      "Where the bill's rounding to the rupee goes.",
+    default: "R/off",
+  },
+  {
+    key: "tally.freightLedger",
+    type: "text",
+    category: "payments",
+    label: "Freight ledger",
+    description:
+      "Where transport charged on a bill goes. Blank: a bill carrying transport is refused rather than created without it.",
+    default: "",
+  },
+  {
+    key: "tally.godown",
+    type: "text",
+    category: "payments",
+    label: "Godown",
+    description:
+      "The Tally godown bills are sold from.",
+    default: "Main Location",
+  },
+  {
+    key: "tally.batch",
+    type: "text",
+    category: "payments",
+    label: "Batch",
+    description:
+      "The Tally batch bill lines are taken from.",
+    default: "Primary Batch",
+  },
+  {
+    key: "tally.companyStateCode",
+    type: "text",
+    category: "payments",
+    label: "Company's GST state code",
+    description:
+      "The first two digits of the company's GSTIN: a party in the same state is billed CGST and SGST, any other IGST. 27 is Maharashtra.",
+    default: "27",
   },
   {
     key: "bankStatements.maxPdfMb",
@@ -7688,6 +7796,18 @@ export type Config = {
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;
   "tally.expectedByHour": number;
+  "tally.createBills": boolean;
+  "tally.billNumberFormat": string;
+  "tally.billVoucherType": string;
+  "tally.salesLedger": string;
+  "tally.cgstLedger": string;
+  "tally.sgstLedger": string;
+  "tally.igstLedger": string;
+  "tally.roundOffLedger": string;
+  "tally.freightLedger": string;
+  "tally.godown": string;
+  "tally.batch": string;
+  "tally.companyStateCode": string;
   "bankStatements.lowConfidencePercent": number;
   "bankStatements.largeCreditPaise": number;
   "bankStatements.matchWindowDays": number;

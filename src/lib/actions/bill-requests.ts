@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { canOpenModule } from "@/lib/access";
-import { confirmBills, sendBackBills, startBills } from "@/lib/erp/screens/sales";
-import { err, fromThrown, type Result } from "@/lib/result";
+import { confirmBills, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
+import { linkTallyItem, linkTallyParty } from "@/lib/services/tally-bill-service";
+import { err, fromThrown, ok, type Result } from "@/lib/result";
 
 /* ---------------------------------------------------------------------------
  * Accounts → Bills to make in Tally: Start, Confirm bill, Send back.
@@ -59,6 +60,39 @@ export async function sendBackBillAction(requestIds: string[], reason: string): 
     const res = await sendBackBills(user, requestIds, reason);
     if (res.ok) refresh();
     return res;
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** What Confirm would send to Tally — the names it would use and the ones still to link. Reads only. */
+export async function tallyBillPreviewAction(requestIds: string[]): Promise<Result<Awaited<ReturnType<typeof tallyBillPreview>>>> {
+  try {
+    const user = await biller();
+    if (!user) return err(REFUSED, "not_permitted");
+    return ok(await tallyBillPreview(requestIds));
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** Link a product to the Tally stock item its bill lines carry — once, for every bill after. */
+export async function linkTallyItemAction(productId: string, itemName: string): Promise<Result> {
+  try {
+    const user = await biller();
+    if (!user) return err(REFUSED, "not_permitted");
+    return await linkTallyItem(user.id, productId, itemName.trim());
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** Link a customer to the Tally party ledger its bills are made out to. */
+export async function linkTallyPartyAction(customerId: string, ledgerName: string): Promise<Result> {
+  try {
+    const user = await biller();
+    if (!user) return err(REFUSED, "not_permitted");
+    return await linkTallyParty(user.id, customerId, ledgerName.trim());
   } catch (e) {
     return fromThrown(e);
   }

@@ -3,6 +3,7 @@ import { cx } from "@/components/ui/primitives";
 import { calendarDate } from "@/lib/business-date";
 import { clock, money, nowMs, shortDate } from "@/lib/format";
 import { currentTallyCompany, tallyDebtors, tallySalesComparison, tallyVoucherList } from "@/lib/services/tally-read-service";
+import { tallyBillsNeedingAttention } from "@/lib/services/tally-bill-service";
 import type { DebtorStatus, SaleStatus } from "@/lib/engines/tally-compare";
 
 export const metadata = { title: "Tally — Accounts — MahekOne" };
@@ -55,7 +56,7 @@ const signedMoney = (p: number) => (p === 0 ? "₹0" : `${p > 0 ? "+" : "−"}${
 export default async function TallyPage({ searchParams }: { searchParams: Promise<Params> }) {
   const p = await searchParams;
   const view = p.view === "debtors" || p.view === "vouchers" ? p.view : "bills";
-  const current = await currentTallyCompany();
+  const [current, stuck] = await Promise.all([currentTallyCompany(), tallyBillsNeedingAttention()]);
   const now = nowMs();
 
   if (!current) {
@@ -92,6 +93,24 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
           </div>
         </div>
       </div>
+
+      {stuck.length ? (
+        <div className="mb-3.5 rounded-[12px] border-2 border-danger bg-danger-soft/40 px-4 py-3 text-[13px] text-body">
+          <b className="text-danger">
+            {stuck.length === 1 ? "A bill sent to Tally needs a person" : `${stuck.length} bills sent to Tally need a person`}
+          </b>
+          <ul className="mt-1.5 list-disc pl-5">
+            {stuck.map((w) => (
+              <li key={w.id}>
+                <b className="text-ink">{w.number}</b> · order{w.orderNos.length === 1 ? "" : "s"} {w.orderNos.join(", ")} · {shortDate(w.at)}, {clock(w.at)} —{" "}
+                {w.status === "unrecorded"
+                  ? `made in Tally but not recorded here (${w.error ?? "no reason given"}). Fix that and Confirm the bill again — it records ${w.number}, it does not make another — or cancel ${w.number} in Tally.`
+                  : `Tally never said whether it made it${w.error ? ` (${w.error})` : ""}. Confirm the bill again when Tally is on: it records ${w.number} if Tally has it, and makes it afresh if not.`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="mb-3.5 flex gap-1 border-b border-line">
         {tabs.map(([slug, label]) => (

@@ -1183,6 +1183,11 @@ customer's GSTIN, same total within `tally.amountTolerancePaise`, dated no
 earlier than the day before the request, and whose number no order carries.
 Two that fit is none: the page never guesses between bills.
 
+**Confirm can create the bill in Tally** (`tally.createBills`, 0390): Tally
+first, then the bill here, with the number Tally took — see "Creating the bill
+in Tally" in docs/agents/tally.md. The rules above are all asked before the
+voucher is sent (`billRefusal`), not after.
+
 The day-one grant (in 0389) gives `requestBill` to everybody who billed an
 order in the last 90 days and still holds the ERP, so the floor did not stop
 the morning it shipped. The amber and red waiting limits are
