@@ -19,6 +19,7 @@ import { invoicePrintList } from "@/lib/erp/invoice-panel";
 import { db } from "@/db";
 import {
   appAccess,
+  appSettings,
   customers,
   erpBillRequests,
   erpBatchCodes,
@@ -42,13 +43,25 @@ import {
   productBrands,
   productFormulations,
   products,
+  tallyBillWrites,
+  tallyItemLinks,
+  tallyLedgers,
+  tallyPartyLinks,
+  tallyStockItems,
   users,
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { fgLots, packLots } from "@/lib/erp/stock";
-import { confirmBills, dueOf, openBillRequests, orderForm, sendBackBills, startBills } from "@/lib/erp/screens/sales";
+import { confirmBills, dueOf, openBillRequests, orderForm, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
+import { linkTallyParty } from "@/lib/services/tally-bill-service";
+import { billPrefix } from "@/lib/tally/sales-voucher";
+import { calendarDate } from "@/lib/business-date";
+import { invalidateConfig } from "@/lib/config/store";
+import { storedSettingValue } from "@/lib/config/storage";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dispatchLabels } from "@/lib/erp/label-data";
 import { fillOf, refillOf, withFills, type FieldSpec, type FormSpec } from "@/lib/erp/ui";
 import { runCalc } from "@/lib/erp/calc";
@@ -933,5 +946,113 @@ describe("the Bill requested step: the factory asks, Accounts make it in Tally a
     const together = await confirmBills(deepa, ids, { invoiceNo: "MMI/26-27/7100", invoiceDate: TODAY });
     assert.ok(together.ok, JSON.stringify(together));
     for (const l of [one, two]) assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, l.id)))[0].tallyBillNo, "MMI/26-27/7100");
+  });
+
+  test("with Confirm creating the bill in Tally: linked names, the next number, the voucher sent, then the bill — and nothing billed when Tally says no", async () => {
+    /* A Tally of our own on a local port: it names one company, holds bill 9000 of this year's series, and answers imports as told. */
+    const company = "MAHEK TEST (from 1-Apr-26)";
+    const prefix = billPrefix("MMI/{fy}/", calendarDate(new Date()));
+    const imports: string[] = [];
+    let answer = "<RESPONSE><CREATED>1</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS></RESPONSE>";
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        res.setHeader("Content-Type", "text/xml");
+        if (body.includes("MahekCompanies")) return res.end(`<ROWS><C><N>${company}</N><P>x</P><F>20260401</F></C></ROWS>`);
+        if (body.includes("MahekVouchers")) return res.end(`<ROWS><V><G>g9000</G><D>20260402</D><T>Sales</T><N>${prefix}9000</N><P>X</P><M>100</M><C>No</C><O>No</O></V></ROWS>`);
+        if (body.includes("Import Data")) {
+          imports.push(body);
+          return res.end(answer);
+        }
+        res.end("<ROWS></ROWS>");
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as AddressInfo).port;
+    const setting = async (key: string, value: unknown, valueType: "boolean" | "text") => {
+      await db
+        .insert(appSettings)
+        .values({ key, value: storedSettingValue(value), valueType, category: "payments", label: key })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(value) } });
+      invalidateConfig();
+    };
+    try {
+      /* The suite's truncate does not know the Tally tables: start this company clean. */
+      for (const t of [tallyBillWrites, tallyStockItems, tallyLedgers]) await db.delete(t).where(eq(t.company, company));
+      await db.delete(tallyItemLinks);
+      await db.delete(tallyPartyLinks);
+      await setting("tally.hosts", `127.0.0.1:${port}`, "text");
+      await setting("tally.company", company, "text");
+      await setting("tally.createBills", true, "boolean");
+      await db.update(customers).set({ gstin: "27AAAPS1234A1Z5" }).where(eq(customers.id, "cus_shree"));
+      await db.insert(tallyStockItems).values({ guid: "si1", company, name: LOOSE, baseUnit: "Can", hash: "h" }).onConflictDoNothing();
+      await db.insert(tallyLedgers).values({ guid: "l1", company, name: "SHREE PAINTS PUNE", primaryGroup: "Sundry Debtors", hash: "h" }).onConflictDoNothing();
+
+      const ctx = await as(admin);
+      const deepa = (await db.select().from(users).where(eq(users.name, "Deepa Accounts")))[0];
+      const line = await readyOrder(ctx, 37);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, line.id, {})).ok);
+      const r = (await requestOf(line.orderNo))!;
+
+      /* The product's name is exactly one Tally item's: linked on the spot. The party's ledger has no GSTIN: Accounts link it. */
+      const preview = await tallyBillPreview([r.id]);
+      assert.equal(preview.links?.items[0].item, LOOSE);
+      assert.equal(preview.links?.party.ledger, null);
+      assert.ok(preview.links?.party.suggestions.includes("SHREE PAINTS PUNE"), "the ledger sharing its words is offered");
+      assert.match(msg(await confirmBills(deepa, [r.id], {})), /Shree Paints is not linked to a Tally party ledger/);
+      assert.equal(imports.length, 0, "nothing was sent to Tally");
+      assert.match(msg(await linkTallyParty(deepa.id, "cus_shree", "NOBODY")), /not a debtor ledger/);
+      assert.ok((await linkTallyParty(deepa.id, "cus_shree", "SHREE PAINTS PUNE")).ok);
+
+      /* Confirm: the voucher goes to Tally numbered one past 9000, then the bill is recorded with that number. */
+      const done = await confirmBills(deepa, [r.id], {});
+      assert.ok(done.ok, JSON.stringify(done));
+      const number = `${prefix}9001`;
+      assert.match(done.message ?? "", new RegExp(`Created in Tally as ${number.replace(/\//g, "\\/")}`));
+      assert.equal(imports.length, 1);
+      assert.match(imports[0], new RegExp(`<VOUCHERNUMBER>${number}</VOUCHERNUMBER>`));
+      assert.match(imports[0], /<PARTYLEDGERNAME>SHREE PAINTS PUNE<\/PARTYLEDGERNAME>/);
+      assert.match(imports[0], /<ACTUALQTY>37 Can<\/ACTUALQTY>/);
+      assert.match(imports[0], /<LEDGERNAME>CGST Outward<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>1332.00<\/AMOUNT>/, "37 × ₹400 at 9% each side");
+      const [billed] = await db.select().from(erpOrders).where(eq(erpOrders.id, line.id));
+      assert.equal(billed.tallyBillNo, number);
+      assert.equal((await requestOf(line.orderNo))!.status, "billed");
+      const [w] = await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.voucherNumber, number));
+      assert.equal(w.status, "recorded");
+      assert.equal(w.totalPaise, 1_746_400);
+
+      /* Tally refuses: nothing billed, the number free again. */
+      answer = "<RESPONSE><LINEERROR>Voucher Number &apos;x&apos; already exists!</LINEERROR><CREATED>0</CREATED><ERRORS>1</ERRORS></RESPONSE>";
+      const next = await readyOrder(ctx, 38);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, next.id, {})).ok);
+      const r2 = (await requestOf(next.orderNo))!;
+      assert.match(msg(await confirmBills(deepa, [r2.id], {})), /Tally refused the bill, so nothing was made: .*already exists/);
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, next.id)))[0].tallyBillNo, null);
+      assert.equal((await requestOf(next.orderNo))!.status, "requested");
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.voucherNumber, `${prefix}9002`)))[0].status, "failed");
+
+      /* Tally made it but never answered: the next Confirm finds it in Tally's list and records THAT voucher, never a second. */
+      await db.insert(tallyBillWrites).values({ id: "tbw_lost", requestIds: [r2.id], orderNos: [next.orderNo], company, host: "x", voucherNumber: `${prefix}9000`, voucherDate: calendarDate(new Date()), totalPaise: 100, status: "unknown", request: "<x/>", createdById: deepa.id });
+      const sent = imports.length;
+      const settled = await confirmBills(deepa, [r2.id], {});
+      assert.ok(settled.ok, JSON.stringify(settled));
+      assert.equal(imports.length, sent, "nothing new was sent");
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, next.id)))[0].tallyBillNo, `${prefix}9000`);
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.id, "tbw_lost")))[0].status, "recorded");
+
+      /* Tally off: nothing asked to be made, nothing billed. */
+      const third = await readyOrder(ctx, 39);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, third.id, {})).ok);
+      const r3 = (await requestOf(third.orderNo))!;
+      await new Promise<void>((res) => server.close(() => res()));
+      assert.match(msg(await confirmBills(deepa, [r3.id], {})), /Tally could not be reached, so nothing was billed/);
+      assert.equal((await requestOf(third.orderNo))!.status, "requested");
+    } finally {
+      server.close();
+      await setting("tally.createBills", false, "boolean");
+      await setting("tally.hosts", "", "text");
+      await setting("tally.company", "", "text");
+    }
   });
 });

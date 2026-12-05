@@ -19915,9 +19915,10 @@ export type StudioActivity = typeof studioActivities.$inferSelect;
 
 /* ------------------------------------------------------------------- Tally */
 /*
- * TALLY, READ-ONLY. TallyPrime on the office PCs is reached over Tailscale
- * and read every half hour while the PCs are on (docs/agents/tally.md). These
- * three tables are Tally's own word, kept apart from `bills` and `customers`:
+ * TALLY. TallyPrime on the office PCs is reached over Tailscale and read
+ * every half hour while the PCs are on (docs/agents/tally.md); the one write
+ * is a Sales voucher when Accounts confirm a bill (`tally_bill_writes`). The
+ * read tables are Tally's own word, kept apart from `bills` and `customers`:
  * nothing here writes to the ledger, and nothing in the ledger is derived from
  * here. They exist so Accounts can see Tally and compare it with MahekOne.
  */
@@ -20014,3 +20015,94 @@ export const tallyVouchers = pgTable(
   ],
 );
 export type TallyVoucher = typeof tallyVouchers.$inferSelect;
+
+/**
+ * A Tally stock item as Tally last said it — read with the ledgers so a
+ * product can be linked to the exact name a Sales voucher must carry
+ * (docs/agents/tally.md, "Creating the bill in Tally").
+ */
+export const tallyStockItems = pgTable(
+  "tally_stock_items",
+  {
+    guid: text("guid").notNull(),
+    company: text("company").notNull(),
+    name: text("name").notNull(),
+    parent: text("parent"),
+    /** The unit a voucher line is counted in ("Can"), and the box it packs into. */
+    baseUnit: text("base_unit"),
+    altUnit: text("alt_unit"),
+    /** Base units per alternate unit: 6 for "6 Can = 1 Box". */
+    perAltUnit: doublePrecision("per_alt_unit"),
+    alterId: bigint("alter_id", { mode: "number" }),
+    hash: text("hash").notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.company, t.guid] }), index("tally_stock_items_name_idx").on(t.name)],
+);
+export type TallyStockItem = typeof tallyStockItems.$inferSelect;
+
+/**
+ * WHICH TALLY STOCK ITEM A PRODUCT IS. Set once by Accounts (or found by an
+ * exact name) and used by every voucher MahekOne creates. A name, because a
+ * Sales voucher names its items — but kept here, beside the product's id,
+ * rather than compared on the product's own name every time.
+ */
+export const tallyItemLinks = pgTable("tally_item_links", {
+  productId: text("product_id")
+    .primaryKey()
+    .references(() => products.id, { onDelete: "cascade" }),
+  itemName: text("item_name").notNull(),
+  /** Null when it was an exact name match nobody had to choose. */
+  linkedById: text("linked_by_id").references(() => users.id),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** WHICH TALLY LEDGER A CUSTOMER IS billed to — by GSTIN when exactly one ledger carries it, else chosen by Accounts. */
+export const tallyPartyLinks = pgTable("tally_party_links", {
+  customerId: text("customer_id")
+    .primaryKey()
+    .references(() => customers.id, { onDelete: "cascade" }),
+  ledgerName: text("ledger_name").notNull(),
+  linkedById: text("linked_by_id").references(() => users.id),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * EVERY SALES VOUCHER MAHEKONE SENT TO TALLY, and what became of it. Written
+ * BEFORE the voucher is sent, so a send that timed out — Tally may or may not
+ * have made it — is on record and the next Confirm looks for it in Tally
+ * instead of making a second bill.
+ *
+ * `sending` → `created` (Tally said so) → `recorded` (the bill is here too).
+ * `failed`: Tally refused it, nothing was made. `unknown`: no answer, look in
+ * Tally. `unrecorded`: made in Tally but the bill could not be saved here —
+ * the one a person must act on.
+ */
+export const tallyBillWrites = pgTable(
+  "tally_bill_writes",
+  {
+    id: text("id").primaryKey(),
+    requestIds: text("request_ids").array().notNull(),
+    orderNos: integer("order_nos").array().notNull(),
+    company: text("company").notNull(),
+    host: text("host").notNull(),
+    voucherNumber: text("voucher_number").notNull(),
+    voucherDate: date("voucher_date").notNull(),
+    totalPaise: bigint("total_paise", { mode: "number" }).notNull(),
+    status: text("status").notNull(),
+    /** What was sent and what Tally answered, for whoever has to look. */
+    request: text("request").notNull(),
+    response: text("response"),
+    error: text("error"),
+    createdById: text("created_by_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("tally_bill_writes_status_idx").on(t.status, t.createdAt.desc()), /* One number, one voucher — except one Tally refused, whose number is free again. */
+    uniqueIndex("tally_bill_writes_number_idx").on(t.company, t.voucherNumber).where(sql`status <> 'failed'`)],
+);
+export type TallyBillWrite = typeof tallyBillWrites.$inferSelect;
