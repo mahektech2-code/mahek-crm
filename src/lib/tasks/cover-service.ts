@@ -247,7 +247,14 @@ export async function startCover(id: string, actorId: string | null): Promise<{ 
   }));
   tell.push({ userId: cover.awayId, title: "Your tasks are covered", body: `${moves.length} tasks went to ${perPerson.size} ${perPerson.size === 1 ? "person" : "people"}, ${span}.`, href: `/tasks/team/covers/${id}` });
   await notifyUsers(tell);
-  await coverLog(id, actorId, `Cover started. ${moves.length} ${moves.length === 1 ? "task" : "tasks"} moved to ${[...perPerson.keys()].map((u) => first(names.get(u) ?? "")).join(", ") || "nobody"}. ${perPerson.size === 1 ? "They were" : "All of them were"} told.`, "task_cover.started");
+  await coverLog(
+    id,
+    actorId,
+    moves.length
+      ? `Cover started. ${moves.length} ${moves.length === 1 ? "task" : "tasks"} moved to ${[...perPerson.keys()].map((u) => first(names.get(u) ?? "")).join(", ")}. ${perPerson.size === 1 ? "They were" : "All of them were"} told.`
+      : `Cover started. Nothing was open to move yet — anything new for ${first(away)} goes to the cover.`,
+    "task_cover.started",
+  );
   return { moved: moves.length };
 }
 

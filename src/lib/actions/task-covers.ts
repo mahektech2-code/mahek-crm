@@ -19,7 +19,6 @@ import {
   inCoverWindow,
   isOnEnd,
   overlaps,
-  type CoverOnEnd,
   type CoverPick,
   type CoverReason,
   type CoverRule,
@@ -342,4 +341,3 @@ export async function loadCoverNotice(input: { app: string; dueDate: string; ass
   return ok(rows.map((r) => ({ personId: r.personId, name: r.name, toId: r.toId, toName: r.toName, endsOn: r.endsOn, reason: COVER_REASON_LABEL[r.reason] })));
 }
 
-export type { CoverOnEnd };

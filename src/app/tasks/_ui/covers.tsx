@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BodyPortal } from "@/components/ui/body-portal";
+import { APP_TIMEZONE } from "@/lib/business-date";
 import { useBackdropClose, useEscape } from "@/components/ui/modal";
 import { Badge, Button, PageHeader, cx, type Tone } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
@@ -53,6 +54,8 @@ const utc = (d: string) => new Date(`${d}T00:00:00Z`);
 const dayMonth = (d: string) => utc(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const wkDay = (d: string) => utc(d).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
 const isSunday = (d: string) => utc(d).getUTCDay() === 0;
+/** A stored instant's day, in India — never its UTC date. */
+const instantDay = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: APP_TIMEZONE });
 const span = (s: string, e: string | null) => {
   if (!e) return `From ${dayMonth(s)}`;
   if (s === e) return dayMonth(s);
@@ -274,7 +277,7 @@ function CoverRowView({ r, today }: { r: CoverListRow; today: string }) {
           ? "Waiting for your decision"
           : r.onEnd === "keep"
             ? "Kept by the cover"
-            : `Sent back ${r.endedAt ? dayMonth(r.endedAt.slice(0, 10)) : ""}`
+            : `Sent back ${r.endedAt ? instantDay(r.endedAt) : ""}`
       : r.onEnd === "back"
         ? `Unfinished back to ${first(r.awayName)}`
         : r.onEnd === "keep"
@@ -391,7 +394,7 @@ export function CoverDetailScreen({ view, today }: { view: CoverDetailView; toda
                 <Link href={`/hrms/leave?q=${encodeURIComponent(view.leaveNo)}`}>{view.leaveNo}</Link> ·{" "}
               </>
             ) : null}
-            {span(cover.startsOn, cover.endsOn)} · set up by {view.createdByName} on {dayMonth(view.createdAt.slice(0, 10))}
+            {span(cover.startsOn, cover.endsOn)} · set up by {view.createdByName} on {instantDay(view.createdAt)}
             {live ? ` · ${endWords}` : cover.endNote ? ` · “${cover.endNote}”` : ""}
           </div>
         </div>
@@ -551,7 +554,7 @@ export function CoverDetailScreen({ view, today }: { view: CoverDetailView; toda
 
 function whenWords(at: string) {
   const d = new Date(at);
-  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" })} · ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}`;
+  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: APP_TIMEZONE })} · ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: APP_TIMEZONE })}`;
 }
 
 function CoverTaskLine({ t, today, awayFirst, doer, onEnd, live }: { t: CoverDetailView["people"][number]["tasks"][number]; today: string; awayFirst: string; doer: string; onEnd: CoverOnEnd; live: boolean }) {
@@ -637,7 +640,7 @@ const chip = (on: boolean) =>
   cx("h-8 cursor-pointer rounded-full px-3 text-[13px]", on ? "border border-brand bg-brand font-semibold text-white" : "border border-line-strong bg-surface text-body hover:bg-canvas");
 const card = (on: boolean) =>
   cx("flex cursor-pointer items-center gap-2.5 rounded-[7px] px-3 py-2.5 text-left", on ? "border border-brand bg-[#f7f5fe] shadow-[0_0_0_3px_var(--color-brand-soft)]" : "border border-line bg-surface hover:border-line-strong");
-const Dot = ({ on }: { on: boolean }) => <span className={cx("box-border h-4 w-4 flex-none rounded-full bg-surface", on ? "border-[5px] border-brand" : "border-[1.5px] border-[#b8c2d3]")} />;
+const Dot = ({ on }: { on: boolean }) => <span className={cx("box-border block h-4 w-4 flex-none rounded-full bg-surface", on ? "border-[5px] border-brand" : "border-[1.5px] border-[#b8c2d3]")} />;
 const Label = ({ children }: { children: React.ReactNode }) => <span className="text-[13px] font-semibold text-ink">{children}</span>;
 const inputCls = "h-9 w-full rounded-[7px] border border-line-strong bg-surface px-3 text-sm text-ink outline-none focus:border-brand disabled:bg-canvas disabled:text-muted";
 
