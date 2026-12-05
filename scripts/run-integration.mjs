@@ -78,6 +78,7 @@ const files = [
   "src/lib/tasks/automations.integration.test.ts",
   "src/lib/tasks/permissions.integration.test.ts",
   "src/lib/tasks/lists.integration.test.ts",
+  "src/lib/tasks/covers.integration.test.ts",
   "src/lib/crm-accounts-impact.test.ts",
   // Expense reimbursements settle one month each: the payment, its limit, and the migration.
   "src/lib/expense-payout-months.test.ts",

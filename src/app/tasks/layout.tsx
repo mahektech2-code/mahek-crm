@@ -10,6 +10,7 @@ import { today } from "@/lib/recompute";
 import { openByApp, taskCounts, teamOf } from "@/lib/tasks/service";
 import { TASK_APP_LABEL, type TaskApp } from "@/lib/tasks/rules";
 import { markMissedRoutineTasks, writeRoutineTasks } from "@/lib/tasks/routine-service";
+import { coverNavCount, syncCovers } from "@/lib/tasks/cover-service";
 import "@/styles/v4-theme.css";
 import { TasksShell, type TasksNav } from "./_ui/tasks-shell";
 
@@ -40,12 +41,17 @@ export default async function TasksLayout({ children }: { children: React.ReactN
      morning the job has not run yet. Idempotent, and never allowed to stop the
      page from opening. */
   try {
+    await syncCovers(day);
     await writeRoutineTasks(day, { assigneeId: user.id });
     await markMissedRoutineTasks({ assigneeId: user.id });
   } catch (e) {
     console.error("Routine tasks on open failed:", e instanceof Error ? e.message : e);
   }
-  const [counts, byApp] = await Promise.all([taskCounts(user.id, day), openByApp(user.id, day)]);
+  const [counts, byApp, covers] = await Promise.all([
+    taskCounts(user.id, day),
+    openByApp(user.id, day),
+    held.has("tasks.team") && team.size ? coverNavCount(user, day) : Promise.resolve({ n: 0, late: false }),
+  ]);
 
   const nav: TasksNav = {
     pinned: held.has("tasks.my-work")
@@ -67,6 +73,7 @@ export default async function TasksLayout({ children }: { children: React.ReactN
               items: [
                 { href: "/tasks/team", label: "Team workload", icon: "people", exact: true },
                 { href: "/tasks/team/assigned", label: "Assigned by me", icon: "target" },
+                { href: "/tasks/team/covers", label: "Covers", icon: "swap" },
               ],
             },
           ]
@@ -105,6 +112,7 @@ export default async function TasksLayout({ children }: { children: React.ReactN
           "/tasks/transfers": { n: counts.offered },
           "/tasks/team": { n: counts.teamLate, late: counts.teamLate > 0 },
           "/tasks/team/assigned": { n: counts.givenOpen },
+          "/tasks/team/covers": covers,
           ...Object.fromEntries(byApp.map((a) => [`/tasks/app/${a.app}`, { n: a.open, late: a.late > 0 }])),
         }}
         user={{ name: user.name, email: user.email, phone: user.phone, initials: initialsOf(user.name), role: hat.label }}

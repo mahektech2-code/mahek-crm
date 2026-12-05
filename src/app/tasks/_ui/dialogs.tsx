@@ -1,5 +1,6 @@
 "use client";
 
+import { loadCoverNotice, type CoverNoticeRow } from "@/lib/actions/task-covers";
 import * as React from "react";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import Link from "next/link";
@@ -205,6 +206,17 @@ function RecordDialog({ id, onClose, ctx }: { id: string; onClose: () => void; c
       </DialogHeader>
       <TabBar tabs={tabs} active={tab} onChange={setTab} />
       <DialogBody>
+        {t.cover && t.status !== "done" && t.status !== "missed" ? (
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-card border border-[#dcd1fc] bg-[#f7f5fe] px-4 py-3 text-sm text-body">
+            <Avatar name={t.cover.forName} size={26} />
+            <span className="min-w-[240px] flex-1">
+              {t.assigneeId === d.viewerId ? "You're covering this for " : `${t.assigneeName.split(" ")[0]} is covering this for `}
+              <b className="text-ink">{t.cover.forName}</b>
+              {t.cover.endsOn ? ` until ${new Date(`${t.cover.endsOn}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : ""}.{" "}
+              {t.cover.onEnd === "back" ? `If it's still open when the cover ends, it goes back to ${t.cover.forName.split(" ")[0]}.` : t.cover.onEnd === "keep" ? "It stays with whoever has it when the cover ends." : "What happens to it when the cover ends is decided then."}
+            </span>
+          </div>
+        ) : null}
         {t.transfer ? (
           <div className="flex flex-wrap items-center gap-3 rounded-card border border-warn-line bg-warn-soft px-4 py-3 text-sm text-body">
             {offeredToMe ? (
@@ -951,6 +963,8 @@ function NewTaskDialog({ app: startApp, assigneeId, onClose }: { app: TaskApp; a
   const [priority, setPriority] = React.useState<TaskPriority>("normal");
   const [problems, setProblems] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
+  const [covered, setCovered] = React.useState<CoverNoticeRow[]>([]);
+  const [coverChoice, setCoverChoice] = React.useState<"cover" | "anyway">("cover");
 
   React.useEffect(() => {
     let live = true;
@@ -992,6 +1006,13 @@ function NewTaskDialog({ app: startApp, assigneeId, onClose }: { app: TaskApp; a
     setProblems({});
     setStep(i);
     setReached((r) => Math.max(r, i));
+    /* Somebody it would go to is away under a COVER on its due day: the review says so, and asks. */
+    if (i === 2 && who === "rules" && repeat === "once") {
+      void loadCoverNotice({ app, dueDate, audience }).then((r) => {
+        setCovered(r.ok ? r.data : []);
+        setCoverChoice("cover");
+      });
+    } else setCovered([]);
   };
   const save = async () => {
     setBusy(true);
@@ -1011,6 +1032,7 @@ function NewTaskDialog({ app: startApp, assigneeId, onClose }: { app: TaskApp; a
             remarkRequired: remarkReq,
             assigneeIds: [],
             audience: rules,
+            coverChoice: covered.length ? coverChoice : undefined,
           }).finally(() => setBusy(false))
         : await saveRoutine({
             ...routineInput(),
@@ -1141,6 +1163,38 @@ function NewTaskDialog({ app: startApp, assigneeId, onClose }: { app: TaskApp; a
               <ReviewItem label={repeat === "once" ? "Due" : "Repeats"}>{whenWords}</ReviewItem>
               <ReviewItem label="Priority">{PRIORITY_LABEL[priority]}</ReviewItem>
             </Review>
+            {covered.length ? (
+              <div className="mt-4 rounded-card border border-[#f3dfa8] bg-warn-soft px-4 py-3">
+                <div className="text-[13.5px] font-semibold text-warn-ink">
+                  {covered.length === 1
+                    ? `${covered[0].name} is away${covered[0].endsOn ? ` until ${shortDay(covered[0].endsOn)}` : ""} (${covered[0].reason.toLowerCase()}). ${covered[0].toName.split(" ")[0]} is covering their work.`
+                    : `${covered.length} of these people are away under a cover: ${covered.map((c) => `${c.name.split(" ")[0]} (covered by ${c.toName.split(" ")[0]})`).join(", ")}.`}
+                </div>
+                <div className="mt-2.5 flex flex-col gap-2">
+                  {(
+                    [
+                      ["cover", covered.length === 1 ? `Give it to ${covered[0].toName.split(" ")[0]}, who is covering` : "Give each to whoever covers them", `It goes back to ${covered.length === 1 ? covered[0].name.split(" ")[0] : "them"} with the rest when the cover ends.`],
+                      ["anyway", covered.length === 1 ? `Give it to ${covered[0].name.split(" ")[0]} anyway` : "Give it to them anyway", "It waits for them while they are away."],
+                    ] as const
+                  ).map(([k, t, sub]) => (
+                    <label key={k} className="flex cursor-pointer items-start gap-2.5 rounded-[7px] border border-[#f3dfa8] bg-surface px-3 py-2.5">
+                      <input type="radio" name="cover-choice" checked={coverChoice === k} onChange={() => setCoverChoice(k)} className="mt-0.5 accent-brand" />
+                      <span>
+                        <b className="text-[13.5px] text-ink">{t}</b>
+                        <span className="mt-0.5 block text-xs text-muted">{sub}</span>
+                      </span>
+                    </label>
+                  ))}
+                  <button type="button" onClick={() => setStep(1)} className="flex cursor-pointer items-start gap-2.5 rounded-[7px] border border-[#f3dfa8] bg-surface px-3 py-2.5 text-left">
+                    <span className="mt-0.5 h-[15px] w-[15px] flex-none rounded-full border-[1.5px] border-[#b8c2d3]" />
+                    <span>
+                      <b className="text-[13.5px] text-ink">Somebody else</b>
+                      <span className="mt-0.5 block text-xs text-muted">Go back and choose who gets it.</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </>
         ) : null}
       </DialogBody>
@@ -1163,6 +1217,10 @@ function NewTaskDialog({ app: startApp, assigneeId, onClose }: { app: TaskApp; a
       </DialogFooter>
     </ErpDialog>
   );
+}
+
+function shortDay(d: string) {
+  return new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 function Review({ title, onChange, children }: { title: string; onChange: () => void; children: React.ReactNode }) {

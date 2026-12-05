@@ -7,6 +7,9 @@ import { taskAutomations, taskEvents, tasks } from "@/db/schema";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { money } from "@/lib/format";
 import { AUTOMATIONS, AUTOMATION_BY_ID, planAutoSync, type AutomationRule, type WantedTask } from "./automations";
+import { liveRoutingFor, recordCoverArrival, routeForPerson } from "./cover-service";
+import type { CoverWhy } from "./covers";
+import { today } from "@/lib/recompute";
 
 /* ---------------------------------------------------------------------------
  * AUTOMATIC TASKS, wired to each app's records.
@@ -206,6 +209,14 @@ async function closeAll(rule: AutomationRule, ids: string[], remark: string) {
   return closed.length;
 }
 
+/** A task raised or moved onto somebody covering: its move row, so the cover's page counts it and its end settles it. */
+async function arrive(taskId: string, a: { coverId: string; fromId: string; toId: string; why: CoverWhy } | undefined) {
+  if (!a) return;
+  const names = await db.execute<{ id: string; name: string }>(sql`select id, name from users where id in (${a.fromId}, ${a.toId})`);
+  const n = new Map(names.map((x) => [x.id, x.name]));
+  await recordCoverArrival(taskId, a.coverId, a.fromId, a.toId, a.why, { from: n.get(a.fromId) ?? "", to: n.get(a.toId) ?? "" });
+}
+
 export type SyncResult = { rule: string; raised: number; updated: number; closed: number; error?: string };
 
 /** Bring one rule's tasks in step with its records. A rule that is off closes what it raised. */
@@ -219,7 +230,21 @@ export async function syncAutomation(rule: AutomationRule, on: boolean): Promise
     const closed = await closeAll(rule, existing.filter((e) => e.status !== "done" && e.status !== "missed").map((e) => e.id), "This automatic task was switched off.");
     return { rule: rule.id, raised: 0, updated: 0, closed };
   }
-  const wanted = (await READERS[rule.id]()).filter((w) => w.assigneeId && w.dueDate);
+  const read = (await READERS[rule.id]()).filter((w) => w.assigneeId && w.dueDate);
+  /* A person who is away under a COVER: the task is raised for whoever covers
+     it, and goes back to the record's person on the first sync after the
+     cover ends — the app that raises it always decides who holds it. */
+  const live = await liveRoutingFor([...new Set(read.map((w) => w.assigneeId))]);
+  const day = live.size ? await today() : "";
+  const arrivals = new Map<string, { coverId: string; fromId: string; toId: string; why: CoverWhy }>();
+  const wanted = live.size
+    ? read.map((w) => {
+        const route = routeForPerson(live, w.assigneeId, { id: `auto:${w.key}`, app: rule.app, customerId: w.customerId, routineId: null, kind: "auto", dueDate: w.dueDate }, "auto", day);
+        if (!route) return w;
+        arrivals.set(w.key, { coverId: route.coverId, fromId: w.assigneeId, toId: route.toId, why: route.why });
+        return { ...w, assigneeId: route.toId };
+      })
+    : read;
   const plan = planAutoSync(wanted, existing);
 
   let raised = 0;
@@ -237,17 +262,20 @@ export async function syncAutomation(rule: AutomationRule, on: boolean): Promise
       autoRule: rule.id,
       autoKey: w.key,
     }));
-    const landed = await db.insert(tasks).values(rows).onConflictDoNothing().returning({ id: tasks.id });
+    const landed = await db.insert(tasks).values(rows).onConflictDoNothing().returning({ id: tasks.id, key: tasks.autoKey });
     raised += landed.length;
     if (landed.length) {
       await db.insert(taskEvents).values(landed.map((t) => ({ id: newId("tev"), taskId: t.id, actorId: null, kind: "created", body: `Raised automatically: ${rule.when.toLowerCase()}.` })));
+      for (const t of landed) await arrive(t.id, t.key ? arrivals.get(t.key) : undefined);
     }
   }
+  const keyOf = new Map(existing.map((e) => [e.id, e.key]));
   for (const u of plan.update) {
     await db
       .update(tasks)
       .set({ ...u.set, ...(u.set.title ? { title: u.set.title.slice(0, 200) } : {}), updatedAt: new Date() })
       .where(eq(tasks.id, u.id));
+    if (u.set.assigneeId) await arrive(u.id, arrivals.get(keyOf.get(u.id) ?? ""));
   }
   const closed = await closeAll(rule, plan.close, rule.closedRemark);
   return { rule: rule.id, raised, updated: plan.update.length, closed };
