@@ -58,7 +58,11 @@ describe("a telecaller edits her own TO until Accounts decide it", () => {
       .returning({ id: customers.id });
     setTestUser(taker);
   });
-  after(() => setTestUser(null));
+  /* The pool is closed or the process never exits: CI's shard 1 sat an hour on this file after its last test passed. */
+  after(async () => {
+    setTestUser(null);
+    await db.$client.end();
+  });
 
   test("while it waits for Accounts, it opens and saves", async () => {
     const intakeId = await takeTo();

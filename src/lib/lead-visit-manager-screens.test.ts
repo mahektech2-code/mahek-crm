@@ -79,10 +79,21 @@ const item = (over: Partial<SyncItem> & Pick<SyncItem, "entityType" | "payload">
   };
 };
 
+/*
+ * The visit is "a few minutes ago" but never before today's midnight in India:
+ * CI that started at 00:04 IST (5 December 2026) put a check-in 20 minutes back
+ * on the 4th, and every "today" assertion below read yesterday.
+ */
+function visitTimes(): { checkInAt: number; checkOutAt: number } {
+  const now = Date.now();
+  const midnight = Date.parse(`${day}T00:00:00+05:30`);
+  const checkInAt = Math.min(Math.max(now - 20 * 60_000, midnight + 1_000), now - 2_000);
+  return { checkInAt, checkOutAt: Math.min(Math.max(now - 5 * 60_000, checkInAt + 1_000), now - 1_000) };
+}
+
 const visitPayload = (shop: string) => ({
   customerId: shop,
-  checkInAt: Date.now() - 20 * 60_000,
-  checkOutAt: Date.now() - 5 * 60_000,
+  ...visitTimes(),
   checkInLat: SHOP.lat,
   checkInLng: SHOP.lng,
   checkInAccuracyM: 10,
