@@ -99,12 +99,12 @@ export function CoversScreen({
   const mostOpen = Math.max(1, figures.underCover + figures.doneSince);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-4 px-6 pt-6 pb-14">
       <PageHeader
         title="Covers"
         subtitle="When somebody is away or busy elsewhere, their work goes to others for those dates, and comes back when the cover ends."
         actions={
-          <Button onClick={() => open()}>
+          <Button variant="primary" onClick={() => open()}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
               <path d="M12 5v14M5 12h14" />
             </svg>
@@ -372,7 +372,7 @@ export function CoverDetailScreen({ view, today }: { view: CoverDetailView; toda
   const peopleN = view.people.length;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-4 px-6 pt-6 pb-14">
       <Link href="/tasks/team/covers" className="inline-flex items-center gap-1 text-[13px] font-medium">
         ‹ Covers
       </Link>
@@ -421,7 +421,7 @@ export function CoverDetailScreen({ view, today }: { view: CoverDetailView; toda
           <span className="min-w-[280px] flex-1 text-[13px] text-warn-ink">
             <b>The cover ended.</b> {plural(counts.open, "task")} {counts.open === 1 ? "is" : "are"} still open with the people covering. Send them back to {first(view.awayName)}, or let them keep them?
           </span>
-          <Button size="sm" disabled={busy} onClick={() => decide("back")}>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => decide("back")}>
             Send back to {first(view.awayName)}
           </Button>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => decide("keep")}>
@@ -772,7 +772,7 @@ export function CoverWizard({
 
   const fetchPerson = React.useCallback(async (id: string, o: CoverWizardOptions, keepDates: boolean, leavePreset?: string) => {
     setData(null);
-    const r = await loadCoverPerson(id);
+    const r = await loadCoverPerson(id).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Couldn't load their tasks." }));
     if (!r.ok) return setLoadErr(r.error);
     setData(r.data);
     if (keepDates) return;
@@ -794,12 +794,12 @@ export function CoverWizard({
   React.useEffect(() => {
     let gone = false;
     (async () => {
-      const r = await loadCoverOptions();
+      const r = await loadCoverOptions().catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Couldn't load the people." }));
       if (gone) return;
       if (!r.ok) return setLoadErr(r.error);
       setOpts(r.data);
       if (editId) {
-        const d = await loadCoverDraft(editId);
+        const d = await loadCoverDraft(editId).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Couldn't load the cover." }));
         if (gone) return;
         if (!d.ok) return setLoadErr(d.error);
         const v = d.data;
@@ -1417,11 +1417,11 @@ export function CoverWizard({
           </Button>
         ) : null}
         {step < 6 ? (
-          <Button disabled={!opts || !awayId} onClick={() => go(step + 1)}>
+          <Button variant="primary" disabled={!opts || !awayId} onClick={() => go(step + 1)}>
             Next
           </Button>
         ) : (
-          <Button disabled={busy || !opts} onClick={save}>
+          <Button variant="primary" disabled={busy || !opts} onClick={save}>
             {editing ? "Save changes" : startsOn > today ? "Set up cover" : "Start cover"}
           </Button>
         )}

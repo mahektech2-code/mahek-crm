@@ -68,6 +68,21 @@ function refresh(id?: string) {
   }
 }
 
+/**
+ * A loader that throws leaves the popup with nothing to show. Say what failed
+ * instead — the database's own words, not the query — and log the whole of it.
+ */
+async function caught<T>(what: string, run: () => Promise<Result<T>>): Promise<Result<T>> {
+  try {
+    return await run();
+  } catch (e) {
+    if (e && typeof e === "object" && "digest" in e && String((e as { digest: unknown }).digest).startsWith("NEXT_")) throw e;
+    console.error(`[covers] ${what} failed:`, e);
+    const cause = e instanceof Error ? ((e.cause as Error | undefined)?.message ?? e.message.split("\n")[0]) : String(e);
+    return err(`Couldn't load ${what}: ${cause.slice(0, 200)}`, "conflict");
+  }
+}
+
 async function holdsTeam(userId: string): Promise<boolean> {
   return (await listUserModules(userId, "tasks")).some((m) => m.key === "tasks.team");
 }
@@ -84,50 +99,56 @@ export type CoverWizardOptions = {
 };
 
 export async function loadCoverOptions(): Promise<Result<CoverWizardOptions>> {
-  const user = await requireUser();
-  if (!(await holdsTeam(user.id))) return err("Covers are part of My team, which you don't hold.", "not_permitted");
-  const day = await today();
-  const [people, manages] = await Promise.all([coverPeople(user, day), teamOf(user, "manage")]);
-  return ok({ today: day, viewerId: user.id, away: people.filter((p) => manages.has(p.id)), people });
+  return caught("the people", async () => {
+    const user = await requireUser();
+    if (!(await holdsTeam(user.id))) return err("Covers are part of My team, which you don't hold.", "not_permitted");
+    const day = await today();
+    const [people, manages] = await Promise.all([coverPeople(user, day), teamOf(user, "manage")]);
+    return ok({ today: day, viewerId: user.id, away: people.filter((p) => manages.has(p.id)), people });
+  });
 }
 
 export type CoverPersonData = { tasks: CoverWizardTask[]; routines: CoverWizardRoutine[]; leaves: CoverLeaveOption[]; customers: { id: string; name: string }[] };
 
 export async function loadCoverPerson(awayId: string): Promise<Result<CoverPersonData>> {
-  const user = await requireUser();
-  if (!(await holdsTeam(user.id)) || !(await teamOf(user, "manage")).has(awayId)) return err("You can set a cover only for somebody below you.", "not_permitted");
-  const d = await coverWizardData(user, awayId, await today());
-  return ok({ ...d, customers: customersOf(d.tasks) });
+  return caught("their tasks", async () => {
+    const user = await requireUser();
+    if (!(await holdsTeam(user.id)) || !(await teamOf(user, "manage")).has(awayId)) return err("You can set a cover only for somebody below you.", "not_permitted");
+    const d = await coverWizardData(user, awayId, await today());
+    return ok({ ...d, customers: customersOf(d.tasks) });
+  });
 }
 
 /** A cover's own settings, for "Change dates" and "Change who gets what". */
 export type CoverDraft = CoverInputWire & { id: string; status: string; awayName: string };
 
 export async function loadCoverDraft(id: string): Promise<Result<CoverDraft>> {
-  const user = await requireUser();
-  const c = await getCover(id);
-  if (!c || !(await canManageCover(user, c))) return err("You can't change this cover.", "not_permitted");
-  const routing = await coverRouting(id, c.mainCoverId);
-  const [a] = await db.select({ name: users.name }).from(users).where(eq(users.id, c.awayId));
-  return ok({
-    id,
-    status: c.status,
-    awayName: a?.name ?? "",
-    awayId: c.awayId,
-    reason: c.reason,
-    reasonNote: c.reasonNote,
-    note: c.note,
-    hrmsLeaveId: c.hrmsLeaveId,
-    startsOn: c.startsOn,
-    endsOn: c.endsOn,
-    mainCoverId: c.mainCoverId,
-    moveLate: c.moveLate,
-    redirectNew: c.redirectNew,
-    followAuto: c.followAuto,
-    tellManager: c.tellManager,
-    onEnd: c.onEnd,
-    rules: routing.rules,
-    picks: routing.picks,
+  return caught("the cover", async () => {
+    const user = await requireUser();
+    const c = await getCover(id);
+    if (!c || !(await canManageCover(user, c))) return err("You can't change this cover.", "not_permitted");
+    const routing = await coverRouting(id, c.mainCoverId);
+    const [a] = await db.select({ name: users.name }).from(users).where(eq(users.id, c.awayId));
+    return ok({
+      id,
+      status: c.status,
+      awayName: a?.name ?? "",
+      awayId: c.awayId,
+      reason: c.reason,
+      reasonNote: c.reasonNote,
+      note: c.note,
+      hrmsLeaveId: c.hrmsLeaveId,
+      startsOn: c.startsOn,
+      endsOn: c.endsOn,
+      mainCoverId: c.mainCoverId,
+      moveLate: c.moveLate,
+      redirectNew: c.redirectNew,
+      followAuto: c.followAuto,
+      tellManager: c.tellManager,
+      onEnd: c.onEnd,
+      rules: routing.rules,
+      picks: routing.picks,
+    });
   });
 }
 
