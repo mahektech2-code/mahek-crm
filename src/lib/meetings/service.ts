@@ -142,6 +142,14 @@ function toRow(r: RawRow): MeetingRow {
 }
 
 /* A reading the server stopped part-way (a restart, a deploy) never finishes: after this long it shows as failed, and can be read again. */
+/*
+ * Which meetings' suggestions are in the queue: every one except a meeting
+ * being read RIGHT NOW (its pending rows are about to be replaced). It used to
+ * be `ai_state = 'read'`, which hid the earlier reading's pending suggestions
+ * for good when a re-read failed or a deploy killed it mid-way.
+ */
+const QUEUE_READY = sql`not (m.ai_state = 'reading' and m.updated_at >= now() - interval '15 minutes')`;
+
 const STALE_STATE = sql`(case when m.ai_state = 'reading' and m.updated_at < now() - interval '15 minutes' then 'failed' else m.ai_state end)`;
 
 const ROW_SELECT = sql`
@@ -425,7 +433,7 @@ export async function decidableSuggestions(v: Viewer, f: SuggestionFilter = {}):
       ${f.meetingId ? sql`and s.meeting_id = ${f.meetingId}` : sql``}
       ${f.priority ? sql`and s.priority = ${f.priority}` : sql``}
       ${q ? sql`and (s.title ilike ${"%" + q + "%"} or coalesce(s.quote,'') ilike ${"%" + q + "%"} or coalesce(u.name, s.assignee_name, '') ilike ${"%" + q + "%"})` : sql``}
-      and m.ai_state = 'read'
+      and ${QUEUE_READY}
     order by s.due_date asc, m.held_on desc, s.seq
     limit 1000`);
   return rows.map((r) => toSug(v, r));
@@ -438,7 +446,7 @@ export async function suggestionCounts(v: Viewer): Promise<{ pending: number; ad
            count(*) filter (where s.status = 'added')::int as added,
            count(*) filter (where s.status = 'dismissed')::int as dismissed
     from meeting_suggestions s join meetings m on m.id = s.meeting_id
-    where ${mine} and m.ai_state = 'read'`);
+    where ${mine} and ${QUEUE_READY}`);
   return r ?? { pending: 0, added: 0, dismissed: 0 };
 }
 
@@ -626,3 +634,9 @@ export async function waitingForMe(user: User): Promise<number> {
   return (await suggestionCounts(v)).pending;
 }
 
+
+/** Meeting refs an answer cited, kept only where this person can see the meeting. */
+export async function visibleRefs(v: Viewer, refs: string[]): Promise<Array<{ id: string; ref: string }>> {
+  if (!refs.length) return [];
+  return db.execute<{ id: string; ref: string }>(sql`select m.id, m.ref from meetings m where m.ref in (${sql.join(refs.map((r) => sql`${r}`), sql`, `)}) and ${visibleSql(v)}`);
+}

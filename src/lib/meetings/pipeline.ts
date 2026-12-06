@@ -8,10 +8,10 @@ import { fileStorage } from "@/lib/storage";
 import { loadStaffResolver } from "@/lib/services/person-identity-service";
 import { notifyUsers } from "@/lib/notify";
 import { today } from "@/lib/recompute";
-import { canFileUnder } from "@/lib/tasks/rules";
+import { canFileUnder, TITLE_MAX } from "@/lib/tasks/rules";
 import { readMeeting, transcribe, type ReadOutput } from "./reader";
 import { rosterPeople } from "./service";
-import { dueFor, isConfidence, isIsoDate, isMeetingKind, isPriority, normaliseTime, parseLines, READ_STAGES, type Line } from "./rules";
+import { alreadyDecided, dueFor, isConfidence, isIsoDate, isMeetingKind, isPriority, LINES_MAX, normaliseTime, parseLines, READ_STAGES, type Line } from "./rules";
 
 /* ---------------------------------------------------------------------------
  * READING A MEETING, START TO FINISH — after the person who logged it has
@@ -109,7 +109,8 @@ export async function runRead(meetingId: string, actorId: string): Promise<void>
       keepTitle: m.titleGiven,
       keepDate: m.dateGiven,
     });
-    await meetingAudit(actorId, meetingId, "meeting.read", `Read by ${answer.model} — ${n} task${n === 1 ? "" : "s"} suggested${cut ? " (the text was cut short)" : ""}`);
+    const shortened = cut || lines.length >= LINES_MAX;
+    await meetingAudit(actorId, meetingId, "meeting.read", `Read by ${answer.model} — ${n} task${n === 1 ? "" : "s"} suggested${shortened ? " (the text was cut short)" : ""}`);
     if (n > 0 && actorId) {
       await notifyUsers([{ userId: actorId, title: `${n} suggested task${n === 1 ? "" : "s"} from ${m.ref}`, body: "Waiting for you in Tasks › Suggested.", href: `/tasks/suggested?meeting=${meetingId}` }]).catch(() => {});
     }
@@ -196,23 +197,31 @@ async function writeReading(
     /* Suggestions: a re-read replaces only what nobody has decided. */
     await tx.execute(sql`delete from meeting_suggestions where meeting_id = ${meetingId} and status = 'pending'`);
     const [{ next }] = await tx.execute<{ next: number }>(sql`select coalesce(max(seq), 0)::int + 1 as next from meeting_suggestions where meeting_id = ${meetingId}`);
-    const kept = out.tasks.filter((t) => t.title.trim()).slice(0, 60);
+    const decided = await tx
+      .select({ title: meetingSuggestions.title, assigneeId: meetingSuggestions.assigneeId, lineSeq: meetingSuggestions.lineSeq })
+      .from(meetingSuggestions)
+      .where(eq(meetingSuggestions.meetingId, meetingId));
+    const kept = out.tasks
+      .filter((t) => t.title.trim())
+      .map((t) => ({ t, assigneeId: idOf(t.account, t.who), lineSeq: line(t.line), title: t.title.trim().slice(0, TITLE_MAX) }))
+      .filter((k) => !alreadyDecided(k, decided))
+      .slice(0, 60);
     if (kept.length) {
       await tx.insert(meetingSuggestions).values(
-        kept.map((t, i) => ({
+        kept.map(({ t, assigneeId, lineSeq, title }, i) => ({
           id: newId("msg"),
           meetingId,
           seq: Number(next) + i,
-          title: t.title.trim().slice(0, 300),
+          title,
           note: t.note.trim() || null,
-          assigneeId: idOf(t.account, t.who),
+          assigneeId,
           assigneeName: t.who.trim() || null,
           app: canFileUnder(t.app) ? t.app : "tasks",
           priority: isPriority(t.priority) ? t.priority : defaultPriority,
           dueDate: dueFor(t.due, held, dueDays),
           dueTime: normaliseTime(t.dueTime),
           quote: t.quote.trim() || null,
-          lineSeq: line(t.line),
+          lineSeq,
           confidence: isConfidence(t.confidence) ? t.confidence : "medium",
         })),
       );

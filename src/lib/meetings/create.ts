@@ -1,13 +1,12 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { after } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments, meetingFiles, meetings, type User } from "@/db/schema";
 import { today } from "@/lib/recompute";
 import { docxText } from "./docx";
+import { fetchPublic } from "./link-fetch";
 import { meetingAudit, runRead } from "./pipeline";
 import { BINARY_TYPES, isIsoDate, looksLikeText, plainFrom, TEXT_EXTENSIONS } from "./rules";
 
@@ -120,15 +119,6 @@ export const STORED_TYPES = BINARY_TYPES;
 
 /* ------------------------------------------------------------ a link */
 
-function privateAddress(ip: string): boolean {
-  if (isIP(ip) === 6) {
-    const l = ip.toLowerCase();
-    return l === "::1" || l.startsWith("fc") || l.startsWith("fd") || l.startsWith("fe80") || l.startsWith("::ffff:127.") || l.startsWith("::ffff:10.") || l.startsWith("::ffff:192.168.");
-  }
-  const [a, b] = ip.split(".").map(Number);
-  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-}
-
 /** A Google Doc or Drive link, turned into the URL that downloads its text. */
 function exportUrl(u: URL): URL {
   const doc = u.pathname.match(/^\/document\/d\/([^/]+)/);
@@ -152,24 +142,26 @@ export async function fetchLink(raw: string): Promise<{ ok: true; text: string |
   }
   if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, error: "Only web links (https://) can be read." };
   const target = exportUrl(u);
-  try {
-    const addrs = isIP(target.hostname) ? [{ address: target.hostname }] : await lookup(target.hostname, { all: true });
-    if (!addrs.length || addrs.some((a) => privateAddress(a.address))) return { ok: false, error: "That link points inside a private network, so it can't be read from here." };
-  } catch {
-    return { ok: false, error: `${target.hostname} could not be found.` };
-  }
-  let res: Response;
-  try {
-    res = await fetch(target, { redirect: "follow", signal: AbortSignal.timeout(30_000), headers: { "user-agent": "MahekOne-Meetings/1.0" } });
-  } catch {
+  const got = await fetchPublic(target);
+  if (!got.ok) {
+    if (got.error === "private") return { ok: false, error: "That link points inside a private network, so it can't be read from here." };
+    if (got.error === "not_found_host") return { ok: false, error: `${target.hostname} could not be found.` };
+    if (got.error === "too_big") return { ok: false, error: "That file is over 10 MB. Download it and upload it instead." };
+    if (got.error === "too_many_redirects") return { ok: false, error: "The link kept redirecting. Open it in a browser and paste the final address." };
     return { ok: false, error: "The link did not answer. Check it opens without signing in." };
   }
+  const res = got;
   if (res.status === 401 || res.status === 403) return { ok: false, error: "The link needs a sign-in. Share it so anyone with the link can view, or download it and upload the file." };
-  if (!res.ok) return { ok: false, error: `The link answered ${res.status}.` };
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.byteLength > 10 * 1024 * 1024) return { ok: false, error: "That file is over 10 MB. Download it and upload it instead." };
-  const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
-  const name = decodeURIComponent(target.pathname.split("/").filter(Boolean).pop() ?? target.hostname) || target.hostname;
+  if (res.status < 200 || res.status >= 300) return { ok: false, error: `The link answered ${res.status}.` };
+  const buf = res.bytes;
+  const type = res.contentType;
+  const last = target.pathname.split("/").filter(Boolean).pop() ?? target.hostname;
+  let name = last;
+  try {
+    name = decodeURIComponent(last) || target.hostname;
+  } catch {
+    /* a stray % in the path: keep it as written */
+  }
   const ext = type === "text/html" ? "html" : type === "application/pdf" ? "pdf" : type.startsWith("text/") ? "txt" : (name.split(".").pop() ?? "");
   const filename = name.includes(".") ? name : `${name}.${ext || "txt"}`;
   const words = await wordsOf(filename, type, buf);

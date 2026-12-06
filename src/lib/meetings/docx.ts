@@ -42,7 +42,14 @@ function findEntry(buf: Buffer, name: string): Buffer | null {
       const start = localAt + 30 + lName + lExtra;
       const data = buf.subarray(start, start + compSize);
       if (method === 0) return Buffer.from(data);
-      if (method === 8) return inflateRawSync(data);
+      /* Capped: a few MB of zip can inflate to gigabytes and take the server down with it. */
+      if (method === 8) {
+        try {
+          return inflateRawSync(data, { maxOutputLength: 50 * 1024 * 1024 });
+        } catch {
+          return null;
+        }
+      }
       return null;
     }
     p += 46 + nameLen + extraLen + commentLen;
@@ -56,7 +63,7 @@ const decode = (s: string) =>
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#(\d+);/g, (_, d) => (Number(d) <= 0x10ffff ? String.fromCodePoint(Number(d)) : ""))
     .replace(/&amp;/g, "&");
 
 /** The paragraphs of a .docx as plain text, or null when it is not one. */
