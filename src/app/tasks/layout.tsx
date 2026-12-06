@@ -11,6 +11,7 @@ import { openByApp, taskCounts, teamOf } from "@/lib/tasks/service";
 import { TASK_APP_LABEL, type TaskApp } from "@/lib/tasks/rules";
 import { markMissedRoutineTasks, writeRoutineTasks } from "@/lib/tasks/routine-service";
 import { coverNavCount, syncCovers } from "@/lib/tasks/cover-service";
+import { suggestionCounts, viewerFor } from "@/lib/meetings/service";
 import "@/styles/v4-theme.css";
 import { TasksShell, type TasksNav } from "./_ui/tasks-shell";
 
@@ -47,10 +48,13 @@ export default async function TasksLayout({ children }: { children: React.ReactN
   } catch (e) {
     console.error("Routine tasks on open failed:", e instanceof Error ? e.message : e);
   }
-  const [counts, byApp, covers] = await Promise.all([
+  /* Suggestions from meetings are decided here, by whoever holds the Meetings app. */
+  const meetings = apps.includes("meetings");
+  const [counts, byApp, covers, suggested] = await Promise.all([
     taskCounts(user.id, day),
     openByApp(user.id, day),
     held.has("tasks.team") && team.size ? coverNavCount(user, day) : Promise.resolve({ n: 0, late: false }),
+    meetings ? viewerFor(user).then(suggestionCounts) : Promise.resolve({ pending: 0, added: 0, dismissed: 0 }),
   ]);
 
   const nav: TasksNav = {
@@ -65,6 +69,19 @@ export default async function TasksLayout({ children }: { children: React.ReactN
         ]
       : [],
     groups: [
+      ...(meetings
+        ? [
+            {
+              label: "Suggested",
+              icon: "bolt",
+              items: [
+                { href: "/tasks/suggested", label: "From meetings", icon: "bolt", exact: true },
+                { href: "/tasks/suggested/added", label: "Added", icon: "checkCircle" },
+                { href: "/tasks/suggested/dismissed", label: "Dismissed", icon: "close" },
+              ],
+            },
+          ]
+        : []),
       ...(held.has("tasks.team") && team.size
         ? [
             {
@@ -113,6 +130,7 @@ export default async function TasksLayout({ children }: { children: React.ReactN
           "/tasks/team": { n: counts.teamLate, late: counts.teamLate > 0 },
           "/tasks/team/assigned": { n: counts.givenOpen },
           "/tasks/team/covers": covers,
+          "/tasks/suggested": { n: suggested.pending, late: suggested.pending > 0 },
           ...Object.fromEntries(byApp.map((a) => [`/tasks/app/${a.app}`, { n: a.open, late: a.late > 0 }])),
         }}
         user={{ name: user.name, email: user.email, phone: user.phone, initials: initialsOf(user.name), role: hat.label }}

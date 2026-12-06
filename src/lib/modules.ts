@@ -1192,6 +1192,15 @@ export const APP_MODULES: AppModule[] = [
   { key: "locker.entities", app: "locker", label: "Companies", group: "Admin", href: "/locker/admin/companies", offByDefault: true, note: "The group's companies and sites." },
   { key: "locker.access", app: "locker", label: "Access", group: "Admin", href: "/locker/admin/access", offByDefault: true, note: "Who holds which part of the Locker." },
   { key: "locker.settings", app: "locker", label: "Security", group: "Admin", href: "/locker/admin/security", offByDefault: true, note: "How long a reveal stays on screen, who must approve, and how often passwords change." },
+  /*
+   * MEETINGS is four screens. Adding a suggested task is not a screen: it is
+   * the meeting's owner, a Meetings admin or a platform administrator, asked
+   * again on the server (lib/meetings/rules.ts canDecide).
+   */
+  { key: "meetings.overview", app: "meetings", label: "Overview", group: "Meetings", href: "/meetings", exact: true, note: "The week's meetings, what is waiting for review and what reached Tasks." },
+  { key: "meetings.meetings", app: "meetings", label: "Meetings", group: "Meetings", href: "/meetings/all", note: "Every meeting, its calendar, and adding one by pasting or uploading its notes." },
+  { key: "meetings.people", app: "meetings", label: "People", group: "Meetings", href: "/meetings/people", note: "Who was in which meetings and what was suggested for them." },
+  { key: "meetings.settings", app: "meetings", label: "AI & settings", group: "Meetings", href: "/meetings/settings", offByDefault: true, note: "Which AI reads meetings and the defaults for a suggested task. Saving needs a Meetings admin." },
   {
     key: "docs.app",
     app: "docs",

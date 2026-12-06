@@ -31,6 +31,8 @@ export type SettingType = "integer" | "decimal" | "text" | "boolean" | "structur
 
 export type SettingCategory =
   | "queue"
+  /** How the Meetings app reads a meeting, and the defaults for a suggested task. */
+  | "meetings"
   /** The Ola Maps pool: how long a key refused for quota rests before it is tried again. */
   | "maps"
   | "buying-cycle"
@@ -2159,6 +2161,70 @@ export const SETTINGS = [
     description:
       "The Anthropic model that reviews changes independently of OpenAI - the two never see each other's answer, and a disagreement is shown rather than averaged. Needs the Anthropic key on Admin Console → Integrations.",
     default: "claude-sonnet-5-5",
+  },
+  {
+    key: "meetings.ai.enabled",
+    type: "boolean",
+    category: "meetings",
+    label: "Read meetings with AI",
+    description:
+      "On, a pasted or uploaded meeting is read by AI into its title, time, people, summary, decisions, action items and suggested tasks. Off, a meeting is saved with its words only and nothing is suggested. AI never adds a task: a suggestion waits in Tasks until somebody adds it.",
+    default: true,
+  },
+  {
+    key: "meetings.ai.provider",
+    type: "text",
+    category: "meetings",
+    label: "Which AI reads meetings",
+    description:
+      "Anthropic (Claude) or OpenAI. If the chosen one has no key or cannot answer, the other is asked. Keys are on Admin Console → Integrations.",
+    default: "anthropic",
+    options: ["anthropic", "openai"],
+  },
+  {
+    key: "meetings.ai.anthropicModel",
+    type: "text",
+    category: "meetings",
+    label: "Anthropic model for meetings",
+    description: "The Claude model that reads a meeting and answers Ask AI.",
+    default: "claude-sonnet-5-5",
+  },
+  {
+    key: "meetings.ai.openaiModel",
+    type: "text",
+    category: "meetings",
+    label: "OpenAI model for meetings",
+    description: "The OpenAI model that reads a meeting and answers Ask AI.",
+    default: "gpt-5-mini",
+  },
+  {
+    key: "meetings.suggest.dueDays",
+    type: "integer",
+    category: "meetings",
+    label: "Days to do a suggested task",
+    description: "When the meeting named no day, a suggested task is due this many days after the meeting. Whoever adds it can change it.",
+    default: 2,
+    min: 0,
+    max: 30,
+  },
+  {
+    key: "meetings.suggest.priority",
+    type: "text",
+    category: "meetings",
+    label: "Priority of a suggested task",
+    description: "When the meeting did not make it plain how urgent a task is.",
+    default: "normal",
+    options: ["urgent", "high", "normal", "low"],
+  },
+  {
+    key: "meetings.read.maxChars",
+    type: "integer",
+    category: "meetings",
+    label: "Longest meeting read",
+    description: "Characters of a meeting's text sent to AI. A longer transcript is read up to here and the screen says so.",
+    default: 200000,
+    min: 5000,
+    max: 600000,
   },
   {
     key: "pricing.overrides.reminderDays",
@@ -7922,6 +7988,13 @@ export type Config = {
   "pricing.ai.enabled": boolean;
   "pricing.ai.openaiModel": string;
   "pricing.ai.anthropicModel": string;
+  "meetings.ai.enabled": boolean;
+  "meetings.ai.provider": "anthropic" | "openai";
+  "meetings.ai.anthropicModel": string;
+  "meetings.ai.openaiModel": string;
+  "meetings.suggest.dueDays": number;
+  "meetings.suggest.priority": "urgent" | "high" | "normal" | "low";
+  "meetings.read.maxChars": number;
   "pricing.overrides.reminderDays": number;
   "pricing.today.expiringDays": number;
   "interactions.singleSelectOutcomes": string[];
