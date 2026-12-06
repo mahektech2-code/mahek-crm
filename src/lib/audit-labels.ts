@@ -135,6 +135,12 @@ export const AUDIT_GROUPS = [
     prefixes: ["locker."],
   },
   {
+    slug: "meetings",
+    label: "Meetings",
+    hint: "Meetings logged, read again, changed and deleted; suggested tasks added and dismissed; how AI reads them",
+    prefixes: ["meeting."],
+  },
+  {
     slug: "access",
     label: "People & access",
     hint: "Accounts created, apps granted, passwords, refusals and signing in as somebody",
@@ -434,6 +440,18 @@ const DESCRIBE: Record<string, Describer> = {
   "studio.date.created": () => ["added a shared birthday or anniversary"],
   "studio.date.edited": () => ["changed a shared birthday or anniversary"],
   "studio.date.deleted": () => ["deleted a shared birthday or anniversary"],
+  /* ---- the Meetings app */
+  "meeting.logged": () => ["logged a meeting for AI to read"],
+  "meeting.read": () => ["had a meeting read by AI"],
+  "meeting.read_failed": () => ["had a meeting AI could not read"],
+  "meeting.reread": () => ["asked AI to read a meeting again"],
+  "meeting.edited": () => ["changed a meeting's details"],
+  "meeting.file_added": () => ["added a file to a meeting"],
+  "meeting.deleted": () => ["deleted a meeting"],
+  "meeting.suggestions_unticked": () => ["left suggested tasks out when saving a meeting"],
+  "meeting.suggestion_added": () => ["added a task a meeting suggested"],
+  "meeting.suggestion_dismissed": () => ["dismissed a task a meeting suggested"],
+  "meeting.suggestion_undone": () => ["put a meeting's suggested task back for review"],
   /* ---- the Tasks app */
   "task.created": () => ["gave out a task"],
   "task.closed": () => ["closed a task"],

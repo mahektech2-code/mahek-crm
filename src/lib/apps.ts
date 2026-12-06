@@ -25,6 +25,7 @@ export const APP_IDS = [
   "tasks",
   "studio",
   "locker",
+  "meetings",
 ] as const;
 
 export type AppId = (typeof APP_IDS)[number];
@@ -339,6 +340,25 @@ export const APPS: AppDefinition[] = [
     description:
       "Every licence, policy, contract and subscription with its end date and owner, and the vault of company passwords and keys.",
     href: "/locker",
+    tone: "neutral",
+    built: true,
+  },
+  {
+    id: "meetings",
+    /*
+     * Meeting notes, transcripts and files — pasted, uploaded or linked — read
+     * by AI (Anthropic or OpenAI, Admin Console → Integrations) into the title,
+     * the time, who was there, a summary, the decisions and the action items.
+     * What somebody was asked to do becomes a SUGGESTED task, never a task: it
+     * waits in Tasks › Suggested until an admin adds, edits or dismisses it,
+     * and the task keeps the meeting and the line it came from.
+     * Rules in lib/meetings/rules.ts; reads in lib/meetings/service.ts.
+     */
+    name: "Meetings",
+    initials: "MT",
+    description:
+      "Paste or upload any meeting's notes — AI writes the summary, the decisions and the action items, and suggests the tasks for an admin to add.",
+    href: "/meetings",
     tone: "neutral",
     built: true,
   },

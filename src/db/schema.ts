@@ -683,6 +683,9 @@ export const attachmentParentEnum = pgEnum("attachment_parent", [
   /** A scan of a Locker asset — a licence, a policy, an agreement. Read by
       whoever may open that asset's category in the Locker (lib/locker/access.ts). */
   "locker_asset",
+  /** A file a meeting was read from — the PDF, scan or document uploaded on
+      the Meetings app. Read by whoever holds Meetings (lib/meetings/service.ts). */
+  "meeting",
 ]);
 
 /**
@@ -727,6 +730,8 @@ export const appIdEnum = pgEnum("app_id", [
   "studio",
   /** Locker — the company's licences, policies, contracts, subscriptions and the password vault. */
   "locker",
+  /** Meetings — notes and transcripts read by AI into summaries and suggested tasks. */
+  "meetings",
 ]);
 
 /* --------------------------------------------------------- §2 configuration */
@@ -20248,3 +20253,170 @@ export const tallyBillWrites = pgTable(
     uniqueIndex("tally_bill_writes_number_idx").on(t.company, t.voucherNumber).where(sql`status <> 'failed'`)],
 );
 export type TallyBillWrite = typeof tallyBillWrites.$inferSelect;
+
+/* ===========================================================================
+ * MEETINGS — notes, transcripts and files read by AI into a summary, the
+ * decisions, the action items and SUGGESTED TASKS. A suggestion is never a
+ * task: it waits in Tasks › Suggested until somebody allowed to adds it,
+ * edits it or dismisses it, and the task it becomes keeps the meeting and the
+ * line it came from. Rules in lib/meetings/rules.ts (pure), reads in
+ * lib/meetings/service.ts, writes in lib/actions/meetings.ts, the reading
+ * itself in lib/meetings/reader.ts. See docs/agents/meetings.md.
+ * ========================================================================= */
+
+export const meetings = pgTable(
+  "meetings",
+  {
+    id: text("id").primaryKey(),
+    /** MTG-0001 — from `meeting_ref_seq`, never reused. */
+    ref: text("ref").notNull(),
+    title: text("title").notNull(),
+    /** What kind of meeting (lib/meetings/rules.ts MEETING_KINDS). */
+    kind: text("kind").notNull().default("internal"),
+    heldOn: date("held_on").notNull(),
+    /** The person typed the title or the date when logging it, so AI keeps it rather than its own reading. */
+    titleGiven: boolean("title_given").notNull().default(false),
+    dateGiven: boolean("date_given").notNull().default(false),
+    /** "HH:MM", 24-hour, where known. */
+    startsAt: text("starts_at"),
+    durationMin: integer("duration_min"),
+    place: text("place"),
+    /** Where the words came from: pasted, an uploaded file, or a link's text. */
+    sourceKind: text("source_kind").notNull(),
+    sourceName: text("source_name"),
+    sourceUrl: text("source_url"),
+    /** Every word the meeting was read from, as it arrived. */
+    rawText: text("raw_text").notNull().default(""),
+    /** reading → read, or failed. Whether it needs review is DERIVED from its suggestions. */
+    aiState: text("ai_state").notNull().default("reading"),
+    /** How far the reading has got (lib/meetings/rules.ts READ_STAGES), for the dialog's progress. */
+    aiStage: smallint("ai_stage").notNull().default(0),
+    aiError: text("ai_error"),
+    aiProvider: text("ai_provider"),
+    aiModel: text("ai_model"),
+    aiMs: integer("ai_ms"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    summary: text("summary"),
+    decisions: jsonb("decisions").$type<string[]>().notNull().default([]),
+    risks: jsonb("risks").$type<string[]>().notNull().default([]),
+    questions: jsonb("questions").$type<string[]>().notNull().default([]),
+    topics: jsonb("topics").$type<string[]>().notNull().default([]),
+    createdById: text("created_by_id").notNull().references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("meetings_ref_key").on(t.ref),
+    index("meetings_held_idx").on(t.heldOn.desc()),
+    check("meetings_source_kind", sql`${t.sourceKind} in ('paste','upload','link')`),
+    check("meetings_ai_state", sql`${t.aiState} in ('reading','read','failed')`),
+    check("meetings_starts_at", sql`${t.startsAt} is null or ${t.startsAt} ~ '^[0-2][0-9]:[0-5][0-9]$'`),
+  ],
+);
+export type Meeting = typeof meetings.$inferSelect;
+
+/** Who was there: a name as the meeting said it, and the account it is, where the directory is sure. */
+export const meetingPeople = pgTable(
+  "meeting_people",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: smallint("seq").notNull(),
+    name: text("name").notNull(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** What they did there, in a word or two ("Chair", "Accounts"). */
+    role: text("role"),
+  },
+  (t) => [index("meeting_people_meeting_idx").on(t.meetingId, t.seq), index("meeting_people_user_idx").on(t.userId)],
+);
+
+/** The meeting's words, one line each — a speaker's turn, or a paragraph of notes. */
+export const meetingLines = pgTable(
+  "meeting_lines",
+  {
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    /** "00:14:32" or "10:05" as written, where the line carried one. */
+    at: text("at"),
+    speaker: text("speaker"),
+    body: text("body").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.meetingId, t.seq] })],
+);
+
+/** What the meeting said somebody would do — the record, whether or not it became a suggestion. */
+export const meetingActions = pgTable(
+  "meeting_actions",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: smallint("seq").notNull(),
+    body: text("body").notNull(),
+    whoName: text("who_name"),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    lineSeq: integer("line_seq"),
+  },
+  (t) => [index("meeting_actions_meeting_idx").on(t.meetingId, t.seq)],
+);
+
+/**
+ * A task AI thinks the meeting gave somebody. Pending until a person decides:
+ * added (and then `task_id` is the task it became), or dismissed.
+ */
+export const meetingSuggestions = pgTable(
+  "meeting_suggestions",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: smallint("seq").notNull(),
+    title: text("title").notNull(),
+    note: text("note"),
+    /** Who it is for, where the directory is sure of the name; null until somebody picks. */
+    assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    /** The name as the meeting said it. */
+    assigneeName: text("assignee_name"),
+    /** The app the task is filed under (lib/tasks/rules.ts TASK_FILE_APPS). */
+    app: text("app").notNull().default("tasks"),
+    priority: text("priority").notNull().default("normal"),
+    dueDate: date("due_date").notNull(),
+    dueTime: text("due_time"),
+    /** The words it came from, and the line they are on. */
+    quote: text("quote"),
+    lineSeq: integer("line_seq"),
+    confidence: text("confidence").notNull().default("medium"),
+    status: text("status").notNull().default("pending"),
+    taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Somebody changed what AI wrote before deciding. */
+    edited: boolean("edited").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("meeting_suggestions_meeting_idx").on(t.meetingId, t.seq),
+    index("meeting_suggestions_pending_idx").on(t.dueDate).where(sql`status = 'pending'`),
+    index("meeting_suggestions_assignee_idx").on(t.assigneeId, t.status),
+    check("meeting_suggestions_status", sql`${t.status} in ('pending','added','dismissed')`),
+    check("meeting_suggestions_priority", sql`${t.priority} in ('urgent','high','normal','low')`),
+    check("meeting_suggestions_confidence", sql`${t.confidence} in ('high','medium','low')`),
+    check("meeting_suggestions_due_time", sql`${t.dueTime} is null or ${t.dueTime} ~ '^[0-2][0-9]:[0-5][0-9]$'`),
+    check("meeting_suggestions_decided", sql`(${t.status} = 'pending') = (${t.decidedAt} is null)`),
+  ],
+);
+export type MeetingSuggestion = typeof meetingSuggestions.$inferSelect;
+
+/** A file the meeting was read from. Text files keep their text here; a PDF, image or document is also stored as an attachment. */
+export const meetingFiles = pgTable(
+  "meeting_files",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    filename: text("filename").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    attachmentId: text("attachment_id").references(() => attachments.id, { onDelete: "set null" }),
+    text: text("text"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("meeting_files_meeting_idx").on(t.meetingId)],
+);

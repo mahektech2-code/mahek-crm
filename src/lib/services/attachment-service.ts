@@ -67,7 +67,9 @@ export type ParentType =
   /** The screenshots somebody attached when closing a task (the Tasks app). */
   | "task"
   /** A scan of a Locker asset: the licence, the policy, the agreement — every version. */
-  | "locker_asset";
+  | "locker_asset"
+  /** The file a meeting was read from: a PDF, a scan, a photo of the whiteboard. */
+  | "meeting";
 
 export type AttachmentView = {
   id: string;
@@ -99,6 +101,8 @@ export async function limitFor(parentType: ParentType): Promise<number> {
     case "locker_asset":
       /* Every renewal adds a document and none is ever removed (spec P9). */
       return 200;
+    case "meeting":
+      return 50;
     case "mbos_document":
     case "mbos_course":
     case "price_list_document":
@@ -400,6 +404,13 @@ export async function canRead(attachmentId: string): Promise<boolean> {
     const ctx = await resolveScope();
     const { canReadLockerAsset } = await import("@/lib/locker/register-service");
     return canReadLockerAsset(ctx.user.id, row.parentId);
+  }
+
+  /* A meeting's file: whoever may see the meeting may open it (lib/meetings/service.ts). */
+  if (row.parentType === "meeting") {
+    const ctx = await resolveScope();
+    const { canReadMeetingFile } = await import("@/lib/meetings/service");
+    return canReadMeetingFile(ctx.user, row.parentId);
   }
 
   if (row.parentType === "price_list_document") {

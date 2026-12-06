@@ -48,6 +48,7 @@ export const PAGE_TABS: Record<string, Array<{ slug: string; label: string }>> =
     { slug: "people", label: "People & names" },
     { slug: "maps", label: "Map keys" },
     { slug: "releases", label: "App releases" },
+    { slug: "meetings", label: "Meetings" },
   ],
   // The CRM's own tabs, as `presentation.ts` declares them, less the four that
   // moved to the page that owns what they decide.
@@ -138,6 +139,8 @@ const RULES: Rule[] = [
   { test: /^workingDay\./, page: "platform", tab: "workday" },
   { test: /^tasks\.routineGraceMinutes$/, page: "platform", tab: "workday", group: "Tasks" },
   { test: /^studio\./, page: "platform", tab: "attachments", group: "Studio" },
+  { test: /^meetings\.ai\./, page: "platform", tab: "meetings", group: "Reading with AI" },
+  { test: /^meetings\./, page: "platform", tab: "meetings", group: "Suggested tasks" },
   { test: /^attachments\.maxPerFeedback$/, page: "platform", tab: "attachments", group: "Limits" },
   { test: /^attachments\./, page: "platform", tab: "attachments" },
   { test: /^releases\./, page: "platform", tab: "releases", group: "Ask to update" },

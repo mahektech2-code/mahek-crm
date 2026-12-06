@@ -1,0 +1,58 @@
+# Meetings
+
+<!-- Read AGENTS.md first. This file loads only when you touch src/lib/meetings, src/app/meetings or Tasks › Suggested. -->
+
+**A MEETING IS READ, NEVER TRUSTED.** A pasted note, an uploaded file (PDF,
+image, DOCX, TXT/MD/VTT/SRT) or a link is stored first, as
+`meetings.ai_state = 'reading'`, and `after(() => runRead(...))` in
+`lib/meetings/create.ts` reads it once the response has gone. The dialog polls
+`meetingProgress` for `ai_stage`. A read still `reading` after 15 minutes is
+shown as failed (`STALE_STATE` in the service), because a deploy kills the
+process doing it. `.doc` is refused: nothing here reads it.
+
+**AI SUGGESTS. A PERSON ADDS.** `runRead` writes `meeting_suggestions` as
+`pending` and nothing else. A task exists only after somebody who can decide
+(the meeting's owner, a Meetings admin, or a platform admin: `canDecide`)
+presses Add, in the record dialog or in **Tasks › Suggested**
+(`/tasks/suggested`). `addSuggestion` claims the row (`pending → added`, where
+it is still pending) BEFORE calling `createTask`, and rolls the claim back if
+the task is refused. Two people pressing Add make one task. Each task carries
+a `task_events` note naming the meeting and the quoted line.
+
+**UNDO IS ONLY SAFE WHILE NOTHING HAS HAPPENED.** A dismissed suggestion goes
+back to the queue. An added one deletes its task only while the task is still
+`todo` with no events beyond `created`/`note`. Otherwise Undo is refused and
+the task stays.
+
+**WHAT THE PERSON TYPED BEATS WHAT AI READ.** `title_given` and `date_given`
+are set when somebody types a title or date (at the source step or in Edit
+details). Read again keeps them, and replaces only PENDING suggestions, so a
+re-read never undoes a decision.
+
+**PEOPLE ARE MATCHED, NEVER INVENTED.** The model returns names. They become
+accounts through the same staff resolver the rest of the suite uses, and a
+name it cannot match is a guest (`user_id` null). The model never sees an id.
+
+**THE PROVIDER IS CONFIGURATION, AND STRUCTURED OUTPUT IS NOT TOOL CHOICE.**
+`meetings.ai.provider`, `.anthropicModel` and `.openaiModel` are settings;
+`ask()` in `lib/meetings/reader.ts` tries the chosen provider, then the other.
+Anthropic is called with `output_config.format` (JSON schema): current models
+(Sonnet 5.5, Opus 5.5) answer a forced `tool_choice` with a 400. Structured
+outputs accept a subset of JSON Schema, so `strictSchema` drops number and
+length limits and closes every object. The zod schema still checks the answer
+afterwards.
+
+**WHO SEES A MEETING.** `seesAll` (Meetings admin or platform admin) sees
+every meeting; everyone else sees the meetings they logged, attended, or have
+a suggestion in (`visibleSql`). Files are attachments with parent type
+`meeting`; `canRead` asks `canReadMeetingFile`.
+
+**THE RECORD IS A URL.** `?open=<id>&tab=<tab>&line=<seq>` opens the meeting
+dialog on any Meetings screen, so a bell or a Tasks row links straight to the
+moment. The All meetings list uses `show` for its own tab, because `tab`
+belongs to the dialog.
+
+**THE HEADER IS v4.** The v4 header greys every button inside it.
+`meetings.css` restores the primary button's white type. Everything else is
+scoped under `[data-mt]`, and a card shelf is `CardGrid`
+(`layout-rules.test.ts`).

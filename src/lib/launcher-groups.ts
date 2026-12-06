@@ -14,7 +14,7 @@ export type LauncherGroupId = "sell" | "ops" | "people" | "company";
 export const LAUNCHER_GROUPS: { id: LauncherGroupId; title: string; apps: AppId[] }[] = [
   { id: "sell", title: "Sell", apps: ["crm", "sales", "enquiries", "studio", "website"] },
   { id: "ops", title: "Money & operations", apps: ["accounts", "erp", "factory"] },
-  { id: "people", title: "People", apps: ["hrms", "hire", "tasks"] },
+  { id: "people", title: "People", apps: ["hrms", "hire", "tasks", "meetings"] },
   { id: "company", title: "Company", apps: ["founder", "locker", "docs", "admin"] },
 ];
 
@@ -42,6 +42,7 @@ export const APP_ICON_PATH: Record<AppId, string> = {
   people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M3 21v-1a6 6 0 0 1 12 0v1",
   hire: "M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M3 21v-1a7 7 0 0 1 11-5.7 M19 14v6 M16 17h6",
   tasks: "M4 4h16v16H4z M8 12l3 3 5-6",
+  meetings: "M8 3h8l4 4v14H4V3h4z M8 11h8 M8 15h8 M8 7h3",
   founder: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   reports: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   locker: "M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2",

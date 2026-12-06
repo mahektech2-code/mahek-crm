@@ -359,6 +359,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/delivery-proof.md` | signed copies, Mahek Vehicle, documents desk |
 | `docs/agents/customer-order-tracking.md` | /t/<token>, milestones, holds, invoice PDF |
 | `docs/agents/tasks.md` | tasks, routines, automations |
+| `docs/agents/meetings.md` | src/lib/meetings, /meetings, Tasks › Suggested, meeting AI reads |
 | `docs/agents/hire.md` | src/lib/hire |
 | `docs/agents/training.md` | src/lib/training, /hire/train, /learn, MCQ attempts, retraining |
 | `docs/agents/factory-app.md` | /factory, factory-mobile |
