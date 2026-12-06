@@ -79,6 +79,8 @@ const files = [
   "src/lib/tasks/permissions.integration.test.ts",
   "src/lib/tasks/lists.integration.test.ts",
   "src/lib/tasks/covers.integration.test.ts",
+  // Meetings: who may add a suggested task, two Adds make one, Undo, the queue after a failed re-read.
+  "src/lib/meetings/meetings.integration.test.ts",
   "src/lib/crm-accounts-impact.test.ts",
   // Expense reimbursements settle one month each: the payment, its limit, and the migration.
   "src/lib/expense-payout-months.test.ts",

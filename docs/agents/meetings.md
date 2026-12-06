@@ -1,6 +1,6 @@
 # Meetings
 
-<!-- Read AGENTS.md first. This file loads only when you touch src/lib/meetings, src/app/meetings or Tasks › Suggested. -->
+<!-- Read AGENTS.md first. Tests: lib/meetings/rules.test.ts (engine), lib/meetings/meetings.integration.test.ts (real DB). This file loads only when you touch src/lib/meetings, src/app/meetings or Tasks › Suggested. -->
 
 **A MEETING IS READ, NEVER TRUSTED.** A pasted note, an uploaded file (PDF,
 image, DOCX, TXT/MD/VTT/SRT) or a link is stored first, as
@@ -18,7 +18,11 @@ pending ones in Tasks › Suggested. `.doc` is refused: nothing here reads it.
 presses Add, in the record dialog or in **Tasks › Suggested**
 (`/tasks/suggested`). `addSuggestion` claims the row (`pending → added`, where
 it is still pending) BEFORE calling `createTask`, and rolls the claim back if
-the task is refused. Two people pressing Add make one task. Each task carries
+the task is refused. Two people pressing Add make one task. The task is made by `createTask` AS
+THE DECIDER, under their own Tasks permissions: a Meetings admin who is
+ordinary in Tasks can add only for the people below them on the org chart.
+That is deliberate — Meetings never widens who somebody can give tasks to; the
+answer is the Tasks "give to anyone" permission (a Tasks admin holds it). Each task carries
 a `task_events` note naming the meeting and the quoted line.
 
 **UNDO IS ONLY SAFE WHILE NOTHING HAS HAPPENED.** A dismissed suggestion goes
