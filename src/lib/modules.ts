@@ -1200,7 +1200,7 @@ export const APP_MODULES: AppModule[] = [
   { key: "meetings.overview", app: "meetings", label: "Overview", group: "Meetings", href: "/meetings", exact: true, note: "The week's meetings, what is waiting for review and what reached Tasks." },
   { key: "meetings.meetings", app: "meetings", label: "Meetings", group: "Meetings", href: "/meetings/all", note: "Every meeting, its calendar, and adding one by pasting or uploading its notes." },
   { key: "meetings.people", app: "meetings", label: "People", group: "Meetings", href: "/meetings/people", note: "Who was in which meetings and what was suggested for them." },
-  { key: "meetings.settings", app: "meetings", label: "AI & settings", group: "Meetings", href: "/meetings/settings", offByDefault: true, note: "Which AI reads meetings and the defaults for a suggested task. Saving needs a Meetings admin." },
+  { key: "meetings.settings", app: "meetings", label: "AI & settings", group: "Meetings", href: "/meetings/settings", note: "Which AI reads meetings and the defaults for a suggested task. Saving needs a Meetings admin." },
   {
     key: "docs.app",
     app: "docs",
