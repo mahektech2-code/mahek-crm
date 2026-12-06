@@ -214,7 +214,12 @@ export const isIsoDate = (d: string | null | undefined): d is string => !!d && /
 export function addDaysIso(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+  return utcDay(d);
+}
+
+/** A UTC-midnight Date back to its calendar date. Only for dates built at UTC midnight here, never a stored instant (that is `calendarDate`). */
+export function utcDay(d: Date): string {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
 /** When a suggested task is due: what the meeting said, else the default days after it. A day before the meeting is a misreading. */

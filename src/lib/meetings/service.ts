@@ -5,8 +5,10 @@ import { db } from "@/db";
 import { auditLog, meetingActions, meetingFiles, meetingLines, meetings, users, type User } from "@/db/schema";
 import { isPlatformAdmin, levelInApp } from "@/lib/access-control";
 import { TASK_APP_LABEL, type TaskApp } from "@/lib/tasks/rules";
+import { calendarDate } from "@/lib/business-date";
 import {
   addDaysIso,
+  utcDay,
   canConfigure,
   canDecide,
   fileKind,
@@ -115,7 +117,7 @@ function toRow(r: RawRow): MeetingRow {
     title: r.title,
     kind: r.kind,
     kindLabel: KIND_LABEL[r.kind] ?? r.kind,
-    heldOn: typeof r.held_on === "string" ? r.held_on.slice(0, 10) : new Date(r.held_on).toISOString().slice(0, 10),
+    heldOn: typeof r.held_on === "string" ? r.held_on.slice(0, 10) : calendarDate(new Date(r.held_on)),
     startsAt: r.starts_at,
     durationMin: r.duration_min,
     place: r.place,
@@ -458,7 +460,7 @@ export function periodRange(period: Period, today: string): { from: string; to: 
   if (period === "month") {
     const from = `${today.slice(0, 7)}-01`;
     const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
-    const to = addDaysIso(next.toISOString().slice(0, 10), -1);
+    const to = addDaysIso(utcDay(next), -1);
     return { from, to, label: fmt(from, { month: "long", year: "numeric" }) };
   }
   const from = period === "last" ? addDaysIso(monday, -7) : monday;
