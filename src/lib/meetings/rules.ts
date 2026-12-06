@@ -143,7 +143,10 @@ function speakerOk(name: string): boolean {
  * non-empty line. Empty input is no lines. Pure — the same text always gives
  * the same lines, which is what lets a suggestion point at one.
  */
-export function parseLines(text: string, max = 4000): Line[] {
+/** The most transcript lines kept. Past it the end is cut, and the reading says so. */
+export const LINES_MAX = 20000;
+
+export function parseLines(text: string, max = LINES_MAX): Line[] {
   const raw = text.replace(/\r\n?/g, "\n").split("\n");
   const out: Line[] = [];
   let cueAt: string | null = null;
@@ -208,7 +211,12 @@ export function normaliseTime(input: string | null | undefined): string | null {
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
-export const isIsoDate = (d: string | null | undefined): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+/** A real calendar date as YYYY-MM-DD. 2026-02-30 parses in JavaScript and is refused by Postgres, so the date is built and compared back. */
+export const isIsoDate = (d: string | null | undefined): d is string => {
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const t = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(t.getTime()) && utcDay(t) === d;
+};
 
 /** `day` plus `n` days, as a calendar date (no zone involved). */
 export function addDaysIso(day: string, n: number): string {
@@ -344,4 +352,73 @@ export function addProblems(s: { title: string; assigneeId: string | null; dueDa
   if (!isPriority(s.priority)) out.push("Choose a priority.");
   if (!fileApps.includes(s.app)) out.push("Choose where it goes.");
   return out;
+}
+
+/* ------------------------------------------------------------ links */
+
+function privateV4(ip: string): boolean {
+  const p = ip.split(".").map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = p;
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && p[2] === 0) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19))
+  );
+}
+
+/**
+ * Whether an address is anywhere but the open internet: loopback, private,
+ * link-local (169.254 — the cloud metadata service), carrier NAT, multicast,
+ * and the IPv6 spellings of all of them, including an IPv4 address wrapped in
+ * IPv6 (::ffff:169.254.169.254 or ::ffff:a9fe:a9fe). Anything that does not
+ * parse counts as private: refusing a strange address costs nothing.
+ */
+export function privateAddress(ip: string): boolean {
+  const raw = ip.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) return privateV4(raw);
+  if (!raw.includes(":")) return true;
+  const mappedDotted = raw.match(/^(?:0{0,4}:){0,5}(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/) ?? raw.match(/^::(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mappedDotted) return privateV4(mappedDotted[1]);
+  const mappedHex = raw.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  if (raw === "::" || raw === "::1") return true;
+  const first = parseInt(raw.split(":")[0] || "0", 16);
+  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((first & 0xff00) === 0xff00) return true; // multicast
+  if (raw.startsWith("64:ff9b:")) return true; // NAT64 — reaches IPv4, possibly private
+  if (first === 0x2002) return true; // 6to4 — embeds an IPv4
+  if (first === 0) return true; // ::/8 and the rest of the reserved low block
+  return false;
+}
+
+/* ------------------------------------------------------------ a re-read */
+
+/** A title reduced to its words, for telling whether two suggestions are the same piece of work. */
+export function sameWork(title: string): string {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/**
+ * Whether a freshly read suggestion is one somebody has already decided —
+ * added to Tasks or dismissed. A re-read must not bring it back as new: it
+ * would ask for a second task for work already in Tasks, or put a dismissed
+ * one back in the queue. The same words, or the same line said to the same
+ * person, is the same work.
+ */
+export function alreadyDecided(
+  fresh: { title: string; assigneeId: string | null; lineSeq: number | null },
+  decided: Array<{ title: string; assigneeId: string | null; lineSeq: number | null }>,
+): boolean {
+  const w = sameWork(fresh.title);
+  return decided.some((d) => (w && sameWork(d.title) === w) || (fresh.lineSeq != null && d.lineSeq === fresh.lineSeq && d.assigneeId === fresh.assigneeId));
 }

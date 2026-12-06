@@ -124,3 +124,32 @@ test("a suggestion with nobody to give it to cannot be added", () => {
   assert.equal(initials("Deepa Kulkarni"), "DK");
   assert.equal(initials("Priya"), "PR");
 });
+
+test("a link may only reach the open internet", async () => {
+  const { privateAddress } = await import("./rules");
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "fd00::1", "fe80::1", "::ffff:169.254.169.254", "::ffff:a9fe:a9fe", "::ffff:172.16.0.1", "64:ff9b::a9fe:a9fe", "[::1]", "not-an-ip"]) {
+    assert.equal(privateAddress(ip), true, ip);
+  }
+  for (const ip of ["8.8.8.8", "142.250.183.14", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.8.8"]) {
+    assert.equal(privateAddress(ip), false, ip);
+  }
+});
+
+test("a date that does not exist is not a date", async () => {
+  const { isIsoDate } = await import("./rules");
+  assert.equal(isIsoDate("2026-02-28"), true);
+  assert.equal(isIsoDate("2028-02-29"), true);
+  for (const d of ["2026-02-29", "2026-02-30", "2026-04-31", "2026-13-01", "2026-12-5", "", null]) assert.equal(isIsoDate(d), false, String(d));
+});
+
+test("reading again never brings back a suggestion somebody already decided", async () => {
+  const { alreadyDecided } = await import("./rules");
+  const decided = [
+    { title: "Send the new price list to Shree Ganesh Traders", assigneeId: "u_priya", lineSeq: 6 },
+    { title: "Hold new orders for Patil Auto", assigneeId: "u_deepa", lineSeq: 9 },
+  ];
+  assert.equal(alreadyDecided({ title: "Send the new price list to Shree Ganesh Traders.", assigneeId: "u_priya", lineSeq: 7 }, decided), true, "same words, punctuation aside");
+  assert.equal(alreadyDecided({ title: "Put Patil Auto's new orders on hold", assigneeId: "u_deepa", lineSeq: 9 }, decided), true, "same line, same person");
+  assert.equal(alreadyDecided({ title: "Call Patil Auto on Monday", assigneeId: "u_deepa", lineSeq: 10 }, decided), false);
+  assert.equal(alreadyDecided({ title: "Hold it", assigneeId: "u_rakesh", lineSeq: 9 }, decided), false, "same line, somebody else");
+});

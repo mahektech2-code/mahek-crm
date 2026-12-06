@@ -734,8 +734,8 @@ function Files({ d, onAdded }: { d: MeetingDetail; onAdded: () => void }) {
       body.append("file", new Blob([await f.arrayBuffer()], { type: f.type }), f.name);
       body.append("meetingId", d.id);
       const res = await fetch("/api/meetings/upload", { method: "POST", body });
-      const j = (await res.json().catch(() => ({ ok: false, error: "The upload failed." }))) as { ok: boolean; error?: string };
-      if (j.ok) toast.push(`${f.name} added`);
+      const j = (await res.json().catch(() => ({ ok: false, error: "The upload failed." }))) as { ok: boolean; error?: string; data?: { read?: boolean } };
+      if (j.ok) toast.push(j.data?.read ? `${f.name} added — Read again to include it` : `${f.name} added and kept with the meeting`);
       else toast.push(j.error ?? "The upload failed.", "error");
     }
     setBusy(false);

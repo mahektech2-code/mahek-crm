@@ -33,6 +33,9 @@ type Media = { bytes: Uint8Array; contentType: string };
 type Asked<T> = { ok: true; provider: Provider; model: string; output: T; ms: number } | { ok: false; reason: string };
 
 const MAX_TOKENS = 16000;
+/* A scan is copied out word for word, so its answer is as long as the pages: a
+   multi-page transcript ran past 16,000 and the whole read failed. */
+const TRANSCRIBE_MAX_TOKENS = 48000;
 
 /** Whether each provider has a key at all. */
 export async function providerKeys(): Promise<Record<Provider, boolean>> {
@@ -85,7 +88,7 @@ function strictSchema(node: unknown): unknown {
   return out;
 }
 
-async function viaAnthropic<S extends z.ZodTypeAny>(key: string, model: string, system: string, text: string, media: Media | null, schema: S, timeoutMs: number): Promise<z.infer<S>> {
+async function viaAnthropic<S extends z.ZodTypeAny>(key: string, model: string, system: string, text: string, media: Media | null, schema: S, timeoutMs: number, maxTokens: number): Promise<z.infer<S>> {
   const content: unknown[] = [];
   if (media) {
     const data = Buffer.from(media.bytes).toString("base64");
@@ -101,7 +104,7 @@ async function viaAnthropic<S extends z.ZodTypeAny>(key: string, model: string, 
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({
       model,
-      max_tokens: MAX_TOKENS,
+      max_tokens: maxTokens,
       system,
       messages: [{ role: "user", content }],
       output_config: { format: { type: "json_schema", schema: strictSchema(toolSchema(schema)) } },
@@ -129,6 +132,7 @@ async function viaAnthropic<S extends z.ZodTypeAny>(key: string, model: string, 
 }
 
 async function viaOpenAI<S extends z.ZodTypeAny>(key: string, model: string, system: string, text: string, media: Media | null, schema: S, timeoutMs: number): Promise<z.infer<S>> {
+  /* No output cap here: OpenAI counts its reasoning against it, and the model's own limit has been enough. */
   const client = createOpenAI({ apiKey: key });
   const result = await generateText({
     model: client(model),
@@ -153,7 +157,7 @@ async function viaOpenAI<S extends z.ZodTypeAny>(key: string, model: string, sys
 }
 
 /** The chosen provider, then the other: the first that answers. */
-export async function ask<S extends z.ZodTypeAny>(config: Config, input: { system: string; text: string; media?: Media | null; schema: S; timeoutMs?: number }): Promise<Asked<z.infer<S>>> {
+export async function ask<S extends z.ZodTypeAny>(config: Config, input: { system: string; text: string; media?: Media | null; schema: S; timeoutMs?: number; maxTokens?: number }): Promise<Asked<z.infer<S>>> {
   if (!config["meetings.ai.enabled"]) return { ok: false, reason: "Reading with AI is switched off on the AI & settings screen." };
   const reasons: string[] = [];
   for (const p of order(config)) {
@@ -166,7 +170,7 @@ export async function ask<S extends z.ZodTypeAny>(config: Config, input: { syste
     const started = Date.now();
     try {
       const run = p === "anthropic" ? viaAnthropic : viaOpenAI;
-      const output = await run(key, model, input.system, input.text, input.media ?? null, input.schema, input.timeoutMs ?? 180_000);
+      const output = await run(key, model, input.system, input.text, input.media ?? null, input.schema, input.timeoutMs ?? 180_000, input.maxTokens ?? MAX_TOKENS);
       return { ok: true, provider: p, model, output, ms: Date.now() - started };
     } catch (e) {
       reasons.push(`${PROVIDER_LABEL[p]} could not answer: ${e instanceof Error ? e.message : String(e)}`);
@@ -188,6 +192,8 @@ export async function transcribe(config: Config, media: Media, filename: string)
     text: `Transcribe ${filename}.`,
     media,
     schema: TranscriptSchema,
+    maxTokens: TRANSCRIBE_MAX_TOKENS,
+    timeoutMs: 600_000,
   });
 }
 

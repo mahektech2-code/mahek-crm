@@ -15,7 +15,7 @@ import { notifyUsers } from "@/lib/notify";
 import { today } from "@/lib/recompute";
 import { err, ok, type Result } from "@/lib/result";
 import { createTask } from "@/lib/actions/tasks";
-import { canFileUnder, TASK_FILE_APPS } from "@/lib/tasks/rules";
+import { canFileUnder, TASK_FILE_APPS, TITLE_MAX } from "@/lib/tasks/rules";
 import { createMeeting, fetchLink } from "@/lib/meetings/create";
 import { meetingAudit, runRead } from "@/lib/meetings/pipeline";
 import { askAboutMeetings } from "@/lib/meetings/reader";
@@ -35,6 +35,7 @@ import {
   readingState,
   suggestionById,
   viewerFor,
+  visibleRefs,
   type MeetingDetail,
   type Period,
   type Viewer,
@@ -153,15 +154,20 @@ export async function saveMeetingDetails(id: string, patch: MeetingPatch): Promi
     const found = await db.select({ id: users.id }).from(users).where(inArray(users.id, ids));
     if (found.length !== ids.length) return err("One of those people no longer has an account.", "validation", [{ field: "people", message: "Not found." }]);
   }
+  /* "Typed" only where the person changed it: the new-meeting dialog saves the
+     AI's own title and date back through here, and marking those as typed
+     would stop every later re-read from correcting them. */
+  const [was] = await db.select({ title: meetings.title, heldOn: meetings.heldOn, titleGiven: meetings.titleGiven, dateGiven: meetings.dateGiven }).from(meetings).where(eq(meetings.id, id));
+  const title = patch.title.trim().slice(0, 200);
   await db.transaction(async (tx) => {
     await tx
       .update(meetings)
       .set({
-        title: patch.title.trim().slice(0, 200),
-        titleGiven: true,
+        title,
+        titleGiven: !!was?.titleGiven || title !== was?.title,
         kind: isMeetingKind(patch.kind) ? patch.kind : "internal",
         heldOn: patch.heldOn,
-        dateGiven: true,
+        dateGiven: !!was?.dateGiven || patch.heldOn !== was?.heldOn,
         startsAt: normaliseTime(patch.startsAt),
         durationMin: patch.durationMin || null,
         place: patch.place?.trim() || null,
@@ -213,7 +219,14 @@ export async function rereadMeeting(id: string): Promise<Result> {
   if (!d) return err("That meeting is not there any more.", "not_found");
   if (!d.canEdit) return err("Only whoever logged this meeting, or a Meetings admin, can have it read again.", "not_permitted");
   if (d.aiState === "reading") return err("It is being read now.", "conflict");
-  await db.update(meetings).set({ aiState: "reading", aiStage: 0, aiError: null, updatedAt: new Date() }).where(eq(meetings.id, id));
+  /* Claimed in one statement, so a double click or two admins start one read,
+     not two racing over the same rows. A read stuck past 15 minutes (a deploy
+     killed it) may be claimed again. */
+  const claimed = await db.execute<{ id: string }>(sql`
+    update meetings set ai_state = 'reading', ai_stage = 0, ai_error = null, updated_at = now()
+    where id = ${id} and (ai_state <> 'reading' or updated_at < now() - interval '15 minutes')
+    returning id`);
+  if (!claimed.length) return err("It is being read now.", "conflict");
   await meetingAudit(who.user.id, id, "meeting.reread", `${firstName(who.user.name)} asked AI to read it again`);
   after(() => runRead(id, who.user.id));
   refresh();
@@ -308,10 +321,15 @@ export async function addSuggestion(id: string, edits: SuggestionEdits = {}): Pr
   const taskId = made.data.ids[0];
   await db.update(meetingSuggestions).set({ taskId }).where(eq(meetingSuggestions.id, id));
   await db.insert(taskEvents).values({ id: newId("tev"), taskId, actorId: who.user.id, kind: "note", body: `Suggested by meeting ${s.meetingRef} · ${s.meetingTitle}.` });
-  const [person] = await db.select({ name: users.name }).from(users).where(eq(users.id, next.assigneeId!));
-  await meetingAudit(who.user.id, s.meetingId, "meeting.suggestion_added", `Added to ${firstName(person?.name ?? "their")}’s Tasks: ${next.title}`, { suggestionId: id, taskId });
+  /* Name whoever actually holds it: a task for somebody away goes to whoever covers for them. */
+  const [holder] = await db.select({ assigneeId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, taskId));
+  const ids = [...new Set([next.assigneeId!, holder?.assigneeId].filter((x): x is string => !!x))];
+  const names = new Map((await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, firstName(u.name)]));
+  const meant = names.get(next.assigneeId!) ?? "their";
+  const where = holder && holder.assigneeId !== next.assigneeId ? `${names.get(holder.assigneeId) ?? "the cover"}’s Tasks — covering for ${meant}` : `${meant}’s Tasks`;
+  await meetingAudit(who.user.id, s.meetingId, "meeting.suggestion_added", `Added to ${where}: ${next.title}`, { suggestionId: id, taskId });
   refresh();
-  return ok({ taskId }, `Added to ${firstName(person?.name ?? "their")}’s Tasks`);
+  return ok({ taskId }, `Added to ${where}`);
 }
 
 export async function addSuggestions(ids: string[]): Promise<Result<{ added: number; failed: Array<{ id: string; error: string }> }>> {
@@ -363,7 +381,14 @@ export async function undoSuggestion(id: string): Promise<Result> {
   if (s.status === "added" && s.taskId) {
     const [t] = await db.select({ status: tasks.status, assigneeId: tasks.assigneeId, title: tasks.title, app: tasks.app }).from(tasks).where(eq(tasks.id, s.taskId));
     if (t) {
-      const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int as n from task_events where task_id = ${s.taskId} and kind not in ('created','note')`);
+      /* A task that went straight to somebody covering carries a 'cover' line
+         from the moment it was made; that is how it arrived, not a change
+         anybody made, so it does not block taking it back. A cover move later
+         on does. */
+      const [{ n }] = await db.execute<{ n: number }>(sql`
+        select count(*)::int as n from task_events e join tasks t on t.id = e.task_id
+        where e.task_id = ${s.taskId} and e.kind not in ('created','note')
+          and not (e.kind = 'cover' and e.created_at <= t.created_at + interval '1 minute')`);
       if (t.status !== "todo" || Number(n) > 0) return err("That task has been started, moved or closed — change it in Tasks instead.", "conflict");
       await db.insert(auditLog).values({ id: newId("aud"), actorId: who.user.id, action: "task.deleted", entityType: "task", entityId: s.taskId, afterState: { title: t.title, assigneeId: t.assigneeId, reason: "meeting suggestion undone" } as never });
       await db.delete(tasks).where(eq(tasks.id, s.taskId));
@@ -385,7 +410,10 @@ export async function editSuggestion(id: string, edits: SuggestionEdits): Promis
   const { s } = got;
   if (s.status !== "pending") return err("It was already decided.", "conflict");
   const set: Partial<typeof meetingSuggestions.$inferInsert> = { edited: true };
-  if (edits.title !== undefined) set.title = edits.title.trim().slice(0, 300);
+  if (edits.title !== undefined) {
+    if (!edits.title.trim()) return err("Give the task a title.", "validation", [{ field: "title", message: "Required." }]);
+    set.title = edits.title.trim().slice(0, TITLE_MAX);
+  }
   if (edits.note !== undefined) set.note = edits.note?.trim() || null;
   if (edits.assigneeId !== undefined) set.assigneeId = edits.assigneeId;
   if (edits.dueDate !== undefined && isIsoDate(edits.dueDate)) set.dueDate = edits.dueDate;
@@ -434,7 +462,7 @@ export async function askMeetings(question: string): Promise<Result<{ answer: st
   const a = await askAboutMeetings(await getConfig(), q, context);
   if (!a.ok) return err(a.reason, "validation");
   const refs = [...new Set(a.output.refs.map((r) => r.trim().toUpperCase()))];
-  const found = refs.length ? await db.select({ id: meetings.id, ref: meetings.ref }).from(meetings).where(inArray(meetings.ref, refs)) : [];
+  const found = await visibleRefs(who.v, refs);
   return ok({ answer: a.output.answer, refs: found });
 }
 
