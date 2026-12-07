@@ -8,7 +8,7 @@ import { err, fieldErr, okVoid, type Result } from "@/lib/result";
 import { powerRefusal, type ErpContext } from "./access";
 import { decideSuggestion, featureState, logSuggestion, outcomeOf, readImages } from "./ai";
 import { bindErpFiles } from "./attachments";
-import { purchaseFigures } from "./engines/purchase";
+import { purchaseFigures, validDay } from "./engines/purchase";
 import { bestMatches, sameGstin } from "./engines/match";
 import { erpAudit, num, paise, text } from "./server";
 import type { FormSpec, Tone } from "./ui";
@@ -157,7 +157,7 @@ export async function billReviewForm(purchaseId: string): Promise<FormSpec | nul
     init: { billNo: p.billNo ?? "", billDate: p.billDate ?? "" },
     header: [
       { k: "billNo", l: "Bill number", t: "text", req: true, conf: conf("billNo") },
-      { k: "billDate", l: "Bill date", t: "date", conf: conf("billDate") },
+      { k: "billDate", l: "Invoice date", t: "date", req: true, conf: conf("billDate") },
     ],
     lineLabel: "Register row",
     line: [
@@ -180,6 +180,8 @@ export async function applyBill(ctx: ErpContext, suggestionId: string, h: Record
   const p = s.proposed as unknown as Proposal;
   const billNo = text(h.billNo);
   if (!billNo) return fieldErr("billNo", "Bill number is required");
+  const billDate = text(h.billDate);
+  if (!validDay(billDate)) return fieldErr("billDate", "Enter the date printed on the supplier's invoice");
   const byLot = new Map(p.lines.map((l) => [l.lot, l]));
   const updates: { id: string; qty: number; rate: number; gst: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -201,7 +203,7 @@ export async function applyBill(ctx: ErpContext, suggestionId: string, h: Record
       const fig = purchaseFigures({ quantity: u.qty, unit: row.unit, ratePaise: u.rate, density: row.density, feedAdjustedLitre: row.feedAdjustedLitre, feedAdjustedAmountPaise: row.feedAdjustedAmountPaise, gstBp: u.gst, drums: row.drums });
       await tx
         .update(erpPurchases)
-        .set({ quantity: u.qty, ratePaise: u.rate, gstBp: u.gst, billNumber: billNo, billReceived: "Received", availableLitres: fig.availableLitres, aiFilled: true, updatedAt: new Date(), updatedById: ctx.user.id })
+        .set({ quantity: u.qty, ratePaise: u.rate, gstBp: u.gst, billNumber: billNo, billDate, billReceived: "Received", availableLitres: fig.availableLitres, aiFilled: true, updatedAt: new Date(), updatedById: ctx.user.id })
         .where(eq(erpPurchases.id, u.id));
       await syncPurchaseEntryPublic(tx, u.id);
     }

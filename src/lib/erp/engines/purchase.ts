@@ -72,6 +72,19 @@ export function prBillLabel(prNumber: number, billNumber: string | null, isoDate
   return `${prNumber} ${billNumber ?? ""} ${d}-${mon}-${y.slice(2)}`.replace(/\s+/g, " ").trim();
 }
 
+/** A calendar day as a date box sends it ("2026-11-28"), from 2000 on. */
+export function validDay(v: string | null | undefined): v is string {
+  if (!v || !/^20\d\d-\d\d-\d\d$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/** The financial year a day falls in, April to March, as the year it starts. */
+export function financialYear(day: string): number {
+  const [y, m] = day.split("-").map(Number);
+  return m >= 4 ? y : y - 1;
+}
+
 /** Only rows with a rate above zero post to stock (spec §5.5, "Purchase to inventory"). */
 export function postsToStock(ratePaise: number | null): boolean {
   return ratePaise != null && ratePaise > 0;

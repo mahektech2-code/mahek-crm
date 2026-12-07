@@ -227,7 +227,7 @@ describe("bills", () => {
     assert.deepEqual(spec.groupNoun, ["lot", "lots"]);
 
     /* The button runs the bulk act — the same handler the selection bar's Record the bill runs. */
-    const done = await mod("register").bulk!.billReceived(ctx, g.bulkIds!, { billNo: "AS/26/118" });
+    const done = await mod("register").bulk!.billReceived(ctx, g.bulkIds!, { billNo: "AS/26/118", billDate: "2026-09-10" });
     assert.ok(done.ok, JSON.stringify(done));
     const after = await db.select().from(erpPurchases).where(eq(erpPurchases.billNumber, "AS/26/118"));
     assert.equal(after.length, 3);
@@ -310,5 +310,107 @@ describe("drum labels", () => {
     const r = await erpRecordLabelPrints([{ id: lot, copies: 1 }]);
     assert.equal(r.ok, false);
     assert.equal((await db.select().from(erpLabelPrints).where(eq(erpLabelPrints.purchaseId, lot))).length, 2);
+  });
+});
+
+describe("Bills · Party → PR → lots, and the supplier's invoice date", () => {
+  const reg = () => mod("register");
+  const lot = async (lotId: string) => (await db.select().from(erpPurchases).where(eq(erpPurchases.id, lotId)))[0];
+  const DAY = "2026-11-18";
+  let ids: string[] = [];
+
+  before(async () => {
+    await db.execute(sql`truncate erp_inward, erp_tests, erp_purchases, erp_rm_entries restart identity cascade`);
+    await receive("Asian Solvents", [{ item: "MEK", drums: "1", qty: "100" }], { MEK: 9000 });
+    await receive("Kaveri Packaging", [{ item: "Carton 12", qty: "10" }], { "Carton 12": 500 });
+    await receive("Asian Solvents", [{ item: "MEK", drums: "1", qty: "200" }], { MEK: 9000 });
+    ids = (await db.select().from(erpPurchases)).sort((a, b) => a.prNumber - b.prNumber).map((p) => p.id);
+  });
+
+  test("every PR is headed, even with one lot, and received goods have no invoice date", async () => {
+    const { spec, rows } = await reg().load(await as(admin));
+    const page = pageOf(spec, rows, parseListQuery({ st: "all" }), {});
+    assert.equal(spec.subGroup?.k, "prKey");
+    assert.equal(Object.keys(page.subs!).length, 3);
+    for (const s of Object.values(page.subs!)) {
+      assert.match(s.title, /^PR \d+ · FY 26-27$/);
+      assert.equal(s.facts.find((f) => f.k === "billDate")!.text, "Not Available");
+      assert.equal(s.facts.find((f) => f.k === "billNo")!.text, "Missing");
+      assert.equal(s.facts.find((f) => f.k === "date")!.state, "same");
+    }
+    assert.ok(rows.every((r) => r.v.billDate === null), "the received date is never copied into it");
+  });
+
+  test("recording a bill needs its date, and saves it on the lot", async () => {
+    const ctx = await as(admin);
+    for (const bad of ["", "2026-02-30", "18/11/2026"]) {
+      const r = await reg().actions!.billReceived(ctx, ids[0], { billNo: "AS/1", billDate: bad });
+      assert.ok(!r.ok, `refused: ${bad}`);
+    }
+    assert.equal((await lot(ids[0])).billNumber, null, "nothing was written");
+    assert.ok(!(await reg().bulk!.billReceived(ctx, [ids[0]], { billNo: "AS/1" })).ok);
+    assert.ok((await reg().actions!.billReceived(ctx, ids[0], { billNo: "AS/1", billDate: DAY })).ok);
+    const p = await lot(ids[0]);
+    assert.deepEqual([p.billNumber, p.billDate], ["AS/1", DAY]);
+    assert.notEqual(p.billDate, p.purchaseDate);
+  });
+
+  test("a lot billed before the date was kept takes the date alone", async () => {
+    const ctx = await as(admin);
+    await db.update(erpPurchases).set({ billReceived: "Received", billNumber: "OLD/9", status: "Purchase Matched" }).where(eq(erpPurchases.id, ids[1]));
+    const { rows } = await reg().load(ctx);
+    assert.ok(rows.find((r) => r.id === ids[1])!.actions!.some((a) => a.id === "billDate"));
+    assert.ok(!rows.find((r) => r.id === ids[0])!.actions!.some((a) => a.id === "billDate"), "not offered once dated");
+    assert.ok((await reg().actions!.status(ctx, ids[1], { status: "Purchase Verified" })).ok, "an old billed lot is not held back");
+    assert.ok((await reg().actions!.billDate(ctx, ids[1], { billDate: DAY })).ok);
+    const p = await lot(ids[1]);
+    assert.deepEqual([p.billDate, p.billNumber, p.status], [DAY, "OLD/9", "Purchase Verified"]);
+    assert.ok(!(await reg().actions!.billDate(ctx, ids[1], { billDate: "2026-11-19" })).ok, "a stored date is changed by Edit, not here");
+    assert.ok(!(await reg().actions!.billDate(ctx, ids[2], { billDate: DAY })).ok, "a lot with no bill records the bill instead");
+  });
+
+  test("one date for a selection only where it is one supplier's one bill", async () => {
+    const ctx = await as(admin);
+    await db.update(erpPurchases).set({ billReceived: "Received", billNumber: "A/1", billDate: null, status: "Invoice Received" }).where(eq(erpPurchases.id, ids[0]));
+    await db.update(erpPurchases).set({ billReceived: "Received", billNumber: "A/2", billDate: null, status: "Invoice Received" }).where(eq(erpPurchases.id, ids[2]));
+    const mixed = await reg().bulk!.billDate(ctx, [ids[0], ids[2]], { billDate: DAY });
+    assert.ok(!mixed.ok && mixed.code === "rule_violation");
+    assert.equal((await lot(ids[0])).billDate, null);
+    assert.ok((await reg().bulk!.billDate(ctx, [ids[0], ids[1]], { billDate: DAY })).ok, "the dated one is left out");
+    assert.equal((await lot(ids[0])).billDate, DAY);
+  });
+
+  test("Edit lot: an old lot saves without a date; a new bill number needs one", async () => {
+    const ctx = await as(admin);
+    await db.update(erpPurchases).set({ billNumber: "OLD/9", billDate: null }).where(eq(erpPurchases.id, ids[1]));
+    const form = async () => (await reg().formLoaders!.edit(ctx, ids[1]))!;
+    const f = await form();
+    assert.equal(f.header.find((x) => x.k === "billDate")!.reqWhen, undefined);
+    const init = f.init as Record<string, string>;
+    assert.equal(init.billDate, "");
+    assert.ok((await reg().forms!.edit(ctx, { ...init, notes: "checked" }, [], ids[1])).ok);
+    const changed = await reg().forms!.edit(ctx, { ...init, billNumber: "NEW/1" }, [], ids[1]);
+    assert.ok(!changed.ok && /invoice/.test(changed.error));
+    assert.ok((await reg().forms!.edit(ctx, { ...init, billNumber: "NEW/1", billDate: DAY }, [], ids[1])).ok);
+    assert.equal((await lot(ids[1])).billDate, DAY);
+    const blanked = await reg().forms!.edit(ctx, { ...(await form()).init, billDate: "" } as Record<string, string>, [], ids[1]);
+    assert.ok(!blanked.ok, "a kept date is not blanked while the bill number stays");
+    const older = { ...((await form()).init as Record<string, string>) };
+    delete older.billDate;
+    assert.ok((await reg().forms!.edit(ctx, older, [], ids[1])).ok, "a page without the field");
+    assert.equal((await lot(ids[1])).billDate, DAY, "does not wipe it");
+  });
+
+  test("New purchase: a bill number needs its invoice date, and no bill needs none", async () => {
+    const ctx = await as(admin);
+    const po = await approvedPo("Asian Solvents", [{ item: "MEK", quantity: 100000, ratePaise: 9000 }], { godown: "Bhiwandi" });
+    const h = { date: TODAY, godown: "Bhiwandi", po: po.po, poLine: po.lines.MEK, qty: "5", unit: "Litre", rate: "90", gst: "18" };
+    const refused = await reg().forms!.new(ctx, { ...h, billNumber: "N/1" }, []);
+    assert.ok(!refused.ok && /invoice/.test(refused.error), JSON.stringify(refused));
+    const dated = await reg().forms!.new(ctx, { ...h, billNumber: "N/1", billDate: DAY }, []);
+    assert.ok(dated.ok, JSON.stringify(dated));
+    assert.ok((await db.select().from(erpPurchases)).some((p) => p.billNumber === "N/1" && p.billDate === DAY));
+    const bare = await reg().forms!.new(ctx, h, []);
+    assert.ok(bare.ok, JSON.stringify(bare));
   });
 });

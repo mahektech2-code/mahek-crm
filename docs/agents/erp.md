@@ -1098,6 +1098,25 @@ button except Enter rate on a lot with no rate; the ⋯ menu leads with Trace
 this lot, Stock inquiry, Print drum label, Read supplier bill. `visibleCols`
 now carries every drawing hint (`uk`, `sub`, `alert`…) and drops only `pw`.
 
+**AND INSIDE A PARTY, BY PR, EVERY PR HEADED EVEN WITH ONE LOT (Dec 2026).**
+`ListSpec.subGroup` is the second level, opt-in and used by Bills alone; the
+key is supplier + PR number + financial year, because a hand-entered PR number
+is not checked against the supplier. The heading states Received, Bill no,
+Invoice date and PO once only where every lot agrees (`lib/erp/sub-group.ts`);
+where they differ, or only some lots carry a value, it says so and each lot
+draws its own. It is judged over every lot of the PR the period loaded, not the
+ones a search or a page left. Grouping off, and the CSV, stay flat. A supplier
+bill number is NOT a level: one bill often covers several PRs.
+
+**THE INVOICE DATE IS THE SUPPLIER'S, never the received date**
+(`erp_purchases.bill_date`, 0397). It is required wherever a bill is newly
+recorded: Bill received, Record the bill, the AI bill review, a bill number
+typed on New purchase or changed on Edit lot, and a status change or Verify
+that would record a bill on an unbilled lot. A lot billed before the column
+existed is blocked by nothing and takes the date alone (Enter invoice date).
+Nothing backfills it: historical dates stay blank until Accounts has verified a
+source. A Tally voucher date is not the supplier invoice date.
+
 **THE LIST GAINED FIVE GENERIC PIECES FOR THIS, all in `ui.ts`:** `ColType
 "at"` (an ISO timestamp drawn "19 Nov, 9:40 am" in the business zone, sorting
 as stored), `ColSpec.sub` (a muted line under the value — an item's "PR-15 ·
