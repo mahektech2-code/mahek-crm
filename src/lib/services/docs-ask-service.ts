@@ -1,12 +1,11 @@
 import "server-only";
 import { answerLanguageKey, answerLanguageNote, type AskVoice } from "@/lib/ask-voice";
-import { createOpenAI } from "@ai-sdk/openai";
 import { isStepCount, streamText, tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import { DOC_APPS, DOC_TABS, docApp, docPage, tabsOf } from "@/docs/registry";
 import { definition } from "@/lib/config/registry";
 import { getConfig } from "@/lib/config/store";
-import { readSecret } from "@/lib/secrets";
+import { aiModels } from "@/lib/ai-model";
 import { isPermanentRefusal } from "@/lib/voice-readiness";
 import { TtlCache, normaliseQuestion } from "@/lib/team-ask/cache";
 import { NAMED_SETTINGS, docsIndex as index, firstTabOf as firstTab, pageTitleOf as pageTitle } from "@/lib/docs-ask/corpus";
@@ -126,11 +125,15 @@ export async function askDocsStream(
       emit({ type: "error", message: "Ask the docs is switched off in Admin Console → Settings → AI assistants." });
       return;
     }
-    const key = await readSecret("openai.apiKey");
-    if (!key) {
+    /* Streamed, so the first model answers or nobody does: falling back
+       halfway through an answer the reader is already reading is worse. */
+    const [chosen] = await aiModels(config["docsAsk.model"], {
+      effort: config["docsAsk.reasoningEffort"] as "minimal" | "low" | "medium" | "high",
+    });
+    if (!chosen) {
       emit({
         type: "error",
-        message: "No OpenAI account is connected yet. Add an OpenAI key in Admin Console → Integrations and this will start working.",
+        message: "No AI account is connected yet. Add an Anthropic or OpenAI key in Admin Console → Integrations and this will start working.",
       });
       return;
     }
@@ -183,7 +186,7 @@ export async function askDocsStream(
 
     let text = "";
     const result = streamText({
-      model: createOpenAI({ apiKey: key })(config["docsAsk.model"]),
+      model: chosen.model,
       system: `${SYSTEM_RULES}\n\n# The documentation's table of contents\n\n${contents()}`,
       messages,
       tools: {
@@ -236,11 +239,12 @@ export async function askDocsStream(
       abortSignal: AbortSignal.timeout(Math.max(10, config["docsAsk.timeoutSeconds"]) * 1000),
       providerOptions: {
         openai: {
-          reasoningEffort: config["docsAsk.reasoningEffort"] as "minimal" | "low" | "medium" | "high",
+          ...chosen.providerOptions.openai,
           parallelToolCalls: false,
           // Everybody shares the long prefix: the rules and the contents.
           promptCacheKey: "docs-ask",
         },
+        anthropic: { ...chosen.providerOptions.anthropic, disableParallelToolUse: true },
       },
     });
 
@@ -268,7 +272,7 @@ export async function askDocsStream(
     emit({
       type: "error",
       message: isPermanentRefusal(detail)
-        ? "OpenAI refused the request — the connected account may be out of credit, the key may be invalid, or the model name in settings may be wrong. Check Admin Console → Integrations."
+        ? "The AI provider refused the request — the connected account may be out of credit, the key may be invalid, or the model name in settings may be wrong. Check Admin Console → Integrations."
         : /timeout|aborted/i.test(detail)
           ? "That took too long to answer. Try a narrower question."
           : "Could not answer just now. Try again in a moment.",

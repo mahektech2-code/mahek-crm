@@ -2536,6 +2536,25 @@ export const SETTINGS = [
    * app, and this is the only settings surface there is.
    */
   {
+    key: "ai.provider",
+    type: "text",
+    category: "voice",
+    label: "Which AI answers first",
+    description:
+      "Anthropic (Claude) or OpenAI, for every assistant that reads, writes or answers in words: the call and visit assistants, task drafting, Ask the CRM, Ask the docs, the ERP's readers and Ask, lead and bank-statement scans, price-list and Hire document reads. If the chosen one has no key or cannot answer, the other is asked. Hearing (voice to text), live voice interviews and search embeddings stay on OpenAI or Sarvam: Anthropic does not offer them. Meetings and the Price Desk keep their own choice. Keys are on Admin Console → Integrations.",
+    default: "anthropic",
+    options: ["anthropic", "openai"],
+  },
+  {
+    key: "ai.anthropicModel",
+    type: "text",
+    category: "voice",
+    label: "Claude model",
+    description:
+      "The Claude model every assistant uses when Anthropic answers. Each assistant's own model setting names the OpenAI model it uses when OpenAI answers.",
+    default: "claude-sonnet-5-5",
+  },
+  {
     key: "voice.enabled",
     type: "boolean",
     category: "voice",
@@ -7988,6 +8007,8 @@ export type Config = {
   "pricing.ai.enabled": boolean;
   "pricing.ai.openaiModel": string;
   "pricing.ai.anthropicModel": string;
+  "ai.provider": "anthropic" | "openai";
+  "ai.anthropicModel": string;
   "meetings.ai.enabled": boolean;
   "meetings.ai.provider": "anthropic" | "openai";
   "meetings.ai.anthropicModel": string;
