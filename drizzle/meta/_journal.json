@@ -2714,8 +2714,15 @@
     {
       "idx": 388,
       "version": "7",
+      "when": 1796628054625,
+      "tag": "0395_shared_sku_catalogue",
+      "breakpoints": true
+    },
+    {
+      "idx": 389,
+      "version": "7",
       "when": 1796631491719,
-      "tag": "0395_tally_einvoices",
+      "tag": "0396_tally_einvoices",
       "breakpoints": true
     }
   ]

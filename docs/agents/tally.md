@@ -248,7 +248,7 @@ apply. `parseEinvoices` finds the numbers by SHAPE under whatever tags this
 release uses — the 64-hex value under an IRN tag, the long number under ACKNO,
 its date under ACKDATE, the 12-digit number under an e-way bill tag
 (EWAYBILLDETAILS.LIST's BILLNUMBER, or an EWAYBILLNO of its own) — and keeps
-them in `tally_einvoices` (0395), keyed `(company, guid)` like the vouchers,
+them in `tally_einvoices` (0396), keyed `(company, guid)` like the vouchers,
 never deleted for falling out of the window. **Not yet confirmed against the
 real office Tally** — the tag names were written from TallyPrime's export
 format, and the parser tolerates the variants. The first reads will say: when

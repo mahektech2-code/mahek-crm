@@ -275,6 +275,22 @@ A town the tree DOES place in another district is still outside, and two
 districts in one state with no district named is still refused rather than
 guessed.
 
+**A TOWN OR DISTRICT HE IS GIVEN IS A NODE OF THE TREE.** "Where they work"
+offers every town in India from `lib/geography/india-towns.ts`, but a town or
+district allocation is matched only on `places` — by `placeNewLead` and by
+`townMatch`/`districtMatch` in the book. A town picked from the national list
+with no shop in the tree matched nothing: every lead raised there was refused
+as "outside your area" with that very town printed among his areas, and the
+phone, keeping the refused copy, then told him the shop was "already a lead on
+this number". That was Kudal, Kankavli and Malvan in Sindhudurg on 7 Dec 2026,
+31 leads in six minutes. `setWorkingTerritories` now calls
+`ensureTerritoryPlaces`, which creates any missing state › district › town
+node, found by key under its parent. `npm run jobs -- territory-places-backfill`
+does the same for allocations made before it, then runs the typed pass. A
+SPELLING the salesman types that folds to a different key ("Kankavali" for
+an allocated "Kankavli") is still outside — `placeKey` folds case and
+punctuation, not transliteration.
+
 **AND NO TERRITORY STILL KEEPS THE SHOPS HE OPENED.** `customerIdsInScope`
 short-circuited to `[]` before the creator clause was built, so a salesman with
 no area who opened a shop at a counter had it deleted by the reconcile on the

@@ -2,6 +2,7 @@ import "server-only";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { readSecret } from "@/lib/secrets";
+import { aiAvailable, aiModels } from "@/lib/ai-model";
 import { isPermanentRefusal, SARVAM_LANGUAGE_MODEL } from "@/lib/voice-readiness";
 export { SARVAM_LANGUAGE_MODEL };
 
@@ -15,9 +16,10 @@ export { SARVAM_LANGUAGE_MODEL };
  * of credit produced notes that were raw machine translation, with Tighten and
  * Rewrite hidden entirely, and nothing on any screen said why.
  *
- * Two providers, tried in order, and the ORDER IS DELIBERATE. OpenAI first,
- * because writing English prose is what it is best at and the note is read by
- * whoever picks up the account next. Sarvam second, because it can do the job
+ * Three providers, tried in order, and the ORDER IS DELIBERATE. Claude and
+ * OpenAI first — whichever `ai.provider` puts first (`lib/ai-model.ts`) —
+ * because writing English prose is what they are best at and the note is read
+ * by whoever picks up the account next. Sarvam last, because it can do the job
  * on the key that is already there — and a slightly plainer sentence is worth
  * a great deal more than no sentence.
  *
@@ -29,7 +31,7 @@ export { SARVAM_LANGUAGE_MODEL };
 
 const SARVAM_BASE_URL = "https://api.sarvam.ai/v1";
 
-export type WritingProvider = "openai" | "sarvam";
+export type WritingProvider = "anthropic" | "openai" | "sarvam";
 
 export type WritingOutcome =
   | { ok: true; text: string; servedBy: WritingProvider }
@@ -52,34 +54,44 @@ export async function write({
   prompt,
   openaiModel,
   timeoutMs = 60_000,
-  providers = ["openai", "sarvam"],
+  providers = ["anthropic", "openai", "sarvam"],
 }: {
   system: string;
   prompt: string;
-  /** The OpenAI model to use where OpenAI serves. Configuration. */
+  /** The OpenAI model to use where OpenAI serves. Configuration. Claude's is `ai.anthropicModel`. */
   openaiModel: string;
   timeoutMs?: number;
   /**
-   * Which accounts this call may use, in order. Defaults to both — OpenAI
-   * first, Sarvam as the fallback that keeps dictation writing on a key that
-   * is already there. A caller that has been told to use one account only
-   * passes `["openai"]`, and a permanent refusal is then reported rather than
-   * silently answered by the other provider.
+   * Which accounts this call may use. Defaults to all three, in the order
+   * `aiModels` gives Claude and OpenAI and then Sarvam, the fallback that
+   * keeps dictation writing on a key that is already there.
    */
   providers?: WritingProvider[];
 }): Promise<WritingOutcome> {
-  const [openaiKey, sarvamKey] = await Promise.all([
-    providers.includes("openai") ? readSecret("openai.apiKey") : null,
+  const [models, sarvamKey] = await Promise.all([
+    aiModels(openaiModel, { effort: "low" }),
     providers.includes("sarvam") ? readSecret("sarvam.apiKey") : null,
   ]);
 
-  const attempts: Array<{ provider: WritingProvider; key: string; model: string }> = [];
-  if (openaiKey) attempts.push({ provider: "openai", key: openaiKey, model: openaiModel });
+  const attempts: Array<{ provider: WritingProvider; run: () => Promise<string> }> = [];
+  for (const m of models) {
+    if (!providers.includes(m.provider)) continue;
+    attempts.push({
+      provider: m.provider,
+      run: async () => {
+        const result = await generateText({ model: m.model, system, prompt, providerOptions: m.providerOptions, abortSignal: AbortSignal.timeout(timeoutMs) });
+        return result.text;
+      },
+    });
+  }
   if (sarvamKey) {
+    const client = createOpenAI({ apiKey: sarvamKey, baseURL: SARVAM_BASE_URL });
     attempts.push({
       provider: "sarvam",
-      key: sarvamKey,
-      model: SARVAM_LANGUAGE_MODEL,
+      run: async () => {
+        const result = await generateText({ model: client(SARVAM_LANGUAGE_MODEL), system, prompt, abortSignal: AbortSignal.timeout(timeoutMs) });
+        return result.text;
+      },
     });
   }
 
@@ -87,19 +99,8 @@ export async function write({
 
   let lastDetail = "";
   for (const attempt of attempts) {
-    const client = createOpenAI({
-      apiKey: attempt.key,
-      ...(attempt.provider === "sarvam" ? { baseURL: SARVAM_BASE_URL } : {}),
-    });
-
     try {
-      const result = await generateText({
-        model: client(attempt.model),
-        system,
-        prompt,
-        abortSignal: AbortSignal.timeout(timeoutMs),
-      });
-      const text = result.text.trim();
+      const text = (await attempt.run()).trim();
       if (text) return { ok: true, text, servedBy: attempt.provider };
       lastDetail = `${attempt.provider} returned nothing.`;
     } catch (e) {
@@ -118,9 +119,6 @@ export async function write({
 
 /** Whether anything at all can write. Drives whether Tighten and Rewrite show. */
 export async function writingConfigured(): Promise<boolean> {
-  const [openaiKey, sarvamKey] = await Promise.all([
-    readSecret("openai.apiKey"),
-    readSecret("sarvam.apiKey"),
-  ]);
-  return Boolean(openaiKey || sarvamKey);
+  const [any, sarvamKey] = await Promise.all([aiAvailable(), readSecret("sarvam.apiKey")]);
+  return Boolean(any || sarvamKey);
 }

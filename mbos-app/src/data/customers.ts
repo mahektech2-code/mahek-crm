@@ -1,3 +1,4 @@
+import { productMatches } from '../lib/product-match';
 import { all, getKv, newId, one, run } from '../db';
 import {
   CUSTOMER_PAGE,
@@ -616,6 +617,22 @@ export async function searchProducts(query: string, limit = 20) {
       ORDER BY lower(COALESCE(sku,'')) = ? DESC, name LIMIT ?`,
     [like, like, like, like, like, code, limit],
   );
+}
+
+/* THE ORDER SCREEN'S SEARCH. Sample and lead pickers keep `searchProducts` above. */
+export async function searchOrderProducts(query: string, limit = 250) {
+  /* The whole catalogue on the phone, matched by the office's own rule: words
+     in any order, pack size included, "500 ml" as "0.5 liter". An exact SKU
+     code comes first: "216" typed at a counter means Product 216. */
+  const code = query.trim().toLowerCase();
+  const rows = await all<{ id: string; name: string; sku: string | null; packSize: string | null; cansPerBox: number | null; millilitresPerCan: number | null; sellingPricePaise: number | null; formulation: string | null; brand: string | null }>(
+    `SELECT * FROM products WHERE active = 1 ORDER BY name`,
+  );
+  const exact = (r: (typeof rows)[number]) => (!!code && (r.sku ?? '').toLowerCase() === code ? 1 : 0);
+  return rows
+    .filter((r) => exact(r) || productMatches(code, `${r.name} ${r.formulation ?? ''} ${r.brand ?? ''} ${r.sku ?? ''} ${r.packSize ?? ''}`))
+    .sort((x, y) => exact(y) - exact(x))
+    .slice(0, limit);
 }
 
 /**

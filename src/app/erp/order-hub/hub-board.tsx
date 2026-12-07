@@ -2,19 +2,22 @@
 
 import * as React from "react";
 import { Button, Th, Td, Tr, cx } from "@/components/ui/primitives";
-import { inr, nf } from "@/lib/erp/ui";
+import { Icon as ShellIcon } from "@/components/shell/icons";
+import { inr, nf, NEW_FORM_ACTION } from "@/lib/erp/ui";
 import type { HubBoardRow } from "@/lib/erp/screens/order-hub";
 import { clock, stamp } from "@/lib/format";
 import { ActionMenu, BoardFoot, BoardHeader, BoardTable, BoardTabs, FigureCards, Pill, waitLate, waitWords } from "../_ui/board";
 import { DialogBody, DialogFooter, DialogHeader, DialogTitle, ErpDialog, TabBar } from "../_ui/dialog";
 import { useErpUi } from "../_ui/erp-ui";
+import { useKit } from "../_ui/kit";
 import { Eyebrow } from "../_ui/look";
 
 /* ---------------------------------------------------------------------------
  * THE ORDER HUB BOARD and its TO dialog. Option A: Accounts approve a TO in
  * Accounts > Order approvals, and that makes the order number, so the hub
  * verifies nothing. Its writes are the hub list's own actions on the server:
- * Edit TO and Cancel TO.
+ * Edit TO and Cancel TO. New order, the one place an order is started from,
+ * opens the hub's own New form.
  * ------------------------------------------------------------------------- */
 
 export type HubTab = "waiting" | "correction" | "verified";
@@ -47,10 +50,25 @@ export function HubBoard({
   const [openId, setOpenId] = React.useState<string | null>(initialOpen);
   const shown = tab === "waiting" ? waiting : tab === "correction" ? correction : verifiedToday;
   const open = rows.find((r) => r.id === openId) ?? null;
+  const ui = useErpUi();
+  const { loadForm } = useKit();
+  /* Asked on each press: the form carries every party and SKU, and today's date. */
+  const newOrder = () => ui.askForm("New order", () => loadForm(SCREEN, NEW_FORM_ACTION, ""));
 
   return (
     <div className="px-6 pt-6 pb-10">
-      <BoardHeader title="Order Hub" sub="Every new order, before it has an order number" />
+      <BoardHeader
+        title="Order Hub"
+        sub="Every new order, before it has an order number"
+        actions={
+          readOnly ? undefined : (
+            <Button variant="primary" onClick={newOrder}>
+              <ShellIcon name="plus" size={16} />
+              New order
+            </Button>
+          )
+        }
+      />
       <FigureCards
         figures={[
           { label: "Waiting for Accounts", value: waiting.length, onClick: () => setTab("waiting"), on: tab === "waiting" },

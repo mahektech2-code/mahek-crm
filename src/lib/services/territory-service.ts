@@ -1,5 +1,6 @@
 import "server-only";
 import { rebuildHolidayMembers } from "@/lib/services/holiday-service";
+import { ensureTerritoryPlaces } from "@/lib/services/place-tree-service";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { mbosUserTerritories } from "@/db/schema";
@@ -123,6 +124,10 @@ export async function setWorkingTerritories(
       );
     }
   });
+  /* A town picked from the national list may have no node in `places` yet,
+     and a town or district allocation matches nothing without one — every
+     lead there refused, and the book empty. See `ensureTerritoryPlaces`. */
+  await ensureTerritoryPlaces(wanted);
   /* Where he works decides which state, city and area holidays are his, and
      the phone hears it through the holiday channel. Never fails the save: the
      hourly rebuild is the net under it. */

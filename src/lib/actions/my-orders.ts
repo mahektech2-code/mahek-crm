@@ -10,7 +10,7 @@ import { intakeEditable, intakeLockedWhy } from "@/lib/erp/engines/order-hub";
 import { shopRates } from "@/lib/services/price-list-service";
 import { db } from "@/db";
 import { orders, products } from "@/db/schema";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
 
@@ -66,6 +66,10 @@ export async function editMyToAction(input: z.input<typeof editSchema>): Promise
     if (!intakeEditable(intake.status)) return err(intakeLockedWhy(intake.toNo, intake.status, intake.orderNo), "rule_violation");
     const kept = new Map(before.map((l) => [l.skuId, l]));
     const added = parsed.data.lines.filter((l) => !kept.has(l.skuId)).map((l) => l.skuId);
+    if (added.length) {
+      const live = await db.select({ id: products.id }).from(products).where(and(inArray(products.id, added), eq(products.active, true)));
+      if (live.length !== new Set(added).size) return err("That product is not in the active catalogue. Pick another.", "validation");
+    }
     const priced = added.length
       ? await shopRates(intake.billingCustomerId, added, intake.orderDate, Object.fromEntries(parsed.data.lines.map((l) => [l.skuId, l.qtyCans])))
       : { rates: {} as Record<string, { rateExGstPaise: number } | undefined> };
