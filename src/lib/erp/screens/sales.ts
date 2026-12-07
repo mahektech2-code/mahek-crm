@@ -33,7 +33,6 @@ import type { ErpContext } from "../access";
 import { listedTransporterName, transporterChoices } from "../transporter-rename";
 import { freightWord, isMahekVehicle, MAHEK_VEHICLE } from "../engines/logistics";
 import { erpAudit, erpId, int, num, paise, rupeesField, stampLine, text, visibleCols, withoutHidden, type ScreenModule } from "../server";
-import { newFormIn } from "../lazy-forms";
 import type { ActionSpec, BulkSpec, CellValue, FieldSpec, FormSpec, ListRow, StatSpec } from "../ui";
 import { fd, fillOf, inr, nf, withFills } from "../ui";
 import {
@@ -1430,8 +1429,6 @@ function orderList(scope: Scope): ScreenModule {
           groupPrint: labels ? { k: "orderNo", l: "Print stickers", href: erpLabelsHref({ orders: [] }) } : undefined,
           sortDefault: labels ? ["sku", 1] : undefined,
           bulk: bulk.length ? bulk : undefined,
-          ...(labels || checking ? {} : await newFormIn(s, () => orderForm(ctx))),
-          newLabel: "New order",
           noDataLine: NO_DATA[scope],
         },
         tooWide: wide,
