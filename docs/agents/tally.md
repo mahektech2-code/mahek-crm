@@ -106,8 +106,10 @@ could be watched; the user turned the default on on 7 December 2026, and
 carrying it — matching `updated_by_id is null`, so a value somebody chose on
 the Settings screen is left alone. Because the default is on and the suites
 truncate `app_settings`, an integration test that types a bill number pins it
-off first: `billIt` and `typedBillNumbers()` in `erp/test-bill.ts` write a
-`false` row only where none exists.
+off first: `billIt` and `typedBillNumbers()` in `erp/test-bill.ts` OVERWRITE
+the row with `false` (inserting only if absent was the first try, and failed
+CI on #1312: a row is already there by then). A test wanting Tally creation
+sets it after.
 
 **The order is the point: Tally first, then the bill here.** `confirmBills`
 → `confirmInTally` asks every rule Bill it asks (`billRefusal`) BEFORE

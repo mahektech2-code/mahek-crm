@@ -41,12 +41,14 @@ export async function billIt(ctx: ErpContext, lineIds: string[], values: Record<
 
 /* `tally.createBills` defaults ON, and the suites truncate app_settings, so
  * without this every Confirm here would try to reach Tally. A test billing
- * through billIt types its invoice number. A test that set the switch itself
- * keeps what it set: this only writes a row where there is none. */
+ * through billIt types its invoice number. It overwrites, not inserts-if-absent:
+ * a row is already there by the time these run (written with the new default),
+ * and skipping it left every typed-number Confirm going to Tally. A test that
+ * wants Tally creation sets it AFTER this, as the Tally test does. */
 export async function typedBillNumbers() {
   await db
     .insert(appSettings)
     .values({ key: "tally.createBills", value: storedSettingValue(false), valueType: "boolean", category: "payments", label: "tally.createBills" })
-    .onConflictDoNothing();
+    .onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(false) } });
   invalidateConfig();
 }
