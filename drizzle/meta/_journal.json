@@ -2696,6 +2696,13 @@
       "when": 1796200000000,
       "tag": "0392_meetings",
       "breakpoints": true
+    },
+    {
+      "idx": 386,
+      "version": "7",
+      "when": 1796627854625,
+      "tag": "0393_tally_create_bills_on",
+      "breakpoints": true
     }
   ]
 }
