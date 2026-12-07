@@ -479,10 +479,35 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.equal(toPay.freightTerm, "To Pay");
     assert.equal(toPay.litres, 10);
     assert.equal(toPay.vehicleNo, null);
+    assert.equal((await F.waitingBills(3650)).filter((w) => w.lrNo === "LR-501").length, 0, "To Pay freight is never waiting for our bill");
+    /* Mahek pays: it waits on Bill to enter, vehicle or no vehicle, and is not on To pay as well. */
     await set({ paymentType: "Paid" });
-    assert.equal((await F.unbilledLrs(3650))[0]?.freightTerm, "Paid");
+    assert.equal((await F.unbilledLrs(3650)).length, 0);
+    const [wait, ...more] = (await F.waitingBills(3650)).filter((w) => w.lrNo === "LR-501");
+    assert.ok(wait && !more.length, "listed once");
+    assert.equal(wait.vehicleNo, "");
+    assert.match(wait.tripKey, /^lr\|/);
+    /* A note in the LR box is not an identity: the dispatch record is. */
+    await set({ lrNo: "SIGN COPY RECE" });
+    assert.match((await F.waitingBills(3650)).find((w) => w.lrNo === "SIGN COPY RECE")!.tripKey, /^dispatch\|/);
+    await set({ lrNo: "LR-501" });
     /* Reading it writes nothing and owes nothing. */
     assert.equal((await F.freightBills({ status: "pending" })).length, 0);
+    const noVehicle = await F.saveFreightBill(await as(admin), { lrNo: "LR-501", billDate: wait.dispatchOn, transporter: "VRL", vehicleNo: "", dispatchOn: wait.dispatchOn, amountPaise: 10000, orderIds: wait.orderIds });
+    assert.ok(noVehicle.ok, msg(noVehicle));
+    assert.equal((await F.waitingBills(3650)).filter((w) => w.lrNo === "LR-501").length, 0, "off Bill to enter once its bill is saved");
+    assert.equal((await F.unbilledLrs(3650)).length, 0);
+    const [blank, ...extra] = await F.freightBills({ status: "pending" });
+    assert.ok(blank && !extra.length, "one bill on To pay");
+    assert.equal(blank.amountPaise, 10000);
+    assert.equal(blank.shares.reduce((a, x) => a + x.amountPaise, 0), 10000);
+    assert.deepEqual(blank.stale, []);
+    const again = await F.saveFreightBill(await as(admin), { lrNo: "LR-501", billDate: wait.dispatchOn, transporter: "VRL", vehicleNo: "", dispatchOn: wait.dispatchOn, amountPaise: 10000, orderIds: wait.orderIds });
+    assert.match(msg(again), /already entered/);
+    const paidNow = await F.markFreightBillPaid(await as(admin), blank.id, { paidOn: wait.dispatchOn, mode: "bank" });
+    assert.ok(paidNow.ok, msg(paidNow));
+    await db.execute(sql`update erp_freight_bill_lines set live = false`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
     /* Once its bill is entered the LR is the bill, not a second row. */
     await set({ vehicleNo: "MH04 KL 2231" });
     const day = String(t.billDate);

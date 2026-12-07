@@ -146,6 +146,11 @@ export async function linesOfOrders(orderNos: number[], editingBillId: string | 
   return rows.map((r) => line(r, editingBillId));
 }
 
+/** The named lines — what a bill with no vehicle to read is entered over. */
+export async function linesByIds(orderIds: string[]): Promise<VehicleLine[]> {
+  return linesOfIds(db, [...new Set(orderIds.filter(Boolean))].slice(0, 200), null);
+}
+
 async function linesOfIds(tx: Exec, orderIds: string[], editingBillId: string | null): Promise<VehicleLine[]> {
   if (!orderIds.length) return [];
   const rows = (await tx.execute(sql`select ${LINE_COLS} ${LINE_FROM} where o.id in ${orderIds}`)) as unknown as Row[];
@@ -183,12 +188,20 @@ export type VehicleTrip = {
 export const FREIGHT_TRIP_DAYS = 45;
 
 /**
+ * Bill to enter does NOT roll off after `FREIGHT_TRIP_DAYS`: a dispatch waits
+ * until its bill is entered. A fixed floor, so nothing from November 2026 on
+ * can ever drop out, and the older history stays off the list.
+ */
+export const FREIGHT_WAITING_FROM = "2026-10-01";
+const waitingSince = (days?: number) => (days == null ? FREIGHT_WAITING_FROM : addDays(today(), -days));
+
+/**
  * Every vehicle that left in the last `days`, with its Paid-freight litres —
  * the vehicle picker on the add-bill form, newest first, and the "no bill yet"
  * figure on the tab.
  */
-export async function recentVehicles(days = FREIGHT_TRIP_DAYS): Promise<VehicleTrip[]> {
-  const since = addDays(today(), -days);
+export async function recentVehicles(days?: number): Promise<VehicleTrip[]> {
+  const since = waitingSince(days);
   const rows = (await db.execute(sql`
     with l as (
       select upper(regexp_replace(t.vehicle_no, '\\s', '', 'g')) as vkey, t.vehicle_no, d.dispatch_date, o.billing_customer_id as cid,
@@ -242,9 +255,13 @@ export type WaitingBill = {
   /** The Tally invoice's date as recorded at "Bill it" (`erp_orders.invoice_date`). Null where none was recorded — never filled from the dispatch day, which is what `billDate` above holds. */
   invoiceDate: string | null;
   party: string;
+  /** Blank where the dispatch recorded none. */
   vehicleNo: string;
   dispatchOn: string;
   transporter: string | null;
+  lrNo: string | null;
+  /** What one transport bill is for: the vehicle and its day, or where there is no vehicle the transporter's LR, or else the one dispatch record. */
+  tripKey: string;
   lines: number;
   litres: number;
   /** Description of goods: each product with its cans, "Engine Oil 5L × 20, Gear Oil 1L × 120". */
@@ -267,11 +284,12 @@ export type WaitingBill = {
  * Paid test and the same window as recentVehicles, so a bill listed here is
  * always on a trip the add-bill picker can offer.
  */
-export async function waitingBills(days = FREIGHT_TRIP_DAYS): Promise<WaitingBill[]> {
-  const since = addDays(today(), -days);
+export async function waitingBills(days?: number): Promise<WaitingBill[]> {
+  const since = waitingSince(days);
   const rows = (await db.execute(sql`
     with l as (
-      select upper(regexp_replace(t.vehicle_no, '\s', '', 'g')) as vkey, t.vehicle_no, d.dispatch_date, t.id as tid, o.id as oid,
+      select upper(regexp_replace(coalesce(t.vehicle_no, ''), '\s', '', 'g')) as vkey, trim(coalesce(t.vehicle_no, '')) as vehicle_no, d.dispatch_date, t.id as tid, o.id as oid,
+             nullif(trim(t.lr_no), '') as lr_no,
              coalesce(p.name, 'Unknown product') as product, o.qty_cans as cans,
              case when coalesce(pk.box_type, '') like 'Empty Box%' and coalesce(p.cans_per_box, 0) > 1
                   then ceil(o.qty_cans::numeric / p.cans_per_box) else o.qty_cans end as boxes,
@@ -286,19 +304,27 @@ export async function waitingBills(days = FREIGHT_TRIP_DAYS): Promise<WaitingBil
         left join products p on p.id = o.sku_id
         left join finished_goods fg on fg.id = p.finished_good_id
         left join erp_product_packing pk on pk.product_id = p.id
-       where d.dispatch_date >= ${since}::date and coalesce(trim(t.vehicle_no), '') <> '' and o.status <> 'Cancel'
+       where d.dispatch_date >= ${since}::date and o.status <> 'Cancel'
          and lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) = 'paid'
          and not exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live)
          and not ${OLD_PAID}
+    ), k as (
+      /* A blank vehicle never joins two dispatches. An "LR number" with no digit in it is a note, not an identity. */
+      select l.*, case
+               when vkey <> '' then vkey || '|' || dispatch_date::text
+               when lr_no ~ '[0-9]' then 'lr|' || lower(regexp_replace(coalesce(transporter, ''), '\s', '', 'g')) || '|' || upper(regexp_replace(lr_no, '\s', '', 'g')) || '|' || dispatch_date::text
+               else 'dispatch|' || tid
+             end as trip_key
+        from l
     )
-    select bill_no as "billNo", max(bill_date)::text as "billDate", max(invoice_date)::text as "invoiceDate", mode() within group (order by party) as party,
+    select trip_key as "tripKey", min(lr_no) as "lrNo", bill_no as "billNo", max(bill_date)::text as "billDate", max(invoice_date)::text as "invoiceDate", mode() within group (order by party) as party,
            min(vehicle_no) as "vehicleNo", dispatch_date::text as "dispatchOn", mode() within group (order by transporter) as transporter,
            count(*)::int as lines, coalesce(sum(litres), 0)::float8 as litres,
            array_agg(oid::text) as "orderIds",
            (select string_agg(g.product || ' × ' || g.cans, ', ' order by g.product)
               from (select x.product, sum(x.cans)::int as cans from unnest(array_agg(product), array_agg(cans)) as x(product, cans) group by x.product) g) as goods,
            coalesce(sum(cans), 0)::int as qty, coalesce(sum(boxes), 0)::int as boxes
-      from l group by coalesce(bill_no, tid), bill_no, vkey, dispatch_date
+      from k group by coalesce(bill_no, tid), bill_no, trip_key, dispatch_date
      order by max(bill_date) desc nulls last, dispatch_date desc, bill_no desc
   `)) as unknown as Row[];
   return rows.map((r) => ({
@@ -309,6 +335,8 @@ export async function waitingBills(days = FREIGHT_TRIP_DAYS): Promise<WaitingBil
     vehicleNo: String(r.vehicleNo),
     dispatchOn: String(r.dispatchOn),
     transporter: s(r.transporter),
+    lrNo: s(r.lrNo),
+    tripKey: String(r.tripKey),
     lines: Number(r.lines),
     litres: Math.round(Number(r.litres) * 1000) / 1000,
     goods: String(r.goods ?? ""),
@@ -372,6 +400,8 @@ export async function unbilledLrs(days = FREIGHT_TRIP_DAYS): Promise<UnbilledLr[
         left join products p on p.id = o.sku_id
         left join finished_goods fg on fg.id = p.finished_good_id
        where d.dispatch_date >= ${since}::date and coalesce(trim(t.lr_no), '') <> '' and o.status <> 'Cancel'
+         /* Mahek-pays freight with no bill is on Bill to enter, never listed a second time here. */
+         and (lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) <> 'paid' or ${OLD_PAID})
          and not exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live)
     )
     select min(tid) as "transportId", min(lr_no) as "lrNo", min(transporter) as transporter, min(term) as "freightTerm",
@@ -540,9 +570,9 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
 }
 
 /** How many Paid-freight order lines left on a vehicle in the last `days` with no bill yet. */
-export async function unbilledPaidLines(days = FREIGHT_TRIP_DAYS): Promise<number> {
-  const v = await recentVehicles(days);
-  return v.reduce((a, x) => a + x.unbilledLines, 0);
+export async function unbilledPaidLines(days?: number): Promise<number> {
+  const w = await waitingBills(days);
+  return w.reduce((a, x) => a + x.lines, 0);
 }
 
 /* ================================================================ the share an order line carries */
