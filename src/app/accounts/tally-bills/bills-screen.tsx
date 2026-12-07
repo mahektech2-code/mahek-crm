@@ -30,7 +30,7 @@ const TONE_TEXT = { ok: "text-muted", warn: "text-warn-ink", late: "text-danger"
 /** The order in the ERP, for somebody who holds it. */
 const orderHref = (orderNo: number) => `/erp/orders?view=billRequested&q=${orderNo}`;
 
-export function BillsScreen({ data, me, erp, today, inTally, reach }: { data: BillsToMake; me: string; erp: boolean; today: string; inTally: boolean; reach: TallyReach }) {
+export function BillsScreen({ data, me, erp, today, inTally, reach, tabs }: { data: BillsToMake; me: string; erp: boolean; today: string; inTally: boolean; reach: TallyReach; tabs?: React.ReactNode }) {
   const router = useRouter();
   const { run } = useToast();
   const [chip, setChip] = React.useState<Chip>("all");
@@ -74,6 +74,7 @@ export function BillsScreen({ data, me, erp, today, inTally, reach }: { data: Bi
           ? "Orders the factory has asked to be billed. Press Confirm: create it in Tally with the next number, or — if Tally can’t be reached — make it there yourself and type its number. Until you confirm it the order is not billed."
           : "Orders the factory has asked to be billed. Press Start, make the bill in Tally, then Confirm it here with the invoice number — or let MahekOne create it in Tally from the dialog. Until you confirm it the order is not billed."}
       </p>
+      {tabs}
 
       <div className="mb-4 grid grid-cols-2 overflow-hidden rounded-card border border-line bg-surface sm:grid-cols-4">
         <Figure label="To make" value={String(toMake.length)} sub={toMake.length ? "nobody has started" : "nothing waiting"} />
@@ -581,6 +582,11 @@ function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: Bil
               <input type="date" value={invoiceDate} max={today} onChange={(e) => setInvoiceDate(e.target.value)} className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal" />
             </label>
           </div>
+          {preview?.handLimited && reason !== "already" && preview.reach.state !== "offline" ? (
+            <p className="mt-3 rounded-control border border-line bg-canvas px-3 py-2 text-[12.5px] text-body">
+              While Tally answers, only the Accounts manager records a bill made by hand — Confirm asks Tally first. If this bill is already in Tally, pick <b>Already made in Tally</b>.
+            </p>
+          ) : null}
           {reasonNeeded ? (
             <fieldset className="mt-3">
               <legend className="mb-1.5 text-[13px] font-medium text-ink">Why by hand this time</legend>

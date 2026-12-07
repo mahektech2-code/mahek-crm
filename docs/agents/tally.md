@@ -220,9 +220,50 @@ as a voucher with no bill here.
 `tally_sync_runs` row — good and within `tally.onlineWithinMinutes` (45) is
 online, every PC off is offline, anything else "last read at". A hint only.
 
-**Not built yet (agreed in the design, next):** a "Billed today" view with
-how each bill was made and whether the next read saw it in Tally (Seen /
-Total differs / Not in Tally after N hours); the e-invoice IRN, Ack no. and
-e-way bill no. read back from Tally — first confirm the voucher report can
-return them; and a managers-only option for making a bill by hand while Tally
-is online.
+## Billed today, e-invoices read back, managers-only by hand (7 December 2026)
+
+The three pieces the two-ways design left for later.
+
+**Billed today** — Accounts → Bills to make in Tally has two views,
+`To make` and `?view=billed` (`billed-today.tsx`). Every request confirmed in
+today's working-day window (`dayBoundaryWindow`, never a hand-made offset),
+read by `billedRequestsBetween` in `lib/erp/screens/sales.ts`: orders billed
+together are ONE row (they share the number), its total rounded once for the
+whole invoice. Each row says how it was made (`made_in`, `hand_reason`), who
+confirmed it and when, and `tallyStanding` (pure, `lib/tally/billed-today.ts`):
+a live sales voucher under its number (`matchKey`) for the same total within
+`tally.amountTolerancePaise` is **In Tally**; another total is **Total
+differs** by how much; none is **Not seen yet** — and **Not in Tally** (red)
+only once `tally.seenWithinMinutes` (120) has passed AND a read has happened
+since it was confirmed. Tally being off is not the bill's fault, so without a
+read since, it waits however long.
+
+**E-invoice and e-way bill, read back.** Each good read then asks for the
+sales bills of the last `tally.einvoiceDays` (10; 0 stops it) as the Voucher
+COLLECTION, every field (`einvoiceVouchersRequest`, still an Export). Not a
+named-field report: a field whose method this Tally release does not know can
+fail the whole report, and the e-invoice methods have moved between releases.
+A week or two of sales bills is small, so the 30 MB problem above does not
+apply. `parseEinvoices` finds the numbers by SHAPE under whatever tags this
+release uses — the 64-hex value under an IRN tag, the long number under ACKNO,
+its date under ACKDATE, the 12-digit number under an e-way bill tag
+(EWAYBILLDETAILS.LIST's BILLNUMBER, or an EWAYBILLNO of its own) — and keeps
+them in `tally_einvoices` (0395), keyed `(company, guid)` like the vouchers,
+never deleted for falling out of the window. **Not yet confirmed against the
+real office Tally** — the tag names were written from TallyPrime's export
+format, and the parser tolerates the variants. The first reads will say: when
+sales bills come back and none carries a number, the run's `einvoice_error`
+lists the e-invoice tags it DID see (Admin → Tally, under each read), which is
+what to fix the parser from. The e-invoice read never fails the run: its error
+is `einvoice_error`, the main read is already stored.
+
+**Managers-only by hand** — `tally.handBillsWhileOnline`: `everyone` (default)
+or `managers`. With `managers`, recording a bill made by hand is the Accounts
+manager's (`payment.confirm`, the decisions that are that level's alone)
+whenever Create in Tally could have made it. Anybody still may for a Mylac
+bill, a name not linked, a bill "Already made in Tally" (refusing that would
+make it twice), or when Tally is not answering. That last is asked of Tally
+LIVE (`probeTallyHosts`, 3 seconds), never of the last read: a read 40 minutes
+old says nothing about a Create that just failed, and the whole point of the
+hand tab is that billing never stops. Pure rule: `handWhileOnlineRefusal` in
+`manual-bill.ts`; the preview's `handLimited` tells the clerk up front.

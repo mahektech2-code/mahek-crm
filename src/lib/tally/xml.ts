@@ -335,3 +335,139 @@ export function ledgerHash(l: TallyLedgerRow): string {
 export function voucherHash(v: TallyVoucherRow): string {
   return [v.date, v.type, v.number, v.party, v.amountPaise, v.cancelled, v.optional, v.alterId].join("\u0001");
 }
+
+/* ---------------------------------------------------------------------------
+ * E-INVOICE AND E-WAY BILL, READ BACK (docs/agents/tally.md). Accounts make
+ * the e-invoice (IRN) and the e-way bill in Tally after the bill; this brings
+ * their numbers back. A named-field report cannot be used here: a field whose
+ * method this Tally release does not know can fail the whole report, and the
+ * e-invoice methods have changed between releases. So this asks for the
+ * Voucher COLLECTION — every field — but only for the sales bills of the last
+ * few days, which is small, and finds the numbers by what they look like under
+ * whatever tags this release uses. `tagsSeen` reports the e-invoice tags a
+ * read met, so a release that names them differently is visible on the run.
+ * Still an Export: nothing here writes.
+ * ------------------------------------------------------------------------- */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2026-12-01" -> "1-Dec-2026", the form `$$Date` reads. */
+export function tdlDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d}-${MONTHS[m - 1]}-${y}`;
+}
+
+/** The sales bills dated `fromIso` or later, of these voucher types, every field. */
+export function einvoiceVouchersRequest(fromIso: string, salesTypes: string[], company?: string): string {
+  const types = salesTypes.map((t) => t.replace(/"/g, "").trim()).filter(Boolean);
+  const isSale = types.length ? `(${types.map((t) => `$VoucherTypeName = "${t}"`).join(" OR ")})` : "$$IsSales:$VoucherTypeName";
+  const formula = `${isSale} AND $Date >= $$Date:"${tdlDate(fromIso)}" AND NOT $IsCancelled`;
+  return (
+    `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>MahekEinvoices</ID></HEADER>` +
+    `<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>` +
+    (company ? `<SVCURRENTCOMPANY>${escapeXml(company)}</SVCURRENTCOMPANY>` : "") +
+    `</STATICVARIABLES><TDL><TDLMESSAGE>` +
+    `<COLLECTION NAME="MahekEinvoices" ISMODIFY="No"><TYPE>Voucher</TYPE><FETCH>*</FETCH><FILTER>MahekEinvoicesRecent</FILTER></COLLECTION>` +
+    `<SYSTEM TYPE="Formulae" NAME="MahekEinvoicesRecent">${escapeXml(formula)}</SYSTEM>` +
+    `</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`
+  );
+}
+
+export type TallyEinvoiceRow = {
+  guid: string;
+  number: string | null;
+  date: string | null;
+  irn: string | null;
+  ackNo: string | null;
+  ackDate: string | null;
+  irnCancelled: boolean;
+  ewayBillNo: string | null;
+  ewayBillDate: string | null;
+};
+
+type Leaf = { path: string[]; tag: string; value: string };
+
+/** Every leaf of one object's XML with the tags above it — tolerant of attributes, `.LIST` tags and self-closing tags. */
+function leaves(xml: string): Leaf[] {
+  const out: Leaf[] = [];
+  const stack: string[] = [];
+  let text = "";
+  for (const m of xml.matchAll(/<(\/?)([A-Za-z][\w.:-]*)([^>]*?)(\/?)>|([^<]+)/g)) {
+    if (m[5] !== undefined) {
+      text += m[5];
+      continue;
+    }
+    const [, close, tag, , selfClose] = m;
+    if (selfClose) {
+      text = "";
+      continue;
+    }
+    if (!close) {
+      stack.push(tag.toUpperCase());
+      text = "";
+      continue;
+    }
+    const t = tag.toUpperCase();
+    if (stack[stack.length - 1] === t) {
+      const value = decodeTallyText(text);
+      if (value) out.push({ path: stack.slice(0, -1), tag: t, value });
+      stack.pop();
+    }
+    text = "";
+  }
+  return out;
+}
+
+const HEX64 = /^[0-9a-f]{64}$/i;
+const ACK = /^\d{10,20}$/;
+const EWAY = /^\d{12}$/;
+
+/** The e-invoice tags a read met, so a Tally release that names them otherwise shows up on the run. */
+export function einvoiceTagsSeen(xml: string): string[] {
+  const seen = new Set<string>();
+  for (const l of leaves(xml)) if (/IRN|ACKNO|ACKDATE|EWAY/.test(l.tag) || l.path.some((p) => /EWAY/.test(p))) seen.add(`${l.path.filter((p) => /EWAY|IRN/.test(p)).concat(l.tag).join(">")}`);
+  return [...seen].sort();
+}
+
+/**
+ * Each sales bill's e-invoice and e-way bill, found by shape: the IRN is the
+ * 64-hex value under an IRN tag; the acknowledgement number the long number
+ * under an ACKNO tag, its date under ACKDATE; the e-way bill the 12-digit
+ * number under an e-way bill tag (its BILLNUMBER inside EWAYBILLDETAILS, or an
+ * EWAYBILLNO of its own), its date beside it. A bill with none of them is left
+ * out — it simply has no e-invoice yet.
+ */
+export function parseEinvoices(xml: string): TallyEinvoiceRow[] {
+  const out: TallyEinvoiceRow[] = [];
+  for (const m of xml.matchAll(/<VOUCHER\b[^>]*>([\s\S]*?)<\/VOUCHER>/g)) {
+    const all = leaves(m[1]);
+    const top = (tag: string) => all.find((l) => l.path.length === 0 && l.tag === tag)?.value ?? null;
+    const guid = top("GUID");
+    if (!guid) continue;
+    const irn = all.find((l) => l.tag.includes("IRN") && HEX64.test(l.value))?.value.toLowerCase() ?? null;
+    const ackNo = all.find((l) => l.tag.includes("ACKNO") && ACK.test(l.value.replace(/\s/g, "")))?.value.replace(/\s/g, "") ?? null;
+    const ackDate = tallyDate(all.find((l) => l.tag.includes("ACKDATE"))?.value ?? "");
+    const cancelled = all.some((l) => l.tag.includes("IRN") && l.tag.includes("CANCEL") && yes(l.value));
+    const inEway = (l: Leaf) => l.path.some((p) => p.includes("EWAYBILL")) || l.tag.includes("EWAYBILL");
+    const ewayNo =
+      all.find((l) => inEway(l) && /BILLNUMBER|BILLNO|EWAYBILLNO|EWAYBILLNUMBER/.test(l.tag) && EWAY.test(l.value.replace(/\s/g, "")))?.value.replace(/\s/g, "") ?? null;
+    const ewayDate = tallyDate(all.find((l) => inEway(l) && /BILLDATE|EWAYBILLDATE/.test(l.tag))?.value ?? "");
+    if (!irn && !ackNo && !ewayNo) continue;
+    out.push({
+      guid,
+      number: top("VOUCHERNUMBER"),
+      date: tallyDate(top("DATE") ?? ""),
+      irn,
+      ackNo,
+      ackDate,
+      irnCancelled: cancelled,
+      ewayBillNo: ewayNo,
+      ewayBillDate: ewayNo ? ewayDate : null,
+    });
+  }
+  return out;
+}
+
+export function einvoiceHash(e: TallyEinvoiceRow): string {
+  return [e.number, e.date, e.irn, e.ackNo, e.ackDate, e.irnCancelled, e.ewayBillNo, e.ewayBillDate].join("\u0001");
+}

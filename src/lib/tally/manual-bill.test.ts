@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handDateRefusal, handNumberRefusal, openingTab, readHandReason, spellTypedNumber, tallyReach, type OpenSend } from "./manual-bill";
+import { handDateRefusal, handNumberRefusal, handWhileOnlineRefusal, openingTab, readHandReason, spellTypedNumber, tallyReach, type OpenSend } from "./manual-bill";
 
 test("a reason is asked only where Create in Tally was possible, and Other says what", () => {
   assert.deepEqual(readHandReason("", null, false), { text: null });
@@ -57,4 +57,13 @@ test("the tab Confirm opens on", () => {
   assert.deepEqual(openingTab({ ...base, missingLinks: 2 }), { tab: "hand", reason: "unlinked" });
   /* Stale is worth trying: Create asks Tally again and says so if it cannot. */
   assert.deepEqual(openingTab({ ...base, reach: "stale" }), { tab: "tally", reason: null });
+});
+
+test("managers-only: a clerk is refused only while Tally answers and Create could have made it", () => {
+  const base = { policy: "managers", isManager: false, mylac: false, missingLinks: 0, reason: "offline", tallyAnswersNow: true as boolean | null };
+  assert.ok(handWhileOnlineRefusal(base).refusal);
+  assert.deepEqual(handWhileOnlineRefusal({ ...base, tallyAnswersNow: null }), { refusal: null, needsProbe: true });
+  assert.equal(handWhileOnlineRefusal({ ...base, tallyAnswersNow: false }).refusal, null);
+  for (const open of [{ policy: "everyone" }, { isManager: true }, { mylac: true }, { missingLinks: 1 }, { reason: "already" }])
+    assert.deepEqual(handWhileOnlineRefusal({ ...base, ...open }), { refusal: null, needsProbe: false }, JSON.stringify(open));
 });

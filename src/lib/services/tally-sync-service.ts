@@ -2,12 +2,17 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { tallyLedgers, tallyStockItems, tallySyncRuns, tallyVouchers } from "@/db/schema";
+import { tallyEinvoices, tallyLedgers, tallyStockItems, tallySyncRuns, tallyVouchers } from "@/db/schema";
 import { calendarDate, localMinutesSince } from "@/lib/business-date";
+import { addDaysIso } from "@/lib/erp/engines/sales";
 import { getConfig } from "@/lib/config/store";
 import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
 import {
   COMPANIES_REQUEST,
+  einvoiceHash,
+  einvoiceTagsSeen,
+  einvoiceVouchersRequest,
+  parseEinvoices,
   ledgerHash,
   ledgersRequest,
   parseCompanies,
@@ -20,6 +25,7 @@ import {
   tallyError,
   voucherHash,
   vouchersRequest,
+  type TallyEinvoiceRow,
   type TallyLedgerRow,
   type TallyStockItemRow,
   type TallyVoucherRow,
@@ -297,10 +303,11 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
         : { added: 0, changed: 0, removed: 0 };
 
       const counts = { added: l.added + v.added + i.added, changed: l.changed + v.changed + i.changed, removed: l.removed + v.removed + i.removed };
-      await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts });
+      const e = await readEinvoices(host, company.name, config, timeoutMs);
+      await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts, einvoices: e.found, einvoiceError: e.error });
       return {
-        recordsAffected: counts.added + counts.changed + counts.removed,
-        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s`,
+        recordsAffected: counts.added + counts.changed + counts.removed + e.changed,
+        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s · ${e.said}`,
       };
     } catch (e) {
       if (e instanceof TallyUnreachable) {
@@ -315,6 +322,65 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
   // Nobody answered: the PCs are off for the night, or Tally is closed.
   await finish({ ok: false, offline: true, error: unreachable.join(" · ") });
   return { recordsAffected: 0, detail: `no Tally PC answered — ${unreachable.join(" · ")}` };
+}
+
+/**
+ * E-INVOICE AND E-WAY BILL, READ BACK. After the main read, the sales bills of
+ * the last `tally.einvoiceDays` days in full, for the numbers Accounts make in
+ * Tally after the bill (lib/tally/xml.ts, `parseEinvoices`). Kept by voucher;
+ * a bill is never forgotten for being older than the window. Its own failure
+ * is the run's `einvoice_error`, never the run's: the read that matters has
+ * already been stored.
+ */
+async function readEinvoices(
+  host: string,
+  company: string,
+  config: Awaited<ReturnType<typeof getConfig>>,
+  timeoutMs: number,
+): Promise<{ found: number; changed: number; error: string | null; said: string }> {
+  const days = config["tally.einvoiceDays"];
+  if (!days) return { found: 0, changed: 0, error: null, said: "e-invoices not read (Settings: 0 days)" };
+  try {
+    const from = addDaysIso(calendarDate(new Date()), -days);
+    const types = config["tally.salesVoucherTypes"].split(",").map((t) => t.trim()).filter(Boolean);
+    const xml = await ask(host, einvoiceVouchersRequest(from, types, company), timeoutMs);
+    const rows = parseEinvoices(xml);
+    const changed = await storeEinvoices(company, rows);
+    const sales = (xml.match(/<VOUCHER\b/g) ?? []).length;
+    /* Sales bills came back but none carried a number: either none has an e-invoice yet, or this Tally names the tags otherwise — say which tags it used. */
+    const error = sales > 0 && rows.length === 0 ? `no e-invoice found on ${sales} sales bills since ${from}; e-invoice tags seen: ${einvoiceTagsSeen(xml).join(", ") || "none"}` : null;
+    return { found: rows.length, changed, error, said: `${rows.length} of ${sales} recent sales bills carry an e-invoice or e-way bill` };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { found: 0, changed: 0, error: msg, said: `e-invoices not read: ${msg}` };
+  }
+}
+
+async function storeEinvoices(company: string, rows: TallyEinvoiceRow[]): Promise<number> {
+  if (!rows.length) return 0;
+  const have = new Map(
+    (await db.select({ guid: tallyEinvoices.guid, hash: tallyEinvoices.hash }).from(tallyEinvoices).where(and(eq(tallyEinvoices.company, company), inArray(tallyEinvoices.guid, rows.map((r) => r.guid))))).map((r) => [r.guid, r.hash]),
+  );
+  let changed = 0;
+  for (const r of rows) {
+    const hash = einvoiceHash(r);
+    if (have.get(r.guid) === hash) continue;
+    const values = {
+      voucherNumber: r.number,
+      voucherDate: r.date,
+      irn: r.irn,
+      ackNo: r.ackNo,
+      ackDate: r.ackDate,
+      irnCancelled: r.irnCancelled,
+      ewayBillNo: r.ewayBillNo,
+      ewayBillDate: r.ewayBillDate,
+      hash,
+      changedAt: new Date(),
+    };
+    await db.insert(tallyEinvoices).values({ company, guid: r.guid, ...values }).onConflictDoUpdate({ target: [tallyEinvoices.company, tallyEinvoices.guid], set: values });
+    changed++;
+  }
+  return changed;
 }
 
 /* ------------------------------------------------------------------ reads */

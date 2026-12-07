@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { canOpenModule } from "@/lib/access";
+import { canFor } from "@/lib/access-control";
 import { answerTallyBill, checkTallyBill, confirmBills, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
 import { linkTallyItem, linkTallyParty } from "@/lib/services/tally-bill-service";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
@@ -111,7 +112,7 @@ export async function tallyBillPreviewAction(requestIds: string[]): Promise<Resu
   try {
     const user = await biller();
     if (!user) return err(REFUSED, "not_permitted");
-    return ok(await tallyBillPreview(requestIds));
+    return ok(await tallyBillPreview(requestIds, await canFor(user, "payment.confirm")));
   } catch (e) {
     return fromThrown(e);
   }

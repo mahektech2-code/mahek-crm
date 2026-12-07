@@ -21,7 +21,9 @@ import {
 } from "@/db/schema";
 import { err, fieldErr, okVoid, type Err, type Result } from "@/lib/result";
 import { answerOpenSend, checkOpenSend, createBillInTally, tallyBillRecorded, tallyBillUnrecorded, tallyLinksFor, tallyReachNow, unfinishedSends, type TallyBillLine, type TallyBillMade } from "@/lib/services/tally-bill-service";
-import { handDateRefusal, handNumberRefusal, openingTab, readHandReason, spellTypedNumber } from "@/lib/tally/manual-bill";
+import { handDateRefusal, handNumberRefusal, handWhileOnlineRefusal, openingTab, readHandReason, spellTypedNumber } from "@/lib/tally/manual-bill";
+import { probeTallyHosts } from "@/lib/services/tally-sync-service";
+import { canFor } from "@/lib/access-control";
 import { billPrefix } from "@/lib/tally/sales-voucher";
 import { resolvePriceList, type CustomerGeo, type Resolution } from "@/lib/engines/price-resolution";
 import { discountTermSentence } from "@/lib/price-list-labels";
@@ -2165,7 +2167,7 @@ const isMylacBill = (live: OrderLine[]) => live.every((l) => (l.gstBp ?? 1800) =
  * would use and the ones still to link, the totals, and whether it is a bill
  * this Tally makes at all. Read by the Confirm dialog before anything is sent.
  */
-export async function tallyBillPreview(requestIds: string[]) {
+export async function tallyBillPreview(requestIds: string[], isManager = false) {
   const rows = await openRequestsById(requestIds);
   const lineIds = rows.length ? (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id) : [];
   const orders = lineIds.length ? [...(await wholeOrders(lineIds)).entries()] : [];
@@ -2179,7 +2181,9 @@ export async function tallyBillPreview(requestIds: string[]) {
   const prefix = billPrefix(String(config["tally.billNumberFormat"] ?? ""), calendarDate(new Date()));
   const shape = (p: { refusal: string | null; mylac: boolean; links: Awaited<ReturnType<typeof tallyLinksFor>> | null; customerId?: string }) => {
     const missingLinks = p.links ? (p.links.party.ledger ? 0 : 1) + p.links.items.filter((i) => i.problem).length : 0;
-    return { ...p, reach, openSend, createDefault, prefix, opening: openingTab({ createDefault, mylac: p.mylac, reach: reach.state, missingLinks, unfinishedSend: !!openSend }) };
+    /* Managers-only by hand (`tally.handBillsWhileOnline`): told up front, decided on Confirm with Tally asked live. */
+    const handLimited = config["tally.handBillsWhileOnline"] === "managers" && !isManager && !p.mylac && missingLinks === 0;
+    return { ...p, reach, openSend, createDefault, prefix, handLimited, opening: openingTab({ createDefault, mylac: p.mylac, reach: reach.state, missingLinks, unfinishedSend: !!openSend }) };
   };
   if (!live.length) return shape({ refusal: "These orders have no lines to bill.", mylac: false, links: null });
   const refusal = billRefusal(orders);
@@ -2479,6 +2483,78 @@ export async function openBillRequests(nowMs: number): Promise<BillRequestRow[]>
   return out.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 }
 
+/** One Tally bill Accounts confirmed — orders billed together share it, so they are one row. */
+export type BilledRequestRow = {
+  requestIds: string[];
+  orderNos: number[];
+  billingId: string;
+  billingName: string;
+  invoiceNo: string;
+  invoiceDate: string | null;
+  /** The bill's total as Tally prints it: every line with GST, rounded to the rupee once for the whole invoice. */
+  totalPaise: number;
+  madeIn: "tally" | "hand" | null;
+  handReason: string | null;
+  confirmedBy: string | null;
+  confirmedAt: string;
+};
+
+/**
+ * EVERY BILL ACCOUNTS CONFIRMED IN A WINDOW — Bills to make in Tally › Billed
+ * today. Read off the requests (who confirmed, when, how, why) and the
+ * orders' own lines for the total, so it is the figure Tally was given.
+ */
+export async function billedRequestsBetween(from: Date, until: Date): Promise<BilledRequestRow[]> {
+  const reqs = await db
+    .select({
+      id: erpBillRequests.id,
+      orderNo: erpBillRequests.orderNo,
+      invoiceNo: erpBillRequests.tallyBillNo,
+      invoiceDate: erpBillRequests.invoiceDate,
+      madeIn: erpBillRequests.madeIn,
+      handReason: erpBillRequests.handReason,
+      decidedAt: erpBillRequests.decidedAt,
+      by: users.name,
+    })
+    .from(erpBillRequests)
+    .leftJoin(users, eq(users.id, erpBillRequests.decidedById))
+    .where(and(eq(erpBillRequests.status, "billed"), sql`${erpBillRequests.decidedAt} >= ${from.toISOString()}::timestamptz and ${erpBillRequests.decidedAt} < ${until.toISOString()}::timestamptz`));
+  if (!reqs.length) return [];
+  const byNo = new Map<number, OrderLine[]>();
+  for (const l of await orderLines({ orderNos: [...new Set(reqs.map((r) => r.orderNo))] })) if (l.o.status !== "Cancel") byNo.set(l.o.orderNo, [...(byNo.get(l.o.orderNo) ?? []), l]);
+  const exactOf = (no: number) =>
+    (byNo.get(no) ?? []).reduce(
+      (n, l) => n + (billFigures({ type: l.type, qtyCans: l.o.qtyCans, litresPerCan: l.sku.litresPerCan, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, transportCostPaise: l.o.transportCostPaise, gstBp: l.gstBp ?? 1800 }).finalPaise ?? 0),
+      0,
+    );
+  /* Orders billed together carry one number: one row, its total rounded once, as the voucher is. */
+  const groups = new Map<string, typeof reqs>();
+  for (const r of reqs) {
+    const k = r.invoiceNo ? r.invoiceNo.toUpperCase().replace(/\s+/g, "") : r.id;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const out: BilledRequestRow[] = [];
+  for (const g of groups.values()) {
+    const first = g[0];
+    const party = byNo.get(first.orderNo)?.[0]?.billing;
+    const last = g.reduce((m, r) => ((r.decidedAt?.getTime() ?? 0) > (m.decidedAt?.getTime() ?? 0) ? r : m), first);
+    out.push({
+      requestIds: g.map((r) => r.id),
+      orderNos: g.map((r) => r.orderNo).sort((a, b) => a - b),
+      billingId: party?.id ?? "",
+      billingName: party?.name ?? "—",
+      invoiceNo: first.invoiceNo ?? "",
+      invoiceDate: first.invoiceDate,
+      totalPaise: roundedTotal(g.reduce((n, r) => n + exactOf(r.orderNo), 0)),
+      madeIn: first.madeIn === "tally" || first.madeIn === "hand" ? first.madeIn : null,
+      handReason: first.handReason,
+      confirmedBy: last.by,
+      confirmedAt: (last.decidedAt ?? new Date(0)).toISOString(),
+    });
+  }
+  return out.sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt));
+}
+
 /** How many bills Accounts have to make, and how long the oldest has waited — the sidebar badge. One indexed read, not the page's build. */
 export async function openBillRequestCount(): Promise<{ n: number; oldestAt: Date | null }> {
   const [r] = (await db.execute(sql`
@@ -2546,6 +2622,8 @@ export async function confirmBills(user: ErpContext["user"], requestIds: string[
   /* BY HAND: Accounts made it in Tally and type its number. */
   const reason = mylac ? { text: values.handReason ? readHandReasonText(values) : "Mylac bill" } : readHandReason(values.handReason, values.handReasonOther, config["tally.createBills"]);
   if ("error" in reason) return fieldErr("handReason", reason.error);
+  const gate = await handGate(user, mylac, lineIds, values.handReason, config["tally.handBillsWhileOnline"]);
+  if (gate) return fieldErr("handReason", gate);
   const date = text(values.invoiceDate) ?? "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     const late = handDateRefusal(date, calendarDate(new Date()));
@@ -2561,6 +2639,29 @@ export async function confirmBills(user: ErpContext["user"], requestIds: string[
   if (reason.text) await erpAudit(accountsCtx(user), "erp.order.billByHand", "erp_order_no", rows.map((r) => r.orderNo).join(","), null, { invoiceNo, reason: reason.text }, "accounts");
   await tellBilled(rows, invoiceNo);
   return res;
+}
+
+/**
+ * MANAGERS-ONLY BY HAND (`tally.handBillsWhileOnline`): the refusal, or null.
+ * Asked of the Accounts manager's grant (`payment.confirm` — the decisions
+ * that are that level's alone), the Tally links, and — only when nothing else
+ * decides — Tally itself, live.
+ */
+async function handGate(user: ErpContext["user"], mylac: boolean, lineIds: string[], reason: string | undefined, policy: string): Promise<string | null> {
+  if (policy !== "managers") return null;
+  const isManager = await canFor(user, "payment.confirm");
+  const missingLinks = isManager || mylac || reason === "already" ? 0 : await missingTallyLinks(await linesOfRequests(lineIds));
+  const facts = { policy, isManager, mylac, missingLinks, reason };
+  const first = handWhileOnlineRefusal({ ...facts, tallyAnswersNow: null });
+  if (!first.needsProbe) return first.refusal;
+  return handWhileOnlineRefusal({ ...facts, tallyAnswersNow: (await probeTallyHosts(3000)).some((p) => p.online) }).refusal;
+}
+
+/** How many of a bill's names — its party, its products — are not linked to Tally yet. */
+async function missingTallyLinks(live: OrderLine[]): Promise<number> {
+  if (!live.length) return 0;
+  const links = await tallyLinksFor(tallyBillFacts(live).customer, live.map((l) => ({ id: l.o.skuId, name: l.sku.name })));
+  return (links.party.ledger ? 0 : 1) + links.items.filter((i) => i.problem).length;
 }
 
 /** A reason on a Mylac bill, where it was given anyway. */
