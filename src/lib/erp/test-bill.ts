@@ -1,7 +1,9 @@
 import "server-only";
 import { and, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { erpBillRequests, erpOrders } from "@/db/schema";
+import { appSettings, erpBillRequests, erpOrders } from "@/db/schema";
+import { storedSettingValue } from "@/lib/config/storage";
+import { invalidateConfig } from "@/lib/config/store";
 import { err, fieldErr, type Result } from "@/lib/result";
 import type { ErpContext } from "./access";
 import { screenModule } from "./screens";
@@ -33,5 +35,18 @@ export async function billIt(ctx: ErpContext, lineIds: string[], values: Record<
     if (made.length) await screenModule("orders")!.bulk!.withdrawBill(ctx, (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, made.map((r) => r.no)))).map((r) => r.id), {});
     return asked.ok ? err(asked.message ?? "Not requested.", "rule_violation") : asked;
   }
+  await typedBillNumbers();
   return confirmBills(ctx.user, now.map((r) => r.id), values);
+}
+
+/* `tally.createBills` defaults ON, and the suites truncate app_settings, so
+ * without this every Confirm here would try to reach Tally. A test billing
+ * through billIt types its invoice number. A test that set the switch itself
+ * keeps what it set: this only writes a row where there is none. */
+export async function typedBillNumbers() {
+  await db
+    .insert(appSettings)
+    .values({ key: "tally.createBills", value: storedSettingValue(false), valueType: "boolean", category: "payments", label: "tally.createBills" })
+    .onConflictDoNothing();
+  invalidateConfig();
 }

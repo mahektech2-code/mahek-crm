@@ -1206,7 +1206,7 @@ export const SETTINGS = [
     label: "Confirm creates the bill in Tally",
     description:
       "On, Confirm on Bills to make in Tally creates the Sales voucher in Tally itself, numbered next in the series, and records the bill here with that number — nobody types a bill into Tally or a number into MahekOne. If Tally cannot be reached, nothing is billed. Off, Accounts make the bill in Tally by hand and type its number, as before.",
-    default: false,
+    default: true,
   },
   {
     key: "tally.billNumberFormat",

@@ -1183,7 +1183,7 @@ customer's GSTIN, same total within `tally.amountTolerancePaise`, dated no
 earlier than the day before the request, and whose number no order carries.
 Two that fit is none: the page never guesses between bills.
 
-**Confirm can create the bill in Tally** (`tally.createBills`, 0390): Tally
+**Confirm can create the bill in Tally** (`tally.createBills`, 0390; on by default since 0393): Tally
 first, then the bill here, with the number Tally took — see "Creating the bill
 in Tally" in docs/agents/tally.md. The rules above are all asked before the
 voucher is sent (`billRefusal`), not after.

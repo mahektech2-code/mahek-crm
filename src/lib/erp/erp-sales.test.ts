@@ -6,9 +6,9 @@
  *
  * Needs `mahekone_test` (npm run test:db). It truncates what it touches.
  */
-import { billIt } from "@/lib/erp/test-bill";
+import { billIt, typedBillNumbers } from "@/lib/erp/test-bill";
 import { placeOrder } from "./test-orders";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -844,6 +844,8 @@ describe("the Bill requested step: the factory asks, Accounts make it in Tally a
   }
   const requestOf = async (no: number) => (await db.select().from(erpBillRequests).where(eq(erpBillRequests.orderNo, no)).orderBy(erpBillRequests.requestedAt)).at(-1);
   const billedRow = async (lineId: string) => (await db.select().from(erpOrderDetails).where(eq(erpOrderDetails.orderId, lineId)))[0];
+  /* Confirm creating the bill in Tally is the default; these confirm with a typed number unless a test turns it on. */
+  beforeEach(typedBillNumbers);
 
   test("Request bill locks the order; Accounts start, confirm with the invoice, and only then is it billed — by them", async () => {
     const ctx = await as(admin);
