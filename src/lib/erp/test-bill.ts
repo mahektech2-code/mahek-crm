@@ -39,14 +39,15 @@ export async function billIt(ctx: ErpContext, lineIds: string[], values: Record<
   return confirmBills(ctx.user, now.map((r) => r.id), values);
 }
 
-/* `tally.createBills` defaults ON, and the suites truncate app_settings, so
- * without this every Confirm here would try to reach Tally. A test billing
- * through billIt types its invoice number. A test that set the switch itself
- * keeps what it set: this only writes a row where there is none. */
+/* `tally.createBills` defaults ON, so without this every Confirm here would try
+ * to reach Tally. A test billing through billIt types its invoice number, so
+ * the switch is set off even where a row is already stored: a suite that ran
+ * before this one on the same database may have seeded the default. A test OF
+ * the Tally path turns it on itself and confirms without billIt. */
 export async function typedBillNumbers() {
   await db
     .insert(appSettings)
     .values({ key: "tally.createBills", value: storedSettingValue(false), valueType: "boolean", category: "payments", label: "tally.createBills" })
-    .onConflictDoNothing();
+    .onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(false) } });
   invalidateConfig();
 }
