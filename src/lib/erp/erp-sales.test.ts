@@ -48,8 +48,12 @@ import {
   tallyLedgers,
   tallyPartyLinks,
   tallyStockItems,
+  tallyEinvoices,
+  tallySyncRuns,
+  tallyVouchers,
   users,
 } from "@/db/schema";
+import { billedToday } from "@/lib/services/bill-request-service";
 import { setTestUser } from "@/lib/auth";
 import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
@@ -1093,6 +1097,159 @@ describe("the Bill requested step: the factory asks, Accounts make it in Tally a
     } finally {
       server.close();
       await setting("tally.createBills", false, "boolean");
+      await setting("tally.hosts", "", "text");
+      await setting("tally.company", "", "text");
+    }
+  });
+
+  test("by hand while Tally answers is the Accounts manager's when set so; Billed today says how each was made, whether Tally has it, and its e-invoice", async () => {
+    /* A Tally whose "Server is Running" page answers only while `answering`. */
+    const company = "MAHEK BILLED TODAY (from 1-Apr-26)";
+    let answering = true;
+    const server = createServer((req, res) => {
+      if (req.method === "GET") return res.end(answering ? "<RESPONSE>TallyPrime Server is Running</RESPONSE>" : "not tally");
+      req.resume();
+      req.on("end", () => res.end("<ROWS></ROWS>"));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as AddressInfo).port;
+    const setting = async (key: string, value: unknown, valueType: "boolean" | "text" | "integer") => {
+      await db
+        .insert(appSettings)
+        .values({ key, value: storedSettingValue(value), valueType, category: "payments", label: key })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(value) } });
+      invalidateConfig();
+    };
+    const prefix = billPrefix("MMI/{fy}/", calendarDate(new Date()));
+    const today = calendarDate(new Date());
+    try {
+      await setting("tally.hosts", `127.0.0.1:${port}`, "text");
+      await setting("tally.company", company, "text");
+      await setting("tally.handBillsWhileOnline", "managers", "text");
+      const ctx = await as(admin);
+      const deepa = (await db.select().from(users).where(eq(users.name, "Deepa Accounts")))[0];
+      /* Every name linked, so Create in Tally could make these bills — the case the setting is about. */
+      await db.delete(tallyItemLinks);
+      await db.delete(tallyPartyLinks);
+      await db.insert(tallyStockItems).values({ guid: "bt-si", company, name: LOOSE, baseUnit: "Can", hash: "h" }).onConflictDoNothing();
+      await db.insert(tallyLedgers).values({ guid: "bt-l", company, name: "SHREE PAINTS PUNE", primaryGroup: "Sundry Debtors", hash: "h" }).onConflictDoNothing();
+      assert.ok((await linkTallyParty(deepa.id, "cus_shree", "SHREE PAINTS PUNE")).ok);
+      const mina = await makeUser("Mina Ledger Manager", "associate");
+      await db.insert(appAccess).values({ id: id("aca"), userId: mina.id, app: "accounts", role: "manager" });
+      const asked = async (qty: number) => {
+        const line = await readyOrder(ctx, qty);
+        assert.ok((await mod("orders").actions!.requestBill(ctx, line.id, {})).ok);
+        return { line, req: (await requestOf(line.orderNo))! };
+      };
+      const a = await asked(41);
+      const b = await asked(42);
+      const c = await asked(43);
+
+      /* The clerk, Tally answering: refused — unless the bill is already in Tally. */
+      const pre = await tallyBillPreview([a.req.id], false);
+      assert.equal(pre.handLimited, true, "the clerk is told before Confirm");
+      assert.equal((await tallyBillPreview([a.req.id], true)).handLimited, false, "the manager is not");
+      assert.match(msg(await confirmBills(deepa, [a.req.id], { mode: "hand", invoiceNo: "9501", invoiceDate: today, handReason: "offline" })), /only the Accounts manager/);
+      assert.ok((await confirmBills(deepa, [a.req.id], { mode: "hand", invoiceNo: "9501", invoiceDate: today, handReason: "already" })).ok);
+      /* The manager, Tally answering: may. */
+      assert.ok((await confirmBills(mina, [b.req.id], { mode: "hand", invoiceNo: "9502", invoiceDate: today, handReason: "other", handReasonOther: "customer at the gate" })).ok);
+      /* The clerk, Tally not answering right now — however recent the last read: may. */
+      answering = false;
+      assert.ok((await confirmBills(deepa, [c.req.id], { mode: "hand", invoiceNo: "9503", invoiceDate: today, handReason: "offline" })).ok);
+
+      /* Billed today, before any read of Tally since. */
+      const before = await billedToday(Date.now());
+      const rowOf = (list: typeof before, no: string) => list.rows.find((r) => r.invoiceNo === `${prefix}${no}`)!;
+      for (const no of ["9501", "9502", "9503"]) assert.ok(rowOf(before, no), `${no} listed`);
+      assert.equal(rowOf(before, "9501").madeIn, "hand");
+      assert.equal(rowOf(before, "9501").handReason, "Already made in Tally");
+      assert.equal(rowOf(before, "9502").handReason, "Other: customer at the gate");
+      assert.equal(rowOf(before, "9502").confirmedBy, "Mina Ledger Manager");
+      assert.deepEqual(rowOf(before, "9501").orderNos, [a.line.orderNo]);
+
+      /* A read of Tally: 9501 as billed, 9502 for ₹10 more, 9503 not there; 9501's e-invoice made. */
+      await db.insert(tallySyncRuns).values({ id: `tsr_bt_${randomUUID().slice(0, 6)}`, startedAt: new Date(), finishedAt: new Date(), ok: true, company });
+      const total = (no: string) => rowOf(before, no).totalPaise;
+      await db.insert(tallyVouchers).values([
+        { company, guid: "bt1", voucherDate: today, voucherType: "Sales", voucherNumber: `${prefix}9501`, party: "SHREE PAINTS PUNE", amountPaise: total("9501"), hash: "h" },
+        { company, guid: "bt2", voucherDate: today, voucherType: "Sales", voucherNumber: `${prefix}9502`, party: "SHREE PAINTS PUNE", amountPaise: total("9502") + 1000, hash: "h" },
+      ]);
+      await db.insert(tallyEinvoices).values({ company, guid: "bt1", voucherNumber: `${prefix}9501`, voucherDate: today, ackNo: "112610012345678", ackDate: today, irn: "a".repeat(64), ewayBillNo: "331244556677", hash: "h" });
+      const after = await billedToday(Date.now());
+      assert.deepEqual(rowOf(after, "9501").standing, { state: "seen" });
+      assert.equal(rowOf(after, "9501").einvoice?.ackNo, "112610012345678");
+      assert.equal(rowOf(after, "9501").einvoice?.ewayBillNo, "331244556677");
+      assert.deepEqual(rowOf(after, "9502").standing, { state: "differs", tallyPaise: total("9502") + 1000, diffPaise: 1000 });
+      assert.equal(rowOf(after, "9502").einvoice, null);
+      assert.deepEqual(rowOf(after, "9503").standing, { state: "waiting", readSince: true }, "not flagged before tally.seenWithinMinutes");
+    } finally {
+      server.close();
+      await db.delete(tallyEinvoices).where(eq(tallyEinvoices.company, company));
+      await db.delete(tallyVouchers).where(eq(tallyVouchers.company, company));
+      await db.delete(tallySyncRuns).where(eq(tallySyncRuns.company, company));
+      for (const t of [tallyStockItems, tallyLedgers]) await db.delete(t).where(eq(t.company, company));
+      await db.delete(tallyItemLinks);
+      await db.delete(tallyPartyLinks);
+      await setting("tally.company", "", "text");
+      await setting("tally.handBillsWhileOnline", "everyone", "text");
+      await setting("tally.hosts", "", "text");
+    }
+  });
+
+  test("each read of Tally brings back the recent sales bills' e-invoice and e-way bill; its failure never fails the read", async () => {
+    const company = "MAHEK EINVOICE READ (from 1-Apr-26)";
+    let einvoiceAnswer: "ok" | "broken" = "ok";
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        res.setHeader("Content-Type", "text/xml");
+        if (body.includes("MahekCompanies")) return res.end(`<ROWS><C><N>${company}</N><P>x</P><F>20260401</F></C></ROWS>`);
+        if (body.includes("MahekVouchers")) return res.end(`<ROWS><V><G>ev1</G><D>20261207</D><T>Sales</T><N>MMI/26-27/7001</N><P>X</P><M>100</M><C>No</C><O>No</O></V></ROWS>`);
+        if (body.includes("MahekEinvoices")) {
+          if (einvoiceAnswer === "broken") {
+            res.statusCode = 500;
+            return res.end("boom");
+          }
+          return res.end(
+            `<ENVELOPE><BODY><DATA><COLLECTION><VOUCHER VCHTYPE="Sales"><DATE>20261207</DATE><GUID>ev1</GUID><VOUCHERNUMBER>MMI/26-27/7001</VOUCHERNUMBER><IRNACKNO>112610099999999</IRNACKNO><IRNACKDATE>20261207</IRNACKDATE><EWAYBILLDETAILS.LIST><BILLNUMBER>441122334455</BILLNUMBER><BILLDATE>20261207</BILLDATE></EWAYBILLDETAILS.LIST></VOUCHER></COLLECTION></DATA></BODY></ENVELOPE>`,
+          );
+        }
+        res.end("<ROWS></ROWS>");
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as AddressInfo).port;
+    const setting = async (key: string, value: unknown, valueType: "boolean" | "text") => {
+      await db
+        .insert(appSettings)
+        .values({ key, value: storedSettingValue(value), valueType, category: "payments", label: key })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(value) } });
+      invalidateConfig();
+    };
+    const { syncTally } = await import("@/lib/services/tally-sync-service");
+    try {
+      await setting("tally.enabled", true, "boolean");
+      await setting("tally.hosts", `127.0.0.1:${port}`, "text");
+      await setting("tally.company", company, "text");
+      const read = await syncTally({ manual: true });
+      assert.match(read.detail, /1 of 1 recent sales bills carry an e-invoice or e-way bill/);
+      const [e] = await db.select().from(tallyEinvoices).where(eq(tallyEinvoices.company, company));
+      assert.equal(e.ackNo, "112610099999999");
+      assert.equal(e.ewayBillNo, "441122334455");
+      assert.equal(e.voucherNumber, "MMI/26-27/7001");
+
+      einvoiceAnswer = "broken";
+      const again = await syncTally({ manual: true });
+      const [run] = await db.select().from(tallySyncRuns).where(eq(tallySyncRuns.company, company)).orderBy(sql`${tallySyncRuns.startedAt} desc`).limit(1);
+      assert.equal(run.ok, true, "the read itself stands");
+      assert.match(run.einvoiceError ?? "", /HTTP 500/);
+      assert.match(again.detail, /e-invoices not read/);
+      assert.equal((await db.select().from(tallyEinvoices).where(eq(tallyEinvoices.company, company))).length, 1, "what was read before is kept");
+    } finally {
+      server.close();
+      for (const t of [tallyEinvoices, tallyVouchers, tallyLedgers, tallyStockItems, tallySyncRuns]) await db.delete(t).where(eq(t.company, company));
+      await setting("tally.enabled", false, "boolean");
       await setting("tally.hosts", "", "text");
       await setting("tally.company", "", "text");
     }

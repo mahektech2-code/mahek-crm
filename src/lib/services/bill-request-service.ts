@@ -1,13 +1,15 @@
 import "server-only";
 import { and, eq, gte, inArray, isNull, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { customers, tallyLedgers, tallyVouchers } from "@/db/schema";
+import { customers, tallyEinvoices, tallyLedgers, tallyVouchers } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { findTallyBill, partyKey, waitTone } from "@/lib/erp/engines/bill-request";
 import { invoiceKey } from "@/lib/erp/engines/order-flow";
 import { addDaysIso } from "@/lib/erp/engines/sales";
-import { calendarDate } from "@/lib/business-date";
-import { openBillRequests, type BillRequestRow } from "@/lib/erp/screens/sales";
+import { businessDate, calendarDate, dayBoundaryWindow } from "@/lib/business-date";
+import { billedRequestsBetween, openBillRequests, type BilledRequestRow, type BillRequestRow } from "@/lib/erp/screens/sales";
+import { matchKey } from "@/lib/engines/tally-compare";
+import { tallyStanding, type TallyStanding } from "@/lib/tally/billed-today";
 import { currentTallyCompany } from "./tally-read-service";
 
 /* ---------------------------------------------------------------------------
@@ -123,4 +125,96 @@ async function foundInTally(rows: BillRequestRow[], company: string, typesRaw: s
   for (const f of out.values()) seen.set(partyKey(f.number), (seen.get(partyKey(f.number)) ?? 0) + 1);
   for (const [id, f] of out) if ((seen.get(partyKey(f.number)) ?? 0) > 1) out.delete(id);
   return out;
+}
+
+/* ---------------------------------------------------------------------------
+ * BILLED TODAY. Every bill Accounts confirmed today, either way, and what the
+ * reads of Tally since have found under its number: the voucher and its total
+ * (`tallyStanding`), and the e-invoice and e-way bill Accounts made in Tally
+ * after it (`tally_einvoices`). See "Billed today" in docs/agents/tally.md.
+ * ------------------------------------------------------------------------- */
+
+export type BilledEinvoice = { irn: string | null; ackNo: string | null; ackDate: string | null; irnCancelled: boolean; ewayBillNo: string | null; ewayBillDate: string | null };
+
+export type BilledToday = BilledRequestRow & {
+  standing: TallyStanding;
+  einvoice: BilledEinvoice | null;
+};
+
+export type BilledTodayList = {
+  rows: BilledToday[];
+  day: string;
+  /** When MahekOne last read Tally, so "not seen yet" says how old the look is. */
+  tallyReadAt: string | null;
+  seenWithinMinutes: number;
+  /** The e-invoice read is off (`tally.einvoiceDays` 0), so a blank column means nothing. */
+  einvoiceOff: boolean;
+};
+
+export async function billedToday(nowMs: number): Promise<BilledTodayList> {
+  const config = await getConfig();
+  /* Today as the working day has it — the window is asked for, never a hand-made offset (AGENTS.md). */
+  const wd = { timezone: config["workingDay.timezone"], dayBoundaryHour: config["workingDay.dayBoundaryHour"], workingDays: config["workingDay.workingDays"] };
+  const day = businessDate(new Date(nowMs), wd);
+  const w = dayBoundaryWindow(day, wd);
+  const [rows, current] = await Promise.all([billedRequestsBetween(new Date(w.start), new Date(w.end)), currentTallyCompany()]);
+  const seenWithin = config["tally.seenWithinMinutes"];
+  const keys = [...new Set(rows.map((r) => matchKey(r.invoiceNo)).filter(Boolean))];
+  const vouchers = new Map<string, { guid: string; amountPaise: number }>();
+  const einvoices = new Map<string, BilledEinvoice>();
+  if (current && keys.length) {
+    const types = config["tally.salesVoucherTypes"].split(",").map((s) => s.trim()).filter(Boolean);
+    const since = addDaysIso(day, -config["tally.einvoiceDays"] - 2);
+    const found = types.length
+      ? await db
+          .select({ guid: tallyVouchers.guid, number: tallyVouchers.voucherNumber, amountPaise: tallyVouchers.amountPaise })
+          .from(tallyVouchers)
+          .where(
+            and(
+              eq(tallyVouchers.company, current.company),
+              inArray(tallyVouchers.voucherType, types),
+              eq(tallyVouchers.cancelled, false),
+              eq(tallyVouchers.optional, false),
+              isNull(tallyVouchers.removedAt),
+              gte(tallyVouchers.voucherDate, addDaysIso(day, -7)),
+            ),
+          )
+      : [];
+    for (const v of found) {
+      const k = v.number ? matchKey(v.number) : "";
+      if (k && keys.includes(k) && !vouchers.has(k)) vouchers.set(k, { guid: v.guid, amountPaise: v.amountPaise });
+    }
+    const einv = await db
+      .select()
+      .from(tallyEinvoices)
+      .where(and(eq(tallyEinvoices.company, current.company), gte(tallyEinvoices.voucherDate, since)));
+    for (const e of einv) {
+      const k = e.voucherNumber ? matchKey(e.voucherNumber) : "";
+      if (k && keys.includes(k)) einvoices.set(k, { irn: e.irn, ackNo: e.ackNo, ackDate: e.ackDate, irnCancelled: e.irnCancelled, ewayBillNo: e.ewayBillNo, ewayBillDate: e.ewayBillDate });
+    }
+  }
+  const readAtMs = current?.readAt.getTime() ?? null;
+  return {
+    day,
+    tallyReadAt: current?.readAt.toISOString() ?? null,
+    seenWithinMinutes: seenWithin,
+    einvoiceOff: !config["tally.einvoiceDays"],
+    rows: rows.map((r) => {
+      const k = matchKey(r.invoiceNo);
+      const v = vouchers.get(k);
+      return {
+        ...r,
+        standing: tallyStanding({
+          confirmedAtMs: Date.parse(r.confirmedAt),
+          nowMs,
+          lastReadAtMs: readAtMs,
+          seenWithinMinutes: seenWithin,
+          voucherPaise: v?.amountPaise ?? null,
+          billPaise: r.totalPaise,
+          tolerancePaise: config["tally.amountTolerancePaise"],
+        }),
+        einvoice: einvoices.get(k) ?? null,
+      };
+    }),
+  };
 }
