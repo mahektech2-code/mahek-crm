@@ -99,6 +99,10 @@ npm run jobs -- place-tree-import --dry-run
 npm run jobs -- place-tree-import          # write it — idempotent
 npm run jobs -- resolve-typed-places       # place shops the review never saw,
                            # from their sheet text (also runs nightly)
+npm run jobs -- territory-places-backfill --dry-run
+                           # every allocated town and district that has no
+                           # node in `places` — without one it matches nothing
+npm run jobs -- territory-places-backfill  # create them, then the typed pass
 npm run jobs:prod:sheets -- customer-master-sync
                            # the same against prod: .env.local FIRST for the
                            # Google credentials, .env.prod.local SECOND so its
