@@ -106,8 +106,10 @@ could be watched; the user turned the default on on 7 December 2026, and
 carrying it — matching `updated_by_id is null`, so a value somebody chose on
 the Settings screen is left alone. Because the default is on and the suites
 truncate `app_settings`, an integration test that types a bill number pins it
-off first: `billIt` and `typedBillNumbers()` in `erp/test-bill.ts` write a
-`false` row only where none exists.
+off first: `billIt` and `typedBillNumbers()` in `erp/test-bill.ts` OVERWRITE
+the row with `false` (inserting only if absent was the first try, and failed
+CI on #1312: a row is already there by then). A test wanting Tally creation
+sets it after.
 
 **The order is the point: Tally first, then the bill here.** `confirmBills`
 → `confirmInTally` asks every rule Bill it asks (`billRefusal`) BEFORE
@@ -133,10 +135,11 @@ fix (cancel it in Tally, or record it).
   else shows in the Confirm dialog with suggestions and a Link box. An item
   must count in Can — a line here is cans.
 - **E-invoice (IRN) and e-way bill stay in Tally**, done by Accounts after.
-- **Tally off means nothing is billed.** No fallback to typing a number while
-  `tally.createBills` is on — except a Mylac bill (no GST on any line), which
-  is not in this Tally company and keeps the typed number. A bill mixing GST
-  and no-GST lines is refused.
+- **Tally off means nothing is billed — by Create.** That decision stood for
+  three days. On 7 December 2026 the user decided billing must never stop on
+  the connection: Confirm now offers BOTH ways on every bill (below, "Two
+  ways to confirm"). A bill mixing GST and no-GST lines is still refused
+  either way.
 
 **The voucher is the office's own shape** (read off MMI/26-27/2197): Item
 Invoice, voucher type Sales, each line a stock item at a rate per Can with
@@ -173,3 +176,53 @@ the send, the write log), `confirmInTally` / `tallyBillPreview` in
 `app/accounts/tally-bills/bills-screen.tsx`. The end-to-end test runs Confirm
 against a fake Tally on a local port (`erp-sales.test.ts`) — no test ever
 writes to the office book.
+
+## Two ways to confirm (7 December 2026)
+
+**Why.** With Create on by default, a Tally PC switched off or a name not yet
+linked stopped billing outright. The user asked for both ways on every bill
+"so that work will not get stuck even if the connection is not working". The
+design was agreed on a canvas first (Accounts → Bills: auto or manual Tally
+bill — flow).
+
+**The dialog has two tabs**: Create in Tally (`mode: "tally"`, the voucher
+path above) and Made it in Tally myself (`mode: "hand"`: type its number and
+date, attach the PDF). `tally.createBills` no longer switches anything off:
+it is the tab Confirm OPENS on. `openingTab` (pure, `lib/tally/manual-bill.ts`)
+opens the hand tab anyway when the bill is Mylac, Tally was offline on its last
+read, or a name is not linked — with that reason pre-picked. Stale (a failed or
+old read) still opens on Create: Create asks Tally itself, and on "could not be
+reached" the dialog flips to the hand tab with everything typed kept.
+
+**By hand, where Create was the default, a reason is required** (`HAND_REASONS`:
+not reachable, name not linked, already made in Tally, other + words). It is
+stored on `erp_bill_requests.hand_reason` beside `made_in` (`tally` | `hand`,
+0394) and audited as `erp.order.billByHand`. With the default off no reason is
+asked. A Mylac bill's reason is "Mylac bill" without asking.
+
+**Checks a typed number gets, beyond Bill it's own** (`confirmBills`):
+a bare number ("2204", "002204") becomes this series' (`spellTypedNumber`); a
+date after today is refused; and `handNumberRefusal` refuses (a) ANY number on
+a bill whose own send is unfinished — it may have made this very bill — and
+(b) a number an unfinished send for another bill holds.
+
+**An unanswered send locks the bill on both tabs.** The preview's `openSend`
+makes the dialog show Check Tally instead of tabs (`opening.tab === "settle"`).
+`checkTallyBill` reads Tally's list and settles it without ever making a
+voucher: there → recorded under that number; not there → the send `failed`,
+both ways open. When Tally still can't be asked, `answerTallyBill` takes the
+person's own look at the office PC — "it IS there" records it, "it is NOT"
+frees the number — written on the send with their name and audited as
+`erp.order.answerTallySend`. A wrong "not there" shows up on Accounts → Tally
+as a voucher with no bill here.
+
+**The reach chip** on the list and the dialog is `tallyReachNow`: the newest
+`tally_sync_runs` row — good and within `tally.onlineWithinMinutes` (45) is
+online, every PC off is offline, anything else "last read at". A hint only.
+
+**Not built yet (agreed in the design, next):** a "Billed today" view with
+how each bill was made and whether the next read saw it in Tally (Seen /
+Total differs / Not in Tally after N hours); the e-invoice IRN, Ack no. and
+e-way bill no. read back from Tally — first confirm the voucher report can
+return them; and a managers-only option for making a bill by hand while Tally
+is online.
