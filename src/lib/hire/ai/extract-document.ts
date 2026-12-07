@@ -1,11 +1,10 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { db } from "@/db";
 import { hireAiTasks } from "@/db/schema";
-import { readSecret } from "@/lib/secrets";
+import { aiModels } from "@/lib/ai-model";
 import type { DocumentRequirement } from "../blueprint-types";
 import { findProhibited } from "./guards";
 import { aiState, estimateCostPaise, modelFor } from "./orchestrator";
@@ -97,17 +96,20 @@ export async function extractDocument(args: {
     return { ok: false, reason: `${state.reason} Enter the fields by hand with the document beside you.` };
   }
 
-  const key = (await readSecret("openai.apiKey")) as string;
-  const client = createOpenAI({ apiKey: key });
+  const models = await aiModels(model);
+  let used = model;
   const started = Date.now();
   let inTok = 0;
   let outTok = 0;
   let lastErr = "";
   let lastStatus = "error";
+  for (const m of models) {
+    used = m.id.slice(m.id.indexOf(":") + 1);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const result = await generateText({
-        model: client(model),
+        model: m.model,
+        providerOptions: m.providerOptions,
         system:
           "You read one identity, bank, address or certificate document for an employer's onboarding desk. Report what is printed, with a confidence per field. Put any Aadhaar number, PAN or bank account number ONLY in idNumber, never in fields. List observable tampering or quality signals, but never conclude that a document is forged — that is a person's judgement. Never comment on the person's appearance, age, religion, caste or family.",
         messages: [
@@ -136,13 +138,13 @@ export async function extractDocument(args: {
         continue;
       }
       const taskId = await ledger({
-        modelId: model,
+        modelId: used,
         status: "success",
         output: { ...out, fields, idNumber: out.idNumber ? "[sent to the vault]" : null },
         inputTokens: inTok,
         outputTokens: outTok,
         latencyMs: Date.now() - started,
-        costPaise: estimateCostPaise(model, inTok, outTok),
+        costPaise: estimateCostPaise(used, inTok, outTok),
         retryCount: attempt,
       });
       return {
@@ -164,8 +166,11 @@ export async function extractDocument(args: {
       if (lastStatus !== "schema_violation") break;
     }
   }
+    /* The other provider only for a provider failure, never for a discarded answer. */
+    if (lastStatus !== "error" && lastStatus !== "timeout") break;
+  }
   /* The error text is the provider's, which never contains the document's contents. */
-  await ledger({ modelId: model, status: lastStatus, error: lastErr.slice(0, 1000), inputTokens: inTok || null, outputTokens: outTok || null, latencyMs: Date.now() - started, costPaise: estimateCostPaise(model, inTok, outTok), retryCount: 1, fallbackUsed: "manual" });
+  await ledger({ modelId: used, status: lastStatus, error: lastErr.slice(0, 1000), inputTokens: inTok || null, outputTokens: outTok || null, latencyMs: Date.now() - started, costPaise: estimateCostPaise(used, inTok, outTok), retryCount: 1, fallbackUsed: "manual" });
   console.error(`hire document extraction: ${lastStatus}`);
   return { ok: false, reason: "The document could not be read automatically. Enter the fields by hand with the document beside you." };
 }

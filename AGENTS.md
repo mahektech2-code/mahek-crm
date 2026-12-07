@@ -296,6 +296,17 @@ share. A name lives in ONE place — HRMS for a linked person — and
 copies on customers' seats. Admin → Manage access → Rename is the account-side
 door. `identity-by-id.test.ts` fails the build on a name-keyed lookup.
 
+**A model is asked for through `aiModels()`, never by opening a client.**
+`lib/ai-model.ts` gives the models a request may use, in order — Claude and
+OpenAI, whichever `ai.provider` puts first — and `firstAnswer` tries them in
+turn, so an account out of credit costs a fallback and not an assistant. A
+feature keeps its own OpenAI model setting; `ai.anthropicModel` is the one
+Claude model. Hearing (voice to text), the live voice interview and search
+embeddings stay on OpenAI or Sarvam because Anthropic offers none of them;
+Meetings and the Price Desk keep their own provider settings. Structured
+answers on Claude use native structured output, never a forced tool call:
+current models refuse one with a 400.
+
 **Manager-only actions are checked server-side** in the action, not just
 disabled in the UI. Disabled buttons always carry a `title` saying why.
 

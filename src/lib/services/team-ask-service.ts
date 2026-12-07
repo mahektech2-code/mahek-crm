@@ -1,7 +1,6 @@
 import "server-only";
 import { answerLanguageKey, answerLanguageNote, type AskVoice } from "@/lib/ask-voice";
 import { createHash } from "node:crypto";
-import { createOpenAI } from "@ai-sdk/openai";
 import { isStepCount, streamText, tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import { sql as pg } from "@/db";
@@ -11,7 +10,7 @@ import { listUserApps, listUserModules } from "@/lib/access";
 import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
 import { today } from "@/lib/recompute";
-import { readSecret } from "@/lib/secrets";
+import { aiAvailable, aiModels } from "@/lib/ai-model";
 import { managerScope } from "@/lib/services/sales-service";
 import { isPermanentRefusal } from "@/lib/voice-readiness";
 import { TABLES, allowedTables, buildViews, type BuiltView, type TableSpec } from "@/lib/team-ask/catalog";
@@ -433,7 +432,6 @@ async function limitsFor(model: string): Promise<AskLimits> {
  */
 async function answerStream(
   ctx: AskContext,
-  key: string,
   limits: AskLimits,
   question: string,
   history: AskTurn[],
@@ -463,8 +461,11 @@ async function answerStream(
       { role: "user", content: question + answerLanguageNote(voice) },
     ];
 
+    /* Streamed, so the first model answers or nobody does. */
+    const [chosen] = await aiModels(limits.model, { effort: limits.reasoningEffort as "minimal" | "low" | "medium" | "high" });
+    if (!chosen) throw new Error(NO_KEY);
     const result = streamText({
-      model: createOpenAI({ apiKey: key })(limits.model),
+      model: chosen.model,
       system: ctx.system,
       messages,
       tools: {
@@ -502,8 +503,9 @@ async function answerStream(
       maxRetries: 1,
       abortSignal: AbortSignal.timeout(Math.max(10, limits.timeoutSeconds) * 1000),
       providerOptions: {
+        anthropic: { ...chosen.providerOptions.anthropic, disableParallelToolUse: true },
         openai: {
-          reasoningEffort: limits.reasoningEffort as "minimal" | "low" | "medium" | "high",
+          ...chosen.providerOptions.openai,
           parallelToolCalls: false,
           // Everybody who sees the same rows shares one prompt prefix.
           promptCacheKey: `ask-${ctx.visibility.slice(0, 32)}`,
@@ -535,7 +537,7 @@ async function answerStream(
 function failure(e: unknown, accessLine: string): string {
   const detail = e instanceof Error ? e.message : String(e);
   return isPermanentRefusal(detail)
-    ? "OpenAI refused the request — the connected account may be out of credit, the key may be invalid, or the model name in settings may be wrong. Check Admin Console → Integrations."
+    ? "The AI provider refused the request — the connected account may be out of credit, the key may be invalid, or the model name in settings may be wrong. Check Admin Console → Integrations."
     : /timeout|aborted/i.test(detail)
       ? "That took too long to answer. Try a narrower question."
       : /capability|not allowed|forbidden|sign in/i.test(detail)
@@ -544,7 +546,7 @@ function failure(e: unknown, accessLine: string): string {
 }
 
 const NO_KEY =
-  "No OpenAI account is connected yet. Add an OpenAI key in Admin Console → Integrations and this will start working.";
+  "No AI account is connected yet. Add an Anthropic or OpenAI key in Admin Console → Integrations and this will start working.";
 
 /**
  * Answer one question, sending progress and the answer's text as it arrives.
@@ -567,13 +569,12 @@ export async function askTeamStream(
       emit({ type: "error", message: "Ask about the team is switched off in Admin Console → Settings → Sales Dashboard." });
       return;
     }
-    const key = await readSecret("openai.apiKey");
-    if (!key) {
+    if (!(await aiAvailable())) {
       emit({ type: "error", message: NO_KEY });
       return;
     }
     const ctx = await contextFor(scope.user, config["salesAsk.contextCacheSeconds"]);
-    await answerStream(ctx, key, await limitsFor(config["salesAsk.model"]), question, history, emit, started, voice);
+    await answerStream(ctx, await limitsFor(config["salesAsk.model"]), question, history, emit, started, voice);
   } catch (e) {
     console.error("Ask about the team failed:", e instanceof Error ? e.message : e);
     emit({ type: "error", message: failure(e, "Your access does not include asking about the team.") });
@@ -672,13 +673,12 @@ export async function askCrmStream(
       emit({ type: "error", message: "Ask the CRM is switched off in Admin Console → Settings → AI assistants." });
       return;
     }
-    const key = await readSecret("openai.apiKey");
-    if (!key) {
+    if (!(await aiAvailable())) {
       emit({ type: "error", message: NO_KEY });
       return;
     }
     const ctx = await crmContextFor(user, config["salesAsk.contextCacheSeconds"]);
-    await answerStream(ctx, key, await limitsFor(config["crmAsk.model"]), question, history, emit, started, voice);
+    await answerStream(ctx, await limitsFor(config["crmAsk.model"]), question, history, emit, started, voice);
   } catch (e) {
     console.error("Ask the CRM failed:", e instanceof Error ? e.message : e);
     emit({ type: "error", message: failure(e, "Your access does not include asking the CRM.") });

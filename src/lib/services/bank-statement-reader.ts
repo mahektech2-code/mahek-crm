@@ -1,8 +1,7 @@
 import "server-only";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import { readSecret } from "@/lib/secrets";
+import { aiModels } from "@/lib/ai-model";
 import { toPaise, type ReadRow } from "@/lib/engines/bank-statements";
 import { absolutePage, prepareStatement, StatementLocked } from "@/lib/bank-statement-pdf";
 
@@ -104,24 +103,25 @@ export async function readStatementPdf(args: {
   /** Told after each piece: how many of how many are read, and the page count. */
   onProgress?: (done: number, total: number, pages: number) => Promise<void> | void;
 }): Promise<StatementReading> {
-  const key = await readSecret("openai.apiKey");
-  if (!key) throw new Error("Reading statements needs the OpenAI key. Add it on Admin Console → Integrations.");
+  const models = await aiModels(args.model);
+  if (!models.length) throw new Error("Reading statements needs an Anthropic or OpenAI key. Add one on Admin Console → Integrations.");
+  /* Two tries a piece: the first model, then the other if there is one. */
+  const tries = [models[0], models[1] ?? models[0]];
   const { pages, ranges, pieceFor } = await prepareStatement(args.bytes, args.fileName, args.password);
   await args.onProgress?.(0, ranges.length, pages);
 
-  const client = createOpenAI({ apiKey: key });
   let done = 0;
   const results = await mapLimit(ranges, PARALLEL, async (r) => {
     const piece = await pieceFor(r);
     let last: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (const m of tries) {
       try {
         const result = await generateText({
-          model: client(args.model),
+          model: m.model,
           system: SYSTEM,
           messages: [{ role: "user", content: piece.content }],
           output: Output.object({ schema: readingSchema }),
-          providerOptions: { openai: { reasoningEffort: "low" } },
+          providerOptions: m.providerOptions,
           maxRetries: 1,
           abortSignal: AbortSignal.timeout(240_000),
         });

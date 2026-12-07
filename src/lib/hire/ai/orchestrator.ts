@@ -1,13 +1,12 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output, type ModelMessage } from "ai";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { db } from "@/db";
 import { hireAiTasks } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
-import { readSecret } from "@/lib/secrets";
+import { aiAvailable, aiModels } from "@/lib/ai-model";
 import { findProhibited, redact } from "./guards";
 
 /* ---------------------------------------------------------------------------
@@ -79,6 +78,8 @@ const PRICE: Record<string, [number, number]> = {
   "gpt-4o-mini": [1260, 5040],
   "gpt-4.1": [16800, 67200],
   "gpt-4.1-mini": [3400, 13400],
+  "claude-sonnet-5-5": [16800, 84000],
+  "claude-opus-5-5": [42000, 210000],
 };
 
 export function estimateCostPaise(model: string, inTok: number, outTok: number): number {
@@ -95,7 +96,7 @@ export async function modelFor(tier: Tier): Promise<string> {
 export async function aiState(): Promise<{ on: true } | { on: false; reason: string }> {
   const c = await getConfig();
   if (!c["hire.ai.enabled"]) return { on: false, reason: "AI assistance is switched off in Admin Console → Settings → Hire. Every step runs by hand." };
-  if (!(await readSecret("openai.apiKey"))) return { on: false, reason: "No OpenAI key is set (Admin Console → Integrations). Every step runs by hand." };
+  if (!(await aiAvailable())) return { on: false, reason: "No Anthropic or OpenAI key is set (Admin Console → Integrations). Every step runs by hand." };
   return { on: true };
 }
 
@@ -186,8 +187,9 @@ export async function runTask<S extends z.ZodTypeAny>(input: TaskInput<S>): Prom
     }
   }
 
-  const key = (await readSecret("openai.apiKey")) as string;
-  const client = createOpenAI({ apiKey: key });
+  /* Claude or OpenAI in the configured order; the tier's own setting names the OpenAI model. */
+  const models = await aiModels(model, { effort: input.tier === "reasoning" ? "medium" : "low" });
+  let used = model;
   let lastError = "";
   let lastStatus = "error";
   let inTok = 0;
@@ -195,15 +197,18 @@ export async function runTask<S extends z.ZodTypeAny>(input: TaskInput<S>): Prom
   const started = Date.now();
   let feedback = "";
 
+  for (const m of models) {
+    used = m.id.slice(m.id.indexOf(":") + 1);
+    feedback = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const callArgs = {
-        model: client(model),
+        model: m.model,
         system: input.system,
         output: Output.object({ schema: input.schema }),
         maxRetries: 1,
         abortSignal: AbortSignal.timeout((input.timeoutSeconds ?? 90) * 1000),
-        ...(input.tier === "vision" ? {} : { providerOptions: { openai: { reasoningEffort: input.tier === "reasoning" ? "medium" : "low" } } }),
+        ...(input.tier === "vision" && m.provider === "openai" ? {} : { providerOptions: m.providerOptions }),
       };
       const result = input.messages
         ? await generateText({ ...callArgs, messages: feedback ? [...input.messages, { role: "user", content: feedback }] : input.messages })
@@ -227,8 +232,8 @@ export async function runTask<S extends z.ZodTypeAny>(input: TaskInput<S>): Prom
         continue;
       }
       const latencyMs = Date.now() - started;
-      const taskId = await log({ ...base, modelId: model, status: "success", output: out, inputTokens: inTok, outputTokens: outTok, latencyMs, costPaise: estimateCostPaise(model, inTok, outTok), retryCount: attempt });
-      return { ok: true, output: out, taskId, model, cached: false };
+      const taskId = await log({ ...base, modelId: used, status: "success", output: out, inputTokens: inTok, outputTokens: outTok, latencyMs, costPaise: estimateCostPaise(used, inTok, outTok), retryCount: attempt });
+      return { ok: true, output: out, taskId, model: used, cached: false };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       lastError = msg;
@@ -236,9 +241,13 @@ export async function runTask<S extends z.ZodTypeAny>(input: TaskInput<S>): Prom
       if (lastStatus !== "schema_violation") break;
     }
   }
+    /* The other provider is asked only when this one failed as a provider:
+       an answer discarded for what it said is not fixed by asking elsewhere. */
+    if (lastStatus !== "error" && lastStatus !== "timeout" && lastStatus !== "refused") break;
+  }
 
   const latencyMs = Date.now() - started;
-  const taskId = await log({ ...base, modelId: model, status: lastStatus, error: lastError.slice(0, 2000), inputTokens: inTok || null, outputTokens: outTok || null, latencyMs, costPaise: estimateCostPaise(model, inTok, outTok), retryCount: 1, fallbackUsed: "manual" });
+  const taskId = await log({ ...base, modelId: used, status: lastStatus, error: lastError.slice(0, 2000), inputTokens: inTok || null, outputTokens: outTok || null, latencyMs, costPaise: estimateCostPaise(used, inTok, outTok), retryCount: 1, fallbackUsed: "manual" });
   console.error(`hire ai ${input.taskType}: ${lastStatus}: ${lastError.slice(0, 300)}`);
   const reason =
     lastStatus === "evidence_invalid"

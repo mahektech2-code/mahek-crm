@@ -1,12 +1,11 @@
 import "server-only";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateObject } from "ai";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { db } from "@/db";
 import { attachments, erpAiSuggestions } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
-import { readSecret } from "@/lib/secrets";
+import { aiAvailable, aiModels, firstAnswer } from "@/lib/ai-model";
 import { fileStorage } from "@/lib/storage";
 import { readStructured, structuredReadAvailable } from "@/lib/structured-read";
 import { erpId } from "./server";
@@ -46,8 +45,8 @@ const CAP: Record<AiFeature, "erp.ai.bills.monthlyCap" | "erp.ai.orders.monthlyC
 export async function featureState(feature: AiFeature, needsVision = false): Promise<FeatureState> {
   const c = await getConfig();
   if (!c[SWITCH[feature]]) return { on: false, reason: "This AI feature is switched off in Settings." };
-  const keyed = needsVision ? Boolean(await readSecret("openai.apiKey")) : await structuredReadAvailable();
-  if (!keyed) return { on: false, reason: needsVision ? "Reading images needs an OpenAI key, set in Admin Console → Integrations." : "No AI provider key is set in Admin Console → Integrations." };
+  const keyed = needsVision ? await aiAvailable() : await structuredReadAvailable();
+  if (!keyed) return { on: false, reason: needsVision ? "Reading images needs an Anthropic or OpenAI key, set in Admin Console → Integrations." : "No AI provider key is set in Admin Console → Integrations." };
   const monthStart = new Date(`${today().slice(0, 7)}-01T00:00:00+05:30`);
   const [{ n }] = (await db
     .select({ n: sql<number>`count(*)::int` })
@@ -59,31 +58,30 @@ export async function featureState(feature: AiFeature, needsVision = false): Pro
 
 /** Reads photographs or a PDF into a schema, with the configured vision model. */
 export async function readImages<S extends z.ZodTypeAny>(args: { label: string; system: string; instruction: string; schema: S; attachmentIds: string[] }): Promise<{ output: z.infer<S> | null; model: string | null; error?: string }> {
-  const key = await readSecret("openai.apiKey");
-  if (!key) return { output: null, model: null, error: "No OpenAI key is set." };
   const files = await db.select().from(attachments).where(inArray(attachments.id, args.attachmentIds));
   if (!files.length) return { output: null, model: null, error: "The photograph could not be found." };
   const parts = await Promise.all(
     files.map(async (f) => ({ type: "file" as const, data: new Uint8Array(await fileStorage.read(f.storedRef)), mediaType: f.contentType })),
   );
-  const model = (await getConfig())["erp.ai.visionModel"];
-  try {
+  const ordered = await aiModels((await getConfig())["erp.ai.visionModel"]);
+  if (!ordered.length) return { output: null, model: null, error: "No Anthropic or OpenAI key is set." };
+  const answered = await firstAnswer(`${args.label}: vision read`, ordered, async (m) => {
     const result = await generateObject({
-      model: createOpenAI({ apiKey: key })(model),
+      model: m.model,
       schema: args.schema,
       system: args.system,
       messages: [{ role: "user", content: [{ type: "text", text: args.instruction }, ...parts] }],
+      providerOptions: m.providerOptions,
       maxRetries: 1,
       abortSignal: AbortSignal.timeout(90_000),
     });
-    return { output: result.object as z.infer<S>, model: `openai:${model}` };
-  } catch (e) {
-    console.error(`${args.label}: vision read failed:`, e instanceof Error ? e.message : e);
-    return { output: null, model: null, error: "The model could not read this. Enter the values by hand." };
-  }
+    return result.object as z.infer<S>;
+  });
+  if (answered) return { output: answered.value, model: answered.model.id };
+  return { output: null, model: null, error: "The model could not read this. Enter the values by hand." };
 }
 
-/** Reads words into a schema: OpenAI first, Sarvam if it cannot answer. */
+/** Reads words into a schema: Claude or OpenAI first, Sarvam if neither can answer. */
 export async function readText<S extends z.ZodTypeAny>(args: { label: string; system: string; prompt: string; schema: S; shapeHint: string }) {
   const model = (await getConfig())["erp.ai.textModel"];
   return readStructured({ ...args, model });

@@ -76,13 +76,14 @@
     "seats:from-names": "tsx --conditions=react-server --env-file=.env.local scripts/seats-from-names.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.36",
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/openai": "^4.0.130",
     "@mdx-js/loader": "^3.1.1",
     "@mdx-js/react": "^3.1.1",
     "@next/mdx": "^16.2.12",
     "@shikijs/rehype": "^4.5.0",
     "@types/mdx": "^2.0.14",
-    "ai": "^7.0.58",
+    "ai": "^7.1.1",
     "drizzle-orm": "^0.45.2",
     "github-slugger": "^2.0.0",
     "jsqr": "1.4.0",
