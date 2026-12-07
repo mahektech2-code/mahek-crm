@@ -1,10 +1,9 @@
 import "server-only";
 import { answerLanguageNote, type AskVoice } from "@/lib/ask-voice";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
 import { getConfig } from "@/lib/config/store";
-import { readSecret } from "@/lib/secrets";
+import { aiModels, firstAnswer } from "@/lib/ai-model";
 import type { ErpContext } from "./access";
 import { featureState, logSuggestion } from "./ai";
 import { erpLink, erpListLabel, erpScreen } from "./registry";
@@ -131,14 +130,16 @@ export async function askErp(
   if (!state.on) return { ok: false, error: state.reason };
   const q = question.trim();
   if (q.length < 3) return { ok: false, error: "Ask a question in a few words." };
-  const key = await readSecret("openai.apiKey");
-  if (!key) return { ok: false, error: "Ask the ERP needs an OpenAI key." };
-  const model = (await getConfig())["erp.ai.textModel"];
+  const models = await aiModels((await getConfig())["erp.ai.textModel"]);
+  if (!models.length) return { ok: false, error: "Ask the ERP needs an Anthropic or OpenAI key." };
   const records: AskRecord[] = [];
   const readAt = new Date();
-  try {
+  const answered = await firstAnswer("ERP ask", models, async (m) => {
+    /* A model that failed halfway may have run tools: its rows are not the answer's. */
+    records.length = 0;
     const result = await generateText({
-      model: createOpenAI({ apiKey: key })(model),
+      model: m.model,
+      providerOptions: m.providerOptions,
       system: [
         "You answer questions about Mahek Marketing India's ERP for one member of staff.",
         "Use ONLY what the tools return. Never invent, estimate or compute a figure the tools did not give; you may count and add up rows they returned.",
@@ -162,15 +163,15 @@ export async function askErp(
       maxRetries: 1,
       abortSignal: AbortSignal.timeout(60_000),
     });
-    const answer = result.text.trim() || "I could not find an answer in the ERP for that.";
-    await logSuggestion({ feature: "ask", recordType: "question", inputRef: q.slice(0, 500), proposed: { answer, records }, servedBy: `openai:${model}`, userId: ctx.user.id });
-    const seen = new Set<string>();
-    return {
-      ok: true,
-      answer: { answer, records: records.filter((r) => (seen.has(r.href) ? false : (seen.add(r.href), true))), readAt: readAt.toISOString(), servedBy: `openai:${model}` },
-    };
-  } catch (e) {
-    console.error("ERP ask failed:", e instanceof Error ? e.message : e);
-    return { ok: false, error: "The question could not be answered just now. Try the screens, or ask again in a minute." };
-  }
+    return result.text.trim() || "I could not find an answer in the ERP for that.";
+  });
+  if (!answered) return { ok: false, error: "The question could not be answered just now. Try the screens, or ask again in a minute." };
+  const answer = answered.value;
+  const servedBy = answered.model.id;
+  await logSuggestion({ feature: "ask", recordType: "question", inputRef: q.slice(0, 500), proposed: { answer, records }, servedBy, userId: ctx.user.id });
+  const seen = new Set<string>();
+  return {
+    ok: true,
+    answer: { answer, records: records.filter((r) => (seen.has(r.href) ? false : (seen.add(r.href), true))), readAt: readAt.toISOString(), servedBy },
+  };
 }

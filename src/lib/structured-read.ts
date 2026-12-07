@@ -3,11 +3,12 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import type { z } from "zod";
 import { readSecret } from "@/lib/secrets";
+import { aiAvailable, aiModels, firstAnswer } from "@/lib/ai-model";
 import { SARVAM_LANGUAGE_MODEL } from "@/lib/voice-readiness";
 
 /* ---------------------------------------------------------------------------
- * WORDS IN, A SCHEMA OUT — OpenAI first, Sarvam if OpenAI cannot answer, and
- * no model at all is an answer too.
+ * WORDS IN, A SCHEMA OUT — Claude or OpenAI (`aiModels` decides the order),
+ * Sarvam if neither can answer, and no model at all is an answer too.
  *
  * The call assistant and the visit assistant read different conversations
  * into different shapes and ask the models in exactly the same way. A second
@@ -24,39 +25,29 @@ export async function readStructured<S extends z.ZodTypeAny>(args: {
   schema: S;
   /** The keys, in words, for a model that cannot be handed a schema. */
   shapeHint: string;
-  /** The OpenAI model id, from configuration. */
+  /** The OpenAI model id, from configuration. Claude's is `ai.anthropicModel`. */
   model: string;
 }): Promise<{ output: z.infer<S> | null; model: string | null }> {
-  const [openaiKey, sarvamKey] = await Promise.all([
-    readSecret("openai.apiKey"),
+  const [models, sarvamKey] = await Promise.all([
+    aiModels(args.model),
     readSecret("sarvam.apiKey"),
   ]);
 
-  if (openaiKey) {
-    try {
-      const client = createOpenAI({ apiKey: openaiKey });
-      const result = await generateText({
-        model: client(args.model),
-        system: args.system,
-        prompt: args.prompt,
-        output: Output.object({ schema: args.schema }),
-        providerOptions: { openai: { reasoningEffort: "low" } },
-        /* One retry, not the SDK's two: somebody is waiting, and a refusal
-           like an empty credit balance will not change on a retry. */
-        maxRetries: 1,
-        abortSignal: AbortSignal.timeout(45_000),
-      });
-      return {
-        output: result.output as z.infer<S>,
-        model: `openai:${args.model}`,
-      };
-    } catch (e) {
-      console.error(
-        `${args.label}: OpenAI read failed:`,
-        e instanceof Error ? e.message : e,
-      );
-    }
-  }
+  const answered = await firstAnswer(`${args.label} read`, models, async (m) => {
+    const result = await generateText({
+      model: m.model,
+      system: args.system,
+      prompt: args.prompt,
+      output: Output.object({ schema: args.schema }),
+      providerOptions: m.providerOptions,
+      /* One retry, not the SDK's two: somebody is waiting, and a refusal
+         like an empty credit balance will not change on a retry. */
+      maxRetries: 1,
+      abortSignal: AbortSignal.timeout(45_000),
+    });
+    return result.output as z.infer<S>;
+  });
+  if (answered) return { output: answered.value, model: answered.model.id };
 
   /*
    * Sarvam's chat endpoint is OpenAI-shaped but does not promise structured
@@ -99,11 +90,8 @@ export async function readStructured<S extends z.ZodTypeAny>(args: {
 
 /** Whether either model is configured at all — a read is worth asking for. */
 export async function structuredReadAvailable(): Promise<boolean> {
-  const [openaiKey, sarvamKey] = await Promise.all([
-    readSecret("openai.apiKey"),
-    readSecret("sarvam.apiKey"),
-  ]);
-  return Boolean(openaiKey || sarvamKey);
+  const [any, sarvamKey] = await Promise.all([aiAvailable(), readSecret("sarvam.apiKey")]);
+  return Boolean(any || sarvamKey);
 }
 
 export function extractJson(text: string): unknown {

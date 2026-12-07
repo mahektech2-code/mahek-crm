@@ -2,10 +2,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, arrayOverlaps, eq, ilike, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { erpOrders, tallyBillWrites, tallyItemLinks, tallyLedgers, tallyPartyLinks, tallyStockItems } from "@/db/schema";
+import { erpOrders, tallyBillWrites, tallyItemLinks, tallyLedgers, tallyPartyLinks, tallyStockItems, tallySyncRuns } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { err, ok, type Result } from "@/lib/result";
 import { ask, lastGoodTallyRun, parseHosts, TallyUnreachable } from "@/lib/services/tally-sync-service";
+import { tallyReach, UNFINISHED_SEND, type OpenSend, type TallyReach } from "@/lib/tally/manual-bill";
 import { billPrefix, buildSalesVoucher, nextBillNumber, parseImportResult, placeOfSupply, type VoucherLineInput } from "@/lib/tally/sales-voucher";
 import { COMPANIES_REQUEST, parseCompanies, parseVouchers, pickCompany, vouchersRequest } from "@/lib/tally/xml";
 
@@ -215,46 +216,12 @@ export async function createBillInTally(a: TallyBillAsk): Promise<Result<TallyBi
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('tally-bill-create'))`);
 
     const timeoutMs = config["tally.timeoutSeconds"] * 1000;
-    const why: string[] = [];
-    let host: string | null = null;
-    let company: string | null = null;
-    let taken: Array<string | null> = [];
-    for (const h of hosts) {
-      try {
-        const c = pickCompany(parseCompanies(await ask(h, COMPANIES_REQUEST, timeoutMs)), config["tally.company"]);
-        if (!c) {
-          why.push(`${h}: the company is not open in Tally`);
-          continue;
-        }
-        taken = parseVouchers(await ask(h, vouchersRequest(c.name), timeoutMs)).map((v) => v.number);
-        host = h;
-        company = c.name;
-        break;
-      } catch (e) {
-        why.push(`${h}: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-    if (!host || !company) return err(`Tally could not be reached, so nothing was billed (${why.join(" · ")}). Try again when a Tally PC is on.`, "conflict");
+    const read = await readTallyNumbers(hosts, config["tally.company"], timeoutMs);
+    if ("why" in read) return err(`Tally could not be reached, so nothing was billed (${read.why}). Try again when a Tally PC is on, or make it in Tally by hand.`, "conflict");
+    const { host, company, taken } = read;
 
-    /*
-     * A SEND FOR THIS BILL ALREADY ON RECORD, unfinished — Tally never
-     * answered, or made it and the bill here was refused. Tally's own list,
-     * just read, settles it: the voucher is there → record that one (never a
-     * second); it is not → the send made nothing, and its number is free.
-     */
-    const open = await tx
-      .select()
-      .from(tallyBillWrites)
-      .where(and(arrayOverlaps(tallyBillWrites.requestIds, a.requestIds), inArray(tallyBillWrites.status, ["sending", "unknown", "created", "unrecorded"])));
-    const inTally = new Set(taken.filter((n): n is string => !!n).map((n) => n.toUpperCase().replace(/\s+/g, "")));
-    for (const w of open) {
-      if (inTally.has(w.voucherNumber.toUpperCase().replace(/\s+/g, ""))) {
-        if (w.company !== company) return err(`Voucher ${w.voucherNumber} was sent to ${w.company}, which is not the company open in Tally now. Open it and confirm again.`, "conflict");
-        await db.update(tallyBillWrites).set({ status: "created", finishedAt: new Date() }).where(eq(tallyBillWrites.id, w.id));
-        return ok({ writeId: w.id, number: w.voucherNumber, date: w.voucherDate, totalPaise: w.totalPaise });
-      }
-      await db.update(tallyBillWrites).set({ status: "failed", error: `${w.error ? `${w.error} · ` : ""}not in Tally when looked again`, finishedAt: new Date() }).where(eq(tallyBillWrites.id, w.id));
-    }
+    const settled = await settleAgainst(a.requestIds, company, taken);
+    if (settled) return settled;
 
     const prefix = billPrefix(t("tally.billNumberFormat"), a.date);
     const ours = await tx.select({ n: erpOrders.tallyBillNo }).from(erpOrders).where(ilike(erpOrders.tallyBillNo, `${prefix.replace(/[%_]/g, "\\$&")}%`));
@@ -339,4 +306,112 @@ export async function tallyBillsNeedingAttention() {
     .from(tallyBillWrites)
     .where(inArray(tallyBillWrites.status, ["sending", "unknown", "unrecorded"]))
     .orderBy(sql`${tallyBillWrites.createdAt} desc`);
+}
+
+/**
+ * Tally's live voucher numbers, from the first PC that answers with the
+ * company open — what the next number and every unfinished send are judged
+ * against. `why` when none answered.
+ */
+async function readTallyNumbers(hosts: string[], wanted: string, timeoutMs: number): Promise<{ host: string; company: string; taken: Array<string | null> } | { why: string }> {
+  const why: string[] = [];
+  for (const h of hosts) {
+    try {
+      const c = pickCompany(parseCompanies(await ask(h, COMPANIES_REQUEST, timeoutMs)), wanted);
+      if (!c) {
+        why.push(`${h}: the company is not open in Tally`);
+        continue;
+      }
+      const taken = parseVouchers(await ask(h, vouchersRequest(c.name), timeoutMs)).map((v) => v.number);
+      return { host: h, company: c.name, taken };
+    } catch (e) {
+      why.push(`${h}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { why: why.join(" · ") || "no Tally PCs are set" };
+}
+
+/*
+ * A SEND FOR THIS BILL ALREADY ON RECORD, unfinished — Tally never answered,
+ * or made it and the bill here was refused. Tally's own list, just read,
+ * settles it: the voucher is there → that one is the bill (never a second);
+ * it is not → the send made nothing, and its number is free. Null when no
+ * send for these requests was found in Tally.
+ */
+async function settleAgainst(requestIds: string[], company: string, taken: Array<string | null>): Promise<Result<TallyBillMade> | null> {
+  const open = await db
+    .select()
+    .from(tallyBillWrites)
+    .where(and(arrayOverlaps(tallyBillWrites.requestIds, requestIds), inArray(tallyBillWrites.status, [...UNFINISHED_SEND])));
+  const inTally = new Set(taken.filter((n): n is string => !!n).map((n) => n.toUpperCase().replace(/\s+/g, "")));
+  for (const w of open) {
+    if (inTally.has(w.voucherNumber.toUpperCase().replace(/\s+/g, ""))) {
+      if (w.company !== company) return err(`Voucher ${w.voucherNumber} was sent to ${w.company}, which is not the company open in Tally now. Open it and confirm again.`, "conflict");
+      await db.update(tallyBillWrites).set({ status: "created", finishedAt: new Date() }).where(eq(tallyBillWrites.id, w.id));
+      return ok({ writeId: w.id, number: w.voucherNumber, date: w.voucherDate, totalPaise: w.totalPaise });
+    }
+    await db.update(tallyBillWrites).set({ status: "failed", error: `${w.error ? `${w.error} · ` : ""}not in Tally when looked again`, finishedAt: new Date() }).where(eq(tallyBillWrites.id, w.id));
+  }
+  return null;
+}
+
+/**
+ * CHECK TALLY: settle an unfinished send for these requests and nothing else —
+ * never makes a voucher. `found` is the voucher to record; null means the send
+ * made nothing and the bill is free for either tab again.
+ */
+export async function checkOpenSend(requestIds: string[]): Promise<Result<{ found: TallyBillMade | null }>> {
+  const config = await getConfig();
+  const hosts = parseHosts(config["tally.hosts"]);
+  if (!hosts.length) return err("No Tally PCs are set (Settings → Accounts → Tally).", "rule_violation");
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('tally-bill-create'))`);
+    const read = await readTallyNumbers(hosts, config["tally.company"], config["tally.timeoutSeconds"] * 1000);
+    if ("why" in read) return err(`Tally still can't be reached (${read.why}). Look on the office PC and say whether the bill is there.`, "conflict");
+    const settled = await settleAgainst(requestIds, read.company, read.taken);
+    if (settled && !settled.ok) return settled;
+    return ok({ found: settled?.ok ? settled.data : null });
+  });
+}
+
+/**
+ * A PERSON'S ANSWER when Tally can't be asked: they looked on the office PC.
+ * `in` makes the send `created` (the caller records the bill under its
+ * number); `out` makes it `failed`, so its number is free. Either way the
+ * answer is written on the send with who gave it. If they were wrong, the
+ * comparison on Accounts → Tally shows the voucher with no bill here.
+ */
+export async function answerOpenSend(requestIds: string[], verdict: "in" | "out", who: string): Promise<Result<{ send: TallyBillMade | null }>> {
+  const [w] = await db
+    .select()
+    .from(tallyBillWrites)
+    .where(and(arrayOverlaps(tallyBillWrites.requestIds, requestIds), inArray(tallyBillWrites.status, ["sending", "unknown"])))
+    .limit(1);
+  if (!w) return err("There is no unanswered send for this bill any more. Reload and look again.", "conflict");
+  const said = `${who} looked in Tally: ${verdict === "in" ? "it IS there" : "it is NOT there"}`;
+  await db
+    .update(tallyBillWrites)
+    .set({ status: verdict === "in" ? "created" : "failed", error: `${w.error ? `${w.error} · ` : ""}${said}`, finishedAt: new Date() })
+    .where(eq(tallyBillWrites.id, w.id));
+  return ok({ send: verdict === "in" ? { writeId: w.id, number: w.voucherNumber, date: w.voucherDate, totalPaise: w.totalPaise } : null });
+}
+
+/** Every send not yet finished — what a typed number is checked against, and what locks a bill. */
+export async function unfinishedSends(): Promise<OpenSend[]> {
+  const rows = await db
+    .select({ number: tallyBillWrites.voucherNumber, status: tallyBillWrites.status, requestIds: tallyBillWrites.requestIds, orderNos: tallyBillWrites.orderNos, at: tallyBillWrites.createdAt })
+    .from(tallyBillWrites)
+    .where(inArray(tallyBillWrites.status, [...UNFINISHED_SEND]));
+  return rows;
+}
+
+/** How reachable Tally looked on its newest read — the chip on Bills to make in Tally and its dialog. */
+export async function tallyReachNow(nowMs: number): Promise<TallyReach> {
+  const config = await getConfig();
+  const [last] = await db
+    .select({ startedAt: tallySyncRuns.startedAt, ok: tallySyncRuns.ok, offline: tallySyncRuns.offline, error: tallySyncRuns.error })
+    .from(tallySyncRuns)
+    .orderBy(sql`${tallySyncRuns.startedAt} desc`)
+    .limit(1);
+  return tallyReach(last ?? null, nowMs, config["tally.onlineWithinMinutes"]);
 }

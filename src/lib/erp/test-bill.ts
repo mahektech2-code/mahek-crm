@@ -39,11 +39,12 @@ export async function billIt(ctx: ErpContext, lineIds: string[], values: Record<
   return confirmBills(ctx.user, now.map((r) => r.id), values);
 }
 
-/* `tally.createBills` defaults ON, so without this every Confirm here would try
- * to reach Tally. A test billing through billIt types its invoice number, so
- * the switch is set off even where a row is already stored: a suite that ran
- * before this one on the same database may have seeded the default. A test OF
- * the Tally path turns it on itself and confirms without billIt. */
+/* `tally.createBills` defaults ON, and the suites truncate app_settings, so
+ * without this every Confirm here would try to reach Tally. A test billing
+ * through billIt types its invoice number. It overwrites, not inserts-if-absent:
+ * a row is already there by the time these run (written with the new default),
+ * and skipping it left every typed-number Confirm going to Tally. A test that
+ * wants Tally creation sets it AFTER this, as the Tally test does. */
 export async function typedBillNumbers() {
   await db
     .insert(appSettings)

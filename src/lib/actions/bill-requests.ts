@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { canOpenModule } from "@/lib/access";
-import { confirmBills, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
+import { answerTallyBill, checkTallyBill, confirmBills, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
 import { linkTallyItem, linkTallyParty } from "@/lib/services/tally-bill-service";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 
@@ -41,11 +41,52 @@ export async function startBillAction(requestIds: string[]): Promise<Result> {
   }
 }
 
-export async function confirmBillAction(requestIds: string[], input: { invoiceNo: string; invoiceDate: string; invoiceFile?: string | null }): Promise<Result> {
+/**
+ * Confirm, either way: `mode` is the tab the person was on — `tally` creates
+ * the voucher, `hand` records one they made in Tally themselves, with why.
+ */
+export async function confirmBillAction(
+  requestIds: string[],
+  input: { mode: "tally" | "hand"; invoiceNo: string; invoiceDate: string; invoiceFile?: string | null; handReason?: string | null; handReasonOther?: string | null },
+): Promise<Result> {
   try {
     const user = await biller();
     if (!user) return err(REFUSED, "not_permitted");
-    const res = await confirmBills(user, requestIds, { invoiceNo: input.invoiceNo, invoiceDate: input.invoiceDate, invoiceFile: input.invoiceFile ?? "" });
+    const res = await confirmBills(user, requestIds, {
+      mode: input.mode,
+      invoiceNo: input.invoiceNo,
+      invoiceDate: input.invoiceDate,
+      invoiceFile: input.invoiceFile ?? "",
+      handReason: input.handReason ?? "",
+      handReasonOther: input.handReasonOther ?? "",
+    });
+    if (res.ok) refresh();
+    return res;
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** Check Tally: settle a send that got no answer — records the bill if Tally has it, frees it if not. */
+export async function checkTallyBillAction(requestIds: string[]): Promise<Result> {
+  try {
+    const user = await biller();
+    if (!user) return err(REFUSED, "not_permitted");
+    const res = await checkTallyBill(user, requestIds);
+    if (res.ok) refresh();
+    return res;
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** Tally can't be asked: the person looked on the office PC and says whether the bill is there. */
+export async function answerTallyBillAction(requestIds: string[], verdict: "in" | "out"): Promise<Result> {
+  try {
+    const user = await biller();
+    if (!user) return err(REFUSED, "not_permitted");
+    if (verdict !== "in" && verdict !== "out") return err("Say whether the bill is in Tally.", "rule_violation");
+    const res = await answerTallyBill(user, requestIds, verdict);
     if (res.ok) refresh();
     return res;
   } catch (e) {

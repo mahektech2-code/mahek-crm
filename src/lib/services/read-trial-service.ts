@@ -77,7 +77,8 @@ function asReading(r: Result<LeadScanResult>): { ok: true; data: LeadScanResult 
 export async function recordLeadScanTrial(images: LeadScanImage[], primary: DetailedScan): Promise<void> {
   try {
     const config = await getConfig();
-    if (!config["leadScan.trial"] || !primary.servedBy) return;
+    /* The trial is Sarvam beside OpenAI: a scan Claude answered is not part of it. */
+    if (!config["leadScan.trial"] || !primary.servedBy || primary.servedBy === "anthropic") return;
     const [openaiKey, sarvamKey] = await Promise.all([readSecret("openai.apiKey"), readSecret("sarvam.apiKey")]);
     if (!openaiKey || !sarvamKey) return;
 

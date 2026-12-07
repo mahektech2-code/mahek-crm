@@ -60,7 +60,7 @@ import { appSecrets } from "@/db/schema";
 export const SECRET_NAMES = {
   "sarvam.apiKey": "SARVAM_API_KEY",
   "openai.apiKey": "OPENAI_API_KEY",
-  /** The second, independent reviewer on the Price Desk (`lib/price-ai`). Optional: without it, OpenAI reviews alone and says so. */
+  /** Claude: the first model every assistant asks (`lib/ai-model.ts`, `ai.provider`), Meetings' reader, and the Price Desk's second reviewer. Optional: without it OpenAI answers alone. */
   "anthropic.apiKey": "ANTHROPIC_API_KEY",
   "msg91.authKey": "MSG91_AUTH_KEY",
   /**

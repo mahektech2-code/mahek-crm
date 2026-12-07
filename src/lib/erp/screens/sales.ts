@@ -20,7 +20,9 @@ import {
   type PriceDiscountKind,
 } from "@/db/schema";
 import { err, fieldErr, okVoid, type Err, type Result } from "@/lib/result";
-import { createBillInTally, tallyBillRecorded, tallyBillUnrecorded, tallyLinksFor, type TallyBillLine } from "@/lib/services/tally-bill-service";
+import { answerOpenSend, checkOpenSend, createBillInTally, tallyBillRecorded, tallyBillUnrecorded, tallyLinksFor, tallyReachNow, unfinishedSends, type TallyBillLine, type TallyBillMade } from "@/lib/services/tally-bill-service";
+import { handDateRefusal, handNumberRefusal, openingTab, readHandReason, spellTypedNumber } from "@/lib/tally/manual-bill";
+import { billPrefix } from "@/lib/tally/sales-voucher";
 import { resolvePriceList, type CustomerGeo, type Resolution } from "@/lib/engines/price-resolution";
 import { discountTermSentence } from "@/lib/price-list-labels";
 import { weightFor } from "@/lib/catalogue";
@@ -33,7 +35,6 @@ import type { ErpContext } from "../access";
 import { listedTransporterName, transporterChoices } from "../transporter-rename";
 import { freightWord, isMahekVehicle, MAHEK_VEHICLE } from "../engines/logistics";
 import { erpAudit, erpId, int, num, paise, rupeesField, stampLine, text, visibleCols, withoutHidden, type ScreenModule } from "../server";
-import { newFormIn } from "../lazy-forms";
 import type { ActionSpec, BulkSpec, CellValue, FieldSpec, FormSpec, ListRow, StatSpec } from "../ui";
 import { fd, fillOf, inr, nf, withFills } from "../ui";
 import {
@@ -1430,8 +1431,6 @@ function orderList(scope: Scope): ScreenModule {
           groupPrint: labels ? { k: "orderNo", l: "Print stickers", href: erpLabelsHref({ orders: [] }) } : undefined,
           sortDefault: labels ? ["sku", 1] : undefined,
           bulk: bulk.length ? bulk : undefined,
-          ...(labels || checking ? {} : await newFormIn(s, () => orderForm(ctx))),
-          newLabel: "New order",
           noDataLine: NO_DATA[scope],
         },
         tooWide: wide,
@@ -2168,13 +2167,24 @@ export async function tallyBillPreview(requestIds: string[]) {
   const lineIds = rows.length ? (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id) : [];
   const orders = lineIds.length ? [...(await wholeOrders(lineIds)).entries()] : [];
   const live = orders.flatMap(([, order]) => order.filter((l) => l.o.status !== "Cancel"));
-  if (!live.length) return { refusal: "These orders have no lines to bill.", mylac: false, links: null };
+  const config = await getConfig();
+  const reach = await tallyReachNow(Date.now());
+  const sends = await unfinishedSends();
+  const mine = sends.find((w) => w.requestIds.some((id) => requestIds.includes(id))) ?? null;
+  const openSend = mine ? { number: mine.number, status: mine.status, at: new Date(mine.at).toISOString() } : null;
+  const createDefault = config["tally.createBills"];
+  const prefix = billPrefix(String(config["tally.billNumberFormat"] ?? ""), calendarDate(new Date()));
+  const shape = (p: { refusal: string | null; mylac: boolean; links: Awaited<ReturnType<typeof tallyLinksFor>> | null; customerId?: string }) => {
+    const missingLinks = p.links ? (p.links.party.ledger ? 0 : 1) + p.links.items.filter((i) => i.problem).length : 0;
+    return { ...p, reach, openSend, createDefault, prefix, opening: openingTab({ createDefault, mylac: p.mylac, reach: reach.state, missingLinks, unfinishedSend: !!openSend }) };
+  };
+  if (!live.length) return shape({ refusal: "These orders have no lines to bill.", mylac: false, links: null });
   const refusal = billRefusal(orders);
-  if (isMylacBill(live)) return { refusal: refusal?.error ?? null, mylac: true, links: null };
-  if (live.some((l) => (l.gstBp ?? 1800) === 0)) return { refusal: "Some lines carry GST and some do not: a Mahek Marketing India bill and a Mylac bill cannot be one invoice.", mylac: false, links: null };
+  if (isMylacBill(live)) return shape({ refusal: refusal?.error ?? null, mylac: true, links: null });
+  if (live.some((l) => (l.gstBp ?? 1800) === 0)) return shape({ refusal: "Some lines carry GST and some do not: a Mahek Marketing India bill and a Mylac bill cannot be one invoice.", mylac: false, links: null });
   const facts = tallyBillFacts(live);
   const links = await tallyLinksFor(facts.customer, live.map((l) => ({ id: l.o.skuId, name: l.sku.name })));
-  return { refusal: refusal?.error ?? null, mylac: false, links, customerId: facts.customer.id };
+  return shape({ refusal: refusal?.error ?? null, mylac: false, links, customerId: facts.customer.id });
 }
 
 /**
@@ -2202,14 +2212,79 @@ async function confirmInTally(user: ErpContext["user"], rows: Awaited<ReturnType
     date: calendarDate(new Date()),
   });
   if (!made.ok) return made;
-  const { writeId, number, date } = made.data;
-  const res = await doBill(accountsCtx(user), lineIds, { invoiceNo: number, invoiceDate: date, invoiceFile: values.invoiceFile ?? "" }, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
+  return recordTallyBill(user, rows, lineIds, made.data, values.invoiceFile ?? "", "Created in Tally as");
+}
+
+/** The voucher stands in Tally: record the bill here under its number, or say it now stands in Tally alone. */
+async function recordTallyBill(user: ErpContext["user"], rows: { id: string }[], lineIds: string[], made: TallyBillMade, invoiceFile: string, said: string): Promise<Result & { invoiceNo?: string }> {
+  const { writeId, number, date } = made;
+  const res = await doBill(accountsCtx(user), lineIds, { invoiceNo: number, invoiceDate: date, invoiceFile }, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
   if (!res.ok) {
     await tallyBillUnrecorded(writeId, res.error);
     return err(`${number} WAS created in Tally, but the bill could not be recorded here: ${res.error} — ${number} now stands in Tally alone. Fix that and Confirm again (it records ${number}, it does not make another), or cancel ${number} in Tally. It is listed under Accounts → Tally.`, "conflict");
   }
   await tallyBillRecorded(writeId);
-  return { ...res, invoiceNo: number, message: `Created in Tally as ${number} · ${res.message ?? "billed"}` };
+  return { ...res, invoiceNo: number, message: `${said} ${number} · ${res.message ?? "billed"}` };
+}
+
+/** Whoever asked for these bills hears they are billed — the same words whichever way it was made. */
+async function tellBilled(rows: { requestedById: string | null; orderNo: number }[], invoiceNo: string) {
+  const asked = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
+  const nos = rows.map((r) => r.orderNo);
+  await tell(asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${invoiceNo}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
+}
+
+/** The requests are open and nobody else is making them — asked by Confirm, Check Tally and a person's answer alike. */
+async function openRequestsFor(user: ErpContext["user"], requestIds: string[]) {
+  const rows = await openRequestsById(requestIds);
+  if (rows.length !== requestIds.length || rows.some((r) => !isOpenRequest(r.status)))
+    return err("One of these requests is no longer open: it was confirmed, sent back or withdrawn. Reload and look again.", "conflict");
+  const other = rows.find((r) => r.status === "in_progress" && r.startedById && r.startedById !== user.id);
+  if (other) return err(`Order ${other.orderNo}'s bill is being made by somebody else.`, "conflict");
+  const lineIds = (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id);
+  if (!lineIds.length) return err("That order no longer exists.", "not_found");
+  return { rows, lineIds };
+}
+
+/**
+ * CHECK TALLY: a send for this bill got no answer. Tally's list settles it —
+ * there, and the bill is recorded under that number; not there, and the send
+ * is closed so either tab may be used. Never makes a voucher.
+ */
+export async function checkTallyBill(user: ErpContext["user"], requestIds: string[]): Promise<Result> {
+  const got = await openRequestsFor(user, requestIds);
+  if ("ok" in got) return got;
+  const looked = await checkOpenSend(requestIds);
+  if (!looked.ok) return looked;
+  if (!looked.data.found) return okVoid("Not in Tally: that send made nothing. Confirm it again either way.");
+  const res = await recordTallyBill(user, got.rows, got.lineIds, looked.data.found, "", "Found in Tally:");
+  if (!res.ok) return res;
+  await markMadeIn(got.rows.map((r) => r.id), "tally", null);
+  await tellBilled(got.rows, res.invoiceNo ?? looked.data.found.number);
+  return res;
+}
+
+/**
+ * A PERSON'S ANSWER when Tally can't be asked whether an unanswered send
+ * landed: they looked on the office PC. "It is there" records the bill under
+ * that number; "it is not" frees it. Audited with their name.
+ */
+export async function answerTallyBill(user: ErpContext["user"], requestIds: string[], verdict: "in" | "out"): Promise<Result> {
+  const got = await openRequestsFor(user, requestIds);
+  if ("ok" in got) return got;
+  const answered = await answerOpenSend(requestIds, verdict, user.name);
+  if (!answered.ok) return answered;
+  await erpAudit(accountsCtx(user), "erp.order.answerTallySend", "erp_order_no", got.rows.map((r) => r.orderNo).join(","), null, { verdict }, "accounts");
+  if (!answered.data.send) return okVoid("Noted: not in Tally. Its number is free — confirm this bill again either way.");
+  const res = await recordTallyBill(user, got.rows, got.lineIds, answered.data.send, "", "Recorded from Tally:");
+  if (!res.ok) return res;
+  await markMadeIn(got.rows.map((r) => r.id), "tally", null);
+  await tellBilled(got.rows, res.invoiceNo ?? answered.data.send.number);
+  return res;
+}
+
+async function markMadeIn(requestIds: string[], madeIn: "tally" | "hand", handReason: string | null) {
+  await db.update(erpBillRequests).set({ madeIn, handReason }).where(inArray(erpBillRequests.id, requestIds));
 }
 
 /* --------------------------------------- step 5: asking Accounts for the bill */
@@ -2449,30 +2524,46 @@ export async function startBills(user: ErpContext["user"], requestIds: string[])
  * invoice (Bill together).
  */
 export async function confirmBills(user: ErpContext["user"], requestIds: string[], values: Record<string, string>): Promise<Result> {
-  const rows = await openRequestsById(requestIds);
-  if (rows.length !== requestIds.length || rows.some((r) => !isOpenRequest(r.status)))
-    return err("One of these requests is no longer open: it was confirmed, sent back or withdrawn. Reload and look again.", "conflict");
-  const other = rows.find((r) => r.status === "in_progress" && r.startedById && r.startedById !== user.id);
-  if (other) return err(`Order ${other.orderNo}'s bill is being made by somebody else.`, "conflict");
-  const lineIds = (await db.select({ id: erpOrders.id }).from(erpOrders).where(inArray(erpOrders.orderNo, rows.map((r) => r.orderNo)))).map((r) => r.id);
-  if (!lineIds.length) return err("That order no longer exists.", "not_found");
-  /* With bills made in Tally from here, only a Mylac bill (no GST, not in this Tally) still takes a typed number. */
-  let invoiceNo = text(values.invoiceNo) ?? "";
-  let res: Result;
-  const inTally = (await getConfig())["tally.createBills"] && !isMylacBill((await linesOfRequests(lineIds)));
-  if (inTally) {
+  const got = await openRequestsFor(user, requestIds);
+  if ("ok" in got) return got;
+  const { rows, lineIds } = got;
+  const config = await getConfig();
+  const mylac = isMylacBill(await linesOfRequests(lineIds));
+  /* Two ways in (docs/agents/tally.md, "Two ways to confirm"): the tab the person chose, else the default. */
+  const mode = values.mode === "tally" || values.mode === "hand" ? values.mode : config["tally.createBills"] && !mylac ? "tally" : "hand";
+  if (mode === "tally") {
+    if (mylac) return err("A Mylac bill (no GST) is not in this Tally company: make it there by hand and type its number.", "rule_violation");
     const r = await confirmInTally(user, rows, lineIds, values);
     if (!r.ok) return r;
-    invoiceNo = r.invoiceNo ?? invoiceNo;
-    res = r;
-  } else {
-    res = await doBill(accountsCtx(user), lineIds, values, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
-    if (!res.ok) return res;
+    await markMadeIn(rows.map((x) => x.id), "tally", null);
+    await tellBilled(rows, r.invoiceNo ?? "");
+    return r;
   }
-  const asked = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
-  const nos = rows.map((r) => r.orderNo);
-  await tell(asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${invoiceNo}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
+
+  /* BY HAND: Accounts made it in Tally and type its number. */
+  const reason = mylac ? { text: values.handReason ? readHandReasonText(values) : "Mylac bill" } : readHandReason(values.handReason, values.handReasonOther, config["tally.createBills"]);
+  if ("error" in reason) return fieldErr("handReason", reason.error);
+  const date = text(values.invoiceDate) ?? "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const late = handDateRefusal(date, calendarDate(new Date()));
+    if (late) return fieldErr("invoiceDate", late);
+  }
+  const typed = text(values.invoiceNo) ?? "";
+  const invoiceNo = typed && !mylac ? spellTypedNumber(typed, billPrefix(String(config["tally.billNumberFormat"] ?? ""), /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : calendarDate(new Date()))) : typed;
+  const held = handNumberRefusal(invoiceNo, rows.map((r) => r.id), await unfinishedSends());
+  if (held) return fieldErr("invoiceNo", held);
+  const res = await doBill(accountsCtx(user), lineIds, { ...values, invoiceNo }, { requests: { ids: rows.map((r) => r.id), app: "accounts" } });
+  if (!res.ok) return res;
+  await markMadeIn(rows.map((x) => x.id), "hand", reason.text);
+  if (reason.text) await erpAudit(accountsCtx(user), "erp.order.billByHand", "erp_order_no", rows.map((r) => r.orderNo).join(","), null, { invoiceNo, reason: reason.text }, "accounts");
+  await tellBilled(rows, invoiceNo);
   return res;
+}
+
+/** A reason on a Mylac bill, where it was given anyway. */
+function readHandReasonText(values: Record<string, string>): string | null {
+  const r = readHandReason(values.handReason, values.handReasonOther, false);
+  return "error" in r ? null : r.text;
 }
 
 /** The live lines of these order lines' orders — to tell a Mylac bill before deciding how to confirm it. */

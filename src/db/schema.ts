@@ -14359,8 +14359,13 @@ export const erpBillRequests = pgTable(
     /** The Tally invoice it was confirmed with — a copy for the history; the order's own columns are the truth. */
     tallyBillNo: text("tally_bill_no"),
     invoiceDate: date("invoice_date"),
+    /** 0394: how it was confirmed — `tally` (MahekOne created the voucher) or `hand` (Accounts made it there and typed its number). Null before. */
+    madeIn: text("made_in"),
+    /** 0394: why by hand, where Create in Tally was the default — "Tally not reachable", "Other: …". */
+    handReason: text("hand_reason"),
   },
   (t) => [
+    check("erp_bill_requests_made_in_check", sql`${t.madeIn} is null or ${t.madeIn} in ('tally', 'hand')`),
     index("erp_bill_requests_order_idx").on(t.orderNo, t.requestedAt.desc()),
     index("erp_bill_requests_open_idx").on(t.status).where(sql`${t.status} in ('requested', 'in_progress')`),
     uniqueIndex("erp_bill_requests_one_open").on(t.orderNo).where(sql`${t.status} in ('requested', 'in_progress')`),

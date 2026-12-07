@@ -1203,10 +1203,21 @@ export const SETTINGS = [
     key: "tally.createBills",
     type: "boolean",
     category: "payments",
-    label: "Confirm creates the bill in Tally",
+    label: "Confirm opens on Create in Tally",
     description:
-      "On, Confirm on Bills to make in Tally creates the Sales voucher in Tally itself, numbered next in the series, and records the bill here with that number — nobody types a bill into Tally or a number into MahekOne. If Tally cannot be reached, nothing is billed. Off, Accounts make the bill in Tally by hand and type its number, as before.",
+      "Confirm on Bills to make in Tally always offers both: Create in Tally (MahekOne makes the Sales voucher with the next number and records the bill with it) and Made it in Tally myself (Accounts make it there and type its number). On, it opens on Create in Tally, and making one by hand asks why. It opens on the hand tab anyway when Tally was offline on its last read, a name is not linked, or the bill is Mylac. Off, it opens on the hand tab and asks no reason.",
     default: true,
+  },
+  {
+    key: "tally.onlineWithinMinutes",
+    type: "integer",
+    category: "payments",
+    label: "Tally counts as online for (minutes) after a good read",
+    description:
+      "Bills to make in Tally shows Tally online when it was read successfully this recently, and older than that as last read at a time. It is only a hint: Create in Tally asks Tally itself. Tally is read every 30 minutes in office hours, so 45 allows one late read.",
+    default: 45,
+    min: 5,
+    max: 1440,
   },
   {
     key: "tally.billNumberFormat",
@@ -2535,6 +2546,25 @@ export const SETTINGS = [
    * not just the CRM's — it is a property of the text box rather than of an
    * app, and this is the only settings surface there is.
    */
+  {
+    key: "ai.provider",
+    type: "text",
+    category: "voice",
+    label: "Which AI answers first",
+    description:
+      "Anthropic (Claude) or OpenAI, for every assistant that reads, writes or answers in words: the call and visit assistants, task drafting, Ask the CRM, Ask the docs, the ERP's readers and Ask, lead and bank-statement scans, price-list and Hire document reads. If the chosen one has no key or cannot answer, the other is asked. Hearing (voice to text), live voice interviews and search embeddings stay on OpenAI or Sarvam: Anthropic does not offer them. Meetings and the Price Desk keep their own choice. Keys are on Admin Console → Integrations.",
+    default: "anthropic",
+    options: ["anthropic", "openai"],
+  },
+  {
+    key: "ai.anthropicModel",
+    type: "text",
+    category: "voice",
+    label: "Claude model",
+    description:
+      "The Claude model every assistant uses when Anthropic answers. Each assistant's own model setting names the OpenAI model it uses when OpenAI answers.",
+    default: "claude-sonnet-5-5",
+  },
   {
     key: "voice.enabled",
     type: "boolean",
@@ -7863,6 +7893,7 @@ export type Config = {
   "tally.amountTolerancePaise": number;
   "tally.expectedByHour": number;
   "tally.createBills": boolean;
+  "tally.onlineWithinMinutes": number;
   "tally.billNumberFormat": string;
   "tally.billVoucherType": string;
   "tally.salesLedger": string;
@@ -7988,6 +8019,8 @@ export type Config = {
   "pricing.ai.enabled": boolean;
   "pricing.ai.openaiModel": string;
   "pricing.ai.anthropicModel": string;
+  "ai.provider": "anthropic" | "openai";
+  "ai.anthropicModel": string;
   "meetings.ai.enabled": boolean;
   "meetings.ai.provider": "anthropic" | "openai";
   "meetings.ai.anthropicModel": string;

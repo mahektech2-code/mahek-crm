@@ -1,8 +1,7 @@
 import "server-only";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateObject } from "ai";
 import { z } from "zod";
-import { readSecret } from "@/lib/secrets";
+import { aiModels, firstAnswer } from "@/lib/ai-model";
 import type { ParsedPriceList } from "./price-list-parse";
 
 /* ---------------------------------------------------------------------------
@@ -128,18 +127,18 @@ export type VisionOutcome =
  * misread one digit looks exactly like one that has not.
  */
 export async function readWithVision(bytes: Uint8Array, contentType: string): Promise<VisionOutcome> {
-  const key = await readSecret("openai.apiKey");
-  if (!key) {
+  const models = await aiModels(VISION_MODEL);
+  if (!models.length) {
     return {
       error:
-        "This file has no text in it, so it has to be read by a model, and no OpenAI key is set. Add one in Admin Console → Integrations, or upload a PDF that was exported rather than scanned.",
+        "This file has no text in it, so it has to be read by a model, and no Anthropic or OpenAI key is set. Add one in Admin Console → Integrations, or upload a PDF that was exported rather than scanned.",
     };
   }
 
-  const client = createOpenAI({ apiKey: key });
   try {
-    const result = await generateObject({
-      model: client(VISION_MODEL),
+    const answered = await firstAnswer("Price list vision read", models, (m) => generateObject({
+      model: m.model,
+      providerOptions: m.providerOptions,
       schema: VisionSchema,
       abortSignal: AbortSignal.timeout(120_000),
       system:
@@ -153,10 +152,11 @@ export async function readWithVision(bytes: Uint8Array, contentType: string): Pr
           ],
         },
       ],
-    });
+    }));
+    if (!answered) return { error: "The model could not read this file." };
 
     const { parsePackColumn, parseRupees } = await import("./price-list-parse");
-    const o = result.object;
+    const o = answered.value.object;
     const columns = o.columns.map((c, colIndex) => ({ colIndex, ...parsePackColumn(c.sizeLabel, c.packLabel) }));
     const rows = o.rows.map((r, rowIndex) => ({
       rowIndex,
@@ -204,7 +204,7 @@ export async function readWithVision(bytes: Uint8Array, contentType: string): Pr
         // A model read is never better than "worth checking", whatever it says.
         confidence: Math.min(70, rows.length ? 70 : 20),
       },
-      model: VISION_MODEL,
+      model: answered.model.id,
     };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "The model could not read this file." };

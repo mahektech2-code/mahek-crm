@@ -2703,6 +2703,13 @@
       "when": 1796627854625,
       "tag": "0393_tally_create_bills_on",
       "breakpoints": true
+    },
+    {
+      "idx": 387,
+      "version": "7",
+      "when": 1796627954625,
+      "tag": "0394_bill_made_in",
+      "breakpoints": true
     }
   ]
 }

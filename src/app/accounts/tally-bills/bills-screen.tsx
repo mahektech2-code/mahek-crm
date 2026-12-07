@@ -8,7 +8,8 @@ import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { money, shortDate, stamp } from "@/lib/format";
 import { waitedText } from "@/lib/erp/engines/bill-request";
-import { confirmBillAction, linkTallyItemAction, linkTallyPartyAction, sendBackBillAction, startBillAction, tallyBillPreviewAction } from "@/lib/actions/bill-requests";
+import { answerTallyBillAction, checkTallyBillAction, confirmBillAction, linkTallyItemAction, linkTallyPartyAction, sendBackBillAction, startBillAction, tallyBillPreviewAction } from "@/lib/actions/bill-requests";
+import { HAND_REASONS, type HandReason, type TallyReach } from "@/lib/tally/manual-bill";
 import type { BillToMake, BillsToMake } from "@/lib/services/bill-request-service";
 
 /* ---------------------------------------------------------------------------
@@ -29,7 +30,7 @@ const TONE_TEXT = { ok: "text-muted", warn: "text-warn-ink", late: "text-danger"
 /** The order in the ERP, for somebody who holds it. */
 const orderHref = (orderNo: number) => `/erp/orders?view=billRequested&q=${orderNo}`;
 
-export function BillsScreen({ data, me, erp, today, inTally }: { data: BillsToMake; me: string; erp: boolean; today: string; inTally: boolean }) {
+export function BillsScreen({ data, me, erp, today, inTally, reach }: { data: BillsToMake; me: string; erp: boolean; today: string; inTally: boolean; reach: TallyReach }) {
   const router = useRouter();
   const { run } = useToast();
   const [chip, setChip] = React.useState<Chip>("all");
@@ -62,13 +63,16 @@ export function BillsScreen({ data, me, erp, today, inTally }: { data: BillsToMa
 
   return (
     <section className="mx-auto w-full max-w-(--container-measure) px-6 pt-6 pb-10" aria-labelledby="bills-to-make">
-      <h1 id="bills-to-make" className="mb-1 text-2xl font-semibold text-ink">
-        Bills to make in Tally
-      </h1>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+        <h1 id="bills-to-make" className="text-2xl font-semibold text-ink">
+          Bills to make in Tally
+        </h1>
+        <ReachChip reach={reach} />
+      </div>
       <p className="mb-4 text-[13px] text-muted">
         {inTally
-          ? "Orders the factory has asked to be billed. Press Confirm: MahekOne creates the bill in Tally with the next number and records it here. Until you confirm it the order is not billed."
-          : "Orders the factory has asked to be billed. Press Start, make the bill in Tally, then Confirm it here with the invoice number. Until you confirm it the order is not billed."}
+          ? "Orders the factory has asked to be billed. Press Confirm: create it in Tally with the next number, or — if Tally can’t be reached — make it there yourself and type its number. Until you confirm it the order is not billed."
+          : "Orders the factory has asked to be billed. Press Start, make the bill in Tally, then Confirm it here with the invoice number — or let MahekOne create it in Tally from the dialog. Until you confirm it the order is not billed."}
       </p>
 
       <div className="mb-4 grid grid-cols-2 overflow-hidden rounded-card border border-line bg-surface sm:grid-cols-4">
@@ -222,7 +226,6 @@ export function BillsScreen({ data, me, erp, today, inTally }: { data: BillsToMa
           key={confirming.join(",")}
           rows={confirming.map((id) => byId.get(id)).filter((r): r is BillToMake => !!r)}
           today={today}
-          inTally={inTally}
           onClose={() => setConfirming(null)}
           onSendBack={() => {
             setSending(confirming);
@@ -266,15 +269,42 @@ function Pill({ tone, children }: { tone: "success" | "brand" | "muted"; childre
 
 type Preview = Extract<Awaited<ReturnType<typeof tallyBillPreviewAction>>, { ok: true }>["data"];
 
-function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { rows: BillToMake[]; today: string; inTally: boolean; onClose: () => void; onSendBack: () => void; onDone: () => void }) {
+const REASONS: Array<{ code: HandReason; label: string }> = (["offline", "unlinked", "already", "other"] as const).map((code) => ({ code, label: HAND_REASONS[code] }));
+
+/** How Tally looked on its last read, in a few words — on the list and in the dialog. Only a hint: Create asks Tally itself. */
+export function ReachChip({ reach }: { reach: TallyReach }) {
+  const at = reach.at ? stamp(reach.at) : null;
+  const [tone, words] =
+    reach.state === "online"
+      ? (["bg-success-soft text-success", `Tally online · read ${at}`] as const)
+      : reach.state === "offline"
+        ? (["bg-danger-soft text-danger", `Tally offline since ${at}`] as const)
+        : reach.state === "stale"
+          ? (["bg-warn-soft text-warn-ink", `Tally last read ${at}`] as const)
+          : (["bg-canvas text-muted", "Tally not read yet"] as const);
+  return (
+    <span className={cx("inline-block rounded-full px-2.5 py-0.5 text-[12px] font-medium whitespace-nowrap", tone)} title={reach.error ?? undefined}>
+      ● {words}
+    </span>
+  );
+}
+
+/**
+ * CONFIRM, TWO WAYS (docs/agents/tally.md, "Two ways to confirm"). Create in
+ * Tally makes the voucher; Made it in Tally myself records one Accounts made
+ * there. It opens on the tab the preview chose (`openingTab`), and on neither
+ * while a send for this bill has no answer — then Check Tally, or the
+ * person's own look at the office PC, settles it first. The PDF and what was
+ * typed survive switching tabs.
+ */
+function ConfirmDialog({ rows, today, onClose, onSendBack, onDone }: { rows: BillToMake[]; today: string; onClose: () => void; onSendBack: () => void; onDone: () => void }) {
   const { run } = useToast();
-  /* With bills made in Tally from here, the dialog first asks what the voucher would carry. */
   const [preview, setPreview] = React.useState<Preview | null>(null);
   const [previewErr, setPreviewErr] = React.useState("");
   const [reload, setReload] = React.useState(0);
   const ids = rows.map((r) => r.requestId).join(",");
   React.useEffect(() => {
-    if (!inTally || !ids) return;
+    if (!ids) return;
     let live = true;
     tallyBillPreviewAction(ids.split(",")).then((res) => {
       if (!live) return;
@@ -286,11 +316,12 @@ function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { 
     return () => {
       live = false;
     };
-  }, [inTally, ids, reload]);
-  const creates = inTally && !!preview && !preview.mylac;
-  const missing = creates && preview?.links ? (preview.links.party.ledger ? 0 : 1) + preview.links.items.filter((i) => i.problem).length : 0;
+  }, [ids, reload]);
   const first = rows[0];
   const found = rows.length === 1 ? first?.found : null;
+  const [chosen, setChosen] = React.useState<"tally" | "hand" | null>(null);
+  const [reasonChosen, setReasonChosen] = React.useState<HandReason | null>(null);
+  const [other, setOther] = React.useState("");
   const [invoiceNo, setInvoiceNo] = React.useState(found?.number ?? "");
   const [invoiceDate, setInvoiceDate] = React.useState(found?.date ?? today);
   const [file, setFile] = React.useState<{ id: string; name: string } | null>(null);
@@ -300,6 +331,16 @@ function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { 
   if (!first) return null;
   const total = rows.reduce((s, r) => s + r.totalPaise, 0);
   const nos = rows.map((r) => r.orderNo).join(" + ");
+
+  /* The tab: the person's choice, else the preview's; "settle" overrides both until the unanswered send is settled. */
+  const opening = preview?.opening ?? null;
+  const settle = opening?.tab === "settle";
+  const mylac = !!preview?.mylac;
+  const tab: "tally" | "hand" | null = settle || !opening ? null : mylac ? "hand" : (chosen ?? (opening.tab === "tally" ? "tally" : "hand"));
+  const reason = reasonChosen ?? opening?.reason ?? null;
+  const reasonNeeded = !!preview?.createDefault && !mylac;
+  const missing = preview?.links ? (preview.links.party.ledger ? 0 : 1) + preview.links.items.filter((i) => i.problem).length : 0;
+  const offline = preview?.reach.state === "offline";
 
   async function upload(f: File | undefined) {
     if (!f) return;
@@ -320,21 +361,65 @@ function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { 
   }
 
   async function save() {
+    if (!tab) return;
     setSaving(true);
     try {
-      const ok = await run(confirmBillAction(rows.map((r) => r.requestId), { invoiceNo, invoiceDate, invoiceFile: file?.id ?? null }));
-      if (ok.ok) onDone();
+      const res = await run(
+        confirmBillAction(rows.map((r) => r.requestId), {
+          mode: tab,
+          invoiceNo,
+          invoiceDate,
+          invoiceFile: file?.id ?? null,
+          handReason: tab === "hand" ? reason : null,
+          handReasonOther: tab === "hand" && reason === "other" ? other : null,
+        }),
+      );
+      if (res.ok) return onDone();
+      if (tab !== "tally") return;
+      /* Tally out of reach: nothing was billed — the hand tab, everything kept, says why. */
+      if (/could not be reached/.test(res.error)) {
+        setChosen("hand");
+        setReasonChosen("offline");
+      }
+      /* No answer mid-send, or a voucher standing in Tally alone: the preview now shows Check Tally. */
+      if (/did not answer|WAS created in Tally/.test(res.error)) setReload((n) => n + 1);
     } finally {
       setSaving(false);
     }
   }
 
+  async function settleWith(p: Promise<{ ok: boolean }>) {
+    setSaving(true);
+    try {
+      const res = await run(p as ReturnType<typeof checkTallyBillAction>);
+      if (!res.ok) return;
+      if (res.message?.startsWith("Not in Tally") || res.message?.startsWith("Noted")) setReload((n) => n + 1);
+      else onDone();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const tabButton = (t: "tally" | "hand", title: string, sub: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === t}
+      onClick={() => setChosen(t)}
+      disabled={saving}
+      className={cx("px-3.5 py-2.5 text-left font-semibold", tab === t ? (t === "tally" ? "bg-brand text-white" : "bg-ink text-white") : "bg-surface text-ink hover:bg-canvas")}
+    >
+      {title}
+      <span className={cx("block text-[12px] font-normal", tab === t ? "opacity-90" : "text-muted")}>{sub}</span>
+    </button>
+  );
+
   return (
     <Modal
       open
       onClose={onClose}
-      width={760}
-      title={`Confirm the Tally bill · order${rows.length === 1 ? "" : "s"} ${nos} · ${first.billingName}`}
+      width={780}
+      title={`Confirm the bill · order${rows.length === 1 ? "" : "s"} ${nos} · ${first.billingName}`}
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <Button variant="dangerOutline" onClick={onSendBack} disabled={saving}>
@@ -342,14 +427,28 @@ function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { 
           </Button>
           <span className="inline-flex gap-2">
             <Button onClick={onClose} disabled={saving}>
-              Cancel
+              {settle ? "Close" : "Cancel"}
             </Button>
-            {creates ? (
-              <Button variant="success" onClick={save} disabled={saving || uploading || missing > 0 || !!preview?.refusal}>
-                {saving ? "Creating in Tally…" : "Create in Tally & confirm"}
+            {settle ? (
+              <Button variant="primary" onClick={() => settleWith(checkTallyBillAction(rows.map((r) => r.requestId)))} disabled={saving}>
+                {saving ? "Looking in Tally…" : "Check Tally"}
+              </Button>
+            ) : tab === "tally" ? (
+              <Button
+                variant="success"
+                onClick={save}
+                disabled={saving || uploading || missing > 0 || !!preview?.refusal}
+                title={missing > 0 ? "Link the names above first, or make it in Tally by hand" : preview?.refusal ?? undefined}
+              >
+                {saving ? "Creating in Tally…" : offline ? "Try Create in Tally" : "Create in Tally & confirm"}
               </Button>
             ) : (
-              <Button variant="success" onClick={save} disabled={saving || uploading || !invoiceNo.trim() || !invoiceDate || (inTally && !preview)}>
+              <Button
+                variant="success"
+                onClick={save}
+                disabled={saving || uploading || !tab || !invoiceNo.trim() || !invoiceDate || !!preview?.refusal || (reasonNeeded && !reason) || (reason === "other" && !other.trim())}
+                title={!invoiceNo.trim() ? "Type the Tally invoice number" : reasonNeeded && !reason ? "Say why this one is made by hand" : undefined}
+              >
                 {saving ? "Confirming…" : "Confirm bill"}
               </Button>
             )}
@@ -357,15 +456,39 @@ function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { 
         </div>
       }
     >
-      <p className="mb-3 text-[13px] text-muted">
-        Asked by {[...new Set(rows.map((r) => r.requestedBy ?? "the factory"))].join(", ")} · {stamp(first.requestedAt)}
-        {rows.map((r) => r.note).filter(Boolean).length ? ` · “${rows.map((r) => r.note).filter(Boolean).join("; ")}”` : ""}
-      </p>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-[13px] text-muted">
+          Asked by {[...new Set(rows.map((r) => r.requestedBy ?? "the factory"))].join(", ")} · {stamp(first.requestedAt)}
+          {rows.map((r) => r.note).filter(Boolean).length ? ` · “${rows.map((r) => r.note).filter(Boolean).join("; ")}”` : ""}
+        </p>
+        {preview ? <ReachChip reach={preview.reach} /> : null}
+      </div>
+
+      {!preview && !previewErr ? <p className="mb-3 text-[13px] text-muted">Looking at what this bill needs in Tally…</p> : null}
+      {previewErr ? <p className="mb-3 text-[13px] text-danger">{previewErr}</p> : null}
+
+      {settle && preview?.openSend ? (
+        <SettleSend send={preview.openSend} busy={saving} onAnswer={(v) => settleWith(answerTallyBillAction(rows.map((r) => r.requestId), v))} />
+      ) : null}
+
+      {tab ? (
+        <div role="tablist" aria-label="How this bill is made" className={cx("mb-3 grid overflow-hidden rounded-card border border-line-strong", mylac ? "grid-cols-1" : "grid-cols-2")}>
+          {mylac ? null : tabButton("tally", "Create in Tally", "MahekOne makes the voucher with the next number")}
+          {tabButton("hand", "Made it in Tally myself", "Type its number, attach the PDF")}
+        </div>
+      ) : null}
+      {mylac && tab ? <p className="mb-3 text-[12.5px] text-muted">No GST on these lines, so this is a Mylac bill — not in this Tally company. Make it there and type its number.</p> : null}
+      {tab === "hand" && offline && !mylac ? (
+        <p className="mb-3 rounded-card border border-warn-line bg-warn-soft px-3.5 py-2.5 text-[13px] text-warn-ink">
+          <b>Tally can’t be reached</b>{preview?.reach.at ? ` (offline since ${stamp(preview.reach.at)})` : ""}. Make the bill in Tally on the office PC and type its number here — billing doesn’t wait for the connection.
+        </p>
+      ) : null}
+
       <div className="overflow-hidden rounded-card border border-line">
         <table className="w-full border-collapse text-[13px]">
           <thead>
             <tr className="bg-ink text-left text-[12px] text-white">
-              <th className="px-3 py-2 font-medium">What to bill in Tally</th>
+              <th className="px-3 py-2 font-medium">{tab === "tally" ? "What goes in the voucher" : "What to bill in Tally"}</th>
               <th className="px-3 py-2 text-right font-medium">Cans</th>
               <th className="px-3 py-2 text-right font-medium">Rate</th>
               <th className="px-3 py-2 text-right font-medium">Disc.</th>
@@ -405,48 +528,138 @@ function ConfirmDialog({ rows, today, inTally, onClose, onSendBack, onDone }: { 
         </table>
       </div>
 
-      {inTally && !preview && !previewErr ? <p className="mt-3 text-[13px] text-muted">Checking the Tally names this bill needs…</p> : null}
-      {previewErr ? <p className="mt-3 text-[13px] text-danger">{previewErr}</p> : null}
-      {preview?.refusal ? <p className="mt-3 rounded-card border border-danger bg-danger-soft/40 px-4 py-2.5 text-[13px] text-danger">{preview.refusal}</p> : null}
-      {creates && preview?.links ? (
-        <TallyNames links={preview.links} customerId={preview.customerId ?? ""} billingName={first.billingName} onLinked={() => setReload((n) => n + 1)} />
+      {preview?.refusal ? (
+        <p className="mt-3 rounded-card border border-danger bg-danger-soft/40 px-4 py-2.5 text-[13px] text-danger">
+          {preview.refusal} <span className="text-body">Neither way confirms this — send it back to the factory with the reason.</span>
+        </p>
       ) : null}
 
-      {!creates && found ? (
-        <div className="mt-3 rounded-card border-2 border-success bg-success-soft/50 px-4 py-2.5 text-[13px]">
-          <b className="text-success">✓ Found in Tally</b> {found.number} · {shortDate(found.date)} · {found.party ?? first.billingName} · {money(found.amountPaise)}
-          <div className="text-[12.5px] text-body">Same customer and total. The number and date below are filled in from it; check them before confirming.</div>
-        </div>
+      {tab === "tally" && preview?.links ? (
+        <>
+          <TallyNames links={preview.links} customerId={preview.customerId ?? ""} billingName={first.billingName} onLinked={() => setReload((n) => n + 1)} />
+          {missing > 0 ? (
+            <p className="mt-2 text-[12.5px] text-muted">
+              Link {missing === 1 ? "it" : "them"} once and every later bill uses the link — or{" "}
+              <button
+                type="button"
+                className="font-medium text-ink underline"
+                onClick={() => {
+                  setChosen("hand");
+                  setReasonChosen("unlinked");
+                }}
+              >
+                make this one in Tally by hand
+              </button>
+              .
+            </p>
+          ) : (
+            <p className="mt-2 text-[12.5px] text-muted">It gets the next number in {preview.prefix}…, dated today.</p>
+          )}
+        </>
       ) : null}
 
-      {creates ? null : (
-      <div className="mt-3 grid grid-cols-2 gap-3">
-        {preview?.mylac ? <p className="col-span-2 text-[12.5px] text-muted">No GST on these lines, so this is a Mylac bill — not in this Tally company. Make it as before and type its number.</p> : null}
-        <label className="block text-[13px] font-medium text-ink">
-          Tally invoice no.
-          <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal" />
+      {tab === "hand" ? (
+        <>
+          {found ? (
+            <div className="mt-3 rounded-card border-2 border-success bg-success-soft/50 px-4 py-2.5 text-[13px]">
+              <b className="text-success">✓ Found in Tally</b> {found.number} · {shortDate(found.date)} · {found.party ?? first.billingName} · {money(found.amountPaise)}
+              <div className="text-[12.5px] text-body">Same customer and total. The number and date below are filled in from it; check them before confirming.</div>
+            </div>
+          ) : null}
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <label className="block text-[13px] font-medium text-ink">
+              Tally invoice no.
+              <input
+                value={invoiceNo}
+                onChange={(e) => setInvoiceNo(e.target.value)}
+                placeholder={mylac || !preview ? "" : `${preview.prefix}2204, or just 2204`}
+                className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal"
+              />
+            </label>
+            <label className="block text-[13px] font-medium text-ink">
+              Invoice date
+              <input type="date" value={invoiceDate} max={today} onChange={(e) => setInvoiceDate(e.target.value)} className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal" />
+            </label>
+          </div>
+          {reasonNeeded ? (
+            <fieldset className="mt-3">
+              <legend className="mb-1.5 text-[13px] font-medium text-ink">Why by hand this time</legend>
+              <div className="flex flex-wrap gap-2">
+                {REASONS.map((r) => (
+                  <label key={r.code} className={cx("cursor-pointer rounded-full border px-3 py-1.5 text-[13px]", reason === r.code ? "border-brand bg-brand-soft text-brand-deep" : "border-line-strong text-body")}>
+                    <input type="radio" name="hand-reason" className="sr-only" checked={reason === r.code} onChange={() => setReasonChosen(r.code)} />
+                    {r.label}
+                  </label>
+                ))}
+              </div>
+              {reason === "other" ? (
+                <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="What happened" aria-label="The other reason" className="mt-2 h-9 w-full rounded-control border border-line-strong bg-surface px-3 text-[13px]" />
+              ) : null}
+            </fieldset>
+          ) : null}
+        </>
+      ) : null}
+
+      {tab ? (
+        <label className="mt-3 block text-[13px] font-medium text-ink">
+          Invoice PDF <span className="font-normal text-muted">({tab === "tally" ? "optional now — add it after the e-invoice is made in Tally" : "the checker needs it; it can be added later from the order"})</span>
+          <span className="mt-1 flex h-12 cursor-pointer items-center gap-2.5 rounded-card border border-dashed border-line-strong bg-canvas px-3.5 font-normal text-body">
+            {uploading ? "Uploading…" : file ? `✓ ${file.name}` : "Choose the Tally invoice PDF or a photo of it"}
+            <input type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => upload(e.target.files?.[0])} />
+          </span>
+          {upErr ? <span className="mt-1 block font-normal text-danger">{upErr}</span> : null}
         </label>
-        <label className="block text-[13px] font-medium text-ink">
-          Invoice date
-          <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-3 font-normal" />
-        </label>
-      </div>
-      )}
-      <label className="mt-3 block text-[13px] font-medium text-ink">
-        Invoice PDF <span className="font-normal text-muted">(the checker needs it; it can be added later from the order)</span>
-        <span className="mt-1 flex h-12 cursor-pointer items-center gap-2.5 rounded-card border border-dashed border-line-strong bg-canvas px-3.5 font-normal text-body">
-          {uploading ? "Uploading…" : file ? `✓ ${file.name}` : "Choose the Tally invoice PDF or a photo of it"}
-          <input type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => upload(e.target.files?.[0])} />
-        </span>
-        {upErr ? <span className="mt-1 block font-normal text-danger">{upErr}</span> : null}
-      </label>
-      <p className="mt-3 text-[12.5px] text-muted">
-        {creates ? <>MahekOne creates the Sales voucher in Tally dated today with the next bill number, then records it here. The e-invoice and e-way bill are still made in Tally. </> : null}
-        After you confirm, the order shows <b className="text-success">Billed</b>, its amount is added to what {first.billingName} owes, and somebody else checks the invoice before the goods leave.
-      </p>
+      ) : null}
+      {tab ? (
+        <p className="mt-3 text-[12.5px] text-muted">
+          {tab === "tally" ? <>MahekOne creates the Sales voucher in Tally, then records it here. The e-invoice and e-way bill are still made in Tally. </> : <>Checked on Confirm: the number is on no other party’s bill and not held by a bill being created in Tally; the date is not after today. </>}
+          After you confirm, the order shows <b className="text-success">Billed</b>, its amount is added to what {first.billingName} owes, and somebody else checks the invoice before the goods leave.
+        </p>
+      ) : null}
     </Modal>
   );
 }
+
+/** A send for this bill got no answer: settle it before either tab, so the bill is never made twice. */
+function SettleSend({ send, busy, onAnswer }: { send: NonNullable<Preview["openSend"]>; busy: boolean; onAnswer: (v: "in" | "out") => void }) {
+  const unanswered = send.status === "sending" || send.status === "unknown";
+  return (
+    <div className="mb-3 flex flex-col gap-3 text-[13px]">
+      <div className="rounded-card border-2 border-danger bg-danger-soft/50 px-4 py-3">
+        <b className="block text-[14px] text-danger">
+          {unanswered ? `Sent ${send.number} to Tally at ${stamp(send.at)} — no answer came back.` : `${send.number} is in Tally for this bill, but not recorded here yet.`}
+        </b>
+        <span className="text-body">
+          {unanswered
+            ? "Tally may or may not have made it. Until that is settled this bill can’t be confirmed either way — a second voucher or a typed number could make the same bill twice."
+            : "Check Tally records it under that number."}
+        </span>
+      </div>
+      <p className="text-body">
+        <b className="text-ink">Check Tally</b> reads Tally’s list now: if {send.number} is there, the bill is recorded with it; if not, the send made nothing and both ways open again.
+      </p>
+      {unanswered ? (
+        <>
+          <p className="text-body">
+            <b className="text-ink">Tally still not answering?</b> Look on the office PC, then say what you saw — it is recorded with your name:
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button disabled={busy} onClick={() => onAnswer("in")} className="h-auto! flex-col items-start! py-2.5 text-left">
+              <b className="text-ink">It IS in Tally</b>
+              <span className="text-[12px] font-normal text-muted">Record {send.number} on this bill</span>
+            </Button>
+            <Button disabled={busy} onClick={() => onAnswer("out")} className="h-auto! flex-col items-start! py-2.5 text-left">
+              <b className="text-ink">It is NOT in Tally</b>
+              <span className="text-[12px] font-normal text-muted">Free the number, then confirm either way</span>
+            </Button>
+          </div>
+          <p className="text-[12.5px] text-muted">If a later read finds {send.number} after all, Accounts → Tally shows it as a voucher with no bill here.</p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 
 /** The Tally names the voucher will carry, and a box to link each one that is missing — once, remembered for every bill after. */
 function TallyNames({ links, customerId, billingName, onLinked }: { links: NonNullable<Preview["links"]>; customerId: string; billingName: string; onLinked: () => void }) {

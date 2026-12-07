@@ -89,6 +89,7 @@ export const PAGE_TABS: Record<string, Array<{ slug: string; label: string }>> =
     { slug: "margins", label: "Margins" },
   ],
   ai: [
+    { slug: "model", label: "Which AI" },
     { slug: "dictation", label: "Dictation" },
     { slug: "call-assistant", label: "Call assistant" },
     { slug: "assistants", label: "Other assistants" },
@@ -260,6 +261,7 @@ const RULES: Rule[] = [
     tab: "dictation",
     group: "The microphone",
   },
+  { test: /^ai\.(provider|anthropicModel)$/, page: "ai", tab: "model", group: "Claude or OpenAI" },
   { test: /^voice\./, page: "ai", tab: "dictation" },
   { test: /^callIntel\./, page: "ai", tab: "call-assistant" },
   { test: /^docsAsk\./, page: "ai", tab: "assistants", group: "Ask the docs" },

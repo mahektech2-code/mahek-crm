@@ -167,7 +167,7 @@ const LABELS: Record<SecretName, string> = {
 const USED_FROM: Record<SecretName, string> = {
   "sarvam.apiKey": "Dictation uses it from the next recording.",
   "openai.apiKey": "Dictation uses it from the next recording.",
-  "anthropic.apiKey": "The next price change checked on the Price Desk is reviewed by it as well as by OpenAI.",
+  "anthropic.apiKey": "Claude answers every AI assistant from the next request (Settings → AI → Which AI), reads meetings, and reviews prices on the Price Desk beside OpenAI.",
   "msg91.authKey": "Nothing uses it — WhatsApp goes through Wati.",
   "wati.apiToken":
     "WhatsApp sending uses it from the next message — but only while the founder has the service switched on. The webhook address changes with it, so paste the new one into Wati.",

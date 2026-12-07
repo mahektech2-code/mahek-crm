@@ -1,8 +1,7 @@
 import "server-only";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
+import { aiAvailable, aiModels, firstAnswer } from "@/lib/ai-model";
 import { z } from "zod";
-import { readSecret } from "@/lib/secrets";
 import { getConfig } from "@/lib/config/store";
 import {
   guessTaskLink,
@@ -46,30 +45,26 @@ import type { CampaignDetail } from "@/lib/services/task-campaign-service";
 export async function taskAiAvailable(): Promise<boolean> {
   const config = await getConfig();
   if (config["taskIntel.enabled"] === false) return false;
-  return Boolean(await readSecret("openai.apiKey"));
+  return aiAvailable();
 }
 
 async function ask<S extends z.ZodTypeAny>(label: string, system: string, prompt: string, schema: S): Promise<z.infer<S> | null> {
   const config = await getConfig();
   if (config["taskIntel.enabled"] === false) return null;
-  const key = await readSecret("openai.apiKey");
-  if (!key) return null;
-  try {
-    const client = createOpenAI({ apiKey: key });
+  const models = await aiModels(String(config["taskIntel.model"] || "gpt-5-mini"));
+  const answered = await firstAnswer(label, models, async (m) => {
     const result = await generateText({
-      model: client(String(config["taskIntel.model"] || "gpt-5-mini")),
+      model: m.model,
       system,
       prompt,
       output: Output.object({ schema }),
-      providerOptions: { openai: { reasoningEffort: "low" } },
+      providerOptions: m.providerOptions,
       maxRetries: 1,
       abortSignal: AbortSignal.timeout(60_000),
     });
     return result.output as z.infer<S>;
-  } catch (e) {
-    console.error(`${label}: OpenAI read failed:`, e instanceof Error ? e.message : e);
-    return null;
-  }
+  });
+  return answered?.value ?? null;
 }
 
 const TYPE_LIST = TASK_FIELD_TYPES.map((t) => `- ${t}: ${TASK_FIELD_TYPE_LABELS[t].label} — ${TASK_FIELD_TYPE_LABELS[t].hint}`).join("\n");
