@@ -40,43 +40,6 @@ export function lineEligibility(l: { freightTerm: string | null; litres: number 
   return { ok: true };
 }
 
-/** An LR's freight type and whose money it is, in the words the To pay list prints. */
-export function freightResponsibility(term: string | null): { type: string; payer: string } {
-  const k = freightKey(term);
-  if (k === "paid") return { type: "Paid", payer: "Mahek Pays" };
-  if (k === "to_pay") return { type: "To Pay", payer: "Customer Pays" };
-  if (k === "tbb") return { type: "TBB", payer: "Not a Mahek expense" };
-  return { type: "Not set", payer: "Not known" };
-}
-
-export type DuplicateCandidate = { id: string; name: string; lrNo: string; transporter: string; vehicleNo: string; dispatchOn: string; amountPaise: number; litres: number; parties: string };
-
-/**
- * Bills that LOOK like one another — a warning for a person, never a refusal.
- * Same transporter, and: an LR number in common; or the same vehicle, day and
- * amount; or the same parties, litres and amount.
- */
-export function possibleDuplicates(bills: DuplicateCandidate[]): Map<string, string[]> {
-  const word = (v: string) => v.replace(/\s+/g, "").toLowerCase();
-  const lrs = (v: string) => v.split(/[\/,&+]/).map((x) => word(x).replace(/^0+/, "")).filter(Boolean);
-  const out = new Map<string, string[]>();
-  bills.forEach((a, i) => {
-    for (const b of bills.slice(i + 1)) {
-      if (word(a.transporter) !== word(b.transporter)) continue;
-      const mine = new Set(lrs(a.lrNo));
-      const money = a.amountPaise === b.amountPaise;
-      const same =
-        lrs(b.lrNo).some((x) => mine.has(x)) ||
-        (money && word(a.vehicleNo) === word(b.vehicleNo) && a.dispatchOn === b.dispatchOn) ||
-        (money && a.litres === b.litres && word(a.parties) === word(b.parties));
-      if (!same) continue;
-      out.set(a.id, [...(out.get(a.id) ?? []), b.name]);
-      out.set(b.id, [...(out.get(b.id) ?? []), a.name]);
-    }
-  });
-  return out;
-}
-
 /** The split itself: the bill over the ticked lines, by litres. */
 export function splitBill(amountPaise: number, lines: { orderId: string; litres: number | null }[]): Allocation {
   return allocateByLitres(
