@@ -53,6 +53,10 @@ export type NavCounts = {
   payoutsOverdue: number;
   /** Bank lines nobody has matched, marked or set aside. */
   bankToDo: number;
+  /** Bills the factory asked for that Accounts have not confirmed. */
+  tallyBills: number;
+  /** The oldest of them has waited past the red limit. */
+  tallyBillsUrgent: boolean;
 };
 
 const SHORTCUTS = [
@@ -130,6 +134,7 @@ export function AccountsShell({
           urgent: counts.ordersUrgent,
         },
         { href: "/accounts/approvals/held", label: "Orders on hold", icon: "approve", badge: counts.ordersHeld, urgent: counts.ordersHeld > 0 },
+        { href: "/accounts/tally-bills", label: "Bills to make in Tally", icon: "bill", badge: counts.tallyBills, urgent: counts.tallyBillsUrgent },
         /* RETIRED by the Order Hub: an order with its order number is not
            changed, so nothing new arrives here. Shown only while requests
            sent before it are still waiting to be decided. */

@@ -683,6 +683,9 @@ export const attachmentParentEnum = pgEnum("attachment_parent", [
   /** A scan of a Locker asset — a licence, a policy, an agreement. Read by
       whoever may open that asset's category in the Locker (lib/locker/access.ts). */
   "locker_asset",
+  /** A file a meeting was read from — the PDF, scan or document uploaded on
+      the Meetings app. Read by whoever holds Meetings (lib/meetings/service.ts). */
+  "meeting",
 ]);
 
 /**
@@ -727,6 +730,8 @@ export const appIdEnum = pgEnum("app_id", [
   "studio",
   /** Locker — the company's licences, policies, contracts, subscriptions and the password vault. */
   "locker",
+  /** Meetings — notes and transcripts read by AI into summaries and suggested tasks. */
+  "meetings",
 ]);
 
 /* --------------------------------------------------------- §2 configuration */
@@ -14319,6 +14324,56 @@ export const erpOrderReviews = pgTable(
   ],
 );
 
+/* ---- 0389: the Bill requested step. See "Bill requested" in docs/agents/erp.md. ---- */
+
+/**
+ * A BILL ASKED OF ACCOUNTS, one row per order per request. The factory does
+ * not make the bill: it presses Request bill on a Ready order, Accounts make
+ * the bill in Tally and confirm it here with the invoice number, and only then
+ * is the order billed (`erp_order_details`). The row is the request's whole
+ * story — who asked, who started it, who confirmed it or sent it back and why
+ * — and is never deleted; a later request for the same order is a new row.
+ *
+ * Status: requested (waiting for Accounts) · in_progress (somebody in
+ * Accounts pressed Start) · billed (confirmed; the order is billed) ·
+ * sent_back (Accounts need something fixed, `reason` says what) · withdrawn
+ * (the factory took it back before Accounts started). One OPEN request
+ * (requested or in_progress) per order, enforced by the partial unique index.
+ */
+export const erpBillRequests = pgTable(
+  "erp_bill_requests",
+  {
+    id: text("id").primaryKey(),
+    orderNo: integer("order_no").notNull(),
+    status: text("status").notNull().default("requested"),
+    note: text("note"),
+    requestedById: text("requested_by_id").references(() => users.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    startedById: text("started_by_id").references(() => users.id),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    /** Who confirmed, sent back or withdrew it, and when. */
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Why Accounts sent it back. */
+    reason: text("reason"),
+    /** The Tally invoice it was confirmed with — a copy for the history; the order's own columns are the truth. */
+    tallyBillNo: text("tally_bill_no"),
+    invoiceDate: date("invoice_date"),
+    /** 0394: how it was confirmed — `tally` (MahekOne created the voucher) or `hand` (Accounts made it there and typed its number). Null before. */
+    madeIn: text("made_in"),
+    /** 0394: why by hand, where Create in Tally was the default — "Tally not reachable", "Other: …". */
+    handReason: text("hand_reason"),
+  },
+  (t) => [
+    check("erp_bill_requests_made_in_check", sql`${t.madeIn} is null or ${t.madeIn} in ('tally', 'hand')`),
+    index("erp_bill_requests_order_idx").on(t.orderNo, t.requestedAt.desc()),
+    index("erp_bill_requests_open_idx").on(t.status).where(sql`${t.status} in ('requested', 'in_progress')`),
+    uniqueIndex("erp_bill_requests_one_open").on(t.orderNo).where(sql`${t.status} in ('requested', 'in_progress')`),
+    check("erp_bill_requests_status_check", sql`${t.status} in ('requested', 'in_progress', 'billed', 'sent_back', 'withdrawn')`),
+  ],
+);
+export type ErpBillRequest = typeof erpBillRequests.$inferSelect;
+
 /* ---- 0292: customer order tracking. See "## Customer order tracking" in AGENTS.md. ---- */
 
 /**
@@ -18974,6 +19029,148 @@ export const taskTransfers = pgTable(
   ],
 );
 
+/**
+ * A COVER: one person's work handed to others for a span of days, for any
+ * reason — leave (linked to an HRMS request, whose dates it then follows),
+ * training, travel, a project. A manager sets it. While it runs, the work
+ * goes where its rules and per-task picks say, and the rest to the main
+ * cover; when it ends, what is unfinished goes back (or stays, as chosen).
+ * Rules are pure in lib/tasks/covers.ts; reads and the start/end in
+ * lib/tasks/cover-service.ts; writes in lib/actions/task-covers.ts.
+ */
+export const taskCovers = pgTable(
+  "task_covers",
+  {
+    id: text("id").primaryKey(),
+    awayId: text("away_id")
+      .notNull()
+      .references(() => users.id),
+    createdById: text("created_by_id")
+      .notNull()
+      .references(() => users.id),
+    /** leave · sick · training · travel · project · role_change · other */
+    reason: text("reason").notNull(),
+    /** Words of its own — what "other" is, or anything else worth saying. */
+    reasonNote: text("reason_note"),
+    /** A line for the people covering. */
+    note: text("note"),
+    /** The HRMS leave it follows, where it is for one. */
+    hrmsLeaveId: text("hrms_leave_id").references(() => hrmsLeaveRequests.id, { onDelete: "set null" }),
+    startsOn: date("starts_on").notNull(),
+    /** Null: until somebody ends it. */
+    endsOn: date("ends_on"),
+    mainCoverId: text("main_cover_id")
+      .notNull()
+      .references(() => users.id),
+    moveLate: boolean("move_late").notNull().default(true),
+    redirectNew: boolean("redirect_new").notNull().default(true),
+    followAuto: boolean("follow_auto").notNull().default(true),
+    tellManager: boolean("tell_manager").notNull().default(true),
+    /** back · keep · ask — what happens to what is unfinished when it ends. */
+    onEnd: text("on_end").notNull().default("back"),
+    /** scheduled · active · ended · cancelled */
+    status: text("status").notNull().default("scheduled"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedById: text("ended_by_id").references(() => users.id),
+    endNote: text("end_note"),
+    /** For `ask`: set once somebody has decided, after it ended. */
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("task_covers_away_idx").on(t.awayId, t.status),
+    index("task_covers_live_idx").on(t.status, t.startsOn).where(sql`status in ('scheduled','active')`),
+    index("task_covers_leave_idx").on(t.hrmsLeaveId),
+    check("task_covers_reason", sql`${t.reason} in ('leave','sick','training','travel','project','role_change','other')`),
+    check("task_covers_status", sql`${t.status} in ('scheduled','active','ended','cancelled')`),
+    check("task_covers_on_end", sql`${t.onEnd} in ('back','keep','ask')`),
+    check("task_covers_dates", sql`${t.endsOn} is null or ${t.endsOn} >= ${t.startsOn}`),
+    check("task_covers_not_self", sql`${t.awayId} <> ${t.mainCoverId}`),
+  ],
+);
+
+/**
+ * A cover's rules, applied in `position` order before the main cover: every
+ * task of an app, about a customer, from a routine, or of a kind goes to
+ * `to_id` — null keeps it with the person who is away.
+ */
+export const taskCoverRules = pgTable(
+  "task_cover_rules",
+  {
+    id: text("id").primaryKey(),
+    coverId: text("cover_id")
+      .notNull()
+      .references(() => taskCovers.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    /** app · customer · routine · kind */
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    toId: text("to_id").references(() => users.id),
+  },
+  (t) => [index("task_cover_rules_cover_idx").on(t.coverId, t.position), check("task_cover_rules_kind", sql`${t.kind} in ('app','customer','routine','kind')`)],
+);
+
+/**
+ * One task's (or one routine's) own destination under a cover — the
+ * task-by-task step. A pick beats every rule. Null `to_id` keeps it with the
+ * person who is away.
+ */
+export const taskCoverPicks = pgTable(
+  "task_cover_picks",
+  {
+    coverId: text("cover_id")
+      .notNull()
+      .references(() => taskCovers.id, { onDelete: "cascade" }),
+    /** task · routine */
+    refKind: text("ref_kind").notNull(),
+    refId: text("ref_id").notNull(),
+    toId: text("to_id").references(() => users.id),
+  },
+  (t) => [primaryKey({ name: "task_cover_picks_pk", columns: [t.coverId, t.refKind, t.refId] }), check("task_cover_picks_kind", sql`${t.refKind} in ('task','routine')`)],
+);
+
+/**
+ * Every task a cover moved, and what became of it. A move is LIVE until it
+ * is settled — sent back, kept, done by the cover, or moved on by somebody
+ * else — and one task has at most one live move, which is what the task's
+ * "Covering Rakesh" mark and its return are read from.
+ */
+export const taskCoverMoves = pgTable(
+  "task_cover_moves",
+  {
+    id: text("id").primaryKey(),
+    coverId: text("cover_id")
+      .notNull()
+      .references(() => taskCovers.id, { onDelete: "cascade" }),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    fromId: text("from_id")
+      .notNull()
+      .references(() => users.id),
+    toId: text("to_id")
+      .notNull()
+      .references(() => users.id),
+    /** main · rule · pick · new · routine · auto — why it went where it did. */
+    why: text("why").notNull(),
+    movedAt: timestamp("moved_at", { withTimezone: true }).notNull().defaultNow(),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    /** returned · kept · done · moved_on · cancelled */
+    outcome: text("outcome"),
+    /** When the cover's manager was told it went late — once. */
+    lateToldAt: timestamp("late_told_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("task_cover_moves_live_key").on(t.taskId).where(sql`settled_at is null`),
+    index("task_cover_moves_cover_idx").on(t.coverId),
+    index("task_cover_moves_to_idx").on(t.toId).where(sql`settled_at is null`),
+    check("task_cover_moves_why", sql`${t.why} in ('main','rule','pick','new','routine','auto')`),
+    check("task_cover_moves_settled", sql`(${t.settledAt} is null) = (${t.outcome} is null)`),
+  ],
+);
+
 /* ---------------------------------------------------------------- STUDIO */
 /*
  * The Studio: a personalised festival or promotional poster for a lead or a
@@ -19870,9 +20067,10 @@ export type StudioActivity = typeof studioActivities.$inferSelect;
 
 /* ------------------------------------------------------------------- Tally */
 /*
- * TALLY, READ-ONLY. TallyPrime on the office PCs is reached over Tailscale
- * and read every half hour while the PCs are on (docs/agents/tally.md). These
- * three tables are Tally's own word, kept apart from `bills` and `customers`:
+ * TALLY. TallyPrime on the office PCs is reached over Tailscale and read
+ * every half hour while the PCs are on (docs/agents/tally.md); the one write
+ * is a Sales voucher when Accounts confirm a bill (`tally_bill_writes`). The
+ * read tables are Tally's own word, kept apart from `bills` and `customers`:
  * nothing here writes to the ledger, and nothing in the ledger is derived from
  * here. They exist so Accounts can see Tally and compare it with MahekOne.
  */
@@ -19969,3 +20167,261 @@ export const tallyVouchers = pgTable(
   ],
 );
 export type TallyVoucher = typeof tallyVouchers.$inferSelect;
+
+/**
+ * A Tally stock item as Tally last said it — read with the ledgers so a
+ * product can be linked to the exact name a Sales voucher must carry
+ * (docs/agents/tally.md, "Creating the bill in Tally").
+ */
+export const tallyStockItems = pgTable(
+  "tally_stock_items",
+  {
+    guid: text("guid").notNull(),
+    company: text("company").notNull(),
+    name: text("name").notNull(),
+    parent: text("parent"),
+    /** The unit a voucher line is counted in ("Can"), and the box it packs into. */
+    baseUnit: text("base_unit"),
+    altUnit: text("alt_unit"),
+    /** Base units per alternate unit: 6 for "6 Can = 1 Box". */
+    perAltUnit: doublePrecision("per_alt_unit"),
+    alterId: bigint("alter_id", { mode: "number" }),
+    hash: text("hash").notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.company, t.guid] }), index("tally_stock_items_name_idx").on(t.name)],
+);
+export type TallyStockItem = typeof tallyStockItems.$inferSelect;
+
+/**
+ * WHICH TALLY STOCK ITEM A PRODUCT IS. Set once by Accounts (or found by an
+ * exact name) and used by every voucher MahekOne creates. A name, because a
+ * Sales voucher names its items — but kept here, beside the product's id,
+ * rather than compared on the product's own name every time.
+ */
+export const tallyItemLinks = pgTable("tally_item_links", {
+  productId: text("product_id")
+    .primaryKey()
+    .references(() => products.id, { onDelete: "cascade" }),
+  itemName: text("item_name").notNull(),
+  /** Null when it was an exact name match nobody had to choose. */
+  linkedById: text("linked_by_id").references(() => users.id),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** WHICH TALLY LEDGER A CUSTOMER IS billed to — by GSTIN when exactly one ledger carries it, else chosen by Accounts. */
+export const tallyPartyLinks = pgTable("tally_party_links", {
+  customerId: text("customer_id")
+    .primaryKey()
+    .references(() => customers.id, { onDelete: "cascade" }),
+  ledgerName: text("ledger_name").notNull(),
+  linkedById: text("linked_by_id").references(() => users.id),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * EVERY SALES VOUCHER MAHEKONE SENT TO TALLY, and what became of it. Written
+ * BEFORE the voucher is sent, so a send that timed out — Tally may or may not
+ * have made it — is on record and the next Confirm looks for it in Tally
+ * instead of making a second bill.
+ *
+ * `sending` → `created` (Tally said so) → `recorded` (the bill is here too).
+ * `failed`: Tally refused it, nothing was made. `unknown`: no answer, look in
+ * Tally. `unrecorded`: made in Tally but the bill could not be saved here —
+ * the one a person must act on.
+ */
+export const tallyBillWrites = pgTable(
+  "tally_bill_writes",
+  {
+    id: text("id").primaryKey(),
+    requestIds: text("request_ids").array().notNull(),
+    orderNos: integer("order_nos").array().notNull(),
+    company: text("company").notNull(),
+    host: text("host").notNull(),
+    voucherNumber: text("voucher_number").notNull(),
+    voucherDate: date("voucher_date").notNull(),
+    totalPaise: bigint("total_paise", { mode: "number" }).notNull(),
+    status: text("status").notNull(),
+    /** What was sent and what Tally answered, for whoever has to look. */
+    request: text("request").notNull(),
+    response: text("response"),
+    error: text("error"),
+    createdById: text("created_by_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("tally_bill_writes_status_idx").on(t.status, t.createdAt.desc()), /* One number, one voucher — except one Tally refused, whose number is free again. */
+    uniqueIndex("tally_bill_writes_number_idx").on(t.company, t.voucherNumber).where(sql`status <> 'failed'`)],
+);
+export type TallyBillWrite = typeof tallyBillWrites.$inferSelect;
+
+/* ===========================================================================
+ * MEETINGS — notes, transcripts and files read by AI into a summary, the
+ * decisions, the action items and SUGGESTED TASKS. A suggestion is never a
+ * task: it waits in Tasks › Suggested until somebody allowed to adds it,
+ * edits it or dismisses it, and the task it becomes keeps the meeting and the
+ * line it came from. Rules in lib/meetings/rules.ts (pure), reads in
+ * lib/meetings/service.ts, writes in lib/actions/meetings.ts, the reading
+ * itself in lib/meetings/reader.ts. See docs/agents/meetings.md.
+ * ========================================================================= */
+
+export const meetings = pgTable(
+  "meetings",
+  {
+    id: text("id").primaryKey(),
+    /** MTG-0001 — from `meeting_ref_seq`, never reused. */
+    ref: text("ref").notNull(),
+    title: text("title").notNull(),
+    /** What kind of meeting (lib/meetings/rules.ts MEETING_KINDS). */
+    kind: text("kind").notNull().default("internal"),
+    heldOn: date("held_on").notNull(),
+    /** The person typed the title or the date when logging it, so AI keeps it rather than its own reading. */
+    titleGiven: boolean("title_given").notNull().default(false),
+    dateGiven: boolean("date_given").notNull().default(false),
+    /** "HH:MM", 24-hour, where known. */
+    startsAt: text("starts_at"),
+    durationMin: integer("duration_min"),
+    place: text("place"),
+    /** Where the words came from: pasted, an uploaded file, or a link's text. */
+    sourceKind: text("source_kind").notNull(),
+    sourceName: text("source_name"),
+    sourceUrl: text("source_url"),
+    /** Every word the meeting was read from, as it arrived. */
+    rawText: text("raw_text").notNull().default(""),
+    /** reading → read, or failed. Whether it needs review is DERIVED from its suggestions. */
+    aiState: text("ai_state").notNull().default("reading"),
+    /** How far the reading has got (lib/meetings/rules.ts READ_STAGES), for the dialog's progress. */
+    aiStage: smallint("ai_stage").notNull().default(0),
+    aiError: text("ai_error"),
+    aiProvider: text("ai_provider"),
+    aiModel: text("ai_model"),
+    aiMs: integer("ai_ms"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    summary: text("summary"),
+    decisions: jsonb("decisions").$type<string[]>().notNull().default([]),
+    risks: jsonb("risks").$type<string[]>().notNull().default([]),
+    questions: jsonb("questions").$type<string[]>().notNull().default([]),
+    topics: jsonb("topics").$type<string[]>().notNull().default([]),
+    createdById: text("created_by_id").notNull().references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("meetings_ref_key").on(t.ref),
+    index("meetings_held_idx").on(t.heldOn.desc()),
+    check("meetings_source_kind", sql`${t.sourceKind} in ('paste','upload','link')`),
+    check("meetings_ai_state", sql`${t.aiState} in ('reading','read','failed')`),
+    check("meetings_starts_at", sql`${t.startsAt} is null or ${t.startsAt} ~ '^[0-2][0-9]:[0-5][0-9]$'`),
+  ],
+);
+export type Meeting = typeof meetings.$inferSelect;
+
+/** Who was there: a name as the meeting said it, and the account it is, where the directory is sure. */
+export const meetingPeople = pgTable(
+  "meeting_people",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: smallint("seq").notNull(),
+    name: text("name").notNull(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** What they did there, in a word or two ("Chair", "Accounts"). */
+    role: text("role"),
+  },
+  (t) => [index("meeting_people_meeting_idx").on(t.meetingId, t.seq), index("meeting_people_user_idx").on(t.userId)],
+);
+
+/** The meeting's words, one line each — a speaker's turn, or a paragraph of notes. */
+export const meetingLines = pgTable(
+  "meeting_lines",
+  {
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    /** "00:14:32" or "10:05" as written, where the line carried one. */
+    at: text("at"),
+    speaker: text("speaker"),
+    body: text("body").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.meetingId, t.seq] })],
+);
+
+/** What the meeting said somebody would do — the record, whether or not it became a suggestion. */
+export const meetingActions = pgTable(
+  "meeting_actions",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: smallint("seq").notNull(),
+    body: text("body").notNull(),
+    whoName: text("who_name"),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    lineSeq: integer("line_seq"),
+  },
+  (t) => [index("meeting_actions_meeting_idx").on(t.meetingId, t.seq)],
+);
+
+/**
+ * A task AI thinks the meeting gave somebody. Pending until a person decides:
+ * added (and then `task_id` is the task it became), or dismissed.
+ */
+export const meetingSuggestions = pgTable(
+  "meeting_suggestions",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    seq: smallint("seq").notNull(),
+    title: text("title").notNull(),
+    note: text("note"),
+    /** Who it is for, where the directory is sure of the name; null until somebody picks. */
+    assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    /** The name as the meeting said it. */
+    assigneeName: text("assignee_name"),
+    /** The app the task is filed under (lib/tasks/rules.ts TASK_FILE_APPS). */
+    app: text("app").notNull().default("tasks"),
+    priority: text("priority").notNull().default("normal"),
+    dueDate: date("due_date").notNull(),
+    dueTime: text("due_time"),
+    /** The words it came from, and the line they are on. */
+    quote: text("quote"),
+    lineSeq: integer("line_seq"),
+    confidence: text("confidence").notNull().default("medium"),
+    status: text("status").notNull().default("pending"),
+    taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Somebody changed what AI wrote before deciding. */
+    edited: boolean("edited").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("meeting_suggestions_meeting_idx").on(t.meetingId, t.seq),
+    index("meeting_suggestions_pending_idx").on(t.dueDate).where(sql`status = 'pending'`),
+    index("meeting_suggestions_assignee_idx").on(t.assigneeId, t.status),
+    check("meeting_suggestions_status", sql`${t.status} in ('pending','added','dismissed')`),
+    check("meeting_suggestions_priority", sql`${t.priority} in ('urgent','high','normal','low')`),
+    check("meeting_suggestions_confidence", sql`${t.confidence} in ('high','medium','low')`),
+    check("meeting_suggestions_due_time", sql`${t.dueTime} is null or ${t.dueTime} ~ '^[0-2][0-9]:[0-5][0-9]$'`),
+    check("meeting_suggestions_decided", sql`(${t.status} = 'pending') = (${t.decidedAt} is null)`),
+  ],
+);
+export type MeetingSuggestion = typeof meetingSuggestions.$inferSelect;
+
+/** A file the meeting was read from. Text files keep their text here; a PDF, image or document is also stored as an attachment. */
+export const meetingFiles = pgTable(
+  "meeting_files",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+    filename: text("filename").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    attachmentId: text("attachment_id").references(() => attachments.id, { onDelete: "set null" }),
+    text: text("text"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("meeting_files_meeting_idx").on(t.meetingId)],
+);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTallyText, ledgersRequest, parseCompanies, parseLedgers, parseVouchers, pickCompany, tallyAmountToPaise, tallyDate, tallyError, vouchersRequest } from "./xml";
+import { decodeTallyText, ledgersRequest, parseCompanies, parseLedgers, parseStockItems, parseVouchers, pickCompany, stockItemsRequest, tallyAmountToPaise, tallyDate, tallyError, vouchersRequest } from "./xml";
 
 test("amounts become paise without a float in between", () => {
   assert.equal(tallyAmountToPaise("45189.00"), 4518900);
@@ -57,6 +57,17 @@ test("requests pin the company, escaped, and are read-only", () => {
   assert.match(r, /<SVCURRENTCOMPANY>A &amp; B &lt;1&gt;<\/SVCURRENTCOMPANY>/);
   assert.match(r, /<TALLYREQUEST>Export<\/TALLYREQUEST>/);
   assert.doesNotMatch(ledgersRequest(), /SVCURRENTCOMPANY/);
-  assert.doesNotMatch(r + ledgersRequest(), /Import/);
+  assert.doesNotMatch(r + ledgersRequest() + stockItemsRequest(), /Import/);
   assert.equal(tallyError("<RESPONSE><LINEERROR>Could not find Report &apos;X&apos;!</LINEERROR></RESPONSE>"), "Could not find Report 'X'!");
+});
+
+test("stock items: the exact name, the can, and how many to a box", () => {
+  const xml =
+    "<ROWS><I><G>g1</G><A>7</A><N>Nano Thinner - 5 Liter (6 Can/Box)</N><P>&#4; Primary</P><U>Can</U><X>Box</X><D>6</D></I>" +
+    "<I><G>g2</G><A></A><N>Astar M245 Thinner - 1 Liter (Loose)</N><P>Thinners</P><U>Can</U><X>&#4; Not Applicable</X><D>1</D></I>" +
+    "<I><G></G><N>no guid</N></I></ROWS>";
+  assert.deepEqual(parseStockItems(xml), [
+    { guid: "g1", alterId: 7, name: "Nano Thinner - 5 Liter (6 Can/Box)", parent: null, baseUnit: "Can", altUnit: "Box", perAltUnit: 6 },
+    { guid: "g2", alterId: null, name: "Astar M245 Thinner - 1 Liter (Loose)", parent: "Thinners", baseUnit: "Can", altUnit: null, perAltUnit: null },
+  ]);
 });

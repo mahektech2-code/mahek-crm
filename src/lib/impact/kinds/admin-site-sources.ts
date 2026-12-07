@@ -46,4 +46,7 @@ export const ADMIN_SITE_SOURCES: Record<string, () => Promise<ImpactSource>> = {
 
   /* Tasks: a task deleted by whoever gave it. */
   "task-delete": () => import("./tasks").then((m) => m.taskDeleteImpact),
+
+  /* Meetings: a meeting deleted by whoever logged it, or a Meetings admin. */
+  "meeting-delete": () => import("./meetings").then((m) => m.meetingDeleteImpact),
 };

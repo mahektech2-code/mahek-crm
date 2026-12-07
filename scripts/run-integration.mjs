@@ -78,6 +78,9 @@ const files = [
   "src/lib/tasks/automations.integration.test.ts",
   "src/lib/tasks/permissions.integration.test.ts",
   "src/lib/tasks/lists.integration.test.ts",
+  "src/lib/tasks/covers.integration.test.ts",
+  // Meetings: who may add a suggested task, two Adds make one, Undo, the queue after a failed re-read.
+  "src/lib/meetings/meetings.integration.test.ts",
   "src/lib/crm-accounts-impact.test.ts",
   // Expense reimbursements settle one month each: the payment, its limit, and the migration.
   "src/lib/expense-payout-months.test.ts",
@@ -102,6 +105,8 @@ const files = [
   "src/lib/order-change.test.ts",
   // "Add another order" on a customer record: judged against the exact pending order clicked.
   "src/lib/add-another-order.test.ts",
+  // A TeleCRM TO is editable by its taker until Accounts decide it, refused on the server after.
+  "src/lib/my-order-edit.test.ts",
   // The products on an order: the one reading every CRM screen shares.
   "src/lib/order-products.test.ts",
   // A field payment's remainder is on account once, not twice.

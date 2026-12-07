@@ -99,6 +99,10 @@ npm run jobs -- place-tree-import --dry-run
 npm run jobs -- place-tree-import          # write it — idempotent
 npm run jobs -- resolve-typed-places       # place shops the review never saw,
                            # from their sheet text (also runs nightly)
+npm run jobs -- territory-places-backfill --dry-run
+                           # every allocated town and district that has no
+                           # node in `places` — without one it matches nothing
+npm run jobs -- territory-places-backfill  # create them, then the typed pass
 npm run jobs:prod:sheets -- customer-master-sync
                            # the same against prod: .env.local FIRST for the
                            # Google credentials, .env.prod.local SECOND so its
@@ -292,6 +296,17 @@ share. A name lives in ONE place — HRMS for a linked person — and
 copies on customers' seats. Admin → Manage access → Rename is the account-side
 door. `identity-by-id.test.ts` fails the build on a name-keyed lookup.
 
+**A model is asked for through `aiModels()`, never by opening a client.**
+`lib/ai-model.ts` gives the models a request may use, in order — Claude and
+OpenAI, whichever `ai.provider` puts first — and `firstAnswer` tries them in
+turn, so an account out of credit costs a fallback and not an assistant. A
+feature keeps its own OpenAI model setting; `ai.anthropicModel` is the one
+Claude model. Hearing (voice to text), the live voice interview and search
+embeddings stay on OpenAI or Sarvam because Anthropic offers none of them;
+Meetings and the Price Desk keep their own provider settings. Structured
+answers on Claude use native structured output, never a forced tool call:
+current models refuse one with a 400.
+
 **Manager-only actions are checked server-side** in the action, not just
 disabled in the UI. Disabled buttons always carry a `title` saying why.
 
@@ -359,6 +374,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/delivery-proof.md` | signed copies, Mahek Vehicle, documents desk |
 | `docs/agents/customer-order-tracking.md` | /t/<token>, milestones, holds, invoice PDF |
 | `docs/agents/tasks.md` | tasks, routines, automations |
+| `docs/agents/meetings.md` | src/lib/meetings, /meetings, Tasks › Suggested, meeting AI reads |
 | `docs/agents/hire.md` | src/lib/hire |
 | `docs/agents/training.md` | src/lib/training, /hire/train, /learn, MCQ attempts, retraining |
 | `docs/agents/factory-app.md` | /factory, factory-mobile |
@@ -366,7 +382,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/website-cms.md` | website_content, review workflow |
 | `docs/agents/studio.md` | src/lib/studio |
 | `docs/agents/locker.md` | src/lib/locker |
-| `docs/agents/tally.md` | TallyPrime reads, tally_* tables, Tailscale to the office PCs |
+| `docs/agents/tally.md` | TallyPrime reads, creating the bill in Tally, tally_* tables, Tailscale to the office PCs |
 
 ## Branch names
 

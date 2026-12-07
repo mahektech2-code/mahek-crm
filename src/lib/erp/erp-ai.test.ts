@@ -7,6 +7,7 @@
  *
  * Needs `mahekone_test` (npm run test:db). It truncates what it touches.
  */
+import { billIt } from "@/lib/erp/test-bill";
 import { placeOrder } from "./test-orders";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -127,7 +128,7 @@ before(async () => {
     orderIds.push(o.id);
     await ok(mod("orders").actions!.ready(a, o.id, {}));
     await ok(mod("orders").forms!.allocate(a, { lot: "FG1BH", qty: String(qty) }, [], o.id));
-    await ok(mod("orders").actions!.bill(a, o.id, { invoiceNo: `MMI/${qty}`, invoiceDate: ago(8 - i) }));
+    await ok(billIt(a, [o.id], { invoiceNo: `MMI/${qty}`, invoiceDate: ago(8 - i) }));
     await attachInvoicePdf(o.id, a.user.id);
     await ok(mod("orders").actions!.approveInvoice(a, o.id, {}));
     await ok(mod("orderDetails").actions!.verify(a, o.id, { date: ago(8 - i) }));

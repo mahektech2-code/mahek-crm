@@ -47,6 +47,10 @@ export const APP_ROUTES: ReadonlyArray<readonly [string, string]> = [
   /* The Locker's file uploads and exports: named by the path so scope is
      resolved for the Locker grant. */
   ["/api/locker", "locker"],
+  ["/meetings", "meetings"],
+  /* A meeting's uploads and files: named by the path so scope is resolved
+     for the Meetings grant. */
+  ["/api/meetings", "meetings"],
 ];
 
 export function appFor(pathname: string): string | null {

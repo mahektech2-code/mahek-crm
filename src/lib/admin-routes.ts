@@ -85,6 +85,7 @@ export const ADMIN_TABS = {
     { slug: "tasks", label: "Tasks" },
     { slug: "studio", label: "Studio" },
     { slug: "locker", label: "Locker" },
+    { slug: "meetings", label: "Meetings" },
     { slug: "access", label: "People & access" },
     { slug: "settings", label: "Settings & catalogue" },
     { slug: "signin", label: "Sign-ins" },

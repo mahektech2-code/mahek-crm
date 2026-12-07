@@ -71,7 +71,11 @@ export type TaskRow = {
   autoRule: string | null;
   /** While a routine's task is in its grace time: the moment it will be missed. Null otherwise. */
   graceUntil: string | null;
+  /** Held under somebody's cover: whose work it is, and when it goes back. Null otherwise. */
+  cover: TaskCoverMark | null;
 };
+
+export type TaskCoverMark = { coverId: string; forId: string; forName: string; endsOn: string | null; onEnd: string; running: boolean };
 
 export type TaskKind = "auto" | "routine" | "assigned" | "self";
 
@@ -188,7 +192,8 @@ export const TASK_COLUMNS = sql`
          t.proof_required, t.remark_required, t.checklist, t.closed_at, (t.closed_at at time zone ${APP_TIMEZONE})::date::text as closed_on, cl.name as closed_by_name, t.close_remark, t.created_at, t.routine_id, t.auto_rule,
          case when ${inGraceSql} then ${routineDeadlineSql} + make_interval(mins => ${GRACE_SQL}) end as grace_until,
          tr.id as tr_id, tr.from_id as tr_from, fu.name as tr_from_name, tr.to_id as tr_to, tu.name as tr_to_name,
-         tr.requested_by_id as tr_by, tr.reason as tr_reason, tr.created_at as tr_at`;
+         tr.requested_by_id as tr_by, tr.reason as tr_reason, tr.created_at as tr_at,
+         cm.cover_id as cv_id, cm.from_id as cv_from, cvu.name as cv_from_name, cv.ends_on::text as cv_ends, cv.on_end as cv_on_end, cv.status as cv_status`;
 
 /** The joins a task is read through: who it is for, who gave it, who closed it, the customer, a pending transfer. */
 export const TASK_FROM = sql`
@@ -199,7 +204,10 @@ export const TASK_FROM = sql`
     left join customers c on c.id = t.customer_id
     left join task_transfers tr on tr.task_id = t.id and tr.status = 'pending'
     left join users fu on fu.id = tr.from_id
-    left join users tu on tu.id = tr.to_id`;
+    left join users tu on tu.id = tr.to_id
+    left join task_cover_moves cm on cm.task_id = t.id and cm.settled_at is null
+    left join task_covers cv on cv.id = cm.cover_id
+    left join users cvu on cvu.id = cm.from_id`;
 
 const SELECT = sql`${TASK_COLUMNS} ${TASK_FROM}`;
 
@@ -235,6 +243,9 @@ export function toRow(r: Raw): TaskRow {
     autoRule: (r.auto_rule as string) ?? null,
     graceUntil: iso(r.grace_until),
     kind: r.auto_rule ? "auto" : r.routine_id ? "routine" : r.created_by_id !== r.assignee_id ? "assigned" : "self",
+    cover: r.cv_id
+      ? { coverId: String(r.cv_id), forId: String(r.cv_from), forName: String(r.cv_from_name), endsOn: (r.cv_ends as string) ?? null, onEnd: String(r.cv_on_end), running: r.cv_status === "active" }
+      : null,
     transfer: r.tr_id
       ? {
           id: String(r.tr_id),

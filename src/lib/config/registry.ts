@@ -31,6 +31,8 @@ export type SettingType = "integer" | "decimal" | "text" | "boolean" | "structur
 
 export type SettingCategory =
   | "queue"
+  /** How the Meetings app reads a meeting, and the defaults for a suggested task. */
+  | "meetings"
   /** The Ola Maps pool: how long a key refused for quota rests before it is tried again. */
   | "maps"
   | "buying-cycle"
@@ -1116,7 +1118,7 @@ export const SETTINGS = [
     category: "payments",
     label: "Read Tally",
     description:
-      "Every half hour MahekOne reads the ledgers and vouchers from TallyPrime on the office PCs, over Tailscale. Read-only: nothing is ever written to Tally. Off, the sync does nothing and says so.",
+      "Every half hour MahekOne reads the ledgers, vouchers and stock items from TallyPrime on the office PCs, over Tailscale. Reading writes nothing to Tally (only Confirm creates the bill in Tally does, and only when it is on). Off, the sync does nothing and says so.",
     default: true,
   },
   {
@@ -1196,6 +1198,125 @@ export const SETTINGS = [
     default: 12,
     min: 0,
     max: 23,
+  },
+  {
+    key: "tally.createBills",
+    type: "boolean",
+    category: "payments",
+    label: "Confirm opens on Create in Tally",
+    description:
+      "Confirm on Bills to make in Tally always offers both: Create in Tally (MahekOne makes the Sales voucher with the next number and records the bill with it) and Made it in Tally myself (Accounts make it there and type its number). On, it opens on Create in Tally, and making one by hand asks why. It opens on the hand tab anyway when Tally was offline on its last read, a name is not linked, or the bill is Mylac. Off, it opens on the hand tab and asks no reason.",
+    default: true,
+  },
+  {
+    key: "tally.onlineWithinMinutes",
+    type: "integer",
+    category: "payments",
+    label: "Tally counts as online for (minutes) after a good read",
+    description:
+      "Bills to make in Tally shows Tally online when it was read successfully this recently, and older than that as last read at a time. It is only a hint: Create in Tally asks Tally itself. Tally is read every 30 minutes in office hours, so 45 allows one late read.",
+    default: 45,
+    min: 5,
+    max: 1440,
+  },
+  {
+    key: "tally.billNumberFormat",
+    type: "text",
+    category: "payments",
+    label: "Bill number series",
+    description:
+      "The bill numbers MahekOne gives, with {fy} for the financial year — MMI/{fy}/ numbers bills MMI/26-27/2199, MMI/26-27/2200 … and starts again at 1 each April.",
+    default: "MMI/{fy}/",
+  },
+  {
+    key: "tally.billVoucherType",
+    type: "text",
+    category: "payments",
+    label: "Voucher type for bills",
+    description:
+      "The Tally voucher type a bill is created as, exactly as Tally names it.",
+    default: "Sales",
+  },
+  {
+    key: "tally.salesLedger",
+    type: "text",
+    category: "payments",
+    label: "Sales ledger",
+    description:
+      "The Tally ledger every bill line is sold into, exactly as Tally names it.",
+    default: "GST Sales",
+  },
+  {
+    key: "tally.cgstLedger",
+    type: "text",
+    category: "payments",
+    label: "CGST ledger",
+    description:
+      "Where the CGST half of a bill to a party in the company's own state goes.",
+    default: "CGST Outward",
+  },
+  {
+    key: "tally.sgstLedger",
+    type: "text",
+    category: "payments",
+    label: "SGST ledger",
+    description:
+      "Where the SGST half of a bill to a party in the company's own state goes.",
+    default: "SGST Outward",
+  },
+  {
+    key: "tally.igstLedger",
+    type: "text",
+    category: "payments",
+    label: "IGST ledger",
+    description:
+      "Where the GST of a bill to a party in another state goes.",
+    default: "IGST Outward",
+  },
+  {
+    key: "tally.roundOffLedger",
+    type: "text",
+    category: "payments",
+    label: "Round off ledger",
+    description:
+      "Where the bill's rounding to the rupee goes.",
+    default: "R/off",
+  },
+  {
+    key: "tally.freightLedger",
+    type: "text",
+    category: "payments",
+    label: "Freight ledger",
+    description:
+      "Where transport charged on a bill goes. Blank: a bill carrying transport is refused rather than created without it.",
+    default: "",
+  },
+  {
+    key: "tally.godown",
+    type: "text",
+    category: "payments",
+    label: "Godown",
+    description:
+      "The Tally godown bills are sold from.",
+    default: "Main Location",
+  },
+  {
+    key: "tally.batch",
+    type: "text",
+    category: "payments",
+    label: "Batch",
+    description:
+      "The Tally batch bill lines are taken from.",
+    default: "Primary Batch",
+  },
+  {
+    key: "tally.companyStateCode",
+    type: "text",
+    category: "payments",
+    label: "Company's GST state code",
+    description:
+      "The first two digits of the company's GSTIN: a party in the same state is billed CGST and SGST, any other IGST. 27 is Maharashtra.",
+    default: "27",
   },
   {
     key: "bankStatements.maxPdfMb",
@@ -2053,6 +2174,70 @@ export const SETTINGS = [
     default: "claude-sonnet-5-5",
   },
   {
+    key: "meetings.ai.enabled",
+    type: "boolean",
+    category: "meetings",
+    label: "Read meetings with AI",
+    description:
+      "On, a pasted or uploaded meeting is read by AI into its title, time, people, summary, decisions, action items and suggested tasks. Off, a meeting is saved with its words only and nothing is suggested. AI never adds a task: a suggestion waits in Tasks until somebody adds it.",
+    default: true,
+  },
+  {
+    key: "meetings.ai.provider",
+    type: "text",
+    category: "meetings",
+    label: "Which AI reads meetings",
+    description:
+      "Anthropic (Claude) or OpenAI. If the chosen one has no key or cannot answer, the other is asked. Keys are on Admin Console → Integrations.",
+    default: "anthropic",
+    options: ["anthropic", "openai"],
+  },
+  {
+    key: "meetings.ai.anthropicModel",
+    type: "text",
+    category: "meetings",
+    label: "Anthropic model for meetings",
+    description: "The Claude model that reads a meeting and answers Ask AI.",
+    default: "claude-sonnet-5-5",
+  },
+  {
+    key: "meetings.ai.openaiModel",
+    type: "text",
+    category: "meetings",
+    label: "OpenAI model for meetings",
+    description: "The OpenAI model that reads a meeting and answers Ask AI.",
+    default: "gpt-5-mini",
+  },
+  {
+    key: "meetings.suggest.dueDays",
+    type: "integer",
+    category: "meetings",
+    label: "Days to do a suggested task",
+    description: "When the meeting named no day, a suggested task is due this many days after the meeting. Whoever adds it can change it.",
+    default: 2,
+    min: 0,
+    max: 30,
+  },
+  {
+    key: "meetings.suggest.priority",
+    type: "text",
+    category: "meetings",
+    label: "Priority of a suggested task",
+    description: "When the meeting did not make it plain how urgent a task is.",
+    default: "normal",
+    options: ["urgent", "high", "normal", "low"],
+  },
+  {
+    key: "meetings.read.maxChars",
+    type: "integer",
+    category: "meetings",
+    label: "Longest meeting read",
+    description: "Characters of a meeting's text sent to AI. A longer transcript is read up to here and the screen says so.",
+    default: 200000,
+    min: 5000,
+    max: 600000,
+  },
+  {
     key: "pricing.overrides.reminderDays",
     type: "integer",
     category: "pricing",
@@ -2361,6 +2546,25 @@ export const SETTINGS = [
    * not just the CRM's — it is a property of the text box rather than of an
    * app, and this is the only settings surface there is.
    */
+  {
+    key: "ai.provider",
+    type: "text",
+    category: "voice",
+    label: "Which AI answers first",
+    description:
+      "Anthropic (Claude) or OpenAI, for every assistant that reads, writes or answers in words: the call and visit assistants, task drafting, Ask the CRM, Ask the docs, the ERP's readers and Ask, lead and bank-statement scans, price-list and Hire document reads. If the chosen one has no key or cannot answer, the other is asked. Hearing (voice to text), live voice interviews and search embeddings stay on OpenAI or Sarvam: Anthropic does not offer them. Meetings and the Price Desk keep their own choice. Keys are on Admin Console → Integrations.",
+    default: "anthropic",
+    options: ["anthropic", "openai"],
+  },
+  {
+    key: "ai.anthropicModel",
+    type: "text",
+    category: "voice",
+    label: "Claude model",
+    description:
+      "The Claude model every assistant uses when Anthropic answers. Each assistant's own model setting names the OpenAI model it uses when OpenAI answers.",
+    default: "claude-sonnet-5-5",
+  },
   {
     key: "voice.enabled",
     type: "boolean",
@@ -5377,6 +5581,28 @@ export const SETTINGS = [
     max: 100000,
   },
   {
+    key: "erp.billRequests.amberMinutes",
+    type: "integer",
+    category: "erp",
+    label: "Bill request waiting: amber after (minutes)",
+    description:
+      "On Accounts → Bills to make in Tally, a bill the factory asked for turns amber once it has waited this long without being confirmed. It changes nothing but the colour: the request stays where it is.",
+    default: 60,
+    min: 1,
+    max: 10080,
+  },
+  {
+    key: "erp.billRequests.redMinutes",
+    type: "integer",
+    category: "erp",
+    label: "Bill request waiting: red after (minutes)",
+    description:
+      "The same page turns a request red once it has waited this long, and the oldest waiting time at the top turns red with it. Read as the amber limit if it is set lower.",
+    default: 120,
+    min: 1,
+    max: 10080,
+  },
+  {
     key: "erp.money.approvalAbovePaise",
     type: "integer",
     category: "erp",
@@ -7666,6 +7892,19 @@ export type Config = {
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;
   "tally.expectedByHour": number;
+  "tally.createBills": boolean;
+  "tally.onlineWithinMinutes": number;
+  "tally.billNumberFormat": string;
+  "tally.billVoucherType": string;
+  "tally.salesLedger": string;
+  "tally.cgstLedger": string;
+  "tally.sgstLedger": string;
+  "tally.igstLedger": string;
+  "tally.roundOffLedger": string;
+  "tally.freightLedger": string;
+  "tally.godown": string;
+  "tally.batch": string;
+  "tally.companyStateCode": string;
   "bankStatements.lowConfidencePercent": number;
   "bankStatements.largeCreditPaise": number;
   "bankStatements.matchWindowDays": number;
@@ -7780,6 +8019,15 @@ export type Config = {
   "pricing.ai.enabled": boolean;
   "pricing.ai.openaiModel": string;
   "pricing.ai.anthropicModel": string;
+  "ai.provider": "anthropic" | "openai";
+  "ai.anthropicModel": string;
+  "meetings.ai.enabled": boolean;
+  "meetings.ai.provider": "anthropic" | "openai";
+  "meetings.ai.anthropicModel": string;
+  "meetings.ai.openaiModel": string;
+  "meetings.suggest.dueDays": number;
+  "meetings.suggest.priority": "urgent" | "high" | "normal" | "low";
+  "meetings.read.maxChars": number;
   "pricing.overrides.reminderDays": number;
   "pricing.today.expiringDays": number;
   "interactions.singleSelectOutcomes": string[];
@@ -7850,6 +8098,8 @@ export type Config = {
   "erp.purchase.rmStockHideBelow": number;
   "erp.purchase.poWatiTemplate": string;
   "erp.purchase.poGstPercent": number;
+  "erp.billRequests.amberMinutes": number;
+  "erp.billRequests.redMinutes": number;
   "erp.money.approvalAbovePaise": number;
   "erp.money.advanceBillsDays": number;
   "erp.money.bankMatchDays": number;

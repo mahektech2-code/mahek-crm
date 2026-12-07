@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { erpInward, erpPurchases, erpTests } from "@/db/schema";
 import type { ErpContext } from "./access";
 import { fgReorderRows, rmReorderRows } from "./screens/movement";
-import { detailedOrdersOf, isInvoiceToCheckLine, isPendingLine, isStickerLine, isToBillLine, isToVerifyLine, isWorkingLine, orderLines } from "./screens/sales";
+import { detailedOrdersOf, isBillRequestedLine, isInvoiceToCheckLine, isPendingLine, isStickerLine, isToBillLine, isToVerifyLine, isWorkingLine, orderLines } from "./screens/sales";
 
 /* ---------------------------------------------------------------------------
  * The sidebar's badges: work waiting on a screen (untested inward lines,
@@ -80,9 +80,10 @@ export async function salesCounts() {
   const pendingParty = lines.filter((l) => l.o.partyStatus === "Pending" && !l.inDetails);
   const toVerify = lines.filter(isToVerifyLine);
   const toBill = lines.filter(isToBillLine);
+  const billRequested = lines.filter(isBillRequestedLine);
   const invoiceToCheck = lines.filter(isInvoiceToCheckLine);
   const stickersDue = lines.filter(isStickerLine);
-  return { lines, pending, working, toAllocate, pendingParty, toVerify, toBill, invoiceToCheck, stickersDue };
+  return { lines, pending, working, toAllocate, pendingParty, toVerify, toBill, billRequested, invoiceToCheck, stickersDue };
 }
 
 /** Detail lines still waiting for dispatch verification. */
@@ -158,13 +159,14 @@ async function navCounts(ctx: ErpContext, only: ReadonlySet<string> | null): Pro
   if (wants("packBatches") && ctx.screens.has("packBatches")) jobs.push(incompletePackIds().then((x) => void (out.packBatches = x.length)));
   if (wants("reorderRm") && ctx.screens.has("reorderRm")) jobs.push(rmReorderRows().then((x) => void (out.reorderRm = x.length)));
   if (wants("reorderFg") && ctx.screens.has("reorderFg")) jobs.push(fgReorderRows().then((x) => void (out.reorderFg = x.length)));
-  if (wants("pendingOrders", "readyOrders", "verifyOrders", "toBill", "invoiceCheck", "labels") && (ctx.screens.has("pendingOrders") || ctx.screens.has("readyOrders")))
+  if (wants("pendingOrders", "readyOrders", "verifyOrders", "toBill", "billRequested", "invoiceCheck", "labels") && (ctx.screens.has("pendingOrders") || ctx.screens.has("readyOrders")))
     jobs.push(
       salesCounts().then((c) => {
         out.pendingOrders = c.pending.length;
         out.readyOrders = c.toAllocate.length;
         out.verifyOrders = new Set(c.toVerify.map((l) => l.o.orderNo)).size;
         out.toBill = new Set(c.toBill.map((l) => l.o.orderNo)).size;
+        out.billRequested = new Set(c.billRequested.map((l) => l.o.orderNo)).size;
         out.invoiceCheck = new Set(c.invoiceToCheck.map((l) => l.o.orderNo)).size;
         out.labels = new Set(c.stickersDue.map((l) => l.o.orderNo)).size;
       }),

@@ -76,6 +76,7 @@ import {
   resolvePlaces,
 } from "./services/place-service";
 import {
+  ensureTerritoryPlaces,
   importPlaceTree,
   refreshPlaceCounts,
   resolveTypedPlaces,
@@ -85,6 +86,7 @@ import { projectCustomerMaster } from "./services/customer-master-projection-ser
 import { notifyUsers } from "./notify";
 import { markMissedRoutineTasks, writeRoutineTasks } from "./tasks/routine-service";
 import { syncAutomations } from "./tasks/automation-service";
+import { syncCovers } from "./tasks/cover-service";
 /* ---------------------------------------------------------------------------
  * §7 Scheduled work.
  *
@@ -101,6 +103,7 @@ export type JobName =
   | "tally-sync"
   | "hourly"
   | "task-routines"
+  | "task-covers"
   | "task-automations"
   | "day-boundary"
   | "recompute-cycles"
@@ -154,6 +157,8 @@ export type JobName =
   | "place-tree-import"
   /** Shops the review never saw, placed from their sheet text — runs nightly. */
   | "resolve-typed-places"
+  /** Every allocated town and district given its node in the tree, then the typed pass. `--dry-run` first; idempotent. */
+  | "territory-places-backfill"
   | "sheet-payments"
   | "taken-order-sync"
   | "taken-order-reparse"
@@ -279,6 +284,17 @@ async function taskRoutinesStep(): Promise<{ recordsAffected: number; detail: st
   return { recordsAffected: n + missed, detail: `${n} routine tasks written, ${missed} missed` };
 }
 
+/**
+ * Covers started and ended by their dates, leave-linked ones kept in step with
+ * their leave, and the manager told once when a covered task goes late. Runs
+ * BEFORE the routines, so a covered day's routine task is written straight to
+ * whoever covers it.
+ */
+async function taskCoversStep(): Promise<{ recordsAffected: number; detail: string }> {
+  const r = await syncCovers(await today());
+  return { recordsAffected: r.started + r.ended + r.followed, detail: `${r.started} started, ${r.ended} ended, ${r.followed} followed their leave, ${r.lateTold} late told` };
+}
+
 /** Automatic tasks: raised from each app's records, closed when the record is done with. */
 async function taskAutomationsStep(): Promise<{ recordsAffected: number; detail: string }> {
   const r = await syncAutomations();
@@ -305,6 +321,11 @@ export async function runNightly(triggeredById?: string): Promise<JobResult[]> {
   results.push(await run("mbos-nightly", mbosNightly, triggeredById));
   /* Routine tasks first, so they are there for the first shift — and guarded,
      because `run` rethrows and a step put first must never stop the rest. */
+  try {
+    results.push(await run("task-covers", taskCoversStep, triggeredById));
+  } catch (e) {
+    console.error("Covers failed:", e instanceof Error ? e.message : e);
+  }
   try {
     results.push(await run("task-routines", taskRoutinesStep, triggeredById));
   } catch (e) {
@@ -977,6 +998,11 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   /* Routine tasks first, so they are there for the first shift — and guarded,
      because `run` rethrows and a step put first must never stop the rest. */
   try {
+    results.push(await run("task-covers", taskCoversStep, triggeredById));
+  } catch (e) {
+    console.error("Covers failed:", e instanceof Error ? e.message : e);
+  }
+  try {
     results.push(await run("task-routines", taskRoutinesStep, triggeredById));
   } catch (e) {
     console.error("Routine tasks failed:", e instanceof Error ? e.message : e);
@@ -1238,6 +1264,8 @@ export async function runJob(
       return runDayBoundary(triggeredById);
     case "task-routines":
       return [await run("task-routines", taskRoutinesStep, triggeredById)];
+    case "task-covers":
+      return [await run("task-covers", taskCoversStep, triggeredById)];
     case "task-automations":
       return [await run("task-automations", taskAutomationsStep, triggeredById)];
     case "top-customers-report":
@@ -1392,6 +1420,32 @@ export async function runJob(
           async () => {
             const out = await importPlaceTree({ dryRun: options.dryRun });
             return { recordsAffected: out.customersSet, detail: out.detail };
+          },
+          triggeredById,
+        ),
+      ];
+    case "territory-places-backfill":
+      /*
+       * Towns picked from the national list before "Where they work" made
+       * their tree nodes — see `ensureTerritoryPlaces`. Then the typed pass,
+       * so shops already typed in those towns are placed and reach the books
+       * now rather than tonight.
+       */
+      return [
+        await run(
+          "territory-places-backfill",
+          async () => {
+            const rows = (await db.execute<{ kind: string; region: string; parent: string | null }>(sql`
+              select kind, region, parent from mbos_user_territories where kind in ('town', 'district')
+            `)) as unknown as Array<{ kind: string; region: string; parent: string | null }>;
+            const out = await ensureTerritoryPlaces(
+              rows.map((r) => ({ kind: r.kind, value: r.region, parent: r.parent })),
+              { dryRun: options.dryRun },
+            );
+            if (options.dryRun) return { recordsAffected: out.placesCreated, detail: out.detail };
+            const typed = await resolveTypedPlaces();
+            await refreshPlaceCounts();
+            return { recordsAffected: out.placesCreated, detail: `${out.detail}; then ${typed.detail}` };
           },
           triggeredById,
         ),

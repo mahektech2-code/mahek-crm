@@ -28,6 +28,7 @@ export const ERP_POWERS = [
   "verifyOrders",
   "productionCheck",
   "editOrders",
+  "requestBill",
   "checkInvoices",
   "decideRequests",
   "employeeAdmin",
@@ -104,6 +105,10 @@ export const ERP_POWER_LABEL: Record<ErpPower, { label: string; source: string }
   editOrders: {
     label: "Edit orders before billing",
     source: "Edit order on the Orders screen: goods, cans, rates, discounts, the parties, the transporter and the dispatch day, until the order is billed. The Production Head edits orders through their own check; this gives the same Edit order to somebody else — the accounts desk that bills — without the Production Head's MRP check (new in MahekOne, Nov 2026).",
+  },
+  requestBill: {
+    label: "Request bills from Accounts",
+    source: "Request bill on a Ready order: Accounts make the bill in Tally and confirm it with the invoice number on their Bills to make in Tally page, and only then is the order billed. Also withdraws a request Accounts have not started. Nobody in the ERP enters a Tally invoice number for a new bill any more (new in MahekOne, Dec 2026).",
   },
   checkInvoices: {
     label: "Check invoices before dispatch",

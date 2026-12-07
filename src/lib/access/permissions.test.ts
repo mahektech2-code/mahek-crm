@@ -233,7 +233,7 @@ describe("the ERP's, HRMS's and Tasks' own powers", () => {
       "erp: erp.register edit": ["viewPurchaseMoney", "verifyPurchase"],
       "erp: erp.purchaseOrders edit": ["viewPurchaseMoney", "approvePurchaseOrder"],
       "erp: erp.sfgBatches edit": ["viewCost", "approveSfgQc"],
-      "erp: erp.orders edit": ["viewSalesRate", "viewSalesAmounts", "editOrders"],
+      "erp: erp.orders edit": ["viewSalesRate", "viewSalesAmounts", "editOrders", "requestBill"],
       "hrms: hrms.attendance edit": ["markStaff", "checkoutStaff"],
       "hrms: hrms.leave edit": ["onBehalf", "approveLeave", "split"],
       "hrms: hrms.offices edit": ["import", "timings"],

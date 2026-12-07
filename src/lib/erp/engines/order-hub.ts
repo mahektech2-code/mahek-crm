@@ -50,6 +50,13 @@ export function intakeEditable(status: string): boolean {
   return status === "open" || status === "correction";
 }
 
+/** Why a TO that is not `intakeEditable` cannot be changed, in the words every door says. */
+export function intakeLockedWhy(toNo: number, status: string, orderNo: number | null): string {
+  if (status === "verified") return `TO-${toNo} has its order number (${orderNo}), so it can no longer be changed.`;
+  if (status === "hold") return `TO-${toNo} is on hold; release it first.`;
+  return `TO-${toNo} is ${status}.`;
+}
+
 /**
  * WHICH CHECK this person's Verify makes, or why they cannot make one.
  *

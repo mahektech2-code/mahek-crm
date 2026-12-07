@@ -6,8 +6,9 @@
  *
  * Needs `mahekone_test` (npm run test:db). It truncates what it touches.
  */
+import { billIt, typedBillNumbers } from "@/lib/erp/test-bill";
 import { placeOrder } from "./test-orders";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -18,7 +19,9 @@ import { invoicePrintList } from "@/lib/erp/invoice-panel";
 import { db } from "@/db";
 import {
   appAccess,
+  appSettings,
   customers,
+  erpBillRequests,
   erpBatchCodes,
   erpCustomerProfiles,
   erpFgEntries,
@@ -40,13 +43,25 @@ import {
   productBrands,
   productFormulations,
   products,
+  tallyBillWrites,
+  tallyItemLinks,
+  tallyLedgers,
+  tallyPartyLinks,
+  tallyStockItems,
   users,
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { fgLots, packLots } from "@/lib/erp/stock";
-import { dueOf, orderForm } from "@/lib/erp/screens/sales";
+import { answerTallyBill, checkTallyBill, confirmBills, dueOf, openBillRequests, orderForm, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
+import { linkTallyParty } from "@/lib/services/tally-bill-service";
+import { billPrefix } from "@/lib/tally/sales-voucher";
+import { calendarDate } from "@/lib/business-date";
+import { invalidateConfig } from "@/lib/config/store";
+import { storedSettingValue } from "@/lib/config/storage";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dispatchLabels } from "@/lib/erp/label-data";
 import { fillOf, refillOf, withFills, type FieldSpec, type FormSpec } from "@/lib/erp/ui";
 import { runCalc } from "@/lib/erp/calc";
@@ -107,7 +122,7 @@ before(async () => {
   await db.execute(sql`
     truncate users, customers, price_lists, erp_customer_profiles, erp_orders, erp_batch_codes, erp_order_details, erp_fg_entries,
              erp_pack_entries, erp_pack_lines, erp_fg_fills, erp_transfers, erp_user_powers, erp_godown_staff, erp_user_settings,
-             erp_order_reviews, audit_log restart identity cascade`);
+             erp_order_reviews, erp_bill_requests, audit_log restart identity cascade`);
   await db.execute(sql`update erp_series set last = 0`);
   admin = await makeUser("Kavita Admin", "admin");
   clerk = await makeUser("Deepa Clerk", "associate");
@@ -362,7 +377,7 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     const loose = await orderFor(looseId);
     const boxed = await orderFor(boxedId);
     const a = mod("orders").actions!;
-    assert.match(msg(await a.bill(ctx, loose.id, {})), /The Tally invoice number is required/);
+    assert.match(msg(await billIt(ctx, [loose.id], {})), /The Tally invoice number is required/);
     assert.equal(msg(await a.moveOut(ctx, boxed.id, { qty: "24" })), "Goods, cans, prices and parties are changed with Edit order (the Production Head, or whoever holds Edit orders), until it is billed.");
     const [bc] = await db.select().from(erpBatchCodes).where(eq(erpBatchCodes.orderId, boxed.id));
     assert.match(msg(await mod("batchCodes").actions!.release(ctx, bc.id, {})), /Check what this affects/);
@@ -379,7 +394,7 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     const working = await mod("readyOrders").load(ctx);
     assert.deepEqual(beforeBill.rows.filter((r) => working.rows.some((w) => w.id === r.id)).map((r) => r.id), [], "no line is on two tabs at once");
     assert.ok((await mod("toBill").load(ctx)).rows.some((r) => r.id === loose.id), "Ready material is on Ready to bill");
-    assert.ok((await a.bill(ctx, loose.id, { invoiceNo: "MMI/26-27/101", invoiceDate: TODAY })).ok);
+    assert.ok((await billIt(ctx, [loose.id], { invoiceNo: "MMI/26-27/101", invoiceDate: TODAY })).ok);
     const [l] = await db.select().from(erpOrders).where(eq(erpOrders.id, loose.id));
     assert.equal(l.entryStatus, "Done");
     assert.equal(l.tallyBillNo, "MMI/26-27/101");
@@ -451,7 +466,7 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     assert.deepEqual(again[0].stickers.map((x) => x.label.sticker!.id), printed[0].stickers.map((x) => x.label.sticker!.id), "printed again: the same ids");
     assert.equal(a.stickers, undefined, "there is no \"Stickers are on\" to press any more");
     assert.ok((await mod("orders").forms!.edit(ctx, { status: "Ready", delivery: "Shree Paints", qty: "7", rate: "400", transport: "0" }, [], line.id)).ok);
-    const b = await a.bill(ctx, line.id, { invoiceNo: `MMI/26-27/${tag}`, invoiceDate: TODAY });
+    const b = await billIt(ctx, [line.id], { invoiceNo: `MMI/26-27/${tag}`, invoiceDate: TODAY });
     assert.ok(b.ok, b.ok ? "" : b.error);
     assert.ok(await onStickers(), "billed with the check still pending — still on the tab until it leaves");
   });
@@ -463,11 +478,11 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     assert.equal(line.orderSource, "WhatsApp");
     assert.equal(line.orderCheck, "Verified", "both checks made its order number");
     const a = mod("orders").actions!;
-    assert.match(msg(await a.bill(ctx, line.id, { invoiceNo: "MMI/26-27/909", invoiceDate: TODAY })), /to be Ready — or cancelled/);
+    assert.match(msg(await billIt(ctx, [line.id], { invoiceNo: "MMI/26-27/909", invoiceDate: TODAY })), /to be Ready — or cancelled/);
     assert.ok((await a.ready(ctx, line.id, {})).ok);
     /* The same party may share an invoice, but only on the invoice's own date. */
-    assert.match(msg(await a.bill(ctx, line.id, { invoiceNo: " mmi/26-27/101 ", invoiceDate: "2026-01-01" })), /is already on order \d+, dated .*Orders sharing an invoice share its date\./);
-    assert.ok((await a.bill(ctx, line.id, { invoiceNo: "MMI/26-27/909", invoiceDate: TODAY })).ok);
+    assert.match(msg(await billIt(ctx, [line.id], { invoiceNo: " mmi/26-27/101 ", invoiceDate: "2026-01-01" })), /is already on order \d+, dated .*Orders sharing an invoice share its date\./);
+    assert.ok((await billIt(ctx, [line.id], { invoiceNo: "MMI/26-27/909", invoiceDate: TODAY })).ok);
     assert.equal(msg(await a.rejectInvoice(ctx, line.id, {})), "Say why the invoice is rejected");
     assert.ok((await a.rejectInvoice(ctx, line.id, { reason: "Rate should be ₹410" })).ok);
     assert.match(msg(await mod("orderDetails").actions!.verify(ctx, line.id, { date: TODAY })), /was rejected/);
@@ -498,7 +513,7 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     const [line] = await db.select().from(erpOrders).where(and(eq(erpOrders.skuId, looseId), eq(erpOrders.qtyCans, 17)));
     /* The suite's loose stock is spent by now; Ready's stock rule is tested above, so the line is put there directly. */
     await db.update(erpOrders).set({ status: "Ready" }).where(eq(erpOrders.id, line.id));
-    const billed = await mod("orders").actions!.bill(ctx, line.id, { invoiceNo: "MMI/26-27/930", invoiceDate: TODAY });
+    const billed = await billIt(ctx, [line.id], { invoiceNo: "MMI/26-27/930", invoiceDate: TODAY });
     assert.ok(billed.ok, JSON.stringify(billed));
     const row = (await mod("orderDetails").load(ctx)).rows.find((r) => r.id === line.id)!;
     assert.deepEqual(row.actions?.find((a) => a.id === "unbill")?.impact, { kind: "erp-order-unbill", id: line.id });
@@ -716,16 +731,16 @@ function pick(form: FormSpec, h: Record<string, string>, k: string, v: string): 
   return nh;
 }
 
-describe("an order starts from the party's saved area and usual transporter", () => {
+describe("an order starts from the party's saved city and usual transporter", () => {
   const field = (form: FormSpec, k: string) => form.header.find((f) => f.k === k) as FieldSpec;
-  const area = (form: FormSpec, h: Record<string, string>) => runCalc("order.area", { h, l: {}, lines: [], i: -1, data: form.data ?? {} });
+  const city = (form: FormSpec, h: Record<string, string>) => runCalc("order.city", { h, l: {}, lines: [], i: -1, data: form.data ?? {} });
   const profileOf = async (customerId: string) => (await db.select().from(erpCustomerProfiles).where(eq(erpCustomerProfiles.customerId, customerId)))[0]?.transporter ?? null;
 
   before(async () => {
     await db.insert(customers).values([
       { id: "cus_af_bill", name: "AF Billing", city: "Pune", phone: "9876500101", kind: "customer", area: "Camp" },
       { id: "cus_af_ship", name: "AF Receiver", city: "Thane", phone: "9876500102", kind: "customer", area: "Naupada" },
-      { id: "cus_af_none", name: "AF Nothing Saved", city: "Thane", phone: "9876500103", kind: "customer" },
+      { id: "cus_af_none", name: "AF Nothing Saved", city: "", phone: "9876500103", kind: "customer" },
       { id: "cus_af_own", name: "AF Our Vehicle", city: "Thane", phone: "9876500104", kind: "customer" },
       { id: "cus_af_odd", name: "AF Unlisted", city: "Thane", phone: "9876500105", kind: "customer" },
     ]);
@@ -740,13 +755,13 @@ describe("an order starts from the party's saved area and usual transporter", ()
   test("delivery party first, billing only where delivery is blank, and nothing carried over from the last party", async () => {
     const form = await orderForm(await as(admin));
     let h = pick(form, { ...form.init! }, "billing", "AF Billing");
-    assert.deepEqual([area(form, h), h.transporter], ["Camp", "VRL"]);
+    assert.deepEqual([city(form, h), h.transporter], ["Pune", "VRL"]);
     h = pick(form, h, "delivery", "AF Receiver");
-    assert.deepEqual([area(form, h), h.transporter], ["Naupada", "Shree Roadways"], "the list's spelling, so the box can select it");
+    assert.deepEqual([city(form, h), h.transporter], ["Thane", "Shree Roadways"], "the list's spelling, so the box can select it");
     h = pick(form, h, "delivery", "AF Nothing Saved");
-    assert.deepEqual([area(form, h), h.transporter], ["", ""], "no borrowing from the billing party");
+    assert.deepEqual([city(form, h), h.transporter], ["", ""], "no borrowing from the billing party");
     h = pick(form, h, "delivery", "");
-    assert.deepEqual([area(form, h), h.transporter], ["Camp", "VRL"]);
+    assert.deepEqual([city(form, h), h.transporter], ["Pune", "VRL"]);
   });
 
   test("a transporter picked by hand stays while the receiving party does not change", async () => {
@@ -815,5 +830,271 @@ describe("an order starts from the party's saved area and usual transporter", ()
     assert.equal(await saved(), "Old Lorry Wala");
     assert.equal(await profileOf("cus_af_odd"), "Old Lorry Wala");
     assert.equal(await profileOf("cus_af_bill"), "VRL");
+  });
+});
+
+describe("the Bill requested step: the factory asks, Accounts make it in Tally and confirm it", () => {
+  /** A fresh order of `qty` loose cans, put at Ready directly — the suite's stock is spent by now and Ready's stock rule is tested above. */
+  async function readyOrder(ctx: Awaited<ReturnType<typeof as>>, qty: number) {
+    const placed = await placeOrder(ctx, { source: "Phone", date: TODAY, godown: "Bhiwandi", billing: "Shree Paints" }, [{ sku: LOOSE, qty: String(qty) }]);
+    assert.ok(placed.ok, JSON.stringify(placed));
+    const [line] = await db.select().from(erpOrders).where(eq(erpOrders.orderNo, placed.orderNo!));
+    await db.update(erpOrders).set({ status: "Ready", ratePaise: 40000 }).where(eq(erpOrders.id, line.id));
+    return line;
+  }
+  const requestOf = async (no: number) => (await db.select().from(erpBillRequests).where(eq(erpBillRequests.orderNo, no)).orderBy(erpBillRequests.requestedAt)).at(-1);
+  const billedRow = async (lineId: string) => (await db.select().from(erpOrderDetails).where(eq(erpOrderDetails.orderId, lineId)))[0];
+  /* Confirm creating the bill in Tally is the default; these confirm with a typed number unless a test turns it on. */
+  beforeEach(typedBillNumbers);
+
+  test("Request bill locks the order; Accounts start, confirm with the invoice, and only then is it billed — by them", async () => {
+    const ctx = await as(admin);
+    const line = await readyOrder(ctx, 31);
+    const a = mod("orders").actions!;
+    const row = (await mod("toBill").load(ctx)).rows.find((r) => r.id === line.id)!;
+    assert.equal(row.actions?.find((x) => x.id === "requestBill")?.l, "Request bill", "Bill it is now Request bill");
+    assert.equal(row.actions?.find((x) => x.id === "bill"), undefined, "nobody in the ERP types a new invoice number");
+    assert.match(msg(await a.bill(ctx, line.id, { invoiceNo: "MMI/X/1", invoiceDate: TODAY })), /Accounts make bills now/);
+
+    /* Without the power a clerk cannot ask. */
+    assert.match(msg(await a.requestBill(await as(clerk), line.id, {})), /Request bills power/);
+    assert.match(say(await a.requestBill(ctx, line.id, { note: "Before 3 pm" })), new RegExp(`Bill requested from Accounts · order ${line.orderNo}`));
+    assert.match(msg(await a.requestBill(ctx, line.id, {})), /already requested/, "one open request per order");
+    const r = (await requestOf(line.orderNo))!;
+    assert.equal(r.status, "requested");
+    assert.equal(r.note, "Before 3 pm");
+
+    assert.ok(!(await mod("toBill").load(ctx)).rows.some((x) => x.id === line.id), "off Ready to bill");
+    const waiting = (await mod("billRequested").load(ctx)).rows.find((x) => x.id === line.id);
+    assert.ok(waiting, "on Bill requested");
+    assert.equal(waiting!.v.billingStatus, "Bill Requested");
+
+    /* Locked: nothing that would change the bill moves while Accounts have it. */
+    assert.match(msg(await a.underProcess(ctx, line.id, {})), /withdraw the request first/);
+    assert.equal(waiting!.actions?.find((x) => x.id === "editOrder")?.why, `A bill for order ${line.orderNo} is requested from Accounts: withdraw the request first`);
+
+    /* Accounts' page shows it with what to type into Tally. */
+    const deepa = await makeUser("Deepa Accounts", "associate");
+    const listed = (await openBillRequests(Date.now())).find((x) => x.orderNo === line.orderNo)!;
+    assert.equal(listed.lines.length, 1);
+    assert.equal(listed.totalPaise, 1_463_200, "31 × ₹400 with 18% GST, a round figure");
+    assert.equal(listed.note, "Before 3 pm");
+
+    assert.ok((await startBills(deepa, [r.id])).ok);
+    assert.equal((await requestOf(line.orderNo))!.status, "in_progress");
+    assert.equal((await mod("billRequested").load(ctx)).rows.find((x) => x.id === line.id)!.v.billingStatus, "Being Made in Tally");
+    assert.match(msg(await a.withdrawBill(ctx, line.id, {})), /started making|send it back/, "the factory cannot pull it out from under Accounts");
+    const other = await makeUser("Other Accounts", "associate");
+    assert.match(msg(await confirmBills(other, [r.id], { invoiceNo: "MMI/26-27/7001", invoiceDate: TODAY })), /somebody else/, "only the person making it confirms it");
+
+    assert.match(msg(await confirmBills(deepa, [r.id], { invoiceNo: "", invoiceDate: TODAY })), /invoice number is required/);
+    const done = await confirmBills(deepa, [r.id], { invoiceNo: "MMI/26-27/7001", invoiceDate: TODAY });
+    assert.ok(done.ok, JSON.stringify(done));
+    const [l] = await db.select().from(erpOrders).where(eq(erpOrders.id, line.id));
+    assert.equal(l.tallyBillNo, "MMI/26-27/7001");
+    assert.equal(l.entryStatus, "Done");
+    const d = await billedRow(line.id);
+    assert.equal(d.invoiceCheck, "Pending", "the invoice check follows as before");
+    assert.equal(d.createdById, deepa.id, "the person who confirmed is the one who entered it — not the checker");
+    const closed = (await requestOf(line.orderNo))!;
+    assert.equal(closed.status, "billed");
+    assert.equal(closed.tallyBillNo, "MMI/26-27/7001");
+    assert.ok((await mod("invoiceCheck").load(ctx)).rows.some((x) => x.id === line.id), "and it is on Invoice check");
+    assert.match(msg(await confirmBills(deepa, [r.id], { invoiceNo: "MMI/26-27/7001", invoiceDate: TODAY })), /no longer open/, "confirmed once");
+
+    /* Undo billing hands it back to Accounts, not to Ready to bill: the Tally bill exists. */
+    const { values } = await confirmed("erp-order-unbill", line.id);
+    assert.ok((await a.unbill(ctx, line.id, values)).ok);
+    const back = (await requestOf(line.orderNo))!;
+    assert.equal(back.status, "requested");
+    assert.match(back.note ?? "", /Before 3 pm · Billing undone/);
+  });
+
+  test("Accounts send it back with a reason; it is Ready to bill again and the factory requests it again", async () => {
+    const ctx = await as(admin);
+    const line = await readyOrder(ctx, 33);
+    const a = mod("orders").actions!;
+    assert.ok((await a.requestBill(ctx, line.id, {})).ok);
+    const r = (await requestOf(line.orderNo))!;
+    const deepa = (await db.select().from(users).where(eq(users.name, "Deepa Accounts")))[0];
+    assert.equal(msg(await sendBackBills(deepa, [r.id], " ")), "Say what needs fixing — the factory reads it.");
+    assert.ok((await sendBackBills(deepa, [r.id], "Rate is old")).ok);
+    const sent = (await requestOf(line.orderNo))!;
+    assert.equal(sent.status, "sent_back");
+    assert.equal(sent.reason, "Rate is old");
+    const row = (await mod("toBill").load(ctx)).rows.find((x) => x.id === line.id)!;
+    assert.ok(row, "back on Ready to bill");
+    assert.equal(row.v.billingStatus, "Sent Back");
+    assert.equal(row.actions?.find((x) => x.id === "requestBill")?.l, "Fix and request again");
+    assert.ok((await a.underProcess(ctx, line.id, {})).ok, "unlocked: the factory can change it");
+    await db.update(erpOrders).set({ status: "Ready" }).where(eq(erpOrders.id, line.id));
+    assert.ok((await a.requestBill(ctx, line.id, {})).ok);
+    assert.equal((await requestOf(line.orderNo))!.status, "requested", "a new request, the old one kept");
+    assert.equal((await db.select().from(erpBillRequests).where(eq(erpBillRequests.orderNo, line.orderNo))).length, 2);
+
+    /* Withdrawn before Accounts start: gone from their page. */
+    assert.ok((await a.withdrawBill(ctx, line.id, {})).ok);
+    assert.equal((await requestOf(line.orderNo))!.status, "withdrawn");
+    assert.ok(!(await openBillRequests(Date.now())).some((x) => x.orderNo === line.orderNo));
+  });
+
+  test("one customer's two requests go on one Tally invoice; two customers' never do", async () => {
+    const ctx = await as(admin);
+    const one = await readyOrder(ctx, 35);
+    const two = await readyOrder(ctx, 36);
+    assert.ok((await mod("orders").bulk!.requestBill(ctx, [one.id, two.id], {})).ok);
+    const ids = [(await requestOf(one.orderNo))!.id, (await requestOf(two.orderNo))!.id];
+    const deepa = (await db.select().from(users).where(eq(users.name, "Deepa Accounts")))[0];
+    const together = await confirmBills(deepa, ids, { invoiceNo: "MMI/26-27/7100", invoiceDate: TODAY });
+    assert.ok(together.ok, JSON.stringify(together));
+    for (const l of [one, two]) assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, l.id)))[0].tallyBillNo, "MMI/26-27/7100");
+  });
+
+  test("with Confirm creating the bill in Tally: linked names, the next number, the voucher sent, then the bill — and nothing billed when Tally says no", async () => {
+    /* A Tally of our own on a local port: it names one company, holds bill 9000 of this year's series, and answers imports as told. */
+    const company = "MAHEK TEST (from 1-Apr-26)";
+    const prefix = billPrefix("MMI/{fy}/", calendarDate(new Date()));
+    const imports: string[] = [];
+    let answer = "<RESPONSE><CREATED>1</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS></RESPONSE>";
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        res.setHeader("Content-Type", "text/xml");
+        if (body.includes("MahekCompanies")) return res.end(`<ROWS><C><N>${company}</N><P>x</P><F>20260401</F></C></ROWS>`);
+        if (body.includes("MahekVouchers")) return res.end(`<ROWS><V><G>g9000</G><D>20260402</D><T>Sales</T><N>${prefix}9000</N><P>X</P><M>100</M><C>No</C><O>No</O></V></ROWS>`);
+        if (body.includes("Import Data")) {
+          imports.push(body);
+          return res.end(answer);
+        }
+        res.end("<ROWS></ROWS>");
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as AddressInfo).port;
+    const setting = async (key: string, value: unknown, valueType: "boolean" | "text") => {
+      await db
+        .insert(appSettings)
+        .values({ key, value: storedSettingValue(value), valueType, category: "payments", label: key })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(value) } });
+      invalidateConfig();
+    };
+    try {
+      /* The suite's truncate does not know the Tally tables: start this company clean. */
+      for (const t of [tallyBillWrites, tallyStockItems, tallyLedgers]) await db.delete(t).where(eq(t.company, company));
+      await db.delete(tallyItemLinks);
+      await db.delete(tallyPartyLinks);
+      await setting("tally.hosts", `127.0.0.1:${port}`, "text");
+      await setting("tally.company", company, "text");
+      await setting("tally.createBills", true, "boolean");
+      await db.update(customers).set({ gstin: "27AAAPS1234A1Z5" }).where(eq(customers.id, "cus_shree"));
+      await db.insert(tallyStockItems).values({ guid: "si1", company, name: LOOSE, baseUnit: "Can", hash: "h" }).onConflictDoNothing();
+      await db.insert(tallyLedgers).values({ guid: "l1", company, name: "SHREE PAINTS PUNE", primaryGroup: "Sundry Debtors", hash: "h" }).onConflictDoNothing();
+
+      const ctx = await as(admin);
+      const deepa = (await db.select().from(users).where(eq(users.name, "Deepa Accounts")))[0];
+      const line = await readyOrder(ctx, 37);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, line.id, {})).ok);
+      const r = (await requestOf(line.orderNo))!;
+
+      /* The product's name is exactly one Tally item's: linked on the spot. The party's ledger has no GSTIN: Accounts link it. */
+      const preview = await tallyBillPreview([r.id]);
+      assert.equal(preview.links?.items[0].item, LOOSE);
+      assert.equal(preview.links?.party.ledger, null);
+      assert.ok(preview.links?.party.suggestions.includes("SHREE PAINTS PUNE"), "the ledger sharing its words is offered");
+      assert.match(msg(await confirmBills(deepa, [r.id], {})), /Shree Paints is not linked to a Tally party ledger/);
+      assert.equal(imports.length, 0, "nothing was sent to Tally");
+      assert.match(msg(await linkTallyParty(deepa.id, "cus_shree", "NOBODY")), /not a debtor ledger/);
+      assert.ok((await linkTallyParty(deepa.id, "cus_shree", "SHREE PAINTS PUNE")).ok);
+
+      /* Confirm: the voucher goes to Tally numbered one past 9000, then the bill is recorded with that number. */
+      const done = await confirmBills(deepa, [r.id], {});
+      assert.ok(done.ok, JSON.stringify(done));
+      const number = `${prefix}9001`;
+      assert.match(done.message ?? "", new RegExp(`Created in Tally as ${number.replace(/\//g, "\\/")}`));
+      assert.equal(imports.length, 1);
+      assert.match(imports[0], new RegExp(`<VOUCHERNUMBER>${number}</VOUCHERNUMBER>`));
+      assert.match(imports[0], /<PARTYLEDGERNAME>SHREE PAINTS PUNE<\/PARTYLEDGERNAME>/);
+      assert.match(imports[0], /<ACTUALQTY>37 Can<\/ACTUALQTY>/);
+      assert.match(imports[0], /<LEDGERNAME>CGST Outward<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>1332.00<\/AMOUNT>/, "37 × ₹400 at 9% each side");
+      const [billed] = await db.select().from(erpOrders).where(eq(erpOrders.id, line.id));
+      assert.equal(billed.tallyBillNo, number);
+      assert.equal((await requestOf(line.orderNo))!.status, "billed");
+      const [w] = await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.voucherNumber, number));
+      assert.equal(w.status, "recorded");
+      assert.equal(w.totalPaise, 1_746_400);
+
+      /* Tally refuses: nothing billed, the number free again. */
+      answer = "<RESPONSE><LINEERROR>Voucher Number &apos;x&apos; already exists!</LINEERROR><CREATED>0</CREATED><ERRORS>1</ERRORS></RESPONSE>";
+      const next = await readyOrder(ctx, 38);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, next.id, {})).ok);
+      const r2 = (await requestOf(next.orderNo))!;
+      assert.match(msg(await confirmBills(deepa, [r2.id], {})), /Tally refused the bill, so nothing was made: .*already exists/);
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, next.id)))[0].tallyBillNo, null);
+      assert.equal((await requestOf(next.orderNo))!.status, "requested");
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.voucherNumber, `${prefix}9002`)))[0].status, "failed");
+
+      /* Tally made it but never answered: the next Confirm finds it in Tally's list and records THAT voucher, never a second. */
+      await db.insert(tallyBillWrites).values({ id: "tbw_lost", requestIds: [r2.id], orderNos: [next.orderNo], company, host: "x", voucherNumber: `${prefix}9000`, voucherDate: calendarDate(new Date()), totalPaise: 100, status: "unknown", request: "<x/>", createdById: deepa.id });
+      const sent = imports.length;
+      const settled = await confirmBills(deepa, [r2.id], {});
+      assert.ok(settled.ok, JSON.stringify(settled));
+      assert.equal(imports.length, sent, "nothing new was sent");
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, next.id)))[0].tallyBillNo, `${prefix}9000`);
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.id, "tbw_lost")))[0].status, "recorded");
+
+      /* Tally off: nothing asked to be made, nothing billed. */
+      const third = await readyOrder(ctx, 39);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, third.id, {})).ok);
+      const r3 = (await requestOf(third.orderNo))!;
+      await new Promise<void>((res) => server.close(() => res()));
+      assert.match(msg(await confirmBills(deepa, [r3.id], {})), /Tally could not be reached, so nothing was billed/);
+      assert.equal((await requestOf(third.orderNo))!.status, "requested");
+
+      /* ...so it is made in Tally by hand. With Create the default, that asks why; a bare number joins the series. */
+      const today = calendarDate(new Date());
+      assert.match(msg(await confirmBills(deepa, [r3.id], { mode: "hand", invoiceNo: "9100", invoiceDate: today })), /Say why/);
+      assert.match(msg(await confirmBills(deepa, [r3.id], { mode: "hand", invoiceNo: "9100", invoiceDate: "2099-01-01", handReason: "offline" })), /after today/);
+      const byHand = await confirmBills(deepa, [r3.id], { mode: "hand", invoiceNo: "9100", invoiceDate: today, handReason: "offline" });
+      assert.ok(byHand.ok, JSON.stringify(byHand));
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, third.id)))[0].tallyBillNo, `${prefix}9100`);
+      const handRow = (await requestOf(third.orderNo))!;
+      assert.equal(handRow.madeIn, "hand");
+      assert.equal(handRow.handReason, "Tally not reachable");
+      assert.equal((await db.select().from(erpBillRequests).where(eq(erpBillRequests.orderNo, line.orderNo)))[0].madeIn, "tally");
+
+      /* A send with no answer locks ITS bill on both ways, and holds its number against every other bill. */
+      const fourth = await readyOrder(ctx, 40);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, fourth.id, {})).ok);
+      const r4 = (await requestOf(fourth.orderNo))!;
+      const fifth = await readyOrder(ctx, 41);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, fifth.id, {})).ok);
+      const r5 = (await requestOf(fifth.orderNo))!;
+      const lost = (id: string, req: string, no: number, n: string) =>
+        db.insert(tallyBillWrites).values({ id, requestIds: [req], orderNos: [no], company, host: "x", voucherNumber: n, voucherDate: today, totalPaise: 100, status: "unknown", request: "<x/>", createdById: deepa.id });
+      await lost("tbw_r4", r4.id, fourth.orderNo, `${prefix}9200`);
+      await lost("tbw_r5", r5.id, fifth.orderNo, `${prefix}9300`);
+      assert.equal((await tallyBillPreview([r4.id])).opening.tab, "settle");
+      assert.match(msg(await confirmBills(deepa, [r4.id], { mode: "hand", invoiceNo: "9400", invoiceDate: today, handReason: "offline" })), /no answer came back.*Check Tally first/);
+
+      /* Tally still off: Check Tally says so; the person looks on the office PC and answers. */
+      assert.match(msg(await checkTallyBill(deepa, [r4.id])), /still can't be reached/);
+      const notThere = await answerTallyBill(deepa, [r4.id], "out");
+      assert.ok(notThere.ok, JSON.stringify(notThere));
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.id, "tbw_r4")))[0].status, "failed");
+      assert.match(msg(await confirmBills(deepa, [r4.id], { mode: "hand", invoiceNo: `${prefix}9300`, invoiceDate: today, handReason: "offline" })), /held by a bill being made in Tally for order/);
+      assert.ok((await confirmBills(deepa, [r4.id], { mode: "hand", invoiceNo: "9201", invoiceDate: today, handReason: "already" })).ok);
+
+      const there = await answerTallyBill(deepa, [r5.id], "in");
+      assert.ok(there.ok, JSON.stringify(there));
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, fifth.id)))[0].tallyBillNo, `${prefix}9300`);
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.id, "tbw_r5")))[0].status, "recorded");
+      assert.equal((await requestOf(fifth.orderNo))!.madeIn, "tally");
+    } finally {
+      server.close();
+      await setting("tally.createBills", false, "boolean");
+      await setting("tally.hosts", "", "text");
+      await setting("tally.company", "", "text");
+    }
   });
 });

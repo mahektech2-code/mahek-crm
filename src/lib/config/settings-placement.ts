@@ -48,6 +48,7 @@ export const PAGE_TABS: Record<string, Array<{ slug: string; label: string }>> =
     { slug: "people", label: "People & names" },
     { slug: "maps", label: "Map keys" },
     { slug: "releases", label: "App releases" },
+    { slug: "meetings", label: "Meetings" },
   ],
   // The CRM's own tabs, as `presentation.ts` declares them, less the four that
   // moved to the page that owns what they decide.
@@ -88,6 +89,7 @@ export const PAGE_TABS: Record<string, Array<{ slug: string; label: string }>> =
     { slug: "margins", label: "Margins" },
   ],
   ai: [
+    { slug: "model", label: "Which AI" },
     { slug: "dictation", label: "Dictation" },
     { slug: "call-assistant", label: "Call assistant" },
     { slug: "assistants", label: "Other assistants" },
@@ -138,6 +140,8 @@ const RULES: Rule[] = [
   { test: /^workingDay\./, page: "platform", tab: "workday" },
   { test: /^tasks\.routineGraceMinutes$/, page: "platform", tab: "workday", group: "Tasks" },
   { test: /^studio\./, page: "platform", tab: "attachments", group: "Studio" },
+  { test: /^meetings\.ai\./, page: "platform", tab: "meetings", group: "Reading with AI" },
+  { test: /^meetings\./, page: "platform", tab: "meetings", group: "Suggested tasks" },
   { test: /^attachments\.maxPerFeedback$/, page: "platform", tab: "attachments", group: "Limits" },
   { test: /^attachments\./, page: "platform", tab: "attachments" },
   { test: /^releases\./, page: "platform", tab: "releases", group: "Ask to update" },
@@ -219,6 +223,8 @@ const RULES: Rule[] = [
   { test: /^accountsSla\./, page: "accounts", tab: "payments", group: "Approval deadline" },
   { test: /^bankStatements\./, page: "accounts", tab: "payments", group: "Bank statement management" },
   { test: /^tally\./, page: "accounts", tab: "payments", group: "Tally" },
+  /* Accounts wait on these requests, so their colours are Accounts' settings, beside Tally. */
+  { test: /^erp\.billRequests\./, page: "accounts", tab: "payments", group: "Bills to make in Tally" },
   { test: /^pricing\./, page: "accounts", tab: "price-lists" },
 
   /* ------------------------------------------------------------------- ERP */
@@ -255,6 +261,7 @@ const RULES: Rule[] = [
     tab: "dictation",
     group: "The microphone",
   },
+  { test: /^ai\.(provider|anthropicModel)$/, page: "ai", tab: "model", group: "Claude or OpenAI" },
   { test: /^voice\./, page: "ai", tab: "dictation" },
   { test: /^callIntel\./, page: "ai", tab: "call-assistant" },
   { test: /^docsAsk\./, page: "ai", tab: "assistants", group: "Ask the docs" },

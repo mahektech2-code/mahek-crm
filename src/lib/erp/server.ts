@@ -90,6 +90,8 @@ export async function erpAudit(
   entityId: string | null,
   before?: unknown,
   after?: unknown,
+  /** The app the write was done in, where it was not the ERP itself — Accounts confirming a bill on their own page. */
+  app: "erp" | "accounts" = "erp",
 ): Promise<void> {
   /* A bulk action passes its ids joined by commas, and they are written ONE ROW
      EACH. Joined into one entity_id, "All reached" on 244 bills was a 5 kB key
@@ -106,7 +108,7 @@ export async function erpAudit(
     entityId: id,
     /* The hat in force is the previewed one while previewing, so it is not the actor's. */
     actorRole: ctx.viewingAs ? null : (ctx.level ?? null),
-    actorApp: "erp",
+    actorApp: app,
     beforeState: (before ?? null) as never,
     afterState: (after ?? null) as never,
   }));

@@ -1,13 +1,17 @@
-# Tally (TallyPrime, read-only)
+# Tally (TallyPrime: read, and ONE write)
 
 <!-- Read AGENTS.md first. Loaded only when needed. -->
 
-**MahekOne READS TallyPrime and never writes to it.** Every request in
-`lib/tally/xml.ts` is an Export; `xml.test.ts` fails on anything else. What is
-read lands in three tables of its own — `tally_sync_runs`, `tally_ledgers`,
-`tally_vouchers` — and nothing in `bills`, `customers` or outstanding is
-derived from them. Accounts → Tally shows where Tally and MahekOne disagree;
-deciding which is right is a person's job.
+**MahekOne READS TallyPrime, and writes exactly one thing to it: a Sales
+voucher, when Accounts confirm a bill** (below, "Creating the bill in Tally",
+December 2026 — until then it never wrote at all). Every other request in
+`lib/tally/xml.ts` is an Export; `xml.test.ts` fails on an Import there, and
+`sales-voucher.test.ts` fails if any file but `lib/tally/sales-voucher.ts`
+holds an Import request. What is read lands in tables of its own —
+`tally_sync_runs`, `tally_ledgers`, `tally_vouchers`, `tally_stock_items` —
+and nothing in `bills`, `customers` or outstanding is derived from them.
+Accounts → Tally shows where Tally and MahekOne disagree; deciding which is
+right is a person's job.
 
 **How the droplet reaches it.** Tally runs on two office PCs, `tallyserver`
 and `desktop-5t9qgoo`, on the company Tailscale network with the droplet
@@ -84,3 +88,141 @@ Debtors, Vouchers). Settings: Accounts → Payments → Tally.
 `127.0.0.1:19000` in the local database, and `npm run jobs -- tally-sync`
 (outside office hours, blank `tally.readFrom` first: a terminal run is held
 to the window like the cycle).
+
+## Creating the bill in Tally (December 2026)
+
+**Why.** Accounts made each bill in Tally by hand and typed its number into
+MahekOne. Nothing checked the number against Tally, so a bill could be
+"billed" here that Tally never had: MMI/26-27/2198 was confirmed at 13:23 on
+5 December 2026 and was still missing from Tally an hour later. The user
+decided MahekOne makes the voucher itself.
+
+**The switch is `tally.createBills`, ON by default** (Settings → Accounts →
+Tally). On, Confirm on Accounts → Bills to make in Tally creates the voucher
+and nobody types a number. Off, everything is as before: make it in Tally,
+type the number. It shipped off (0390) so the first write to the office book
+could be watched; the user turned the default on on 7 December 2026, and
+`0393_tally_create_bills_on` moved the seeded `false` on deployments already
+carrying it — matching `updated_by_id is null`, so a value somebody chose on
+the Settings screen is left alone. Because the default is on and the suites
+truncate `app_settings`, an integration test that types a bill number pins it
+off first: `billIt` and `typedBillNumbers()` in `erp/test-bill.ts` OVERWRITE
+the row with `false` (inserting only if absent was the first try, and failed
+CI on #1312: a row is already there by then). A test wanting Tally creation
+sets it after.
+
+**The order is the point: Tally first, then the bill here.** `confirmBills`
+→ `confirmInTally` asks every rule Bill it asks (`billRefusal`) BEFORE
+anything is sent, then `createBillInTally` sends the voucher, and only on
+Tally's `CREATED 1` does `doBill` record the bill with the number Tally took.
+If `doBill` then refuses, the write is marked `unrecorded` and the refusal
+names the voucher now standing in Tally alone — the one case a person must
+fix (cancel it in Tally, or record it).
+
+**The decisions the user made (5 December 2026):**
+- **The app picks the number**: one past the highest in the series among
+  Tally's live vouchers (read just before sending), every `erp_orders.tally_bill_no`
+  and every write not `failed`. A number confirmed here that never reached
+  Tally is still taken. The series is `tally.billNumberFormat`, `MMI/{fy}/`,
+  so April starts at 1. One send at a time across the app
+  (`pg_advisory_xact_lock`), because "one past the highest" picked twice is
+  two bills with one number.
+- **Unlinked names are refused, never created.** A voucher names stock items
+  and a party ledger exactly. `tally_item_links` (product → item) and
+  `tally_party_links` (customer → ledger) hold them. A product whose name is
+  exactly one Tally item's, or a customer with exactly one debtor ledger
+  carrying its GSTIN, is linked on the spot (nobody had a choice); anything
+  else shows in the Confirm dialog with suggestions and a Link box. An item
+  must count in Can — a line here is cans.
+- **E-invoice (IRN) and e-way bill stay in Tally**, done by Accounts after.
+- **Tally off means nothing is billed — by Create.** That decision stood for
+  three days. On 7 December 2026 the user decided billing must never stop on
+  the connection: Confirm now offers BOTH ways on every bill (below, "Two
+  ways to confirm"). A bill mixing GST and no-GST lines is still refused
+  either way.
+
+**The voucher is the office's own shape** (read off MMI/26-27/2197): Item
+Invoice, voucher type Sales, each line a stock item at a rate per Can with
+its discount, from `tally.godown` / `tally.batch` into `tally.salesLedger`,
+then CGST + SGST (same state, by GSTIN's first two digits against
+`tally.companyStateCode`, else the profile state) or IGST, then
+`tally.roundOffLedger`, the party with a New Ref bill allocation, transporter,
+destination and terms in the dispatch details, "MahekOne order N" as the
+narration. Transport on a line needs `tally.freightLedger`, else refused.
+
+**GST is worked the way Tally works it**: on each rate's taxable total, half
+to CGST and half to SGST, each rounded — not summed from MahekOne's
+line-by-line GST (`billFigures`), which differs by a paisa now and then
+(2197: ₹6,771.52 vs ₹6,771.51). So the rounded total can, rarely, be a rupee
+off MahekOne's own figure for the same order — inside
+`tally.amountTolerancePaise`, so the comparison does not flag it.
+
+**`tally_bill_writes` is written BEFORE the send**, outside the lock's
+transaction, so a send that never came back is on record. Statuses:
+`sending` → `created` → `recorded`; `failed` (Tally refused — its number is
+free again, the unique index skips failed rows); `unknown` (no answer: Tally
+may or may not have made it); `unrecorded`. A request with a write in
+`sending`, `unknown`, `created` or `unrecorded` is never sent a second
+voucher: the next Confirm reads Tally's list first, and if that number is
+there it records THAT voucher (an unrecorded one is recorded once whatever
+refused it is fixed); if it is not, the old send made nothing — it becomes
+`failed` and a fresh voucher is made. Accounts → Tally lists every write
+still unfinished, in red.
+
+**Where it lives.** `lib/tally/sales-voucher.ts` (pure: number, place of
+supply, the XML, Tally's answer), `services/tally-bill-service.ts` (links,
+the send, the write log), `confirmInTally` / `tallyBillPreview` in
+`erp/screens/sales.ts`, the Confirm dialog in
+`app/accounts/tally-bills/bills-screen.tsx`. The end-to-end test runs Confirm
+against a fake Tally on a local port (`erp-sales.test.ts`) — no test ever
+writes to the office book.
+
+## Two ways to confirm (7 December 2026)
+
+**Why.** With Create on by default, a Tally PC switched off or a name not yet
+linked stopped billing outright. The user asked for both ways on every bill
+"so that work will not get stuck even if the connection is not working". The
+design was agreed on a canvas first (Accounts → Bills: auto or manual Tally
+bill — flow).
+
+**The dialog has two tabs**: Create in Tally (`mode: "tally"`, the voucher
+path above) and Made it in Tally myself (`mode: "hand"`: type its number and
+date, attach the PDF). `tally.createBills` no longer switches anything off:
+it is the tab Confirm OPENS on. `openingTab` (pure, `lib/tally/manual-bill.ts`)
+opens the hand tab anyway when the bill is Mylac, Tally was offline on its last
+read, or a name is not linked — with that reason pre-picked. Stale (a failed or
+old read) still opens on Create: Create asks Tally itself, and on "could not be
+reached" the dialog flips to the hand tab with everything typed kept.
+
+**By hand, where Create was the default, a reason is required** (`HAND_REASONS`:
+not reachable, name not linked, already made in Tally, other + words). It is
+stored on `erp_bill_requests.hand_reason` beside `made_in` (`tally` | `hand`,
+0394) and audited as `erp.order.billByHand`. With the default off no reason is
+asked. A Mylac bill's reason is "Mylac bill" without asking.
+
+**Checks a typed number gets, beyond Bill it's own** (`confirmBills`):
+a bare number ("2204", "002204") becomes this series' (`spellTypedNumber`); a
+date after today is refused; and `handNumberRefusal` refuses (a) ANY number on
+a bill whose own send is unfinished — it may have made this very bill — and
+(b) a number an unfinished send for another bill holds.
+
+**An unanswered send locks the bill on both tabs.** The preview's `openSend`
+makes the dialog show Check Tally instead of tabs (`opening.tab === "settle"`).
+`checkTallyBill` reads Tally's list and settles it without ever making a
+voucher: there → recorded under that number; not there → the send `failed`,
+both ways open. When Tally still can't be asked, `answerTallyBill` takes the
+person's own look at the office PC — "it IS there" records it, "it is NOT"
+frees the number — written on the send with their name and audited as
+`erp.order.answerTallySend`. A wrong "not there" shows up on Accounts → Tally
+as a voucher with no bill here.
+
+**The reach chip** on the list and the dialog is `tallyReachNow`: the newest
+`tally_sync_runs` row — good and within `tally.onlineWithinMinutes` (45) is
+online, every PC off is offline, anything else "last read at". A hint only.
+
+**Not built yet (agreed in the design, next):** a "Billed today" view with
+how each bill was made and whether the next read saw it in Tally (Seen /
+Total differs / Not in Tally after N hours); the e-invoice IRN, Ack no. and
+e-way bill no. read back from Tally — first confirm the voucher report can
+return them; and a managers-only option for making a bill by hand while Tally
+is online.

@@ -846,6 +846,10 @@ export const MATRIX: Record<AppId, AppMatrix> = {
      which is the design's own "tabs a person holds". Revealing a password is
      the vault module plus a reason, and a second person for a restricted one. */
   locker: { associate: [], manager: [] },
+  /* Meetings decides by MODULE (each screen is ticked on the Access screen) and
+     by LEVEL: who may add a suggested task is the meeting's owner, a Meetings
+     admin or a platform administrator (lib/meetings/rules.ts canDecide). */
+  meetings: { associate: [], manager: [] },
   /* The ERP's decisions are POWERS granted to named people (`lib/erp/powers.ts`),
      not capabilities of a level — the CEO who verifies a test is one person,
      not every ERP manager. Holding the app and its modules is what opens the

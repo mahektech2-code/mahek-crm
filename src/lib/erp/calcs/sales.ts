@@ -6,12 +6,12 @@ import { boxQuantity } from "../engines/box-quantity";
  * on save; these show it first.
  * ------------------------------------------------------------------------- */
 
-type Party = { a: string; si: string; t: string };
+type Party = { c: string; si: string; t: string };
 const map = <T>(data: Record<string, unknown>, k: string) => (data[k] ?? {}) as Record<string, T>;
 const deliveryOf = (h: Record<string, string>, data: Record<string, unknown>) => map<Party>(data, "party")[h.delivery || h.billing || ""];
 
 registerCalc("order.no", ({ h }) => (h.orderFixed ? h.orderFixed : "A TO number, on save — the order number comes after both checks"));
-registerCalc("order.area", ({ h, data }) => deliveryOf(h, data)?.a ?? "");
+registerCalc("order.city", ({ h, data }) => deliveryOf(h, data)?.c ?? "");
 registerCalc("order.si", ({ h, data }) => (deliveryOf(h, data)?.si ?? "").replace(/( - )+$/, ""));
 
 registerCalc("order.boxes", ({ l, data }) => {

@@ -324,6 +324,19 @@ export async function launcherApps(user: User): Promise<LauncherApp[]> {
       continue;
     }
 
+    // Meetings: the badge counts the suggested tasks waiting for THIS person
+    // to decide — the same number its sidebar puts on "Suggested tasks".
+    if (app.id === "meetings") {
+      const { suggestionCounts, viewerFor } = await import("./meetings/service");
+      const { pending } = await suggestionCounts(await viewerFor(user));
+      out.push({
+        ...app,
+        count: pending,
+        status: pending ? `${pending} suggested task${pending === 1 ? "" : "s"} to review` : "Paste or upload a meeting; AI suggests the tasks",
+      });
+      continue;
+    }
+
     // A worklist like the CRM's, so the badge counts the same thing the
     // app's own Overview page leads with: enquiries nobody has picked up yet.
     if (app.id === "enquiries") {

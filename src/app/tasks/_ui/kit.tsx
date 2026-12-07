@@ -257,6 +257,14 @@ export function TaskRowItem({
               <span title="A screenshot is needed to close this">Screenshot needed</span>
             </>
           ) : null}
+          {task.cover && !isClosed(task.status) ? (
+            <>
+              <Sep />
+              <Badge tone="brand" title={task.cover.endsOn ? `Under ${task.cover.forName}'s cover, until ${task.cover.endsOn}` : `Under ${task.cover.forName}'s cover`}>
+                {task.assigneeId === viewerId ? `Covering ${task.cover.forName.split(" ")[0]}` : `For ${task.cover.forName.split(" ")[0]}, under cover`}
+              </Badge>
+            </>
+          ) : null}
           {offered ? (
             <>
               <Sep />

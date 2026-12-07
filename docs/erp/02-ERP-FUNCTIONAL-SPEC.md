@@ -1050,7 +1050,7 @@ then "ADD More" copies it to add the next SKU.
 | Billing Party Name | Ref → Sales Party | Input | |
 | Delivery Party Name | Text | Default | Billing party. Valid: any Sales Party. |
 | Standing Instructions | Text | Derived | `{party Standing Instructions} - {Delivery Type} - {Payment type} - {Weight type}` of the **delivery** party |
-| Area | Enum | Derived | Delivery party's Area |
+| City | Text | Derived | Delivery party's City (replaces the source's Area on this form) |
 | Transporter name | Text | Default | Delivery party's Transport Detail |
 | Description Of Goods | Text | Input | Valid: any SKU |
 | Order Qty No. Of Can | Number | Input | Quantity in cans |

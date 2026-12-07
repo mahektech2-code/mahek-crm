@@ -1,5 +1,5 @@
-import { productMatches } from "@/lib/product-match";
 import "server-only";
+import { productMatches } from "@/lib/product-match";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getConfig } from "../config/store";

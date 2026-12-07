@@ -51,6 +51,8 @@ export type ColSpec = {
   alert?: string;
   /** The value is a comma-separated list drawn as small chips ("Smell, Density" → two chips). Still one text value to search, sort and export. */
   tags?: boolean;
+  /** The row value the column is ORDERED by, where its own value is words that do not sort ("30 Oct – 3 Nov"). */
+  sortKey?: string;
 };
 
 /**
@@ -637,6 +639,8 @@ export type SubtabView = Partial<
 export type ListSpec = {
   screen: string;
   cols: ColSpec[];
+  /** Columns never drawn in the table that are still searched, filtered (name them in `filters`) and exported. */
+  offScreen?: string[];
   /**
    * The row value each group's heading draws as invoice buttons: "y:<order>"
    * (a PDF is attached — view and print), "n:<order>" (billed, no PDF — a red
@@ -924,6 +928,9 @@ export const FLAG: Record<string, [string, Tone]> = {
   mrpShort: ["Material short", "danger"],
   mrpInternal: ["Internal - not shown to the customer", "neutral"],
   orderCorrection: ["Order sent back for correction", "danger"],
+  billRequested: ["Bill requested · waiting for Accounts", "warn"],
+  billInTally: ["Being made in Tally", "info"],
+  billSentBack: ["Bill sent back by Accounts", "danger"],
   invoiceToCheck: ["Invoice to check", "warn"],
   invoiceRejected: ["Invoice rejected", "danger"],
   invoiceApproved: ["Invoice approved", "success"],

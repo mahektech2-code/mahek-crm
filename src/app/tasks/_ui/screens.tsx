@@ -1,5 +1,7 @@
 "use client";
 
+import { CoveringBanner, WelcomeBackBanner } from "./covers";
+import type { BackFromCover, MyCoverBanner } from "@/lib/tasks/cover-service";
 import * as React from "react";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import Link from "next/link";
@@ -88,7 +90,9 @@ export function MyDayScreen({
   viewerId,
   greeting,
   dateLine,
-}: Base & { day: MyDay; byApp: { app: string; open: number; late: number }[]; incoming: Section; greeting: string; dateLine: string }) {
+  covering = [],
+  back = null,
+}: Base & { day: MyDay; byApp: { app: string; open: number; late: number }[]; incoming: Section; greeting: string; dateLine: string; covering?: MyCoverBanner[]; back?: BackFromCover | null }) {
   const router = useRouter();
   const toast = useToast();
   const { openNew } = useTaskDialogs();
@@ -124,6 +128,8 @@ export function MyDayScreen({
         <FigureCard label="Done today" value={doneToday.total.toLocaleString("en-IN")} sub={`${pct}% of today's work`} pct={pct} tone="success" />
         <FigureCard label="Across apps" value={apps.length} sub={apps.map((a) => (a.app === "tasks" ? "Personal" : (TASK_APP_LABEL[a.app as TaskApp] ?? a.app))).join(", ") || "Nothing open"} pct={100} />
       </CardGrid>
+      {back ? <WelcomeBackBanner back={back} /> : null}
+      <CoveringBanner covers={covering} />
       <OfferedCallout incoming={incoming} />
       <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-4 max-xl:grid-cols-1">
         <div className="min-w-0">

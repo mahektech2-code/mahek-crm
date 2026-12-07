@@ -131,3 +131,15 @@ old and the new split side by side until the new one is saved. Nothing here post
 Rules: `engines/freight-bill.ts`; reads and writes: `lib/erp/freight-bills.ts`;
 screen: `app/erp/transport/parts/freight.tsx`. `erp_trips` still groups bills
 by vehicle at dispatch; its payment tables are read by no screen.
+
+**Bill to enter shows the INVOICE DATE, not the trip.** It is
+`erp_orders.invoice_date`, typed beside the Tally number at "Bill it".
+`erp_transports.bill_date` is NOT it — despite the name it is stamped with the
+day dispatch was verified. An order with no invoice date recorded (billed before
+0285) shows blank and is never filled from another date. To pay, Paid, the Pay
+dialog, a bill's Split table and Reports → By order show it too
+(`invoiceDates`: one date, a range, "N missing" per sales bill). The
+transporter's Bill date is untouched: it still counts the days waiting, orders
+To pay, and is searched, filtered and exported off screen
+(`ListSpec.offScreen`), as the trip is on Bill to enter. The add and edit
+forms show Bill date only.

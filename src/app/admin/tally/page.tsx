@@ -51,7 +51,7 @@ export default async function TallyAdminPage() {
   return (
     <AdminPage
       title="Tally"
-      subtitle={`TallyPrime on the office PCs, read every half hour ${hours} over Tailscale. Read-only.`}
+      subtitle={`TallyPrime on the office PCs, read every half hour ${hours} over Tailscale. Reading changes nothing in Tally; only Confirm on Bills to make in Tally writes, when it is set to create the bill.`}
       actions={
         <>
           <BtnLink href="/accounts/tally">Open in Accounts</BtnLink>

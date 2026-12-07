@@ -15,6 +15,8 @@
  * Cancel are the order's, said in the order domain's words.
  * ------------------------------------------------------------------------- */
 
+import { requestBillingWord } from "./bill-request";
+
 export const ORDER_SOURCES = ["WhatsApp", "Phone", "Sales Order", "Other"] as const;
 export type OrderSource = (typeof ORDER_SOURCES)[number];
 /**
@@ -45,6 +47,8 @@ export type OrderFacts = {
   dispatched: boolean;
   /** The bill's transport record, once it has left. */
   transport: { stage: string | null; hasLr: boolean; issue: string | null } | null;
+  /** The status of the order's latest bill request (`erp_bill_requests`), or null where none was made. */
+  request?: string | null;
 };
 
 export const DELIVERED_STAGE = "Close - Received to Party";
@@ -64,10 +68,15 @@ export function productionOf(status: string): "Under Process" | "Ready" | null {
   return status === "Ready" ? "Ready" : status === "Under Process" ? "Under Process" : null;
 }
 
-/** BILLING: Invoice Pending, Verification Pending, Approved, Correction Required. */
-export function billingOf(f: Pick<OrderFacts, "status" | "billed" | "invoiceCheck">): string | null {
+/**
+ * BILLING: Invoice Pending, Bill Requested, Being Made in Tally, Sent Back,
+ * Verification Pending, Approved, Correction Required. The three in the middle
+ * are the Bill requested step (`bill-request.ts`): the factory asked, Accounts
+ * are making it, or Accounts sent it back.
+ */
+export function billingOf(f: Pick<OrderFacts, "status" | "billed" | "invoiceCheck" | "request">): string | null {
   if (f.status === "Cancel") return null;
-  if (!f.billed) return "Invoice Pending";
+  if (!f.billed) return requestBillingWord(f.request) ?? "Invoice Pending";
   if (f.invoiceCheck === "Approved") return "Approved";
   if (f.invoiceCheck === "Rejected") return "Correction Required";
   return "Verification Pending";

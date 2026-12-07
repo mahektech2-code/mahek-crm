@@ -553,6 +553,12 @@ export const APP_MODULES: AppModule[] = [
   accounts("approvals", "Order approvals", "Decisions", "Approving or declining an order somebody took on a call."),
   accounts("order-changes", "Order changes", "Decisions", "Accepting or declining a change a salesman asked for on an order already approved."),
   accounts("payments", "Payments to confirm", "Decisions", "Confirming that money a telecaller reported actually arrived."),
+  accounts(
+    "tally-bills",
+    "Bills to make in Tally",
+    "Decisions",
+    "Orders the factory has asked to be billed: Start, make the bill in Tally, then Confirm bill with its invoice number, or Send back with a reason. Until a bill is confirmed here the order is not billed.",
+  ),
   accounts("credits", "Credit notes", "Decisions"),
   accounts("customers", "Customers", "Accounts", "Where an account manager is changed. Accounts' and admin's alone."),
   accounts(
@@ -1186,6 +1192,15 @@ export const APP_MODULES: AppModule[] = [
   { key: "locker.entities", app: "locker", label: "Companies", group: "Admin", href: "/locker/admin/companies", offByDefault: true, note: "The group's companies and sites." },
   { key: "locker.access", app: "locker", label: "Access", group: "Admin", href: "/locker/admin/access", offByDefault: true, note: "Who holds which part of the Locker." },
   { key: "locker.settings", app: "locker", label: "Security", group: "Admin", href: "/locker/admin/security", offByDefault: true, note: "How long a reveal stays on screen, who must approve, and how often passwords change." },
+  /*
+   * MEETINGS is four screens. Adding a suggested task is not a screen: it is
+   * the meeting's owner, a Meetings admin or a platform administrator, asked
+   * again on the server (lib/meetings/rules.ts canDecide).
+   */
+  { key: "meetings.overview", app: "meetings", label: "Overview", group: "Meetings", href: "/meetings", exact: true, note: "The week's meetings, what is waiting for review and what reached Tasks." },
+  { key: "meetings.meetings", app: "meetings", label: "Meetings", group: "Meetings", href: "/meetings/all", note: "Every meeting, its calendar, and adding one by pasting or uploading its notes." },
+  { key: "meetings.people", app: "meetings", label: "People", group: "Meetings", href: "/meetings/people", note: "Who was in which meetings and what was suggested for them." },
+  { key: "meetings.settings", app: "meetings", label: "AI & settings", group: "Meetings", href: "/meetings/settings", note: "Which AI reads meetings and the defaults for a suggested task. Saving needs a Meetings admin." },
   {
     key: "docs.app",
     app: "docs",

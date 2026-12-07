@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { canOpenModule } from "@/lib/access";
 import { err, fromThrown, ok, okVoid, type Result } from "@/lib/result";
 import { cancelIntake, editIntake, intakeById } from "@/lib/erp/order-hub";
+import { intakeEditable, intakeLockedWhy } from "@/lib/erp/engines/order-hub";
 import { shopRates } from "@/lib/services/price-list-service";
 import { db } from "@/db";
 import { orders, products } from "@/db/schema";
@@ -62,6 +63,7 @@ export async function editMyToAction(input: z.input<typeof editSchema>): Promise
     const m = await mine(user.id, parsed.data.intakeId);
     if ("error" in m) return m.error!;
     const { intake, lines: before } = m.got;
+    if (!intakeEditable(intake.status)) return err(intakeLockedWhy(intake.toNo, intake.status, intake.orderNo), "rule_violation");
     const kept = new Map(before.map((l) => [l.skuId, l]));
     const added = parsed.data.lines.filter((l) => !kept.has(l.skuId)).map((l) => l.skuId);
     if (added.length) {
@@ -132,6 +134,8 @@ export async function loadMyToAction(intakeId: string): Promise<Result<{ toNo: n
     if (!(await canOpenModule(user.id, "crm.my-orders"))) return err("My orders is not part of your access.", "not_permitted");
     const m = await mine(user.id, intakeId);
     if ("error" in m) return m.error!;
+    const { intake } = m.got;
+    if (!intakeEditable(intake.status)) return err(intakeLockedWhy(intake.toNo, intake.status, intake.orderNo), "rule_violation");
     const ids = m.got.lines.map((l) => l.skuId);
     const names = ids.length ? await db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, ids)) : [];
     const nameOf = new Map(names.map((n) => [n.id, n.name]));
@@ -140,6 +144,25 @@ export async function loadMyToAction(intakeId: string): Promise<Result<{ toNo: n
       remark: m.got.intake.remark,
       lines: m.got.lines.map((l) => ({ skuId: l.skuId, name: nameOf.get(l.skuId) ?? l.skuId, qtyCans: l.qtyCans, ratePaise: l.ratePaise == null ? null : Number(l.ratePaise) })),
     });
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/**
+ * Whether any of these TOs has stopped being changeable since the page was
+ * drawn — asked by an open customer record, so Edit goes when Accounts approve
+ * rather than at the next refresh. Only the viewer's own TOs are answered for.
+ */
+export async function myTosClosedAction(intakeIds: string[]): Promise<Result<boolean>> {
+  try {
+    const user = await requireUser();
+    if (!(await canOpenModule(user.id, "crm.my-orders"))) return err("My orders is not part of your access.", "not_permitted");
+    for (const intakeId of intakeIds.slice(0, 30)) {
+      const m = await mine(user.id, intakeId);
+      if ("got" in m && m.got && !intakeEditable(m.got.intake.status)) return ok(true);
+    }
+    return ok(false);
   } catch (e) {
     return fromThrown(e);
   }
