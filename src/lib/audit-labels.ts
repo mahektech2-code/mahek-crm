@@ -1357,6 +1357,8 @@ export const VERBS: Record<string, string> = {
   withdrawBill: "withdrew the bill request for",
   startBill: "started making the Tally bill for",
   sendBackBill: "sent back the bill request for",
+  billByHand: "recorded a bill made in Tally by hand for",
+  answerTallySend: "said whether Tally holds the unanswered bill for",
   ready: "marked {} ready",
   amount: "changed the amount of",
   mode: "changed the payment mode of",

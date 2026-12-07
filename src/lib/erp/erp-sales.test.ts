@@ -54,7 +54,7 @@ import { setTestUser } from "@/lib/auth";
 import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { fgLots, packLots } from "@/lib/erp/stock";
-import { confirmBills, dueOf, openBillRequests, orderForm, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
+import { answerTallyBill, checkTallyBill, confirmBills, dueOf, openBillRequests, orderForm, sendBackBills, startBills, tallyBillPreview } from "@/lib/erp/screens/sales";
 import { linkTallyParty } from "@/lib/services/tally-bill-service";
 import { billPrefix } from "@/lib/tally/sales-voucher";
 import { calendarDate } from "@/lib/business-date";
@@ -1050,6 +1050,46 @@ describe("the Bill requested step: the factory asks, Accounts make it in Tally a
       await new Promise<void>((res) => server.close(() => res()));
       assert.match(msg(await confirmBills(deepa, [r3.id], {})), /Tally could not be reached, so nothing was billed/);
       assert.equal((await requestOf(third.orderNo))!.status, "requested");
+
+      /* ...so it is made in Tally by hand. With Create the default, that asks why; a bare number joins the series. */
+      const today = calendarDate(new Date());
+      assert.match(msg(await confirmBills(deepa, [r3.id], { mode: "hand", invoiceNo: "9100", invoiceDate: today })), /Say why/);
+      assert.match(msg(await confirmBills(deepa, [r3.id], { mode: "hand", invoiceNo: "9100", invoiceDate: "2099-01-01", handReason: "offline" })), /after today/);
+      const byHand = await confirmBills(deepa, [r3.id], { mode: "hand", invoiceNo: "9100", invoiceDate: today, handReason: "offline" });
+      assert.ok(byHand.ok, JSON.stringify(byHand));
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, third.id)))[0].tallyBillNo, `${prefix}9100`);
+      const handRow = (await requestOf(third.orderNo))!;
+      assert.equal(handRow.madeIn, "hand");
+      assert.equal(handRow.handReason, "Tally not reachable");
+      assert.equal((await db.select().from(erpBillRequests).where(eq(erpBillRequests.orderNo, line.orderNo)))[0].madeIn, "tally");
+
+      /* A send with no answer locks ITS bill on both ways, and holds its number against every other bill. */
+      const fourth = await readyOrder(ctx, 40);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, fourth.id, {})).ok);
+      const r4 = (await requestOf(fourth.orderNo))!;
+      const fifth = await readyOrder(ctx, 41);
+      assert.ok((await mod("orders").actions!.requestBill(ctx, fifth.id, {})).ok);
+      const r5 = (await requestOf(fifth.orderNo))!;
+      const lost = (id: string, req: string, no: number, n: string) =>
+        db.insert(tallyBillWrites).values({ id, requestIds: [req], orderNos: [no], company, host: "x", voucherNumber: n, voucherDate: today, totalPaise: 100, status: "unknown", request: "<x/>", createdById: deepa.id });
+      await lost("tbw_r4", r4.id, fourth.orderNo, `${prefix}9200`);
+      await lost("tbw_r5", r5.id, fifth.orderNo, `${prefix}9300`);
+      assert.equal((await tallyBillPreview([r4.id])).opening.tab, "settle");
+      assert.match(msg(await confirmBills(deepa, [r4.id], { mode: "hand", invoiceNo: "9400", invoiceDate: today, handReason: "offline" })), /no answer came back.*Check Tally first/);
+
+      /* Tally still off: Check Tally says so; the person looks on the office PC and answers. */
+      assert.match(msg(await checkTallyBill(deepa, [r4.id])), /still can't be reached/);
+      const notThere = await answerTallyBill(deepa, [r4.id], "out");
+      assert.ok(notThere.ok, JSON.stringify(notThere));
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.id, "tbw_r4")))[0].status, "failed");
+      assert.match(msg(await confirmBills(deepa, [r4.id], { mode: "hand", invoiceNo: `${prefix}9300`, invoiceDate: today, handReason: "offline" })), /held by a bill being made in Tally for order/);
+      assert.ok((await confirmBills(deepa, [r4.id], { mode: "hand", invoiceNo: "9201", invoiceDate: today, handReason: "already" })).ok);
+
+      const there = await answerTallyBill(deepa, [r5.id], "in");
+      assert.ok(there.ok, JSON.stringify(there));
+      assert.equal((await db.select().from(erpOrders).where(eq(erpOrders.id, fifth.id)))[0].tallyBillNo, `${prefix}9300`);
+      assert.equal((await db.select().from(tallyBillWrites).where(eq(tallyBillWrites.id, "tbw_r5")))[0].status, "recorded");
+      assert.equal((await requestOf(fifth.orderNo))!.madeIn, "tally");
     } finally {
       server.close();
       await setting("tally.createBills", false, "boolean");
