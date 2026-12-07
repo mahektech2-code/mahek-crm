@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getConfig } from "@/lib/config/store";
-import { listActiveProducts, searchProducts } from "@/lib/services/product-service";
+import { listActiveProducts, searchOrderProducts, searchProducts } from "@/lib/services/product-service";
 
 /**
  * §2.2 — catalogue search, called while a telecaller is mid-call, so it has
@@ -28,9 +28,9 @@ export async function GET(request: Request) {
     if (params.get("all") === "1") {
       return NextResponse.json({ products: await listActiveProducts() });
     }
-    return NextResponse.json({
-      products: await searchProducts(query, customerId),
-    });
+    /* `?orders=1` is an order form. Sample and lead pickers do not send it. */
+    const search = params.get("orders") === "1" ? searchOrderProducts : searchProducts;
+    return NextResponse.json({ products: await search(query, customerId) });
   } catch {
     // A failed search must not take the order form down with it.
     return NextResponse.json({ products: [] }, { status: 200 });

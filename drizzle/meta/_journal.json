@@ -2710,6 +2710,13 @@
       "when": 1796627954625,
       "tag": "0394_bill_made_in",
       "breakpoints": true
+    },
+    {
+      "idx": 388,
+      "version": "7",
+      "when": 1796628054625,
+      "tag": "0395_shared_sku_catalogue",
+      "breakpoints": true
     }
   ]
 }

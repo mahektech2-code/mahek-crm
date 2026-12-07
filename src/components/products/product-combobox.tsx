@@ -1,5 +1,6 @@
 "use client";
 
+import { productMatches } from "@/lib/product-match";
 import * as React from "react";
 import { productLines } from "@/lib/catalogue";
 import { Input, cx } from "@/components/ui/primitives";
@@ -79,11 +80,7 @@ export function ProductCombobox({
     if (!options) return [];
     // A chosen product's own name must not filter the list down to itself.
     if (productId || !q) return options;
-    const tokens = q.split(/\s+/).filter(Boolean);
-    return options.filter((o) => {
-      const hay = `${o.name} ${o.subtitle ?? ""} ${o.brand ?? ""}`.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    });
+    return options.filter((o) => productMatches(q, `${o.name} ${o.subtitle ?? ""} ${o.brand ?? ""}`));
   }, [options, q, productId]);
 
   const wantsFallback = open && !productId && options !== null && matches.length === 0 && q.length >= 2;
@@ -93,7 +90,7 @@ export function ProductCombobox({
     let live = true;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/product-search?q=${encodeURIComponent(q)}`);
+        const res = await fetch(`/api/product-search?orders=1&q=${encodeURIComponent(q)}`);
         const body = (await res.json()) as { products?: CatalogueOption[] };
         if (live) setFallback({ query: q, rows: body.products ?? [] });
       } catch {

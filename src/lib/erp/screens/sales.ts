@@ -136,6 +136,8 @@ type Sku = {
   weightBasis: "box" | "can";
   boxType: string | null;
   empty: number;
+  /** Retired in the catalogue. One awaiting its legacy ID is NOT retired and stays orderable here. */
+  retired?: boolean;
 };
 
 /* The catalogue and the price book are the same for every line on a page and are asked for by each sales reading; read once per page. */
@@ -147,7 +149,7 @@ async function readSkuCatalogue(): Promise<Map<string, Sku>> {
   const rows = (await db.execute(sql`
     select p.id, p.name, p.finished_good_id as "fgId", p.cans_per_box as cpb,
            coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000 as "litresPerCan",
-           p.weight_grams::float8 as "weightGrams", p.weight_basis::text as "weightBasis", pk.box_type as "boxType", coalesce(pk.empty_boxes_required, 0) as empty
+           p.weight_grams::float8 as "weightGrams", p.weight_basis::text as "weightBasis", (not p.active and p.status = 'ok') as retired, pk.box_type as "boxType", coalesce(pk.empty_boxes_required, 0) as empty
       from products p
       left join finished_goods fg on fg.id = p.finished_good_id
       left join erp_product_packing pk on pk.product_id = p.id
@@ -710,7 +712,7 @@ async function reopenInvoiceCheck(ctx: ErpContext, orderNo: number, before: Invo
 
 /* ============================================================== forms */
 
-export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date: string; godown: string; billing: string; delivery: string; transporter: string; source: string }): Promise<FormSpec> {
+export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date: string; godown: string; billing: string; delivery: string; transporter: string; source: string }, keepSkuIds: string[] = []): Promise<FormSpec> {
   const [gds, parties, shops, skus, carriers] = await Promise.all([godownOptions(ctx, { lost: false }), loadCustomers(), thirdPartyShops(), skuCatalogue(), transporterChoices()]);
   const active = parties.filter((p) => partyStatus(p) !== "Deactive");
   const names = active.map((p) => p.name);
@@ -804,7 +806,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
         : []),
     ] as FieldSpec[]).map((f) => (fixed || f.sec ? f : { ...f, sec: "Party" })),
     line: [
-      { k: "sku", l: "Description of goods", t: "select", req: true, opts: skuList.map((s) => s.name) },
+      { k: "sku", l: "Description of goods", t: "select", req: true, opts: skuList.filter((s) => !s.retired || keepSkuIds.includes(s.id)).map((s) => s.name) },
       { k: "qty", l: "Order qty (cans)", t: "num", req: true, min: 1 },
       { k: "boxes", l: "Box quantity", t: "derived", calc: "order.boxes" },
       ...(seeRate && pricing
@@ -849,7 +851,7 @@ async function orderGateWords(orderNos: number[]): Promise<Map<number, string>> 
  * once it has its order number nothing about it changes.
  */
 export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeLine[], screen: string): Promise<FormSpec> {
-  const base = await orderForm(ctx);
+  const base = await orderForm(ctx, undefined, lines.map((l) => l.skuId));
   const [skus, parties, gds] = await Promise.all([skuCatalogue(), loadCustomers(), godownOptions(ctx, { lost: false })]);
   const skuName = new Map([...skus.values()].map((x) => [x.id, x.name]));
   const partyName = new Map(parties.map((p) => [p.id, p.name]));
@@ -2906,6 +2908,8 @@ export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: 
   if (!ls.length) return err("Add at least one SKU.");
   const [skus, prices] = await Promise.all([skuCatalogue(), priceBook([billing.id])]);
   const byName = new Map([...skus.values()].map((s) => [s.name, s]));
+  /* A TO being edited keeps a retired product it already carries. */
+  const onTo = new Set(editTo ? ((await db.execute(sql`select sku_id as id from erp_order_intake_lines where intake_id = ${editTo.id}`)) as unknown as { id: string }[]).map((r) => r.id) : []);
   /* The order is priced as of its own date, not today's (a back-dated order across a revision). */
   const orderDate = text(h.date) ?? today();
   const seeRate = ctx.powers.has("viewSalesRate");
@@ -2916,6 +2920,7 @@ export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: 
     const l = ls[i];
     const sku = byName.get(l.sku ?? "");
     if (!sku) return fieldErr(`l${i}.sku`, "Pick an SKU");
+    if (sku.retired && !onTo.has(sku.id)) return fieldErr(`l${i}.sku`, "That product is retired. Pick another.");
     const qty = int(l.qty);
     if (qty == null || qty <= 0) return fieldErr(`l${i}.qty`, "Minus Quantity Not Allowed");
     if (!boxQuantity(qty, sku.cpb, !isBoxed(sku)).valid) return fieldErr(`l${i}.qty`, "INVALID");
@@ -3043,7 +3048,7 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
     delivery: first.delivery.name,
     transporter: first.o.transporter ?? "",
     source: first.o.orderSource ?? "",
-  });
+  }, all.map((l) => l.sku.id));
   const seeRate = ctx.powers.has("viewSalesRate");
   const seeAmounts = ctx.powers.has("viewSalesAmounts");
   return withFills({
@@ -3129,6 +3134,7 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
     if (qty == null || qty <= 0) return fieldErr(`l${i}.qty`, "Minus Quantity Not Allowed");
     if (!boxQuantity(qty, sku.cpb, !isBoxed(sku)).valid) return fieldErr(`l${i}.qty`, "INVALID");
     const same = !!was && was.sku.id === sku.id;
+    if (sku.retired && !all.some((l) => l.sku.id === sku.id)) return fieldErr(`l${i}.sku`, "That product is retired. Pick another.");
     const listRate = prices.rateOf(billing.id, sku, head.o.orderDate, qty);
     const rate = seeRate ? paise(v.rate) : same ? was!.o.ratePaise : listRate;
     const typedDisc = seeAmounts ? num(v.discount) : null;
@@ -3304,6 +3310,10 @@ export async function editOrderLinesByAccounts(userId: string, no: number, input
     if (v.lineId && !was) return err("A line on this order changed while it was open. Close it and open the order again.", "conflict");
     const sku = skus.get(v.skuId);
     if (!sku) return fieldErr(`l${i}.skuId`, "Pick the product");
+    if (!all.some((l) => l.sku.id === sku.id)) {
+      const [live] = (await db.execute(sql`select 1 from products where id = ${sku.id} and active`)) as unknown as unknown[];
+      if (!live) return fieldErr(`l${i}.skuId`, "That product is not in the active catalogue.");
+    }
     if (!boxQuantity(v.qtyCans, sku.cpb, !isBoxed(sku)).valid) return fieldErr(`l${i}.qtyCans`, `Cans must make whole boxes of ${sku.cpb}`);
     const same = !!was && was.sku.id === sku.id;
     const rateMoved = !same || v.ratePaise !== (was!.o.ratePaise ?? null);
