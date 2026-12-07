@@ -20,6 +20,8 @@ import { appAccess, customers, mbosUserTerritories, places, timelineEvents, user
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
 import { customerIdsInScope, type MbosPrincipal } from "@/lib/services/mbos-service";
+import { setWorkingTerritories } from "@/lib/services/territory-service";
+import { ensureTerritoryPlaces } from "@/lib/services/place-tree-service";
 import type { SyncItem } from "@/lib/mbos/types";
 import { testPhone } from "@/lib/test-phone";
 
@@ -253,6 +255,56 @@ describe("A district or a town is matched on the reviewed tree", () => {
     const townBook = await customerIdsInScope(town);
     assert.ok(townBook.includes(kalyan));
     assert.ok(!townBook.includes(bhiwandi), "a neighbouring town in the same district is not his");
+  });
+});
+
+describe("A town picked from the national list, with no shop in the tree yet", () => {
+  /* The production case, 7 Dec 2026: Kudal, Kankavli and Malvan (Sindhudurg)
+     were allocated from the national list of towns. The tree had no Sindhudurg
+     at all, so every lead there was refused as "outside your area" with Kudal
+     printed in the list of his areas — and the phone, holding the refused copy,
+     then told him the shop was "already a lead on this number". */
+  async function maharashtraOnly() {
+    await db.execute(sql`truncate table places restart identity cascade`);
+    await db.insert(places).values([
+      { id: "pl_mh", kind: "state", name: "Maharashtra", key: "maharashtra", parentId: null },
+      { id: "pl_kop", kind: "district", name: "Kolhapur", key: "kolhapur", parentId: "pl_mh" },
+    ]);
+  }
+
+  test("saving the area makes the town's place, and a lead there is accepted and on his book", async () => {
+    await maharashtraOnly();
+    const salesman = await person("associate", []);
+    await setWorkingTerritories(
+      salesman.user.id,
+      [{ kind: "town", value: "Kudal", parent: "Sindhudurg, Maharashtra" }],
+      salesman.user.id,
+    );
+
+    const made = await db.select().from(places).where(eq(places.key, "kudal"));
+    assert.equal(made.length, 1, "Kudal is a node of the tree");
+    const [district] = await db.select().from(places).where(eq(places.id, made[0].parentId!));
+    assert.equal(district.name, "Sindhudurg");
+    assert.equal(district.parentId, "pl_mh", "under the Maharashtra already there, not a second one");
+
+    const item = lead({ city: "Kudal", state: "Maharashtra", district: "Sindhudurg" });
+    const [result] = await ingestSyncBatch(salesman, [item]);
+    assert.equal(result.status, "accepted", JSON.stringify(result));
+    assert.equal((await stored(item.entityId)).resolvedCityId, made[0].id);
+    assert.ok((await customerIdsInScope(salesman)).includes(item.entityId), "and on his book");
+  });
+
+  test("it is idempotent, and a neighbouring town he was not given is still refused", async () => {
+    await maharashtraOnly();
+    const salesman = await person("associate", []);
+    const kudal = [{ kind: "town" as const, value: "Kudal", parent: "Sindhudurg, Maharashtra" }];
+    await setWorkingTerritories(salesman.user.id, kudal, salesman.user.id);
+    const again = await ensureTerritoryPlaces(kudal);
+    assert.equal(again.placesCreated, 0);
+
+    const [result] = await ingestSyncBatch(salesman, [lead({ city: "Sawantwadi", state: "Maharashtra" })]);
+    assert.equal(result.status, "rejected", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /outside your area \(Kudal \(Sindhudurg, Maharashtra\)\)/);
   });
 });
 

@@ -15,6 +15,8 @@ import {
   type PlaceNode,
 } from "@/lib/place-tree";
 import { TERRITORY_REGION_SQL, qualify } from "@/lib/territory-sql";
+import { splitTownParent } from "@/lib/territory-path";
+import { canonicalState } from "@/lib/india-states";
 
 /* ---------------------------------------------------------------------------
  * THE REVIEWED LOCATION TREE, written into `places` and onto every customer.
@@ -220,6 +222,112 @@ export async function importPlaceTree(
       `${customersSet} customers placed, ${customersMissing} in the file but not in this database, ` +
       `${refused} rows refused` +
       (typed ? `; then ${typed.detail}` : ""),
+  };
+}
+
+export type TerritoryPlacesRun = {
+  /** Town and district allocations looked at. */
+  considered: number;
+  placesCreated: number;
+  /** "Kudal (Sindhudurg, Maharashtra)" for each node created, coarsest first. */
+  created: string[];
+  detail: string;
+};
+
+/**
+ * EVERY TOWN OR DISTRICT SOMEBODY IS GIVEN IS A NODE OF THE TREE.
+ *
+ * "Where they work" offers every town in India (`lib/geography/india-towns.ts`),
+ * but a town or district allocation is matched ONLY on `places` — both by
+ * `placeNewLead`, which refuses a lead outside the area, and by `townMatch` /
+ * `districtMatch`, which narrow the book. The tree holds just the places a
+ * shop was reviewed or typed in, so a town picked from the national list
+ * with no shop yet matched nothing at all: every lead raised there was
+ * refused as "outside your area" with that very town printed in the list of
+ * his areas. In production that was Kudal, Kankavli and Malvan in
+ * Sindhudurg — 31 leads in six minutes on the day they were allocated.
+ *
+ * So the allocation brings its own path: state › district › town, each found
+ * by key under its parent and created only when missing. Idempotent. A node
+ * made here starts at 0 shops, and the first lead or typed shop placed there
+ * counts on the next `refreshPlaceCounts`.
+ */
+export async function ensureTerritoryPlaces(
+  territories: readonly { kind: string; value: string; parent?: string | null }[],
+  options: { dryRun?: boolean } = {},
+): Promise<TerritoryPlacesRun> {
+  const chains: PlaceChainStep[][] = [];
+  for (const t of territories) {
+    if (t.kind === "town") {
+      const { district, state } = splitTownParent(t.parent);
+      if (t.value.trim() && district && state) {
+        chains.push([
+          { kind: "state", name: canonicalState(state) },
+          { kind: "district", name: district },
+          { kind: "city", name: t.value.trim() },
+        ]);
+      }
+    } else if (t.kind === "district") {
+      if (t.value.trim() && t.parent?.trim()) {
+        chains.push([
+          { kind: "state", name: canonicalState(t.parent) },
+          { kind: "district", name: t.value.trim() },
+        ]);
+      }
+    }
+  }
+
+  let placesCreated = 0;
+  const created: string[] = [];
+  /* One lookup per node per run, so a list of sixty towns in one district
+     asks for that district once. Keyed on the parent's id and the node's own. */
+  const seen = new Map<string, string>();
+
+  for (const chain of chains) {
+    let parentId: string | null = null;
+    const path: string[] = [];
+    for (const step of chain) {
+      const key = placeKey(step.name);
+      if (!key) break;
+      path.unshift(step.name);
+      const memo = `${parentId ?? ""}|${step.kind}|${key}`;
+      let nodeId = seen.get(memo);
+      if (!nodeId) {
+        /* `is not distinct from` because a state's parent is NULL — see importPlaceTree. */
+        const [found] = (await db.execute<{ id: string }>(sql`
+          select places.id from places
+           where places.kind = ${step.kind}
+             and places.key = ${key}
+             and places.parent_id is not distinct from ${parentId}
+           limit 1
+        `)) as unknown as Array<{ id: string }>;
+        if (found) {
+          nodeId = found.id;
+        } else {
+          placesCreated += 1;
+          created.push(path.length > 1 ? `${path[0]} (${path.slice(1).join(", ")})` : path[0]);
+          nodeId = options.dryRun ? `dry_${placesCreated}` : newId();
+          if (!options.dryRun) {
+            await db.execute(sql`
+              insert into places (id, kind, name, key, parent_id, shops, created_at, updated_at)
+              values (${nodeId}, ${step.kind}, ${step.name}, ${key}, ${parentId}, 0, now(), now())
+            `);
+          }
+        }
+        seen.set(memo, nodeId);
+      }
+      parentId = nodeId;
+    }
+  }
+
+  return {
+    considered: chains.length,
+    placesCreated,
+    created,
+    detail:
+      `${options.dryRun ? "DRY RUN — " : ""}${chains.length} town and district allocations; ` +
+      `${placesCreated} places ${options.dryRun ? "would be created" : "created"}` +
+      (created.length ? `: ${created.slice(0, 40).join("; ")}${created.length > 40 ? "; …" : ""}` : ""),
   };
 }
 
