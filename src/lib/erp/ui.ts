@@ -704,8 +704,6 @@ export type ListSpec = {
   /** Aggregate on each group — one, or several drawn side by side ("12 stickers · 480 kg"). */
   agg?: ListAgg | ListAgg[];
   groupSel?: boolean;
-  /** Only a row some bulk action fits may be ticked. */
-  tickOnlyBulk?: boolean;
   /**
    * Columns that belong to the GROUP rather than the line — an SFG batch's
    * date, product and QC are one fact about the batch, however many lots it

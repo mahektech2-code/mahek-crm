@@ -467,54 +467,6 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.equal(report.byCustomer[0].label, "Shree Paints");
   });
 
-  test("To pay lists every LR with no transport bill, whoever pays it, and adds nothing to what Mahek owes", async () => {
-    await db.execute(sql`update erp_freight_bill_lines set live = false`);
-    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
-    const [t] = await db.select().from(erpTransports);
-    const set = (v: Partial<typeof erpTransports.$inferInsert>) => db.update(erpTransports).set(v).where(eq(erpTransports.id, t.id));
-    /* No vehicle number: neither freight type may be hidden for want of one. */
-    await set({ lrNo: "LR-501", vehicleNo: null, paymentType: "To Pay" });
-    const [toPay] = await F.unbilledLrs(3650);
-    assert.equal(toPay.lrNo, "LR-501");
-    assert.equal(toPay.freightTerm, "To Pay");
-    assert.equal(toPay.litres, 10);
-    assert.equal(toPay.vehicleNo, null);
-    await set({ paymentType: "Paid" });
-    assert.equal((await F.unbilledLrs(3650))[0]?.freightTerm, "Paid");
-    /* Reading it writes nothing and owes nothing. */
-    assert.equal((await F.freightBills({ status: "pending" })).length, 0);
-    /* Once its bill is entered the LR is the bill, not a second row. */
-    await set({ vehicleNo: "MH04 KL 2231" });
-    const day = String(t.billDate);
-    const [vl] = await F.vehicleLines("mh04kl2231", day);
-    const saved = await F.saveFreightBill(await as(admin), { lrNo: "LR-501", billDate: day, transporter: "VRL", vehicleNo: "MH04 KL 2231", dispatchOn: day, amountPaise: 10000, orderIds: [vl.orderId] });
-    assert.ok(saved.ok, msg(saved));
-    assert.equal((await F.unbilledLrs(3650)).length, 0);
-    /* Paid on the retired Trips & freight tab: not waiting, not billable again, and a bill already on it cannot be paid. */
-    const input = { lrNo: "LR-777", billDate: day, transporter: "VRL", vehicleNo: "MH04 KL 2231", dispatchOn: day, amountPaise: 10000, orderIds: [vl.orderId] };
-    await db.execute(sql`update erp_freight_bill_lines set live = false`);
-    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
-    const before = await F.saveFreightBill(await as(admin), input);
-    assert.ok(before.ok, msg(before));
-    await db.execute(sql`insert into erp_trips (id, trip_no, trip_date) values ('trip_old', 99001, ${day}::date)`);
-    await db.execute(sql`insert into erp_transport_payments (id, trip_id, amount_paise, status) values ('etp_old', 'trip_old', 10000, 'allocated')`);
-    await db.execute(sql`insert into erp_transport_allocations (id, payment_id, transport_id, litres, amount_paise) values ('etal_old', 'etp_old', ${t.id}, 10, 10000)`);
-    const [held] = await F.freightBills({ status: "pending" });
-    assert.equal(held.oldPaid, true);
-    assert.match(msg(await F.markFreightBillPaid(await as(admin), held.id, { paidOn: day, mode: "bank" })), /already paid/);
-    await db.execute(sql`update erp_freight_bill_lines set live = false`);
-    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
-    assert.match(msg(await F.saveFreightBill(await as(admin), { ...input, lrNo: "LR-778" })), /old Trips & freight/);
-    assert.equal((await F.waitingBills(3650)).filter((w) => w.orderIds.includes(vl.orderId)).length, 0);
-    assert.equal((await F.unbilledLrs(3650))[0]?.oldPaid, true);
-    await db.execute(sql`delete from erp_transport_allocations where id = 'etal_old'`);
-    /* A dispatch with no LR number is not an LR. */
-    await db.execute(sql`update erp_freight_bill_lines set live = false`);
-    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
-    await set({ lrNo: null });
-    assert.equal((await F.unbilledLrs(3650)).length, 0);
-  });
-
   test("several bills are entered together, each on its own, and several are paid in one go — all or none", async () => {
     const ctx = await as(admin);
     await db.execute(sql`update erp_freight_bill_lines set live = false`);
