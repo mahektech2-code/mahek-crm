@@ -110,3 +110,30 @@ export function openingTab(a: { createDefault: boolean; mylac: boolean; reach: T
   if (a.missingLinks > 0) return { tab: "hand", reason: "unlinked" };
   return { tab: "tally", reason: null };
 }
+
+/**
+ * MADE IT IN TALLY MYSELF, WHILE TALLY IS ONLINE (`tally.handBillsWhileOnline`).
+ * With "managers", only the Accounts manager records a bill made by hand while
+ * Create in Tally could have made it. Anybody still may whenever it could
+ * not: a Mylac bill, a name not linked to Tally yet, a bill already made in
+ * Tally (refusing that would make it twice), or Tally not answering — which is
+ * asked of Tally live (`tallyAnswersNow`), never of the last read, because a
+ * read 40 minutes old says nothing about a Create that just failed. Null when
+ * it may go ahead; `needsProbe` when only a live look can decide.
+ */
+export function handWhileOnlineRefusal(a: {
+  policy: string;
+  isManager: boolean;
+  mylac: boolean;
+  missingLinks: number;
+  reason: string | null | undefined;
+  tallyAnswersNow: boolean | null;
+}): { refusal: string | null; needsProbe: boolean } {
+  if (a.policy !== "managers" || a.isManager || a.mylac || a.missingLinks > 0 || a.reason === "already") return { refusal: null, needsProbe: false };
+  if (a.tallyAnswersNow === null) return { refusal: null, needsProbe: true };
+  if (!a.tallyAnswersNow) return { refusal: null, needsProbe: false };
+  return {
+    refusal: "Tally is answering right now, and while it is only the Accounts manager records a bill made by hand. Use Create in Tally — or, if this bill is already in Tally, pick “Already made in Tally”.",
+    needsProbe: false,
+  };
+}

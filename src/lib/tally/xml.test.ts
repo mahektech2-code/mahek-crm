@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTallyText, ledgersRequest, parseCompanies, parseLedgers, parseStockItems, parseVouchers, pickCompany, stockItemsRequest, tallyAmountToPaise, tallyDate, tallyError, vouchersRequest } from "./xml";
+import { decodeTallyText, einvoiceTagsSeen, einvoiceVouchersRequest, ledgersRequest, parseEinvoices, tdlDate, parseCompanies, parseLedgers, parseStockItems, parseVouchers, pickCompany, stockItemsRequest, tallyAmountToPaise, tallyDate, tallyError, vouchersRequest } from "./xml";
 
 test("amounts become paise without a float in between", () => {
   assert.equal(tallyAmountToPaise("45189.00"), 4518900);
@@ -70,4 +70,48 @@ test("stock items: the exact name, the can, and how many to a box", () => {
     { guid: "g1", alterId: 7, name: "Nano Thinner - 5 Liter (6 Can/Box)", parent: null, baseUnit: "Can", altUnit: "Box", perAltUnit: 6 },
     { guid: "g2", alterId: null, name: "Astar M245 Thinner - 1 Liter (Loose)", parent: "Thinners", baseUnit: "Can", altUnit: null, perAltUnit: null },
   ]);
+});
+
+/* ------------------------------------------------ e-invoice read back */
+
+const EINV = `<ENVELOPE><BODY><DATA><COLLECTION>
+<VOUCHER REMOTEID="r1" VCHTYPE="Sales" ACTION="Create" OBJVIEW="Invoice Voucher View">
+ <DATE TYPE="Date">20261207</DATE><GUID TYPE="String">guid-1</GUID>
+ <VOUCHERNUMBER>MMI/26-27/2238</VOUCHERNUMBER>
+ <IRNACKNO>112610012345678</IRNACKNO><IRNACKDATE>20261207</IRNACKDATE>
+ <IRN>A5C12DCA80E743321740B001FD70953E8738D109865D28BA4013750F2046F229</IRN>
+ <IRNCANCELLED>No</IRNCANCELLED>
+ <EWAYBILLDETAILS.LIST><BILLDATE>20261207</BILLDATE><BILLNUMBER>3312 4455 6677</BILLNUMBER><BILLSTATUS>Generated</BILLSTATUS></EWAYBILLDETAILS.LIST>
+ <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>ENAMEL WHITE 20 LTR</STOCKITEMNAME><ACTUALQTY> 10 Can</ACTUALQTY></ALLINVENTORYENTRIES.LIST>
+</VOUCHER>
+<VOUCHER REMOTEID="r2" VCHTYPE="Sales"><DATE>20261207</DATE><GUID>guid-2</GUID><VOUCHERNUMBER>MMI/26-27/2239</VOUCHERNUMBER><IRNACKNO/><EWAYBILLDETAILS.LIST/></VOUCHER>
+<VOUCHER REMOTEID="r3" VCHTYPE="Sales"><DATE>20261206</DATE><GUID>guid-3</GUID><VOUCHERNUMBER>MMI/26-27/2230</VOUCHERNUMBER><EWAYBILLNO>781234567890</EWAYBILLNO></VOUCHER>
+</COLLECTION></DATA></BODY></ENVELOPE>`;
+
+test("the e-invoice and e-way bill are found by shape; a bill without them is left out", () => {
+  const rows = parseEinvoices(EINV);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], {
+    guid: "guid-1",
+    number: "MMI/26-27/2238",
+    date: "2026-12-07",
+    irn: "a5c12dca80e743321740b001fd70953e8738d109865d28ba4013750f2046f229",
+    ackNo: "112610012345678",
+    ackDate: "2026-12-07",
+    irnCancelled: false,
+    ewayBillNo: "331244556677",
+    ewayBillDate: "2026-12-07",
+  });
+  assert.equal(rows[1].ewayBillNo, "781234567890");
+  assert.equal(rows[1].irn, null);
+  assert.ok(einvoiceTagsSeen(EINV).includes("IRNACKNO"));
+});
+
+test("the e-invoice read is an Export of recent sales only, and its date is one Tally reads", () => {
+  assert.equal(tdlDate("2026-12-01"), "1-Dec-2026");
+  const r = einvoiceVouchersRequest("2026-11-27", ["Sales", "GST Sales"], "MAHEK MARKETING INDIA 26-27");
+  assert.match(r, /<TALLYREQUEST>Export<\/TALLYREQUEST>/);
+  assert.doesNotMatch(r, /Import/);
+  assert.match(r, /\$VoucherTypeName = &quot;GST Sales&quot;/);
+  assert.match(r, /27-Nov-2026/);
 });

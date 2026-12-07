@@ -10,6 +10,7 @@ import { AdminPage } from "../_shell/admin-page";
 import { requirePlatformAdmin } from "../_shell/context";
 import { BtnLink, Card, CardHead, DataTable, Dot, Mono, Pill, TD, TH } from "../_shell/kit";
 import { clockText, insideWindow, readWindow } from "@/lib/tally/window";
+import { cx } from "@/components/ui/primitives";
 import { ReadNowButton } from "./read-now-button";
 
 export const metadata = { title: "Tally — Admin Console — MahekOne" };
@@ -134,6 +135,11 @@ export default async function TallyAdminPage() {
                       {r.ok ? <Pill tone="ok">Read</Pill> : r.offline ? <Pill tone="muted">PCs off</Pill> : !r.finishedAt ? <Pill tone="info">Reading</Pill> : <Pill tone="danger">Failed</Pill>}
                     </span>
                     {r.error && !r.ok ? <div className="mt-0.5 max-w-[340px] truncate text-xs text-muted" title={r.error}>{r.error}</div> : null}
+                    {r.ok ? (
+                      <div className={cx("mt-0.5 max-w-[340px] truncate text-xs", r.einvoiceError ? "text-warn-ink" : "text-muted")} title={r.einvoiceError ?? undefined}>
+                        {r.einvoiceError ? `E-invoices: ${r.einvoiceError}` : `${r.einvoices} with an e-invoice or e-way bill`}
+                      </div>
+                    ) : null}
                   </TD>
                   <TD>{r.host ? <Mono>{r.host}</Mono> : "—"}</TD>
                   <TD align="right">{r.ok ? r.vouchers.toLocaleString("en-IN") : "—"}</TD>

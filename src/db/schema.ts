@@ -20096,6 +20096,14 @@ export const tallySyncRuns = pgTable(
     removed: integer("removed").notNull().default(0),
     /** How long Tally took to answer, both reports together. */
     tallyMs: integer("tally_ms"),
+    /** Sales bills of the last `tally.einvoiceDays` read in full for their e-invoice and e-way bill numbers. */
+    einvoices: integer("einvoices").notNull().default(0),
+    /**
+     * Why that part of the read failed, or what it could not find. Apart from
+     * `error`: the main read stands whatever happens to this one, so a failure
+     * here never makes the run fail.
+     */
+    einvoiceError: text("einvoice_error"),
   },
   (t) => [index("tally_sync_runs_started_idx").on(t.startedAt.desc())],
 );
@@ -20167,6 +20175,35 @@ export const tallyVouchers = pgTable(
   ],
 );
 export type TallyVoucher = typeof tallyVouchers.$inferSelect;
+
+/**
+ * THE E-INVOICE AND E-WAY BILL OF A TALLY SALES BILL, as Tally last said them
+ * (docs/agents/tally.md, "E-invoice and e-way bill, read back"). Accounts make
+ * them in Tally after the bill; every read asks for the last few days' sales
+ * bills in full and keeps what it finds here, keyed like `tally_vouchers`.
+ * Never derived into anything: shown beside the bill.
+ */
+export const tallyEinvoices = pgTable(
+  "tally_einvoices",
+  {
+    company: text("company").notNull(),
+    guid: text("guid").notNull(),
+    voucherNumber: text("voucher_number"),
+    voucherDate: date("voucher_date"),
+    irn: text("irn"),
+    ackNo: text("ack_no"),
+    ackDate: date("ack_date"),
+    /** Tally marked the IRN cancelled. */
+    irnCancelled: boolean("irn_cancelled").notNull().default(false),
+    ewayBillNo: text("eway_bill_no"),
+    ewayBillDate: date("eway_bill_date"),
+    hash: text("hash").notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.company, t.guid] }), index("tally_einvoices_number_idx").on(t.voucherNumber)],
+);
+export type TallyEinvoice = typeof tallyEinvoices.$inferSelect;
 
 /**
  * A Tally stock item as Tally last said it — read with the ledgers so a

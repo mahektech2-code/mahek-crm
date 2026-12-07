@@ -1220,6 +1220,38 @@ export const SETTINGS = [
     max: 1440,
   },
   {
+    key: "tally.handBillsWhileOnline",
+    type: "text",
+    category: "payments",
+    label: "Made it in Tally myself while Tally is online",
+    description:
+      "Who may record a bill made in Tally by hand while Tally is online. everyone: any biller. managers: only the Accounts manager; anybody else uses Create in Tally. Either way anybody may when Tally is off, a name isn't linked yet, the bill was already made in Tally, or it is a Mylac bill — so billing never stops.",
+    default: "everyone",
+    options: ["everyone", "managers"],
+  },
+  {
+    key: "tally.seenWithinMinutes",
+    type: "integer",
+    category: "payments",
+    label: "Billed today: flag a bill Tally hasn't shown after (minutes)",
+    description:
+      "Accounts → Bills to make in Tally › Billed today marks a confirmed bill red when no read of Tally has found its number this long after it was confirmed — a number typed wrong, or a bill never actually saved in Tally. Tally is read every 30 minutes in office hours.",
+    default: 120,
+    min: 30,
+    max: 1440,
+  },
+  {
+    key: "tally.einvoiceDays",
+    type: "integer",
+    category: "payments",
+    label: "Read e-invoice and e-way bill numbers for the last (days)",
+    description:
+      "Each read of Tally also asks for the sales bills of these last days in full, to bring back the e-invoice IRN, its acknowledgement number and date, and the e-way bill number once Accounts make them in Tally. 0 stops it. Larger asks Tally for more each half hour.",
+    default: 10,
+    min: 0,
+    max: 60,
+  },
+  {
     key: "tally.billNumberFormat",
     type: "text",
     category: "payments",
@@ -7894,6 +7926,9 @@ export type Config = {
   "tally.expectedByHour": number;
   "tally.createBills": boolean;
   "tally.onlineWithinMinutes": number;
+  "tally.handBillsWhileOnline": string;
+  "tally.seenWithinMinutes": number;
+  "tally.einvoiceDays": number;
   "tally.billNumberFormat": string;
   "tally.billVoucherType": string;
   "tally.salesLedger": string;
