@@ -134,7 +134,7 @@ export function FreightDesk(p: Props) {
     if (picked.length && p.canWrite) setDialog({ kind: "enter", trips: picked, clear });
   };
   const payFor = (ids: string[], clear?: () => void) => {
-    const ok = ids.filter((id) => byId.get(id)?.status === "pending" && !byId.get(id)?.stale.length);
+    const ok = ids.filter((id) => byId.get(id)?.status === "pending" && !byId.get(id)?.stale.length && !byId.get(id)?.oldPaid);
     if (ok.length && p.canWrite) setDialog({ kind: "pay", ids: ok, clear });
   };
   const billAct = (actionId: string, id: string) => (actionId === "pay" ? payFor([id]) : actionId === "unpay" ? setDialog({ kind: "unpay", id }) : setDialog({ kind: "view", id }));
@@ -174,6 +174,16 @@ export function FreightDesk(p: Props) {
       {p.sub === "pay" && p.staleCount ? (
         <Notice>
           {plural(p.staleCount, "bill")} cannot be paid: a dispatch on {p.staleCount === 1 ? "it" : "them"} changed since the split. Open {p.staleCount === 1 ? "it" : "one"} to see the old and the new split side by side, then save the new one.
+        </Notice>
+      ) : null}
+      {p.sub === "pay" && p.bills.some((b) => b.status === "pending" && b.oldPaid) ? (
+        <Notice>
+          Cannot be paid, already paid on the old Trips &amp; freight tab:{" "}
+          {p.bills
+            .filter((b) => b.status === "pending" && b.oldPaid)
+            .map((b) => b.name)
+            .join(", ")}
+          .
         </Notice>
       ) : null}
       {p.sub === "enter" && noTransporter ? <Notice>{plural(noTransporter, "sales bill")} left with no transporter on the dispatch. Type it when you enter the bill.</Notice> : null}
@@ -1298,7 +1308,7 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
   const perL = costPerLitrePaise(b.amountPaise, b.litres);
   const invoiced = invoiceDates(b.shares);
   const actions: ActionSpec[] = [];
-  if (canWrite && b.status === "pending" && !b.stale.length) actions.push({ id: "pay", l: "Pay", primary: true });
+  if (canWrite && b.status === "pending" && !b.stale.length && !b.oldPaid) actions.push({ id: "pay", l: "Pay", primary: true });
   if (canWrite && manager && b.status === "paid") actions.push({ id: "unpay", l: "Undo payment" });
   actions.push({ id: "open", l: b.stale.length && b.status === "pending" ? "Split again" : "Open bill" });
   return {
@@ -1317,7 +1327,7 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
       mode: b.paymentMode ? `${PAYMENT_MODE_LABEL[b.paymentMode]}${b.paymentRef ? ` · ${b.paymentRef}` : ""}` : null,
       days: b.status === "pending" ? daysSince(today, b.billDate) : null,
       parties: [...new Set(b.shares.map((x) => x.customer))].join(", "),
-      status: b.status === "paid" ? "Paid" : b.stale.length ? "Dispatch changed · split again" : "To pay",
+      status: b.status === "paid" ? "Paid" : b.oldPaid ? "Paid on old Trips & freight" : b.stale.length ? "Dispatch changed · split again" : "To pay",
     },
     flags: [],
     actions,

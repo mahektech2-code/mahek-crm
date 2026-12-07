@@ -118,8 +118,9 @@ export function editRefusal(status: FreightBillStatus): string | null {
   return null;
 }
 
-export function markPaidRefusal(status: FreightBillStatus, stale: number): string | null {
+export function markPaidRefusal(status: FreightBillStatus, stale: number, oldPaid = false): string | null {
   if (status !== "pending") return status === "paid" ? "This bill is already paid." : "This bill was deleted.";
+  if (oldPaid) return "A dispatch on this bill was already paid on the old Trips & freight tab. Check it before paying again.";
   if (stale) return "A dispatch on this bill changed since it was split. Split it again before paying.";
   return null;
 }

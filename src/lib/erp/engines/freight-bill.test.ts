@@ -127,3 +127,8 @@ test("a bill's invoice dates: one, a range, years apart, and the missing ones co
   assert.equal(text(line("a", "M/1", null), line("b", null, null)), "—");
   assert.deepEqual(invoiceDates([line("a", "M/1", null), line("b", null, null)]), { from: null, to: null, missing: 2 });
 });
+
+test("a dispatch paid on the old tab cannot be paid again", () => {
+  assert.match(markPaidRefusal("pending", 0, true)!, /already paid/);
+  assert.equal(markPaidRefusal("pending", 0, false), null);
+});
