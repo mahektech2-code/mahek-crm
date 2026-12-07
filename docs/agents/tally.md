@@ -97,11 +97,17 @@ MahekOne. Nothing checked the number against Tally, so a bill could be
 5 December 2026 and was still missing from Tally an hour later. The user
 decided MahekOne makes the voucher itself.
 
-**The switch is `tally.createBills`, OFF by default** (Settings → Accounts →
-Tally). Off, everything is as before: make it in Tally, type the number. On,
-Confirm on Accounts → Bills to make in Tally creates the voucher and nobody
-types a number. Turned off by default because the first write to the office
-book must be watched by Accounts, not shipped live.
+**The switch is `tally.createBills`, ON by default** (Settings → Accounts →
+Tally). On, Confirm on Accounts → Bills to make in Tally creates the voucher
+and nobody types a number. Off, everything is as before: make it in Tally,
+type the number. It shipped off (0390) so the first write to the office book
+could be watched; the user turned the default on on 7 December 2026, and
+`0393_tally_create_bills_on` moved the seeded `false` on deployments already
+carrying it — matching `updated_by_id is null`, so a value somebody chose on
+the Settings screen is left alone. Because the default is on and the suites
+truncate `app_settings`, an integration test that types a bill number pins it
+off first: `billIt` and `typedBillNumbers()` in `erp/test-bill.ts` write a
+`false` row only where none exists.
 
 **The order is the point: Tally first, then the bill here.** `confirmBills`
 → `confirmInTally` asks every rule Bill it asks (`billRefusal`) BEFORE
