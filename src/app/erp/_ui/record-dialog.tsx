@@ -13,6 +13,7 @@ import { useErpUi } from "./erp-ui";
 import { renderPanel } from "./panels";
 import { History, NextStep, Stepper, SumFact } from "./panels/parts";
 import { isFlowLayout } from "@/lib/erp/registry";
+import { orderLayout } from "./order-record-layout";
 import { DialogBody, DialogTitle, DialogFooter, DialogHeader, ErpDialog, MoreMenu, TabBar, type DialogTab } from "./dialog";
 import "./panels/index";
 
@@ -140,6 +141,13 @@ export function RecordDialog({
   const primaryAct = (flow?.act ? acts.find((a) => a.id === flow.act) : undefined) ?? acts.find((a) => isNextStep(a));
   const finished = !!flow?.steps?.length && ((flow.step ?? 0) >= flow.steps.length || (flow.step ?? 0) < 0);
   const nextTitle = finished ? null : (flow?.next ?? primaryAct?.l ?? null);
+  /* An order line carries some thirty facts beside the customer's tracking and
+     its messages — too much for one rail. Same facts, same actions, laid out in
+     three columns: the statuses, the rest in cards, and what the customer sees. */
+  const panels = [...(row.panel ? [row.panel] : []), ...(row.panels ?? [])];
+  const trackingAt = panels.findIndex((p) => p.kind === "orderTracking");
+  const order = laid && trackingAt >= 0;
+  const drawn = [panel, ...more.map((m) => m.node)];
   /* Nothing to say on the right — no flow, no card, no panel, no history: the
      facts take the whole width rather than leaving half the pop-up blank. */
   const bare = laid && !flow?.steps?.length && !nextTitle && !panel && !more.length && !flow?.history?.length;
@@ -155,12 +163,80 @@ export function RecordDialog({
           </div>
   ) : null;
 
+  const said = shown.filter((f) => f.v !== "—" && f.v !== "");
+  const worked = (der: boolean) =>
+    der ? (
+      <span title="Worked out for you" className="flex">
+        <Icon n="calc" s={12} />
+        <span className="sr-only">Worked out for you</span>
+      </span>
+    ) : null;
+  const fact = (f: (typeof said)[number], key: string) => (
+    <SumFact key={key} l={f.l} aside={worked(f.der)}>
+      {f.status ? <StatusBadge value={f.v} /> : <span className="whitespace-pre-line tabular-nums">{f.v}</span>}
+    </SumFact>
+  );
+  const hiddenNote = hiddenCount ? (
+    <div className="flex items-center gap-1.5 text-meta text-muted" title="Not shown on your account">
+      <Icon n="lock" s={14} />
+      {hiddenCount} hidden
+    </div>
+  ) : null;
+  const orderBody = () => {
+    const { rail, cards } = orderLayout(said);
+    /* The checker's tab opens for the invoice, so it comes first; elsewhere it follows the details. */
+    const others = panels.map((p, i) => ({ p, i })).filter((x) => x.i !== trackingAt);
+    const other = (x: (typeof others)[number]) => (
+      <section key={x.i} className="grid min-w-0 gap-2">
+        <Eyebrow>{PANEL_TAB[x.p.kind] ?? "More"}</Eyebrow>
+        {drawn[x.i]}
+      </section>
+    );
+    return (
+      <div className="@container min-h-0 flex-1 overflow-y-auto">
+        <div className="grid min-h-full grid-cols-1 @3xl:grid-cols-[210px_minmax(0,1fr)] @6xl:grid-cols-[210px_minmax(0,1fr)_430px]">
+          <dl aria-label="Summary" className="grid content-start gap-3.5 border-divider bg-canvas px-5 py-4 max-@3xl:grid-cols-3 max-@3xl:border-b @3xl:row-span-2 @3xl:border-r @6xl:row-span-1">
+            {rail.map((f, i) => fact(f, `${f.l}:${i}`))}
+            {hiddenNote}
+          </dl>
+          <div className="@container grid min-w-0 content-start gap-2.5 px-5 py-3">
+            {flow?.steps?.length ? <Stepper steps={flow.steps} step={flow.step ?? 0} label={`${kind} flow`} /> : null}
+            {nextTitle ? <NextStep title={nextTitle} sub={flow?.nextSub} act={primaryAct ? { l: primaryAct.l, why: primaryAct.why || undefined, onPress: () => run(primaryAct) } : null} /> : null}
+            {others.filter((x) => x.i < trackingAt).map(other)}
+            {cards.map((c) => (
+              <section key={c.title} className="overflow-hidden rounded-card border border-line">
+                <div className="border-b border-divider bg-canvas px-3.5 py-1">
+                  <Eyebrow className="font-semibold text-ink!">{c.title}</Eyebrow>
+                </div>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3.5 py-2 @xl:grid-cols-4">
+                  {c.facts.map(({ fact: f, span }, i) => (
+                    <div key={`${f.l}:${i}`} className={cx("min-w-0", span === 4 ? "col-span-full" : span === 2 && "col-span-2")}>
+                      {fact(f, f.l)}
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+            {others.filter((x) => x.i > trackingAt).map(other)}
+            <History items={flow?.history ?? []} />
+            {whyNote}
+          </div>
+          <div className="min-w-0 border-t border-divider px-5 py-3.5 @3xl:col-start-2 @6xl:col-start-3 @6xl:border-t-0 @6xl:border-l">
+            {/* Where it was a part under a heading of its own (the invoice came first), it keeps the heading. */}
+            {trackingAt > 0 ? <Eyebrow className="mb-2">{PANEL_TAB.orderTracking}</Eyebrow> : null}
+            {drawn[trackingAt]}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   /* An action does NOT close the record: the list refreshes under it, so the
      person sees what the action changed and can take the next one. A record
      the action removes from the list (deleted, filtered out) closes on its
      own, because the list no longer holds a row to draw. */
   return (
-    <ErpDialog onClose={onClose} label={title} size={panel || more.length || laid ? "lg" : "md"} tall={tabs.length > 1 || whole || laid}>
+    <ErpDialog onClose={onClose} label={title} size={panel || more.length || laid ? "lg" : "md"} width={order ? 1480 : undefined} tall={!order && (tabs.length > 1 || whole || laid)}>
       <DialogHeader onClose={onClose} aside={status && !whole && !laid ? <StatusBadge value={status.v} /> : null}>
         <SectionLabel>{row.ref ? `${kind} · ${row.ref}` : kind}</SectionLabel>
         <DialogTitle className={cx("mt-0.5", (whole || laid) && "flex flex-wrap items-center gap-2.5")}>
@@ -192,7 +268,9 @@ export function RecordDialog({
         ) : null}
       </DialogHeader>
       {tabs.length > 1 ? <TabBar tabs={tabs} active={active} onChange={setTab} /> : null}
-      {laid ? (
+      {order ? (
+        orderBody()
+      ) : laid ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div className={cx("grid min-h-full flex-1", bare ? "grid-cols-1" : "grid-cols-[280px_minmax(0,1fr)] max-md:grid-cols-1")}>
             <dl
