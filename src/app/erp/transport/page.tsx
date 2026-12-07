@@ -27,7 +27,7 @@ import { Delivered, Overview } from "./parts/overview";
 import { ToTransport } from "./parts/to-transport";
 import { Transporters } from "./parts/transporters";
 import { FreightDesk, type FreightSub } from "./parts/freight";
-import { FREIGHT_TRIP_DAYS, freightBills, freightReport, recentVehicles, waitingBills } from "@/lib/erp/freight-bills";
+import { FREIGHT_TRIP_DAYS, freightBills, freightReport, recentVehicles, unbilledLrs, waitingBills } from "@/lib/erp/freight-bills";
 import { isErpManager } from "@/lib/erp/screens/common";
 import { addDays } from "@/lib/erp/engines/logistics";
 import { UploadLrsButton } from "./parts/upload-lrs-button";
@@ -226,7 +226,7 @@ async function freightData(one: (k: string) => string | undefined, today: string
   const monthEnd = addDays(`${addDays(`${month}-28`, 4).slice(0, 7)}-01`, -1);
   const from = one("from") ?? addDays(today, -365);
   const to = one("to") ?? today;
-  const [pendingBills, paidBills, report, vehicles, waiting, history] = await Promise.all([
+  const [pendingBills, paidBills, report, vehicles, waiting, history, lrs] = await Promise.all([
     freightBills({ status: "pending" }),
     freightBills({ status: "paid", from: `${month}-01`, to: monthEnd }),
     sub === "reports" ? freightReport(from, to) : Promise.resolve(null),
@@ -234,6 +234,8 @@ async function freightData(one: (k: string) => string | undefined, today: string
     waitingBills(FREIGHT_TRIP_DAYS),
     /* Each transporter's usual cost per litre, which a typed amount is checked against. */
     sub === "enter" ? freightReport(addDays(today, -180), today) : Promise.resolve(null),
+    /* To pay also lists the LRs on no transport bill, of every freight type. */
+    sub === "pay" ? unbilledLrs(FREIGHT_TRIP_DAYS) : Promise.resolve([]),
   ]);
   const rates: Record<string, number> = {};
   for (const r of history?.byTransporter ?? []) {
@@ -253,6 +255,7 @@ async function freightData(one: (k: string) => string | undefined, today: string
     report,
     vehicles,
     waiting,
+    lrs,
     pendingCount: pendingBills.length,
     pendingPaise: pendingBills.reduce((a, b) => a + b.amountPaise, 0),
     staleCount: pendingBills.filter((b) => b.stale.length).length,

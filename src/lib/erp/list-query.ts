@@ -550,6 +550,12 @@ export function groupHeadValues(rs: ListRow[], keys: string[]): ListRow["v"] {
   return head;
 }
 
+/** May this row be ticked? Every row, unless the list says only rows a bulk action fits (`tickOnlyBulk`). */
+export function rowTickable(spec: Pick<ListSpec, "tickOnlyBulk" | "bulk">, r: Pick<ListRow, "actions"> | undefined): boolean {
+  if (!spec.tickOnlyBulk) return true;
+  return !!r?.actions?.some((a) => !a.why && !a.tickHidden && spec.bulk?.some((b) => (b.fits || b.id) === a.id));
+}
+
 /**
  * `groupBulk`'s rows for a group: those carrying the bulk act's row action
  * (its `fits`, else its id) with nothing in its `why` and not held back for a

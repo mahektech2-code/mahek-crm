@@ -10,7 +10,7 @@ import { isNextStep, menuBlock } from "@/lib/erp/action-ticks";
 import { isFlowLayout } from "@/lib/erp/registry";
 import type { Result } from "@/lib/result";
 import { aggsOf, cellText, moneyText, nf, NEW_FORM_ACTION } from "@/lib/erp/ui";
-import { colOf as colIn, listCsv, listQueryParams, LIST_QUERY_KEYS, pageOf, queryRows, SEARCH_PAUSE_MS, searchWorthAsking, selectionTotals, specForSubtab, subtabOf, selectionTotalText, subMatches, type ColFilter, type ListPage, type ListQuery, type SelectionTotal, type StatPick } from "@/lib/erp/list-query";
+import { colOf as colIn, listCsv, listQueryParams, LIST_QUERY_KEYS, pageOf, queryRows, rowTickable, SEARCH_PAUSE_MS, searchWorthAsking, selectionTotals, specForSubtab, subtabOf, selectionTotalText, subMatches, type ColFilter, type ListPage, type ListQuery, type SelectionTotal, type StatPick } from "@/lib/erp/list-query";
 import { Icon as ShellIcon } from "@/components/shell/icons";
 import { Button, Card, checkboxClass, cx, EmptyState, Input, Select, SortableTh, Td, Th, Tr } from "@/components/ui/primitives";
 import { eyebrowClass, IconButton, LinkButton, linkClass } from "./look";
@@ -583,7 +583,12 @@ export function ListScreen({
   const [printing, setPrinting] = useState<string[] | null>(null);
   const [billingView, setBillingView] = useState<string[] | null>(null);
   const [combinedView, setCombinedView] = useState<string[] | null>(null);
-  const allOnPage = pageRows.length > 0 && pageRows.every((r) => sel[r.id]);
+  /* `tickOnlyBulk`: a row no bulk action fits (an LR with nothing to pay) cannot be ticked, by itself or by any "Select all". */
+  const tickable = (id: string) => rowTickable(spec, (server ? pageRows : rows).find((x) => x.id === id));
+  const pageTicks = pageRows.filter((r) => tickable(r.id));
+  /* What "Select all" would really tick: on a `tickOnlyBulk` list, the rows it can, not every row listed. */
+  const selectableTotal = spec.tickOnlyBulk && !server ? pageOf(spec, rows, { ...local, page: 1, size: Number.MAX_SAFE_INTEGER }, FLAG).rows.filter((r) => rowTickable(spec, r)).length : lp.total;
+  const allOnPage = pageTicks.length > 0 && pageTicks.every((r) => sel[r.id]);
   const bulkOn = !!spec.bulk?.length;
   /* A row carries a checkbox where something can be done with a selection —
      a bulk action, or only reading what the ticked rows add up to. */
@@ -641,7 +646,7 @@ export function ListScreen({
       const res = await listIds(spec.screen, listQueryParamsWithIds(query));
       if (!res.ok) return ui.toast(res.error);
       ids = res.data;
-    } else ids = pageOf(spec, rows, { ...local, page: 1, size: Number.MAX_SAFE_INTEGER }, FLAG).rows.map((r) => r.id);
+    } else ids = pageOf(spec, rows, { ...local, page: 1, size: Number.MAX_SAFE_INTEGER }, FLAG).rows.map((r) => r.id).filter(tickable);
     setSel((s) => {
       const n = { ...s };
       ids.forEach((id) => (n[id] = true));
@@ -1106,7 +1111,7 @@ export function ListScreen({
                           aria-label="Select this page"
                           onChange={() => {
                             const n = { ...sel };
-                            pageRows.forEach((r) => (n[r.id] = !allOnPage));
+                            pageTicks.forEach((r) => (n[r.id] = !allOnPage));
                             setSel(n);
                           }}
                         />
@@ -1151,7 +1156,9 @@ export function ListScreen({
                             aggText += ` · ${colOf(a.k).t === "m" ? moneyText(colOf(a.k), got.v) : nf(got.v)} ${a.l}`;
                             if (got.missing) aggText += ` (${nf(got.missing)} ${got.missing === 1 ? "row" : "rows"} ${a.missing})`;
                           });
-                          const allSel = grp.ids.every((id) => sel[id]);
+                          /* The rows this group's "Select all" can tick — all of them, unless the list is `tickOnlyBulk`. */
+                          const groupTicks = spec.tickOnlyBulk ? grp.ids.filter(tickable) : grp.ids;
+                          const allSel = groupTicks.length > 0 && groupTicks.every((id) => sel[id]);
                           out.push(
                             <Tr key={`g:${g}`} className="bg-canvas">
                               <Td colSpan={shownCols.length + (selectOn ? 1 : 0) + (menuOn ? 1 : 0)} className="py-2 whitespace-normal">
@@ -1196,16 +1203,16 @@ export function ListScreen({
                                       {spec.groupBulk.l.replace("{n}", nf(grp.bulkIds.length)).replace("{noun}", grp.bulkIds.length === 1 ? one : many)}
                                     </Button>
                                   ) : null}
-                                  {spec.groupSel && selectOn ? (
+                                  {spec.groupSel && selectOn && groupTicks.length ? (
                                     <LinkButton
                                       onClick={() => {
                                         const n = { ...sel };
-                                        grp.ids.forEach((id) => (n[id] = !allSel));
+                                        groupTicks.forEach((id) => (n[id] = !allSel));
                                         setSel(n);
                                       }}
                                       className="text-xs"
                                     >
-                                      {allSel ? "Clear" : `Select all ${grp.n}`}
+                                      {allSel ? "Clear" : `Select all ${spec.tickOnlyBulk ? groupTicks.length : grp.n}`}
                                     </LinkButton>
                                   ) : null}
                                 </span>
@@ -1223,6 +1230,7 @@ export function ListScreen({
                               <input
                                 type="checkbox" className={checkboxClass}
                                 checked={!!sel[r.id]}
+                                disabled={!tickable(r.id)}
                                 aria-label="Select row"
                                 onChange={() => setSel((s) => ({ ...s, [r.id]: !s[r.id] }))}
                               />
@@ -1304,7 +1312,7 @@ export function ListScreen({
           ) : null}
           {/* The header box takes this page; this takes everything the
               search, chips and godown filter leave, across every page. */}
-          {chosen.length < total ? (
+          {chosen.length < selectableTotal ? (
             <button
               onClick={selectAll}
               className={cx(
@@ -1312,7 +1320,7 @@ export function ListScreen({
                 v4 ? "font-semibold text-brand-lime" : "text-line-strong hover:text-white",
               )}
             >
-              Select all {nf(total)}
+              Select all {nf(selectableTotal)}
             </button>
           ) : null}
           {offers.map(({ b, label, row }) => (
