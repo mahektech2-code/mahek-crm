@@ -20,9 +20,10 @@ import {
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
-import { billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
+import { billProblems, costPerLitrePaise, freightBillNo, freightResponsibility, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, possibleDuplicates, PAYMENT_MODE_LABEL, PAYMENT_MODES, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
 import { shortDay } from "@/lib/erp/engines/logistics";
-import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
+import { erpBillRoadHref } from "@/lib/erp/trace-links";
+import type { FreightBillView, FreightReport, FreightReportRow, UnbilledLr, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
 import { ListScreen } from "../../_ui/list-screen";
 import { fd, inr, inrRate, nf } from "@/lib/erp/ui";
@@ -33,7 +34,8 @@ import { monthLabel } from "@/lib/format";
 /* ---------------------------------------------------------------------------
  * LOGISTICS → TRANSPORT EXPENSES (the Transportation Expense PRD). Two
  * sub-tabs — Pending expense and Paid history — and the reports behind one
- * button. Only Paid freight is our expense, so To Pay never appears here.
+ * button. Only Paid freight is our expense: a To Pay LR is LISTED on To pay,
+ * with no amount, and is never billed, paid or added to what Mahek owes.
  *
  * Pending expense is everything still owed to a transporter, in two halves:
  * the Paid-freight trips whose bill has not arrived yet, and the bills that
@@ -59,6 +61,8 @@ type Props = {
   vehicles: VehicleTrip[];
   /** Sales bills whose Paid-freight lines are on no transport bill yet, newest first. */
   waiting: WaitingBill[];
+  /** LRs on no transport bill, every freight type — listed on To pay, never counted as owed. */
+  lrs: UnbilledLr[];
   transporters: string[];
   pendingCount: number;
   pendingPaise: number;
@@ -134,12 +138,26 @@ export function FreightDesk(p: Props) {
     if (picked.length && p.canWrite) setDialog({ kind: "enter", trips: picked, clear });
   };
   const payFor = (ids: string[], clear?: () => void) => {
-    const ok = ids.filter((id) => byId.get(id)?.status === "pending" && !byId.get(id)?.stale.length);
+    const ok = ids.filter((id) => byId.get(id)?.status === "pending" && !byId.get(id)?.stale.length && !byId.get(id)?.oldPaid);
     if (ok.length && p.canWrite) setDialog({ kind: "pay", ids: ok, clear });
   };
-  const billAct = (actionId: string, id: string) => (actionId === "pay" ? payFor([id]) : actionId === "unpay" ? setDialog({ kind: "unpay", id }) : setDialog({ kind: "view", id }));
+  const billAct = (actionId: string, id: string) => (actionId === "pay" ? payFor([id]) : actionId === "unpay" ? setDialog({ kind: "unpay", id }) : openRow(id));
   const paying = dialog?.kind === "pay" ? dialog.ids.map((id) => byId.get(id)).filter((b): b is FreightBillView => !!b) : [];
   const monthWord = monthLabel(p.month);
+  const router = useRouter();
+  const lrById = new Map(p.lrs.map((l) => [lrRowId(l), l]));
+  const customerPays = p.lrs.filter((l) => freightResponsibility(l.freightTerm).type === "To Pay").length;
+  const awaitingBill = p.lrs.filter((l) => freightResponsibility(l.freightTerm).type === "Paid" && !l.oldPaid).length;
+  const oldPaidLrs = p.lrs.filter((l) => l.oldPaid).length;
+  const otherLrs = p.lrs.filter((l) => !l.oldPaid && !["Paid", "To Pay"].includes(freightResponsibility(l.freightTerm).type)).length;
+  const dups = possibleDuplicates(p.bills.map((b) => ({ ...b, parties: [...new Set(b.shares.map((x) => x.customer))].sort().join(",") })));
+  const oldPaidBills = p.bills.filter((b) => b.status === "pending" && b.oldPaid);
+  /* A row with no bill has nothing to open here, so it opens its dispatch record. */
+  const openRow = (id: string) => {
+    const lr = lrById.get(id);
+    if (lr) return router.push(erpBillRoadHref(lr.transportId));
+    setDialog({ kind: "view", id });
+  };
 
   return (
     <div className="space-y-4">
@@ -176,6 +194,21 @@ export function FreightDesk(p: Props) {
           {plural(p.staleCount, "bill")} cannot be paid: a dispatch on {p.staleCount === 1 ? "it" : "them"} changed since the split. Open {p.staleCount === 1 ? "it" : "one"} to see the old and the new split side by side, then save the new one.
         </Notice>
       ) : null}
+      {p.sub === "pay" ? (
+        <div className="text-meta text-muted">
+          <span className="font-medium text-ink">Mahek owes: {plural(p.pendingCount, "bill")} ({inr(p.pendingPaise)})</span> · Customer Pays: {plural(customerPays, "LR")} · Mahek Pays, no bill yet: {plural(awaitingBill, "LR")}
+          {oldPaidLrs ? ` · paid on the old Trips & freight tab: ${nf(oldPaidLrs)}` : ""}
+          {otherLrs ? ` · freight type not Paid or To Pay: ${nf(otherLrs)}` : ""}. LR rows cover the last {p.tripDays} days, carry no amount and cannot be paid.
+        </div>
+      ) : null}
+      {p.sub === "pay" && oldPaidBills.length ? (
+        <Notice>Cannot be paid, already paid on the old Trips & freight tab: {oldPaidBills.map((b) => b.name).join(", ")}.</Notice>
+      ) : null}
+      {p.sub === "pay" && dups.size ? (
+        <Notice>
+          Possible duplicates, check before paying: {p.bills.filter((b) => dups.has(b.id)).map((b) => `${b.name} (like ${dups.get(b.id)!.join(", ")})`).join("; ")}.
+        </Notice>
+      ) : null}
       {p.sub === "enter" && noTransporter ? <Notice>{plural(noTransporter, "sales bill")} left with no transporter on the dispatch. Type it when you enter the bill.</Notice> : null}
 
       {p.sub === "reports" && p.report ? <Reports report={p.report} base={p.base} /> : null}
@@ -207,14 +240,14 @@ export function FreightDesk(p: Props) {
           <ListScreen
             key={p.sub}
             spec={billsSpec(p.sub, p.canWrite)}
-            rows={p.bills.map((b) => billRow(b, p.today, p.canWrite, p.manager))}
+            rows={[...p.bills.map((b) => billRow(b, p.today, p.canWrite, p.manager)), ...(p.sub === "pay" ? p.lrs.map(lrRow) : [])]}
             label={p.sub === "paid" ? "Paid transport bills" : "Transport bills to pay"}
             godowns={[]}
             tabs={[]}
             sections={null}
             toggle={null}
             bare
-            onOpen={(id) => setDialog({ kind: "view", id })}
+            onOpen={openRow}
             onRowAct={billAct}
             onBulk={(_, ids, clear) => payFor(ids, clear)}
           />
@@ -1258,8 +1291,14 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
     cols: [
       { k: "transporter", l: "Transporter", t: "t" },
       { k: "name", l: "Bill / LR", t: "b" },
+      ...(paid
+        ? []
+        : [
+            { k: "freightType", l: "Freight type", t: "s" as const },
+            { k: "payer", l: "Who pays", t: "s" as const },
+          ]),
       { k: "invoiceDate", l: "Invoice date", t: "t", sortKey: "invoiceFrom" },
-      { k: "billDate", l: "Bill date", t: "d" },
+      { k: "billDate", l: "Bill date", t: "d", sortKey: "billOrder" },
       { k: "vehicle", l: "Vehicle", t: "mono" },
       { k: "litres", l: "Litres", t: "n" },
       { k: "amount", l: "Amount", t: "m" },
@@ -1279,9 +1318,10 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
     groups: ["transporter"],
     groupHead: ["transporter"],
     groupSel: true,
+    tickOnlyBulk: !paid,
     agg: { k: "amount", l: "amount" },
     colFilters: true,
-    filters: paid ? ["transporter", "mode", "vehicle", "amount", "invoiceDate", "billDate"] : ["transporter", "status", "vehicle", "amount", "days", "invoiceDate", "billDate"],
+    filters: paid ? ["transporter", "mode", "vehicle", "amount", "invoiceDate", "billDate"] : ["freightType", "payer", "transporter", "status", "vehicle", "amount", "days", "invoiceDate", "billDate"],
     sortDefault: paid ? ["paidOn", -1] : ["billDate", 1],
     selectSum: [
       { k: "amount", l: "amount" },
@@ -1290,7 +1330,37 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
     bulk: !paid && canWrite ? [{ id: "pay", l: "Pay" }] : [],
     rowMenu: ["pay", "unpay", "open"],
     readOnly: true,
-    noDataLine: paid ? "No transport bill was paid in this month." : "No transport bill is waiting to be paid.",
+    noDataLine: paid ? "No transport bill was paid in this month." : "No transport bill is waiting to be paid, and no LR is without one.",
+  };
+}
+
+const lrRowId = (l: UnbilledLr) => `lr:${l.transportId}:${l.lrNo}:${l.freightTerm ?? ""}`;
+
+/** An LR with no transport bill: no amount, no pay action, so it can never be ticked into a payment. */
+function lrRow(l: UnbilledLr): ListRow {
+  const who = freightResponsibility(l.freightTerm);
+  const invoiced = invoiceDates(l.invoices.map((x) => ({ orderId: x.billNo, billNo: x.billNo, invoiceDate: x.invoiceDate })));
+  return {
+    id: lrRowId(l),
+    v: {
+      transporter: l.transporter ?? NO_TRANSPORTER,
+      name: `LR ${l.lrNo}`,
+      freightType: who.type,
+      payer: who.payer,
+      invoiceDate: invoiceDatesText(invoiced),
+      invoiceFrom: invoiced.from,
+      billDate: null,
+      billOrder: `1${l.dispatchOn}`,
+      vehicle: l.vehicleNo ?? "Not recorded",
+      litres: l.litres,
+      amount: null,
+      perLitre: null,
+      days: null,
+      parties: l.parties,
+      status: l.oldPaid ? "Paid on old Trips & freight" : who.type === "To Pay" ? "Customer Pays" : "No transport bill",
+    },
+    flags: [],
+    actions: [{ id: "open", l: "Open dispatch" }],
   };
 }
 
@@ -1298,7 +1368,7 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
   const perL = costPerLitrePaise(b.amountPaise, b.litres);
   const invoiced = invoiceDates(b.shares);
   const actions: ActionSpec[] = [];
-  if (canWrite && b.status === "pending" && !b.stale.length) actions.push({ id: "pay", l: "Pay", primary: true });
+  if (canWrite && b.status === "pending" && !b.stale.length && !b.oldPaid) actions.push({ id: "pay", l: "Pay", primary: true });
   if (canWrite && manager && b.status === "paid") actions.push({ id: "unpay", l: "Undo payment" });
   actions.push({ id: "open", l: b.stale.length && b.status === "pending" ? "Split again" : "Open bill" });
   return {
@@ -1309,6 +1379,11 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
       invoiceDate: invoiceDatesText(invoiced),
       invoiceFrom: invoiced.from,
       billDate: b.billDate,
+      /* Bills first, oldest first; the LRs with no bill follow them. */
+      billOrder: `0${b.billDate}`,
+      /* A bill is entered on Paid freight only; a dispatch changed since is said so, never relabelled Paid. */
+      freightType: b.stale.some((x) => x.why === "not_paid") ? "Mismatch" : "Paid",
+      payer: b.stale.some((x) => x.why === "not_paid") ? "Check: dispatch no longer Paid" : "Mahek Pays",
       vehicle: b.vehicleNo,
       litres: b.litres,
       amount: b.amountPaise,
@@ -1317,7 +1392,7 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
       mode: b.paymentMode ? `${PAYMENT_MODE_LABEL[b.paymentMode]}${b.paymentRef ? ` · ${b.paymentRef}` : ""}` : null,
       days: b.status === "pending" ? daysSince(today, b.billDate) : null,
       parties: [...new Set(b.shares.map((x) => x.customer))].join(", "),
-      status: b.status === "paid" ? "Paid" : b.stale.length ? "Dispatch changed · split again" : "To pay",
+      status: b.status === "paid" ? "Paid" : b.oldPaid ? "Paid on old Trips & freight" : b.stale.length ? "Dispatch changed · split again" : "To pay",
     },
     flags: [],
     actions,
