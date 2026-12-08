@@ -5009,22 +5009,27 @@ export type SyncHealthRow = {
   rejected7d: number;
   conflicted7d: number;
   unresolvedConflicts: number;
+  /** Records on the phone not yet with us, as its last report counted them. Null: this build does not say. */
+  outboxUnsent: number | null;
+  /** When the oldest of them was saved, on our clock. Null when nothing waits. */
+  outboxOldestAt: Date | null;
+  /** How many of them the phone has stopped trying on its own (older builds). */
+  outboxStuck: number | null;
+  /** When that count was true. */
+  outboxAt: Date | null;
+  /** The last batch the native courier delivered with the app shut. */
+  outboxCourierAt: Date | null;
 };
 
 /**
- * Whose handset is actually reaching the office.
+ * Whose handset is actually reaching the office — and what is still on it.
  *
- * There is no such thing as "items stuck in the outbox" on this side of the
- * wire — a queued item that has never reached the server leaves no trace
- * here, by the sync contract's own design (see `storeReceipt`'s comment: a
- * `retry` is deliberately never stored, because it is the one answer that
- * must not stick). What CAN be answered from here is narrower and still
- * useful: when a handset last spoke at all, and what the server has actually
- * REFUSED or found in conflict since. A salesman whose phone has not spoken
- * in three days, or whose last ten pushes were all rejected, is the same
- * "something is wrong and nobody in the office knows" this screen exists to
- * surface — it just answers from what the server saw, not from a queue depth
- * nothing here can see.
+ * What the server SAW: when a handset last spoke, and what it refused or
+ * found in conflict. And, since the handset reports it (Dec 2026), what it
+ * has NOT seen: how many records are still in the phone's outbox and how old
+ * the oldest is, as of the phone's last report. A count from a phone that has
+ * since gone quiet is still drawn — with its age — because a pocket holding
+ * an order is the one thing this screen most needs to say.
  */
 export async function syncHealth(): Promise<SyncHealthRow[]> {
   const scope = await managerScope();
@@ -5033,7 +5038,10 @@ export async function syncHealth(): Promise<SyncHealthRow[]> {
            d.device_id as "deviceId", d.model, d.platform, d.last_seen_at as "lastSeenAt",
            coalesce(r.rejected, 0)::int as "rejected7d",
            coalesce(r.conflicted, 0)::int as "conflicted7d",
-           coalesce(c.unresolved, 0)::int as "unresolvedConflicts"
+           coalesce(c.unresolved, 0)::int as "unresolvedConflicts",
+           d.outbox_unsent as "outboxUnsent", d.outbox_oldest_at as "outboxOldestAt",
+           d.outbox_stuck as "outboxStuck", d.outbox_at as "outboxAt",
+           d.outbox_courier_at as "outboxCourierAt"
       from users u
       join app_access a on a.user_id = u.id and a.app = 'field'
       left join mbos_devices d on d.user_id = u.id and d.active
@@ -5060,7 +5068,14 @@ export async function syncHealth(): Promise<SyncHealthRow[]> {
   `)) as unknown as SyncHealthRow[];
   /* See the comment in `trackForDay`: a raw `db.execute` returns a timestamp
      as a string, whatever this row type says. */
-  return rows.map((r) => ({ ...r, lastSeenAt: r.lastSeenAt ? new Date(r.lastSeenAt) : null }));
+  const at = (v: Date | string | null) => (v ? new Date(v) : null);
+  return rows.map((r) => ({
+    ...r,
+    lastSeenAt: at(r.lastSeenAt),
+    outboxOldestAt: at(r.outboxOldestAt),
+    outboxAt: at(r.outboxAt),
+    outboxCourierAt: at(r.outboxCourierAt),
+  }));
 }
 
 export type AuditRow = {

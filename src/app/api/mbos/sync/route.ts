@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { authenticate, buildPull } from "@/lib/services/mbos-service";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { mbosDevices } from "@/db/schema";
+import { authenticate, buildPull, type MbosPrincipal } from "@/lib/services/mbos-service";
+import { readOutboxState } from "@/lib/mbos/device-state";
 import { ingestHoldingRefusals } from "@/lib/services/mbos-held-service";
 import { getConfig } from "@/lib/config/store";
 import { SYNC_ENTITY_TYPES, type SyncItem, type SyncResult } from "@/lib/mbos/types";
@@ -24,6 +28,19 @@ export const dynamic = "force-dynamic";
 /** A batch of fifty items with their transactions is not a ten-second job. */
 export const maxDuration = 300;
 
+/**
+ * SYNCS IN FLIGHT IN THIS PROCESS, and the door that turns the next one away.
+ *
+ * One Node process serves the droplet. When a tower comes back, or the server
+ * restarts, every phone that was waiting arrives in the same minute — and a
+ * hundred ingests at once is the database's whole pool and every request slow.
+ * Past `mbos.sync.maxConcurrent` a phone is told the server is busy and how
+ * long to wait (`retryInSeconds`, and `Retry-After`), BEFORE anything is read
+ * or written, so the answer costs nothing and loses nothing: the phone sends
+ * the same batch again later and does not count it as a failure.
+ */
+let inFlight = 0;
+
 export async function POST(request: Request) {
   /* Where this sync's time goes, for the Server-Timing header — see `sync-timing.ts`. */
   const phases: SyncPhase[] = [];
@@ -43,6 +60,34 @@ export async function POST(request: Request) {
   }
 
   lap("auth");
+  const busyConfig = await getConfig();
+  if (inFlight >= busyConfig["mbos.sync.maxConcurrent"]) {
+    const wait = busyConfig["mbos.sync.busyRetrySeconds"];
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "busy",
+        error: "MahekOne is busy with other phones. Everything waits on this phone and goes in a moment.",
+        retryInSeconds: wait,
+      },
+      { status: 503, headers: { "Retry-After": String(wait) } },
+    );
+  }
+  inFlight += 1;
+  try {
+    return await handle(request, auth.principal, phases, lap);
+  } finally {
+    inFlight -= 1;
+  }
+}
+
+async function handle(
+  request: Request,
+  principal: MbosPrincipal,
+  phases: SyncPhase[],
+  lap: (name: string) => void,
+): Promise<NextResponse> {
+  const auth = { principal };
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -165,6 +210,22 @@ export async function POST(request: Request) {
   lap("check");
   const results = [...refusals, ...(await ingestHoldingRefusals(auth.principal, items))];
   lap("ingest");
+  /* WHAT IS STILL ON THE PHONE, as the phone counted it before sending, less
+     what this answer just took off it. A courtesy on a completed write: it
+     can never fail the sync. The native courier says so, so the office can
+     see work arriving with the app shut. */
+  try {
+    const landed = results.filter((r) => r.status === "accepted" || r.status === "conflict").length;
+    const outbox = readOutboxState(body, landed);
+    if (Object.keys(outbox).length || body.courier === true) {
+      await db
+        .update(mbosDevices)
+        .set({ ...outbox, ...(body.courier === true ? { outboxCourierAt: new Date() } : {}) })
+        .where(eq(mbosDevices.deviceId, auth.principal.deviceId));
+    }
+  } catch (e) {
+    console.error("mbos sync: outbox state not recorded", e);
+  }
   /* Shops in his book the handset says it was never sent — see `buildPull`.
      Bounded and re-checked against his scope there; anything else is
      ignored rather than refused, because an older handset sends nothing. */
@@ -178,7 +239,9 @@ export async function POST(request: Request) {
      reading as a push bug. With no pull the handset keeps its cursor and
      asks again on the next pass. */
   let pull: Awaited<ReturnType<typeof buildPull>> | null = null;
-  try {
+  /* THE COURIER ASKS FOR NO PULL. It sends with the app shut and has nowhere
+     to put the book — and with no cursor a pull is the whole book. */
+  if (body.pull !== false) try {
     pull = await buildPull(
       auth.principal,
       typeof body.cursor === "string" ? body.cursor : null,

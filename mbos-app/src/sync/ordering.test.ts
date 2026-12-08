@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backoffFor, dependents, MAX_ATTEMPTS, partition, presumedLanded, type Eligible } from './ordering';
+import { backoffFor, BACKOFF_CAP_MS, dependents, MAX_ATTEMPTS, mediaBackoffFor, partition, presumedLanded, type Eligible } from './ordering';
 
 /**
  * The Phase 0 gate, in tests.
@@ -110,21 +110,30 @@ test('the batch limit never breaks dependency order', () => {
   assert.deepEqual(ready.map((r) => r.entityId), ['visit1', 'order1']);
 });
 
-test('backoff grows and then caps, and stays above the current time', () => {
-  const zero = backoffFor(0, NOW, 0);
-  const one = backoffFor(1, NOW, 0);
-  const capped = backoffFor(99, NOW, 0);
-
-  assert.equal(zero, NOW + 2_000);
-  assert.ok(one > zero);
-  assert.equal(capped, backoffFor(MAX_ATTEMPTS - 1, NOW, 0));
-  assert.ok(capped > NOW);
+test('a record waits about five seconds, then doubles, to a fifteen-minute ceiling', () => {
+  /* With no random part every wait is exactly half its step. */
+  assert.equal(backoffFor(1, NOW, 0), NOW + 2_500);
+  assert.equal(backoffFor(2, NOW, 0), NOW + 5_000);
+  assert.equal(backoffFor(3, NOW, 0), NOW + 10_000);
+  /* The full step with the most random part. */
+  assert.equal(backoffFor(1, NOW, 1), NOW + 5_000);
+  assert.equal(backoffFor(99, NOW, 1), NOW + BACKOFF_CAP_MS);
+  assert.equal(backoffFor(99, NOW, 0), NOW + BACKOFF_CAP_MS / 2);
+  assert.ok(backoffFor(0, NOW, 0) > NOW, 'never immediately');
 });
 
-test('jitter never pulls an attempt earlier than its base delay', () => {
-  for (const j of [0, 0.5, 0.999]) {
-    assert.ok(backoffFor(2, NOW, j) >= NOW + 30_000);
+test('a huge attempt count is still the ceiling, not an overflow', () => {
+  for (const n of [20, 50, 1_000, 1e9]) {
+    const d = backoffFor(n, NOW, 0.5) - NOW;
+    assert.ok(d > 0 && d <= BACKOFF_CAP_MS, `attempt ${n}: ${d}`);
   }
+});
+
+test('photographs keep six attempts across about forty minutes', () => {
+  assert.equal(MAX_ATTEMPTS, 6);
+  assert.equal(mediaBackoffFor(0, NOW, 0), NOW + 2_000);
+  assert.equal(mediaBackoffFor(99, NOW, 0), mediaBackoffFor(MAX_ATTEMPTS - 1, NOW, 0));
+  for (const j of [0, 0.5, 0.999]) assert.ok(mediaBackoffFor(2, NOW, j) >= NOW + 30_000);
 });
 
 test('dependents finds the whole subtree behind a record', () => {

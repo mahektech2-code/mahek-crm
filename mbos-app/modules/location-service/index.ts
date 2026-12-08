@@ -118,6 +118,16 @@ export type NativeLocationServiceModule = {
   deviceFacts?(): Promise<{ devOptionsOn: boolean | null }>;
   integrityToken?(nonce: string, cloudProject: number): Promise<{ token: string | null; error: string | null }>;
   /*
+   * THE OUTBOX COURIER (Dec 2026). Optional for the same reason: the JS ships
+   * over the air before the APK that carries `OutboxCourier.kt`.
+   */
+  /** What the app has not delivered, in the wire's shape, for the courier to send with the app shut. */
+  setOutboxMirror?(json: string): Promise<boolean>;
+  /** A sync pass is starting; the courier keeps clear. */
+  noteAppSync?(): Promise<boolean>;
+  /** Is the courier posting right now? */
+  courierBusy?(): Promise<boolean>;
+  /*
    * PHONE READINGS. OPTIONAL for the same reason as the four above: the JS
    * ships over the air before the APK, and a build without them simply has no
    * readings to drain. `setReadingEvery` is its own call rather than a ninth

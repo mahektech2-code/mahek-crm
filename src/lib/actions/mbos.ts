@@ -536,7 +536,7 @@ export async function ingestSyncBatch(
       results.push({
         queueId: item.queueId,
         status: "retry",
-        code: "validation",
+        code: "server_error",
         message: `The server could not save this yet: ${
           e instanceof Error ? e.message : "unknown error"
         }. It will be tried again.`,

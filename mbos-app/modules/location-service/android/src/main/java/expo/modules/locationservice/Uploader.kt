@@ -117,6 +117,9 @@ internal class Uploader(context: Context) {
       if (!busy.compareAndSet(false, true)) return
 
       var delay = DEFAULT_CADENCE_MS
+      /* The record outbox rides this loop's clock — see `OutboxCourier`. Its
+         own thread, so a slow post never holds a fix back. */
+      OutboxCourier.maybeSendAsync(app)
       try {
         delay = attempt()
       } catch (e: Throwable) {

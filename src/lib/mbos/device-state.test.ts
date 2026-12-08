@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { readDeviceState } from "@/lib/mbos/device-state";
+import { readDeviceState, readOutboxState } from "@/lib/mbos/device-state";
 
 describe("a partial report is a partial update, never a reset", () => {
   test("omits every key the handset did not send", () => {
@@ -300,4 +300,41 @@ test("the phone's sound and network are read, and an older build's silence is le
   const r = readPhoneReading({ at: now - 60_000, batteryPercent: 40, ringer: "vibrate", dnd: false }, now);
   assert.equal(r?.batteryPercent, 40);
   assert.equal(r?.ringer, "vibrate");
+});
+
+describe("the record outbox on the phone", () => {
+  test("absent count, nothing stored — this build cannot say", () => {
+    assert.deepEqual(readOutboxState({ outboxOldestAgoSeconds: 60 }), {});
+    assert.equal("outboxUnsent" in readDeviceState({ batteryPercent: 50 }), false);
+  });
+
+  test("a count is stored with its own date and the oldest on our clock", () => {
+    const before = Date.now();
+    const s = readOutboxState({ outboxUnsent: 3, outboxOldestAgoSeconds: 3600, outboxStuck: 1 });
+    assert.equal(s.outboxUnsent, 3);
+    assert.equal(s.outboxStuck, 1);
+    assert.ok(s.outboxAt && s.outboxAt.getTime() >= before);
+    const age = before - (s.outboxOldestAt as Date).getTime();
+    assert.ok(age >= 3_599_000 && age <= 3_601_000, `oldest is an hour old, was ${age}`);
+  });
+
+  test("what this very request delivered comes off the count, and an empty outbox has no oldest", () => {
+    const s = readOutboxState({ outboxUnsent: 2, outboxOldestAgoSeconds: 60 }, 2);
+    assert.equal(s.outboxUnsent, 0);
+    assert.equal(s.outboxOldestAt, null);
+    assert.equal(readOutboxState({ outboxUnsent: 2 }, 5).outboxUnsent, 0, "never below zero");
+  });
+
+  test("zero is a real answer and clears the oldest", () => {
+    const s = readDeviceState({ outboxUnsent: 0 });
+    assert.equal(s.outboxUnsent, 0);
+    assert.equal(s.outboxOldestAt, null);
+  });
+
+  test("nonsense is dropped, not stored", () => {
+    assert.deepEqual(readOutboxState({ outboxUnsent: -1 }), {});
+    assert.deepEqual(readOutboxState({ outboxUnsent: "3" }), {});
+    assert.equal(readOutboxState({ outboxUnsent: 2, outboxOldestAgoSeconds: -5 }).outboxOldestAt, null);
+    assert.equal(readOutboxState({ outboxUnsent: 2, outboxStuck: 9 }).outboxStuck, 2, "never more stuck than unsent");
+  });
 });

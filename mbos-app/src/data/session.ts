@@ -552,6 +552,9 @@ export async function signOut(): Promise<void> {
   /* A phone handed back must not buzz its next holder about a day that was
      never theirs. */
   await cancelPunchOutReminders();
+  /* Nor about records that were never theirs. */
+  const { cancelOutboxReminder } = await import('../sync/outbox-reminder');
+  await cancelOutboxReminder();
 }
 
 /**

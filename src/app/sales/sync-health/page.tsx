@@ -23,18 +23,21 @@ import { readSort, sortHref, sortRows, type SortColumns } from "@/components/con
 export const metadata = { title: "Sync health — Sales Dashboard — MahekOne" };
 
 /**
- * Whose handset has gone quiet, and whose last pushes were refused.
+ * Whose handset has gone quiet, whose last pushes were refused, and what is
+ * still sitting on each phone.
  *
- * **This cannot show a stuck outbox, and says so rather than guessing.** An
- * item still waiting in the queue on the phone has never reached the server —
- * that is what "queued" means — so there is nothing here for it to leave a
- * trace in. `mbos_sync_receipts` only ever holds what the server actually
- * SAW and accepted, rejected or found in conflict; a `retry` is deliberately
- * never stored, because it is the one answer that must not stick (see the
- * comment on `storeReceipt`). What this screen answers instead is narrower
- * and just as real: when each handset last spoke at all, and what the office
- * has actually refused from it in the last week.
+ * The outbox column is the PHONE'S OWN COUNT, from its last report (builds
+ * from Dec 2026 send it with every sync). It is drawn with its age, because a
+ * phone that went quiet holding three orders is exactly the row that matters
+ * and its count is as old as its silence. A blank is a build that does not
+ * report, never "nothing waiting".
  */
+function waited(ms: number): string {
+  const h = Math.floor(ms / 3_600_000);
+  if (h < 1) return `${Math.max(1, Math.round(ms / 60_000))}m`;
+  if (h < 48) return `${h}h`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
 export default async function Page({
   searchParams,
 }: {
@@ -52,12 +55,17 @@ export default async function Page({
   const held = await heldFromHandsets(scope.salesmanIds);
   const canDecide = platformAdmin || level === "manager" || level === "admin";
   const quietHours = config["mbos.sync.quietHours"];
+  const alertHours = config["mbos.sync.outboxAlertHours"];
 
   const now = nowMs();
   const quietMs = quietHours * 60 * 60 * 1000;
   const quiet = rows.filter((r) => !r.lastSeenAt || now - r.lastSeenAt.getTime() > quietMs);
   const refused = rows.filter((r) => r.rejected7d > 0 || r.unresolvedConflicts > 0);
   const totalRejected = rows.reduce((sum, r) => sum + r.rejected7d, 0);
+  const onPhones = rows.reduce((sum, r) => sum + (r.outboxUnsent ?? 0), 0);
+  const overdue = (r: (typeof rows)[number]) =>
+    !!r.outboxUnsent && !!r.outboxOldestAt && now - r.outboxOldestAt.getTime() > alertHours * 3_600_000;
+  const holding = rows.filter(overdue);
 
   /* Sorting is DISPLAY ONLY. The three figures above the table are counted
      over every handset the scope allows and never over the sorted copy —
@@ -84,13 +92,13 @@ export default async function Page({
     <div className="p-6">
       <ScreenHeader
         title="Sync health"
-        subtitle="When each handset last reached MahekOne, and what it has sent that the server refused or flagged. Not a queue depth — nobody's phone reports that."
+        subtitle="When each handset last reached MahekOne, what is still waiting on it, and what it sent that the server refused or flagged."
       />
 
       <Banner
         tone="info"
-        title="This is not an outbox viewer"
-        body={`An item still queued on a phone has never reached the server, so there is nothing here for it to show — that view lives on the handset itself, in Sync & rejections. What this screen answers is when a device last spoke at all, what the rules have refused or flagged from it in the last 7 days, and — above — what was refused and so taken off the phone and held here for you. A handset quiet for more than ${quietHours} hours is called out below either way.`}
+        title="What is still on the phones"
+        body={`“On the phone” is the handset's own count of records it has saved and not yet delivered, from its last report — so a phone that has gone quiet shows what it was holding when it went quiet. A blank means that phone's app is too old to say. Phones keep trying on their own, a phone that has gone quiet while holding work is woken by a silent push, and once the oldest record has waited ${alertHours} hours the salesman and his manager are told. Records the server would refuse, or kept failing to save, are taken off the phone and held above for you.`}
       />
 
       <MetricRow
@@ -100,6 +108,14 @@ export default async function Page({
             value: String(held.length),
             sub: "taken off the phone, waiting on you",
             tone: held.length ? "warn" : undefined,
+          },
+          {
+            label: "Still on phones",
+            value: String(onPhones),
+            sub: holding.length
+              ? `${holding.length} phone${holding.length === 1 ? "" : "s"} past ${alertHours}h`
+              : "records not yet delivered",
+            tone: holding.length ? "warn" : undefined,
           },
           {
             label: "Quiet handsets",
@@ -135,7 +151,7 @@ export default async function Page({
         <Empty title="Nobody holds the Salesman App" body="The field team is whoever has been granted it." />
       ) : (
         <Table
-          minWidth={1180}
+          minWidth={1350}
           head={
             <>
               {head("name", "Salesman", 200)}
@@ -148,6 +164,7 @@ export default async function Page({
                   beside it already answer with a figure. */}
               <HeadCell width={220}>Handset</HeadCell>
               {head("spoke", "Last spoke", 190)}
+              {head("outbox", "On the phone", 170, "right")}
               {head("rejected", "Rejected, 7d", 140, "right")}
               {head("conflicted", "Conflicts, 7d", 160, "right")}
               {head("unresolved", "Unresolved", 170, "right")}
@@ -177,6 +194,27 @@ export default async function Page({
                   )}
                 </Cell>
                 <Cell align="right">
+                  {r.outboxUnsent === null ? (
+                    <span className="text-muted" title="This phone's app is too old to report what it is holding.">—</span>
+                  ) : r.outboxUnsent === 0 ? (
+                    <span className="text-muted">0</span>
+                  ) : (
+                    <span
+                      className={overdue(r) ? "font-medium text-danger" : "text-ink"}
+                      title={[
+                        r.outboxAt ? `Counted ${stamp(r.outboxAt)}` : null,
+                        r.outboxStuck ? `${r.outboxStuck} no longer retrying on their own` : null,
+                        r.outboxCourierAt ? `Last sent with the app shut ${stamp(r.outboxCourierAt)}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    >
+                      {r.outboxUnsent}
+                      {r.outboxOldestAt ? ` · oldest ${waited(now - r.outboxOldestAt.getTime())}` : ""}
+                    </span>
+                  )}
+                </Cell>
+                <Cell align="right">
                   {r.rejected7d > 0 ? (
                     <span className="text-danger font-medium">{r.rejected7d}</span>
                   ) : (
@@ -194,7 +232,9 @@ export default async function Page({
                   )}
                 </Cell>
                 <Cell>
-                  {isQuiet ? (
+                  {overdue(r) ? (
+                    <Pill tone="danger">Holding work</Pill>
+                  ) : isQuiet ? (
                     <Pill tone="warn">Quiet</Pill>
                   ) : refused.includes(r) ? (
                     <Pill tone="danger">Being refused</Pill>
@@ -224,12 +264,14 @@ export default async function Page({
 const COLUMNS: SortColumns<{
   salesmanName: string;
   lastSeenAt: Date | string | null;
+  outboxUnsent: number | null;
   rejected7d: number;
   conflicted7d: number;
   unresolvedConflicts: number;
 }> = {
   name: (r) => r.salesmanName,
   spoke: (r) => (r.lastSeenAt ? new Date(r.lastSeenAt).getTime() : null),
+  outbox: (r) => r.outboxUnsent,
   rejected: (r) => r.rejected7d,
   conflicted: (r) => r.conflicted7d,
   unresolved: (r) => r.unresolvedConflicts,

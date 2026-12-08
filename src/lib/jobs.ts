@@ -169,6 +169,8 @@ export type JobName =
   | "erp-alerts"
   /** Website review: approvals whose seven days have passed become `expired`, freeing their items. Idempotent. */
   | "website-review-expiry"
+  /** Phones still holding unsent records: a silent push to wake the quiet ones, and the salesman and his manager told past the alert hours. Half-hourly, from the cycle. */
+  | "mbos-outbox-watch"
   | "accounts-sla"
   /** Feedback sent to GitHub: the pull request that fixed it, and whether it is in the serving build. Closes what is live. Hourly. */
   | "feedback-fixes"
@@ -1270,6 +1272,14 @@ export async function runJob(
       return [await run("task-automations", taskAutomationsStep, triggeredById)];
     case "top-customers-report":
       return [await run("top-customers-report", topCustomersReportStep, triggeredById)];
+    case "mbos-outbox-watch":
+      return [
+        await run(
+          "mbos-outbox-watch",
+          async () => (await import("./services/mbos-outbox-watch-service")).watchOutboxes(),
+          triggeredById,
+        ),
+      ];
     case "punch-out-reminders":
       /* Its own mode rather than a step of `hourly`: that one runs at :52 IST
          on the droplet's clock, which would land a six o'clock reminder at

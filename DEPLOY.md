@@ -352,7 +352,7 @@ The host clock is **UTC**, so the crontab is written in UTC.
 
 | UTC | IST | What |
 |---|---|---|
-| `:07`, `:37` hourly | — | `sheet-sync.sh cycle` — the punch-out reminders, then the Tally read (read-only, over Tailscale; only between `tally.readFrom` and `tally.readUntil`, 10:00–17:30 India time — outside that it asks nobody) |
+| `:07`, `:37` hourly | — | `sheet-sync.sh cycle` — the punch-out reminders, then the Tally read (read-only, over Tailscale; only between `tally.readFrom` and `tally.readUntil`, 10:00–17:30 India time — outside that it asks nobody), then `mbos-outbox-watch` (a silent push to quiet phones still holding unsent records; their manager told past `mbos.sync.outboxAlertHours`) |
 | `:22` hourly | — | `sheet-sync.sh hourly` — the salesman score, the MBOS sweeps and escalations |
 | `20:13` | 01:43 | `sheet-sync.sh nightly` — reconcile, project, the activity tab's full compare, then the recomputes |
 | `20:45` | 02:15 | `backup.sh` — dump to R2, after the nightly has settled |

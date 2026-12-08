@@ -320,7 +320,8 @@ export type SyncResult =
   | {
       queueId: string;
       status: "retry";
-      code: RejectionCode | "dependency_missing";
+      /** `server_error`: the save threw — counted, and held after a few (`mbos_sync_failures`). */
+      code: RejectionCode | "dependency_missing" | "server_error";
       message: string;
     }
   | {

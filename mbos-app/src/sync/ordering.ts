@@ -142,18 +142,44 @@ export function landedDependencies(
 }
 
 /**
- * Backoff: six attempts across roughly forty minutes, then surfaced as failed.
+ * A RECORD THAT COULD NOT BE SENT WAITS, AND NEVER GIVES UP ON ITS OWN.
  *
- * A queue that retries forever is a queue nobody ever looks at, and the record
- * sitting in it is one the office does not have.
+ * It used to be six attempts across forty minutes and then `failed` — the
+ * same fate for "no signal in a godown for an hour" and "this record is
+ * broken", which are opposite problems. They are told apart now: a record the
+ * office would refuse, or keeps failing to save, is HELD on the server and
+ * answered "taken", so the only thing that ever reaches this schedule is
+ * weather — no signal, a timeout, a server restarting — and weather passes.
+ *
+ * Doubling from five seconds to a ceiling of fifteen minutes, so a phone that
+ * has been out of signal all afternoon is never more than a quarter of an hour
+ * from trying again (and the network listener tries at once when signal
+ * returns). "Equal jitter" — half the delay fixed, half random — so a hundred
+ * handsets regaining signal off one tower spread out rather than arrive on the
+ * same second, while no wait is ever shorter than half its step.
+ */
+export const BACKOFF_BASE_MS = 5_000;
+export const BACKOFF_CAP_MS = 15 * 60_000;
+
+export function backoffDelay(attempts: number, jitter = Math.random()): number {
+  const step = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** Math.min(Math.max(attempts - 1, 0), 20));
+  return Math.floor(step / 2 + (jitter * step) / 2);
+}
+
+export function backoffFor(attempts: number, now: number, jitter = Math.random()): number {
+  return now + backoffDelay(attempts, jitter);
+}
+
+/**
+ * PHOTOGRAPHS keep the old schedule: six attempts across forty minutes, then
+ * `failed` and shown for a Retry. A file can be truly gone from the phone,
+ * which no amount of waiting mends, and a photograph never holds up a record.
  */
 export const BACKOFF_MS = [2_000, 8_000, 30_000, 120_000, 600_000, 1_800_000];
 export const MAX_ATTEMPTS = BACKOFF_MS.length;
 
-export function backoffFor(attempts: number, now: number, jitter = Math.random()): number {
+export function mediaBackoffFor(attempts: number, now: number, jitter = Math.random()): number {
   const base = BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length - 1)];
-  /* Jittered so a hundred handsets regaining signal off one tower do not all
-     retry on the same millisecond and knock the server over. */
   return now + base + Math.floor(jitter * base * 0.25);
 }
 

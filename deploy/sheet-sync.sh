@@ -104,6 +104,10 @@ case "${1:-cycle}" in
     # once and asks nobody. Inside, a run that finds the PCs off records itself
     # offline, and the next run that finds one reads the whole year again.
     sync tally-sync
+    # Phones still holding records they saved: a silent push wakes the ones
+    # that have gone quiet, and past mbos.sync.outboxAlertHours the salesman
+    # and his manager are told. Cheap: a read over the active devices.
+    sync mbos-outbox-watch
     ;;
   hourly)
     # THE ONE CYCLE THAT HAD NO CALLER. `runHourly` shipped with the MBOS

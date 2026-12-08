@@ -127,6 +127,11 @@ class LocationServiceModule : Module() {
       ->
       try {
         FixStore.of(context()).setCredentials(baseUrl, deviceId, accessToken, refreshToken)
+        /* A sign-out takes the outbox mirror with it: nothing of the last
+           person's is sent under whoever signs in next. */
+        if (baseUrl.isEmpty() && deviceId.isEmpty() && accessToken.isEmpty() && refreshToken.isEmpty()) {
+          OutboxCourier.clear(context())
+        }
         true
       } catch (e: Throwable) {
         false
@@ -251,6 +256,27 @@ class LocationServiceModule : Module() {
           "lastRefusal" to null,
         )
       }
+    }
+
+    /**
+     * THE OUTBOX MIRROR — what the app has not yet delivered, in the wire's
+     * shape, for `OutboxCourier` to send while the app is shut. Written after
+     * every pass; also stamps the app as alive, so the courier stays out of
+     * its way. See `OutboxCourier` for why it is a copy and not a read.
+     */
+    AsyncFunction("setOutboxMirror") { json: String ->
+      OutboxCourier.setMirror(context(), json)
+    }
+
+    /** A pass is starting: the courier keeps clear of it. */
+    AsyncFunction("noteAppSync") {
+      OutboxCourier.noteAppSync(context())
+      true
+    }
+
+    /** Is the courier posting right now? The app waits rather than racing it. */
+    AsyncFunction("courierBusy") {
+      OutboxCourier.busy(context())
     }
 
     /** Rows for `positions`, oldest first. Reading deletes nothing. */

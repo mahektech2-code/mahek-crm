@@ -1,5 +1,5 @@
 import { all, newId, one, payloadHash, run } from '../db';
-import { backoffFor as computeBackoff, MAX_ATTEMPTS as MAX, landedDependencies, partition } from './ordering';
+import { backoffFor as computeBackoff, mediaBackoffFor as computeMediaBackoff, MAX_ATTEMPTS as MAX, landedDependencies, partition } from './ordering';
 import { whereNow, type Where } from '../native/where';
 import { DROP_PHONE_LEAD_SHOP_SQL } from '../data/lead-shop';
 import {
@@ -62,11 +62,12 @@ export type QueueItem = {
 };
 
 /**
- * Backoff, in milliseconds. Six attempts across roughly forty minutes, then
- * the item is surfaced as failed rather than retried forever — a queue that
- * never gives up is a queue nobody looks at.
+ * When a record that could not be sent is tried again — see `backoffFor` in
+ * `ordering.ts`: doubling to fifteen minutes, never giving up on its own.
+ * Photographs keep six attempts (`mediaBackoffFor`, `MAX_ATTEMPTS`).
  */
 export const backoffFor = computeBackoff;
+export const mediaBackoffFor = computeMediaBackoff;
 export const MAX_ATTEMPTS = MAX;
 
 /* --------------------------------------------------------------- enqueue */
@@ -314,14 +315,17 @@ export async function markRejected(item: QueueItem, code: string, message: strin
   if (item.op === 'create' && item.entityType === 'lead') await run(DROP_PHONE_LEAD_SHOP_SQL, [item.entityId]);
 }
 
+/**
+ * Could not be sent THIS time — no signal, a timeout, the server down or busy.
+ *
+ * Back in the queue with its wait advanced, and never `failed`: a record that
+ * could never land is held by the server rather than answered "try again"
+ * (see `backoffFor`), so what reaches here is weather, and the record goes in
+ * when it passes. `attempts` still counts, for the wait and for the Sync
+ * screen's "tried N times".
+ */
 export async function markFailure(item: QueueItem, reason: string, now = Date.now()): Promise<void> {
   const attempts = item.attempts + 1;
-  if (attempts >= MAX_ATTEMPTS) {
-    await run(`UPDATE sync_queue SET state = 'failed', attempts = ?, failureReason = ? WHERE id = ?`, [attempts, reason, item.id]);
-    await setEntityState(item.entityType, item.entityId, 'failed', reason, null);
-    if (item.op === 'create') await blockDependents(item.entityId);
-    return;
-  }
   await run(
     `UPDATE sync_queue SET state = 'queued', attempts = ?, nextAttemptAt = ?, failureReason = ? WHERE id = ?`,
     [attempts, backoffFor(attempts, now), reason, item.id],
@@ -583,4 +587,52 @@ export async function autoRetryStuck(now = Date.now(), everyMs = 3 * 60 * 60 * 1
   );
   for (const row of stuck) await retryItem(row.id, now);
   return stuck.length;
+}
+
+/**
+ * WHAT IS STILL ON THIS PHONE, for the office: records saved and not yet
+ * delivered, how long the oldest has waited, and how many of them are no
+ * longer being tried on their own (refused, blocked, or `failed` by an older
+ * build). Sent with every sync, every trail report and the courier's posts,
+ * so Sync health can show a pocket holding an order.
+ *
+ * Seconds-ago rather than an instant, like every duration on the device
+ * report: the office stamps it on its own clock. A `createdAt` in this phone's
+ * future is a clock that moved, and is said as "cannot say" (null).
+ */
+export type OutboxReport = {
+  outboxUnsent: number;
+  outboxOldestAgoSeconds: number | null;
+  outboxStuck: number;
+  /** The oldest's own `createdAt`, for the courier to age later. Not sent. */
+  oldestAt: number | null;
+};
+
+export async function outboxReport(now = Date.now()): Promise<OutboxReport> {
+  const row = await one<{ n: number; oldest: number | null; stuck: number | null }>(
+    `SELECT COUNT(*) AS n, MIN(createdAt) AS oldest,
+            SUM(CASE WHEN state IN ('failed','blocked','rejected') THEN 1 ELSE 0 END) AS stuck
+       FROM sync_queue WHERE state IN ('queued','syncing','failed','blocked','rejected')`,
+  );
+  const n = Number(row?.n ?? 0);
+  const oldest = row?.oldest == null ? null : Number(row.oldest);
+  return {
+    outboxUnsent: n,
+    outboxOldestAgoSeconds: n && oldest !== null && oldest <= now ? Math.round((now - oldest) / 1000) : null,
+    outboxStuck: Number(row?.stuck ?? 0),
+    oldestAt: n ? oldest : null,
+  };
+}
+
+/**
+ * What the native courier may send while the app is shut: everything still
+ * waiting to go, oldest first, so a parent goes before what depends on it.
+ * Refused and blocked records are left out — they are not the app's to send
+ * until somebody acts on them. Capped at one request's worth.
+ */
+export async function courierItems(limit = 50): Promise<QueueItem[]> {
+  return all<QueueItem>(
+    `SELECT * FROM sync_queue WHERE state IN ('queued','syncing') ORDER BY createdAt ASC LIMIT ?`,
+    [limit],
+  );
 }

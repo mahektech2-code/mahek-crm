@@ -4379,7 +4379,7 @@ export const SETTINGS = [
     category: "mbos-sync",
     label: "Retry backoff",
     description:
-      "Seconds between sync attempts, in order. After the last one the item is `failed` and shown for a person to retry by hand. Jittered on the device, and the schedule resumes rather than restarts across an app restart.",
+      "For reference only — the handset does not read it. A record that could not be sent waits about 5 seconds, then twice as long after each failure, up to 15 minutes, with a random part so phones do not retry together; it never gives up on its own. A record the server keeps failing on is held on Sync health instead (see the setting for that).",
     default: [2, 8, 30, 120, 600, 1800],
   },
   {
@@ -4423,6 +4423,72 @@ export const SETTINGS = [
     description:
       "On: a record from a handset that a rule would refuse (credit, an inactive product, a dead shop, a bad field) is taken off the phone anyway and held on Sales → Held from handsets for the back office to correct and apply, or discard. Off: it is refused back to the phone, as before, and waits there.",
     default: true,
+  },
+  {
+    key: "mbos.sync.holdAfterServerErrors",
+    type: "integer",
+    category: "mbos-sync",
+    label: "Hold a record the server keeps failing on, after this many tries",
+    description:
+      "A record whose save throws on the server is answered \"try again\", and one that throws every time would be resent from the phone for ever. After this many failures in a row it is held on Sales → Sync health like a refused record, so the phone lets it go and the error can be fixed and the record applied. Kept below the six tries older handsets make before they give up.",
+    default: 4,
+    min: 2,
+    max: 50,
+  },
+  {
+    key: "mbos.sync.holdMissingParentHours",
+    type: "integer",
+    category: "mbos-sync",
+    label: "Hold a record whose parent never arrives, after this many hours",
+    description:
+      "An order sent before the visit it belongs to waits for the visit. If the visit has still not reached the office after this many hours of the phone asking, the order is held on Sales → Sync health instead of waiting on the phone for ever.",
+    default: 24,
+    min: 1,
+    max: 720,
+  },
+  {
+    key: "mbos.sync.maxConcurrent",
+    type: "integer",
+    category: "mbos-sync",
+    label: "Handset syncs handled at once",
+    description:
+      "When more phones than this are syncing at the same moment, the next one is told the server is busy and when to come back (see the next setting), instead of every phone piling onto the database together — which is what happens when a tower comes back or the server restarts. Nothing a phone sent is lost: it is simply sent again a little later.",
+    default: 12,
+    min: 1,
+    max: 200,
+  },
+  {
+    key: "mbos.sync.busyRetrySeconds",
+    type: "integer",
+    category: "mbos-sync",
+    label: "When a busy server tells phones to come back",
+    description:
+      "Seconds a phone is asked to wait when the server is busy. Each phone adds a random part of this on top, so they do not all come back on the same second.",
+    default: 45,
+    min: 5,
+    max: 900,
+  },
+  {
+    key: "mbos.sync.outboxWakeMinutes",
+    type: "integer",
+    category: "mbos-sync",
+    label: "Wake a quiet phone that is still holding records, after",
+    description:
+      "Minutes a handset may be silent while its last report said records were waiting to send before the server sends it a silent push to wake its sync. Checked every half hour, and at most once per this many minutes per phone.",
+    default: 30,
+    min: 10,
+    max: 1440,
+  },
+  {
+    key: "mbos.sync.outboxAlertHours",
+    type: "integer",
+    category: "mbos-sync",
+    label: "Tell the salesman and his manager about unsent records after",
+    description:
+      "Hours the oldest record on a phone may wait to reach the office before the salesman's own phone reminds them to open MBOS where there is signal (it works with no signal at all), and their line manager is told. Repeated at most once per this many hours.",
+    default: 4,
+    min: 1,
+    max: 72,
   },
   {
     key: "mbos.sync.accessTokenMinutes",
@@ -8557,6 +8623,12 @@ export type Config = {
   "mbos.sync.maxItemsPerRequest": number;
   "mbos.sync.handoverIgnoreDays": number;
   "mbos.sync.holdRefusals": boolean;
+  "mbos.sync.holdAfterServerErrors": number;
+  "mbos.sync.holdMissingParentHours": number;
+  "mbos.sync.maxConcurrent": number;
+  "mbos.sync.busyRetrySeconds": number;
+  "mbos.sync.outboxWakeMinutes": number;
+  "mbos.sync.outboxAlertHours": number;
   "mbos.sync.accessTokenMinutes": number;
 
   "mbos.devices.onePerPerson": boolean;
