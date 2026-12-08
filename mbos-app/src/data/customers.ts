@@ -813,6 +813,13 @@ export async function addFieldShop(args: {
   distributorName: string;
   gpsLat?: number | null;
   gpsLng?: number | null;
+  /**
+   * The state and district of the area he picked — the office files a village
+   * its tree does not know under that district (`handleCustomerCreate`).
+   * Optional: absent, the town is placed from its name as before.
+   */
+  state?: string | null;
+  district?: string | null;
 }): Promise<{ ok: true; customerId: string } | { ok: false; message: string }> {
   const name = args.name.trim();
   const phone = args.phone.trim();
@@ -875,6 +882,8 @@ export async function addFieldShop(args: {
       distributorCustomerId: args.distributorCustomerId,
       gpsLat: args.gpsLat ?? undefined,
       gpsLng: args.gpsLng ?? undefined,
+      state: args.state ?? undefined,
+      district: args.district ?? undefined,
     },
   });
 

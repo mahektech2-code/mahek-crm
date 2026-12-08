@@ -54,3 +54,23 @@ export async function recentAreaKeys(): Promise<string[]> {
 export async function rememberPickedArea(key: string): Promise<void> {
   await setKv(RECENT_KEY, JSON.stringify(rememberArea(await recentAreaKeys(), key)));
 }
+
+/**
+ * WHERE HE IS STANDING, as a place — for the lead and shop forms to pre-fill
+ * the area rather than have it typed. A fix as fresh as the screens that
+ * measure distance accept (`measureFrom`), then the office's reverse geocode
+ * (`api.placeAt`). Null on any way it cannot help — no permission, no fix, no
+ * signal, no answer — and the form then just offers his areas.
+ */
+export async function placeHere(): Promise<import('../engines/lead-areas').PinPlace | null> {
+  try {
+    const { measureFrom } = await import('../native/where');
+    const origin = await measureFrom();
+    if (!('lat' in origin)) return null;
+    const { placeAt } = await import('../sync/api');
+    const r = await placeAt(origin.lat, origin.lng);
+    return r.ok ? r.place : null;
+  } catch {
+    return null;
+  }
+}

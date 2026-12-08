@@ -9804,6 +9804,15 @@ const customerCreateSchema = z.object({
   contactPerson: z.string().max(200).nullish(),
   phone: z.string().min(6).max(20),
   city: z.string().max(120).nullish(),
+  /**
+   * The state and district of the area he picked, where his build sends them —
+   * the shop form picks the town from his areas or from where he stands, like
+   * the lead form, and a village the tree does not know is filed under the
+   * district he picked rather than left at its state. Optional: older builds
+   * send the town alone.
+   */
+  state: z.string().max(80).nullish(),
+  district: z.string().max(120).nullish(),
   address: z.string().max(500).nullish(),
   /** The lead this shop was won from, so the two records stay joined up. */
   fromLeadId: z.string().nullish(),
@@ -10021,7 +10030,7 @@ async function handleCustomerCreate(
   const fieldTerritories = await territoriesFor(principal.user.id);
   const placement = placeNewLead(
     fieldTerritories,
-    { city, state: null, bookState: bookState?.state ?? null },
+    { city, state: p.state ?? null, bookState: bookState?.state ?? null, district: p.district ?? null },
     true,
     await placeIndexFor(fieldTerritories),
   );
@@ -10080,6 +10089,21 @@ async function handleCustomerCreate(
   /* On the location tree at once, for the reason the lead path gives: a
      district or town allocation reaches it only through its place there. */
   await placeShopsNow([item.entityId]);
+  /* Filed under his district — or on his town, spelled another way — where
+     the typed pass could not place it; the same write the lead path makes. */
+  if (placement.ok && placement.filedUnder) {
+    await db.execute(sql`
+      update customers
+         set resolved_state_id = ${placement.filedUnder.stateId},
+             resolved_district_id = ${placement.filedUnder.districtId},
+             resolved_city_id = ${placement.filedUnder.cityId ?? null},
+             resolved_area_id = ${placement.filedUnder.areaId ?? null},
+             place_source = 'field',
+             place_resolved_at = now()
+       where id = ${item.entityId}
+         and place_decided_at is null
+    `);
+  }
   /* And where the typed town placed it no further than its state, from the
      pin — the town he typed is a word, the pin is where he stood. */
   await fileShopFromPin(item.entityId, p.gpsLat, p.gpsLng, item.location);
