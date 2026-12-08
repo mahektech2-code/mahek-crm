@@ -163,7 +163,6 @@ export function RecordDialog({
           </div>
   ) : null;
 
-  const said = shown.filter((f) => f.v !== "—" && f.v !== "");
   const worked = (der: boolean) =>
     der ? (
       <span title="Worked out for you" className="flex">
@@ -171,7 +170,7 @@ export function RecordDialog({
         <span className="sr-only">Worked out for you</span>
       </span>
     ) : null;
-  const fact = (f: (typeof said)[number], key: string) => (
+  const fact = (f: (typeof shown)[number], key: string) => (
     <SumFact key={key} l={f.l} aside={worked(f.der)}>
       {f.status ? <StatusBadge value={f.v} /> : <span className="whitespace-pre-line tabular-nums">{f.v}</span>}
     </SumFact>
@@ -183,7 +182,11 @@ export function RecordDialog({
     </div>
   ) : null;
   const orderBody = () => {
-    const { rail, cards } = orderLayout(said);
+    const { summary, other: otherFacts, cards } = orderLayout(shown);
+    const strip = [
+      { title: "Order summary", facts: summary },
+      { title: "Other details", facts: otherFacts },
+    ].filter((s) => s.facts.length);
     /* The checker's tab opens for the invoice, so it comes first; elsewhere it follows the details. */
     const others = panels.map((p, i) => ({ p, i })).filter((x) => x.i !== trackingAt);
     const other = (x: (typeof others)[number]) => (
@@ -195,10 +198,15 @@ export function RecordDialog({
     return (
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="grid min-h-full grid-cols-1 @3xl:grid-cols-[210px_minmax(0,1fr)] @6xl:grid-cols-[210px_minmax(0,1fr)_430px]">
-          <dl aria-label="Summary" className="grid content-start gap-3.5 border-divider bg-canvas px-5 py-4 max-@3xl:grid-cols-3 max-@3xl:border-b @3xl:row-span-2 @3xl:border-r @6xl:row-span-1">
-            {rail.map((f, i) => fact(f, `${f.l}:${i}`))}
+          <div className="grid content-start gap-4 border-divider bg-canvas px-5 py-4 max-@3xl:border-b @3xl:row-span-2 @3xl:border-r @6xl:row-span-1">
+            {strip.map((s, n) => (
+              <section key={s.title} aria-label={s.title} className={cx("grid gap-3", n > 0 && "border-t border-line pt-4")}>
+                <Eyebrow className="font-semibold text-ink!">{s.title}</Eyebrow>
+                <dl className="grid content-start gap-3 max-@3xl:grid-cols-3">{s.facts.map((f, i) => fact(f, `${f.l}:${i}`))}</dl>
+              </section>
+            ))}
             {hiddenNote}
-          </dl>
+          </div>
           <div className="@container grid min-w-0 content-start gap-2.5 px-5 py-3">
             {flow?.steps?.length ? <Stepper steps={flow.steps} step={flow.step ?? 0} label={`${kind} flow`} /> : null}
             {nextTitle ? <NextStep title={nextTitle} sub={flow?.nextSub} act={primaryAct ? { l: primaryAct.l, why: primaryAct.why || undefined, onPress: () => run(primaryAct) } : null} /> : null}

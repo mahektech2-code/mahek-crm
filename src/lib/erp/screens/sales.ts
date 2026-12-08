@@ -99,6 +99,7 @@ import { confirmImpact } from "@/lib/impact/registry";
 import { impactBatchKey } from "@/lib/impact/batch-key";
 import { readConfirmation } from "@/lib/impact/types";
 import { roundedTotal } from "@/lib/bill-round";
+import { billSummary } from "@/lib/erp/bill-summary";
 import { isOpenRequest, lockedByRequest, waitedMinutes, waitedText } from "../engines/bill-request";
 
 /* ---------------------------------------------------------------------------
@@ -1319,6 +1320,24 @@ function billRequestActions(l: OrderLine, live: OrderLine[], blockers: string[],
   ];
 }
 
+/** Bill no, bill date and — for whoever may see sales amounts — the final bill amount; "—" until the order is billed. */
+function billFacts(order: OrderLine[], seeAmounts: boolean) {
+  const bill = billSummary(
+    order.map((x) => ({
+      billed: x.inDetails,
+      cancelled: x.o.status === "Cancel",
+      billNo: x.o.tallyBillNo,
+      billDate: x.o.invoiceDate,
+      finalPaise: billFigures({ type: x.type, qtyCans: x.o.qtyCans, litresPerCan: x.sku.litresPerCan, ratePaise: x.o.ratePaise, discountBp: x.o.discountBp, transportCostPaise: x.o.transportCostPaise, gstBp: x.gstBp ?? 1800 }).finalPaise,
+    })),
+  );
+  return [
+    { l: "Bill no", v: bill.billNo ?? "—" },
+    { l: "Bill date", v: bill.billDate ? fd(bill.billDate) : "—" },
+    ...(seeAmounts ? [{ l: "Final bill amount", v: bill.totalPaise == null ? "—" : inr(bill.totalPaise), der: true }] : []),
+  ];
+}
+
 function orderList(scope: Scope): ScreenModule {
   return {
     key: scope,
@@ -1559,6 +1578,8 @@ function orderList(scope: Scope): ScreenModule {
               const history = (reviews.get(l.o.orderNo) ?? []).slice(0, 6);
               const next = continued.get(l.o.orderNo) ?? [];
               return [
+              /* The pop-up's order summary. Not on Dispatch stickers, whose pop-up has none. */
+              ...(labels ? [] : billFacts(l.o.status === "Cancel" ? [] : order, ctx.powers.has("viewSalesAmounts"))),
               { l: "Order", v: d.order, der: true },
               { l: "Production", v: d.production ?? "—", der: true },
               { l: "Billing", v: d.billing ?? "—", der: true },
