@@ -74,6 +74,11 @@ export async function recomputeBuyingCycle(customerId: string): Promise<void> {
     .orderBy(asc(orders.orderedAt));
 
   await writeCycle(customerId, rows, config, await lastPlaced(customerId));
+  // The status is read off the date just written. Left to the nightly, an
+  // order through the ERP, an approval or the sheet kept the customer badged
+  // Inactive for as long as the nightly took to run — FB-8, an order on the
+  // 3rd and still "Inactive" on the 9th.
+  await recomputeInactivity(customerId);
 }
 
 
@@ -347,8 +352,11 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
               or c.avg_order_value is distinct from v.avg_order_value
               or c.typical_order_paise is distinct from v.typical_order_paise)
       returning c.id
-    `)) as unknown as unknown[];
+    `)) as unknown as Array<{ id: string }>;
     written += moved.length;
+    // Only the rows whose date or cycle moved can have changed status on
+    // account of an order; the date alone moving them is the nightly's sweep.
+    await recomputeInactivity(moved.map((r) => r.id));
   }
   return written;
 }
@@ -943,14 +951,20 @@ export async function recomputeInactivity(
    * whole-book pass belongs: inactivity is a function of the DATE as well as of
    * orders, so a customer can cross the threshold with nothing happening to
    * their row at all, and only a sweep notices that.
+   *
+   * A LIST is the customers whose last order date just moved — the bulk cycle
+   * pass hands over the ones it rewrote, so a sheet or ERP order clears the
+   * flag within the half hour rather than waiting on the nightly.
    */
-  customerId?: string,
+  customerIds?: string | string[],
 ): Promise<number> {
+  const ids = customerIds === undefined ? undefined : [customerIds].flat();
+  if (ids && !ids.length) return 0;
   const config = await getConfig();
   const day = await today();
 
-  const rows = customerId
-    ? await db.select().from(customers).where(eq(customers.id, customerId))
+  const rows = ids
+    ? await db.select().from(customers).where(inArray(customers.id, ids))
     : await db.select().from(customers);
   if (!rows.length) return 0;
 
@@ -965,7 +979,7 @@ export async function recomputeInactivity(
   const existingRows = await db
     .select({ customerId: inactiveWatchItems.customerId })
     .from(inactiveWatchItems)
-    .where(customerId ? eq(inactiveWatchItems.customerId, customerId) : undefined);
+    .where(ids ? inArray(inactiveWatchItems.customerId, ids) : undefined);
   const existing = new Set(existingRows.map((r) => r.customerId));
 
   const upserts: Array<{
