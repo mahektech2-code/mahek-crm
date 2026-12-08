@@ -75,8 +75,9 @@ export function prBillLabel(prNumber: number, billNumber: string | null, isoDate
 /** A calendar day as a date box sends it ("2026-11-28"), from 2000 on. */
 export function validDay(v: string | null | undefined): v is string {
   if (!v || !/^20\d\d-\d\d-\d\d$/.test(v)) return false;
-  const d = new Date(`${v}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  const [y, m, d] = v.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
 /** The financial year a day falls in, April to March, as the year it starts. */
