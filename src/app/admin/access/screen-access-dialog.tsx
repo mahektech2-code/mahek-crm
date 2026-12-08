@@ -12,6 +12,8 @@ import { initialsOf } from "@/lib/format";
 import type { AppId } from "@/lib/apps";
 import type { AccessRow } from "@/lib/services/access-service";
 import { setAccess, type ScreenGrantInput, type SetAccessResult } from "@/lib/actions/access";
+import { placeProblem, placeWords, type FactoryPlace } from "@/lib/factory/departments";
+import { FactoryPlaceRow } from "./factory-place-row";
 import { loadScreenAccess, type ScreenAccessView } from "@/lib/actions/screen-access";
 import { HANDSET_LABELS } from "@/lib/access/handset-screens";
 import { moduleShape } from "@/lib/access/screen-permissions";
@@ -39,6 +41,11 @@ import {
  * action on it), Edit (row, modal and detail edits) and Delete (special; needs
  * Edit). The tick rules are `lib/access/permission-rules.ts`, the same code the
  * save runs, so what is drawn here is what is stored.
+ *
+ * Under Factory, the Department row: which departments they work, their seat
+ * in each crew, badge and HR confirmation — with the position (associate or
+ * manager) it is their department-level permission. Only sent when the
+ * Factory grant stays, so the server takes the place away with the app.
  *
  * Reports to is HRMS's and is shown, never edited. Saving goes through the
  * Review step and `setAccess`, which derives everything else (modules, level,
@@ -86,6 +93,14 @@ function draftsFrom(view: ScreenAccessView): Drafts {
     });
   }
   return d;
+}
+
+/** The level a factory position stands for: Manager and Everyone are both the manager level. */
+const factoryLevel = (p: Position) => (p === "associate" ? "associate" : "manager");
+
+/** A place compared as stored: departments, seats, badge and HR confirmation. */
+function placeKey(p: FactoryPlace | null): string {
+  return p ? JSON.stringify([p.depts, Object.entries(p.crews).filter(([, c]) => c).sort(), p.badge || null, p.hrConfirmed]) : "";
 }
 
 function signature(d: Drafts, platformAdmin: boolean): string {
@@ -200,12 +215,37 @@ function Editor({
   const [step, setStep] = React.useState<"edit" | "review">("edit");
   const [saving, setSaving] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
+  const [saveError, setSaveError] = React.useState<string | null>(null);
+  /* Where they work on the factory floor — kept beside the Factory grant. */
+  const placeBefore = person.factoryPlace ?? null;
+  const [place, setPlace] = React.useState<FactoryPlace | null>(placeBefore);
 
   const shape = shapeOf(sel);
   const grant = drafts.get(sel) ?? emptyGrant();
   const on = grant.screens.size > 0 || grant.modules.size > 0;
-  const changes = describe(base, drafts, view.platformAdmin, platformAdmin);
-  const dirty = signature(base, view.platformAdmin) !== signature(drafts, platformAdmin);
+  const factoryGrant = drafts.get("factory");
+  const factoryOn = !!factoryGrant?.screens.size;
+  const placeLevel = factoryLevel(factoryGrant?.position ?? "associate");
+  const placeAfter = factoryOn ? place : null;
+  /* Taking Factory away takes the place with it — the "taken away" line says so. */
+  const placeMoved = factoryOn && placeKey(placeBefore) !== placeKey(place);
+  const placeError = factoryOn ? placeProblem(place, placeLevel) : "";
+  const changes = [
+    ...describe(base, drafts, view.platformAdmin, platformAdmin),
+    ...(placeMoved ? [`Factory › departments: ${placeWords(placeBefore)} → ${placeWords(placeAfter)}`] : []),
+  ];
+  const dirty = signature(base, view.platformAdmin) !== signature(drafts, platformAdmin) || placeMoved;
+
+  /* The whole floor is the Production Head, which is the manager level: picking it raises the position. */
+  const pickPlace = (p: FactoryPlace | null) => {
+    setPlace(p);
+    if (p?.depts.includes("head") && drafts.get("factory")?.position === "associate")
+      setDrafts((prev) => {
+        const next = new Map(prev);
+        next.set("factory", setPosition(prev.get("factory")!, "manager"));
+        return next;
+      });
+  };
   const revoked = apps.filter((a) => base.get(a.id)?.screens.size && !drafts.get(a.id)?.screens.size).map((a) => a.id);
   const deletes = [...drafts.values()].reduce((n, g) => n + [...g.screens.values()].filter((t) => t.delete).length, 0);
 
@@ -250,9 +290,18 @@ function Editor({
 
   async function save(confirmation?: ImpactConfirmation): Promise<Result<SetAccessResult>> {
     setSaving(true);
+    setSaveError(null);
     try {
-      const r = await setAccess({ userId: person.userId, grants: [], screenGrants: payload(), confirmation });
+      const r = await setAccess({
+        userId: person.userId,
+        grants: [],
+        screenGrants: payload(),
+        /* Absent leaves the place as it is; without Factory the server takes it away. */
+        ...(placeMoved ? { factoryPlace: place } : {}),
+        confirmation,
+      });
       if (r.ok) onDone({ ok: true, message: r.message ?? `Access saved for ${person.name}.` });
+      else setSaveError(r.fieldErrors?.[0]?.message ?? r.error);
       return r;
     } finally {
       setSaving(false);
@@ -423,6 +472,11 @@ function Editor({
                         {[...grant.screens.values()].filter((t) => t.delete).length} delete
                       </span>
                     </div>
+                    {sel === "factory" ? (
+                      <div className="border-b border-divider px-2.5 [&>div]:border-t-0">
+                        <FactoryPlaceRow value={place} onPick={pickPlace} level={placeLevel} />
+                      </div>
+                    ) : null}
                     <div className="flex items-center border-b border-line py-2 pr-[31px] pl-5 text-2xs font-semibold tracking-label text-muted uppercase">
                       <span className="flex-1">Module › sub-module</span>
                       <span className="w-[76px] text-center" title="Opens it, with every ordinary action on it">Access</span>
@@ -591,6 +645,7 @@ function Editor({
             <span className="text-xs text-muted">{step === "edit" ? "Step 2 of 3" : "Step 3 of 3"}</span>
             {changes.length ? <span className="text-xs font-semibold text-ink">· {changes.length} change{changes.length === 1 ? "" : "s"}</span> : null}
             {deletes ? <span className="text-xs font-semibold text-danger">· Delete on {deletes} item{deletes === 1 ? "" : "s"}</span> : null}
+            {saveError || placeError ? <span className="min-w-0 truncate text-xs font-semibold text-danger" title={saveError || placeError}>· {saveError || `Factory: ${placeError}`}</span> : null}
             <span className="flex-1" />
             <Button onClick={step === "review" ? () => setStep("edit") : onClose}>{step === "review" ? "Back" : "Cancel"}</Button>
             {step === "edit" ? (
@@ -600,8 +655,8 @@ function Editor({
             ) : (
               <Button
                 variant={revoked.length ? "danger" : "primary"}
-                disabled={saving || !dirty}
-                title={dirty ? undefined : "Nothing has changed"}
+                disabled={saving || !dirty || !!placeError}
+                title={placeError ? `Factory: ${placeError}` : dirty ? undefined : "Nothing has changed"}
                 onClick={() => (revoked.length ? setConfirming(true) : void save())}
               >
                 {saving ? "Saving…" : "Save access"}

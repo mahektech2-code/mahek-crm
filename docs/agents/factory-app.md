@@ -199,6 +199,14 @@ terminal, for a pilot — in one transaction that also rebuilds `users.role`
 `access.factory-staff` audit row with no actor, as `app:grant` does. Whoever a
 seat is taken from — by the script or by the Access dialog — gets an
 `access.factory-seat-displaced` row on their own trail naming who took it.
+The row (`app/admin/access/factory-place-row.tsx`) is drawn in BOTH dialogs:
+the new-person one and Manage access (`ScreenAccessDialog`), where it sits
+under Factory's position strip. There the position stands in for the level
+(Associate = associate, Manager or Everyone = manager), and ticking the whole
+floor raises the position to Manager. Manage access sends `factoryPlace` only
+when the place moved; absent, `setAccess` leaves it as it is. The screen-model
+dialog shipped without the row, and for a while a department could only be
+changed by `factory:staff` or by re-granting from scratch.
 
 **A PERSON MAY WORK SEVERAL DEPARTMENTS, and the phone switches between
 them.** The Department row is a set of checkboxes, not a dropdown: a loader
