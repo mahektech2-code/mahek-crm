@@ -2562,6 +2562,15 @@ export const SETTINGS = [
     max: 168,
   },
   {
+    key: "whatsapp.receiptsPollHourly",
+    type: "boolean",
+    category: "whatsapp",
+    label: "Read delivery ticks from Wati every hour",
+    description:
+      "Every hour, read Wati's history for each number messaged in the last week, to fill in delivered and read ticks. Off by default: it cost about 900 of the plan's 10,000 monthly API calls a day (over 40,000 in November) and most of those reads were refused for speed. Ticks should come from Wati's webhook instead; switch on the delivered, read and failed events in Wati's webhook settings. Opening a chat still refreshes its ticks.",
+    default: false,
+  },
+  {
     key: "whatsapp.autoConfirmAfterHours",
     type: "integer",
     category: "whatsapp",
@@ -8252,6 +8261,7 @@ export type Config = {
   "whatsapp.mode": "manual" | "automatic";
   "whatsapp.contactsPerWeekLimit": number;
   "whatsapp.unconfirmedExpiryHours": number;
+  "whatsapp.receiptsPollHourly": boolean;
   "whatsapp.autoConfirmAfterHours": number;
 
   "hrms.attendance.graceMinutes": number;
