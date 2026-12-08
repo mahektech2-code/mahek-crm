@@ -106,8 +106,99 @@ export type DeviceState = {
   locationServiceStartsToday?: number;
   locationServiceRefusedAt?: Date | null;
   locationServiceRefusal?: string;
+  ringerMode?: RingerMode;
+  dnd?: boolean;
+  network?: PhoneNetwork;
+  cellGen?: CellGen;
+  signalLevel?: number;
+  carrier?: string;
   deviceStateAt?: Date;
 };
+
+/** Whether a call rings. Do Not Disturb is its own flag, because it holds calls whatever this says. */
+export const RINGER_MODES = ["normal", "vibrate", "silent"] as const;
+export type RingerMode = (typeof RINGER_MODES)[number];
+
+/** What the phone was connected to. `none` is a reading the phone took offline and sent later. */
+export const PHONE_NETWORKS = ["wifi", "cellular", "none"] as const;
+export type PhoneNetwork = (typeof PHONE_NETWORKS)[number];
+
+export const CELL_GENS = ["2G", "3G", "4G", "5G"] as const;
+export type CellGen = (typeof CELL_GENS)[number];
+
+/**
+ * The phone-condition fields, from a device-state report or from one reading.
+ *
+ * One reader for both, because they are the same six facts — the latest is
+ * kept on `mbos_devices` and the history in `mbos_phone_readings`, and two
+ * readers would be two ideas of what a signal level of 7 means. Each field is
+ * omitted rather than nulled when it is missing or nonsense, the rule the rest
+ * of this file keeps: a build too old to say cannot wipe what a newer one said.
+ */
+export function readPhoneConditions(body: Record<string, unknown>): {
+  ringerMode?: RingerMode;
+  dnd?: boolean;
+  network?: PhoneNetwork;
+  cellGen?: CellGen;
+  signalLevel?: number;
+  carrier?: string;
+} {
+  const out: ReturnType<typeof readPhoneConditions> = {};
+  /* `ringerMode` on a device-state report, `ringer` on a reading — the same fact. */
+  const ringer = oneOf(RINGER_MODES, body.ringerMode ?? body.ringer);
+  if (ringer) out.ringerMode = ringer;
+  if (typeof body.dnd === "boolean") out.dnd = body.dnd;
+  const network = oneOf(PHONE_NETWORKS, body.network);
+  if (network) out.network = network;
+  const gen = oneOf(CELL_GENS, body.cellGen);
+  if (gen) out.cellGen = gen;
+  if (typeof body.signalLevel === "number" && Number.isInteger(body.signalLevel)) {
+    if (body.signalLevel >= 0 && body.signalLevel <= 4) out.signalLevel = body.signalLevel;
+  }
+  if (typeof body.carrier === "string" && body.carrier.trim()) {
+    out.carrier = body.carrier.trim().slice(0, 40);
+  }
+  return out;
+}
+
+/** One reading as the phone sent it, checked. Null: no usable time, or nothing in it. */
+export type PhoneReadingInput = {
+  at: Date;
+  batteryPercent?: number;
+  batteryCharging?: boolean;
+  ringer?: RingerMode;
+  dnd?: boolean;
+  network?: PhoneNetwork;
+  cellGen?: CellGen;
+  signalLevel?: number;
+  carrier?: string;
+};
+
+/** A phone's clock this far from the server's is not a reading anybody can place. */
+const READING_CLOCK_SLACK_MS = 10 * 60_000;
+
+export function readPhoneReading(raw: unknown, nowMs: number): PhoneReadingInput | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const at = Number(r.at);
+  /* A reading from the future is a phone whose clock is wrong, and a screen
+     drawing it would put a battery figure after the moment anybody read it. */
+  if (!Number.isFinite(at) || at <= 0 || at > nowMs + READING_CLOCK_SLACK_MS) return null;
+  const out: PhoneReadingInput = { at: new Date(at) };
+  if (typeof r.batteryPercent === "number" && Number.isFinite(r.batteryPercent)) {
+    const p = Math.round(r.batteryPercent);
+    if (p >= 0 && p <= 100) out.batteryPercent = p;
+  }
+  if (typeof r.batteryCharging === "boolean") out.batteryCharging = r.batteryCharging;
+  const c = readPhoneConditions(r);
+  if (c.ringerMode) out.ringer = c.ringerMode;
+  if (c.dnd !== undefined) out.dnd = c.dnd;
+  if (c.network) out.network = c.network;
+  if (c.cellGen) out.cellGen = c.cellGen;
+  if (c.signalLevel !== undefined) out.signalLevel = c.signalLevel;
+  if (c.carrier) out.carrier = c.carrier;
+  return Object.keys(out).length > 1 ? out : null;
+}
 
 /**
  * A duration the handset reports, turned into an instant on OUR clock.
@@ -325,6 +416,8 @@ export function readDeviceState(body: Record<string, unknown>): DeviceState {
   if (typeof body.locationServiceRefusal === "string" && body.locationServiceRefusal.trim()) {
     state.locationServiceRefusal = body.locationServiceRefusal.trim().slice(0, 120);
   }
+
+  Object.assign(state, readPhoneConditions(body));
 
   /*
    * THE SERVER'S CLOCK, NEVER THE HANDSET'S.

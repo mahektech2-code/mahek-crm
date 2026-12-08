@@ -222,6 +222,7 @@ export function HandsetsSection({ tabCounts }: { tabCounts: { field: number; fac
                   <FTH>Build</FTH>
                   <FTH>Last heard</FTH>
                   <FTH>Battery</FTH>
+                  <FTH>Sound · Network</FTH>
                   <FTH>Location · GPS · Sync</FTH>
                   <FTH>Queued fixes</FTH>
                   <FTH>Status</FTH>
@@ -375,6 +376,24 @@ function HandsetLine({
         <span title={row.lastHeardAt ? stamp(row.lastHeardAt) : undefined}>{now ? (p === "online" ? "Now" : cap(ago(row.lastHeardAt, now))) : "—"}</span>
       </FTD>
       <FTD>{row.batteryPercent != null ? <Battery pct={row.batteryPercent} charging={row.batteryCharging} low={low} /> : <span className="text-muted">—</span>}</FTD>
+      <FTD>
+        {row.ringerMode || row.dnd != null || row.network ? (
+          <span className="flex flex-col leading-5">
+            <span className={row.dnd || row.ringerMode === "silent" ? "text-warn-ink" : undefined}>
+              {row.dnd ? "Do Not Disturb" : row.ringerMode === "silent" ? "Silent" : row.ringerMode === "vibrate" ? "Vibrate" : row.ringerMode === "normal" ? "Ringing" : "—"}
+            </span>
+            <span className={row.network === "none" ? "text-danger" : "text-muted"}>
+              {row.network === "none"
+                ? "No signal"
+                : row.network === "wifi"
+                  ? "Wi-Fi"
+                  : [row.carrier, row.cellGen, row.signalLevel != null ? `${row.signalLevel} of 4` : null].filter(Boolean).join(" · ") || "—"}
+            </span>
+          </span>
+        ) : (
+          <span className="text-muted" title="Needs the latest app">—</span>
+        )}
+      </FTD>
       <FTD>
         {row.deviceId ? (
           <span className="inline-flex gap-1.5">

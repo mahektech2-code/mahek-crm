@@ -32,6 +32,13 @@ export type HandsetRow = {
   /** Battery as last reported, and when the phone said it. Null: never reported. */
   batteryPercent?: number | null;
   batteryCharging?: boolean | null;
+  /** The phone's sound and network as last read; absent on builds that do not send them. */
+  ringerMode?: string | null;
+  dnd?: boolean | null;
+  network?: string | null;
+  cellGen?: string | null;
+  signalLevel?: number | null;
+  carrier?: string | null;
   deviceStateAt?: string | null;
   /** The OS's own answer: always, while using, refused… Null: never reported. */
   locationPermission?: string | null;

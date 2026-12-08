@@ -6,6 +6,16 @@ import {
   permissionAnswer,
   type LocationPermission,
 } from '../engines/device-state';
+import {
+  carrierFrom,
+  cellGenFrom,
+  dndFromFilter,
+  networkFrom,
+  ringerFrom,
+  type CellGen,
+  type Network,
+  type Ringer,
+} from '../engines/phone-conditions';
 
 /**
  * ASKING THE PHONE ABOUT ITSELF.
@@ -138,6 +148,22 @@ export type DeviceStateReport = {
    */
   locationServiceRefusedAgoSeconds?: number | null;
   locationServiceRefusal?: string;
+  /**
+   * THE PHONE'S STATE NOW — sound, Do Not Disturb, and how it is connected.
+   *
+   * "Why did he not pick up" is the call a manager makes most, and the ringer
+   * switch and Do Not Disturb are the two answers to it the office could not
+   * see. The network trio says which cell he is on, which explains a trail
+   * that is late rather than lost. Every one is OMITTED where it could not be
+   * read — see `engines/phone-conditions.ts`.
+   */
+  ringerMode?: Ringer;
+  dnd?: boolean;
+  network?: Network;
+  cellGen?: CellGen;
+  /** 0-4. Only the native service can read it; the app never sends it. */
+  signalLevel?: number;
+  carrier?: string;
 };
 
 /**
@@ -176,7 +202,17 @@ async function connectionState(): Promise<Partial<DeviceStateReport>> {
   try {
     const NetInfo = (await import('@react-native-community/netinfo')).default;
     const s = await NetInfo.fetch();
-    return { connectionType: connectionAnswer(s.type, s.isConnected) };
+    const out: Partial<DeviceStateReport> = { connectionType: connectionAnswer(s.type, s.isConnected) };
+    const network = networkFrom(s.type, s.isConnected);
+    if (network) out.network = network;
+    /* The cellular details exist only on a cellular state; reading them off
+       anything else is undefined, which the folds turn into absence. */
+    const details = (s.details ?? {}) as { cellularGeneration?: string | null; carrier?: string | null };
+    const gen = network === 'cellular' ? cellGenFrom(details.cellularGeneration) : null;
+    if (gen) out.cellGen = gen;
+    const carrier = network === 'cellular' ? carrierFrom(details.carrier) : null;
+    if (carrier) out.carrier = carrier;
+    return out;
   } catch {
     return {};
   }
@@ -339,6 +375,36 @@ async function backgroundState(): Promise<Partial<DeviceStateReport>> {
   }
 }
 
+/**
+ * Whether the phone may ring, and whether Do Not Disturb is holding calls back.
+ *
+ * Each in its own try, because they are two native functions shipped in two
+ * different APKs: `ringerMode` since 1.16.0 and `interruptionFilter` only from
+ * the build after this one. An older build answers `unknown` for the missing
+ * one, which the folds turn into absence — never into "ringing".
+ */
+async function soundState(): Promise<Partial<DeviceStateReport>> {
+  const out: Partial<DeviceStateReport> = {};
+  try {
+    const { ringerMode, interruptionFilter } = await import('../native/phone-setup');
+    try {
+      const ringer = ringerFrom(await ringerMode());
+      if (ringer) out.ringerMode = ringer;
+    } catch {
+      /* Absent. */
+    }
+    try {
+      const dnd = dndFromFilter(await interruptionFilter());
+      if (dnd !== null) out.dnd = dnd;
+    } catch {
+      /* Absent. */
+    }
+  } catch {
+    /* The module itself would not load. Absent. */
+  }
+  return out;
+}
+
 /** Whether this phone lets MBOS notify, so the office can see who still has to say yes. */
 async function notificationState(): Promise<Partial<DeviceStateReport>> {
   try {
@@ -366,6 +432,7 @@ export async function readDeviceState(): Promise<DeviceStateReport> {
     batteryState(),
     exemptionState(),
     backgroundState(),
+    soundState(),
   ]);
   return Object.assign({}, ...parts) as DeviceStateReport;
 }

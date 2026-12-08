@@ -3404,6 +3404,91 @@ export const SETTINGS = [
     max: 50,
   },
 
+  /* ------------------------------------------- what the phone itself was doing
+   *
+   * Battery, network, signal and whether calls could reach him, read by the
+   * phone on a clock of its own while he works and kept as a day's history
+   * (`mbos_phone_readings`) — see `docs/agents/location-tracking.md`. Speed on
+   * each trip, and Ola's own time for the same journey, beside it.
+   * --------------------------------------------------------------------- */
+  {
+    key: "mbos.location.phoneReadingEverySeconds",
+    type: "integer",
+    category: "mbos-location",
+    label: "How often the phone records its battery, signal and sound mode",
+    description:
+      "Seconds between two readings while a salesman is punched in. Each reading is a few bytes and costs no battery of its own — the phone is already awake for the trail — and it keeps being taken with no signal, which is what lets the day screen say \"no signal from 14:02 to 14:48\" afterwards. Nothing is read after punch-out. Reaches a phone with the next app build.",
+    default: 60,
+    min: 15,
+    max: 900,
+  },
+  {
+    key: "mbos.location.speedLimitKmh",
+    type: "integer",
+    category: "mbos-location",
+    label: "Speed the day screen calls speeding",
+    description:
+      "Kilometres an hour. A stretch of a trip above this, for at least the seconds below, is counted as speeding and drawn in orange on the route. Set it for the vehicles the team actually rides: most are two-wheelers on state highways.",
+    default: 70,
+    min: 30,
+    max: 150,
+  },
+  {
+    key: "mbos.location.speedingMinSeconds",
+    type: "integer",
+    category: "mbos-location",
+    label: "How long over the limit counts as speeding",
+    description:
+      "Seconds above the speed limit before a stretch is counted. Shorter than this is an overtake or a GPS jump, and flagging it would teach managers to ignore the flag.",
+    default: 20,
+    min: 5,
+    max: 300,
+  },
+  {
+    key: "mbos.location.phoneEventMinMinutes",
+    type: "integer",
+    category: "mbos-location",
+    label: "Shortest phone spell shown in the day's timeline",
+    description:
+      "Minutes a phone stays silent, on Do Not Disturb or without signal before the salesman's day timeline gives it a line. Shorter spells still show in Phone today and its readings.",
+    default: 10,
+    min: 1,
+    max: 120,
+  },
+  {
+    key: "mbos.location.tripSlowerMinMinutes",
+    type: "integer",
+    category: "mbos-location",
+    label: "Minutes over Ola's time before a trip is flagged",
+    description:
+      "A vehicle trip is called slower than Ola when it took at least this many minutes longer than Ola's own time for the same start and end, AND the percentage below. Both, so a 5-minute ride that took 9 is not a finding and neither is a 3-hour drive 15 minutes behind.",
+    default: 15,
+    min: 5,
+    max: 120,
+  },
+  {
+    key: "mbos.location.tripSlowerPercent",
+    type: "integer",
+    category: "mbos-location",
+    label: "Per cent over Ola's time before a trip is flagged",
+    description:
+      "How much longer than Ola's time, in per cent, a vehicle trip must take before it is flagged — together with the minutes above. Ola's time is for its own fastest route at that hour: a yardstick, not proof of a detour.",
+    default: 40,
+    min: 10,
+    max: 300,
+  },
+  {
+    key: "mbos.location.tripEtaRequestsPerView",
+    type: "integer",
+    category: "mbos-location",
+    label: "Ola requests one day screen may spend on trip times",
+    description:
+      "Each vehicle trip asks Ola once for its expected time and the answer is cached for ninety days, so a day costs this many requests at most the first time anybody opens it and nothing after. A trip beyond the limit shows no Ola time rather than spending more of the month's quota.",
+    default: 20,
+    min: 0,
+    max: 100,
+  },
+
   /* ------------------------------------------------- the map is TOLD, not asked
    *
    * The Live map used to re-run its whole Server Component every thirty
@@ -8376,6 +8461,13 @@ export type Config = {
   "mbos.location.handsetQuietMinutes": number;
   "mbos.location.noTrailMinutes": number;
   "mbos.location.lowBatteryPercent": number;
+  "mbos.location.phoneReadingEverySeconds": number;
+  "mbos.location.speedLimitKmh": number;
+  "mbos.location.speedingMinSeconds": number;
+  "mbos.location.phoneEventMinMinutes": number;
+  "mbos.location.tripSlowerMinMinutes": number;
+  "mbos.location.tripSlowerPercent": number;
+  "mbos.location.tripEtaRequestsPerView": number;
   "mbos.location.livePushSeconds": number;
   "mbos.location.liveSpeedMinKmh": number;
   "mbos.location.liveTeamSeconds": number;

@@ -180,3 +180,62 @@ async function writeLegs(
     /* Nothing to do about it and nothing lost — the legs are in the answer. */
   }
 }
+
+/**
+ * Road legs for a LIST OF PAIRS — one start with its own end — rather than a
+ * rectangle.
+ *
+ * `roadLegs` answers every origin against every destination, which is right
+ * for planning a beat and wrong for a day's trips: ten trips are ten legs, and
+ * a ten-by-ten rectangle is a hundred, ninety of them a question nobody asked.
+ * The same cache and the same failure rule — a pair that is absent has no road
+ * answer — and the cache is read ONCE for the whole list, by key, rather than
+ * scanned per pair.
+ *
+ * `budget` is requests, as it is above: one per uncached pair.
+ */
+export async function roadLegsForPairs(
+  pairs: readonly { from: LatLng; to: LatLng }[],
+  budget: number,
+): Promise<Map<string, RoadLeg>> {
+  const out = new Map<string, RoadLeg>();
+  const wanted = pairs.filter((p) => legKey(p.from) !== legKey(p.to));
+  if (!wanted.length) return out;
+
+  const keys = [...new Set(wanted.map((p) => pairKey(p.from, p.to)))];
+  const cached = (await db.execute<{ fromKey: string; toKey: string; metres: number; seconds: number }>(sql`
+    select from_key as "fromKey", to_key as "toKey", metres, seconds
+      from road_legs
+     where fetched_at > now() - ${`${CACHE_TTL_DAYS} days`}::interval
+       and (from_key || '>' || to_key) in (${sql.join(
+         keys.map((k) => sql`${k}`),
+         sql`, `,
+       )})
+  `)) as unknown as { fromKey: string; toKey: string; metres: number; seconds: number }[];
+  for (const row of cached) out.set(`${row.fromKey}>${row.toKey}`, { metres: row.metres, seconds: row.seconds });
+
+  const missing = wanted.filter((p) => !out.has(pairKey(p.from, p.to))).slice(0, Math.max(0, budget));
+  if (!missing.length || !(await olaKeysHeld())) return out;
+
+  const fresh: { fromKey: string; toKey: string; metres: number; seconds: number }[] = [];
+  for (const { from, to } of missing) {
+    if (out.has(pairKey(from, to))) continue;
+    const body = await olaGet<MatrixResponse>(
+      (apiKey) =>
+        `${MATRIX_URL}?${new URLSearchParams({
+          origins: `${from.lat},${from.lng}`,
+          destinations: `${to.lat},${to.lng}`,
+          api_key: apiKey,
+        })}`,
+      REQUEST_TIMEOUT_MS,
+    );
+    const el = body?.rows?.[0]?.elements?.[0];
+    if (!el || (el.status && el.status !== "OK")) continue;
+    if (typeof el.distance !== "number" || typeof el.duration !== "number") continue;
+    const leg = { metres: Math.round(el.distance), seconds: Math.round(el.duration) };
+    out.set(pairKey(from, to), leg);
+    fresh.push({ fromKey: legKey(from), toKey: legKey(to), ...leg });
+  }
+  if (fresh.length) await writeLegs(fresh);
+  return out;
+}

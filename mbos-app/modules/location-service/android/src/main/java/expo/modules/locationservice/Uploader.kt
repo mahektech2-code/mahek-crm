@@ -178,7 +178,15 @@ internal class Uploader(context: Context) {
     }
 
     val page = store.drain(BATCH)
-    if (page.isEmpty()) {
+    /*
+     * THE PHONE'S OWN READINGS GO WITH IT — battery, signal, sound, Do Not
+     * Disturb, each stamped with when the service read it. They ride a post
+     * that is going anyway, and a post with NO fixes but readings waiting is
+     * still made: a salesman standing indoors with no GPS fix for an hour is
+     * exactly the hour the office wants to see the phone during.
+     */
+    val readings = store.drainReadings(READINGS_BATCH)
+    if (page.isEmpty() && readings.isEmpty()) {
       /* NOT A FAILURE, and the distinction matters: a recorder with nothing to
          send is not a recorder that cannot send, and treating it as one would
          have a phone parked at the ceiling every time it caught up. */
@@ -204,13 +212,13 @@ internal class Uploader(context: Context) {
     val rows = page.filter { usable(it) }
     val unusable = page.filterNot { usable(it) }.mapNotNull { it["id"] as? String }
     if (unusable.isNotEmpty()) store.forget(unusable)
-    if (rows.isEmpty()) {
+    if (rows.isEmpty() && readings.isEmpty()) {
       failures = 0
       return backoffMs(cadence, 0, NOTHING)
     }
 
     val ids = rows.mapNotNull { it["id"] as? String }
-    val body = buildBody(store, credentials, rows)
+    val body = buildBody(store, credentials, rows, readings)
 
     var answer = post(credentials.baseUrl, credentials.deviceId, credentials.accessToken, body)
 
@@ -243,7 +251,7 @@ internal class Uploader(context: Context) {
       return backoffMs(cadence, failures, FAILED)
     }
 
-    return applyAnswer(store, text, ids, rows.size, cadence, now)
+    return applyAnswer(store, text, ids, rows.size, cadence, now, readings.map { it.at })
   }
 
   /**
@@ -280,6 +288,7 @@ internal class Uploader(context: Context) {
     sentCount: Int,
     cadenceMs: Long,
     nowMs: Long,
+    sentReadings: List<Long> = emptyList(),
   ): Long {
     val json =
       try {
@@ -296,10 +305,20 @@ internal class Uploader(context: Context) {
       return backoffMs(cadenceMs, failures, FAILED)
     }
 
+    /*
+     * READINGS FOLLOW A SIMPLER RULE THAN FIXES: any ok answer except "no
+     * session yet" means the office has JUDGED them — stored those inside a
+     * working day, dropped the rest — so they may go. That one word asks for
+     * them to be kept, exactly as it does for fixes. "off" clears them with
+     * everything else below.
+     */
+    val tracking = json.optString("tracking", "")
+    if (tracking != "no-session-yet" && tracking != "off") store.forgetReadings(sentReadings)
+
     /* A `when` USED AS AN EXPRESSION, so every path demonstrably answers a
        delay. As a statement with a `return` in each arm it would mean the same
        thing and depend on the compiler's flow analysis agreeing that it does. */
-    return when (json.optString("tracking", "")) {
+    return when (tracking) {
       "off" -> {
         store.clear()
         store.setWanted(wanted = false, untilMs = 0L)
@@ -329,7 +348,10 @@ internal class Uploader(context: Context) {
       }
       else -> {
         store.forget(sentIds)
-        store.recordUpload(nowMs)
+        /* A readings-only post moved no fixes and proves nothing about the
+           trail's delivery, so it does not stamp the upload mark the office
+           reads as "a batch was accepted". */
+        if (sentIds.isNotEmpty()) store.recordUpload(nowMs)
         failures = 0
         catchUp(sentCount, cadenceMs)
       }
@@ -513,6 +535,7 @@ internal class Uploader(context: Context) {
     store: FixStore,
     credentials: FixStore.Credentials,
     rows: List<Map<String, Any?>>,
+    readings: List<PhoneState.Reading> = emptyList(),
   ): String {
     val positions = JSONArray()
     for (row in rows) {
@@ -530,16 +553,41 @@ internal class Uploader(context: Context) {
          tell", which the office stores as null, never as "not fake". */
       row["mocked"]?.let { item.put("mocked", it) }
       row["activity"]?.let { item.put("activity", it) }
+      /* The provider's speed, m/s. Finite by construction — `keep` stores
+         null for NaN — and checked again because a throw here wedges the
+         queue; see the call site. */
+      (row["speedMps"] as? Double)?.let { if (it.isFinite()) item.put("speedMps", it) }
       positions.put(item)
+    }
+
+    val readingsJson = JSONArray()
+    for (r in readings) {
+      val item = JSONObject()
+      try {
+        r.putInto(item, asReading = true)
+        readingsJson.put(item)
+      } catch (e: Throwable) {
+        /* One unreadable reading is left out of the post. It stays in the
+           buffer until it is forgotten with the rest or capped out. */
+      }
     }
 
     val body = JSONObject()
     body.put("positions", positions)
+    if (readingsJson.length() > 0) body.put("readings", readingsJson)
     body.put("deviceId", credentials.deviceId)
 
     val now = System.currentTimeMillis()
     battery(body)
     connectionType(body)
+    /* The phone's state NOW — sound, Do Not Disturb, network, signal,
+       carrier — beside the battery, under the names the app's own report
+       uses. Absent where it could not be read. */
+    try {
+      PhoneState.read(app, now).putInto(body, asReading = false)
+    } catch (e: Throwable) {
+      /* A courtesy; never the post's cost. */
+    }
 
     body.put("locationServiceRunning", MbosLocationService.isRunning())
     val lastFix = store.lastFixAt()
@@ -683,6 +731,9 @@ internal class Uploader(context: Context) {
 
     /** The server's own `MAX_BATCH`. A larger one is refused with a 400. */
     private const val BATCH = 500
+
+    /** The most readings one post carries — the server's own cap on them. */
+    private const val READINGS_BATCH = 500
 
     private const val TIMEOUT_MS = 20_000
 
