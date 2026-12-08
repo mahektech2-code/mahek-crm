@@ -107,7 +107,43 @@ export type DeviceState = {
   locationServiceRefusedAt?: Date | null;
   locationServiceRefusal?: string;
   deviceStateAt?: Date;
+} & OutboxState;
+
+/**
+ * THE PHONE'S OUTBOX, as the phone counts it: records saved and not yet with
+ * us. `outboxOldestAt` is null when nothing is waiting, and `outboxAt` dates
+ * the count on our clock. All four absent means this build cannot say.
+ */
+export type OutboxState = {
+  outboxUnsent?: number;
+  outboxOldestAt?: Date | null;
+  outboxStuck?: number;
+  outboxAt?: Date;
 };
+
+const count = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1_000_000 ? Math.round(v) : undefined;
+
+/**
+ * The outbox fields of a report, or nothing.
+ *
+ * The count is the gate: without `outboxUnsent` the rest is ignored, because
+ * an age with no count would say something was waiting that nobody counted.
+ * `alreadyLanded` is what this very request delivered — the phone counted
+ * before it sent, and the count is stored as it stands AFTER the answer.
+ */
+export function readOutboxState(body: Record<string, unknown>, alreadyLanded = 0): OutboxState {
+  const reported = count(body.outboxUnsent);
+  if (reported === undefined) return {};
+  const unsent = Math.max(0, reported - alreadyLanded);
+  const out: OutboxState = { outboxUnsent: unsent, outboxAt: new Date() };
+  /* Nothing left means no oldest; otherwise the reported age stands — the
+     oldest is the likeliest to have been held back, so it rarely moved. */
+  out.outboxOldestAt = unsent === 0 ? null : (instantFromAgo(body.outboxOldestAgoSeconds) ?? null);
+  const stuck = count(body.outboxStuck);
+  if (stuck !== undefined) out.outboxStuck = Math.min(stuck, unsent);
+  return out;
+}
 
 /**
  * A duration the handset reports, turned into an instant on OUR clock.
@@ -347,6 +383,10 @@ export function readDeviceState(body: Record<string, unknown>): DeviceState {
      and dating the count off the report would say we had been told something
      we had not. */
   if (state.queuedPositions !== undefined) state.queuedPositionsAt = new Date();
+
+  /* The record outbox — after the stamp above, which dates the rest of the
+     report: this one carries its own `outboxAt`. */
+  Object.assign(state, readOutboxState(body));
 
   return state;
 }

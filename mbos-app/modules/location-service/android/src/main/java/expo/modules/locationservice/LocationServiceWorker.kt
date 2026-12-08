@@ -51,6 +51,14 @@ class LocationServiceWorker(
 
   override fun doWork(): Result {
     try {
+      /* RECORDS FIRST, AND WHETHER OR NOT A DAY IS OPEN: an order saved before
+         the punch-out still has to reach the office after it. See
+         `OutboxCourier` — it asks nothing of the trail. */
+      try {
+        OutboxCourier.sendIfDue(applicationContext)
+      } catch (e: Throwable) {
+        /* Never the watchdog's cost. */
+      }
       val store = FixStore.of(applicationContext)
       val now = System.currentTimeMillis()
       if (!store.wanted(now)) return Result.success()

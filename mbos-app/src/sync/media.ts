@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { all, newId, run } from '../db';
 import { getConfig } from '../data/config';
 import * as api from './api';
-import { backoffFor, MAX_ATTEMPTS } from './queue';
+import { mediaBackoffFor, MAX_ATTEMPTS } from './queue';
 
 /**
  * Photographs and audio.
@@ -223,7 +223,7 @@ async function drain(): Promise<{ uploaded: number; failed: number }> {
         failed += 1;
       } else {
         await run(`UPDATE media_queue SET state = 'queued', attempts = ?, nextAttemptAt = ?, failureReason = ? WHERE id = ?`,
-          [attempts, backoffFor(attempts, now), reason, row.id]);
+          [attempts, mediaBackoffFor(attempts, now), reason, row.id]);
       }
     }
   }

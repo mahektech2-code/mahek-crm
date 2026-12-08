@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { heldAnswer, heldDependency, splitBatch } from "./hold-rules";
+import { heldAnswer, heldDependency, retryKind, shouldHoldRetry, splitBatch } from "./hold-rules";
 import type { SyncItem } from "./types";
 
 const item = (entityId: string, dependsOn: string[] = []): SyncItem => ({
@@ -48,4 +48,37 @@ test("the phone's own door holds refusals; the rules' function still refuses", (
   const route = readFileSync(new URL("../../app/api/mbos/sync/route.ts", import.meta.url), "utf8");
   assert.match(route, /ingestHoldingRefusals\(auth\.principal, items\)/);
   assert.doesNotMatch(route, /await ingestSyncBatch\(/);
+});
+
+
+/* ═══════════════════════════════════════════ a retry that never comes good */
+
+const RULES = { holdAfterServerErrors: 4, holdMissingParentHours: 24 };
+const NOW = Date.UTC(2026, 11, 8, 6, 0);
+
+test("a save that throws is held on the fourth failure in a row, not before", () => {
+  const f = (failures: number) => ({ kind: "server_error" as const, failures, firstFailedAt: new Date(NOW) });
+  assert.equal(shouldHoldRetry(f(3), NOW, RULES), false);
+  assert.equal(shouldHoldRetry(f(4), NOW, RULES), true);
+  /* Below the six tries an older phone makes before it gives up on its own. */
+  assert.ok(RULES.holdAfterServerErrors < 6);
+});
+
+test("a missing parent is ordinary for minutes and held only after the hours AND the tries", () => {
+  const f = (failures: number, hoursAgo: number) => ({
+    kind: "dependency_missing" as const,
+    failures,
+    firstFailedAt: new Date(NOW - hoursAgo * 3_600_000),
+  });
+  assert.equal(shouldHoldRetry(f(50, 2), NOW, RULES), false, "two hours is a batch behind, not lost");
+  assert.equal(shouldHoldRetry(f(2, 30), NOW, RULES), false, "one stray resend a day later is not enough");
+  assert.equal(shouldHoldRetry(f(4, 24), NOW, RULES), true);
+});
+
+test("only dependency_missing is a missing parent; every other retry is the server failing", () => {
+  assert.equal(retryKind("dependency_missing"), "dependency_missing");
+  assert.equal(retryKind("server_error"), "server_error");
+  /* Older servers spelt a thrown save `validation`. */
+  assert.equal(retryKind("validation"), "server_error");
+  assert.equal(retryKind(undefined), "server_error");
 });

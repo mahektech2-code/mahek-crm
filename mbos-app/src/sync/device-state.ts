@@ -80,6 +80,14 @@ export type DeviceStateReport = {
    */
   queuedPositions?: number;
   /**
+   * THE RECORD OUTBOX — orders, visits, payments saved and not yet with the
+   * office. Rides this report as well as every sync, because the trail is
+   * often the one request still getting through. See `outboxReport`.
+   */
+  outboxUnsent?: number;
+  outboxOldestAgoSeconds?: number | null;
+  outboxStuck?: number;
+  /**
    * MBOS'S OWN LOCATION SERVICE, which is the answer to "why did this phone go
    * quiet" that nothing could give before.
    *
@@ -262,6 +270,13 @@ async function backgroundState(): Promise<Partial<DeviceStateReport>> {
        — not "is he tracking" but "is his day going to reach me". Counted here
        rather than on the server because only the phone knows: the queue is
        local by design, which is what makes a lost connection cost nothing. */
+    try {
+      const { outboxReport } = await import('./queue');
+      const { oldestAt: _oldest, ...outbox } = await outboxReport();
+      Object.assign(out, outbox);
+    } catch {
+      /* Absent: the office reads it as "this build did not say". */
+    }
     try {
       const { queueDepth } = await import('./trail');
       out.queuedPositions = await queueDepth();

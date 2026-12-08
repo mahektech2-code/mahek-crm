@@ -2,10 +2,18 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, customers, mbosHeldItems, mbosSyncReceipts, users } from "@/db/schema";
+import { auditLog, customers, mbosHeldItems, mbosSyncFailures, mbosSyncReceipts, users } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
-import { heldAnswer, heldBehindMessage, heldDependency, splitBatch } from "@/lib/mbos/hold-rules";
+import {
+  heldAnswer,
+  heldBehindMessage,
+  heldDependency,
+  heldRetryMessage,
+  retryKind,
+  shouldHoldRetry,
+  splitBatch,
+} from "@/lib/mbos/hold-rules";
 import type { SyncItem, SyncResult } from "@/lib/mbos/types";
 import { notifyUsers } from "@/lib/notify";
 import { money } from "@/lib/format";
@@ -53,8 +61,23 @@ export async function ingestHoldingRefusals(
   const byQueue = new Map(send.map((i) => [i.queueId, i]));
   const heldNow = new Set(heldBefore);
   const newlyHeld: Array<{ item: SyncItem; message: string }> = [];
+  const rules = {
+    holdAfterServerErrors: config["mbos.sync.holdAfterServerErrors"],
+    holdMissingParentHours: config["mbos.sync.holdMissingParentHours"],
+  };
   for (const r of results) {
     const item = byQueue.get(r.queueId);
+    /* A RETRY THAT NEVER COMES GOOD is counted, and held once it is plainly
+       not weather — see `mbosSyncFailures`. Otherwise it goes back as it was. */
+    if (item && r.status === "retry") {
+      const held = await countRetry(principal, item, r.code, r.message, rules);
+      if (held) {
+        heldNow.add(item.entityId);
+        newlyHeld.push({ item, message: held });
+        answers.set(r.queueId, heldAnswer(item, receivedAt));
+        continue;
+      }
+    }
     if (!item || r.status !== "rejected") {
       answers.set(r.queueId, r);
       continue;
@@ -91,7 +114,76 @@ export async function ingestHoldingRefusals(
     ]).catch(() => {});
   }
 
+  /* What landed is no longer failing: its count goes. */
+  const landedKeys = items
+    .filter((i) => answers.get(i.queueId)?.status === "accepted")
+    .map((i) => i.idempotencyKey);
+  if (landedKeys.length) {
+    await db.delete(mbosSyncFailures).where(inArray(mbosSyncFailures.idempotencyKey, landedKeys)).catch(() => {});
+  }
+
   return items.map((i) => answers.get(i.queueId)!).filter(Boolean);
+}
+
+/**
+ * One more "try again" for this write. Returns the held sentence when this
+ * one tipped it over and it is now held, otherwise null.
+ */
+async function countRetry(
+  principal: MbosPrincipal,
+  item: SyncItem,
+  code: string,
+  message: string,
+  rules: { holdAfterServerErrors: number; holdMissingParentHours: number },
+): Promise<string | null> {
+  const kind = retryKind(code);
+  /* A change of kind starts the count again: a parent that finally landed and
+     then a save that threw are two different stories. */
+  const [row] = await db
+    .insert(mbosSyncFailures)
+    .values({
+      idempotencyKey: item.idempotencyKey,
+      userId: principal.user.id,
+      deviceId: principal.deviceId,
+      entityType: item.entityType,
+      entityId: item.entityId,
+      kind,
+      lastMessage: message,
+    })
+    .onConflictDoUpdate({
+      target: mbosSyncFailures.idempotencyKey,
+      set: {
+        failures: sql`case when ${mbosSyncFailures.kind} = ${kind} then ${mbosSyncFailures.failures} + 1 else 1 end`,
+        firstFailedAt: sql`case when ${mbosSyncFailures.kind} = ${kind} then ${mbosSyncFailures.firstFailedAt} else now() end`,
+        kind,
+        lastFailedAt: new Date(),
+        lastMessage: message,
+      },
+    })
+    .returning({ failures: mbosSyncFailures.failures, firstFailedAt: mbosSyncFailures.firstFailedAt });
+  if (!row || !shouldHoldRetry({ kind, failures: row.failures, firstFailedAt: row.firstFailedAt }, Date.now(), rules)) {
+    return null;
+  }
+
+  const sentence = heldRetryMessage(kind, row.failures, message);
+  await hold(principal, item, { code: kind, message: sentence, behind: null });
+  /* A retry leaves no receipt, so one is written: a resend of the same key is
+     then answered "taken" rather than tried and counted again. */
+  const answer = { ...heldAnswer(item, Date.now()), held: true };
+  await db
+    .insert(mbosSyncReceipts)
+    .values({
+      id: gen("mbos_receipt"),
+      idempotencyKey: item.idempotencyKey,
+      deviceId: principal.deviceId,
+      userId: principal.user.id,
+      entityType: item.entityType,
+      entityId: item.entityId,
+      resultJson: answer,
+    })
+    .onConflictDoUpdate({ target: mbosSyncReceipts.idempotencyKey, set: { resultJson: answer, createdAt: new Date() } });
+  await db.delete(mbosSyncFailures).where(eq(mbosSyncFailures.idempotencyKey, item.idempotencyKey));
+  return sentence;
 }
 
 async function hold(

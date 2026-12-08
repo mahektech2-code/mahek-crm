@@ -40,6 +40,11 @@ import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
  *                     a notification to anybody still punched in from
  *                     `mbos.attendance.punchOutPromptHour`, and a second
  *                     later. Half-hourly, from the cycle.
+ *   ?mode=mbos-outbox-watch
+ *                     phones whose last report said records were waiting: a
+ *                     silent push to the quiet ones, and the salesman and his
+ *                     manager told once the oldest has waited too long.
+ *                     Half-hourly, from the cycle.
  *   ?mode=nightly     rebuilds every derived value. Nothing else does: buying
  *                     cycles, the inactive watch, follow-up stages and slow
  *                     payers are caches, and on a deployment with no cron they
@@ -125,6 +130,9 @@ const JOBS: Record<string, JobName> = {
   /* TallyPrime, read-only, over Tailscale. Rides the half-hourly cycle; outside
      office hours it finds the PCs off and records that in a second. */
   "tally-sync": "tally-sync",
+  /* Phones still holding unsent records: wake the quiet ones, tell people
+     past the alert hours. Rides the half-hourly cycle. */
+  "mbos-outbox-watch": "mbos-outbox-watch",
 };
 
 export async function GET(request: Request) {

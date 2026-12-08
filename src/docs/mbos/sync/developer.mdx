@@ -6,7 +6,12 @@ The handset (Expo SDK 57, React Native, SQLite via `mbos-app/src/db`) is offline
 |---|---|---|
 | Screens | `mbos-app/app/sync.tsx`, `rejections.tsx`, `saved.tsx` | Outbox, *Not accepted*, the visit receipt |
 | Outbox | `mbos-app/src/sync/queue.ts` | `enqueue`, `readyItems`, `markSynced`/`markRejected`/`markFailure`/`markUnsent`, `blockDependents`, `retryItem`, `autoRetryStuck`, `pruneSynced` |
-| Ordering (pure) | `mbos-app/src/sync/ordering.ts` | `partition` (dependencies), `BACKOFF_MS`, `backoffFor` |
+| Ordering (pure) | `mbos-app/src/sync/ordering.ts` | `partition` (dependencies), `backoffFor` (records, never gives up), `mediaBackoffFor` / `BACKOFF_MS` (photographs) |
+| Outbox report, courier copy | `mbos-app/src/sync/queue.ts` | `outboxReport`, `courierItems` |
+| Courier (native) | `mbos-app/modules/location-service/android/.../OutboxCourier.kt` | sends the app's copy of the outbox with the app shut; asked by `Uploader` and the watchdog |
+| Reminder | `mbos-app/src/sync/outbox-reminder.ts` | local notification when the oldest unsent record has waited `mbos.sync.outboxAlertHours` |
+| Held retries | `src/lib/services/mbos-held-service.ts` | `countRetry` over `mbos_sync_failures`; `shouldHoldRetry` in `lib/mbos/hold-rules.ts` |
+| Outbox watch | `src/lib/services/mbos-outbox-watch-service.ts` | `watchOutboxes`: silent push to quiet phones holding work, manager told; half-hourly |
 | Engine | `mbos-app/src/sync/engine.ts` | `syncNow`, `onePass`, `isOwnDuplicate`, `onRejection`, `refreshBookIfBuildChanged`, `startBackgroundSync` |
 | Pull | `mbos-app/src/sync/pull.ts` | `applyPull`, `upsert`, `noPending`, per-channel upserts, tombstones, `pullProblems` |
 | API client | `mbos-app/src/sync/api.ts` | Tokens, `postSync`, `bootstrap`, `uploadMedia`, `postPositions`, `ApiError`/`AuthLostError` |
@@ -63,7 +68,9 @@ sequenceDiagram
 
 The key is `entityId:op:hash(payload)`. A **create** keeps the bare key, so a create sent twice is caught. An **update** repeated after the original landed gets `#n` appended — otherwise archive, unarchive, archive would return the first, long-synced item and never be sent, and the server's ledger would replay the first answer.
 
-<Code file="mbos-app/src/sync/ordering.ts" symbol="BACKOFF_MS" />
+<Code file="mbos-app/src/sync/ordering.ts" symbol="backoffFor" />
+
+A transport failure (no signal, a timeout, a 5xx) only ever reaches `markFailure`, which reschedules and never marks `failed`: a record that could never land is held by the server instead (`countRetry`). A **503 or 429** pauses the whole phone for the server's `retryInSeconds` plus a random half of it, uncounted (`sync.pausedUntil`), and *Send now* goes through the pause.
 
 <Code file="mbos-app/src/sync/queue.ts" symbol="autoRetryStuck" />
 
@@ -159,5 +166,6 @@ A handler that throws answers retry. Return `rejected` only for a decision the s
 
 | Gap | Where |
 |---|---|
-| `mbos.sync.retryBackoffSeconds` is read by nothing; the ladder is a constant | `mbos-app/src/sync/ordering.ts` |
+| `mbos.sync.retryBackoffSeconds` is read by nothing; the schedule is a constant | `mbos-app/src/sync/ordering.ts` |
+| The courier needs the APK that carries `OutboxCourier.kt`; on older builds records still go only while the app runs | `modules/location-service` |
 | A lowered `mbos.sync.maxItemsPerRequest` refuses whole batches from phones that have not pulled it, and the refusal also stops the pull that would deliver it | `batchLimit` in `queue.ts`; `src/app/api/mbos/sync/route.ts` |

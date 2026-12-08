@@ -6920,6 +6920,27 @@ export const mbosDevices = pgTable(
       withTimezone: true,
     }),
     locationServiceRefusal: text("location_service_refusal"),
+
+    /**
+     * THE OUTBOX ON THE PHONE — records he saved that have not reached us.
+     *
+     * The office could see only what ARRIVED; an order stuck in a pocket was
+     * invisible until it landed. The handset now says how many records it is
+     * still holding, how old the oldest is (sent as seconds-ago and stamped
+     * here on our clock), and how many of them it has stopped trying on its
+     * own. Null means this build does not say, never zero. `outbox_at` is when
+     * the count was true; a check constraint refuses the count without it.
+     */
+    outboxUnsent: integer("outbox_unsent"),
+    outboxOldestAt: timestamp("outbox_oldest_at", { withTimezone: true }),
+    outboxStuck: integer("outbox_stuck"),
+    outboxAt: timestamp("outbox_at", { withTimezone: true }),
+    /** The last silent push sent to wake this phone's outbox — the throttle. */
+    outboxWokenAt: timestamp("outbox_woken_at", { withTimezone: true }),
+    /** The last time the salesman and his manager were told it is still holding work. */
+    outboxAlertedAt: timestamp("outbox_alerted_at", { withTimezone: true }),
+    /** The last batch the native courier delivered with the app closed. */
+    outboxCourierAt: timestamp("outbox_courier_at", { withTimezone: true }),
   },
   (t) => [
     uniqueIndex("mbos_devices_device_key").on(t.deviceId),
@@ -6927,6 +6948,10 @@ export const mbosDevices = pgTable(
     check(
       "mbos_devices_queue_depth_dated",
       sql`${t.queuedPositions} is null or ${t.queuedPositionsAt} is not null`,
+    ),
+    check(
+      "mbos_devices_outbox_dated",
+      sql`${t.outboxUnsent} is null or ${t.outboxAt} is not null`,
     ),
   ],
 );
@@ -10215,6 +10240,35 @@ export const mbosHeldItems = pgTable(
     index("mbos_held_items_entity_idx").on(t.entityId),
   ],
 );
+
+/**
+ * A HANDSET RECORD THE SERVER COULD NOT SAVE, counted until it is held.
+ *
+ * A record whose handler throws is answered `retry` — a database that
+ * hiccuped has refused nothing — and a `retry` is never stored as a receipt.
+ * So a record that throws EVERY time was resent for ever from a phone, with
+ * nothing on our side remembering it had happened before. This remembers:
+ * one row per write, counting the server's failures in a row. At
+ * `mbos.sync.holdAfterServerErrors` the record is held for the office like a
+ * refusal, so the phone lets it go and the error is somebody's to fix. A
+ * record waiting on a parent that never arrives is held the same way after
+ * `mbos.sync.holdMissingParentHours`. Deleted when the record lands or is held.
+ */
+export const mbosSyncFailures = pgTable("mbos_sync_failures", {
+  idempotencyKey: text("idempotency_key").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id),
+  deviceId: text("device_id"),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id").notNull(),
+  /** `server_error` or `dependency_missing` — the kind of retry being counted. */
+  kind: text("kind").notNull(),
+  failures: integer("failures").notNull().default(1),
+  firstFailedAt: timestamp("first_failed_at", { withTimezone: true }).notNull().defaultNow(),
+  lastFailedAt: timestamp("last_failed_at", { withTimezone: true }).notNull().defaultNow(),
+  lastMessage: text("last_message").notNull(),
+});
 
 /**
  * §2.11 — the conflict log. A mutable record edited on two devices.

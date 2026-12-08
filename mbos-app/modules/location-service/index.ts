@@ -98,6 +98,16 @@ export type NativeLocationServiceModule = {
   startActivityWatch?(): Promise<boolean>;
   deviceFacts?(): Promise<{ devOptionsOn: boolean | null }>;
   integrityToken?(nonce: string, cloudProject: number): Promise<{ token: string | null; error: string | null }>;
+  /*
+   * THE OUTBOX COURIER (Dec 2026). Optional for the same reason: the JS ships
+   * over the air before the APK that carries `OutboxCourier.kt`.
+   */
+  /** What the app has not delivered, in the wire's shape, for the courier to send with the app shut. */
+  setOutboxMirror?(json: string): Promise<boolean>;
+  /** A sync pass is starting; the courier keeps clear. */
+  noteAppSync?(): Promise<boolean>;
+  /** Is the courier posting right now? */
+  courierBusy?(): Promise<boolean>;
 };
 
 /** A crossing of the home circle, as the OS reported it. */

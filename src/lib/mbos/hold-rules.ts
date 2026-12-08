@@ -58,3 +58,39 @@ export function splitBatch(
 export function heldBehindMessage(behind: string): string {
   return `Waits on ${behind}, which is held for the office to check. It goes in when that one does.`;
 }
+
+/* ═══════════════════════════════════════════ a retry that never comes good */
+
+/** The two `retry` answers that are counted: the save threw, or the parent never came. */
+export type RetryKind = "server_error" | "dependency_missing";
+
+export function retryKind(code: string | undefined): RetryKind {
+  return code === "dependency_missing" ? "dependency_missing" : "server_error";
+}
+
+/**
+ * Is a record that keeps being answered "try again" now one to hold?
+ *
+ * A save that throws every time is a bug, not weather: after
+ * `holdAfterServerErrors` failures in a row it is held for the office, where
+ * somebody can see the error and apply it once it is fixed. A record waiting
+ * on a parent is ordinary for minutes — the visit is a batch behind — so it is
+ * held only once the parent has been missing for `holdMissingParentHours`
+ * AND it has been asked about at least that many times, so one stray resend
+ * a day later is not enough.
+ */
+export function shouldHoldRetry(
+  f: { kind: RetryKind; failures: number; firstFailedAt: Date },
+  now: number,
+  rules: { holdAfterServerErrors: number; holdMissingParentHours: number },
+): boolean {
+  if (f.kind === "server_error") return f.failures >= rules.holdAfterServerErrors;
+  return f.failures >= rules.holdAfterServerErrors && now - f.firstFailedAt.getTime() >= rules.holdMissingParentHours * 3_600_000;
+}
+
+/** The sentence a held retry carries on Sync health. */
+export function heldRetryMessage(kind: RetryKind, failures: number, last: string): string {
+  return kind === "server_error"
+    ? `The server failed to save this ${failures} times in a row, so it was taken off the phone and kept here. Last error: ${last}`
+    : `What this belongs to never reached the office, so it was taken off the phone and kept here. ${last}`;
+}

@@ -17,7 +17,11 @@ import {
   autoRetryStuck,
   anythingDue,
   whenQueued,
+  courierItems,
+  outboxReport,
 } from './queue';
+import { refreshOutboxReminder } from './outbox-reminder';
+import { available as nativeAvailable, courierBusy, noteAppSync, setOutboxMirror } from '../native/location-service';
 import { applyPull, missingCustomerIds } from './pull';
 import { flush as flushTrail } from './trail';
 import { flushErrors } from '../native/crash-log';
@@ -87,9 +91,23 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<SyncOutc
 
   if (running) return { ...empty, reason: 'Already sending. Please wait.' };
   if (!(await signedIn())) return { ...empty, reason: 'Nobody is signed in.' };
-  if (!(await isOnline())) return { ...empty, reason: 'No signal. Everything waits to send.' };
+  if (!(await isOnline())) {
+    /* Saved with no signal is exactly when the reminder and the courier's
+       copy matter most — see `handToCourier`. */
+    void handToCourier();
+    return { ...empty, reason: 'No signal. Everything waits to send.' };
+  }
+  /* THE SERVER SAID IT WAS BUSY, AND WHEN TO COME BACK. Kept to, except by
+     somebody pressing Send now — a person asking is one request, not a crowd. */
+  if (!opts.manual && Number(await getKv(PAUSE_KEY)) > Date.now()) {
+    return { ...empty, reason: 'MahekOne is busy. Everything waits on this phone and goes in a moment.' };
+  }
+  /* The native courier is posting a copy of this outbox right now: wait for
+     it rather than send the same records beside it. */
+  if (await courierBusy()) return { ...empty, reason: 'Already sending. Please wait.' };
 
   running = true;
+  void noteAppSync();
   try {
     return await onePass(empty, opts);
   } catch (e) {
@@ -111,6 +129,8 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<SyncOutc
     void flushTrail();
     /* What went wrong on this phone since the last pass — see `crash-log.ts`. */
     void flushErrors();
+    /* What is still waiting: the reminder, and the courier's copy. */
+    void handToCourier();
     /* The home geofence, its crossings, and once a day what the phone can
        prove about itself. See `field-integrity.ts`. */
     void runFieldIntegrity();
@@ -183,7 +203,11 @@ async function onePass(empty: SyncOutcome, _opts: { manual?: boolean }): Promise
      `rememberMissing`. A variable rather than a literal so the extra field
      rides through `postSync`'s spread without that function's own type
      having to learn it; the server reads it as optional. */
-  const body = { cursor, items: items.map(toWireItem), missingIds: await missingCustomerIds() };
+  /* What is still on this phone, so the office can see a pocket holding an
+     order — counted before sending; the server takes off what this answer
+     delivers. See `outboxReport`. */
+  const { oldestAt: _oldest, ...outbox } = await outboxReport();
+  const body = { cursor, items: items.map(toWireItem), missingIds: await missingCustomerIds(), ...outbox };
 
   try {
     response = await api.postSync(body);
@@ -202,6 +226,18 @@ async function onePass(empty: SyncOutcome, _opts: { manual?: boolean }): Promise
       const reason = e instanceof Error ? e.message : 'Sign in again to send this.';
       for (const item of items) await markUnsent(item, reason);
       return { ...empty, ran: true, pushed: 0, reason };
+    }
+    /*
+     * THE SERVER IS BUSY, and said when to come back (`mbos.sync.maxConcurrent`
+     * on the server). Not the items' fault either: nothing is counted against
+     * them, and the whole phone waits the time it was given plus a random part
+     * of it, so a crowd of phones turned away together come back apart.
+     */
+    if (e instanceof api.ApiError && (e.status === 503 || e.status === 429)) {
+      const wait = Math.max(5, e.retryInSeconds ?? 60) * 1000;
+      await setKv(PAUSE_KEY, String(Date.now() + wait + Math.floor((Math.random() * wait) / 2)));
+      for (const item of items) await markUnsent(item, e.message);
+      return { ...empty, ran: true, pushed: 0, reason: e.message };
     }
     /* The whole request failed — the tower dropped, the server is down.
        Every item goes back to the queue with its backoff advanced; none of
@@ -273,6 +309,39 @@ async function onePass(empty: SyncOutcome, _opts: { manual?: boolean }): Promise
   }
 
   return { ran: true, pushed: items.length, accepted, rejected, failed, pulled };
+}
+
+const PAUSE_KEY = 'sync.pausedUntil';
+
+/**
+ * AFTER EVERY PASS, AND EVERY ATTEMPT WITH NO SIGNAL: what is still waiting,
+ * handed on.
+ *
+ *  - The phone's own reminder (`outbox-reminder.ts`), scheduled for when the
+ *    oldest unsent record will have waited too long, or cancelled.
+ *  - The native courier's copy (`OutboxCourier.kt`), so the trail service and
+ *    the watchdog can deliver it while the app is shut. A build without the
+ *    native half skips this.
+ *
+ * Never throws and is never awaited by a pass.
+ */
+async function handToCourier(): Promise<void> {
+  try {
+    const report = await outboxReport();
+    void refreshOutboxReminder(report);
+    if (!nativeAvailable()) return;
+    const items = await courierItems(await batchLimit());
+    await setOutboxMirror(
+      JSON.stringify({
+        items: items.map(toWireItem),
+        outboxUnsent: report.outboxUnsent,
+        outboxStuck: report.outboxStuck,
+        oldestAt: report.oldestAt,
+      }),
+    );
+  } catch {
+    /* The next pass hands it on again. */
+  }
 }
 
 /** Order and payment creates are keyed on our own id — see `syncNow`. */

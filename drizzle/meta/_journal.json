@@ -2745,6 +2745,13 @@
       "when": 1796718000000,
       "tag": "0399_customer_sales_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 393,
+      "version": "7",
+      "when": 1796719000000,
+      "tag": "0400_mbos_outbox_visible",
+      "breakpoints": true
     }
   ]
 }

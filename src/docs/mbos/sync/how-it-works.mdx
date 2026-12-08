@@ -55,6 +55,21 @@ Records go up oldest first. A record can **depend** on another — an expense li
 An order or payment taken on a visit is deliberately **not** made to wait behind the visit: a visit that fails must not strand the money and the order behind it.
 </Callout>
 
+### When a record cannot be sent
+
+<Rule title="Nothing waits on a phone for ever">
+A record that could not be sent is tried again on its own: about 5 seconds later, then twice as long each time, never more than 15 minutes apart, and at once when signal comes back. It **never gives up** — because the records that could never land no longer reach this schedule. A record a rule would refuse, a record the server failed to save <Setting k="mbos.sync.holdAfterServerErrors" /> times in a row, and a record whose parent has been missing for <Setting k="mbos.sync.holdMissingParentHours" /> hours are all **taken off the phone and held** on Sales → Sync health, where the office fixes the cause and applies them.
+</Rule>
+
+<Callout kind="why">
+It used to be six tries over forty minutes and then *failed*, re-sent every three hours. That treated "no signal in a godown for an hour" and "this record is broken" as the same thing. Weather passes, so a record waiting on weather waits; a broken record needs a person, so it goes to one.
+</Callout>
+
+- **A busy server says when to come back.** Past <Setting k="mbos.sync.maxConcurrent" /> syncs at once, a phone is told to wait about <Setting k="mbos.sync.busyRetrySeconds" /> seconds, plus a random part so a crowd of phones comes back spread out. Nothing is counted against its records.
+- **Records go even with the app shut.** After every sync the app hands a copy of what is still waiting to its tracking service, which sends it while the app is closed — through the working day while the trail runs, and from the quarter-hourly watchdog after it. The server answers a copy it already has from its receipt, so nothing is written twice. Needs the APK that carries it (Dec 2026).
+- **The office can see what is still on a phone.** Every sync and trail report says how many records are waiting and how old the oldest is. Sync health shows it per salesman. A phone that went quiet while holding work is woken by a silent push after <Setting k="mbos.sync.outboxWakeMinutes" /> minutes.
+- **People are told.** Once the oldest record has waited <Setting k="mbos.sync.outboxAlertHours" /> hours, the phone itself reminds the salesman to open MBOS where there is signal (a local notification, so it works with no signal at all), and their line manager is told.
+
 ### Each item is answered once
 
 <Rule title="The same item sent twice is written once">
@@ -110,13 +125,14 @@ While a salesman is checked in, his phone reports with its position batches: loc
 | New columns or settings never arrive | Old build | Update the app; an upgrade re-bootstraps |
 | *Your book did not refresh* | A row the build cannot hold | The Sync screen lists the problem rows; sign out and in after updating |
 | No trail | Location not *always*, battery optimised, or an OEM kill | Phone setup; restart the app |
-| A record refused for ever | A rule the office has since changed | It is re-sent every few hours; or *Send again* |
+| A record refused for ever | A rule the office has since changed | Held on Sync health — fix the cause and *Apply*; older apps re-send it every few hours |
+| Records on a phone for hours | No signal, or the app killed in the background | The phone reminds the salesman and their manager is told; open MBOS with signal. Sync health shows how many and how old |
 
 The current release is <Setting k="mbos.sync.currentAppVersion" />; a phone more than <Setting k="mbos.sync.quietHours" /> hours silent is flagged on the office's sync-health screen.
 
-<SettingsTable keys={["mbos.sync.maxItemsPerRequest", "mbos.sync.retryBackoffSeconds", "mbos.sync.mediaWifiOnly", "mbos.sync.statementMonths", "mbos.sync.offlineLoginValidityDays", "mbos.sync.accessTokenMinutes", "mbos.sync.currentAppVersion", "mbos.sync.quietHours", "mbos.location.logActivityLocation", "mbos.location.activityFixMaxAgeSeconds"]} />
+<SettingsTable keys={["mbos.sync.maxItemsPerRequest", "mbos.sync.holdAfterServerErrors", "mbos.sync.holdMissingParentHours", "mbos.sync.maxConcurrent", "mbos.sync.busyRetrySeconds", "mbos.sync.outboxWakeMinutes", "mbos.sync.outboxAlertHours", "mbos.sync.retryBackoffSeconds", "mbos.sync.mediaWifiOnly", "mbos.sync.statementMonths", "mbos.sync.offlineLoginValidityDays", "mbos.sync.accessTokenMinutes", "mbos.sync.currentAppVersion", "mbos.sync.quietHours", "mbos.location.logActivityLocation", "mbos.location.activityFixMaxAgeSeconds"]} />
 
 ## Where the code and the intent disagree today
 
-- **The back-off setting is read by nothing.** The phone retries on a fixed ladder (2 seconds up to 30 minutes, six attempts) in `mbos-app/src/sync/ordering.ts`; <Setting k="mbos.sync.retryBackoffSeconds" /> is on the Settings screen but no handset or server code reads it.
+- **The back-off setting is read by nothing.** The phone's schedule (5 seconds doubling to 15 minutes, never giving up; photographs six tries) is a constant in `mbos-app/src/sync/ordering.ts`; <Setting k="mbos.sync.retryBackoffSeconds" /> is on the Settings screen for reference only.
 - **A phone that has not pulled the batch limit sends up to 50.** `batchLimit` in `mbos-app/src/sync/queue.ts` takes the smaller of 50 and the synced <Setting k="mbos.sync.maxItemsPerRequest" />, falling back to 50; if the office lowers the limit, a phone still on the old value has its whole batch refused by `src/app/api/mbos/sync/route.ts` until it pulls the new one — which it cannot do while every push is refused.

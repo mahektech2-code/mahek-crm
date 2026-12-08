@@ -68,7 +68,7 @@ const heldRows = () => db.select().from(mbosHeldItems);
 before(() => assert.match(process.env.DATABASE_URL ?? "", /mahekone_test/));
 beforeEach(async () => {
   await db.execute(sql`
-    truncate table mbos_held_items, mbos_sync_receipts, mbos_user_territories, timeline_events,
+    truncate table mbos_held_items, mbos_sync_failures, mbos_sync_receipts, mbos_user_territories, timeline_events,
       audit_log, notifications, app_access, customers, users, app_settings
     restart identity cascade`);
   invalidateConfig();
@@ -80,6 +80,45 @@ beforeEach(async () => {
 });
 after(async () => {
   await db.$client.end();
+});
+
+describe("a retry that never comes good is held, not resent for ever", () => {
+  test("a record whose parent never arrives is held once it has waited the hours AND the tries", async () => {
+    const rahul = await salesman("Maharashtra");
+    /* An edit to a lead whose create this phone never managed to send. */
+    const orphan = edit(lead("Nagpur"));
+    const send = () => ingestHoldingRefusals(rahul, [{ ...orphan, queueId: id("q") }]);
+
+    for (let i = 0; i < 4; i++) {
+      const [r] = await send();
+      assert.equal(r.status, "retry", `try ${i + 1} is still "try again": ${JSON.stringify(r)}`);
+    }
+    const [counted] = await db.execute<{ failures: number; kind: string }>(
+      sql`select failures, kind from mbos_sync_failures where idempotency_key = ${orphan.idempotencyKey}`,
+    );
+    assert.equal(counted.kind, "dependency_missing");
+    assert.equal(Number(counted.failures), 4);
+    assert.equal((await heldRows()).length, 0, "four quick tries are a batch behind, not lost");
+
+    /* A day later it is still asking. */
+    await db.execute(sql`update mbos_sync_failures set first_failed_at = now() - interval '25 hours'`);
+    const [held] = await send();
+    assert.equal(held.status, "accepted", "taken off the phone");
+    const [row] = await heldRows();
+    assert.equal(row.code, "dependency_missing");
+    assert.match(row.message, /never reached the office/);
+    assert.equal(
+      (await db.execute(sql`select 1 from mbos_sync_failures`)).length,
+      0,
+      "the count goes once it is held",
+    );
+
+    /* The phone that never heard that answer sends it again: a replay, not a sixth try. */
+    const [again] = await send();
+    assert.equal(again.status, "accepted");
+    assert.equal((await heldRows()).length, 1);
+    assert.equal((await db.execute(sql`select 1 from mbos_sync_failures`)).length, 0);
+  });
 });
 
 describe("a refused record is held for the office, not left on the phone", () => {

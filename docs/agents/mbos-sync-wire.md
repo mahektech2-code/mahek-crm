@@ -354,3 +354,54 @@ rules are unchanged and the integration tests pin them; only the door holds.
 `mbos.sync.holdRefusals` (on) puts the old answer back. Refusals at the door
 itself (no entity id, no idempotency key, an unknown entity type) are still
 refused: there is nothing there to hold. `mbos-held.test.ts` runs it end to end.
+
+**NOTHING WAITS ON A PHONE FOR EVER, AND THE OFFICE CAN SEE WHAT DOES (Dec
+2026).** Five pieces, one rule: weather waits, a broken record goes to a
+person.
+- **The phone never gives up on its own.** `backoffFor` (`sync/ordering.ts`)
+  doubles from 5 s to a 15-minute ceiling with equal jitter; `markFailure`
+  reschedules and never writes `failed`. Photographs keep the old six tries
+  (`mediaBackoffFor`, `MAX_ATTEMPTS`) because a file can be truly gone.
+- **What could never land is held by the server instead**, so it never reaches
+  that schedule. A handler that throws now answers `retry` with code
+  `server_error` (it was `validation`); `ingestHoldingRefusals` counts every
+  `retry` per idempotency key in `mbos_sync_failures` (`countRetry`) and holds
+  it like a refusal at `mbos.sync.holdAfterServerErrors` (4 — kept below the
+  six an older APK makes before giving up) or, for `dependency_missing`, after
+  `mbos.sync.holdMissingParentHours` AND that many tries (`shouldHoldRetry`).
+  A retry leaves no receipt, so holding one WRITES a receipt (`held: true`)
+  — that is what answers the phone's resend "taken" instead of counting it.
+  Codes `server_error` / `dependency_missing` on the held row.
+- **A busy server turns phones away before reading anything.** The sync route
+  counts in-flight requests in the process (`inFlight`); past
+  `mbos.sync.maxConcurrent` it answers 503 `{code: "busy", retryInSeconds}`
+  with `Retry-After`. The phone pauses the whole outbox for that plus a random
+  half (`sync.pausedUntil`), counting nothing; *Send now* goes through it.
+- **The phone reports its outbox.** `outboxReport` (`queue.ts`) — unsent,
+  oldest seconds-ago, stuck — rides every sync body and every trail report.
+  `readOutboxState` stores it on `mbos_devices.outbox_*`, taking off what the
+  same request just delivered (the phone counted before sending). Sync health
+  draws it per salesman with its age; blank is an old build, never zero.
+  `watchOutboxes` (the half-hourly cycle, `mbos-outbox-watch`) sends a silent
+  push to a phone silent for `mbos.sync.outboxWakeMinutes` whose last report
+  said it was holding work, and tells the line manager once the oldest has
+  waited `mbos.sync.outboxAlertHours`. The SALESMAN is told by the phone
+  itself — `sync/outbox-reminder.ts` schedules a local notification (channel
+  `outbox-reminders`) for that hour, because a push cannot reach a phone with
+  no internet and a local notification can.
+- **The native courier delivers a copy with the app shut**
+  (`OutboxCourier.kt`). It CANNOT read the app's SQLite: expo-sqlite bundles
+  its own SQLite, and a second copy of the library on the same file in one
+  process is the documented way to corrupt it. So after every pass (and every
+  no-signal attempt) `handToCourier` in `engine.ts` writes a mirror — the
+  queued items in wire shape, `courierItems` — through `setOutboxMirror`, which
+  also stamps the app alive. The courier posts it to `/api/mbos/sync` with
+  `pull: false` (with no cursor a pull is the whole book) and `courier: true`
+  (stamps `outbox_courier_at`), only when the app has not synced for five
+  minutes, marked busy while posting (`courierBusy` makes the app's pass wait).
+  It changes nothing in the app's database: the app resends the same keys
+  later and the receipts answer "accepted". Asked from `Uploader`'s tick (own
+  thread) and the watchdog worker (before its `wanted` check — an order saved
+  before the punch-out still has to go). Signing out clears the mirror with
+  the native credentials. The JS calls are optional and a no-op on an APK
+  without the module function, so the JS ships over the air first.

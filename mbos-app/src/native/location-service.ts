@@ -304,3 +304,27 @@ export async function integrityToken(nonce: string, cloudProject: number): Promi
   if (!on || !LocationService!.integrityToken) return null;
   return LocationService!.integrityToken(nonce, cloudProject).catch(() => ({ token: null, error: 'bridge' }));
 }
+
+/* ------------------------------------------------------- the outbox courier */
+
+/** Hand the courier what is still waiting. A no-op on a build without it. */
+export async function setOutboxMirror(json: string): Promise<void> {
+  if (!on || !LocationService!.setOutboxMirror) return;
+  await LocationService!.setOutboxMirror(json).catch(() => false);
+}
+
+/** A pass is starting: the courier stays out of its way. */
+export async function noteAppSync(): Promise<void> {
+  if (!on || !LocationService!.noteAppSync) return;
+  await LocationService!.noteAppSync().catch(() => false);
+}
+
+/** Is the courier posting right now? False wherever it cannot say. */
+export async function courierBusy(): Promise<boolean> {
+  if (!on || !LocationService!.courierBusy) return false;
+  try {
+    return await LocationService!.courierBusy();
+  } catch {
+    return false;
+  }
+}
