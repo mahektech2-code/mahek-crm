@@ -352,7 +352,14 @@ export type LeadPlacement =
        * it — the district he picked, as ids. Absent whenever the ordinary
        * placement (`placeShopsNow`) will put the row where it belongs.
        */
-      filedUnder?: { district: string; stateId: string; districtId: string };
+      filedUnder?: {
+        district: string;
+        stateId: string;
+        districtId: string;
+        /** The town and area too, where a near spelling of one of his towns placed it. */
+        cityId?: string;
+        areaId?: string;
+      };
     }
   | { ok: false; reason: "no_area" | "outside"; areas: string[] };
 
@@ -442,9 +449,8 @@ export function placeNewLead(
      anywhere else, the one state a town name like "Nagpur" unambiguously means. */
   /* The town the row will be written with — a handset lead falls back from its
      city to its area — because that is what `placeShopsNow` places it by. */
-  const onTree = index
-    ? treeNamesFor(index, { state, city: place.city?.trim() || place.area?.trim() || null })
-    : null;
+  const typedTown = place.city?.trim() || place.area?.trim() || null;
+  const onTree = index ? treeNamesFor(index, { state, city: typedTown }) : null;
   if (!state && onTree?.state) state = onTree.state;
 
   if (!territories.length) {
@@ -461,6 +467,46 @@ export function placeNewLead(
     town: onTree?.town ?? null,
   };
   if (territories.some((t) => matchesTerritory(t, resolved))) return { ok: true, state };
+
+  /*
+   * A NEAR SPELLING OF ONE OF HIS TOWNS IS THAT TOWN.
+   *
+   * The tree's key folds case and punctuation, not transliteration, so a
+   * salesman allocated Malwan who typed Malvan — standing in Malwan — was
+   * refused as outside his area: eleven leads in five minutes on 8 Dec 2026,
+   * every one in a town he was given. The loose match (`placeSoundKey`, then a
+   * single slipped letter on a long name) is asked only after the exact one
+   * failed, is taken only where it is the one place in the state, and only
+   * where that place is HIS — a near spelling of somebody else's town falls
+   * through to the rules below exactly as an unknown town did.
+   *
+   * It is FILED on the town it matched, because the nightly typed pass reads
+   * the exact key only and would leave the row at its state, outside a town
+   * allocation — the lead let in here would vanish from his handset on the
+   * next pull. The typed text stays in `city`, as he wrote it.
+   */
+  if (index && state) {
+    const loose = treeNamesFor(index, { state, city: typedTown }, { looseSpelling: true });
+    const placedFurther =
+      (!!loose.ids.city && loose.ids.city !== onTree?.ids.city) ||
+      (!!loose.ids.area && loose.ids.area !== onTree?.ids.area);
+    if (placedFurther && loose.ids.state && loose.ids.district && loose.district) {
+      const nearly: MatchPlace = { ...resolved, district: loose.district, town: loose.town };
+      if (territories.some((t) => matchesTerritory(t, nearly))) {
+        return {
+          ok: true,
+          state,
+          filedUnder: {
+            district: loose.district,
+            stateId: loose.ids.state,
+            districtId: loose.ids.district,
+            ...(loose.ids.city ? { cityId: loose.ids.city } : {}),
+            ...(loose.ids.area ? { areaId: loose.ids.area } : {}),
+          },
+        };
+      }
+    }
+  }
 
   /*
    * A TOWN THE TREE HAS NEVER HEARD OF, IN A DISTRICT THAT IS HIS.

@@ -18,7 +18,7 @@
  * ------------------------------------------------------------------------- */
 
 import { canonicalState, isKnownState } from "@/lib/india-states";
-import { PLACE_KINDS, placeKey, type PlaceKind } from "@/lib/place-parse";
+import { PLACE_KINDS, placeKey, placeSoundKey, type PlaceKind } from "@/lib/place-parse";
 
 export type PlaceChainStep = { kind: PlaceKind; name: string };
 
@@ -82,6 +82,10 @@ export type PlaceIndex = {
   underState: Map<string, PlaceNode[]>;
   /** `${kind}|${key}` across the whole country, for a shop that names no state. */
   everywhere: Map<string, PlaceNode[]>;
+  /** `${stateId}|${kind}|${placeSoundKey}` — the loose second try, see `only`. */
+  soundUnderState: Map<string, PlaceNode[]>;
+  /** `${stateId}|${kind}` → every node of that kind in the state, for a one-letter slip. */
+  ofKindInState: Map<string, PlaceNode[]>;
 };
 
 export function indexPlaces(nodes: PlaceNode[]): PlaceIndex {
@@ -89,6 +93,13 @@ export function indexPlaces(nodes: PlaceNode[]): PlaceIndex {
   const stateByKey = new Map<string, PlaceNode>();
   const underState = new Map<string, PlaceNode[]>();
   const everywhere = new Map<string, PlaceNode[]>();
+  const soundUnderState = new Map<string, PlaceNode[]>();
+  const ofKindInState = new Map<string, PlaceNode[]>();
+  const push = (m: Map<string, PlaceNode[]>, k: string, n: PlaceNode) => {
+    const list = m.get(k) ?? [];
+    list.push(n);
+    m.set(k, list);
+  };
 
   const stateOf = (n: PlaceNode): PlaceNode | null => {
     let cur: PlaceNode | undefined = n;
@@ -105,12 +116,12 @@ export function indexPlaces(nodes: PlaceNode[]): PlaceIndex {
     everywhere.set(anywhere, [...(everywhere.get(anywhere) ?? []), n]);
     const st = stateOf(n);
     if (!st) continue;
-    const k = `${st.id}|${n.kind}|${n.key}`;
-    const list = underState.get(k) ?? [];
-    list.push(n);
-    underState.set(k, list);
+    push(underState, `${st.id}|${n.kind}|${n.key}`, n);
+    const sound = placeSoundKey(n.name) || placeSoundKey(n.key);
+    if (sound) push(soundUnderState, `${st.id}|${n.kind}|${sound}`, n);
+    push(ofKindInState, `${st.id}|${n.kind}`, n);
   }
-  return { byId, stateByKey, underState, everywhere };
+  return { byId, stateByKey, underState, everywhere, soundUnderState, ofKindInState };
 }
 
 /** Every id from the state down to this node. */
@@ -124,12 +135,64 @@ function idsUpFrom(index: PlaceIndex, node: PlaceNode): PlaceIds {
   return ids;
 }
 
-/** The one node of `kind` under this state with this key — or null if none or several. */
-function only(index: PlaceIndex, stateId: string, kind: PlaceKind, raw: string): PlaceNode | null {
+/**
+ * The one node of `kind` under this state with this key — or null if none or
+ * several.
+ *
+ * LOOSELY, where the caller asks, and only where the exact key found NOTHING:
+ * then the same name as it sounds (`placeSoundKey` — Malvan for Malwan,
+ * Kankavali for Kankavli), and then, for a name long enough that one slipped
+ * letter cannot turn it into a different town, one edit away (Ratnagirl for
+ * Ratnagiri). Each tier takes an answer only where it is the ONE node of that
+ * kind in the state; two candidates is no answer, exactly as two Sadars are.
+ * An exact key that found SEVERAL nodes is ambiguity, not a misspelling, so it
+ * never falls through to a looser try.
+ */
+function only(
+  index: PlaceIndex,
+  stateId: string,
+  kind: PlaceKind,
+  raw: string,
+  loose = false,
+): PlaceNode | null {
   const key = placeKey(raw);
   if (!key) return null;
   const hits = index.underState.get(`${stateId}|${kind}|${key}`) ?? [];
-  return hits.length === 1 ? hits[0] : null;
+  if (hits.length) return hits.length === 1 ? hits[0] : null;
+  if (!loose) return null;
+
+  const sound = placeSoundKey(raw);
+  if (!sound) return null;
+  const alike = index.soundUnderState.get(`${stateId}|${kind}|${sound}`) ?? [];
+  if (alike.length) return alike.length === 1 ? alike[0] : null;
+
+  if (sound.length < LOOSE_EDIT_MIN_LENGTH) return null;
+  const near = (index.ofKindInState.get(`${stateId}|${kind}`) ?? []).filter((n) => {
+    const other = placeSoundKey(n.name) || placeSoundKey(n.key);
+    return other[0] === sound[0] && withinOneEdit(sound, other);
+  });
+  return near.length === 1 ? near[0] : null;
+}
+
+/**
+ * How long a sounded name must be before one slipped letter is forgiven. Four
+ * letters one edit apart are routinely two different towns (Pen and Pune sound
+ * as "pn" and "pune"); seven are a typo.
+ */
+const LOOSE_EDIT_MIN_LENGTH = 6;
+
+/** One insertion, deletion, substitution or swap of neighbours apart — never zero. */
+function withinOneEdit(a: string, b: string): boolean {
+  if (a === b) return false;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  if (a.length === b.length) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true;
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+  }
+  const [long, short] = a.length > b.length ? [a, b] : [b, a];
+  return long.slice(i + 1) === short.slice(i);
 }
 
 /**
@@ -146,13 +209,28 @@ function only(index: PlaceIndex, stateId: string, kind: PlaceKind, raw: string):
  * and picking one would put a guess in a column every filter reads as a fact;
  * the shop stays at its state, which is true.
  */
-export function matchTypedPlace(index: PlaceIndex, typed: TypedPlace): PlaceIds {
+export function matchTypedPlace(
+  index: PlaceIndex,
+  typed: TypedPlace,
+  /**
+   * Forgive a near spelling of the typed city — see `only`. Off for the
+   * nightly pass over the sheet's text, whose rows are re-read every night
+   * and land in every list's filters; on for a lead's area check, where the
+   * alternative is refusing a shop the salesman is standing in.
+   */
+  opts: { looseSpelling?: boolean } = {},
+): PlaceIds {
   const state = stateFor(index, typed);
   if (!state) return matchAnywhere(index, typed);
+  const loose = !!opts.looseSpelling;
 
   const tryText = (raw: string | null | undefined): PlaceNode | null => {
     if (!raw) return null;
-    return only(index, state.id, "city", raw) ?? only(index, state.id, "area", raw);
+    return (
+      only(index, state.id, "city", raw) ??
+      only(index, state.id, "area", raw) ??
+      (loose ? (only(index, state.id, "city", raw, true) ?? only(index, state.id, "area", raw, true)) : null)
+    );
   };
 
   let hit = tryText(typed.city);
@@ -198,10 +276,11 @@ export function matchTypedPlace(index: PlaceIndex, typed: TypedPlace): PlaceIds 
 export function treeNamesFor(
   index: PlaceIndex,
   typed: { state: string | null; city: string | null },
-): { state: string | null; district: string | null; town: string | null } {
-  const ids = matchTypedPlace(index, { region: typed.state, city: typed.city, address: null });
+  opts: { looseSpelling?: boolean } = {},
+): { state: string | null; district: string | null; town: string | null; ids: PlaceIds } {
+  const ids = matchTypedPlace(index, { region: typed.state, city: typed.city, address: null }, opts);
   const name = (id: string | undefined) => (id ? (index.byId.get(id)?.name ?? null) : null);
-  return { state: name(ids.state), district: name(ids.district), town: name(ids.city) };
+  return { state: name(ids.state), district: name(ids.district), town: name(ids.city), ids };
 }
 
 /** Address parts, last first, with the pincode taken off — "Maharashtra 416119" reads as "Maharashtra". */

@@ -6161,7 +6161,7 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
    * already been placed, and refusing an edit would strand the record.
    */
   let leadState: string | null = null;
-  let filedUnder: { stateId: string; districtId: string } | null = null;
+  let filedUnder: { stateId: string; districtId: string; cityId?: string; areaId?: string } | null = null;
   if (item.op === "create") {
     const [book] = await db.execute<{ state: string | null }>(sql`
       select ${sql.raw(TERRITORY_REGION_SQL)} as state
@@ -6413,7 +6413,8 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
      Never fails the write: a lead is not lost to its town not being found. */
   if (item.op === "create") await placeShopsNow([item.entityId]);
 
-  /* AND FILED UNDER HIS DISTRICT where the tree does not know the town — see
+  /* AND FILED UNDER HIS DISTRICT where the tree does not know the town — or
+     on the town itself where he spelled one of his towns another way — see
      `placeNewLead`. The typed pass above leaves such a row at its state, and a
      district allocation reaches a shop only through `resolved_district_id`,
      so without this the lead the gate just let in would leave his handset on
@@ -6426,8 +6427,8 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
       update customers
          set resolved_state_id = ${filedUnder.stateId},
              resolved_district_id = ${filedUnder.districtId},
-             resolved_city_id = null,
-             resolved_area_id = null,
+             resolved_city_id = ${filedUnder.cityId ?? null},
+             resolved_area_id = ${filedUnder.areaId ?? null},
              place_source = 'field',
              place_resolved_at = now()
        where id = ${item.entityId}
