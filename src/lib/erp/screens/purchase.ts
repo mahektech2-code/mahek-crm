@@ -44,7 +44,7 @@ import {
   type ScreenModule,
 } from "../server";
 import type { ActionSpec, ColSpec, FieldSpec, FormSpec, ListRow, PromptSpec } from "../ui";
-import { fd, inr, inrRate, nf } from "../ui";
+import { fd, fdLong, inr, inrRate, nf } from "../ui";
 import { billRecord, labelRecord, receiptRecord, testRecord, type PrintEntry } from "../engines/record-flow";
 import {
   TRANSPORT_MODES,
@@ -58,6 +58,8 @@ import {
   transportCostPaise,
   transportModeByLabel,
   transportModeLabel,
+  financialYear,
+  validDay,
 } from "../engines/purchase";
 import { lockLot, lotLandings, packingUse, rmLots, type LotLanding } from "../stock";
 import { foldRmLots, lotRowId, rmRowShown, shownQuantity } from "../engines/stock-fold";
@@ -181,6 +183,7 @@ async function createPurchase(
     gstBp?: number;
     company?: string;
     billNumber?: string | null;
+    billDate?: string | null;
     notes?: string | null;
   },
 ): Promise<Result<{ id: string; lotNo: string }>> {
@@ -223,6 +226,7 @@ async function createPurchase(
     availableLitres: fig.availableLitres,
     company: v.company ?? "Mahek Marketing India",
     billNumber: v.billNumber ?? null,
+    billDate: v.billDate ?? null,
     notes: v.notes ?? null,
     remark: v.remark ?? null,
     godownId: v.godownId,
@@ -2300,7 +2304,8 @@ async function registerRows(where: SQL): Promise<RegRow[]> {
     .innerJoin(erpGodowns, eq(erpGodowns.id, erpPurchases.godownId))
     .leftJoin(users, eq(users.id, erpPurchases.createdById))
     .where(where)
-    .orderBy(desc(erpPurchases.purchaseDate), desc(erpPurchases.prNumber))) as RegRow[];
+    /* The lot number last, so the lots of one PR hold their order from page to page. */
+    .orderBy(desc(erpPurchases.purchaseDate), desc(erpPurchases.prNumber), asc(erpPurchases.lotNo))) as RegRow[];
 }
 
 async function purchaseForm(ctx: ErpContext, id?: string): Promise<FormSpec | null> {
@@ -2359,6 +2364,7 @@ async function purchaseForm(ctx: ErpContext, id?: string): Promise<FormSpec | nu
       gst: String(p.gstBp / 100),
       company: p.company,
       billNumber: p.billNumber ?? "",
+      billDate: p.billDate ?? "",
       notes: p.notes ?? "",
       remark: p.remark ?? "",
       godown: editing.godown,
@@ -2417,6 +2423,14 @@ async function purchaseForm(ctx: ErpContext, id?: string): Promise<FormSpec | nu
         ] as FieldSpec[])
       : []),
     { k: "billNumber", l: "Bill number", t: "text" },
+    /* Required once a bill number is typed — except on a lot billed before the date was kept, which stays editable without it. */
+    {
+      k: "billDate",
+      l: "Invoice date",
+      t: "date",
+      hint: "The date printed on the supplier's invoice, not the day the goods came.",
+      ...(editing?.p.billNumber && !editing.p.billDate ? {} : { reqWhen: { k: "billNumber", notEmpty: true as const } }),
+    },
     { ...godownField(gds), sec: "Godown and notes" },
     { k: "notes", l: "Notes", t: "area", mic: true },
     { k: "remark", l: "Remark", t: "area", mic: true },
@@ -2450,6 +2464,20 @@ export function purchaseStage(p: { status: string; billReceived: string | null; 
 
 /** The statuses that say a bill is in hand. */
 const BILLED = ["Invoice Received", "Purchase Matched", "Purchase Verified"];
+
+const DATE_FIRST = "Record the bill with its invoice date first (Bill received).";
+const DATE_REQUIRED = "Enter the date printed on the supplier's invoice";
+const INVOICE_DATE_FIELD: FieldSpec = { k: "billDate", l: "Invoice date", t: "date", req: true };
+
+/**
+ * A lot whose bill nobody has recorded: moving it past Pending would record one,
+ * and that needs the invoice date. A lot already billed before the date was kept
+ * is not held back.
+ */
+const billUnrecorded = (p: { status: string; billReceived: string | null; billDate: string | null }) =>
+  !p.billDate && p.billReceived !== "Received" && !BILLED.includes(p.status);
+/** The same, in SQL, for a bulk change. */
+const BILL_UNRECORDED_SQL = sql`(${erpPurchases.billDate} is null and ${erpPurchases.billReceived} is distinct from 'Received' and ${erpPurchases.status} = 'Pending')`;
 /** The stages past the bill (`purchaseStage`). */
 const BILLED_STAGES = new Set(["Bill received", "Matched", "Verified"]);
 
@@ -2518,6 +2546,7 @@ const register: ScreenModule = {
       { k: "landing", l: "Landing cost", t: "m", pw: "viewPurchaseMoney" },
       { k: "stage", l: "Stage", t: "s", pw: "viewPurchaseMoney" },
       { k: "billNo", l: "Bill no", t: "t" },
+      { k: "billDate", l: "Invoice date", t: "d", empty: "Not Available" },
       { k: "posting", l: "Inventory", t: "s" },
       { k: "pr", l: "PR no", t: "mono" },
       { k: "po", l: "PO", t: "mono" },
@@ -2535,6 +2564,20 @@ const register: ScreenModule = {
            Record bill for n lots runs the bulk Record the bill over that
            party's lots in the open sub-tab (`groupBulk`). */
         groups: ["party"],
+        /* THEN BY PR: supplier, PR number and financial year, every PR headed
+           even with one lot. The heading says the date it came, the bill number,
+           the invoice date and the PO once where every lot agrees. */
+        subGroup: {
+          k: "prKey",
+          title: "prTitle",
+          facts: [
+            { k: "date", blank: "Not recorded" },
+            { k: "billNo", blank: "Missing" },
+            { k: "billDate", blank: "Not Available" },
+            { k: "po", blank: "No PO" },
+          ],
+          hide: ["prPo", "pr"],
+        },
         groupHead: ["gstin"],
         groupNoun: ["lot", "lots"],
         groupBulk: money ? { id: "billReceived", l: "Record bill for {n} {noun}" } : undefined,
@@ -2564,6 +2607,18 @@ const register: ScreenModule = {
            is line by line and any selection takes it. */
         bulk: [
           { id: "combined", l: "Combined view", client: "combinedView", fits: false },
+          /* For lots billed before the invoice date was kept: the date alone, the bill left as it is. */
+          {
+            id: "billDate",
+            l: "Enter invoice date",
+            same: ["party", "billNo"],
+            prompt: {
+              title: "Enter the invoice date",
+              sub: "One invoice has one date: it goes on every selected lot of this bill number that has none.",
+              submit: "Save",
+              fields: [INVOICE_DATE_FIELD],
+            },
+          },
           ...(money
             ? [
                 {
@@ -2583,9 +2638,9 @@ const register: ScreenModule = {
                   same: ["party"],
                   prompt: {
                     title: "Record the bill",
-                    sub: "This bill number goes on every selected purchase that has no bill yet. One bill comes from one party.",
+                    sub: "This bill number and invoice date go on every selected purchase that has no bill yet. One bill comes from one party.",
                     submit: "Save",
-                    fields: [{ k: "billNo", l: "Bill number", t: "text" as const, req: true }],
+                    fields: [{ k: "billNo", l: "Bill number", t: "text" as const, req: true }, INVOICE_DATE_FIELD],
                   },
                 },
                 ...(aiBills ? [{ id: "aiBillRead", l: "Read supplier bill", same: ["pr"], asRow: true }] : []),
@@ -2611,8 +2666,8 @@ const register: ScreenModule = {
             : []),
         ],
         combined: {
-          cols: ["pr", "lot", "item", "qty", "unit", "rate", "gst", "final", "landing", "stage", "billNo", "posting"],
-          facts: ["party", "pr", "po", "billNo", "date"],
+          cols: ["pr", "lot", "item", "qty", "unit", "rate", "gst", "final", "landing", "stage", "billNo", "billDate", "posting"],
+          facts: ["party", "pr", "po", "billNo", "billDate", "date"],
           totals: [
             { l: "Lots" },
             { l: "On the bill", kind: "sum", k: "final", missing: "without a rate" },
@@ -2671,14 +2726,14 @@ const register: ScreenModule = {
             actions.push({
               id: "billReceived",
               l: "Bill received",
-              prompt: { title: "Bill received", submit: "Save", fields: [{ k: "billNo", l: "Bill number", t: "text", req: true }], init: { billNo: p.billNumber ?? "" } },
+              prompt: { title: "Bill received", submit: "Save", fields: [{ k: "billNo", l: "Bill number", t: "text", req: true }, INVOICE_DATE_FIELD], init: { billNo: p.billNumber ?? "", billDate: p.billDate ?? "" } },
             });
           else actions.push({ id: "billNotReceived", l: "Bill not received", why: p.status === "Purchase Matched" || p.status === "Purchase Verified" ? "It has been matched to its bill" : "" });
           actions.push({
             id: "status",
             l: verifier ? "Set status — Purchase Verified" : "Set status",
             /* A verifier's one choice is Purchase Verified, so a verified row has nothing left to set. This `why` is also what tells the selection bar it cannot take Verify purchase. */
-            why: verifier && p.status === "Purchase Verified" ? "Already Purchase Verified" : "",
+            why: verifier && p.status === "Purchase Verified" ? "Already Purchase Verified" : verifier && billUnrecorded(p) ? DATE_FIRST : "",
             prompt: {
               title: "Purchase status",
               sub: verifier ? "The verifier sets Purchase Verified." : "Purchase Verified is set by the verifier.",
@@ -2687,6 +2742,13 @@ const register: ScreenModule = {
             },
           });
         }
+        /* Billed, but from before the date was kept: ask for the date alone. */
+        if (!p.billDate && (p.billNumber || p.billReceived === "Received" || BILLED.includes(p.status)))
+          actions.push({
+            id: "billDate",
+            l: "Enter invoice date",
+            prompt: { title: "Enter the invoice date", sub: `${r.supplier} · ${p.billNumber ? `bill ${p.billNumber}` : "no bill number"} · lot ${p.lotNo}`, submit: "Save", fields: [INVOICE_DATE_FIELD] },
+          });
         if (money && aiBills && pendingBills.has(p.id)) {
           actions.push({ id: "aiBill", l: "Review bill reading", ai: true, loadsForm: true });
           actions.push({ id: "aiBillReject", l: "Reject bill reading", confirm: "Reject the AI reading of this bill? Nothing on the register changes." });
@@ -2741,6 +2803,10 @@ const register: ScreenModule = {
               landing: landings.get(p.lotNo)?.landingPaise ?? f.subTotalPaise,
               stage: purchaseStage(p),
               billNo: p.billNumber,
+              billDate: p.billDate,
+              /* Not columns: what the second level groups by, and names itself with. */
+              prKey: `${p.supplierId}|${p.prNumber}|${financialYear(p.purchaseDate)}`,
+              prTitle: `PR ${p.prNumber} · FY ${String(financialYear(p.purchaseDate)).slice(2)}-${String(financialYear(p.purchaseDate) + 1).slice(2)}`,
               posting: posted ? "Posted" : "Not posted: rate missing",
               godown: r.godown,
               /* Matched: the bill is in hand and the rate is entered and agrees with the PO — nothing left to chase. */
@@ -2769,6 +2835,7 @@ const register: ScreenModule = {
             { l: "Litres per drum", v: f.litresPerDrum == null ? "—" : nf(f.litresPerDrum), der: true },
             { l: "Short label name", v: shortLabel(r.item, pairs), der: true },
             { l: "PR / bill", v: prBillLabel(p.prNumber, p.billNumber, p.purchaseDate), der: true },
+            { l: "Invoice date", v: p.billDate ? fdLong(p.billDate) : "Not Available" },
             { l: "Godown", v: r.godown },
             { l: "Notes", v: p.notes || "—" },
             { l: "Remark", v: p.remark || "—" },
@@ -2788,7 +2855,7 @@ const register: ScreenModule = {
       const f = await purchaseForm(ctx, id);
       if (!f) return null;
       /* Add More: a new lot on the same PR, header carried over. */
-      const keep = ["pr", "date", "godown", "company", "billNumber"];
+      const keep = ["pr", "date", "godown", "company", "billNumber", "billDate"];
       const init: Record<string, string> = {};
       keep.forEach((k) => (init[k] = f.init?.[k] ?? ""));
       const base = await purchaseForm(ctx);
@@ -2838,13 +2905,27 @@ const register: ScreenModule = {
       if (!ctx.powers.has("viewPurchaseMoney")) return err(powerRefusal("viewPurchaseMoney"), "not_permitted");
       const billNo = text(values.billNo);
       if (!billNo) return fieldErr("billNo", "Bill number is required");
+      const billDate = text(values.billDate);
+      if (!validDay(billDate)) return fieldErr("billDate", DATE_REQUIRED);
       /* A bill in hand is the Invoice Received step, not a second flag beside it. */
       await db
         .update(erpPurchases)
-        .set({ billReceived: "Received", billNumber: billNo, status: sql`case when ${erpPurchases.status} = 'Pending' then 'Invoice Received' else ${erpPurchases.status} end`, updatedAt: new Date(), updatedById: ctx.user.id })
+        .set({ billReceived: "Received", billNumber: billNo, billDate, status: sql`case when ${erpPurchases.status} = 'Pending' then 'Invoice Received' else ${erpPurchases.status} end`, updatedAt: new Date(), updatedById: ctx.user.id })
         .where(eq(erpPurchases.id, id));
-      await erpAudit(ctx, "erp.purchase.billReceived", "erp_purchase", id, null, { billNo });
+      await erpAudit(ctx, "erp.purchase.billReceived", "erp_purchase", id, null, { billNo, billDate });
       return okVoid(`Bill ${billNo} recorded`);
+    },
+    /** The date alone, on a lot already billed: the bill, its number and its status stay as they are. */
+    async billDate(ctx, id, values) {
+      const billDate = text(values.billDate);
+      if (!validDay(billDate)) return fieldErr("billDate", DATE_REQUIRED);
+      const [p] = await db.select().from(erpPurchases).where(eq(erpPurchases.id, id));
+      if (!p) return err("That purchase no longer exists.", "not_found");
+      if (p.billDate) return err("This lot already has its invoice date — Edit lot changes it.", "rule_violation");
+      if (!p.billNumber && billUnrecorded(p)) return err(DATE_FIRST, "rule_violation");
+      await db.update(erpPurchases).set({ billDate, updatedAt: new Date(), updatedById: ctx.user.id }).where(and(eq(erpPurchases.id, id), isNull(erpPurchases.billDate)));
+      await erpAudit(ctx, "erp.purchase.billDate", "erp_purchase", id, null, { billDate });
+      return okVoid(`Invoice date ${fdLong(billDate)} saved`);
     },
     async billNotReceived(ctx, id) {
       if (!ctx.powers.has("viewPurchaseMoney")) return err(powerRefusal("viewPurchaseMoney"), "not_permitted");
@@ -2863,6 +2944,11 @@ const register: ScreenModule = {
       const status = text(values.status);
       const allowed = settableStatuses(ctx.powers.has("verifyPurchase"));
       if (!status || !allowed.includes(status)) return fieldErr("status", status === "Purchase Verified" ? "Only the verifier sets Purchase Verified" : "Pick a status");
+      if (BILLED.includes(status)) {
+        const [p] = await db.select().from(erpPurchases).where(eq(erpPurchases.id, id));
+        if (!p) return err("That purchase no longer exists.", "not_found");
+        if (billUnrecorded(p)) return err(DATE_FIRST, "rule_violation");
+      }
       /* Past Pending, the bill is in hand — the one line cannot say Matched and "no bill". */
       await db
         .update(erpPurchases)
@@ -2894,17 +2980,31 @@ const register: ScreenModule = {
       if (!ctx.powers.has("viewPurchaseMoney")) return err(powerRefusal("viewPurchaseMoney"), "not_permitted");
       const billNo = text(values.billNo);
       if (!billNo) return fieldErr("billNo", "Bill number is required");
+      const billDate = text(values.billDate);
+      if (!validDay(billDate)) return fieldErr("billDate", DATE_REQUIRED);
       const open = and(inArray(erpPurchases.id, ids), sql`${erpPurchases.billReceived} is distinct from 'Received'`);
       const parties = await db.selectDistinct({ id: erpPurchases.supplierId }).from(erpPurchases).where(open);
       if (!parties.length) return err("These purchases already have their bill.", "rule_violation");
       if (parties.length > 1) return err(`These purchases come from ${parties.length} parties, and one bill comes from one party. Select one party's purchases.`, "rule_violation");
       const done = await db
         .update(erpPurchases)
-        .set({ billReceived: "Received", billNumber: billNo, status: sql`case when ${erpPurchases.status} = 'Pending' then 'Invoice Received' else ${erpPurchases.status} end`, updatedAt: new Date(), updatedById: ctx.user.id })
+        .set({ billReceived: "Received", billNumber: billNo, billDate, status: sql`case when ${erpPurchases.status} = 'Pending' then 'Invoice Received' else ${erpPurchases.status} end`, updatedAt: new Date(), updatedById: ctx.user.id })
         .where(open)
         .returning({ id: erpPurchases.id });
-      await erpAudit(ctx, "erp.purchase.billReceived.bulk", "erp_purchase", null, null, { billNo, ids: done.map((r) => r.id) });
+      await erpAudit(ctx, "erp.purchase.billReceived.bulk", "erp_purchase", null, null, { billNo, billDate, ids: done.map((r) => r.id) });
       return okVoid(`Bill ${billNo} recorded on ${counted(done.length, ids.length, "already had a bill")}`);
+    },
+    /* One date fits one invoice: one supplier's one bill number, and only the lots with no date yet. */
+    async billDate(ctx, ids, values) {
+      const billDate = text(values.billDate);
+      if (!validDay(billDate)) return fieldErr("billDate", DATE_REQUIRED);
+      const open = and(inArray(erpPurchases.id, ids), isNull(erpPurchases.billDate), sql`coalesce(${erpPurchases.billNumber}, '') <> ''`);
+      const bills = await db.selectDistinct({ supplier: erpPurchases.supplierId, no: erpPurchases.billNumber }).from(erpPurchases).where(open);
+      if (!bills.length) return err("None of these is a billed lot without an invoice date.", "rule_violation");
+      if (bills.length > 1) return err(`These lots are on ${bills.length} different bills, and one date belongs to one bill. Select one bill's lots.`, "rule_violation");
+      const done = await db.update(erpPurchases).set({ billDate, updatedAt: new Date(), updatedById: ctx.user.id }).where(open).returning({ id: erpPurchases.id });
+      await erpAudit(ctx, "erp.purchase.billDate.bulk", "erp_purchase", null, null, { billDate, billNo: bills[0].no, ids: done.map((r) => r.id) });
+      return okVoid(`Invoice date saved on ${counted(done.length, ids.length, "had a date already, or no bill number")}`);
     },
     /* One rate fits one item in one unit, and only a lot with no rate takes it — the row's rule. */
     async rate(ctx, ids, values) {
@@ -2936,11 +3036,11 @@ const register: ScreenModule = {
       const done = await db
         .update(erpPurchases)
         .set({ status, ...(BILLED.includes(status) ? { billReceived: "Received" } : {}), updatedAt: new Date(), updatedById: ctx.user.id })
-        .where(and(inArray(erpPurchases.id, ids), sql`${erpPurchases.status} is distinct from ${status}`))
+        .where(and(inArray(erpPurchases.id, ids), sql`${erpPurchases.status} is distinct from ${status}`, BILLED.includes(status) ? sql`not ${BILL_UNRECORDED_SQL}` : undefined))
         .returning({ id: erpPurchases.id });
-      if (!done.length) return err(`These purchases are already ${status}.`, "rule_violation");
+      if (!done.length) return err(BILLED.includes(status) ? `Nothing changed: these are already ${status}, or have no bill recorded with its invoice date.` : `These purchases are already ${status}.`, "rule_violation");
       await erpAudit(ctx, "erp.purchase.status.bulk", "erp_purchase", null, null, { status, ids: done.map((r) => r.id) });
-      return okVoid(`${status}: ${counted(done.length, ids.length, `already ${status}`)}`);
+      return okVoid(`${status}: ${counted(done.length, ids.length, BILLED.includes(status) ? `already ${status}, or no bill recorded` : `already ${status}`)}`);
     },
     async billNotReceived(ctx, ids) {
       if (!ctx.powers.has("viewPurchaseMoney")) return err(powerRefusal("viewPurchaseMoney"), "not_permitted");
@@ -2971,11 +3071,11 @@ const register: ScreenModule = {
       const done = await db
         .update(erpPurchases)
         .set({ status: "Purchase Verified", billReceived: "Received", updatedAt: new Date(), updatedById: ctx.user.id })
-        .where(and(inArray(erpPurchases.id, ids), sql`${erpPurchases.status} <> 'Purchase Verified'`))
+        .where(and(inArray(erpPurchases.id, ids), sql`${erpPurchases.status} <> 'Purchase Verified'`, sql`not ${BILL_UNRECORDED_SQL}`))
         .returning({ id: erpPurchases.id });
-      if (!done.length) return err("These purchases are already Purchase Verified.", "rule_violation");
+      if (!done.length) return err("Nothing to verify: these are already Purchase Verified, or have no bill recorded with its invoice date.", "rule_violation");
       await erpAudit(ctx, "erp.purchase.status.bulk", "erp_purchase", null, null, { status: "Purchase Verified", ids: done.map((r) => r.id) });
-      return okVoid(`Purchase Verified: ${counted(done.length, ids.length, "already verified")}`);
+      return okVoid(`Purchase Verified: ${counted(done.length, ids.length, "already verified, or no bill recorded")}`);
     },
   },
 };
@@ -3031,6 +3131,8 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
   if (!godownId) return fieldErr("godown", "Godown is required");
   const density = num(h.density);
   if (unit === "Kg" && (density == null || density <= 0)) return fieldErr("density", "A kilogram purchase needs a density to be turned into litres");
+  const billDate = text(h.billDate);
+  if (billDate && !validDay(billDate)) return fieldErr("billDate", DATE_REQUIRED);
   const common = {
     purchaseDate: text(h.date) ?? today(),
     quantity: qty,
@@ -3040,6 +3142,8 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
     weightWithDrum: num(h.weight),
     feedAdjustedLitre: num(h.feedLitre) ?? 0,
     billNumber: text(h.billNumber),
+    /* A page opened before the field existed sends nothing, which must not wipe a stored date. */
+    ...("billDate" in h ? { billDate } : {}),
     notes: text(h.notes),
     remark: text(h.remark),
     godownId,
@@ -3055,6 +3159,10 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
   if (id) {
     const [before] = await db.select().from(erpPurchases).where(eq(erpPurchases.id, id));
     if (!before) return err("That purchase no longer exists.", "not_found");
+    /* Typing or changing the bill number records a bill, which needs its date; a date once kept is not blanked while the number stays. */
+    const billNo = text(h.billNumber);
+    const recording = !!billNo && billNo !== (before.billNumber ?? "").trim();
+    if (!billDate && (recording || (billNo && before.billDate && "billDate" in h))) return fieldErr("billDate", DATE_REQUIRED);
     /* The PO line picked on the form; a lot from before POs may leave it blank. */
     let target: { poLineId: string; poId: string } | null = null;
     /* Blank keeps the PO line it is on (and is what an older page sends). */
@@ -3079,6 +3187,7 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
     if (res.ok) await erpAudit(ctx, "erp.purchase.edit", "erp_purchase", id, before, { ...common, ...(target ? { moved: target } : {}) });
     return res;
   }
+  if (common.billNumber && !billDate) return fieldErr("billDate", DATE_REQUIRED);
   /* A typed PR number is used as typed, so 0 or a negative would be a lot nobody can find by its PR. */
   const typedPr = int(h.pr);
   if (typedPr != null && typedPr < 1) return fieldErr("pr", "A PR number is 1 or more — leave it blank to draw the next one");

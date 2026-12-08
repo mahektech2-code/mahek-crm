@@ -1414,6 +1414,7 @@ export const VERBS: Record<string, string> = {
   selectVendor: "chose the vendor for",
   billReceived: "marked the bill received on",
   billNotReceived: "marked the bill not received on",
+  billDate: "entered the invoice date on",
   issueCn: "issued a credit note on",
   screen: "screened",
   extra: "added extra charges to",
