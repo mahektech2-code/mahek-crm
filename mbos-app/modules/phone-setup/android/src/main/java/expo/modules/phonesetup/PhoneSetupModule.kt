@@ -2,6 +2,7 @@ package expo.modules.phonesetup
 
 import android.content.ComponentName
 import android.content.Context
+import android.app.NotificationManager
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
@@ -128,6 +129,28 @@ class PhoneSetupModule : Module() {
         AudioManager.RINGER_MODE_NORMAL -> "normal"
         AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
         AudioManager.RINGER_MODE_SILENT -> "silent"
+        else -> "unknown"
+      }
+    }
+
+    /**
+     * WHETHER DO NOT DISTURB IS ON, which silences calls as surely as the
+     * ringer switch and is the half of "why did he not pick up" the ringer
+     * mode alone cannot answer.
+     *
+     * Reading the filter needs no permission — only CHANGING it needs policy
+     * access, which this never asks for. `all` is DND off; `priority`,
+     * `alarms` and `none` are its three strengths. `unknown` covers a missing
+     * service and the platform's own UNKNOWN, and the caller sends nothing for
+     * it rather than guessing either way.
+     */
+    AsyncFunction<String>("interruptionFilter") {
+      val nm = appContext.reactContext?.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      when (nm?.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
+        NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
+        NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
         else -> "unknown"
       }
     }

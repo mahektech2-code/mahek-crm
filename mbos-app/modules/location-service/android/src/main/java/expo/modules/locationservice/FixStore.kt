@@ -66,7 +66,7 @@ internal class FixStore private constructor(context: Context) {
 
   /* --------------------------------------------------------------- the rows */
 
-  private class Helper(context: Context) : SQLiteOpenHelper(context, DB, null, 2) {
+  private class Helper(context: Context) : SQLiteOpenHelper(context, DB, null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
       /*
        * The columns are the wire's, exactly: this table's whole job is to hold
@@ -84,10 +84,11 @@ internal class FixStore private constructor(context: Context) {
       db.execSQL(
         "CREATE TABLE IF NOT EXISTS fixes (" +
           "id TEXT PRIMARY KEY, at INTEGER NOT NULL, lat REAL NOT NULL, " +
-          "lng REAL NOT NULL, accuracy_m INTEGER, mocked INTEGER, activity TEXT)",
+          "lng REAL NOT NULL, accuracy_m INTEGER, mocked INTEGER, activity TEXT, speed REAL)",
       )
       db.execSQL("CREATE INDEX IF NOT EXISTS fixes_at ON fixes (at)")
       createHomeEvents(db)
+      createReadings(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -104,6 +105,31 @@ internal class FixStore private constructor(context: Context) {
         db.execSQL("ALTER TABLE fixes ADD COLUMN activity TEXT")
         createHomeEvents(db)
       }
+      /*
+       * VERSION 3: the provider's speed on each fix, and the phone's own
+       * readings — battery, network, signal, sound, Do Not Disturb — in a
+       * table of their own. Added, never rebuilt, for the reason above: the
+       * fixes already here go up as they were, with speed null.
+       */
+      if (oldVersion < 3) {
+        db.execSQL("ALTER TABLE fixes ADD COLUMN speed REAL")
+        createReadings(db)
+      }
+    }
+
+    private fun createReadings(db: SQLiteDatabase) {
+      /*
+       * The KEY IS THE INSTANT. One sampler takes them, a minute or more
+       * apart, so two readings at one millisecond are one reading — and the
+       * office keys them the same way, so a redelivered batch is ignored there
+       * as it would be here. 1/0/NULL on the two booleans: NULL is "could not
+       * read", never "no".
+       */
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS readings (" +
+          "at INTEGER PRIMARY KEY, battery INTEGER, charging INTEGER, network TEXT, " +
+          "cell_gen TEXT, signal INTEGER, carrier TEXT, ringer TEXT, dnd INTEGER)",
+      )
     }
 
     private fun createHomeEvents(db: SQLiteDatabase) {
@@ -146,6 +172,7 @@ internal class FixStore private constructor(context: Context) {
     accuracyM: Int?,
     mocked: Boolean? = null,
     activity: String? = null,
+    speedMps: Float? = null,
   ): Boolean {
     val gap = keepEveryMs()
     val last = prefs.getLong(LAST_KEPT_AT, 0L)
@@ -163,6 +190,13 @@ internal class FixStore private constructor(context: Context) {
       if (accuracyM != null) put("accuracy_m", accuracyM) else putNull("accuracy_m")
       if (mocked != null) put("mocked", if (mocked) 1 else 0) else putNull("mocked")
       if (activity != null) put("activity", activity) else putNull("activity")
+      /* Beside the reading, never in its id. NaN and the impossible are null:
+         150 m/s is 540 km/h, which is a glitch and not a motorbike. */
+      if (speedMps != null && !speedMps.isNaN() && speedMps >= 0f && speedMps <= 150f) {
+        put("speed", speedMps.toDouble())
+      } else {
+        putNull("speed")
+      }
     }
 
     val db = helper.writableDatabase
@@ -216,7 +250,7 @@ internal class FixStore private constructor(context: Context) {
   fun drain(limit: Int): List<Map<String, Any?>> {
     val out = ArrayList<Map<String, Any?>>()
     helper.readableDatabase.rawQuery(
-      "SELECT id, at, lat, lng, accuracy_m, mocked, activity FROM fixes ORDER BY at ASC LIMIT ?",
+      "SELECT id, at, lat, lng, accuracy_m, mocked, activity, speed FROM fixes ORDER BY at ASC LIMIT ?",
       arrayOf(limit.toString()),
     ).use { c ->
       while (c.moveToNext()) {
@@ -233,6 +267,7 @@ internal class FixStore private constructor(context: Context) {
             "accuracyM" to if (c.isNull(4)) null else c.getInt(4),
             "mocked" to if (c.isNull(5)) null else c.getInt(5) == 1,
             "activity" to if (c.isNull(6)) null else c.getString(6),
+            "speedMps" to if (c.isNull(7)) null else c.getDouble(7),
           ),
         )
       }
@@ -361,8 +396,13 @@ internal class FixStore private constructor(context: Context) {
    * It is deliberately NOT run on an ordinary failure. No signal loses nothing
    * and must lose nothing — that is the whole promise the buffer makes.
    */
-  fun ageOut(beforeMs: Long): Int =
-    helper.writableDatabase.delete("fixes", "at < ?", arrayOf(beforeMs.toString()))
+  fun ageOut(beforeMs: Long): Int {
+    val db = helper.writableDatabase
+    /* Readings age out on the same word and the same clock: a reading whose
+       day the office will never know about is as unfileable as a fix. */
+    db.delete("readings", "at < ?", arrayOf(beforeMs.toString()))
+    return db.delete("fixes", "at < ?", arrayOf(beforeMs.toString()))
+  }
 
   /**
    * Everything, gone — the office turned tracking off.
@@ -372,7 +412,96 @@ internal class FixStore private constructor(context: Context) {
    */
   fun clear() {
     helper.writableDatabase.delete("fixes", null, null)
+    helper.writableDatabase.delete("readings", null, null)
   }
+
+  /* ------------------------------------------------- readings of the phone */
+
+  /**
+   * Keep one reading of the phone. A repeat at the same instant is ignored.
+   *
+   * CAPPED BY COUNT, newest kept, for the reason `trim` gives about fixes: of
+   * the two ends of an overflowing buffer the recent one is the half anybody
+   * can still act on. Three thousand at a reading a minute is two days of
+   * working hours — well past anything a connection is ever down for.
+   */
+  fun keepReading(r: PhoneState.Reading) {
+    val values = ContentValues().apply {
+      put("at", r.at)
+      if (r.batteryPercent != null) put("battery", r.batteryPercent) else putNull("battery")
+      if (r.batteryCharging != null) put("charging", if (r.batteryCharging) 1 else 0) else putNull("charging")
+      if (r.network != null) put("network", r.network) else putNull("network")
+      if (r.cellGen != null) put("cell_gen", r.cellGen) else putNull("cell_gen")
+      if (r.signalLevel != null) put("signal", r.signalLevel) else putNull("signal")
+      if (r.carrier != null) put("carrier", r.carrier) else putNull("carrier")
+      if (r.ringer != null) put("ringer", r.ringer) else putNull("ringer")
+      if (r.dnd != null) put("dnd", if (r.dnd) 1 else 0) else putNull("dnd")
+    }
+    val db = helper.writableDatabase
+    db.insertWithOnConflict("readings", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    db.execSQL(
+      "DELETE FROM readings WHERE at IN (SELECT at FROM readings ORDER BY at DESC LIMIT -1 OFFSET ?)",
+      arrayOf<Any>(READINGS_CAP),
+    )
+  }
+
+  /** The oldest readings, NOTHING deleted by reading — two-phase like `drain`. */
+  fun drainReadings(limit: Int): List<PhoneState.Reading> {
+    val out = ArrayList<PhoneState.Reading>()
+    helper.readableDatabase.rawQuery(
+      "SELECT at, battery, charging, network, cell_gen, signal, carrier, ringer, dnd " +
+        "FROM readings ORDER BY at ASC LIMIT ?",
+      arrayOf(limit.toString()),
+    ).use { c ->
+      while (c.moveToNext()) {
+        out.add(
+          PhoneState.Reading(
+            at = c.getLong(0),
+            batteryPercent = if (c.isNull(1)) null else c.getInt(1),
+            batteryCharging = if (c.isNull(2)) null else c.getInt(2) == 1,
+            network = if (c.isNull(3)) null else c.getString(3),
+            cellGen = if (c.isNull(4)) null else c.getString(4),
+            signalLevel = if (c.isNull(5)) null else c.getInt(5),
+            carrier = if (c.isNull(6)) null else c.getString(6),
+            ringer = if (c.isNull(7)) null else c.getString(7),
+            dnd = if (c.isNull(8)) null else c.getInt(8) == 1,
+          ),
+        )
+      }
+    }
+    return out
+  }
+
+  /** These reached the office and were judged; they may go. */
+  fun forgetReadings(ats: List<Long>) {
+    if (ats.isEmpty()) return
+    val db = helper.writableDatabase
+    db.beginTransaction()
+    try {
+      for (at in ats) db.delete("readings", "at = ?", arrayOf(at.toString()))
+      db.setTransactionSuccessful()
+    } finally {
+      db.endTransaction()
+    }
+  }
+
+  fun readingsWaiting(): Int =
+    helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM readings", null).use { c ->
+      if (c.moveToFirst()) c.getInt(0) else 0
+    }
+
+  /**
+   * How often the service reads the phone. A mirror like the others: written
+   * by JavaScript from `mbos.location.phoneReadingEverySeconds`, read here by
+   * a service that may have been started by a boot receiver. Floored at
+   * fifteen seconds — a zero is a typo with a flat battery behind it.
+   */
+  fun setReadingEvery(everyMs: Long) {
+    prefs.edit().putLong(READING_EVERY_MS, maxOf(MIN_READING_EVERY_MS, everyMs)).apply()
+  }
+
+  fun readingEveryMs(): Long =
+    maxOf(MIN_READING_EVERY_MS, prefs.getLong(READING_EVERY_MS, DEFAULT_READING_EVERY_MS))
 
   /* ---------------------------------------------------- what the office set */
 
@@ -714,6 +843,14 @@ internal class FixStore private constructor(context: Context) {
     private const val REFRESH_TOKEN = "refreshToken"
     private const val AUTH_BLOCKED = "authBlocked"
     private const val LAST_UPLOAD_AT = "lastUploadAt"
+    private const val READING_EVERY_MS = "readingEveryMs"
+
+    /** The registry's default for `mbos.location.phoneReadingEverySeconds`. */
+    private const val DEFAULT_READING_EVERY_MS = 60_000L
+    private const val MIN_READING_EVERY_MS = 15_000L
+
+    /** Two working days at a reading a minute. See `keepReading`. */
+    private const val READINGS_CAP = 3_000
 
     /**
      * The numbers that stand between a fresh install and its first pull.

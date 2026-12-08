@@ -37,6 +37,8 @@ export type NativePhoneSetupModule = {
   openLocationSettings(): Promise<boolean>;
   /** 'normal' | 'vibrate' | 'silent' | 'unknown' — see `native/phone-setup.ts`. Absent on builds before 1.16.0. */
   ringerMode?(): Promise<string>;
+  /** 'all' | 'priority' | 'alarms' | 'none' | 'unknown' — Do Not Disturb. Absent on builds before it. */
+  interruptionFilter?(): Promise<string>;
 };
 
 /** `null` on iOS, on web, and on any build that predates the module. */

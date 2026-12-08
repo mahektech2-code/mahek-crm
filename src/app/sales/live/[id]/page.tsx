@@ -5,7 +5,7 @@ import { nowMs } from "@/lib/format";
 import { today } from "@/lib/recompute";
 import { liveOlaKey } from "@/lib/services/ola-key-service";
 import { activityPointsForDay } from "@/lib/services/sales-service";
-import { salesmanDay } from "@/lib/services/salesman-day-service";
+import { salesmanDay, tripFactsForDay } from "@/lib/services/salesman-day-service";
 import { SalesmanDayScreen } from "./salesman-day-screen";
 
 export const metadata = { title: "Salesman's day — Sales Dashboard — MahekOne" };
@@ -42,6 +42,23 @@ export default async function Page({
   /* The marks on his trail — every act with a position — are the Live map's own
      read, narrowed to him, so a pin here and a pin there are one row. */
   const activity = (await activityPointsForDay(day)).filter((a) => a.salesmanId === id);
+  /* Each trip's speed, how he moved, and Ola's time for the same two ends —
+     Ola asked only for vehicle trips, and only up to the per-view budget; the
+     answers are cached for ninety days, so a reload costs nothing. */
+  const trips = await tripFactsForDay(trail, {
+    gapMetres: config["mbos.location.trailGapMeters"],
+    dwellRadiusMetres: config["mbos.location.dwellRadiusMeters"],
+    tripBreakMinutes: config["mbos.location.tripBreakMinutes"],
+    speedLimitKmh: config["mbos.location.speedLimitKmh"],
+    speedingMinSeconds: config["mbos.location.speedingMinSeconds"],
+    maxAccuracyM: accuracy,
+    slowerMinMinutes: config["mbos.location.tripSlowerMinMinutes"],
+    slowerPercent: config["mbos.location.tripSlowerPercent"],
+    olaBudget: config["mbos.location.tripEtaRequestsPerView"],
+  }).catch(() => []);
+  /* A reading stands for this long — a gap longer than it is "no reading",
+     not a straight line between the two ends. */
+  const readingHoldMs = Math.max(5 * 60_000, 3 * config["mbos.location.phoneReadingEverySeconds"] * 1000);
 
   return (
     <SalesmanDayScreen
@@ -51,6 +68,7 @@ export default async function Page({
       today={now}
       detail={{ ...detail, trail }}
       activity={activity}
+      trips={trips}
       olaMapsKey={olaMaps.key}
       olaKeysSpent={olaMaps.allSpent}
       nowMs={nowMs()}
@@ -62,6 +80,12 @@ export default async function Page({
         staleAfterSeconds: config["mbos.location.activityFixMaxAgeSeconds"],
         pushSeconds: config["mbos.location.livePushSeconds"],
         pollSeconds: config["mbos.location.livePollSeconds"],
+        lowBatteryPercent: config["mbos.location.lowBatteryPercent"],
+        readingHoldMs,
+        phoneEventMinMinutes: config["mbos.location.phoneEventMinMinutes"],
+        speedLimitKmh: config["mbos.location.speedLimitKmh"],
+        speedingMinSeconds: config["mbos.location.speedingMinSeconds"],
+        maxAccuracyM: accuracy,
       }}
     />
   );

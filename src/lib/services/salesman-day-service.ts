@@ -3,6 +3,11 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { APP_TIMEZONE } from "../business-date";
 import { shopNameSql } from "./shop-name-sql";
+import { roadLegsForPairs } from "./ola-distance-service";
+import { splitTrailIntoTrips } from "../engines/trail-trips";
+import { compareToOla, tripMotion, type OlaComparison, type SpeedingSpell, type TripMode } from "../engines/trip-motion";
+import type { PhoneReading } from "../engines/phone-day";
+import { pairKey } from "../road-legs";
 import {
   lastKnownPositions,
   trackForDay,
@@ -108,6 +113,8 @@ export type SalesmanDayDetail = {
   payments: DayPayment[];
   acts: DayAct[];
   trail: TrackPoint[];
+  /** What the phone itself was doing, minute by minute — `mbos_phone_readings`. */
+  readings: PhoneReading[];
 };
 
 export async function salesmanDay(salesmanId: string, day: string): Promise<SalesmanDayDetail | null> {
@@ -115,7 +122,7 @@ export async function salesmanDay(salesmanId: string, day: string): Promise<Sale
   const person = team.find((r) => r.salesmanId === salesmanId);
   if (!person) return null;
 
-  const [attendance, plan, visits, orders, payments, acts, trail] = await Promise.all([
+  const [attendance, plan, visits, orders, payments, acts, trail, readings] = await Promise.all([
     attendanceOf(salesmanId, day),
     planOf(salesmanId, day),
     visitsBetween({ from: day, to: day, salesmanId }),
@@ -123,9 +130,10 @@ export async function salesmanDay(salesmanId: string, day: string): Promise<Sale
     paymentsOf(salesmanId, day),
     actsOf(salesmanId, day),
     trackForDay(salesmanId, day),
+    readingsOf(salesmanId, day),
   ]);
 
-  return { person, attendance, plan, visits, orders, payments, acts, trail };
+  return { person, attendance, plan, visits, orders, payments, acts, trail, readings };
 }
 
 async function attendanceOf(userId: string, day: string): Promise<DayAttendance | null> {
@@ -266,4 +274,125 @@ async function actsOf(userId: string, day: string): Promise<DayAct[]> {
      limit 500
   `)) as unknown as DayAct[];
   return rows.map((r) => ({ ...r, at: new Date(r.at) }));
+}
+
+/**
+ * The phone's readings for the day, oldest first.
+ *
+ * Scoped by the caller: `salesmanDay` has already answered null for anybody
+ * outside the manager's team before this runs, so it is never reached for
+ * somebody else's day.
+ */
+async function readingsOf(userId: string, day: string): Promise<PhoneReading[]> {
+  const rows = (await db.execute(sql`
+    select r.at, r.received_at as "receivedAt", r.battery_percent as "batteryPercent",
+           r.battery_charging as "batteryCharging", r.network, r.cell_gen as "cellGen",
+           r.signal_level as "signalLevel", r.carrier, r.ringer, r.dnd
+      from mbos_phone_readings r
+     where r.user_id = ${userId}
+       and (r.at ${IST_DAY})::date = ${day}::date
+     order by r.at asc
+     limit 5000
+  `)) as unknown as (Omit<PhoneReading, "at" | "receivedAt"> & { at: string; receivedAt: string | null })[];
+  /* Raw `db.execute` hands timestamps back as strings — see `trackForDay`. */
+  return rows.map((r) => ({ ...r, at: new Date(r.at), receivedAt: r.receivedAt ? new Date(r.receivedAt) : null }));
+}
+
+/** One trip of the day, as the timeline and the trip window describe it. */
+export type TripFact = {
+  index: number;
+  startAt: Date;
+  endAt: Date;
+  metres: number;
+  from: { lat: number; lng: number };
+  to: { lat: number; lng: number };
+  mode: TripMode;
+  vehicleMinutes: number;
+  footMinutes: number;
+  stillMinutes: number;
+  avgKmh: number | null;
+  topKmh: number | null;
+  topAt: Date | null;
+  speeding: SpeedingSpell[];
+  /** Ola's time for the same two ends. Null: on foot, over the request budget, or Ola had no answer. */
+  ola: OlaComparison | null;
+};
+
+export type TripFactOptions = {
+  gapMetres: number;
+  dwellRadiusMetres: number;
+  tripBreakMinutes: number;
+  speedLimitKmh: number;
+  speedingMinSeconds: number;
+  maxAccuracyM: number;
+  slowerMinMinutes: number;
+  slowerPercent: number;
+  olaBudget: number;
+};
+
+/**
+ * Every trip of the day, with how it was travelled and Ola's time beside it.
+ *
+ * The trips are `splitTrailIntoTrips` with the map's own thresholds — the same
+ * function the timeline and the map use — so a trip here and a trip there are
+ * the same stretch of road. Ola is asked only about trips made by vehicle: its
+ * time for a walk is a driving time, and comparing a walk with it says nothing.
+ */
+export async function tripFactsForDay(trail: TrackPoint[], o: TripFactOptions): Promise<TripFact[]> {
+  /* The SAME trail the timeline splits, shop check-ins included, so the trips
+     here line up with the trips it lists. */
+  const trips = splitTrailIntoTrips(trail, {
+    gapMetres: o.gapMetres,
+    dwellRadiusMetres: o.dwellRadiusMetres,
+    tripBreakMinutes: o.tripBreakMinutes,
+  });
+  const facts = trips.map((t) => {
+    const motion = tripMotion(t.points, {
+      speedLimitKmh: o.speedLimitKmh,
+      speedingMinSeconds: o.speedingMinSeconds,
+      maxAccuracyM: o.maxAccuracyM,
+    });
+    const first = t.points[0]!;
+    const last = t.points[t.points.length - 1]!;
+    return {
+      index: t.index,
+      startAt: t.startAt,
+      endAt: t.endAt,
+      metres: t.metres,
+      from: { lat: first.lat, lng: first.lng },
+      to: { lat: last.lat, lng: last.lng },
+      mode: motion.mode,
+      vehicleMinutes: motion.vehicleMinutes,
+      footMinutes: motion.footMinutes,
+      stillMinutes: motion.stillMinutes,
+      avgKmh: motion.avgKmh,
+      topKmh: motion.topKmh,
+      topAt: motion.topAt,
+      speeding: motion.speeding,
+      ola: null as OlaComparison | null,
+    };
+  });
+
+  const byVehicle = facts.filter((f) => f.mode === "vehicle");
+  if (byVehicle.length && o.olaBudget > 0) {
+    try {
+      const legs = await roadLegsForPairs(
+        byVehicle.map((f) => ({ from: f.from, to: f.to })),
+        o.olaBudget,
+      );
+      for (const f of byVehicle) {
+        const leg = legs.get(pairKey(f.from, f.to));
+        if (!leg) continue;
+        f.ola = compareToOla(
+          { seconds: (f.endAt.getTime() - f.startAt.getTime()) / 1000, metres: f.metres },
+          leg,
+          { minMinutes: o.slowerMinMinutes, percent: o.slowerPercent },
+        );
+      }
+    } catch (error) {
+      /* Ola is a yardstick beside the day, never a reason the day cannot be shown. */
+      console.error("salesman day: Ola trip times not read", error);
+    }
+  }
+  return facts;
 }

@@ -172,3 +172,23 @@ export async function ringerMode(): Promise<RingerMode> {
     return 'unknown';
   }
 }
+
+export type InterruptionFilter = 'all' | 'priority' | 'alarms' | 'none' | 'unknown';
+const FILTERS: InterruptionFilter[] = ['all', 'priority', 'alarms', 'none', 'unknown'];
+
+/**
+ * Do Not Disturb, as Android's interruption filter. `all` is off.
+ *
+ * `unknown` on iOS, web, and every APK built before the native function —
+ * and unlike `ringerMode`, `unknown` here is reported to the office as
+ * NOTHING, never as off: see `dndFromFilter`.
+ */
+export async function interruptionFilter(): Promise<InterruptionFilter> {
+  if (!native?.interruptionFilter) return 'unknown';
+  try {
+    const v = await native.interruptionFilter();
+    return FILTERS.includes(v as InterruptionFilter) ? (v as InterruptionFilter) : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}

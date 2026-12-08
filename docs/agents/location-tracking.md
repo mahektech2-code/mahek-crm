@@ -477,3 +477,47 @@ check-in gate words its refusal from it (`noFixSentence`) and offers
 `openLocationSettings` for the two a switch cures. Only `no_signal` is cured
 by stepping outside, and telling the other three to do so sent people into
 the street to be refused again.
+
+## Phone readings, speed and Ola's time (Dec 2026)
+
+**What the phone reads, and when.** While a day is open the native service
+takes a reading every `mbos.location.phoneReadingEverySeconds` (60): battery and
+charging, data (wifi/cellular/none), generation, bars 0–4, carrier, ringer and
+Do Not Disturb. No new permission — every one of these is readable without
+one, and each read is caught on its own so a phone that refuses one still sends
+the rest. They wait in the `readings` table in FixStore (3,000 newest) and go up
+as a SIBLING `readings[]` on `/api/mbos/positions`, never as fields of a fix:
+a fix's id is `at|lat|lng`, and a reading has no position.
+
+**Stored only inside a session.** `mbos_phone_readings` is unique on
+`(user_id, at)` and written with `onConflictDoNothing`, so a resent batch is
+harmless. A readings-only post with nothing inside a day answers plain ok and
+the phone forgets them — a reading after check-out is somebody's own time, the
+same rule fixes follow. An old build that sends no readings still gets one per
+minute: the battery beside its batch is filed as a reading with
+`from_device_state = true`, which is why battery history exists from the day
+this deployed and not only from the day the APK reached the phone.
+
+**The day screen.** `summarisePhoneDay` and `phoneEvents` (`engines/phone-day.ts`)
+are pure: stretches of signal and sound, charges, the lowest point, a
+"lasts until" from the last hour off charge (needs 20 minutes of readings and
+at least 1%/h of drain — otherwise no guess). A gap longer than the hold
+(max(5 min, 3× the cadence)) is a gap, never a straight line. Timeline lines
+come only from spells of at least `mbos.location.phoneEventMinMinutes`.
+
+**Speed.** The phone's own Doppler speed (`speed_mps` on a fix) is believed
+over the distance between fixes; a measured hop is used only between two fixes
+within the accuracy threshold, 2–180 s apart, and anything over 200 km/h is a
+GPS jump. Speeding is a run over `speedLimitKmh` for at least
+`speedingMinSeconds`, runs within 15 s joined. Vehicle vs foot is the speed
+first (≥10 km/h is a vehicle whatever the activity sensor says), the sensor
+second.
+
+**Ola's time.** Only vehicle trips, at most `tripEtaRequestsPerView` new
+requests per page view, 1×1 matrix calls cached in `road_legs` for 90 days. A
+trip is "slower than Ola" only when it is BOTH `tripSlowerMinMinutes` over and
+`tripSlowerPercent` over — minutes alone flag every long trip, a percentage
+alone flags every short one. The route line in the trip window comes from
+`/api/sales/live/trip-route`, which finds the trip from the trail on the server
+by its index; it never takes coordinates from the browser, or it would be an
+open Ola proxy.

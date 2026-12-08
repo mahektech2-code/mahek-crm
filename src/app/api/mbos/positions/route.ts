@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { and, eq, gte, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { db } from "@/db";
-import { mbosAttendanceDays, mbosDevices, mbosPositions } from "@/db/schema";
+import { mbosAttendanceDays, mbosDevices, mbosPhoneReadings, mbosPositions } from "@/db/schema";
 import { authenticate } from "@/lib/services/mbos-service";
 import { getConfig } from "@/lib/config/store";
-import { readDeviceState } from "@/lib/mbos/device-state";
+import { readDeviceState, readPhoneReading, type PhoneReadingInput } from "@/lib/mbos/device-state";
 
 /* ---------------------------------------------------------------------------
  * The trail.
@@ -150,6 +150,40 @@ function fixId(at: number, lat: number, lng: number): string {
 /** What Activity Recognition can say. Anything else is dropped, never stored. */
 const ACTIVITIES = new Set(["still", "walking", "running", "on_bicycle", "in_vehicle", "unknown"]);
 
+/**
+ * The phone's own speed for a fix, or null.
+ *
+ * 100 m/s is 360 km/h: nothing a salesman rides, and the ceiling is there so a
+ * GPS chip that reports nonsense on a cold start cannot put a speeding stretch
+ * on somebody's day.
+ */
+function speedOf(v: unknown): number | null {
+  const n = typeof v === "number" ? v : Number.NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+}
+
+/** A sibling of the fixes, capped for the same reason a batch of fixes is. */
+const MAX_READINGS = 1000;
+
+/** The row a reading is stored as — one per person per instant. */
+function readingRow(userId: string, deviceId: string, r: PhoneReadingInput, fromDeviceState = false) {
+  return {
+    id: `${userId}|${r.at.getTime()}`,
+    userId,
+    deviceId,
+    at: r.at,
+    batteryPercent: r.batteryPercent ?? null,
+    batteryCharging: r.batteryCharging ?? null,
+    network: r.network ?? null,
+    cellGen: r.cellGen ?? null,
+    signalLevel: r.signalLevel ?? null,
+    carrier: r.carrier ?? null,
+    ringer: r.ringer ?? null,
+    dnd: r.dnd ?? null,
+    fromDeviceState,
+  };
+}
+
 export async function POST(request: Request) {
   const auth = await authenticate(request);
   if (!auth.ok) {
@@ -232,17 +266,30 @@ export async function POST(request: Request) {
            SQLite are the same answer. */
         mocked: p.mocked === true || p.mocked === 1 ? true : p.mocked === false || p.mocked === 0 ? false : null,
         activity: ACTIVITIES.has(String(p.activity)) ? String(p.activity) : null,
+        speedMps: speedOf(p.speedMps),
       },
     ];
   });
 
-  if (!values.length) {
+  /*
+   * WHAT THE PHONE WAS DOING, minute by minute — a sibling of the fixes and
+   * never a field inside one (a fix's id is its own reading). A batch may carry
+   * readings and no fixes at all: a phone standing still in a shop with no
+   * signal still reads its battery, and those readings are the ones that say
+   * why the trail has a hole. They pass the same session check the fixes do.
+   */
+  const nowMs = Date.now();
+  const readings = (Array.isArray(body.readings) ? body.readings.slice(0, MAX_READINGS) : [])
+    .map((r) => readPhoneReading(r, nowMs))
+    .filter((r): r is PhoneReadingInput => r !== null);
+
+  if (!values.length && !readings.length) {
     return NextResponse.json({ ok: true, stored: 0, dropped: rows.length });
   }
 
   /* The days any of these fixes could belong to. Read from the fixes
      themselves rather than from the clock, because a batch is a backlog. */
-  const times = values.map((v) => v.at.getTime());
+  const times = [...values.map((v) => v.at.getTime()), ...readings.map((r) => r.at.getTime())];
   const oldest = new Date(Math.min(...times) - EDGE_GRACE_MS);
   const newest = new Date(Math.max(...times) + EDGE_GRACE_MS);
 
@@ -301,13 +348,28 @@ export async function POST(request: Request) {
     await db.insert(mbosPositions).values(inside).onConflictDoNothing();
   }
 
+  const within = (t: number) => windows.some((w) => t >= w.from && t <= w.to);
+  const readingsInside = readings.filter((r) => within(r.at.getTime()));
+  if (readingsInside.length) {
+    try {
+      await db
+        .insert(mbosPhoneReadings)
+        .values(readingsInside.map((r) => readingRow(auth.principal.user.id, auth.principal.deviceId, r)))
+        .onConflictDoNothing();
+    } catch (error) {
+      /* A courtesy beside the trail, never a reason to refuse it: the fixes are
+         already committed and the handset decides what to keep from the answer. */
+      console.error("mbos positions: phone readings not recorded", error);
+    }
+  }
+
   /* What could not be filed is never reported as delivered — see the header.
      Counted AFTER the insert rather than instead of it, because the fixes that
      did belong to a session are real and there is no reason to make the
      handset send them twice before they land. */
   const unfiled = values.length - inside.length;
 
-  if (!inside.length) {
+  if (values.length && !inside.length) {
     /* Not one fix in this batch belongs to a day this server knows about. That
      * is the same answer as no sessions at all, and for the handset it is the
      * same instruction: hold on to them. The battery reading is deliberately
@@ -315,6 +377,11 @@ export async function POST(request: Request) {
      * has is precisely the beacon on somebody's evening that the placement
      * below exists to refuse. */
     return NextResponse.json({ ok: true, stored: 0, tracking: "no-session-yet" });
+  }
+  if (!values.length && !readingsInside.length) {
+    /* Readings only, and none inside a day: read after a check-out or before a
+       check-in, which is somebody's own time. Finished with, not held. */
+    return NextResponse.json({ ok: true, stored: 0, readings: 0 });
   }
 
   /*
@@ -347,6 +414,42 @@ export async function POST(request: Request) {
    * notification already keep: a courtesy on top of a completed write.
    */
   const state = readDeviceState(body);
+
+  /*
+   * A BUILD THAT SENDS NO READINGS STILL HAS A BATTERY HISTORY. Every build in
+   * the field already reports its battery with each batch; folded to one row a
+   * minute on the reading's own key, that is the day's battery line from the
+   * moment this is deployed rather than from the day the new app is installed.
+   * Only inside a session that is open NOW, because "now" is when it was read.
+   */
+  if (!readings.length && state.batteryPercent !== undefined && within(nowMs)) {
+    const minute = Math.floor(nowMs / 60_000) * 60_000;
+    try {
+      await db
+        .insert(mbosPhoneReadings)
+        .values(
+          readingRow(
+            auth.principal.user.id,
+            auth.principal.deviceId,
+            {
+              at: new Date(minute),
+              batteryPercent: state.batteryPercent,
+              batteryCharging: state.batteryCharging,
+              ringer: state.ringerMode,
+              dnd: state.dnd,
+              network: state.network,
+              cellGen: state.cellGen,
+              signalLevel: state.signalLevel,
+              carrier: state.carrier,
+            },
+            true,
+          ),
+        )
+        .onConflictDoNothing();
+    } catch (error) {
+      console.error("mbos positions: battery reading not recorded", error);
+    }
+  }
   try {
     await db
       .update(mbosDevices)
@@ -411,5 +514,6 @@ export async function POST(request: Request) {
     ok: true,
     stored: inside.length,
     dropped: rows.length - inside.length,
+    readings: readingsInside.length,
   });
 }

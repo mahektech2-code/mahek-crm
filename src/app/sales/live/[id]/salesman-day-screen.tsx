@@ -22,7 +22,12 @@ import type {
   DayOrder,
   DayPayment,
   SalesmanDayDetail,
+  TripFact,
 } from "@/lib/services/salesman-day-service";
+import { phoneEvents, summarisePhoneDay, type PhoneEvent } from "@/lib/engines/phone-day";
+import { PhoneStrip, batteryWords, dayAxis } from "./phone-strip";
+import { PhoneReadingsDialog } from "./phone-readings-dialog";
+import { TripDialog } from "./trip-dialog";
 import { CustomerName } from "@/components/console/customer-name";
 import { VISIT_OUTCOME_LABEL, label, plural } from "@/components/console/words";
 import { cx } from "@/components/ui/primitives";
@@ -59,6 +64,12 @@ type Options = {
   staleAfterSeconds: number;
   pushSeconds: number;
   pollSeconds: number;
+  lowBatteryPercent: number;
+  readingHoldMs: number;
+  phoneEventMinMinutes: number;
+  speedLimitKmh: number;
+  speedingMinSeconds: number;
+  maxAccuracyM: number;
 };
 
 export function SalesmanDayScreen({
@@ -67,6 +78,7 @@ export function SalesmanDayScreen({
   today,
   detail,
   activity,
+  trips,
   olaMapsKey,
   olaKeysSpent,
   nowMs,
@@ -77,6 +89,8 @@ export function SalesmanDayScreen({
   today: string;
   detail: SalesmanDayDetail;
   activity: ActivityPoint[];
+  /** Each trip's speed, how he moved and Ola's time — the server's read, see `tripFactsForDay`. */
+  trips: TripFact[];
   olaMapsKey: string | null;
   olaKeysSpent: boolean;
   nowMs: number;
@@ -131,6 +145,31 @@ export function SalesmanDayScreen({
     [detail.acts],
   );
 
+  /* THE PHONE'S DAY. A stretch still running reaches the clock while the day
+     is open, and stops at the last reading once it is not. */
+  const readings = detail.readings;
+  const lastReadingMs = readings.length ? readings[readings.length - 1]!.at.getTime() : 0;
+  const phoneEndMs = isToday ? Math.max(lastReadingMs, Math.min(clockMs, lastReadingMs + options.readingHoldMs)) : lastReadingMs;
+  const phone = React.useMemo(
+    () => summarisePhoneDay(readings, phoneEndMs, options.readingHoldMs),
+    [readings, phoneEndMs, options.readingHoldMs],
+  );
+  const att = detail.attendance;
+  const dayOpenForPhone =
+    isToday &&
+    Boolean(
+      att?.sessions?.length ? att.sessions.some((x) => x.inAt && !x.outAt) : att?.checkInAt && !att.checkOutAt,
+    );
+  const phoneTimeline: PhoneEvent[] = React.useMemo(
+    () =>
+      phoneEvents(
+        phone,
+        { lowPercent: options.lowBatteryPercent, minMinutes: options.phoneEventMinMinutes, dayOpen: dayOpenForPhone },
+        readings,
+      ),
+    [phone, options.lowBatteryPercent, options.phoneEventMinMinutes, dayOpenForPhone, readings],
+  );
+
   const { items, summary } = React.useMemo(() => {
     const sessions = (detail.attendance?.sessions ?? [])
       .filter((s) => s.inAt)
@@ -160,11 +199,76 @@ export function SalesmanDayScreen({
             endAt: v.checkOutAt ? new Date(v.checkOutAt) : null,
           })),
         activities: acts,
+        phone: phoneTimeline,
       },
       options,
       clockMs,
     );
-  }, [detail, trail, options, clockMs]);
+  }, [detail, trail, options, clockMs, phoneTimeline]);
+
+  /* The trips the timeline split in the browser, matched to the server's facts
+     about them by how much of the same time they share — the two split the
+     same trail by the same rules, but the browser's may have grown since. */
+  const factFor = React.useMemo(() => {
+    const map = new Map<number, TripFact>();
+    for (const item of items) {
+      if (item.kind !== "travel") continue;
+      let best: TripFact | null = null;
+      let bestOverlap = 0;
+      for (const t of trips) {
+        const overlap =
+          Math.min(item.endAt.getTime(), t.endAt.getTime()) - Math.max(item.at.getTime(), t.startAt.getTime());
+        if (overlap > bestOverlap) {
+          best = t;
+          bestOverlap = overlap;
+        }
+      }
+      if (best) map.set(item.index, best);
+    }
+    return map;
+  }, [items, trips]);
+
+  const [openTrip, setOpenTrip] = React.useState<number | null>(null);
+  const [readingsOpen, setReadingsOpen] = React.useState(false);
+  const tripOpen = openTrip === null ? null : trips.find((t) => t.index === openTrip) ?? null;
+  const tripPoints = React.useMemo(
+    () =>
+      tripOpen
+        ? detail.trail.filter((p) => p.at.getTime() >= tripOpen.startAt.getTime() && p.at.getTime() <= tripOpen.endAt.getTime())
+        : [],
+    [tripOpen, detail.trail],
+  );
+  const tripPos = tripOpen ? trips.indexOf(tripOpen) : -1;
+
+  /* The day's speeding, drawn on the map in orange. */
+  const speedingPaths = React.useMemo(
+    () =>
+      trips.flatMap((t) =>
+        t.speeding.map((s) =>
+          detail.trail
+            .filter((p) => p.at.getTime() >= s.startAt.getTime() && p.at.getTime() <= s.endAt.getTime())
+            .map((p) => [p.lng, p.lat] as [number, number]),
+        ),
+      ),
+    [trips, detail.trail],
+  );
+
+  const vehicleMinutes = trips.reduce((n, t) => n + t.vehicleMinutes, 0);
+  const footMinutes = trips.reduce((n, t) => n + t.footMinutes, 0);
+  const spells = trips.flatMap((t) => t.speeding);
+  const topSpeed = spells.reduce((n, s) => Math.max(n, s.topKmh), 0);
+  const slowTrips = trips.filter((t) => t.ola?.slower);
+  const slowWorst = slowTrips.reduce<TripFact | null>((w, t) => (!w || t.ola!.extraSeconds > w.ola!.extraSeconds ? t : w), null);
+
+  const axis = React.useMemo(() => {
+    const from = Math.min(
+      readings[0]?.at.getTime() ?? Infinity,
+      summary.firstInAt ? summary.firstInAt.getTime() : Infinity,
+    );
+    const to = Math.max(phoneEndMs, summary.lastOutAt ? summary.lastOutAt.getTime() : 0, isToday ? clockMs : 0);
+    return dayAxis(Number.isFinite(from) ? from : clockMs, to || clockMs);
+  }, [readings, summary.firstInAt, summary.lastOutAt, phoneEndMs, isToday, clockMs]);
+  const dayWords = isToday ? "Today" : longDay(day);
 
   const customers = detail.visits.filter((v) => v.customerKind !== "lead" || v.customerThirdParty).length;
   const leads = detail.visits.length - customers;
@@ -233,9 +337,29 @@ export function SalesmanDayScreen({
                 <Meta
                   icon="spark"
                   title={person.deviceStateAt ? `Read at ${clock(person.deviceStateAt)}` : undefined}
-                  tone={person.batteryPercent <= 15 && !person.batteryCharging ? "danger" : undefined}
+                  tone={person.batteryPercent <= options.lowBatteryPercent && !person.batteryCharging ? "danger" : undefined}
                 >
-                  Battery {person.batteryPercent}%{person.batteryCharging ? " · charging" : ""}
+                  Battery {person.batteryPercent}%
+                  {person.batteryCharging
+                    ? " · charging"
+                    : isToday && batteryWords(phone)
+                      ? ` · ${batteryWords(phone)}`
+                      : ""}
+                  {person.deviceStateAt && isToday ? ` · read ${agoWords(clockMs - new Date(person.deviceStateAt).getTime())}` : ""}
+                </Meta>
+              ) : null}
+              {isToday && person.dnd ? (
+                <Meta icon="bell" tone="warn" title="Calls and notifications won't ring while Do Not Disturb is on">
+                  Do Not Disturb{dndSince(phone) ? ` since ${clock(dndSince(phone)!)}` : ""} — calls won&rsquo;t ring
+                </Meta>
+              ) : isToday && (person.ringerMode === "silent" || person.ringerMode === "vibrate") ? (
+                <Meta icon="bell" tone="warn" title="Read from his phone">
+                  Phone on {person.ringerMode}
+                </Meta>
+              ) : null}
+              {isToday && person.network ? (
+                <Meta icon="chart" tone={person.network === "none" ? "danger" : undefined} title="Read from his phone">
+                  {networkWords(person)}
                 </Meta>
               ) : null}
               {person.appVersion ? <Meta icon="grid">App {person.appVersion}</Meta> : null}
@@ -318,6 +442,32 @@ export function SalesmanDayScreen({
               : undefined
           }
         />
+        {trips.length ? (
+          <Stat
+            icon="route"
+            label="By vehicle"
+            value={minutesWords(vehicleMinutes)}
+            foot={footMinutes >= 1 ? `${minutesWords(footMinutes)} on foot` : undefined}
+          />
+        ) : null}
+        {trips.length ? (
+          <Stat
+            icon="shield"
+            label="Speeding"
+            value={spells.length ? plural(spells.length, "time") : "None"}
+            foot={spells.length ? `Top ${Math.round(topSpeed)} km/h · limit ${options.speedLimitKmh}` : `Limit ${options.speedLimitKmh} km/h`}
+            tone={spells.length ? "warn" : undefined}
+          />
+        ) : null}
+        {slowWorst ? (
+          <Stat
+            icon="clock"
+            label="Slower than Ola"
+            value={plural(slowTrips.length, "trip")}
+            foot={`+${minutesWords(slowWorst.ola!.extraSeconds / 60)}${slowWorst.ola!.extraMetres > 500 ? `, ${metresWords(slowWorst.ola!.extraMetres)} longer` : ""}`}
+            tone="danger"
+          />
+        ) : null}
         <Stat
           icon="visit"
           label="Visits"
@@ -346,6 +496,16 @@ export function SalesmanDayScreen({
         />
       </CardGrid>
 
+      {/* ---------------------------------------------------------- the phone */}
+      <PhoneStrip
+        readings={readings}
+        summary={phone}
+        axis={axis}
+        holdMs={options.readingHoldMs}
+        lowPercent={options.lowBatteryPercent}
+        onOpen={() => setReadingsOpen(true)}
+      />
+
       {/* ---------------------------------------------------- map + timeline */}
       <div
         className={
@@ -370,6 +530,7 @@ export function SalesmanDayScreen({
           selectedId={id}
           apiKey={olaMapsKey}
           keysSpent={olaKeysSpent}
+          speeding={speedingPaths}
         />
 
         <aside className="flex min-h-0 flex-col overflow-hidden rounded-[10px] border border-line bg-surface shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
@@ -429,6 +590,8 @@ export function SalesmanDayScreen({
                     ordersById={ordersById}
                     paymentsById={paymentsById}
                     actsById={actsById}
+                    trips={factFor}
+                    onOpenTrip={setOpenTrip}
                   />
                 ))}
               </ol>
@@ -436,8 +599,57 @@ export function SalesmanDayScreen({
           </div>
         </aside>
       </div>
+
+      <PhoneReadingsDialog
+        open={readingsOpen}
+        onClose={() => setReadingsOpen(false)}
+        name={person.salesmanName}
+        dayWords={dayWords}
+        readings={readings}
+        summary={phone}
+        axis={axis}
+        holdMs={options.readingHoldMs}
+        lowPercent={options.lowBatteryPercent}
+      />
+      {tripOpen ? (
+        <TripDialog
+          key={tripOpen.index}
+          open
+          onClose={() => setOpenTrip(null)}
+          name={person.salesmanName}
+          dayWords={dayWords}
+          salesmanId={id}
+          day={day}
+          trip={tripOpen}
+          points={tripPoints}
+          readings={readings}
+          speedLimitKmh={options.speedLimitKmh}
+          speedingMinSeconds={options.speedingMinSeconds}
+          maxAccuracyM={options.maxAccuracyM}
+          onPrev={tripPos > 0 ? () => setOpenTrip(trips[tripPos - 1]!.index) : null}
+          onNext={tripPos >= 0 && tripPos < trips.length - 1 ? () => setOpenTrip(trips[tripPos + 1]!.index) : null}
+        />
+      ) : null}
     </div>
   );
+}
+
+function agoWords(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+}
+
+/** Since when Do Not Disturb has been on, if the readings say. */
+function dndSince(summary: ReturnType<typeof summarisePhoneDay>): Date | null {
+  const last = summary.sound[summary.sound.length - 1];
+  return last && last.value === "dnd" ? last.startAt : null;
+}
+
+function networkWords(p: { network: string | null; cellGen: string | null; signalLevel: number | null; carrier: string | null }): string {
+  if (p.network === "none") return "No signal";
+  if (p.network === "wifi") return "Wi-Fi";
+  const bars = p.signalLevel == null ? null : p.signalLevel >= 3 ? "good signal" : p.signalLevel >= 2 ? "fair signal" : "weak signal";
+  return [p.carrier, p.cellGen, bars].filter(Boolean).join(" · ") || "Mobile data";
 }
 
 /* ------------------------------------------------------------- the parts */
@@ -446,12 +658,13 @@ const BUTTON =
   "inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-line bg-surface px-3 text-[13px] font-medium text-body no-underline shadow-[0_1px_2px_rgba(16,24,40,0.04)] hover:bg-canvas hover:no-underline";
 
 /** The timeline's filter: one group per question a manager reads it with. */
-type Group = "all" | "visits" | "moving" | "money" | "other";
+type Group = "all" | "visits" | "moving" | "money" | "phone" | "other";
 const GROUPS: { key: Group; label: string }[] = [
   { key: "all", label: "All" },
   { key: "visits", label: "Visits" },
   { key: "moving", label: "Travel & stops" },
   { key: "money", label: "Orders & money" },
+  { key: "phone", label: "Phone" },
   { key: "other", label: "Other" },
 ];
 
@@ -462,6 +675,8 @@ function groupOf(item: TimelineItem): Exclude<Group, "all"> {
     case "travel":
     case "stop":
       return "moving";
+    case "phone":
+      return "phone";
     case "activity":
       return item.entityType === "order" || item.entityType === "payment" ? "money" : "other";
     default:
@@ -470,7 +685,7 @@ function groupOf(item: TimelineItem): Exclude<Group, "all"> {
 }
 
 function countGroups(items: TimelineItem[]): Record<Exclude<Group, "all">, number> {
-  const n = { visits: 0, moving: 0, money: 0, other: 0 };
+  const n = { visits: 0, moving: 0, money: 0, phone: 0, other: 0 };
   for (const i of items) n[groupOf(i)] += 1;
   return n;
 }
@@ -484,14 +699,14 @@ function Meta({
   icon: SalesIconName;
   children: React.ReactNode;
   title?: string;
-  tone?: "danger";
+  tone?: "danger" | "warn";
 }) {
   return (
     <span
       title={title}
       className={cx(
         "inline-flex items-center gap-1 rounded-[6px] border border-line bg-surface px-2 py-0.5",
-        tone === "danger" ? "text-danger" : "text-muted",
+        tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn-ink" : "text-muted",
       )}
     >
       <SalesIcon name={icon} size={13} />
@@ -511,20 +726,20 @@ function Stat({
   label: string;
   value: string;
   foot?: string;
-  tone?: "warn";
+  tone?: "warn" | "danger";
 }) {
   return (
     /* A divider on the right of each figure rather than a gap in a grey
        background, so a row that wraps at a narrow width leaves no grey hole. */
     <div className="min-w-0 px-3.5 py-3 shadow-[inset_-1px_0_0_var(--color-divider)]" title={foot ? `${label}: ${value} — ${foot}` : undefined}>
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
-        <SalesIcon name={icon} size={14} className={tone === "warn" ? "text-warn-ink" : "text-faint"} />
+        <SalesIcon name={icon} size={14} className={tone === "warn" ? "text-warn-ink" : tone === "danger" ? "text-danger" : "text-faint"} />
         <span className="truncate">{label}</span>
       </div>
       <div
         className={cx(
           "mt-1 truncate text-[20px] leading-7 font-semibold tracking-[-0.01em] tabular-nums",
-          tone === "warn" ? "text-warn-ink" : "text-ink",
+          tone === "warn" ? "text-warn-ink" : tone === "danger" ? "text-danger" : "text-ink",
         )}
       >
         {value}
@@ -599,6 +814,8 @@ function Entry({
   ordersById,
   paymentsById,
   actsById,
+  trips,
+  onOpenTrip,
 }: {
   item: TimelineItem;
   last: boolean;
@@ -607,8 +824,10 @@ function Entry({
   ordersById: Map<string, DayOrder>;
   paymentsById: Map<string, DayPayment>;
   actsById: Map<string, DayAct>;
+  trips: Map<number, TripFact>;
+  onOpenTrip: (index: number) => void;
 }) {
-  const body = describe(item, detail, visitsById, ordersById, paymentsById, actsById);
+  const body = describe(item, detail, visitsById, ordersById, paymentsById, actsById, trips, onOpenTrip);
   const tone = TONE[body.tone];
   return (
     <li className="relative grid grid-cols-[40px_28px_minmax(0,1fr)] gap-x-2.5 pb-4">
@@ -685,6 +904,8 @@ function describe(
   ordersById: Map<string, DayOrder>,
   paymentsById: Map<string, DayPayment>,
   actsById: Map<string, DayAct>,
+  trips: Map<number, TripFact>,
+  onOpenTrip: (index: number) => void,
 ): Described {
   const a = detail.attendance;
   switch (item.kind) {
@@ -733,16 +954,54 @@ function describe(
           </>
         ),
       };
-    case "travel":
+    case "travel": {
+      const fact = trips.get(item.index);
+      const mode = fact?.mode === "vehicle" ? " · by vehicle" : fact?.mode === "foot" ? " · on foot" : "";
       return {
-        title: `Travelled ${metresWords(item.metres)}`,
+        title: `Trip ${item.index}${mode} · ${metresWords(item.metres)}`,
         time: clock(item.at),
         span: `to ${clock(item.endAt)}`,
         icon: "route",
         tone: "trip",
         colour: tripColour(item.index),
-        content: <span className="text-muted">Trip {item.index} · {minutesWords(item.minutes)} on the move</span>,
+        content: (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-muted">
+              Took {minutesWords(item.minutes)}
+              {fact?.ola ? ` · Ola expects ${minutesWords(fact.ola.expectedSeconds / 60)}` : ""}
+              {fact?.mode === "foot" ? " · no Ola check on foot" : ""}
+            </span>
+            {fact && (fact.speeding.length || fact.ola?.slower) ? (
+              <span className="flex flex-wrap gap-1.5">
+                {fact.speeding.length ? (
+                  <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn-ink">
+                    Speeding {fact.speeding.length === 1 ? "once" : `${fact.speeding.length} times`} · top{" "}
+                    {Math.round(Math.max(...fact.speeding.map((x) => x.topKmh)))} km/h
+                  </span>
+                ) : null}
+                {fact.ola?.slower ? (
+                  <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11px] font-medium text-danger">
+                    {minutesWords(fact.ola.extraSeconds / 60)} slower
+                    {fact.ola.extraMetres > 500 ? ` · ${metresWords(fact.ola.extraMetres)} longer` : ""} than Ola&rsquo;s route
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+            {fact ? (
+              <button
+                type="button"
+                onClick={() => onOpenTrip(fact.index)}
+                className="w-fit cursor-pointer text-[12px] font-medium text-brand hover:underline"
+              >
+                Trip details →
+              </button>
+            ) : null}
+          </div>
+        ),
       };
+    }
+    case "phone":
+      return describePhone(item.event);
     case "stop":
       return {
         title: `Stopped ${minutesWords(item.minutes)} — no visit recorded`,
@@ -932,4 +1191,58 @@ function longDay(day: string): string {
     day: "numeric",
     month: "short",
   }).format(new Date(`${day}T06:00:00+05:30`));
+}
+
+function describePhone(e: PhoneEvent): Described {
+  const span = (endAt: Date | null) => (endAt ? `to ${clock(endAt)}` : "still on");
+  switch (e.kind) {
+    case "no_signal":
+      return {
+        title: `No signal ${minutesWords(e.minutes)}`,
+        time: clock(e.at),
+        span: e.endAt ? `back ${clock(e.endAt)}` : "still none",
+        icon: "chart",
+        tone: "bad",
+        content: <span className="text-muted">The phone kept his trail and sent it once the signal came back.</span>,
+      };
+    case "silent":
+      return {
+        title: `Phone on silent ${minutesWords(e.minutes)}`,
+        time: clock(e.at),
+        span: span(e.endAt),
+        icon: "bell",
+        tone: "stop",
+        content: <span className="text-muted">Calls would not have rung.</span>,
+      };
+    case "dnd":
+      return {
+        title: e.endAt ? `Do Not Disturb ${minutesWords(e.minutes)}` : "Do Not Disturb on",
+        time: clock(e.at),
+        span: span(e.endAt),
+        icon: "bell",
+        tone: "stop",
+        content: <span className="text-muted">Calls and notifications are held back.</span>,
+      };
+    case "charging":
+      return {
+        title: "Phone charging",
+        time: clock(e.at),
+        span: e.endAt ? `unplugged ${clock(e.endAt)}` : "still charging",
+        icon: "spark",
+        tone: "other",
+        content:
+          e.fromPercent != null ? (
+            <span className="text-muted">
+              {e.fromPercent}%{e.toPercent != null ? ` → ${e.toPercent}%` : ""}
+            </span>
+          ) : undefined,
+      };
+    case "battery_low":
+      return {
+        title: `Battery down to ${e.percent}%`,
+        time: clock(e.at),
+        icon: "spark",
+        tone: "bad",
+      };
+  }
 }

@@ -1,5 +1,6 @@
 import { dwellStops } from "./dwell";
 import { splitTrailIntoTrips, trailMetres, type TripPoint } from "./trail-trips";
+import type { PhoneEvent } from "./phone-day";
 
 /* ---------------------------------------------------------------------------
  * ONE SALESMAN'S DAY, AS A TIMELINE — what he did, in the order he did it.
@@ -52,7 +53,9 @@ export type TimelineItem =
     }
   | { kind: "stop"; at: Date; endAt: Date; minutes: number; lat: number; lng: number }
   | { kind: "visit"; at: Date; endAt: Date | null; visitId: string; number: number }
-  | { kind: "activity"; at: Date; entityType: string; entityId: string };
+  | { kind: "activity"; at: Date; entityType: string; entityId: string }
+  /** The phone itself: no signal, silent, Do Not Disturb, charging, battery low — see `phone-day.ts`. */
+  | { kind: "phone"; at: Date; event: PhoneEvent };
 
 export type DayOptions = {
   gapMetres: number;
@@ -99,6 +102,8 @@ export function buildDayTimeline(
     trail: TripPoint[];
     visits: DayVisit[];
     activities: DayActivity[];
+    /** Already chosen by `phoneEvents` — this only puts them in order. */
+    phone?: PhoneEvent[];
   },
   options: DayOptions,
   nowMs: number,
@@ -156,6 +161,8 @@ export function buildDayTimeline(
     items.push({ kind: "activity", at: a.at, entityType: a.entityType, entityId: a.entityId });
   }
 
+  for (const e of input.phone ?? []) items.push({ kind: "phone", at: e.at, event: e });
+
   /* Time order; at one instant a punch-in comes first and a punch-out last, so
      a day never reads as work done before it started. */
   const weight: Record<TimelineItem["kind"], number> = {
@@ -164,7 +171,8 @@ export function buildDayTimeline(
     stop: 2,
     visit: 3,
     activity: 4,
-    punch_out: 5,
+    phone: 5,
+    punch_out: 6,
   };
   items.sort((a, b) => a.at.getTime() - b.at.getTime() || weight[a.kind] - weight[b.kind]);
 
