@@ -2738,6 +2738,13 @@
       "when": 1796646000000,
       "tag": "0398_mbos_held_items",
       "breakpoints": true
+    },
+    {
+      "idx": 392,
+      "version": "7",
+      "when": 1796718000000,
+      "tag": "0399_customer_sales_notes",
+      "breakpoints": true
     }
   ]
 }

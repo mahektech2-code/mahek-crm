@@ -20518,3 +20518,26 @@ export const meetingFiles = pgTable(
   },
   (t) => [index("meeting_files_meeting_idx").on(t.meetingId)],
 );
+
+/**
+ * Why a customer is not ordering, for one sales month — the Customer note on the
+ * CRM Top customers tab. Append-only: a change is a new row.
+ */
+export const customerSalesNotes = pgTable(
+  "customer_sales_notes",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** `YYYY-MM`, the sales month the reason explains. */
+    month: text("month").notNull(),
+    reason: text("reason").notNull(),
+    details: text("details"),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** Kept on the row so history stays readable after somebody leaves. */
+    createdByName: text("created_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("customer_sales_notes_customer_idx").on(t.customerId, t.month, t.createdAt)],
+);
