@@ -452,6 +452,10 @@ type Handled =
 export async function ingestSyncBatch(
   principal: MbosPrincipal,
   items: SyncItem[],
+  /** `holding`: a refusal here is going to the office's held list rather than
+      back to the phone (`ingestHoldingRefusals`), so the salesman is not told
+      to ring back about an order the office is about to correct. */
+  opts: { holding?: boolean } = {},
 ): Promise<SyncResult[]> {
   const results: SyncResult[] = [];
   /** Client ids accepted in THIS batch — a dependency may be one of them. */
@@ -555,10 +559,12 @@ export async function ingestSyncBatch(
       // A rejected ORDER also raises a task. The salesman stood in the shop
       // and said the order was placed; a notification can be missed, a task on
       // the list cannot.
-      await raiseRejectionTask(principal, item, {
-        code: result.code,
-        message: result.message,
-      });
+      if (!opts.holding) {
+        await raiseRejectionTask(principal, item, {
+          code: result.code,
+          message: result.message,
+        });
+      }
     }
 
     /* 4 — the receipt. Stored for accepted, rejected and conflicted alike.

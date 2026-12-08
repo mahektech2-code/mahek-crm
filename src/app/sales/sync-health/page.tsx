@@ -1,6 +1,10 @@
 import { nowMs, stamp } from "@/lib/format";
 import { getConfig } from "@/lib/config/store";
-import { syncHealth } from "@/lib/services/sales-service";
+import { managerScope, syncHealth } from "@/lib/services/sales-service";
+import { heldFromHandsets } from "@/lib/services/mbos-held-service";
+import { requireUser } from "@/lib/auth";
+import { isPlatformAdmin, levelInApp } from "@/lib/access-control";
+import { HeldList } from "./held-list";
 import {
   Banner,
   Cell,
@@ -37,7 +41,16 @@ export default async function Page({
   searchParams: Promise<{ sort?: string; dir?: string }>;
 }) {
   const params = await searchParams;
-  const [rows, config] = await Promise.all([syncHealth(), getConfig()]);
+  const user = await requireUser();
+  const [rows, config, scope, level, platformAdmin] = await Promise.all([
+    syncHealth(),
+    getConfig(),
+    managerScope(),
+    levelInApp(user, "sales"),
+    isPlatformAdmin(user),
+  ]);
+  const held = await heldFromHandsets(scope.salesmanIds);
+  const canDecide = platformAdmin || level === "manager" || level === "admin";
   const quietHours = config["mbos.sync.quietHours"];
 
   const now = nowMs();
@@ -77,11 +90,17 @@ export default async function Page({
       <Banner
         tone="info"
         title="This is not an outbox viewer"
-        body={`An item still queued on a phone has never reached the server, so there is nothing here for it to show — that view lives on the handset itself, in Sync & rejections. What this screen answers is when a device last spoke at all, and what the office has refused or flagged from it in the last 7 days. A handset quiet for more than ${quietHours} hours is called out below either way.`}
+        body={`An item still queued on a phone has never reached the server, so there is nothing here for it to show — that view lives on the handset itself, in Sync & rejections. What this screen answers is when a device last spoke at all, what the rules have refused or flagged from it in the last 7 days, and — above — what was refused and so taken off the phone and held here for you. A handset quiet for more than ${quietHours} hours is called out below either way.`}
       />
 
       <MetricRow
         metrics={[
+          {
+            label: "Held for the office",
+            value: String(held.length),
+            sub: "taken off the phone, waiting on you",
+            tone: held.length ? "warn" : undefined,
+          },
           {
             label: "Quiet handsets",
             value: String(quiet.length),
@@ -99,6 +118,18 @@ export default async function Page({
           },
         ]}
       />
+
+      {held.length ? (
+        <section className="mb-6">
+          <h2 className="mb-1 text-[15px] font-semibold text-ink">Held from handsets</h2>
+          <p className="mb-3 text-[13px] text-muted">
+            A rule would have refused these, so they were taken off the phone and kept here rather than left
+            stuck on it. Correct what the reason names — the credit, the product, the shop — and Apply; or
+            Discard, and the salesman is told why. Anything that waited on a held record goes in after it.
+          </p>
+          <HeldList rows={held} canDecide={canDecide} />
+        </section>
+      ) : null}
 
       {rows.length === 0 ? (
         <Empty title="Nobody holds the Salesman App" body="The field team is whoever has been granted it." />

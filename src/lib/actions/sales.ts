@@ -18,6 +18,7 @@ import {
   attachments,
   auditLog,
   customers,
+  mbosHeldItems,
   mbosApprovals,
   mbosAttendanceDays,
   mbosHomePins,
@@ -76,6 +77,7 @@ import { arrangedByOffice, officeMayEdit } from "@/lib/journey-day-edit";
 import type { DocumentCategory } from "@/lib/mbos/library-labels";
 import { err, fromThrown, ok, okVoid, type Result } from "@/lib/result";
 import { releaseHandsetBinding } from "@/lib/services/handset-release";
+import { applyHeld, discardHeld } from "@/lib/services/mbos-held-service";
 import {
   PARENT_KIND,
   setWorkingTerritories,
@@ -6357,6 +6359,55 @@ export async function restoreHomeTime(input: { dayId: string; restore: boolean; 
     await recomputeAttendanceVerdicts({ from: day.day, to: day.day });
     refreshHomePins();
     return okVoid(input.restore ? "Counted back. The day has been judged again." : "Deducted again.");
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/* ═══════════════════════════════════════════ held from handsets (Sync health) */
+
+/**
+ * A record a rule refused from a handset is held for the office rather than
+ * left on the phone (`mbos-held-service.ts`). These are the two answers to
+ * one: apply it — the rules run again, as the salesman, once whatever they
+ * tripped on has been corrected — or let it go with a reason he is told.
+ * A manager's act on the Sync health screen, and only for their own team.
+ */
+async function heldRowFor(heldId: string) {
+  const [row] = await db
+    .select({ userId: mbosHeldItems.userId, status: mbosHeldItems.status })
+    .from(mbosHeldItems)
+    .where(eq(mbosHeldItems.id, heldId))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function applyHeldRecord(heldId: string): Promise<Result<{ applied: number }>> {
+  try {
+    const user = await requireSalesAccess(SALES_MANAGER("sales.sync-health"));
+    const row = await heldRowFor(heldId);
+    if (!row || row.status !== "held") return err("That record is no longer held.", "not_found");
+    if (await salesmanOutsideScope(row.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    const outcome = await applyHeld(heldId, user.id);
+    revalidatePath("/sales/sync-health");
+    if (outcome.stillHeld) return err(`Still held: ${outcome.stillHeld}`, "rule_violation");
+    return ok({ applied: outcome.applied });
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+export async function discardHeldRecord(heldId: string, note: string): Promise<Result<{ discarded: number }>> {
+  try {
+    const user = await requireSalesAccess(SALES_MANAGER("sales.sync-health"));
+    const reason = note.trim();
+    if (reason.length < 3) return err("Say why, in a few words — the salesman is told.", "validation");
+    const row = await heldRowFor(heldId);
+    if (!row || row.status !== "held") return err("That record is no longer held.", "not_found");
+    if (await salesmanOutsideScope(row.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    const discarded = await discardHeld(heldId, user.id, reason);
+    revalidatePath("/sales/sync-health");
+    return ok({ discarded });
   } catch (e) {
     return fromThrown(e);
   }
