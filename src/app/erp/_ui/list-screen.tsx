@@ -22,6 +22,7 @@ import { PeriodPicker } from "./period-picker";
 import { FlagBadge, flagsBesideStatus, rowTone, StatusBadge } from "./badge";
 import type { PickItem } from "./godown-picker";
 import { Icon } from "./icons";
+import type { SubGroup } from "@/lib/erp/sub-group";
 import { InvoiceButtons } from "./invoice-buttons";
 import { BillingViewModal } from "./billing-view";
 import { CombinedViewModal } from "./combined-view";
@@ -599,7 +600,11 @@ export function ListScreen({
      a header that says Bhiwandi is noise. */
   /* A sub-tab may leave out columns that say nothing on it (`ListSubtab.hide`) — they stay in the record and the export. */
   const stHide = subtabOf(spec, query)?.hide;
-  const lineCols = (gk ? cols.filter((c) => !headCols.includes(c) && !gk.includes(c.k)) : cols).filter((c) => !stHide?.includes(c.k) && !spec.offScreen?.includes(c.k));
+  /* A second level's heading speaks for its columns: one is drawn on the rows only while a sub-group on this page disagrees about it. */
+  const subSpec = gk ? spec.subGroup : undefined;
+  const perRow = [...new Set(Object.values(subSpec ? (lp.subs ?? {}) : {}).flatMap((x) => x.facts.filter((f) => f.state === "differs").map((f) => f.k)))];
+  const headed = new Set(subSpec ? [...(subSpec.hide ?? []), ...subSpec.facts.map((f) => f.k).filter((k) => !perRow.includes(k))] : []);
+  const lineCols = (gk ? cols.filter((c) => !headCols.includes(c) && !gk.includes(c.k) && !headed.has(c.k)) : cols).filter((c) => !stHide?.includes(c.k) && !spec.offScreen?.includes(c.k));
   /* The longest badge each status and flags column will draw, over every row rather than this page, so widths hold still from page to page. */
   const badgeChars = lp.badgeChars;
   /* A row's actions take a narrow column of their own at the end. A screen
@@ -612,7 +617,7 @@ export function ListScreen({
   const editOn = !flow && !menuIds && pageRows.some((r) => rowEdit(r) || !!r.sub?.some((x) => rowEdit(x)));
   const primaryOn = flow && pageRows.some((r) => !!rowPrimary(r) || !!r.sub?.some((x) => !!rowPrimary(x)));
   const menuCol = MENU_COL + (editOn ? EDIT_COL : 0) + (primaryOn ? PRIMARY_COL : 0);
-  const fit = fitColumns({ cols: lineCols, avail: menuOn ? Math.max(0, avail - menuCol) : avail, check: selectOn, chosen: chosenCols, badgeChars, headExtra: 0 });
+  const fit = fitColumns({ cols: lineCols, avail: menuOn ? Math.max(0, avail - menuCol) : avail, check: selectOn, chosen: chosenCols, badgeChars, headExtra: 0, prefer: perRow });
   const shownCols = fit.shown;
 
   const exportCsv = async () => {
@@ -1137,6 +1142,7 @@ export function ListScreen({
                 <tbody>
                   {(() => {
                     let lastG: string | null = null;
+                    let lastSub: string | null = null;
                     const out: React.ReactNode[] = [];
                     pageRows.forEach((r) => {
                       if (gk) {
@@ -1213,7 +1219,21 @@ export function ListScreen({
                             </Tr>,
                           );
                           lastG = g;
+                          lastSub = null;
                         }
+                      }
+                      const subKey = subSpec ? lp.subOf?.[r.id] : undefined;
+                      const subHead = subKey ? lp.subs?.[subKey] : undefined;
+                      if (subKey && subHead && subKey !== lastSub) {
+                        out.push(
+                          <SubGroupRow
+                            key={`s:${lastG}:${subKey}`}
+                            sub={subHead}
+                            span={shownCols.length + (selectOn ? 1 : 0) + (menuOn ? 1 : 0)}
+                            noun={spec.groupNoun ?? ["row", "rows"]}
+                          />,
+                        );
+                        lastSub = subKey;
                       }
                       const tone = rowTone(r.flags, FLAG);
                       out.push(
@@ -1228,7 +1248,17 @@ export function ListScreen({
                               />
                             </Td>
                           ) : null}
-                          {shownCols.map((c, i) => (
+                          {shownCols.map((c, i) => {
+                            const fact = subHead?.facts.find((f) => f.k === c.k);
+                            /* Said once in the heading above, so not again on the row. */
+                            if (fact && fact.state !== "differs") return <Td key={c.k} />;
+                            if (fact && (r.v[c.k] == null || r.v[c.k] === ""))
+                              return (
+                                <Td key={c.k} className="truncate font-medium text-warn-ink" title={fact.blank}>
+                                  {fact.blank}
+                                </Td>
+                              );
+                            return (
                             <Cell
                               key={c.k}
                               c={c}
@@ -1245,7 +1275,8 @@ export function ListScreen({
                                 ) : undefined
                               }
                             />
-                          ))}
+                            );
+                          })}
                           {menuOn ? <MenuCell row={r} ids={menuIds} screen={spec.screen} onRowAct={onRowAct} purchase={flow} onOpenRow={setOpenId} onStart={startIn} /> : null}
                         </Tr>,
                       );
@@ -1485,6 +1516,32 @@ function MenuCell({
         {items.length ? <RowMenu items={items} /> : null}
       </span>
     </Td>
+  );
+}
+
+/**
+ * A second level's heading (`ListSpec.subGroup`): its name, then each fact —
+ * once where the rows agree, and in the warning ink where they do not or none
+ * carries it.
+ */
+function SubGroupRow({ sub, span, noun }: { sub: SubGroup; span: number; noun: [string, string] }) {
+  const [one, many] = noun;
+  const count = sub.shown === sub.all ? `${nf(sub.all)} ${sub.all === 1 ? one : many}` : `${nf(sub.shown)} of ${nf(sub.all)} ${many} match`;
+  return (
+    <Tr>
+      <Td colSpan={span} className="border-l-2 border-brand-softer bg-brand-soft/40 py-1.5 pl-8 whitespace-normal">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-meta font-semibold text-ink">{sub.title}</span>
+          {sub.continued ? <span className="text-xs text-muted">continued</span> : null}
+          {sub.facts.map((f) => (
+            <span key={f.k} className="text-xs text-muted">
+              {f.l} <span className={f.state === "same" ? "text-meta font-medium text-body" : "text-meta font-semibold text-warn-ink"}>{f.text}</span>
+            </span>
+          ))}
+          <span className="ml-auto text-xs text-muted">{count}</span>
+        </span>
+      </Td>
+    </Tr>
   );
 }
 

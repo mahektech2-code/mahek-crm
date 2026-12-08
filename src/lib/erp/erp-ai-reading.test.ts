@@ -172,10 +172,12 @@ describe("supplier bill reading (AI-1)", () => {
 
     /* The person corrects the quantity back to 200 and saves. */
     const lines = form.initLines!.map((l) => (l.lot === "ASTOL2" ? { ...l, qty: "200" } : l));
+    assert.ok(!(await applyBill(a, form.recordId!, { billNo: "AS/901", billDate: "" }, lines)).ok, "no approval without the invoice date");
     await ok(applyBill(a, form.recordId!, { billNo: "AS/901", billDate: "2026-09-02" }, lines));
     const [tol] = await db.select().from(erpPurchases).where(eq(erpPurchases.lotNo, "ASTOL2"));
     assert.equal(tol.ratePaise, 13000);
     assert.equal(tol.billNumber, "AS/901");
+    assert.equal(tol.billDate, "2026-09-02", "the reviewed invoice date is kept on the lot");
     assert.equal(tol.aiFilled, true);
     assert.equal(await rmLotStock("ASTOL2", "erpg_bhiwandi"), 200, "rated through the register's own rule, so it posts");
     const [s] = await db.select().from(erpAiSuggestions).where(eq(erpAiSuggestions.id, form.recordId!));

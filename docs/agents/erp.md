@@ -497,6 +497,22 @@ panel):
   with no rate. The PO is **Approved** on save, ready to send and receive.
 - **Buyer decision** — either.
 
+**A QUOTATION ITEM MAY ALSO JOIN AN OPEN PLAIN PO (#1234, Dec 2026).** On a
+quotation or buyer-decides requirement, **Add to an existing PO**
+(`addRequirementToPo`, action `addToPo`, Edit on Requirements plus Purchase
+orders on the account) puts it as one more line on an open `source = 'erp'` PO
+— listed by `openPosForRequirement` through the pure `openPosFor`
+(receivable status only, never a PO already carrying the item, the
+requirement's or item's supplier first). The rate is the item's price, as
+Create PO; a PO already Sent or Partly received gets `revision + 1`. A
+Quotation manager PO is NOT offered there: its line is keyed on the bought
+cell, so it is linked by number. Unlink stays Quotation-manager only; a line
+added this way comes off by editing the PO. **Open Quotation manager** is a
+plain link (row menu and the PO number box) — the grid has no per-material
+filter, its column heading already says "REQ-n waiting". Creating a PO
+directly for a quotation item is still NOT offered: that is an open business
+decision.
+
 A new PO on the Purchase orders screen is Approved on save too. POs raised
 before this that still say Pending approval keep their Approve / Send back
 buttons, and the dashboard tile shows only while one is left. A new GRN starts
@@ -1097,6 +1113,25 @@ lead with the design's (Lot no, PR · PO, Item, Quantity with its unit via
 button except Enter rate on a lot with no rate; the ⋯ menu leads with Trace
 this lot, Stock inquiry, Print drum label, Read supplier bill. `visibleCols`
 now carries every drawing hint (`uk`, `sub`, `alert`…) and drops only `pw`.
+
+**AND INSIDE A PARTY, BY PR, EVERY PR HEADED EVEN WITH ONE LOT (Dec 2026).**
+`ListSpec.subGroup` is the second level, opt-in and used by Bills alone; the
+key is supplier + PR number + financial year, because a hand-entered PR number
+is not checked against the supplier. The heading states Received, Bill no,
+Invoice date and PO once only where every lot agrees (`lib/erp/sub-group.ts`);
+where they differ, or only some lots carry a value, it says so and each lot
+draws its own. It is judged over every lot of the PR the period loaded, not the
+ones a search or a page left. Grouping off, and the CSV, stay flat. A supplier
+bill number is NOT a level: one bill often covers several PRs.
+
+**THE INVOICE DATE IS THE SUPPLIER'S, never the received date**
+(`erp_purchases.bill_date`, 0397). It is required wherever a bill is newly
+recorded: Bill received, Record the bill, the AI bill review, a bill number
+typed on New purchase or changed on Edit lot, and a status change or Verify
+that would record a bill on an unbilled lot. A lot billed before the column
+existed is blocked by nothing and takes the date alone (Enter invoice date).
+Nothing backfills it: historical dates stay blank until Accounts has verified a
+source. A Tally voucher date is not the supplier invoice date.
 
 **THE LIST GAINED FIVE GENERIC PIECES FOR THIS, all in `ui.ts`:** `ColType
 "at"` (an ISO timestamp drawn "19 Nov, 9:40 am" in the business zone, sorting

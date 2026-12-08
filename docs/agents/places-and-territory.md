@@ -286,10 +286,56 @@ this number". That was Kudal, Kankavli and Malvan in Sindhudurg on 7 Dec 2026,
 31 leads in six minutes. `setWorkingTerritories` now calls
 `ensureTerritoryPlaces`, which creates any missing state › district › town
 node, found by key under its parent. `npm run jobs -- territory-places-backfill`
-does the same for allocations made before it, then runs the typed pass. A
-SPELLING the salesman types that folds to a different key ("Kankavali" for
-an allocated "Kankavli") is still outside — `placeKey` folds case and
-punctuation, not transliteration.
+does the same for allocations made before it, then runs the typed pass.
+
+**A NEAR SPELLING OF ONE OF HIS TOWNS IS THAT TOWN.** `placeKey` folds case
+and punctuation, not transliteration, so on 8 Dec 2026 a salesman allocated
+Malwan, Kankavli and Ratnagiri had eleven leads refused in five minutes for
+typing Malvan, Kankavali and Ratnagirl — standing in those towns. The lead
+gate now asks the tree a second time with `looseSpelling` (`only` in
+`place-tree.ts`): the same name as it sounds (`placeSoundKey` — w/v, ph/f,
+ee/i, oo/u, an aspirate's h, the schwa `a`, doubled letters), then one
+slipped letter on a sounded name of six or more. Each tier is asked only
+where the one before found NOTHING (an exact key with two hits is ambiguity,
+not a typo), takes only the ONE node of that kind in the state, and is
+accepted only where that node is one of HIS — a near spelling of somebody
+else's town falls through to the district rule as an unknown town did. The
+lead is FILED on the town it matched (`filedUnder.cityId`, `place_source =
+'field'`), because the nightly typed pass matches exact keys only and would
+otherwise leave the row at its state, outside his town allocation, gone from
+his handset on the next pull. The loose match is deliberately NOT in that
+nightly pass: its rows land in every list's filters, and a wrong guess there
+is silent. Refused leads already on phones go through on their own — the
+handset resends refusals every three hours and the server judges them afresh.
+
+**THE PIN IS THE SECOND CHANCE, NEVER THE FIRST WORD.** A lead whose typed
+town places nothing of his is asked again from where the phone stood:
+`placeAtPin` (`services/pin-place-service.ts`) reverse-geocodes the pin
+through Ola and `matchPinPlace` puts the answer on the tree — loose spelling
+on every rung, each rung under the one above, MATCHED and never added, so a
+live request cannot put a new spelling into every filter. `placeLeadAtPin`
+accepts only where that place is one of his, and files it there. A valid town
+he picked stands whatever the pin says (owner's decision, 8 Dec 2026: the GPS
+pre-fills, he may pick any of his towns). The pin is believed only when the
+reading says it was accurate and fresh (`pinTrusted`,
+`mbos.leads.pinPlaceMaxAccuracyM` / `pinPlaceMaxAgeMinutes`), because the
+phone sends its latest known fix rather than waiting for one. A field shop
+the typed town left at its state is filed from its pin the same way
+(`fileShopFromPin`). Ola down or slow costs the second chance, never the lead.
+
+**THE FORMS READ THE PLACE FROM WHERE HE STANDS.** The lead form and the
+shop form ask `/api/mbos/place-at` as they open (`placeHere` in
+`mbos-app/src/data/lead-areas.ts`: a fix as fresh as `measureFrom` accepts,
+then `placeAtPin`). `matchPinArea` pre-selects the area of his it falls in —
+his town, else his district with the village filled in, else his state — and
+says so under the picker; outside every area it says that instead. It only
+SUGGESTS: an area already chosen by tap or scan is never replaced (the
+`areaChosen` ref), and he may pick any of his. The shop form lost its free
+Town box the same way, and because a delivery shop is never refused for its
+area, a place outside his list is offered first as a choice of its own
+(`hereChoice`) and sends its district so `handleCustomerCreate` can file a
+village under it. No signal, no permission, no answer: the forms open as
+before and he picks from the list the phone already holds.
 
 **AND NO TERRITORY STILL KEEPS THE SHOPS HE OPENED.** `customerIdsInScope`
 short-circuited to `[]` before the creator clause was built, so a salesman with

@@ -6,6 +6,7 @@ import {
   parsePlace,
   placeChain,
   placeKey,
+  placeSoundKey,
   type ReverseGeocodeResult,
 } from "./place-parse";
 
@@ -113,4 +114,20 @@ test("the fold joins the spellings of one place and keeps the digits", () => {
      areas, and folding them would make every sector of a township one. */
   assert.notEqual(placeKey("Sector 18"), placeKey("Sector 19"));
   assert.equal(placeKey(null), "");
+});
+
+test("A TOWN SOUNDS THE SAME HOWEVER IT IS ROMANISED", () => {
+  /* The spellings a salesman in Sindhudurg used on 8 Dec 2026, each refused as
+     outside an area that names the town. */
+  assert.equal(placeSoundKey("Malvan"), placeSoundKey("Malwan"));
+  assert.equal(placeSoundKey("Kankavali"), placeSoundKey("Kankavli"));
+  assert.equal(placeSoundKey("Kankawali"), placeSoundKey("Kankavli"));
+  assert.equal(placeSoundKey("Kolapur"), placeSoundKey("Kolhapur"));
+  assert.equal(placeSoundKey("Shrivardhan"), placeSoundKey("Shriwardhan"));
+  assert.equal(placeSoundKey(" ratnagiri. "), placeSoundKey("Ratnagiri"));
+  /* Different towns stay different. */
+  assert.notEqual(placeSoundKey("Pen"), placeSoundKey("Pune"));
+  assert.notEqual(placeSoundKey("Kudal"), placeSoundKey("Khed"));
+  assert.equal(placeSoundKey(""), "");
+  assert.equal(placeSoundKey(null), "");
 });

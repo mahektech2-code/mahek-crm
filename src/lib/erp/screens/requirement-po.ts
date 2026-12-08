@@ -11,12 +11,15 @@ import { fd, inr, inrRate } from "../ui";
 import {
   LIVE_PO,
   normalisePoNo,
+  openPosFor,
   pickQuotePoCell,
   poLabel,
+  poName,
   poRouteOf,
   poTotals,
   purchaseUnit,
   quoteRatePaise,
+  RECEIVABLE_PO,
   seriesNumberOf,
   type PoRoute,
   type QuotePoCell,
@@ -308,6 +311,111 @@ export async function unlinkRequirementPo(ctx: ErpContext, id: string, confirmat
     return ok(null, `Unlinked from ${name} · link the right PO number`);
   });
   if (res.ok) await erpAudit(ctx, "erp.requisition.unlinkPo", "erp_requisition", id, { po: name }, null);
+  return res;
+}
+
+/* ===================================================================
+ * ADD TO AN EXISTING PO (#1234). A quotation (or buyer-decides) item could
+ * only be linked to a number the Quotation manager made; a buyer who had
+ * already raised a plain PO-n for the same supplier had no way to put the
+ * item on it. This lists the open ERP POs (`openPosFor`, pure) and adds the
+ * requirement as one more line — at the item's price in Raw materials, as
+ * Create PO does, never a rate from the request; the PO's Edit changes it.
+ * A Quotation manager PO is not offered here: its line is keyed on the
+ * bought cell, so it is linked by its number above.
+ * =================================================================== */
+
+/** An open ERP PO as the requirement's "Add to an existing PO" lists it. */
+export type OpenPoOption = { id: string; name: string; vendor: string; date: string; status: string; items: string[]; sameSupplier: boolean };
+
+/** Why this person may not add this requirement to an existing PO; null where they may. */
+function addToPoRefusal(ctx: ErpContext, v: ReqView | undefined): Result<never> | null {
+  if (!ctx.screens.has("purchaseOrders")) return err("Purchase orders is not on your account.", "not_permitted");
+  return poRefusal(ctx, v) ?? routeAllows(v!, "link");
+}
+
+/** The open ERP POs this requirement may be added to — its supplier's first. A READ. */
+export async function openPosForRequirement(ctx: ErpContext, id: string): Promise<Result<OpenPoOption[]>> {
+  const [v] = await requirementViews({ ids: [id] });
+  const refused = addToPoRefusal(ctx, v);
+  if (refused) return refused;
+  const rows = (await db.execute(sql`
+    select o.id, o.po_number as "poNumber", o.status, o.supplier_id as "supplierId", s.name as vendor, o.po_date::text as date,
+           coalesce(array_agg(m.name order by l.sort_order) filter (where m.name is not null), '{}') as items,
+           coalesce(array_agg(l.raw_material_id) filter (where l.raw_material_id is not null), '{}') as "materialIds"
+      from erp_purchase_orders o
+      join erp_suppliers s on s.id = o.supplier_id
+      left join erp_po_lines l on l.po_id = o.id
+      left join erp_raw_materials m on m.id = l.raw_material_id
+     where o.source = 'erp' and o.status in (${sql.join(RECEIVABLE_PO.map((x) => sql`${x}`), sql`, `)})
+     group by o.id, s.name
+     order by o.created_at desc
+     limit 200
+  `)) as unknown as { id: string; poNumber: number; status: string; supplierId: string; vendor: string; date: string; items: unknown; materialIds: unknown }[];
+  const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : []);
+  const pos = rows.map((r) => ({ ...r, items: list(r.items), materialIds: list(r.materialIds) }));
+  return ok(
+    openPosFor(pos, { materialId: v!.r.rawMaterialId!, supplierIds: [v!.r.supplierId, v!.preferredSupplierId] }).map((p) => ({
+      id: p.id,
+      name: poLabel(Number(p.poNumber)),
+      vendor: p.vendor,
+      date: fd(p.date),
+      status: p.status,
+      items: p.items,
+      sameSupplier: p.sameSupplier,
+    })),
+  );
+}
+
+/** Puts the requirement on an open ERP PO as one more line, at the item's price. A PO already sent gets a new revision. */
+export async function addRequirementToPo(ctx: ErpContext, id: string, poId: string): Promise<Result<unknown>> {
+  if (!poId) return fieldErr("poId", "Pick the PO to add it to");
+  const [v] = await requirementViews({ ids: [id] });
+  const refused = addToPoRefusal(ctx, v);
+  if (refused) return refused;
+  const rate = (await itemPricePaise(v!.r.rawMaterialId!)) ?? 0;
+  const gstBp = (await getConfig())["erp.purchase.poGstPercent"] * 100;
+  let label = "";
+  let revised = false;
+  const res = await inTx(async (tx) => {
+    await lockRequirement(tx, id);
+    const [po] = await tx.select().from(erpPurchaseOrders).where(eq(erpPurchaseOrders.id, poId)).for("update");
+    if (!po) return fieldErr("poId", "That PO no longer exists.");
+    label = poLabel(po.poNumber);
+    if (po.source !== "erp") return fieldErr("poId", `${poName(po)} was made on the Quotation manager — link it by its PO number instead.`);
+    if (!RECEIVABLE_PO.includes(po.status)) return fieldErr("poId", `${label} is ${po.status.toLowerCase()} — nothing more is received against it.`);
+    if (v!.r.supplierId && v!.r.supplierId !== po.supplierId) return fieldErr("poId", `This requirement is for ${v!.supplier ?? "another supplier"}, not the supplier on ${label}.`);
+    const lines = await tx.select({ m: erpPoLines.rawMaterialId }).from(erpPoLines).where(eq(erpPoLines.poId, po.id));
+    if (lines.some((l) => l.m === v!.r.rawMaterialId)) return fieldErr("poId", `${label} already carries ${v!.item}.`);
+    const [sup] = await tx.select({ name: erpSuppliers.name }).from(erpSuppliers).where(eq(erpSuppliers.id, po.supplierId));
+    await tx.insert(erpPoLines).values({
+      id: erpId("pol"),
+      poId: po.id,
+      requisitionId: id,
+      rawMaterialId: v!.r.rawMaterialId!,
+      quantity: v!.r.requiredQty,
+      unit: v!.r.unit,
+      ratePaise: rate,
+      gstBp,
+      sortOrder: await nextSort(tx, po.id),
+    });
+    /* A PO the supplier already has is a new revision, as editing it is: share it again. */
+    revised = po.status !== "Approved";
+    await tx
+      .update(erpPurchaseOrders)
+      .set({ ...(revised ? { revision: sql`${erpPurchaseOrders.revision} + 1` } : {}), updatedAt: new Date(), updatedById: ctx.user.id })
+      .where(eq(erpPurchaseOrders.id, po.id));
+    await tx
+      .update(erpRequisitions)
+      .set({ supplierId: po.supplierId, status: "Order Placed", vendorSelectedAt: new Date(), vendorSelectedById: ctx.user.id, updatedAt: new Date(), updatedById: ctx.user.id })
+      .where(eq(erpRequisitions.id, id));
+    await refreshPurchaseOrder(tx, po.id);
+    return ok(
+      { poId: po.id },
+      `Added to ${label} · ${sup?.name ?? "its supplier"}${rate ? "" : " — no price on the item, set the rate on the PO"}${revised ? " · share the PO again" : " · send it to the supplier"}`,
+    );
+  });
+  if (res.ok) await erpAudit(ctx, "erp.requisition.addToPo", "erp_requisition", id, null, { po: label, poId, ratePaise: rate, revised });
   return res;
 }
 

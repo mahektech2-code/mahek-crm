@@ -6,8 +6,8 @@ import { ComboBox } from "@/components/ui/combo-box";
 import { stamp } from "@/lib/format";
 import { fd, inr, inrRate, qty } from "@/lib/erp/ui";
 import { erpRunAction } from "@/lib/actions/erp";
-import { erpRequirementPoLookup } from "@/lib/actions/erp-requirement-po";
-import type { LinkPreview } from "@/lib/erp/screens/requirement-po";
+import { erpRequirementOpenPos, erpRequirementPoLookup } from "@/lib/actions/erp-requirement-po";
+import type { LinkPreview, OpenPoOption } from "@/lib/erp/screens/requirement-po";
 import { registerPanel, type PanelProps } from "../panels";
 import { resultError, useAct } from "../use-act";
 import { DialogBody, DialogTitle, DialogFooter, DialogHeader, ErpDialog, StepBar } from "../dialog";
@@ -85,13 +85,14 @@ type Flow = {
     href: string;
     canUnlink: boolean;
   } | null;
-  entry: { link: boolean; create: CreateData | null } | null;
+  /** `addToPo`: an open PO-n may take it (#1234). `quoteManager`: where to buy it, for a person who holds that screen. */
+  entry: { link: boolean; addToPo?: boolean; quoteManager?: string | null; create: CreateData | null } | null;
 };
 
 const count = (q: string) => (Number.isFinite(Number(q)) && q.trim() ? qty(Number(q)) : q);
 
 /** The PO number box: typed, looked up after a pause, linked with one press. Never a pop-up. */
-function LinkPo({ id, inputRef, focus }: { id: string; inputRef?: React.Ref<HTMLInputElement>; focus?: boolean }) {
+function LinkPo({ id, inputRef, focus, quoteManager }: { id: string; inputRef?: React.Ref<HTMLInputElement>; focus?: boolean; quoteManager?: string | null }) {
   const [poNo, setPoNo] = useState("");
   const [found, setFound] = useState<{ q: string; data: LinkPreview } | null>(null);
   const [error, setError] = useState<{ q: string; text: string } | null>(null);
@@ -121,7 +122,14 @@ function LinkPo({ id, inputRef, focus }: { id: string; inputRef?: React.Ref<HTML
   const miss = error && error.q === q ? error.text : null;
   return (
     <div className="overflow-hidden rounded-control border border-line">
-      <div className="border-b border-divider bg-canvas px-3 py-2 text-meta font-medium text-ink">Purchase order · Link PO</div>
+      <div className="flex items-center justify-between gap-3 border-b border-divider bg-canvas px-3 py-2 text-meta">
+        <span className="font-medium text-ink">Purchase order · Link PO</span>
+        {quoteManager ? (
+          <a href={quoteManager} className={linkClass("brand", "text-meta")}>
+            Open Quotation manager
+          </a>
+        ) : null}
+      </div>
       <div className="grid gap-2.5 p-3">
         <label className="grid gap-1">
           <span className={labelClass}>PO number</span>
@@ -172,6 +180,80 @@ function LinkPo({ id, inputRef, focus }: { id: string; inputRef?: React.Ref<HTML
           </Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * ADD TO AN EXISTING PO (#1234): the open plain POs, read when asked for — the
+ * requirement's supplier's first, never one already carrying the item — and
+ * one press puts this item on the PO picked, at its price in Raw materials.
+ */
+function AddToPo({ id, open: startOpen }: { id: string; open?: boolean }) {
+  const [open, setOpen] = useState(!!startOpen);
+  const [pos, setPos] = useState<OpenPoOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState("");
+  const { run, pending } = useAct();
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    erpRequirementOpenPos(id).then((r) => {
+      if (!live) return;
+      if (r.ok) {
+        setPos(r.data);
+        setError(null);
+      } else setError(resultError(r));
+    });
+    return () => {
+      live = false;
+    };
+  }, [id, open]);
+  const chosen = pos?.find((p) => p.id === picked) ?? null;
+  return (
+    <div className="overflow-hidden rounded-control border border-line">
+      <div className="flex items-center justify-between gap-3 border-b border-divider bg-canvas px-3 py-2 text-meta">
+        <span className="font-medium text-ink">Purchase order · Add to an existing PO</span>
+        {!open ? (
+          <Button size="sm" onClick={() => setOpen(true)}>
+            Show open POs
+          </Button>
+        ) : null}
+      </div>
+      {open ? (
+        <div className="grid gap-2.5 p-3">
+          {error ? (
+            <span className="text-meta text-danger">{error}</span>
+          ) : !pos ? (
+            <span className="text-meta text-muted">Reading the open POs…</span>
+          ) : !pos.length ? (
+            <span className="text-meta text-muted">No open PO can take this item — none is open, or every open one already carries it.</span>
+          ) : (
+            <div className="max-h-64 overflow-y-auto rounded-control border border-line" role="radiogroup" aria-label="Open POs">
+              {pos.map((p) => (
+                <label key={p.id} className="flex cursor-pointer items-start gap-3 border-b border-divider px-3 py-2 last:border-b-0">
+                  <input type="radio" name={`addToPo-${id}`} className="mt-1" checked={picked === p.id} onChange={() => setPicked(p.id)} />
+                  <span className="min-w-0 text-sm text-ink">
+                    <span className="font-mono">{p.name}</span> · {p.vendor}
+                    {p.sameSupplier ? <span className="ml-2 text-meta text-success">This item&apos;s supplier</span> : null}
+                    <span className="block text-meta text-muted">
+                      {[p.date, p.status, p.items.length ? p.items.join(", ") : "no items yet"].join(" · ")}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+          <span className="text-meta text-muted">
+            Open POs raised here (not on the Quotation manager). The item goes on at its price in Raw materials — change the rate on the PO if the agreed one differs. A PO already sent gets a new revision to share again.
+          </span>
+          <div className="flex justify-end">
+            <Button variant="primary" disabled={!chosen || pending} onClick={() => run(() => erpRunAction("requisitions", "addToPo", id, { poId: picked }))}>
+              {pending ? "Adding…" : chosen ? `Add to ${chosen.name}` : "Add to PO"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -571,7 +653,8 @@ function PurchaseFlow({ data, row, screen, start }: PanelProps) {
             ) : null}
           </div>
         ) : null}
-        {f.entry?.link ? <LinkPo key={f.id} id={f.id} inputRef={poBox} focus={start?.act === "linkPo"} /> : null}
+        {f.entry?.link ? <LinkPo key={f.id} id={f.id} inputRef={poBox} focus={start?.act === "linkPo"} quoteManager={f.entry.quoteManager} /> : null}
+        {f.entry?.addToPo ? <AddToPo key={`add-${f.id}`} id={f.id} open={start?.act === "addToPo"} /> : null}
         {creating && f.entry?.create ? <CreatePoModal key={f.id} id={f.id} d={f.entry.create} preselect={start?.with} onClose={() => setCreating(false)} /> : null}
         <History items={f.history} />
       </div>

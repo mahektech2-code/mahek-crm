@@ -158,3 +158,39 @@ export function placeChain(parsed: ParsedPlace): Array<{ kind: PlaceKind; name: 
 export function placeKey(raw: string | null | undefined): string {
   return (raw ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
+
+/**
+ * HOW A TOWN SOUNDS, for the one place a near spelling is allowed to count.
+ *
+ * `placeKey` folds case and punctuation, never transliteration — and a Marathi
+ * or Hindi town has no one English spelling. Malvan is Malwan, Kankavali is
+ * Kankavli, Kolapur is Kolhapur. On 8 Dec 2026 a salesman standing in
+ * Sindhudurg had eleven leads refused as "outside your area" in five minutes,
+ * every one of them in a town he was allocated, because he spelled it the
+ * other way.
+ *
+ * The folds are the ones romanised Indian names actually vary on: w/v, z/j,
+ * ph/f, a doubled vowel (ee/i, oo/u), an aspirate's h (bh, kh, th, sh…), the
+ * schwa — the inherent `a` written in one spelling and dropped in the other —
+ * and a doubled letter. The first letter is kept as it is, so "Alibag" does
+ * not lose its A.
+ *
+ * IT IS NEVER A KEY ANYTHING IS STORED UNDER. It is a second try where the
+ * real key found nothing, and only an answer that is the ONE place under that
+ * state is taken — see `only` in `place-tree.ts`.
+ */
+export function placeSoundKey(raw: string | null | undefined): string {
+  let s = placeKey(raw);
+  if (!s) return "";
+  s = s
+    .replace(/ph/g, "f")
+    .replace(/ck/g, "k")
+    .replace(/w/g, "v")
+    .replace(/z/g, "j")
+    .replace(/q/g, "k")
+    .replace(/ee/g, "i")
+    .replace(/oo/g, "u")
+    .replace(/([bcdgjklmnprstv])h/g, "$1");
+  s = s[0] + s.slice(1).replace(/a/g, "");
+  return s.replace(/(.)\1+/g, "$1");
+}

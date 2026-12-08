@@ -12922,6 +12922,12 @@ export const erpPurchases = pgTable(
     /** null | Received | Bill Not Received. */
     billReceived: text("bill_received"),
     billNumber: text("bill_number"),
+    /**
+     * The date printed on the SUPPLIER'S invoice. Not `purchase_date`, which is
+     * when the goods came, and never filled from it: null means nobody has read
+     * the date off the invoice, and the screens say "Not Available".
+     */
+    billDate: date("bill_date"),
     notes: text("notes"),
     remark: text("remark"),
     godownId: text("godown_id")

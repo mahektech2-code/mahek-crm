@@ -352,7 +352,14 @@ export type LeadPlacement =
        * it — the district he picked, as ids. Absent whenever the ordinary
        * placement (`placeShopsNow`) will put the row where it belongs.
        */
-      filedUnder?: { district: string; stateId: string; districtId: string };
+      filedUnder?: {
+        district: string;
+        stateId: string;
+        districtId: string;
+        /** The town and area too, where a near spelling of one of his towns placed it. */
+        cityId?: string;
+        areaId?: string;
+      };
     }
   | { ok: false; reason: "no_area" | "outside"; areas: string[] };
 
@@ -442,9 +449,8 @@ export function placeNewLead(
      anywhere else, the one state a town name like "Nagpur" unambiguously means. */
   /* The town the row will be written with — a handset lead falls back from its
      city to its area — because that is what `placeShopsNow` places it by. */
-  const onTree = index
-    ? treeNamesFor(index, { state, city: place.city?.trim() || place.area?.trim() || null })
-    : null;
+  const typedTown = place.city?.trim() || place.area?.trim() || null;
+  const onTree = index ? treeNamesFor(index, { state, city: typedTown }) : null;
   if (!state && onTree?.state) state = onTree.state;
 
   if (!territories.length) {
@@ -461,6 +467,46 @@ export function placeNewLead(
     town: onTree?.town ?? null,
   };
   if (territories.some((t) => matchesTerritory(t, resolved))) return { ok: true, state };
+
+  /*
+   * A NEAR SPELLING OF ONE OF HIS TOWNS IS THAT TOWN.
+   *
+   * The tree's key folds case and punctuation, not transliteration, so a
+   * salesman allocated Malwan who typed Malvan — standing in Malwan — was
+   * refused as outside his area: eleven leads in five minutes on 8 Dec 2026,
+   * every one in a town he was given. The loose match (`placeSoundKey`, then a
+   * single slipped letter on a long name) is asked only after the exact one
+   * failed, is taken only where it is the one place in the state, and only
+   * where that place is HIS — a near spelling of somebody else's town falls
+   * through to the rules below exactly as an unknown town did.
+   *
+   * It is FILED on the town it matched, because the nightly typed pass reads
+   * the exact key only and would leave the row at its state, outside a town
+   * allocation — the lead let in here would vanish from his handset on the
+   * next pull. The typed text stays in `city`, as he wrote it.
+   */
+  if (index && state) {
+    const loose = treeNamesFor(index, { state, city: typedTown }, { looseSpelling: true });
+    const placedFurther =
+      (!!loose.ids.city && loose.ids.city !== onTree?.ids.city) ||
+      (!!loose.ids.area && loose.ids.area !== onTree?.ids.area);
+    if (placedFurther && loose.ids.state && loose.ids.district && loose.district) {
+      const nearly: MatchPlace = { ...resolved, district: loose.district, town: loose.town };
+      if (territories.some((t) => matchesTerritory(t, nearly))) {
+        return {
+          ok: true,
+          state,
+          filedUnder: {
+            district: loose.district,
+            stateId: loose.ids.state,
+            districtId: loose.ids.district,
+            ...(loose.ids.city ? { cityId: loose.ids.city } : {}),
+            ...(loose.ids.area ? { areaId: loose.ids.area } : {}),
+          },
+        };
+      }
+    }
+  }
 
   /*
    * A TOWN THE TREE HAS NEVER HEARD OF, IN A DISTRICT THAT IS HIS.
@@ -504,4 +550,63 @@ export function placeNewLead(
     reason: "outside",
     areas: [...new Set(territories.map(territoryLabel))].sort((a, b) => a.localeCompare(b)),
   };
+}
+
+/**
+ * WHERE THE PIN PUTS A LEAD, when the town he typed could not place it.
+ *
+ * The phone records where the shop is on every lead it raises, and Ola can say
+ * which town that is (`matchPinPlace` puts the answer on our tree). A typed
+ * town is the salesman's word and a valid one stands — he may pick any town of
+ * his, whatever the pin says. This is only the second chance a lead gets
+ * before it is refused: a typed town that matched nothing of his, a pin that
+ * is.
+ *
+ * Accepted only where the pin's place is one of HIS — the same
+ * `matchesTerritory` every other path uses — and FILED on that place, because
+ * the nightly typed pass would otherwise leave the row at its state and the
+ * book would drop the lead the gate just let in.
+ */
+export function placeLeadAtPin(
+  territories: Territory[],
+  pin: {
+    names: { state: string | null; district: string | null; town: string | null };
+    ids: { state?: string; district?: string; city?: string; area?: string };
+  },
+): LeadPlacement | null {
+  const { names, ids } = pin;
+  if (!ids.state || !ids.district || !names.district || !names.state) return null;
+  const at: MatchPlace = { state: names.state, district: names.district, town: names.town };
+  if (!territories.some((t) => matchesTerritory(t, at))) return null;
+  return {
+    ok: true,
+    state: names.state,
+    filedUnder: {
+      district: names.district,
+      stateId: ids.state,
+      districtId: ids.district,
+      ...(ids.city ? { cityId: ids.city } : {}),
+      ...(ids.area ? { areaId: ids.area } : {}),
+    },
+  };
+}
+
+/**
+ * WHETHER A PIN MAY SAY WHERE A SHOP IS — accurate enough, and taken close
+ * enough to the act. The phone sends its LATEST known fix rather than waiting
+ * for a new one, so a reading from the road ten kilometres back arrives looking
+ * exactly like one taken at the counter; only its accuracy and age tell them
+ * apart, and a reading that does not say both is not trusted.
+ */
+export function pinTrusted(
+  pin: { lat?: number | null; lng?: number | null },
+  reading: { accuracyM?: number | null; ageSeconds?: number | null } | null | undefined,
+  limits: { maxAccuracyM: number; maxAgeMinutes: number },
+): boolean {
+  if (typeof pin.lat !== "number" || typeof pin.lng !== "number") return false;
+  if (!Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return false;
+  const acc = reading?.accuracyM;
+  const age = reading?.ageSeconds;
+  if (typeof acc !== "number" || typeof age !== "number") return false;
+  return acc <= limits.maxAccuracyM && age >= 0 && age <= limits.maxAgeMinutes * 60;
 }

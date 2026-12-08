@@ -1141,6 +1141,25 @@ export async function orderSameAsReport(shape: OrderDuplicateShape, toId: string
   }
 }
 
+/* ---------------------------------------------------------------- place at */
+
+/**
+ * WHICH TOWN THIS IS, from where the phone stands — the office reverse-geocodes
+ * it and answers in our place tree's spelling. NOT QUEUED and never required:
+ * the lead and shop forms ask it as they open, and with no answer they simply
+ * offer his areas to pick from.
+ */
+export async function placeAt(
+  lat: number,
+  lng: number,
+): Promise<{ ok: true; place: import('../engines/lead-areas').PinPlace | null } | { ok: false; error: string }> {
+  try {
+    return await request('/api/mbos/place-at', { method: 'POST', body: JSON.stringify({ lat, lng }), timeoutMs: 10_000 });
+  } catch (e) {
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No answer.' };
+  }
+}
+
 /* -------------------------------------------------------- customer account */
 
 /**
