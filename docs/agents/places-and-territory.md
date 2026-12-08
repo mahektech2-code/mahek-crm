@@ -286,10 +286,27 @@ this number". That was Kudal, Kankavli and Malvan in Sindhudurg on 7 Dec 2026,
 31 leads in six minutes. `setWorkingTerritories` now calls
 `ensureTerritoryPlaces`, which creates any missing state › district › town
 node, found by key under its parent. `npm run jobs -- territory-places-backfill`
-does the same for allocations made before it, then runs the typed pass. A
-SPELLING the salesman types that folds to a different key ("Kankavali" for
-an allocated "Kankavli") is still outside — `placeKey` folds case and
-punctuation, not transliteration.
+does the same for allocations made before it, then runs the typed pass.
+
+**A NEAR SPELLING OF ONE OF HIS TOWNS IS THAT TOWN.** `placeKey` folds case
+and punctuation, not transliteration, so on 8 Dec 2026 a salesman allocated
+Malwan, Kankavli and Ratnagiri had eleven leads refused in five minutes for
+typing Malvan, Kankavali and Ratnagirl — standing in those towns. The lead
+gate now asks the tree a second time with `looseSpelling` (`only` in
+`place-tree.ts`): the same name as it sounds (`placeSoundKey` — w/v, ph/f,
+ee/i, oo/u, an aspirate's h, the schwa `a`, doubled letters), then one
+slipped letter on a sounded name of six or more. Each tier is asked only
+where the one before found NOTHING (an exact key with two hits is ambiguity,
+not a typo), takes only the ONE node of that kind in the state, and is
+accepted only where that node is one of HIS — a near spelling of somebody
+else's town falls through to the district rule as an unknown town did. The
+lead is FILED on the town it matched (`filedUnder.cityId`, `place_source =
+'field'`), because the nightly typed pass matches exact keys only and would
+otherwise leave the row at its state, outside his town allocation, gone from
+his handset on the next pull. The loose match is deliberately NOT in that
+nightly pass: its rows land in every list's filters, and a wrong guess there
+is silent. Refused leads already on phones go through on their own — the
+handset resends refusals every three hours and the server judges them afresh.
 
 **AND NO TERRITORY STILL KEEPS THE SHOPS HE OPENED.** `customerIdsInScope`
 short-circuited to `[]` before the creator clause was built, so a salesman with

@@ -361,3 +361,71 @@ test("a town the tree places is placed by the tree, with nothing to file", () =>
   const thane: Territory[] = [{ kind: "district", value: "Thane", parent: "Maharashtra" }];
   assert.deepEqual(placeNewLead(thane, { city: "Kalyan", district: "Thane" }, false, TREE), { ok: true, state: "Maharashtra" });
 });
+
+/* ------------------------------------------- a near spelling of his own town */
+
+/** Sindhudurg and Ratnagiri as the tree holds them, with Pen and Pune beside. */
+const KONKAN = indexPlaces([
+  node("mh", "state", "Maharashtra", null),
+  node("sd", "district", "Sindhudurg", "mh"),
+  node("sd-malwan", "city", "Malwan", "sd"),
+  node("sd-kankavli", "city", "Kankavli", "sd"),
+  node("sd-kudal", "city", "Kudal", "sd"),
+  node("rt", "district", "Ratnagiri", "mh"),
+  node("rt-ratnagiri", "city", "Ratnagiri", "rt"),
+  node("rg", "district", "Raigad", "mh"),
+  node("rg-pen", "city", "Pen", "rg"),
+  node("pu", "district", "Pune", "mh"),
+  node("pu-pune", "city", "Pune", "pu"),
+]);
+const PRASHANT: Territory[] = [
+  { kind: "town", value: "Malwan", parent: townParent("Sindhudurg", "Maharashtra") },
+  { kind: "town", value: "Kankavli", parent: townParent("Sindhudurg", "Maharashtra") },
+  { kind: "town", value: "Ratnagiri", parent: townParent("Ratnagiri", "Maharashtra") },
+  { kind: "town", value: "Pen", parent: townParent("Raigad", "Maharashtra") },
+];
+
+test("A NEAR SPELLING OF ONE OF HIS TOWNS is let in and filed on that town", () => {
+  /* 8 Dec 2026: eleven leads refused in five minutes, each in a town he was
+     given, each spelled the other way. */
+  assert.deepEqual(placeNewLead(PRASHANT, { city: "Malvan" }, false, KONKAN), {
+    ok: true,
+    state: "Maharashtra",
+    filedUnder: { district: "Sindhudurg", stateId: "mh", districtId: "sd", cityId: "sd-malwan" },
+  });
+  for (const typed of ["Kankavali", "Kankawali", "kankavli "]) {
+    const placed = placeNewLead(PRASHANT, { city: typed }, false, KONKAN);
+    assert.equal(placed.ok, true, typed);
+  }
+  /* One slipped letter on a long name. */
+  const typo = placeNewLead(PRASHANT, { city: "Ratnagirl" }, false, KONKAN);
+  assert.equal(typo.ok && typo.filedUnder?.cityId, "rt-ratnagiri");
+});
+
+test("the exact spelling still places by the tree, with nothing to file", () => {
+  assert.deepEqual(placeNewLead(PRASHANT, { city: "Malwan" }, false, KONKAN), { ok: true, state: "Maharashtra" });
+});
+
+test("a near spelling of a town that is NOT his is still outside", () => {
+  /* Kudal is in his district's tree but not in his towns. */
+  assert.equal(placeNewLead(PRASHANT, { city: "Kudaal" }, false, KONKAN).ok, false);
+  /* Puna is near Pune, which he was not given — and never near Pen. */
+  assert.equal(placeNewLead(PRASHANT, { city: "Puna" }, false, KONKAN).ok, false);
+});
+
+test("a short name is not forgiven a slipped letter", () => {
+  /* "Pene" sounds as pene, one letter from Pune; four letters are two towns. */
+  assert.equal(placeNewLead(PRASHANT, { city: "Pene" }, false, KONKAN).ok, false);
+});
+
+test("a loose spelling that sounds like two places is no answer", () => {
+  const twins = indexPlaces([
+    node("mh", "state", "Maharashtra", null),
+    node("d1", "district", "One", "mh"),
+    node("c1", "city", "Malwan", "d1"),
+    node("d2", "district", "Two", "mh"),
+    node("c2", "city", "Malvaan", "d2"),
+  ]);
+  const both: Territory[] = [{ kind: "town", value: "Malwan", parent: townParent("One", "Maharashtra") }];
+  assert.equal(placeNewLead(both, { city: "Malvan" }, false, twins).ok, false);
+});
