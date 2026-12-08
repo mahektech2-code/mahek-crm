@@ -280,6 +280,27 @@ describe("MBOS's own location service", () => {
   });
 });
 
+test("the phone's sound and network are read, and an older build's silence is left out", async () => {
+  const { readDeviceState, readPhoneReading } = await import("./device-state");
+  const s = readDeviceState({ ringerMode: "silent", dnd: true, network: "cellular", cellGen: "4G", signalLevel: 3, carrier: "Jio" });
+  assert.equal(s.ringerMode, "silent");
+  assert.equal(s.dnd, true);
+  assert.equal(s.network, "cellular");
+  assert.equal(s.cellGen, "4G");
+  assert.equal(s.signalLevel, 3);
+  assert.equal(s.carrier, "Jio");
+  const old = readDeviceState({ batteryPercent: 50 });
+  assert.equal("ringerMode" in old, false);
+  assert.equal("network" in old, false);
+  assert.equal(readDeviceState({ ringerMode: "loud", signalLevel: 9, network: "carrier-pigeon" }).ringerMode, undefined);
+
+  const now = Date.parse("2026-12-08T10:00:00Z");
+  assert.equal(readPhoneReading({ at: now }, now), null, "a reading with nothing in it is not a reading");
+  assert.equal(readPhoneReading({ at: now + 3_600_000, batteryPercent: 40 }, now), null, "an hour in the future is a wrong clock");
+  const r = readPhoneReading({ at: now - 60_000, batteryPercent: 40, ringer: "vibrate", dnd: false }, now);
+  assert.equal(r?.batteryPercent, 40);
+  assert.equal(r?.ringer, "vibrate");
+});
 
 describe("the record outbox on the phone", () => {
   test("absent count, nothing stored — this build cannot say", () => {

@@ -37,8 +37,11 @@
 set -euo pipefail
 
 APP_DIR=${APP_DIR:-/opt/mahekone}
-KEEP_LOCAL_DAYS=7             # nightly dumps kept on the droplet
-KEEP_LOCAL_INTRADAY_DAYS=2    # daytime dumps kept on the droplet
+# The droplet's copies are a convenience, not the backup: R2 is. At 7 and 2
+# they came to about 30 dumps of ~650 MB on a 24 GB disk, which filled it on
+# 28 Nov 2026, and every backup after that failed, including the upload.
+KEEP_LOCAL_DAYS=3             # nightly dumps kept on the droplet
+KEEP_LOCAL_INTRADAY_DAYS=1    # daytime dumps kept on the droplet
 KEEP_REMOTE_DAYS=30           # R2 daily/
 KEEP_REMOTE_INTRADAY_DAYS=7   # R2 intraday/
 KEEP_REMOTE_MONTHLY_DAYS=400  # R2 monthly/
@@ -202,6 +205,17 @@ if [ "$MODE" = "verify" ]; then
 fi
 
 # ===================================================================== dump
+# Old local dumps go BEFORE this one is written, as well as after. Swept only
+# at the end, a full disk stopped every run before it got there, so the disk
+# could never empty itself again.
+sweep_local() {
+  for pat in 'mahekone_*' 'db-*'; do
+    find "${APP_DIR}/backups" -name "${pat}_intraday.sql.gz" -mtime "+${KEEP_LOCAL_INTRADAY_DAYS}" -delete
+    find "${APP_DIR}/backups" -name "${pat}.sql.gz" ! -name '*_intraday.sql.gz' -mtime "+${KEEP_LOCAL_DAYS}" -delete
+  done
+}
+sweep_local
+
 STAMP=$(date +%Y-%m-%d_%H%M)
 if [ "$MODE" = "intraday" ]; then FILE="mahekone_${STAMP}_intraday.sql.gz"; else FILE="mahekone_${STAMP}.sql.gz"; fi
 LOCAL="${APP_DIR}/backups/${FILE}"
@@ -319,10 +333,7 @@ else
   log "WARNING: R2 not configured — this backup exists ONLY on the droplet"
 fi
 
-for pat in 'mahekone_*' 'db-*'; do
-  find "${APP_DIR}/backups" -name "${pat}_intraday.sql.gz" -mtime "+${KEEP_LOCAL_INTRADAY_DAYS}" -delete
-  find "${APP_DIR}/backups" -name "${pat}.sql.gz" ! -name '*_intraday.sql.gz' -mtime "+${KEEP_LOCAL_DAYS}" -delete
-done
+sweep_local
 
 REASON="pg_dump failed for:${FAILED_DBS} (mahekone itself was backed up)"
 [ -z "$FAILED_DBS" ]

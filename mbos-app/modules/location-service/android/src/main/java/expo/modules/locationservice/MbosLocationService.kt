@@ -177,6 +177,7 @@ class MbosLocationService : Service() {
     store.recordStart(now)
     requestUpdates(store)
     startBeating()
+    startReading()
     /* The day is open: what he is doing (Activity Recognition) is wanted for
        every reading, and the home fence is redrawn in case a reboot or an
        update cleared it. Both are courtesies and neither can stop the trail. */
@@ -201,6 +202,7 @@ class MbosLocationService : Service() {
 
   override fun onDestroy() {
     stopBeating()
+    stopReading()
     /* The day closed: what he does now is nobody's business. The FENCE stays
        drawn — it records crossings, not a trail, and the office only counts
        the ones inside a punched-in day. */
@@ -410,7 +412,10 @@ class MbosLocationService : Service() {
          reading and never in its id. */
       @Suppress("DEPRECATION")
       val mocked = if (Build.VERSION.SDK_INT >= 31) location.isMock else location.isFromMockProvider
-      store.keep(location.time, location.latitude, location.longitude, accuracy, mocked, store.activityAt(location.time))
+      /* The provider's own speed, where it has one — beside the reading and
+         never in its id, like the two above. */
+      val speed = if (location.hasSpeed()) location.speed else null
+      store.keep(location.time, location.latitude, location.longitude, accuracy, mocked, store.activityAt(location.time), speed)
     } catch (e: Throwable) {
       Log.w(TAG, "could not record a fix: ${e.javaClass.simpleName}")
     }
@@ -478,6 +483,56 @@ class MbosLocationService : Service() {
   }
 
   private fun heartbeatEveryMs(): Long = 60_000L
+
+  /* ------------------------------------------------- readings of the phone */
+
+  /**
+   * THE PHONE ITSELF, READ ON ITS OWN CADENCE WHILE THE DAY IS OPEN.
+   *
+   * Battery, network, signal, sound and Do Not Disturb, once a minute by
+   * default (`mbos.location.phoneReadingEverySeconds`), into `FixStore` and up
+   * with the next post. It runs ONLY inside this service, so only between the
+   * check-in and the check-out — the same "not one second either side" the
+   * trail keeps — and it goes on through a stretch with no signal, which is
+   * the stretch it most exists to explain.
+   *
+   * A second Handler chain on the main looper rather than a branch of the
+   * heartbeat: the heartbeat's minute is a watchdog's and must not move when
+   * the office changes how often it wants readings. Like the heartbeat it is
+   * never allowed to throw, and a reading that fails costs that one reading.
+   */
+  private var reading = false
+
+  private fun startReading() {
+    /* The first reading at once, so a check-in has one before the minute is
+       up; `removeCallbacks` first, so a repeated start never runs two chains. */
+    beat.removeCallbacks(sampler)
+    reading = true
+    beat.post(sampler)
+  }
+
+  private fun stopReading() {
+    reading = false
+    beat.removeCallbacks(sampler)
+  }
+
+  private val sampler = object : Runnable {
+    override fun run() {
+      if (!reading) return
+      var every = 60_000L
+      try {
+        val store = FixStore.of(this@MbosLocationService)
+        every = store.readingEveryMs()
+        if (store.wanted(System.currentTimeMillis())) {
+          store.keepReading(PhoneState.read(this@MbosLocationService))
+        }
+      } catch (e: Throwable) {
+        Log.w(TAG, "could not read the phone: ${e.javaClass.simpleName}")
+      } finally {
+        if (reading) beat.postDelayed(this, every)
+      }
+    }
+  }
 
   private fun silenceMs(store: FixStore): Long {
     /* Six of the configured ask interval, floored at two minutes. The floor is

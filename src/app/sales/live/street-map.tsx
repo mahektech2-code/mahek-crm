@@ -627,6 +627,7 @@ export function StreetMap({
   selectedId,
   apiKey,
   keysSpent,
+  speeding,
 }: {
   day: string;
   rows: LastKnown[];
@@ -656,6 +657,12 @@ export function StreetMap({
    * looking for a configuration mistake they did not make.
    */
   keysSpent: boolean;
+  /**
+   * Stretches to draw over the trail in orange — the day screen's speeding
+   * spells, each a `[lng, lat]` path. Absent on the Live map, which shows the
+   * team and not one man's driving.
+   */
+  speeding?: [number, number][][];
 }) {
   const host = React.useRef<HTMLDivElement | null>(null);
   const map = React.useRef<maplibregl.Map | null>(null);
@@ -782,7 +789,8 @@ export function StreetMap({
    * so a Satellite switch draws what is on screen now rather than what was on
    * screen at nine o'clock.
    */
-  const frame = React.useRef({ pinned, trails, marks, visits, stops, points });
+  const highlights = speeding ?? [];
+  const frame = React.useRef({ pinned, trails, marks, visits, stops, points, highlights });
   /** Whose trail has a source and layers on the map — see `lib/map-layers.ts`. */
   const drawnTrails = React.useRef<string[]>([]);
   /** Read by the marker rebuild, which has to put the ring back where it was. */
@@ -809,10 +817,11 @@ export function StreetMap({
     `m${marks.length}`,
     `v${visits.length}`,
     `s${stops.length}`,
+    `h${highlights.map((h) => h.length).join(",")}`,
   ].join("~");
 
   React.useEffect(() => {
-    frame.current = { pinned, trails, marks, visits, stops, points };
+    frame.current = { pinned, trails, marks, visits, stops, points, highlights };
     redraw.current?.();
     /* The signature IS the dependency — see its own note. The arrays it is
        built from change identity every render and say nothing by doing so. */
@@ -1188,7 +1197,7 @@ export function StreetMap({
       }
 
       function drawEverything() {
-        const { trails, marks, visits, stops } = frame.current;
+        const { trails, marks, visits, stops, highlights } = frame.current;
 
         /* MapLibre's compact attribution starts EXPANDED, and stays that way
            until the map is DRAGGED — that is the only event its minimiser
@@ -1435,6 +1444,25 @@ export function StreetMap({
         /* Where a trail stood still — a bigger, hollow ring rather than the
            activity dot above, so a stop reads as "paused here" and not as a
            third kind of visit. */
+        /* Over the speed limit, drawn on top of the trail in orange so the
+           stretch reads as part of the route and not a second one. */
+        const speedingData: GeoJSON.FeatureCollection = {
+          type: "FeatureCollection",
+          features: highlights
+            .filter((path) => path.length > 1)
+            .map((path) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: path } })),
+        };
+        upsert("speeding", speedingData, () => {
+          built.addSource("speeding", { type: "geojson", data: speedingData });
+          built.addLayer({
+            id: "speeding",
+            type: "line",
+            source: "speeding",
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": "#FF7A59", "line-width": 7, "line-opacity": 0.95 },
+          });
+        });
+
         upsert("dwells", dwellFeatureCollection(stops), () => {
           built.addSource("dwells", {
             type: "geojson",

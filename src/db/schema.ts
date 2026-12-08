@@ -6769,6 +6769,19 @@ export const mbosDevices = pgTable(
     deviceStateAt: timestamp("device_state_at", { withTimezone: true }),
 
     /**
+     * WHETHER A CALL WOULD REACH HIM, and what the phone was connected to, as of
+     * `device_state_at`. The day's history of the same readings is
+     * `mbos_phone_readings`; these are the latest, for the header and the team
+     * list. Null: a build too old to say.
+     */
+    ringerMode: text("ringer_mode"),
+    dnd: boolean("dnd"),
+    network: text("network"),
+    cellGen: text("cell_gen"),
+    signalLevel: integer("signal_level"),
+    carrier: text("carrier"),
+
+    /**
      * WHETHER THE BACKGROUND MACHINERY IS ACTUALLY RUNNING.
      *
      * Two things keep a handset reporting with the app shut: the location
@@ -10439,6 +10452,15 @@ export const mbosPositions = pgTable(
     mocked: boolean("mocked"),
     /** What Activity Recognition said he was doing: `still`, `walking`, `in_vehicle`… Null: not known. */
     activity: text("activity"),
+    /**
+     * The phone's own speed for this fix, metres a second — Android's
+     * `Location.getSpeed()`, Doppler from the satellites, which is far steadier
+     * than distance over time between two fixes a few metres wrong each. A
+     * property of the READING, like accuracy, and so never part of the id. Null:
+     * the fix carried none, or a build too old to send it — the speeding rule
+     * then measures between fixes instead (`lib/engines/trip-motion.ts`).
+     */
+    speedMps: doublePrecision("speed_mps"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -10458,6 +10480,65 @@ export const mbosPositions = pgTable(
      * cannot reintroduce the damage while it waits to be updated.
      */
     uniqueIndex("mbos_positions_fix_key").on(t.userId, t.at, t.lat, t.lng),
+  ],
+);
+
+/**
+ * WHAT THE PHONE ITSELF WAS DOING, minute by minute, while he was working.
+ *
+ * Battery, whether it was charging, the network and how strong it was, the
+ * carrier, and whether calls could reach him — ring, vibrate, silent or Do Not
+ * Disturb. `mbos_devices` holds only the LATEST of these, which answers "what
+ * now" and nothing about the day: it cannot say the battery died at four, that
+ * the trail has a hole because there was no signal from two till three, or that
+ * the phone sat on silent through the hour a manager kept ringing.
+ *
+ * A SIBLING OF THE TRAIL, NEVER A FIELD INSIDE A FIX. A position's id is its own
+ * reading (`at|lat|lng`) and folding a changing value into the row is how a
+ * redelivered batch stops deduplicating — see `docs/agents/location-tracking.md`.
+ * The phone samples these on a clock of its own (`mbos.location.phoneReadingEverySeconds`)
+ * and KEEPS sampling with no signal, so the readings from a dead zone arrive late
+ * and are still the truth about it; `received_at` beside `at` is what says so.
+ *
+ * ONLY INSIDE A WORKING DAY, and the positions route is the one place that writes
+ * them, after the same session check the trail passes. A phone's battery after
+ * check-out is somebody's evening.
+ *
+ * One row per person per instant: the unique key is what makes a redelivered
+ * batch harmless, and an old build's battery-only report is folded to one row a
+ * minute on the same key.
+ */
+export const mbosPhoneReadings = pgTable(
+  "mbos_phone_readings",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    deviceId: text("device_id"),
+    /** When the PHONE read it — its clock, like a fix's. */
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    /** When it reached the office. Far apart from `at` means it was read with no signal. */
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    batteryPercent: integer("battery_percent"),
+    batteryCharging: boolean("battery_charging"),
+    /** `wifi`, `cellular` or `none`. */
+    network: text("network"),
+    /** `2G`…`5G`, from the cell the phone was on. */
+    cellGen: text("cell_gen"),
+    /** 0–4, Android's own bars. */
+    signalLevel: integer("signal_level"),
+    carrier: text("carrier"),
+    /** `normal`, `vibrate` or `silent`. */
+    ringer: text("ringer"),
+    /** Do Not Disturb on — calls are held whatever the ringer says. */
+    dnd: boolean("dnd"),
+    /** True where the office made this row from an old build's battery report rather than the phone sampling it. */
+    fromDeviceState: boolean("from_device_state").notNull().default(false),
+  },
+  (t) => [
+    index("mbos_phone_readings_user_at_idx").on(t.userId, t.at),
+    uniqueIndex("mbos_phone_readings_user_at_key").on(t.userId, t.at),
   ],
 );
 

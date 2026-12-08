@@ -3,6 +3,7 @@ import {
   LocationService,
   type NativeFix,
   type NativeHomeEvent,
+  type NativeReading,
   type NativeServiceState,
 } from '../../modules/location-service';
 import { agoOrNull, countOrNull } from '../engines/capture';
@@ -303,6 +304,47 @@ export async function nativeDeviceFacts(): Promise<{ devOptionsOn: boolean | nul
 export async function integrityToken(nonce: string, cloudProject: number): Promise<{ token: string | null; error: string | null } | null> {
   if (!on || !LocationService!.integrityToken) return null;
   return LocationService!.integrityToken(nonce, cloudProject).catch(() => ({ token: null, error: 'bridge' }));
+}
+
+/* ------------------------------------------------------ phone readings
+ * Battery, network, signal, sound and Do Not Disturb, sampled by the service
+ * on its own cadence while the day is open. Every function answers null,
+ * false or [] on a build whose native half predates them — the JS that calls
+ * them goes over the air first.
+ */
+
+export type { NativeReading };
+
+/** How often the service reads the phone. Floored natively at 15 seconds. */
+export async function setReadingEvery(seconds: number): Promise<boolean> {
+  if (!on || !LocationService!.setReadingEvery) return false;
+  try {
+    return (await LocationService!.setReadingEvery(seconds)) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The oldest readings the service holds — and NOTHING is deleted by reading. */
+export async function drainReadings(limit: number): Promise<NativeReading[]> {
+  if (!on || !LocationService!.drainReadings) return [];
+  try {
+    const rows = await LocationService!.drainReadings(limit);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+/** These reached the office; the service may let them go. */
+export async function forgetReadings(ats: number[]): Promise<void> {
+  if (!on || !LocationService!.forgetReadings || ats.length === 0) return;
+  try {
+    await LocationService!.forgetReadings(ats);
+  } catch {
+    /* Sent again next time; the office keys a reading on its instant, so a
+       repeat is one ignored insert. */
+  }
 }
 
 /* ------------------------------------------------------- the outbox courier */

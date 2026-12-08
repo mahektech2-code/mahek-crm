@@ -3973,6 +3973,15 @@ export type LastKnown = {
   connectionType: string | null;
   batteryPercent: number | null;
   batteryCharging: boolean | null;
+  /** Whether a call would ring — `normal`, `vibrate`, `silent` — as of `deviceStateAt`. Null: a build too old to say. */
+  ringerMode: string | null;
+  /** Do Not Disturb on: calls are held whatever the ringer says. */
+  dnd: boolean | null;
+  /** `wifi`, `cellular` or `none`, with the cell's generation, bars (0–4) and carrier. */
+  network: string | null;
+  cellGen: string | null;
+  signalLevel: number | null;
+  carrier: string | null;
   /**
    * When the three readings above were taken — NOT when they were drawn.
    *
@@ -4183,6 +4192,12 @@ export async function lastKnownPositionsFor(
            dev.connection_type as "connectionType",
            dev.battery_percent as "batteryPercent",
            dev.battery_charging as "batteryCharging",
+           dev.ringer_mode as "ringerMode",
+           dev.dnd as "dnd",
+           dev.network as "network",
+           dev.cell_gen as "cellGen",
+           dev.signal_level as "signalLevel",
+           dev.carrier as "carrier",
            dev.device_state_at as "deviceStateAt",
            dev.last_seen_at as "lastHeardAt",
            dev.queued_positions as "queuedPositions",
@@ -4221,6 +4236,10 @@ export type TrackPoint = {
   lng: number;
   at: Date;
   accuracyM: number | null;
+  /** The phone's own speed, m/s — `trackForDay` only; the thinned team read leaves it out. */
+  speedMps?: number | null;
+  /** Activity Recognition's word for the fix — `trackForDay` only. */
+  activity?: string | null;
   /** Set on the points that are a visit rather than a plain fix. */
   place: string | null;
 };
@@ -4255,12 +4274,14 @@ export async function trackForDay(salesmanId: string, day: string): Promise<Trac
   if (scope.salesmanIds !== null && !scope.salesmanIds.includes(salesmanId)) return [];
 
   const rows = (await db.execute<TrackPoint>(sql`
-    select p.lat, p.lng, p.at, p.accuracy_m as "accuracyM", null::text as place
+    select p.lat, p.lng, p.at, p.accuracy_m as "accuracyM", null::text as place,
+           p.speed_mps as "speedMps", p.activity
       from mbos_positions p
      where p.user_id = ${salesmanId}
        and (p.at ${IST_DAY})::date = ${day}::date
     union all
-    select v.check_in_lat, v.check_in_lng, v.check_in_at, v.check_in_accuracy_m, ${shopNameSql("c")}
+    select v.check_in_lat, v.check_in_lng, v.check_in_at, v.check_in_accuracy_m, ${shopNameSql("c")},
+           null::double precision, null::text
       from mbos_visits v
       join customers c on c.id = v.customer_id
      where v.salesman_id = ${salesmanId}

@@ -2281,6 +2281,17 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE positions ADD COLUMN activity TEXT;`,
   ],
 
+  /*
+   * HOW FAST HE WAS GOING WHEN EACH READING WAS TAKEN, in metres a second —
+   * the provider's own figure, NULL where it had none. It rides beside the
+   * reading like accuracy does and never in its id. The office uses it for a
+   * trip's top speed and for the stretches over the speeding limit, where
+   * working speed out from two fixes would turn GPS jitter into 90 km/h.
+   */
+  [
+    `ALTER TABLE positions ADD COLUMN speedMps REAL;`,
+  ],
+
 ];
 
 /**

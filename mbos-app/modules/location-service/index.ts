@@ -38,6 +38,25 @@ export type NativeFix = {
   mocked?: boolean | null;
   /** Activity Recognition's state when it was taken; absent where unknown. */
   activity?: string | null;
+  /** The provider's speed in m/s; absent from a build before the readings APK. */
+  speedMps?: number | null;
+};
+
+/**
+ * One reading of the phone itself — battery, network, signal, sound, Do Not
+ * Disturb — taken by the service on its own cadence. The shape is the wire's,
+ * `readings[]` on the positions post; see `engines/phone-conditions.ts`.
+ */
+export type NativeReading = {
+  at: number;
+  batteryPercent?: number;
+  batteryCharging?: boolean;
+  network?: 'wifi' | 'cellular' | 'none';
+  cellGen?: '2G' | '3G' | '4G' | '5G';
+  signalLevel?: number;
+  carrier?: string;
+  ringer?: 'normal' | 'vibrate' | 'silent';
+  dnd?: boolean;
 };
 
 export type NativeServiceState = {
@@ -108,6 +127,18 @@ export type NativeLocationServiceModule = {
   noteAppSync?(): Promise<boolean>;
   /** Is the courier posting right now? */
   courierBusy?(): Promise<boolean>;
+  /*
+   * PHONE READINGS. OPTIONAL for the same reason as the four above: the JS
+   * ships over the air before the APK, and a build without them simply has no
+   * readings to drain. `setReadingEvery` is its own call rather than a ninth
+   * argument on `start`, because Expo refuses a call whose argument count does
+   * not match — an over-the-air bundle passing nine to an APK expecting eight
+   * would stop the trail starting at all.
+   */
+  setReadingEvery?(seconds: number): Promise<boolean>;
+  drainReadings?(limit: number): Promise<NativeReading[]>;
+  /** The `at` of each reading that reached the office. */
+  forgetReadings?(ats: number[]): Promise<boolean>;
 };
 
 /** A crossing of the home circle, as the OS reported it. */

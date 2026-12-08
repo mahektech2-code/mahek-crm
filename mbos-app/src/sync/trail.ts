@@ -16,7 +16,10 @@ import type { CaptureMode } from '../engines/oem-keepalive';
 import {
   available as serviceAvailable,
   drainFixes,
+  drainReadings,
   forgetFixes,
+  forgetReadings,
+  setReadingEvery,
   serviceState,
   setServiceCredentials,
   startService,
@@ -25,6 +28,7 @@ import {
   type ServiceState,
 } from '../native/location-service';
 import { chooseSender } from '../engines/upload';
+import { speedFrom } from '../engines/phone-conditions';
 import {
   BASE,
   accessToken,
@@ -98,7 +102,7 @@ if (isRunningInExpoGo()) {
     .catch(() => undefined);
 }
 
-type Row = { id: string; at: number; lat: number; lng: number; accuracyM: number | null; mocked?: number | null; activity?: string | null };
+type Row = { id: string; at: number; lat: number; lng: number; accuracyM: number | null; mocked?: number | null; activity?: string | null; speedMps?: number | null };
 
 /**
  * The id IS the reading.
@@ -136,10 +140,14 @@ async function store(
   at: number,
   mocked: boolean | null = null,
   activity: string | null = null,
+  speedMps: number | null = null,
 ): Promise<void> {
+  /* The speed rides beside the reading like accuracy does, and never in its
+     id: two deliveries of one fix with different speed figures are still one
+     fix. */
   await run(
-    'INSERT OR IGNORE INTO positions (id, at, lat, lng, accuracyM, mocked, activity) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [fixId(at, lat, lng), at, lat, lng, accuracyM, mocked == null ? null : mocked ? 1 : 0, activity],
+    'INSERT OR IGNORE INTO positions (id, at, lat, lng, accuracyM, mocked, activity, speedMps) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [fixId(at, lat, lng), at, lat, lng, accuracyM, mocked == null ? null : mocked ? 1 : 0, activity, speedFrom(speedMps)],
   );
 }
 
@@ -254,7 +262,7 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK_NAME, asyn
     rememberFix({ lat: loc.coords.latitude, lng: loc.coords.longitude, accuracyM: accuracyM ?? 9999, at: loc.timestamp });
     if (!(await keep(loc.timestamp, gap))) continue;
     /* `mocked` is Android's own mark on a reading from a fake-location app. */
-    await store(loc.coords.latitude, loc.coords.longitude, accuracyM, loc.timestamp, loc.mocked ?? null);
+    await store(loc.coords.latitude, loc.coords.longitude, accuracyM, loc.timestamp, loc.mocked ?? null, null, loc.coords.speed ?? null);
   }
   /* Did he walk out of a visit without checking out? Asked of the newest
      reading only — the batch is a queue catching up, and the newest is where
@@ -661,7 +669,7 @@ async function startOurService(everyMs: number, secondsLeft: number): Promise<bo
       refreshToken: (await refreshToken()) ?? '',
     });
 
-    return await startService({
+    const started = await startService({
       askEverySeconds: Math.max(3, Math.round(everyMs / 1000)),
       keepEverySeconds: Math.max(3, keepSeconds),
       bufferCap: Math.max(1, cap),
@@ -674,6 +682,16 @@ async function startOurService(everyMs: number, secondsLeft: number): Promise<bo
       uploadEverySeconds: Math.max(0, Math.round(uploadSeconds)),
       retentionDays: Math.max(1, Math.round(retentionDays)),
     });
+    /*
+     * HOW OFTEN THE SERVICE READS THE PHONE ITSELF — battery, signal, sound,
+     * Do Not Disturb. Its own call after `start`, never a ninth argument on it:
+     * an over-the-air bundle passing nine to an APK that expects eight would
+     * have the bridge refuse the call and the trail never start. An APK
+     * without the function answers false and simply has no readings.
+     */
+    const readingSeconds = await getConfig<number>('mbos.location.phoneReadingEverySeconds', 60);
+    await setReadingEvery(Math.max(15, Math.round(readingSeconds)));
+    return started;
   } catch {
     /* Configuration could not be read, which on a handset that has never
        pulled is ordinary. The service is not started on a guess — the next
@@ -754,7 +772,7 @@ async function drainService(): Promise<number> {
     const kept: string[] = [];
     for (const row of rows) {
       try {
-        await store(row.lat, row.lng, row.accuracyM, row.at, row.mocked ?? null, row.activity ?? null);
+        await store(row.lat, row.lng, row.accuracyM, row.at, row.mocked ?? null, row.activity ?? null, row.speedMps ?? null);
         kept.push(row.id);
       } catch {
         /* One row that would not insert must not strand the page behind it.
@@ -1441,6 +1459,9 @@ async function removeIds(ids: readonly string[]): Promise<void> {
 
 let flushing = false;
 
+/** The office's own cap on readings in one post. */
+const READINGS_BATCH = 500;
+
 /**
  * Send what is queued.
  *
@@ -1489,14 +1510,23 @@ export async function flush(): Promise<number> {
 
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       const rows = await all<Row>(
-        'SELECT id, at, lat, lng, accuracyM, mocked, activity FROM positions ORDER BY at ASC LIMIT ? OFFSET ?',
+        'SELECT id, at, lat, lng, accuracyM, mocked, activity, speedMps FROM positions ORDER BY at ASC LIMIT ? OFFSET ?',
         [BATCH, offset],
       );
       if (!rows.length) return sent;
 
+      /*
+       * THE SERVICE'S READINGS GO WITH THE APP'S POST when the app is the one
+       * sending. Where the service sends for itself it posts them itself;
+       * where it does not, nothing else would ever empty its readings buffer.
+       * Read, sent, and only then forgotten — the same two-phase drain fixes
+       * use, so a kill in between costs a repeat the office ignores.
+       */
+      const nativeReadings = await drainReadings(READINGS_BATCH);
+
       let answer: Awaited<ReturnType<typeof postPositions>> | null = null;
       try {
-        answer = await postPositions(rows);
+        answer = await postPositions(rows, nativeReadings);
       } catch {
         return sent;
       }
@@ -1506,6 +1536,13 @@ export async function flush(): Promise<number> {
          is pure and tested — two production data-loss bugs have now been in
          this loop, and nothing in this file can be exercised without a device.
          What is left here is the doing. */
+      /* Every ok answer except "no session yet" means the office has judged
+         them — stored the ones inside a working day, dropped the rest. Only
+         that one word asks for them to be kept. */
+      if (answer.tracking !== 'no-session-yet') {
+        await forgetReadings(nativeReadings.map((r) => r.at));
+      }
+
       const decision = decideFlush(answer, rows.map((r) => r.id), {
         fullBatch: rows.length === BATCH,
         heldSkipsSoFar: heldSkips,

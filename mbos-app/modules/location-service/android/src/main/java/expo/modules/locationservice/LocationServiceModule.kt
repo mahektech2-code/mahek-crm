@@ -298,6 +298,56 @@ class LocationServiceModule : Module() {
       }
     }
 
+    /* ------------------------------------------------ readings of the phone */
+
+    /**
+     * How often the service reads the phone — battery, signal, sound, Do Not
+     * Disturb. Its own function and never a ninth argument on `start`: Expo
+     * refuses a call whose argument count does not match, so an over-the-air
+     * bundle passing nine to an APK expecting eight would stop the trail
+     * starting at all. The JS checks this function exists before calling it.
+     */
+    AsyncFunction("setReadingEvery") { everySeconds: Int ->
+      try {
+        FixStore.of(context()).setReadingEvery(seconds(everySeconds, 15))
+        true
+      } catch (e: Throwable) {
+        false
+      }
+    }
+
+    /** The oldest readings, for the app to send when IT is the sender. Deletes nothing. */
+    AsyncFunction("drainReadings") { limit: Int ->
+      try {
+        FixStore.of(context()).drainReadings(if (limit < 1) 1 else limit).map { r ->
+          val m = HashMap<String, Any?>()
+          /* A Double, as `drain` does: the bridge carries JS numbers. */
+          m["at"] = r.at.toDouble()
+          r.batteryPercent?.let { m["batteryPercent"] = it }
+          r.batteryCharging?.let { m["batteryCharging"] = it }
+          r.network?.let { m["network"] = it }
+          r.cellGen?.let { m["cellGen"] = it }
+          r.signalLevel?.let { m["signalLevel"] = it }
+          r.carrier?.let { m["carrier"] = it }
+          r.ringer?.let { m["ringer"] = it }
+          r.dnd?.let { m["dnd"] = it }
+          m
+        }
+      } catch (e: Throwable) {
+        emptyList<Map<String, Any?>>()
+      }
+    }
+
+    /** These reached the office and were judged; they may go. */
+    AsyncFunction("forgetReadings") { ats: List<Double> ->
+      try {
+        FixStore.of(context()).forgetReadings(ats.map { it.toLong() })
+        true
+      } catch (e: Throwable) {
+        false
+      }
+    }
+
     /* ---------------------------------------------- field integrity (0384) */
 
     /** Draw the home geofence around his APPROVED pin. Answers the state. */

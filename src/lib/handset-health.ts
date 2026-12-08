@@ -65,6 +65,10 @@ export type HandsetFacts = {
   queuedPositionsAt: Date | string | null;
   /** A day that is open changes what silence MEANS — see below. */
   dayOpen: boolean;
+  /** The phone's sound and network as last read — absent on builds that do not send them. */
+  ringerMode?: string | null;
+  dnd?: boolean | null;
+  network?: string | null;
   /** When he checked in — what a dead trail is measured from. */
   checkInAt: Date | string | null;
   /**
@@ -482,6 +486,30 @@ export function handsetNotes(
       tone: "warn",
       text: "Developer options are on",
       detail: "Not proof of anything on its own, but it is where a fake-location app is chosen. Any reading the phone marks as fake is flagged on his day.",
+    });
+  }
+  /*
+   * WHY HE MIGHT NOT PICK UP, on an open day only — what his phone does in his
+   * own time is not the office's business, and the reading is not taken then.
+   */
+  if (f.dayOpen && f.dnd === true) {
+    notes.push({
+      tone: "warn",
+      text: "Do Not Disturb is on",
+      detail: "Calls and notifications from the office will not ring until he turns it off.",
+    });
+  } else if (f.dayOpen && (f.ringerMode === "silent" || f.ringerMode === "vibrate")) {
+    notes.push({
+      tone: "info",
+      text: f.ringerMode === "silent" ? "Phone is on silent" : "Phone is on vibrate",
+      detail: "A call may go unnoticed — this is the phone's own setting as last read.",
+    });
+  }
+  if (f.dayOpen && f.network === "none") {
+    notes.push({
+      tone: "info",
+      text: "No signal right now",
+      detail: "His phone keeps the trail and sends it when the signal is back; the map will catch up then.",
     });
   }
   if (f.activityPermission === "denied") {

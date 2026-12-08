@@ -8,7 +8,8 @@ import { File } from 'expo-file-system';
 import { getKv, setKv } from '../db';
 import { buildLabel } from '../native/updates';
 import { updateStateHeader } from '../native/update-state';
-import { readDeviceState } from './device-state';
+import { readDeviceState, type DeviceStateReport } from './device-state';
+import { readingFrom, type PhoneReading } from '../engines/phone-conditions';
 import {
   authLostReasonFor,
   authLostSentence,
@@ -1310,7 +1311,9 @@ export async function markPulled(at = Date.now()): Promise<void> {
  * saying stop, which is an answer rather than a failure.
  */
 export async function postPositions(
-  positions: { id: string; at: number; lat: number; lng: number; accuracyM: number | null; mocked?: number | boolean | null; activity?: string | null }[],
+  positions: { id: string; at: number; lat: number; lng: number; accuracyM: number | null; mocked?: number | boolean | null; activity?: string | null; speedMps?: number | null }[],
+  /** Readings the native service took while this app was not sending. */
+  serviceReadings: PhoneReading[] = [],
 ): Promise<{
   ok: boolean;
   stored: number;
@@ -1351,10 +1354,38 @@ export async function postPositions(
    * field, and the office reads an absent field as "not reported" rather than
    * as an answer.
    */
-  const state = await readDeviceState().catch(() => ({}));
+  const state: DeviceStateReport = await readDeviceState().catch(() => ({}));
+  /*
+   * AND ONE READING OF THE PHONE, TAKEN NOW, beside the service's own.
+   *
+   * The state above is the phone's condition at the moment of sending, which
+   * the office files as "now". A reading is the same facts stamped with when
+   * they were true, which is what lets the office draw the day as a strip —
+   * battery falling, a stretch on 2G, an hour on silent. Built from the same
+   * answers, so it costs no second native round trip.
+   */
+  const readings: PhoneReading[] = [
+    ...serviceReadings,
+    readingFrom(Date.now(), {
+      batteryPercent: state.batteryPercent,
+      batteryCharging: state.batteryCharging,
+      network: state.network,
+      cellGen: state.cellGen,
+      signalLevel: state.signalLevel,
+      carrier: state.carrier,
+      ringer: state.ringerMode,
+      dnd: state.dnd,
+    }),
+  ];
   return request('/api/mbos/positions', {
     method: 'POST',
-    body: JSON.stringify({ positions, deviceId: await deviceId(), ...state }),
+    body: JSON.stringify({
+      /* `speedMps` passes through as the row has it; an older row has none. */
+      positions,
+      readings,
+      deviceId: await deviceId(),
+      ...state,
+    }),
   });
 }
 
