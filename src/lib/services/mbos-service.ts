@@ -476,6 +476,10 @@ export async function recordHeartbeat(
 export async function loadPrincipal(
   userId: string,
   deviceId: string,
+  /** Off only for the office applying a held record on the salesman's behalf
+      (`mbos-held-service`): the phone that sent it may have been released
+      since, and the record is still his. Every request from a phone asks. */
+  opts: { requireDevice?: boolean } = {},
 ): Promise<Authenticated | AuthFailure> {
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) {
@@ -509,7 +513,7 @@ export async function loadPrincipal(
     .from(mbosDevices)
     .where(eq(mbosDevices.deviceId, deviceId))
     .limit(1);
-  if (!device || device.userId !== user.id || !device.active) {
+  if (opts.requireDevice !== false && (!device || device.userId !== user.id || !device.active)) {
     return {
       ok: false,
       status: 403,

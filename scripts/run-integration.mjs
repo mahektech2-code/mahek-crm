@@ -98,6 +98,8 @@ const files = [
   "src/lib/lead-bypass.test.ts",
   // A lead is raised inside the salesman's own area, and lands there.
   "src/lib/lead-territory.test.ts",
+  // A refused handset record is held for the office, not left on the phone.
+  "src/lib/mbos-held.test.ts",
   "src/lib/lead-scope.test.ts",
   // Manager authority: the managers above a leaver work their leads; ownership never moves.
   "src/lib/manager-authority.test.ts",
