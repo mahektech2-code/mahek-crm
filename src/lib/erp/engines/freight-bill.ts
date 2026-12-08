@@ -75,8 +75,8 @@ export function billProblems(b: BillInput, today: string): Record<string, string
   if (!DAY.test(b.billDate)) out.billDate = "Pick the bill date.";
   else if (b.billDate > today) out.billDate = "The bill date cannot be in the future.";
   if (!b.transporter.trim()) out.transporter = "Pick the transporter.";
-  if (!b.vehicleNo.trim()) out.vehicleNo = "Pick the vehicle.";
-  if (!DAY.test(b.dispatchOn)) out.vehicleNo = out.vehicleNo ?? "Pick the vehicle and the day it left.";
+  /* The vehicle number is optional: many dispatches carry none. The day it left is not. */
+  if (!DAY.test(b.dispatchOn)) out.dispatchOn = "Pick the day it left.";
   if (b.amountPaise == null || !Number.isInteger(b.amountPaise) || b.amountPaise <= 0) out.amount = "Enter the total amount on the bill.";
   if (!b.orderIds.length) out.orderIds = "Tick at least one Paid-freight dispatch on the vehicle.";
   return out;

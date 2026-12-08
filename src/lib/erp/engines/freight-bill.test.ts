@@ -58,6 +58,7 @@ test("rupees as typed become paise, and nonsense is refused", () => {
 test("a bill needs its number, date, transporter, vehicle, amount and at least one line", () => {
   const ok = { lrNo: "88213", billDate: "2026-11-02", transporter: "Shree Ganesh", vehicleNo: "MH04", dispatchOn: "2026-11-02", amountPaise: 100000, orderIds: ["a"] };
   assert.deepEqual(billProblems(ok, "2026-11-13"), {});
+  assert.deepEqual(billProblems({ ...ok, vehicleNo: "" }, "2026-11-13"), {});
   const bad = billProblems({ ...ok, lrNo: " ", amountPaise: null, orderIds: [], billDate: "2026-12-01" }, "2026-11-13");
   assert.deepEqual(Object.keys(bad).sort(), ["amount", "billDate", "lrNo", "orderIds"]);
 });

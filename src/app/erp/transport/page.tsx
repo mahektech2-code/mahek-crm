@@ -230,8 +230,8 @@ async function freightData(one: (k: string) => string | undefined, today: string
     freightBills({ status: "pending" }),
     freightBills({ status: "paid", from: `${month}-01`, to: monthEnd }),
     sub === "reports" ? freightReport(from, to) : Promise.resolve(null),
-    recentVehicles(FREIGHT_TRIP_DAYS),
-    waitingBills(FREIGHT_TRIP_DAYS),
+    recentVehicles(),
+    waitingBills(),
     /* Each transporter's usual cost per litre, which a typed amount is checked against. */
     sub === "enter" ? freightReport(addDays(today, -180), today) : Promise.resolve(null),
   ]);

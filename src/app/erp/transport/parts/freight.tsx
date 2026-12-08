@@ -17,6 +17,7 @@ import {
   erpFreightBillsPay,
   erpFreightBillsSave,
   erpFreightBillUnpay,
+  erpFreightDispatchLines,
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
@@ -87,7 +88,11 @@ type Props = {
  * that row alone, and from three rows over those three. Null where the trip
  * was added whole from the vehicle picker — then every Paid line starts ticked.
  */
-type TripPick = { vehicleNo: string; dispatchOn: string; transporter: string | null; salesBills: string[]; orderIds: Set<string> | null };
+type TripPick = { key: string; vehicleNo: string; dispatchOn: string; transporter: string | null; lrNo: string; salesBills: string[]; orderIds: Set<string> | null };
+
+const vehicleWords = (v: string) => v.trim() || "No vehicle number";
+/** With a vehicle, everything it carried that day is offered; with none, only the lines of the rows picked. */
+const tripLines = (t: TripPick) => (t.vehicleNo ? erpFreightVehicleLines(t.vehicleNo, t.dispatchOn, null) : erpFreightDispatchLines([...(t.orderIds ?? [])]));
 
 type Dialog =
   | { kind: "enter"; trips: TripPick[]; clear?: () => void }
@@ -192,7 +197,7 @@ export function FreightDesk(p: Props) {
 
       {p.sub === "enter" ? (
         <ListScreen
-          spec={waitingSpec(p.tripDays, p.canWrite)}
+          spec={waitingSpec(p.canWrite)}
           rows={p.waiting.map((w) => waitingRow(w, p.today, p.canWrite))}
           label="Bill to enter"
           godowns={[]}
@@ -307,8 +312,9 @@ export function FreightDesk(p: Props) {
 function tripsOf(ws: WaitingBill[]): TripPick[] {
   const m = new Map<string, TripPick>();
   for (const w of ws) {
-    const k = tripKey({ vehicleNo: vkey(w.vehicleNo), dispatchOn: w.dispatchOn });
-    const t = m.get(k) ?? { vehicleNo: w.vehicleNo, dispatchOn: w.dispatchOn, transporter: w.transporter?.trim() || null, salesBills: [], orderIds: new Set<string>() };
+    const k = w.tripKey;
+    /* The LR number is filled in only where it identifies the trip — never from a note typed into the LR box. */
+    const t = m.get(k) ?? { key: k, vehicleNo: w.vehicleNo, dispatchOn: w.dispatchOn, transporter: w.transporter?.trim() || null, lrNo: k.startsWith("lr|") ? (w.lrNo ?? "") : "", salesBills: [], orderIds: new Set<string>() };
     if (w.billNo) t.salesBills.push(w.billNo);
     for (const id of w.orderIds) t.orderIds?.add(id);
     if (!t.transporter && w.transporter?.trim()) t.transporter = w.transporter.trim();
@@ -501,7 +507,7 @@ function BillDialog({
       </ol>
       <div className="flex flex-wrap gap-x-7 gap-y-2 border-y border-divider bg-canvas px-6 py-3 text-sm">
         <Fact label="Transporter" value={bill.transporter} />
-        <Fact label="Vehicle" value={`${bill.vehicleNo} · left ${shortDay(bill.dispatchOn)}`} />
+        <Fact label="Vehicle" value={`${vehicleWords(bill.vehicleNo)} · left ${shortDay(bill.dispatchOn)}`} />
         <Fact label="Bill date" value={fd(bill.billDate)} />
         <Fact label="Amount" value={inr(bill.amountPaise)} />
         <Fact label="Litres" value={preview?.ok ? `${nf(preview.litres)} L (was ${nf(bill.litres)})` : `${nf(bill.litres)} L`} />
@@ -734,7 +740,7 @@ function BatchPayDialog({
                           Bill {fd(b.billDate)} · Invoice {invoiceDatesText(invoiceDates(b.shares))}
                         </span>
                       </Td>
-                      <Td>{b.vehicleNo}</Td>
+                      <Td>{vehicleWords(b.vehicleNo)}</Td>
                       <Td align="right">{nf(b.litres)} L</Td>
                       <Td align="right" className="text-muted">
                         {perLitre(b.amountPaise, b.litres)} / L
@@ -825,9 +831,9 @@ type EnterRow = {
 };
 
 const rowOf = (t: TripPick, today: string): EnterRow => ({
-  key: tripKey({ vehicleNo: vkey(t.vehicleNo), dispatchOn: t.dispatchOn }),
+  key: t.key,
   trip: t,
-  lrNo: "",
+  lrNo: t.lrNo,
   billDate: today,
   transporter: t.transporter ?? "",
   amount: "",
@@ -848,7 +854,7 @@ function rowState(r: EnterRow, rows: EnterRow[], rates: Record<string, number>, 
   const input: BillInput = { lrNo: r.lrNo, billDate: r.billDate, transporter: r.transporter, vehicleNo: r.trip.vehicleNo, dispatchOn: r.trip.dispatchOn, amountPaise: paise, orderIds: picked.map((l) => l.orderId) };
   const split = paise != null && picked.length ? splitBill(paise, picked) : null;
   const twin = r.lrNo.trim() ? rows.find((x) => x.key !== r.key && !x.saved && vkey(x.lrNo) === vkey(r.lrNo) && trKey(x.transporter) === trKey(r.transporter)) : null;
-  const blank = !r.lrNo.trim() && !r.amount.trim();
+  const blank = !r.amount.trim() && r.lrNo === r.trip.lrNo;
   const problems = billProblems(input, today);
   const problem = r.saved
     ? null
@@ -901,15 +907,15 @@ function BatchEnterDialog({
       !r ? { loadError: actionFailure(e) } : !r.ok ? { loadError: r.error } : { lines: r.data, ticked: new Set(r.data.filter((l) => lineEligibility(l).ok && (!trip.orderIds || trip.orderIds.has(l.orderId))).map((l) => l.orderId)) },
     );
   const load = (key: string, trip: TripPick) =>
-    erpFreightVehicleLines(trip.vehicleNo, trip.dispatchOn, null).then(
+    tripLines(trip).then(
       (r) => loaded(key, trip, r),
       (e) => loaded(key, trip, null, e),
     );
   useEffect(() => {
     let gone = false;
     for (const t of trips) {
-      const key = tripKey({ vehicleNo: vkey(t.vehicleNo), dispatchOn: t.dispatchOn });
-      erpFreightVehicleLines(t.vehicleNo, t.dispatchOn, null).then(
+      const key = t.key;
+      tripLines(t).then(
         (r) => !gone && loaded(key, t, r),
         (e) => !gone && loaded(key, t, null, e),
       );
@@ -923,7 +929,7 @@ function BatchEnterDialog({
   const addTrip = (k: string) => {
     const v = vehicles.find((x) => tripKey({ vehicleNo: vkey(x.vehicleNo), dispatchOn: x.dispatchOn }) === k);
     if (!v || rows.some((r) => r.key === k)) return;
-    const t: TripPick = { vehicleNo: v.vehicleNo, dispatchOn: v.dispatchOn, transporter: v.transporter, salesBills: [], orderIds: null };
+    const t: TripPick = { key: k, vehicleNo: v.vehicleNo, dispatchOn: v.dispatchOn, transporter: v.transporter, lrNo: "", salesBills: [], orderIds: null };
     setRows((rs) => [...rs, { ...rowOf(t, today), billDate: allDate }]);
     void load(k, t);
   };
@@ -972,14 +978,15 @@ function BatchEnterDialog({
     );
   };
 
-  const title = trips.length === 1 && rows.length === 1 ? `Enter the bill for ${rows[0].trip.vehicleNo}` : `Enter ${plural(open.length || rows.length, "transport bill")}`;
+  const only = trips.length === 1 && rows.length === 1 ? rows[0].trip : null;
+  const title = only ? `Enter the bill for ${only.vehicleNo || (only.lrNo ? `LR ${only.lrNo}` : only.salesBills[0] || "this dispatch")}` : `Enter ${plural(open.length || rows.length, "transport bill")}`;
   return (
     <ErpDialog onClose={savedAny ? onDone : onClose} label={title} size="xl">
       <DialogHeader onClose={savedAny ? onDone : onClose}>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
       <DialogBody className="gap-4">
-        <p className="text-sm text-muted">One row per trip. Each saves as its own bill, split over that vehicle&apos;s Paid-freight lines by litres, and goes to To pay. Open a row to check its split.</p>
+        <p className="text-sm text-muted">One row per trip or LR. Each saves as its own bill, split over its Paid-freight lines by litres, and goes to To pay. Open a row to check its split.</p>
         {rows.length > 1 ? (
           <div className={cx(insetClass, "flex flex-wrap items-end gap-3 bg-canvas")}>
             <span className="self-center text-sm font-medium text-ink">Same for every row</span>
@@ -1020,7 +1027,7 @@ function BatchEnterDialog({
                   <Fragment key={r.key}>
                     <Tr className={cx(r.open && "bg-brand-soft/30")}>
                       <Td>
-                        <span className="block font-medium text-ink">{r.trip.vehicleNo}</span>
+                        <span className="block font-medium text-ink">{vehicleWords(r.trip.vehicleNo)}</span>
                         <span className="block text-meta text-muted">
                           Left {shortDay(r.trip.dispatchOn)}
                           {r.lines ? ` · ${plural(st.picked.length, "Paid line")} · ${nf(st.litres)} L` : ""}
@@ -1191,7 +1198,7 @@ const STEPS = ["Bill", "What was on the vehicle", "Check the split"];
 const tripKey = (v: { vehicleNo: string; dispatchOn: string }) => `${v.vehicleNo}|${v.dispatchOn}`;
 /** A vehicle number however it was spaced — "MH04 KL 2231" and "mh04kl2231" are one lorry. */
 const vkey = (v: string) => v.replace(/\s/g, "").toUpperCase();
-const waitingId = (w: WaitingBill) => `${w.billNo ?? "-"}|${vkey(w.vehicleNo)}|${w.dispatchOn}`;
+const waitingId = (w: WaitingBill) => `${w.billNo ?? "-"}|${w.tripKey}`;
 
 /* ---------------------------------------------------------------------------
  * The three lists are the ERP's ordinary list (ListScreen), so they search,
@@ -1203,13 +1210,14 @@ const waitingId = (w: WaitingBill) => `${w.billNo ?? "-"}|${vkey(w.vehicleNo)}|$
 
 const ADD: ActionSpec = { id: "add", l: "Enter bill", primary: true };
 
-function waitingSpec(days: number, canWrite: boolean): ListSpec {
+function waitingSpec(canWrite: boolean): ListSpec {
   return {
     screen: "freightWaiting",
     cols: [
       { k: "transporter", l: "Transporter", t: "t" },
       { k: "invoiceDate", l: "Invoice date", t: "d" },
       { k: "billNo", l: "Sales bill", t: "mono" },
+      { k: "lrNo", l: "LR no.", t: "mono" },
       { k: "trip", l: "Trip", t: "t" },
       { k: "party", l: "Billing party", t: "t" },
       { k: "goods", l: "Description of goods", t: "t" },
@@ -1236,7 +1244,7 @@ function waitingSpec(days: number, canWrite: boolean): ListSpec {
     bulk: canWrite ? [{ id: "add", l: "Enter bills" }] : [],
     rowMenu: canWrite ? ["add"] : [],
     readOnly: true,
-    noDataLine: `Every Paid-freight sales bill of the last ${days} days is on a transport bill.`,
+    noDataLine: "Every dispatched Paid-freight sales bill is on a transport bill.",
   };
 }
 
@@ -1246,8 +1254,9 @@ function waitingRow(w: WaitingBill, today: string, canWrite: boolean): ListRow {
     v: {
       transporter: w.transporter?.trim() || NO_TRANSPORTER,
       invoiceDate: w.invoiceDate,
-      trip: `${w.vehicleNo} · left ${shortDay(w.dispatchOn)}`,
+      trip: `${vehicleWords(w.vehicleNo)} · left ${shortDay(w.dispatchOn)}`,
       billNo: w.billNo,
+      lrNo: w.lrNo,
       party: w.party,
       goods: w.goods,
       qty: w.qty,
@@ -1319,7 +1328,7 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
       invoiceDate: invoiceDatesText(invoiced),
       invoiceFrom: invoiced.from,
       billDate: b.billDate,
-      vehicle: b.vehicleNo,
+      vehicle: b.vehicleNo || "Not recorded",
       litres: b.litres,
       amount: b.amountPaise,
       perLitre: perL == null ? null : Math.round(perL),
@@ -1504,7 +1513,7 @@ function AddBillDialog({
                   ))}
                 </datalist>
               </Field>
-              <Field label="Vehicle number" required hint="Vehicles that left in the last 45 days, the chosen transporter's first">
+              <Field label="Vehicle number" required hint="Vehicles that left since October 2026, the chosen transporter's first">
                 <Select
                   value={trip}
                   onChange={(e) => {
@@ -1519,7 +1528,7 @@ function AddBillDialog({
                   <option value="">Choose the vehicle…</option>
                   {options.map((v) => (
                     <option key={tripKey(v)} value={tripKey(v)}>
-                      {v.vehicleNo} · left {shortDay(v.dispatchOn)} · {plural(v.customers, "customer")} · {nf(v.paidLitres)} L paid
+                      {vehicleWords(v.vehicleNo)} · left {shortDay(v.dispatchOn)} · {plural(v.customers, "customer")} · {nf(v.paidLitres)} L paid
                       {v.unbilledLines ? "" : " · billed"}
                     </option>
                   ))}
@@ -1536,7 +1545,7 @@ function AddBillDialog({
               <div className={cx(insetClass, "flex flex-wrap items-center gap-4 bg-brand-soft/40")}>
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium text-ink">
-                    {chosen.vehicleNo} left on {shortDay(chosen.dispatchOn)} with {plural(chosen.lines, "order line")}
+                    {vehicleWords(chosen.vehicleNo)} · left on {shortDay(chosen.dispatchOn)} with {plural(chosen.lines, "order line")}
                   </span>
                   <span className="block text-meta text-muted">
                     {nf(chosen.paidLitres)} L Paid freight{chosen.otherLines ? ` · ${plural(chosen.otherLines, "line")} To Pay or not set, left out` : ""}
@@ -1670,7 +1679,7 @@ function AddBillDialog({
 function Summary({ chosen, paise, litres }: { chosen: VehicleTrip | null; paise: number | null; litres: number }) {
   return (
     <div className="flex flex-wrap gap-x-7 gap-y-2 rounded-control border border-line bg-canvas px-4 py-3 text-sm">
-      <Fact label="Vehicle" value={chosen ? `${chosen.vehicleNo} · ${shortDay(chosen.dispatchOn)}` : "—"} />
+      <Fact label="Vehicle" value={chosen ? `${vehicleWords(chosen.vehicleNo)} · ${shortDay(chosen.dispatchOn)}` : "—"} />
       <Fact label="Bill amount" value={inr(paise)} />
       <Fact label="Paid-freight litres ticked" value={`${nf(litres)} L`} />
       <Fact label="Cost per litre" value={paise != null && litres > 0 ? perLitre(paise, litres) : "—"} />
