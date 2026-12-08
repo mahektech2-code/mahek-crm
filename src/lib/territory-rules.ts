@@ -551,3 +551,62 @@ export function placeNewLead(
     areas: [...new Set(territories.map(territoryLabel))].sort((a, b) => a.localeCompare(b)),
   };
 }
+
+/**
+ * WHERE THE PIN PUTS A LEAD, when the town he typed could not place it.
+ *
+ * The phone records where the shop is on every lead it raises, and Ola can say
+ * which town that is (`matchPinPlace` puts the answer on our tree). A typed
+ * town is the salesman's word and a valid one stands — he may pick any town of
+ * his, whatever the pin says. This is only the second chance a lead gets
+ * before it is refused: a typed town that matched nothing of his, a pin that
+ * is.
+ *
+ * Accepted only where the pin's place is one of HIS — the same
+ * `matchesTerritory` every other path uses — and FILED on that place, because
+ * the nightly typed pass would otherwise leave the row at its state and the
+ * book would drop the lead the gate just let in.
+ */
+export function placeLeadAtPin(
+  territories: Territory[],
+  pin: {
+    names: { state: string | null; district: string | null; town: string | null };
+    ids: { state?: string; district?: string; city?: string; area?: string };
+  },
+): LeadPlacement | null {
+  const { names, ids } = pin;
+  if (!ids.state || !ids.district || !names.district || !names.state) return null;
+  const at: MatchPlace = { state: names.state, district: names.district, town: names.town };
+  if (!territories.some((t) => matchesTerritory(t, at))) return null;
+  return {
+    ok: true,
+    state: names.state,
+    filedUnder: {
+      district: names.district,
+      stateId: ids.state,
+      districtId: ids.district,
+      ...(ids.city ? { cityId: ids.city } : {}),
+      ...(ids.area ? { areaId: ids.area } : {}),
+    },
+  };
+}
+
+/**
+ * WHETHER A PIN MAY SAY WHERE A SHOP IS — accurate enough, and taken close
+ * enough to the act. The phone sends its LATEST known fix rather than waiting
+ * for a new one, so a reading from the road ten kilometres back arrives looking
+ * exactly like one taken at the counter; only its accuracy and age tell them
+ * apart, and a reading that does not say both is not trusted.
+ */
+export function pinTrusted(
+  pin: { lat?: number | null; lng?: number | null },
+  reading: { accuracyM?: number | null; ageSeconds?: number | null } | null | undefined,
+  limits: { maxAccuracyM: number; maxAgeMinutes: number },
+): boolean {
+  if (typeof pin.lat !== "number" || typeof pin.lng !== "number") return false;
+  if (!Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return false;
+  const acc = reading?.accuracyM;
+  const age = reading?.ageSeconds;
+  if (typeof acc !== "number" || typeof age !== "number") return false;
+  return acc <= limits.maxAccuracyM && age >= 0 && age <= limits.maxAgeMinutes * 60;
+}

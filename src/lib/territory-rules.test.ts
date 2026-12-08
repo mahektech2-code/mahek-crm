@@ -6,12 +6,14 @@ import {
   PARENT_KIND,
   matchesTerritory,
   placeNewLead,
+  placeLeadAtPin,
+  pinTrusted,
   territoryClause,
   territoryLeaves,
   townParent,
   type Territory,
 } from "./territory-rules";
-import { indexPlaces, type PlaceNode } from "./place-tree";
+import { indexPlaces, matchPinPlace, placeNames, type PlaceNode } from "./place-tree";
 import { placeKey } from "./place-parse";
 
 /**
@@ -429,3 +431,51 @@ test("a loose spelling that sounds like two places is no answer", () => {
   const both: Territory[] = [{ kind: "town", value: "Malwan", parent: townParent("One", "Maharashtra") }];
   assert.equal(placeNewLead(both, { city: "Malvan" }, false, twins).ok, false);
 });
+
+/* ------------------------------------------------------ the pin's place */
+
+const ola = (p: Partial<{ state: string; district: string; city: string; area: string }>) => ({
+  state: "", district: "", city: "", area: "", pincode: "", formatted: "", ...p,
+});
+
+test("A PIN IS PLACED ON OUR TREE in Ola's own spelling, never added to it", () => {
+  const ids = matchPinPlace(KONKAN, ola({ state: "Maharashtra", district: "Sindhudurg", city: "Malvan" }));
+  assert.deepEqual(ids, { state: "mh", district: "sd", city: "sd-malwan" });
+  /* A village Ola names as its area, with no locality: placed at its district. */
+  assert.deepEqual(
+    matchPinPlace(KONKAN, ola({ state: "Maharashtra", district: "Sindhudurg", area: "Tondavali" })),
+    { state: "mh", district: "sd" },
+  );
+  /* A town the tree holds under ANOTHER district is not where this pin is. */
+  assert.deepEqual(
+    matchPinPlace(KONKAN, ola({ state: "Maharashtra", district: "Ratnagiri", city: "Malwan" })),
+    { state: "mh", district: "rt" },
+  );
+  assert.deepEqual(matchPinPlace(KONKAN, ola({ state: "Atlantis", city: "Malwan" })), {});
+});
+
+test("A LEAD WHOSE TYPED TOWN PLACED NOTHING is let in by a pin in one of his towns, and filed there", () => {
+  const ids = matchPinPlace(KONKAN, ola({ state: "Maharashtra", district: "Sindhudurg", city: "Malwan" }));
+  assert.deepEqual(placeLeadAtPin(PRASHANT, { ids, names: placeNames(KONKAN, ids) }), {
+    ok: true,
+    state: "Maharashtra",
+    filedUnder: { district: "Sindhudurg", stateId: "mh", districtId: "sd", cityId: "sd-malwan" },
+  });
+  /* A pin in Kudal — in the tree, not one of his towns — is no second chance. */
+  const kudal = matchPinPlace(KONKAN, ola({ state: "Maharashtra", district: "Sindhudurg", city: "Kudal" }));
+  assert.equal(placeLeadAtPin(PRASHANT, { ids: kudal, names: placeNames(KONKAN, kudal) }), null);
+  /* A pin placed only as far as its state says nothing about a town. */
+  assert.equal(placeLeadAtPin(PRASHANT, { ids: { state: "mh" }, names: placeNames(KONKAN, { state: "mh" }) }), null);
+});
+
+test("A PIN IS TRUSTED only when it is accurate and was taken at the shop", () => {
+  const limits = { maxAccuracyM: 150, maxAgeMinutes: 10 };
+  const at = { lat: 16.06, lng: 73.47 };
+  assert.equal(pinTrusted(at, { accuracyM: 20, ageSeconds: 30 }, limits), true);
+  assert.equal(pinTrusted(at, { accuracyM: 900, ageSeconds: 30 }, limits), false, "too wide");
+  assert.equal(pinTrusted(at, { accuracyM: 20, ageSeconds: 3600 }, limits), false, "taken on the road");
+  assert.equal(pinTrusted(at, { accuracyM: 20 }, limits), false, "a reading that does not say its age");
+  assert.equal(pinTrusted(at, null, limits), false);
+  assert.equal(pinTrusted({ lat: null, lng: 73 }, { accuracyM: 5, ageSeconds: 1 }, limits), false);
+});
+

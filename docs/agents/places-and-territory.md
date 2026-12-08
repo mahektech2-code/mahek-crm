@@ -308,6 +308,35 @@ nightly pass: its rows land in every list's filters, and a wrong guess there
 is silent. Refused leads already on phones go through on their own — the
 handset resends refusals every three hours and the server judges them afresh.
 
+**THE PIN IS THE SECOND CHANCE, NEVER THE FIRST WORD.** A lead whose typed
+town places nothing of his is asked again from where the phone stood:
+`placeAtPin` (`services/pin-place-service.ts`) reverse-geocodes the pin
+through Ola and `matchPinPlace` puts the answer on the tree — loose spelling
+on every rung, each rung under the one above, MATCHED and never added, so a
+live request cannot put a new spelling into every filter. `placeLeadAtPin`
+accepts only where that place is one of his, and files it there. A valid town
+he picked stands whatever the pin says (owner's decision, 8 Dec 2026: the GPS
+pre-fills, he may pick any of his towns). The pin is believed only when the
+reading says it was accurate and fresh (`pinTrusted`,
+`mbos.leads.pinPlaceMaxAccuracyM` / `pinPlaceMaxAgeMinutes`), because the
+phone sends its latest known fix rather than waiting for one. A field shop
+the typed town left at its state is filed from its pin the same way
+(`fileShopFromPin`). Ola down or slow costs the second chance, never the lead.
+
+**THE FORMS READ THE PLACE FROM WHERE HE STANDS.** The lead form and the
+shop form ask `/api/mbos/place-at` as they open (`placeHere` in
+`mbos-app/src/data/lead-areas.ts`: a fix as fresh as `measureFrom` accepts,
+then `placeAtPin`). `matchPinArea` pre-selects the area of his it falls in —
+his town, else his district with the village filled in, else his state — and
+says so under the picker; outside every area it says that instead. It only
+SUGGESTS: an area already chosen by tap or scan is never replaced (the
+`areaChosen` ref), and he may pick any of his. The shop form lost its free
+Town box the same way, and because a delivery shop is never refused for its
+area, a place outside his list is offered first as a choice of its own
+(`hereChoice`) and sends its district so `handleCustomerCreate` can file a
+village under it. No signal, no permission, no answer: the forms open as
+before and he picks from the list the phone already holds.
+
 **AND NO TERRITORY STILL KEEPS THE SHOPS HE OPENED.** `customerIdsInScope`
 short-circuited to `[]` before the creator clause was built, so a salesman with
 no area who opened a shop at a counter had it deleted by the reconcile on the

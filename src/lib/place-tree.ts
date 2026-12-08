@@ -18,7 +18,7 @@
  * ------------------------------------------------------------------------- */
 
 import { canonicalState, isKnownState } from "@/lib/india-states";
-import { PLACE_KINDS, placeKey, placeSoundKey, type PlaceKind } from "@/lib/place-parse";
+import { PLACE_KINDS, placeKey, placeSoundKey, type ParsedPlace, type PlaceKind } from "@/lib/place-parse";
 
 export type PlaceChainStep = { kind: PlaceKind; name: string };
 
@@ -281,6 +281,54 @@ export function treeNamesFor(
   const ids = matchTypedPlace(index, { region: typed.state, city: typed.city, address: null }, opts);
   const name = (id: string | undefined) => (id ? (index.byId.get(id)?.name ?? null) : null);
   return { state: name(ids.state), district: name(ids.district), town: name(ids.city), ids };
+}
+
+/**
+ * WHERE A PIN IS, ON OUR TREE — an Ola reverse-geocode answer (`parsePlace`)
+ * matched onto `places`, never added to it.
+ *
+ * Ola spells a town its own way (Malvan where the tree has Malwan), so every
+ * rung below the state is matched with the loose spelling `only` allows, and
+ * each rung must hang from the one above it: a "city" Ola names that the tree
+ * holds under a different district is not taken, because a pin in Sindhudurg
+ * cannot be a town in Ratnagiri. Ola answers a village with its district and
+ * no locality, or with the village as an area — so the area is tried as a
+ * town too. The answer stops at the deepest rung that matched, exactly as
+ * `placeChain` stops at the first empty one.
+ */
+export function matchPinPlace(index: PlaceIndex, parsed: ParsedPlace): PlaceIds {
+  const state = index.stateByKey.get(placeKey(canonicalState(parsed.state)));
+  if (!state) return {};
+  const ids: PlaceIds = { state: state.id };
+
+  const district = parsed.district ? only(index, state.id, "district", parsed.district, true) : null;
+  if (district) ids.district = district.id;
+
+  const under = (n: PlaceNode | null, parentId: string | undefined): PlaceNode | null =>
+    n && (!parentId || n.parentId === parentId) ? n : null;
+
+  const town =
+    under(parsed.city ? only(index, state.id, "city", parsed.city, true) : null, district?.id) ??
+    under(parsed.area ? only(index, state.id, "city", parsed.area, true) : null, district?.id);
+  if (!town) return ids;
+  ids.city = town.id;
+  if (!ids.district && town.parentId) {
+    const parent = index.byId.get(town.parentId);
+    if (parent?.kind === "district") ids.district = parent.id;
+  }
+
+  const area = under(parsed.area ? only(index, state.id, "area", parsed.area, true) : null, town.id);
+  if (area) ids.area = area.id;
+  return ids;
+}
+
+/** The names a set of place ids stands for — what a territory row is compared on. */
+export function placeNames(
+  index: PlaceIndex,
+  ids: PlaceIds,
+): { state: string | null; district: string | null; town: string | null; area: string | null } {
+  const name = (id: string | undefined) => (id ? (index.byId.get(id)?.name ?? null) : null);
+  return { state: name(ids.state), district: name(ids.district), town: name(ids.city), area: name(ids.area) };
 }
 
 /** Address parts, last first, with the pincode taken off — "Maharashtra 416119" reads as "Maharashtra". */

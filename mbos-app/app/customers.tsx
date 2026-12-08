@@ -40,6 +40,9 @@ import { territoryState } from '../src/sync/pull';
 import type { TerritoryState } from '../src/sync/api';
 import { measureFrom } from '../src/native/where';
 import { LeadsBook } from '../src/components/leads/leads-book';
+import { AreaField, AreaPickerPage } from '../src/components/leads/area-picker';
+import { areaRule, hereChoice, matchPinArea, type AreaChoice, type AreaRule } from '../src/engines/lead-areas';
+import { placeHere } from '../src/data/lead-areas';
 import { opensLeadRecord } from '../src/lib/account-label';
 import { countLeads, openLeadCount } from '../src/data/leads';
 import { Appear, DUR, Stagger, animateLayoutFor } from '../src/components/ui/motion';
@@ -383,6 +386,17 @@ export default function Customers() {
   const [newShopName, setNewShopName] = React.useState('');
   const [shopPhone, setShopPhone] = React.useState('');
   const [shopCity, setShopCity] = React.useState('');
+  /* THE SHOP'S PLACE IS PICKED, NOT TYPED — his areas, and where he is
+     standing, the way the lead form does it (`matchPinArea`). The Town box is
+     left only where nothing names a town: a district or state area, or a
+     salesman with no list at all. */
+  const [shopRule, setShopRule] = React.useState<AreaRule>({ kind: 'free' });
+  const [shopChoices, setShopChoices] = React.useState<AreaChoice[]>([]);
+  const [shopArea, setShopArea] = React.useState<AreaChoice | null>(null);
+  const shopAreaChosen = React.useRef(false);
+  const [shopHereText, setShopHereText] = React.useState<string | null>(null);
+  const [shopChoosing, setShopChoosing] = React.useState(false);
+  const shopOpening = React.useRef(0);
   /* NULL UNTIL THE READ ANSWERS — an empty array is the terminal answer "no
      account on this handset can be billed", and starting there flashed that
      sentence over a query still in flight. */
@@ -649,9 +663,44 @@ export default function Customers() {
     setNewShopName(typed.trim());
     setShopPhone('');
     setShopCity('');
+    setShopArea(null);
+    shopAreaChosen.current = false;
+    setShopHereText(null);
+    setShopChoosing(false);
+    setShopChoices([]);
     setBillerId(null);
     setBillerQ('');
     setAdding(true);
+    const opening = ++shopOpening.current;
+    void (async () => {
+      const rule = areaRule(await territoryState());
+      if (opening !== shopOpening.current) return;
+      setShopRule(rule);
+      setShopChoices(rule.kind === 'pick' ? rule.choices : []);
+      const place = await placeHere();
+      if (opening !== shopOpening.current || !place) return;
+      const m = matchPinArea(rule, place);
+      if (place.town) setShopHereText(`From your location: ${place.town}`);
+      if (rule.kind !== 'pick') {
+        if (place.town) setShopCity((c) => (c.trim() ? c : (place.town as string)));
+        return;
+      }
+      /* A delivery shop goes where the goods go, inside his areas or not, so
+         where he stands is offered first when it is none of them. */
+      const here = m?.kind === 'outside' ? hereChoice(place) : null;
+      const pick = m?.kind === 'area' ? m.area : here;
+      if (here) setShopChoices([here, ...rule.choices]);
+      if (!pick || shopAreaChosen.current) return;
+      setShopArea(pick);
+      shopAreaChosen.current = true;
+      if (m?.kind === 'area' && m.town) setShopCity((c) => (c.trim() ? c : (m.town as string)));
+    })();
+  };
+
+  const pickShopArea = (a: AreaChoice) => {
+    shopAreaChosen.current = true;
+    setShopArea(a);
+    setShopChoosing(false);
   };
 
   const saveShop = async () => {
@@ -660,6 +709,7 @@ export default function Customers() {
     if (saving) return;
     const biller = billers?.find((b) => b.id === billerId);
     if (!biller) return notify('Pick who gets the bill for this shop.', 'warn');
+    if (shopRule.kind === 'pick' && !shopArea) return notify('Choose the area this shop is in.', 'warn');
     setSaving(true);
     try {
       /* WHERE HE IS STANDING, which is where a shop opened at its counter is.
@@ -671,7 +721,9 @@ export default function Customers() {
       const r = await addFieldShop({
         name: newShopName,
         phone: shopPhone,
-        city: shopCity,
+        city: shopArea?.city ?? shopCity,
+        state: shopArea?.state ?? null,
+        district: shopArea?.district ?? null,
         distributorCustomerId: biller.id,
         distributorName: biller.name,
         gpsLat: fix?.lat ?? null,
@@ -1394,7 +1446,23 @@ export default function Customers() {
           leaving the counter he is standing at; credit, terms and health are
           the office's to decide and the record arrives without them rather
           than with a confident zero. */}
-      <BottomSheet open={adding} onClose={() => setAdding(false)} scroll>
+      <BottomSheet
+        open={adding}
+        onClose={() => {
+          setShopChoosing(false);
+          setAdding(false);
+        }}
+        page={shopChoosing ? 'area' : 'form'}
+        scroll>
+        {shopChoosing ? (
+          <AreaPickerPage
+            choices={shopChoices}
+            pickedKey={shopArea?.key ?? null}
+            onPick={pickShopArea}
+            onBack={() => setShopChoosing(false)}
+          />
+        ) : (
+        <>
         <Text style={[{ fontSize: 20, lineHeight: 26, color: C.ink, marginTop: 6 }, weight(800)]}>Delivery shop</Text>
         <View
           accessible
@@ -1418,7 +1486,18 @@ export default function Customers() {
             placeholder="Phone, 10 digits"
             keyboard="phone-pad"
           />
-          <Field icon="pin" label="Town" required value={shopCity} onChange={setShopCity} placeholder="Town, e.g. Nashik" />
+          {shopChoices.length ? (
+            <AreaField choices={shopChoices} picked={shopArea} onPick={pickShopArea} onOpen={() => setShopChoosing(true)} />
+          ) : null}
+          {shopHereText ? (
+            <View accessible accessibilityLabel={shopHereText} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name="pin" size={14} color={C.muted} strokeWidth={2} />
+              <Text style={{ fontSize: 12, lineHeight: 17, color: C.muted }}>{shopHereText}</Text>
+            </View>
+          ) : null}
+          {shopArea?.city ? null : (
+            <Field icon="pin" label="Town" required value={shopCity} onChange={setShopCity} placeholder="Town, e.g. Nashik" />
+          )}
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 16, marginBottom: 8 }}>
@@ -1500,6 +1579,8 @@ export default function Customers() {
             />
           )}
         </View>
+        </>
+        )}
       </BottomSheet>
     </AppFrame>
   );

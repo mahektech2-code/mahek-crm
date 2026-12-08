@@ -124,7 +124,8 @@ import {
 } from "../services/mbos-service";
 import { territoriesFor } from "../services/territory-service";
 import { placeIndexFor, placeShopsNow } from "../services/place-tree-service";
-import { placeNewLead } from "../territory-rules";
+import { pinTrusted, placeLeadAtPin, placeNewLead } from "../territory-rules";
+import { placeAtPin } from "../services/pin-place-service";
 import { newNoteText, survivesConversion } from "../mbos/converted-lead-note";
 import { TERRITORY_REGION_SQL } from "../territory-sql";
 import {
@@ -607,6 +608,74 @@ function moneyDayOf(item: SyncItem): string | null {
         ? p.day
         : null;
   return typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+/**
+ * THE PIN'S PLACE, for a lead whose typed town placed nothing of his — or null
+ * where the pin is missing, too wide or too old to say (`pinTrusted`), Ola
+ * cannot answer, or the place it gives is not his either. Never throws: a
+ * lead is refused for its town at worst, never lost to a map service.
+ */
+async function leadPlaceFromPin(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  reading: SyncItem["location"],
+  territories: Awaited<ReturnType<typeof territoriesFor>>,
+) {
+  try {
+    const config = await getConfig();
+    const trusted = pinTrusted({ lat, lng }, reading, {
+      maxAccuracyM: config["mbos.leads.pinPlaceMaxAccuracyM"],
+      maxAgeMinutes: config["mbos.leads.pinPlaceMaxAgeMinutes"],
+    });
+    if (!trusted) return null;
+    const pin = await placeAtPin(lat as number, lng as number);
+    return pin ? placeLeadAtPin(territories, pin) : null;
+  } catch (e) {
+    console.error("leadPlaceFromPin", e);
+    return null;
+  }
+}
+
+/**
+ * A field shop the typed town left at its state (or nowhere), filed from its
+ * pin instead. `place_source = 'field'` keeps the nightly typed pass off it and
+ * nothing decided by a person is ever touched. Best effort, like every place
+ * write: a shop is never lost to its town not being found.
+ */
+async function fileShopFromPin(
+  customerId: string,
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  reading: SyncItem["location"],
+): Promise<void> {
+  try {
+    const config = await getConfig();
+    const trusted = pinTrusted({ lat, lng }, reading, {
+      maxAccuracyM: config["mbos.leads.pinPlaceMaxAccuracyM"],
+      maxAgeMinutes: config["mbos.leads.pinPlaceMaxAgeMinutes"],
+    });
+    if (!trusted) return;
+    const [row] = await db.execute<{ placed: boolean }>(sql`
+      select resolved_city_id is not null or place_decided_at is not null as placed
+        from customers where id = ${customerId}`);
+    if (!row || row.placed) return;
+    const pin = await placeAtPin(lat as number, lng as number);
+    if (!pin?.ids.district) return;
+    await db.execute(sql`
+      update customers
+         set resolved_state_id = ${pin.ids.state ?? null},
+             resolved_district_id = ${pin.ids.district ?? null},
+             resolved_city_id = ${pin.ids.city ?? null},
+             resolved_area_id = ${pin.ids.area ?? null},
+             place_source = 'field',
+             place_resolved_at = now()
+       where id = ${customerId}
+         and place_decided_at is null
+    `);
+  } catch (e) {
+    console.error("fileShopFromPin", e);
+  }
 }
 
 /**
@@ -6172,12 +6241,19 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
        order by count(*) desc
        limit 1`);
     const territories = await territoriesFor(principal.user.id);
-    const placement = placeNewLead(
+    let placement = placeNewLead(
       territories,
       { city: p.city, area: p.area, state: p.state, bookState: book?.state ?? null, district: p.district },
       territoryExempt(principal),
       await placeIndexFor(territories),
     );
+    /* A TYPED TOWN THAT PLACES NOTHING OF HIS GETS A SECOND CHANCE FROM THE
+       PIN — see `placeLeadAtPin`. Only on the way to a refusal: a town he
+       picked that is his stands whatever the pin says. */
+    if (!placement.ok && placement.reason === "outside") {
+      const atPin = await leadPlaceFromPin(p.gpsLat, p.gpsLng, item.location, territories);
+      if (atPin) placement = atPin;
+    }
     if (!placement.ok) {
       return {
         kind: "rejected",
@@ -9728,6 +9804,15 @@ const customerCreateSchema = z.object({
   contactPerson: z.string().max(200).nullish(),
   phone: z.string().min(6).max(20),
   city: z.string().max(120).nullish(),
+  /**
+   * The state and district of the area he picked, where his build sends them —
+   * the shop form picks the town from his areas or from where he stands, like
+   * the lead form, and a village the tree does not know is filed under the
+   * district he picked rather than left at its state. Optional: older builds
+   * send the town alone.
+   */
+  state: z.string().max(80).nullish(),
+  district: z.string().max(120).nullish(),
   address: z.string().max(500).nullish(),
   /** The lead this shop was won from, so the two records stay joined up. */
   fromLeadId: z.string().nullish(),
@@ -9945,7 +10030,7 @@ async function handleCustomerCreate(
   const fieldTerritories = await territoriesFor(principal.user.id);
   const placement = placeNewLead(
     fieldTerritories,
-    { city, state: null, bookState: bookState?.state ?? null },
+    { city, state: p.state ?? null, bookState: bookState?.state ?? null, district: p.district ?? null },
     true,
     await placeIndexFor(fieldTerritories),
   );
@@ -10004,6 +10089,24 @@ async function handleCustomerCreate(
   /* On the location tree at once, for the reason the lead path gives: a
      district or town allocation reaches it only through its place there. */
   await placeShopsNow([item.entityId]);
+  /* Filed under his district — or on his town, spelled another way — where
+     the typed pass could not place it; the same write the lead path makes. */
+  if (placement.ok && placement.filedUnder) {
+    await db.execute(sql`
+      update customers
+         set resolved_state_id = ${placement.filedUnder.stateId},
+             resolved_district_id = ${placement.filedUnder.districtId},
+             resolved_city_id = ${placement.filedUnder.cityId ?? null},
+             resolved_area_id = ${placement.filedUnder.areaId ?? null},
+             place_source = 'field',
+             place_resolved_at = now()
+       where id = ${item.entityId}
+         and place_decided_at is null
+    `);
+  }
+  /* And where the typed town placed it no further than its state, from the
+     pin — the town he typed is a word, the pin is where he stood. */
+  await fileShopFromPin(item.entityId, p.gpsLat, p.gpsLng, item.location);
 
   await notifyManagers(
     principal.user.id,
