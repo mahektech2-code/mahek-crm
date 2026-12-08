@@ -67,7 +67,7 @@ import { storedSettingValue } from "@/lib/config/storage";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dispatchLabels } from "@/lib/erp/label-data";
-import { fillOf, refillOf, withFills, type FieldSpec, type FormSpec } from "@/lib/erp/ui";
+import { fillOf, inr, refillOf, withFills, type FieldSpec, type FormSpec } from "@/lib/erp/ui";
 import { runCalc } from "@/lib/erp/calc";
 import "@/lib/erp/calcs/sales";
 import { impactReport } from "@/lib/impact/registry";
@@ -547,6 +547,22 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     const c = await as(clerk);
     const clerkView = await mod("orderDetails").load(c);
     assert.ok(!clerkView.rows.some((x) => "amount" in x.v || "margin" in x.v));
+  });
+
+  test("the order pop-up's summary carries the bill, and the amount only for whoever may see sales amounts", async () => {
+    const ctx = await as(admin);
+    const loose = await orderFor(looseId);
+    const facts = async (c: Awaited<ReturnType<typeof as>>) => {
+      const row = (await mod("orders").load(c)).rows.find((x) => x.id === loose.id)!;
+      return new Map((row.fields ?? []).map((f) => [f.l, f.v]));
+    };
+    const seen = await facts(ctx);
+    assert.equal(seen.get("Bill no"), "MMI/26-27/101");
+    assert.notEqual(seen.get("Bill date"), "—");
+    assert.equal(seen.get("Final bill amount"), inr(Math.round(760000 * 1.18)));
+    const blind = await facts({ ...ctx, powers: new Set([...ctx.powers].filter((p) => p !== "viewSalesAmounts")) });
+    assert.equal(blind.get("Bill no"), "MMI/26-27/101");
+    assert.ok(!blind.has("Final bill amount"), "the amount never reaches somebody who may not see it");
   });
 
   test("the order domains are separate words", async () => {

@@ -1,13 +1,17 @@
 /* ---------------------------------------------------------------------------
  * WHERE EACH OF AN ORDER LINE'S FACTS SITS in its pop-up. It only PLACES what
- * the record dialog already shows: nothing is added, dropped or renamed. A
- * label named nowhere here (a field added tomorrow) lands in the last card, so
- * it can never fall out of the record. Pure; `order-record-layout.test.ts`
- * pins both halves.
+ * the record dialog is given: nothing is renamed, and nothing with a value is
+ * dropped. A label named nowhere here (a field added tomorrow) lands in the
+ * last card, so it can never fall out of the record. A fact with no value is
+ * left out, except in the order summary, which keeps its place and says "—".
+ * Pure; `order-record-layout.test.ts` pins it.
  * ------------------------------------------------------------------------- */
 
-/** The left strip: which order this is, where each of its statuses stands, and — under Dispatch — who it goes to and on what price. */
-const RAIL = ["Order no", "Order date", "Order", "Production", "Billing", "Dispatch", "Delivery party", "Freight charged to the customer", "Price list", "Logistics"];
+/** The left strip, first part: who the order goes to, which order it is and what its bill says. */
+const SUMMARY = ["Delivery party", "Order no", "Order date", "Bill no", "Bill date", "Final bill amount", "Freight charged to the customer"];
+
+/** The left strip, below the summary: where each status stands, and the price list. */
+const OTHER = ["Order", "Production", "Billing", "Dispatch", "Price list", "Logistics"];
 
 /** A card's facts in reading order, each with how many of the four columns it takes. */
 type Placed = [label: string, span?: 2 | 4];
@@ -44,9 +48,11 @@ const CHECKS: Placed[] = [
 ];
 
 export type PlacedFact<F> = { fact: F; span: 1 | 2 | 4 };
-export type OrderLayout<F> = { rail: F[]; cards: { title: string; facts: PlacedFact<F>[] }[] };
+export type OrderLayout<F> = { summary: F[]; other: F[]; cards: { title: string; facts: PlacedFact<F>[] }[] };
 
-export function orderLayout<F extends { l: string }>(facts: readonly F[]): OrderLayout<F> {
+const empty = (f: { v?: string }) => f.v === "—" || f.v === "";
+
+export function orderLayout<F extends { l: string; v?: string }>(facts: readonly F[]): OrderLayout<F> {
   const left = new Set(facts);
   const take = (label: string): F[] => {
     const found = [...left].filter((f) => f.l.toLowerCase() === label.toLowerCase());
@@ -54,13 +60,16 @@ export function orderLayout<F extends { l: string }>(facts: readonly F[]): Order
     return found;
   };
   const place = (spec: Placed[]): PlacedFact<F>[] => spec.flatMap(([label, span]) => take(label).map((fact) => ({ fact, span: span ?? 1 })));
-  const rail = RAIL.flatMap(take);
+  const summary = SUMMARY.flatMap(take);
+  for (const f of [...left]) if (empty(f)) left.delete(f);
+  const other = OTHER.flatMap(take);
   const goods = place(GOODS);
   const dispatch = place(DISPATCH);
   const checks = place(CHECKS);
   const rest: PlacedFact<F>[] = [...left].map((fact) => ({ fact, span: 2 }));
   return {
-    rail,
+    summary,
+    other,
     cards: [
       { title: "Goods", facts: goods },
       { title: "Allocation & dispatch", facts: dispatch },
