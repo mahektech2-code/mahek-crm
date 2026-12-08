@@ -91,3 +91,12 @@ path writes and says nothing about the call. Printed beside a real name it read
 as "Poonam took this at nine in the morning", which nobody could have known.
 Order approvals shows the date alone; how long it has been waiting is its own
 column, measured from the real `created_at`.
+
+**Whatever writes the last order date asks the inactivity rule again.**
+`customers.status` is the inactivity engine's cache, and for a long time only a
+telecaller saving a call re-evaluated it — an order through the sheet, the ERP
+or an approval moved `last_order_date` and left the badge saying Inactive until
+the nightly ran (FB-8: ordered on the 3rd, still Inactive on the 9th).
+`recomputeBuyingCycle` and `recomputeAllBuyingCycles` now call
+`recomputeInactivity` for the customers they touched, and
+`inactive-after-order.test.ts` fails the build if either stops.
