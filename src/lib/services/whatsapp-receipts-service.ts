@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { asDate } from "../business-date";
+import { getConfig } from "../config/store";
 import { watiHistoryPage } from "../wati";
 import { advancedStatus } from "../whatsapp-delivery";
 import { matchReceipts, watiWaId } from "../wati-receipts";
@@ -16,6 +17,13 @@ import { announceWa } from "../wa-live";
  * timestamp is written as the moment we LEARNED of the tick: Wati's history
  * says that a message was delivered, not when, and inventing a time would be
  * worse than saying when we found out.
+ *
+ * Each read is one call against Wati's monthly quota. The hourly pass is a
+ * SAFETY NET for the webhook: it asks only about messages still at one grey
+ * tick after `whatsapp.receiptsCheckAfterHours`, and asks ONCE per message
+ * (`receipt_checked_at`). Read every hour for every recent number, it spent
+ * November 2026's whole quota by the 17th. An open chat reads at most every
+ * `whatsapp.chatTicksEveryMinutes`.
  * ------------------------------------------------------------------------- */
 
 type Pending = {
@@ -29,7 +37,6 @@ type Pending = {
 };
 
 /** A chat opened over and over must not mean a Wati call every time. */
-const RECENTLY_CHECKED_MS = 20_000;
 const lastChecked = new Map<string, number>();
 
 export async function refreshReceipts(opts: {
@@ -37,15 +44,28 @@ export async function refreshReceipts(opts: {
   days?: number;
   /** Most numbers to ask Wati about in one pass. */
   maxNumbers?: number;
-}): Promise<{ numbers: number; updated: number; errors: number }> {
+  /**
+   * The hourly safety net: only messages left at one grey tick for this many
+   * hours, never asked about before. Without it (an open chat) every message
+   * short of READ is looked at.
+   */
+  safetyNetAfterHours?: number;
+}): Promise<{ numbers: number; updated: number; errors: number; stopped: string | null }> {
   const days = opts.days ?? 7;
+  const net = opts.safetyNetAfterHours;
   const rows = await db.execute<Pending>(sql`
     select m.id, m.customer_id, m.resolved_destination, m.provider_ref,
            coalesce(m.sent_at, m.prepared_at) as sent_at, m.body, m.status::text as status
       from wa_messages m
-     where m.status::text in ('queued', 'sent', 'delivered')
-       and m.dest_kind = 'personal'
+     where m.dest_kind = 'personal'
        and coalesce(m.sent_at, m.prepared_at) > now() - make_interval(days => ${days}::int)
+       ${
+         net === undefined
+           ? sql`and m.status::text in ('queued', 'sent', 'delivered')`
+           : sql`and m.status::text in ('queued', 'sent')
+                 and m.receipt_checked_at is null
+                 and coalesce(m.sent_at, m.prepared_at) < now() - make_interval(hours => ${net}::int)`
+       }
        ${opts.customerId ? sql`and m.customer_id = ${opts.customerId}` : sql``}
      order by coalesce(m.sent_at, m.prepared_at) desc
   `);
@@ -60,19 +80,32 @@ export async function refreshReceipts(opts: {
   const numbers = [...byNumber.keys()].slice(0, opts.maxNumbers ?? 300);
   let updated = 0;
   let errors = 0;
+  let stopped: string | null = null;
   const touched = new Set<string>();
+  const purpose = net === undefined ? "chat" : "ticks";
 
-  // A few at a time: an hourly pass over a week of sends is a few hundred
-  // numbers, and one at a time would spend minutes waiting on the network.
+  // One at a time: the quota gate spaces reads under Wati's speed anyway, and
+  // a refusal (the month's background cap, or Wati asking us to slow down)
+  // must stop the pass at once rather than after four more calls.
   const queue = [...numbers];
   const worker = async () => {
-    for (let waId = queue.shift(); waId; waId = queue.shift()) {
-      const page = await watiHistoryPage(waId, 1, 100);
+    for (let waId = queue.shift(); waId && !stopped; waId = queue.shift()) {
+      const page = await watiHistoryPage(waId, 1, 100, purpose);
       if (!page.ok) {
         errors++;
+        if (page.error.startsWith("Not asked of Wati") || /rate-limiting/.test(page.error)) stopped = page.error;
         continue;
       }
       const ours = byNumber.get(waId)!;
+      if (net !== undefined) {
+        // Asked once: whatever Wati said, the safety net does not ask about these again.
+        await db.execute(sql`
+          update wa_messages set receipt_checked_at = now()
+           where id in (${sql.join(
+             ours.map((m) => sql`${m.id}`),
+             sql`, `,
+           )})`);
+      }
       const matched = matchReceipts(
         ours.map((m) => ({ id: m.id, providerRef: m.provider_ref, sentAt: asDate(m.sent_at) ?? new Date(0), body: m.body })),
         page.items,
@@ -96,19 +129,20 @@ export async function refreshReceipts(opts: {
       }
     }
   };
-  await Promise.all(Array.from({ length: 4 }, worker));
+  await worker();
 
   // Only when something moved — the open chat reloads on this, and a reload
   // asks again, so announcing "nothing changed" would never stop.
   for (const customerId of touched) await announceWa({ customerId, number: null });
-  return { numbers: numbers.length, updated, errors };
+  return { numbers: numbers.length, updated, errors, stopped };
 }
 
-/** For the chat that was just opened: its customer's ticks, at most every 20 seconds. */
+/** For the chat that was just opened: its customer's ticks, at most every few minutes. */
 export async function refreshReceiptsForThread(key: string): Promise<void> {
   if (!key || key.startsWith("n:")) return;
   const last = lastChecked.get(key) ?? 0;
-  if (Date.now() - last < RECENTLY_CHECKED_MS) return;
+  const every = (await getConfig())["whatsapp.chatTicksEveryMinutes"] * 60_000;
+  if (Date.now() - last < every) return;
   lastChecked.set(key, Date.now());
   if (lastChecked.size > 5_000) lastChecked.clear();
   try {

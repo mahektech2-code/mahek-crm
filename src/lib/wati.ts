@@ -1,6 +1,8 @@
 import "server-only";
 import { createHmac } from "node:crypto";
 import { readSecret } from "./secrets";
+import type { WatiPurpose } from "./engines/wati-budget";
+import { afterWatiCall, beforeWatiCall } from "./services/wati-usage-service";
 
 /* ---------------------------------------------------------------------------
  * The one place MahekOne talks to Wati.
@@ -38,13 +40,40 @@ export async function watiConfig(): Promise<WatiConfig | null> {
 
 type Call<T> =
   | { ok: true; data: T }
-  | { ok: false; status: number | null; error: string };
+  /** `notSent`: the quota gate kept it back, so Wati was never asked. */
+  | { ok: false; status: number | null; error: string; notSent?: boolean };
 
+/**
+ * Every request goes through the quota gate (`services/wati-usage-service.ts`):
+ * it waits its turn under Wati's per-ten-second speed, background work can be
+ * refused for the month, and every call is counted by what it was for. A 429
+ * on a send waits the pause Wati asked for and tries again, twice — a send that
+ * merely arrived in a busy second must not fail for good, as 281 did in
+ * November 2026.
+ */
 async function call<T>(
   cfg: WatiConfig,
   path: string,
+  purpose: WatiPurpose,
   init?: { method?: string; body?: unknown },
 ): Promise<Call<T>> {
+  const retries = purpose === "send" || purpose === "otp" ? 2 : 0;
+  for (let attempt = 0; ; attempt++) {
+    const gate = await beforeWatiCall(purpose);
+    if (!gate.ok) return { ok: false, status: null, error: `Not asked of Wati: ${gate.why}.`, notSent: true };
+    const r = await callOnce<T>(cfg, path, init);
+    afterWatiCall(purpose, r.ok ? 200 : r.status, r.ok ? null : r.retryAfter);
+    if (r.ok || r.status !== 429 || attempt >= retries) {
+      return r.ok ? r : { ok: false, status: r.status, error: r.error };
+    }
+  }
+}
+
+async function callOnce<T>(
+  cfg: WatiConfig,
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<{ ok: true; data: T } | { ok: false; status: number | null; error: string; retryAfter: string | null }> {
   let res: Response;
   try {
     res = await fetch(`${cfg.base}${path}`, {
@@ -62,6 +91,7 @@ async function call<T>(
       ok: false,
       status: null,
       error: e instanceof Error && e.name === "TimeoutError" ? "Wati did not answer in time." : "Wati could not be reached.",
+      retryAfter: null,
     };
   }
 
@@ -84,9 +114,9 @@ async function call<T>(
       res.status === 401 || res.status === 403
         ? `Wati refused the key (${res.status}). It may be revoked, or lack the permission this needs.`
         : res.status === 429
-          ? "Wati is rate-limiting us. Try again in a minute."
+          ? "Wati is rate-limiting us: too many calls at once, or this month's API quota is used up."
           : `Wati answered ${res.status}${detail ? `: ${detail}` : ""}`;
-    return { ok: false, status: res.status, error: why };
+    return { ok: false, status: res.status, error: why, retryAfter: res.headers.get("retry-after") };
   }
   return { ok: true, data: json as T };
 }
@@ -111,6 +141,7 @@ export async function fetchWatiMedia(path: string): Promise<WatiFile> {
   }
   const cfg = await watiConfig();
   if (!cfg) return { ok: false, status: null, error: "No Wati key is configured." };
+  await beforeWatiCall("media");
   let res: Response;
   try {
     res = await fetch(`${cfg.base}/${WATI_TENANT}/api/v1/getMedia?fileName=${encodeURIComponent(path)}`, {
@@ -119,8 +150,10 @@ export async function fetchWatiMedia(path: string): Promise<WatiFile> {
       cache: "no-store",
     });
   } catch {
+    afterWatiCall("media", null);
     return { ok: false, status: null, error: "Wati could not be reached." };
   }
+  afterWatiCall("media", res.status, res.headers.get("retry-after"));
   if (!res.ok) return { ok: false, status: res.status, error: `Wati answered ${res.status}.` };
   return {
     ok: true,
@@ -192,7 +225,7 @@ const TEMPLATE_CACHE_MS = 60_000;
  * approved one and is looking for it.
  */
 export async function listWatiTemplates(
-  opts: { fresh?: boolean } = {},
+  opts: { fresh?: boolean; purpose?: WatiPurpose } = {},
 ): Promise<{ ok: true; templates: WatiTemplate[] } | { ok: false; error: string }> {
   if (!opts.fresh && templateCache && Date.now() - templateCache.at < TEMPLATE_CACHE_MS) {
     return { ok: true, templates: templateCache.list };
@@ -205,6 +238,7 @@ export async function listWatiTemplates(
     const r = await call<{ templates?: RawTemplate[]; total?: number }>(
       cfg,
       `/api/ext/v3/messageTemplates?page_number=${page}&page_size=100`,
+      opts.purpose ?? "templates",
     );
     if (!r.ok) return { ok: false, error: r.error };
     const rows = r.data?.templates ?? [];
@@ -236,6 +270,8 @@ export async function sendWatiTemplate(input: {
   params: Array<{ name: string; value: string }>;
   localMessageId: string;
   broadcastName: string;
+  /** "otp" for a sign-in code, so the month's ledger can tell them apart. */
+  purpose?: "send" | "otp";
 }): Promise<SendResult> {
   const cfg = await watiConfig();
   if (!cfg) return { ok: false, error: "No Wati key is configured.", uncertain: false };
@@ -245,7 +281,7 @@ export async function sendWatiTemplate(input: {
     broadcast_id?: string | null;
     error?: string | null;
     recipients?: Array<{ local_message_id?: string; errors?: string[] | null }> | null;
-  }>(cfg, "/api/ext/v3/messageTemplates/send", {
+  }>(cfg, "/api/ext/v3/messageTemplates/send", input.purpose ?? "send", {
     method: "POST",
     body: {
       template_name: input.templateName,
@@ -262,7 +298,7 @@ export async function sendWatiTemplate(input: {
 
   // No answer at all is the one case where we genuinely do not know: the
   // request may have reached Wati and the answer been lost on the way back.
-  if (!r.ok) return { ok: false, error: r.error, uncertain: r.status === null };
+  if (!r.ok) return { ok: false, error: r.error, uncertain: r.status === null && !r.notSent };
 
   const recipientErrors = (r.data?.recipients ?? []).flatMap((x) => x.errors ?? []);
   if (r.data?.success === false || recipientErrors.length) {
@@ -292,11 +328,11 @@ export async function sendWatiText(input: {
 }): Promise<{ ok: true; providerRef: string | null } | { ok: false; error: string; uncertain: boolean }> {
   const cfg = await watiConfig();
   if (!cfg) return { ok: false, error: "No Wati key is configured.", uncertain: false };
-  const r = await call<Record<string, unknown> | null>(cfg, "/api/ext/v3/conversations/messages/text", {
+  const r = await call<Record<string, unknown> | null>(cfg, "/api/ext/v3/conversations/messages/text", "send", {
     method: "POST",
     body: { target: input.phone, text: input.text },
   });
-  if (!r.ok) return { ok: false, error: r.error, uncertain: r.status === null };
+  if (!r.ok) return { ok: false, error: r.error, uncertain: r.status === null && !r.notSent };
   const d = (r.data ?? {}) as Record<string, unknown>;
   if (d.result === false || d.success === false) {
     const why = typeof d.info === "string" ? d.info : typeof d.message === "string" ? d.message : null;
@@ -315,7 +351,7 @@ export async function sendWatiText(input: {
 export type WatiContact = { waId: string; name: string | null; lastUpdated: string | null };
 
 /** Every contact the business number has, a page at a time. */
-export async function listWatiContacts(): Promise<{ ok: true; contacts: WatiContact[] } | { ok: false; error: string }> {
+export async function listWatiContacts(purpose: WatiPurpose = "backfill"): Promise<{ ok: true; contacts: WatiContact[] } | { ok: false; error: string }> {
   const cfg = await watiConfig();
   if (!cfg) return { ok: false, error: "No Wati key is configured." };
   const out: WatiContact[] = [];
@@ -323,6 +359,7 @@ export async function listWatiContacts(): Promise<{ ok: true; contacts: WatiCont
     const r = await call<{ contact_list?: Array<{ wa_id?: string; name?: string; last_updated?: string }> }>(
       cfg,
       `/api/ext/v3/contacts?page_size=100&page_number=${page}`,
+      purpose,
     );
     if (!r.ok) return { ok: false, error: r.error };
     const list = r.data?.contact_list ?? [];
@@ -358,12 +395,15 @@ export async function watiHistoryPage(
   waId: string,
   page: number,
   pageSize = 100,
+  /** What the read is for: a chat being opened, the tick check, or a backfill. */
+  purpose: WatiPurpose = "chat",
 ): Promise<{ ok: true; items: WatiHistoryItem[] } | { ok: false; error: string }> {
   const cfg = await watiConfig();
   if (!cfg) return { ok: false, error: "No Wati key is configured." };
   const r = await call<{ messages?: { items?: WatiHistoryItem[] } }>(
     cfg,
     `/${WATI_TENANT}/api/v1/getMessages/${encodeURIComponent(waId)}?pageSize=${pageSize}&pageNumber=${page}`,
+    purpose,
   );
   if (!r.ok) return { ok: false, error: r.error };
   return { ok: true, items: r.data?.messages?.items ?? [] };
@@ -381,9 +421,10 @@ export async function watiHealth(): Promise<WatiHealth> {
   const ch = await call<{ channels?: Array<{ name?: string; channel?: string }> }>(
     cfg,
     "/api/ext/v3/channels",
+    "health",
   );
   if (!ch.ok) return { ok: false, error: ch.error };
-  const t = await listWatiTemplates({ fresh: true });
+  const t = await listWatiTemplates({ fresh: true, purpose: "health" });
   if (!t.ok) return { ok: false, error: t.error };
   return {
     ok: true,

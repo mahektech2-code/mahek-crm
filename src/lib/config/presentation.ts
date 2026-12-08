@@ -88,7 +88,7 @@ export const GROUP_ORDER: Record<string, string[]> = {
   "Targets & cycles": ["Buying cycle", "Inactivity", "Targets", "Top customers"],
   Interactions: ["Quick notes"],
   Products: ["Catalogue", "How the order form offers them"],
-  WhatsApp: ["Connection", "Limits", "Templates"],
+  WhatsApp: ["Connection", "Limits", "Wati API quota", "Templates"],
   "Help articles": ["Help articles"],
   Reminders: ["Types and behaviour"],
   Complaints: ["Classification", "Resolution"],
@@ -233,6 +233,14 @@ export const PRESENTATION: Record<string, Presentation> = {
   "whatsapp.unconfirmedExpiryHours": { tab: "WhatsApp", group: "Limits", unit: "hours" },
   "whatsapp.autoConfirmAfterHours": { tab: "WhatsApp", group: "Limits", unit: "hours" },
   "whatsapp.receiptsPollHourly": { tab: "WhatsApp", group: "Limits" },
+  "whatsapp.receiptsCheckAfterHours": { tab: "WhatsApp", group: "Limits", unit: "hours" },
+  "whatsapp.chatTicksEveryMinutes": { tab: "WhatsApp", group: "Limits", unit: "minutes" },
+  "whatsapp.watiMonthlyQuota": { tab: "WhatsApp", group: "Wati API quota", unit: "calls" },
+  "whatsapp.watiBackgroundMonthlyCap": { tab: "WhatsApp", group: "Wati API quota", unit: "calls" },
+  "whatsapp.watiBackgroundStopPercent": { tab: "WhatsApp", group: "Wati API quota", unit: "%" },
+  "whatsapp.watiReadsPer10s": { tab: "WhatsApp", group: "Wati API quota" },
+  "whatsapp.watiSendsPer10s": { tab: "WhatsApp", group: "Wati API quota" },
+  "whatsapp.watiAlertPercents": { tab: "WhatsApp", group: "Wati API quota", unit: "%" },
 
   /* ------------------------------------------------------------- reminders */
   "reminders.rollForwardOnNonWorkingDays": { tab: "Reminders", group: "Types and behaviour" },

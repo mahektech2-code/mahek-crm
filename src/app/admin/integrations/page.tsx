@@ -13,7 +13,10 @@ import { HintTip } from "@/components/ui/hint-tip";
 import { usageThisMonth } from "@/lib/services/admin-console-service";
 import { sheetsConfigured } from "@/lib/sheets";
 import { mailConfigured } from "@/lib/mailer";
-import { shortDate, stamp } from "@/lib/format";
+import { nowMs, shortDate, stamp } from "@/lib/format";
+import { APP_TIMEZONE } from "@/lib/business-date";
+import { watiMonth } from "@/lib/services/wati-usage-service";
+import { PURPOSE_LABEL, runOutDay } from "@/lib/engines/wati-budget";
 import { ADMIN } from "@/lib/admin-routes";
 import type { TestableProvider } from "@/lib/actions/admin-console";
 import { TestAll, TestButton } from "./test-button";
@@ -50,7 +53,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const ctx = await requirePlatformAdmin();
   const { tab: rawTab } = await searchParams;
   const tab: Cat = CATS.some((c) => c.slug === rawTab) ? (rawTab as Cat) : "all";
-  const [config, secrets, olaPool, integrations, usage, wa, [tpl], [lastReply], trial] = await Promise.all([
+  const [config, secrets, olaPool, integrations, usage, wa, [tpl], [lastReply], trial, watiUse] = await Promise.all([
     getConfig(),
     secretStatuses(),
     olaPoolStatus(),
@@ -63,6 +66,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       .where(and(eq(waTemplates.active, true), isNotNull(waTemplates.watiSpec))),
     db.select({ at: waReplies.receivedAt }).from(waReplies).orderBy(desc(waReplies.receivedAt)).limit(1),
     readTrialSummary(),
+    watiMonth(),
   ]);
   const sec = (name: string) => secrets.find((s) => s.name === name);
   const held = (name: string) => (sec(name)?.source ?? "unset") !== "unset";
@@ -70,6 +74,16 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const calls = (id: string) => used(id)?.calls ?? 0;
   const n = (v: number) => v.toLocaleString("en-IN");
   const totalCalls = usage.reduce((t, u) => t + u.calls, 0);
+
+  /* Wati's monthly quota: how much is used, and the day it runs out at this pace. */
+  const [yy, mm, dd] = new Intl.DateTimeFormat("en-CA", { timeZone: APP_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(new Date(nowMs()))
+    .split("-")
+    .map(Number);
+  const daysInMonth = new Date(Date.UTC(yy!, mm!, 0)).getUTCDate();
+  const watiPct = watiUse.quota > 0 ? Math.round((watiUse.total / watiUse.quota) * 100) : 0;
+  const watiOut = runOutDay({ total: watiUse.total, quota: watiUse.quota, dayOfMonth: dd!, daysInMonth });
+  const monthName = new Intl.DateTimeFormat("en-IN", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(yy!, mm! - 1, 1)));
 
   const sheetRuns = integrations.filter((i) => i.name.startsWith("Google Sheet — "));
   const sheetsReading = sheetRuns.filter((i) => i.state === "Healthy").length;
@@ -225,6 +239,28 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             </KeyRow>
             <KeyRow label="Webhook">
               {lastReply ? <Pill tone="ok">Last event {stamp(lastReply.at)}</Pill> : <span className="text-muted">No event received yet</span>}
+            </KeyRow>
+            <KeyRow label="API calls">
+              <Pill tone={watiPct >= 90 ? "danger" : watiPct >= 75 ? "warn" : "ok"}>{watiPct}%</Pill>
+              <span className="flex-1">
+                {n(watiUse.total)} of {n(watiUse.quota)} this month
+              </span>
+              <span className="text-right text-muted">
+                {watiOut === null ? "Lasts the month" : watiUse.total >= watiUse.quota ? "Used up" : `Runs out ${watiOut} ${monthName}`}
+              </span>
+            </KeyRow>
+            <KeyRow label="Used for" muted>
+              <span className="flex-1 text-body">
+                {[
+                  ...[...watiUse.byPurpose]
+                    .sort((a, b) => b.calls - a.calls)
+                    .map((p) => `${PURPOSE_LABEL[p.purpose]} ${n(p.calls)}${p.refused ? ` (${n(p.refused)} refused)` : ""}`),
+                  ...(watiUse.unsplit ? [`Not split ${n(watiUse.unsplit)}`] : []),
+                ].join(" · ") || "Nothing yet this month"}
+              </span>
+              <HintTip
+                text={`Resets on the 1st; unused calls do not carry over. Sends, sign-in codes and opened chats are never held back by MahekOne. Background reads (delivery ticks, reply backfill) stop at ${n(config["whatsapp.watiBackgroundMonthlyCap"])} a month, or once the month passes ${config["whatsapp.watiBackgroundStopPercent"]}% of the quota. "Not split" is calls made before the ledger by purpose existed.`}
+              />
             </KeyRow>
           </Service>
         ) : null}

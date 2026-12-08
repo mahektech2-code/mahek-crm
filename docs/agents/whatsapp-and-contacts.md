@@ -179,6 +179,25 @@ The Growth plan allows 10,000 calls a month (reset on the 1st) and 10
 history reads per 10 seconds. The hourly `whatsapp-receipts` pass read every
 number messaged in the past week, every hour: over 40,000 calls in November
 2026, most of them refused with 429, and 281 real sends failed "rate-limiting
-us" behind it. It is now behind `whatsapp.receiptsPollHourly`, off by default.
-Ticks belong to the webhook, whose delivered/read/failed events must be ticked
+us" behind it. Ticks belong to the webhook, whose delivered/read/failed events must be ticked
 in Wati's own webhook settings; `parseWatiEvent` already reads them.
+
+**Every Wati request goes through one gate, by purpose.** `call()` in
+`lib/wati.ts` takes a `WatiPurpose`; `services/wati-usage-service.ts` holds the
+month, the ten-second windows and the pause after a 429, and writes
+`wati_usage` (day × purpose) once a minute. The rules are pure, in
+`engines/wati-budget.ts`:
+- Foreground (send, otp, chat, templates, health, media) is never refused by
+  us; a send that gets a 429 waits the pause Wati asked for and tries twice
+  more. Background (ticks, backfill) stops at
+  `whatsapp.watiBackgroundMonthlyCap`, or once the month passes
+  `whatsapp.watiBackgroundStopPercent` of `whatsapp.watiMonthlyQuota`.
+- The month's total is the larger of `wati_usage` and `integration_usage`
+  (provider `wati`), which counts every request whatever made it. A new call
+  site therefore cannot hide from the quota, only from the split.
+- Platform admins are told at each of `whatsapp.watiAlertPercents`, once a
+  month each (the notification's kind is `wati-quota:<month>:<pct>`).
+- The hourly tick pass is a safety net: messages still at one grey tick after
+  `whatsapp.receiptsCheckAfterHours`, asked about ONCE (`receipt_checked_at`).
+  An open chat reads at most every `whatsapp.chatTicksEveryMinutes`.
+- Admin › Integrations › Wati shows the month, the split and the run-out day.

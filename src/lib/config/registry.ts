@@ -2565,10 +2565,96 @@ export const SETTINGS = [
     key: "whatsapp.receiptsPollHourly",
     type: "boolean",
     category: "whatsapp",
-    label: "Read delivery ticks from Wati every hour",
+    label: "Check missing delivery ticks every hour",
     description:
-      "Every hour, read Wati's history for each number messaged in the last week, to fill in delivered and read ticks. Off by default: it cost about 900 of the plan's 10,000 monthly API calls a day (over 40,000 in November) and most of those reads were refused for speed. Ticks should come from Wati's webhook instead; switch on the delivered, read and failed events in Wati's webhook settings. Opening a chat still refreshes its ticks.",
-    default: false,
+      "Every hour, ask Wati once about each message still showing one grey tick after the wait below. Ticks should come from Wati's webhook (switch on the delivered, read and failed events in Wati's webhook settings); this only catches the ones it missed. It counts as a background read, so it stops at the background cap. It used to read every recent number every hour, which spent the month's quota by 17 November 2026.",
+    default: true,
+  },
+  {
+    key: "whatsapp.receiptsCheckAfterHours",
+    type: "integer",
+    category: "whatsapp",
+    label: "Check a missing tick after",
+    description:
+      "Hours a message may sit at one grey tick before the hourly check asks Wati about it, once. Long enough for the webhook to have brought the tick if it was coming.",
+    default: 24,
+    min: 1,
+    max: 168,
+  },
+  {
+    key: "whatsapp.chatTicksEveryMinutes",
+    type: "integer",
+    category: "whatsapp",
+    label: "Refresh an open chat's ticks at most every",
+    description:
+      "Minutes between Wati reads when a chat is opened or left open. Each read is one API call per number.",
+    default: 10,
+    min: 1,
+    max: 1440,
+  },
+  {
+    key: "whatsapp.watiMonthlyQuota",
+    type: "integer",
+    category: "whatsapp",
+    label: "Wati API calls a month",
+    description:
+      "The plan's monthly API quota. Growth is 10,000, reset on the 1st; unused calls do not carry over.",
+    default: 10000,
+    min: 100,
+    max: 10000000,
+  },
+  {
+    key: "whatsapp.watiBackgroundMonthlyCap",
+    type: "integer",
+    category: "whatsapp",
+    label: "Background reads a month",
+    description:
+      "Most calls a month for background work: missing ticks and reply backfill. Sends, sign-in codes and chats being opened are never counted against it.",
+    default: 1000,
+    min: 0,
+    max: 1000000,
+  },
+  {
+    key: "whatsapp.watiBackgroundStopPercent",
+    type: "integer",
+    category: "whatsapp",
+    label: "Stop background work at",
+    description:
+      "Per cent of the monthly quota after which background work stops for the month, to keep the rest for sends.",
+    default: 80,
+    min: 0,
+    max: 100,
+  },
+  {
+    key: "whatsapp.watiReadsPer10s",
+    type: "integer",
+    category: "whatsapp",
+    label: "Wati reads per 10 seconds",
+    description:
+      "Most history, contact and template reads in any ten seconds. Wati publishes 10 for its message history.",
+    default: 10,
+    min: 1,
+    max: 100,
+  },
+  {
+    key: "whatsapp.watiSendsPer10s",
+    type: "integer",
+    category: "whatsapp",
+    label: "Wati sends per 10 seconds",
+    description:
+      "Most messages sent in any ten seconds. Wati publishes 30 for template sends on Growth. A send over this waits its turn rather than failing.",
+    default: 30,
+    min: 1,
+    max: 300,
+  },
+  {
+    key: "whatsapp.watiAlertPercents",
+    type: "text",
+    category: "whatsapp",
+    label: "Warn admins at",
+    description:
+      "Per cent of the monthly Wati quota at which platform admins are told, comma-separated. Each is said once a month.",
+    default: "50,75,90",
   },
   {
     key: "whatsapp.autoConfirmAfterHours",
@@ -8262,6 +8348,14 @@ export type Config = {
   "whatsapp.contactsPerWeekLimit": number;
   "whatsapp.unconfirmedExpiryHours": number;
   "whatsapp.receiptsPollHourly": boolean;
+  "whatsapp.receiptsCheckAfterHours": number;
+  "whatsapp.chatTicksEveryMinutes": number;
+  "whatsapp.watiMonthlyQuota": number;
+  "whatsapp.watiBackgroundMonthlyCap": number;
+  "whatsapp.watiBackgroundStopPercent": number;
+  "whatsapp.watiReadsPer10s": number;
+  "whatsapp.watiSendsPer10s": number;
+  "whatsapp.watiAlertPercents": string;
   "whatsapp.autoConfirmAfterHours": number;
 
   "hrms.attendance.graceMinutes": number;
