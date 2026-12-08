@@ -173,3 +173,12 @@ rather than pointing a customer at buttons that are not there.
 
 **Which template goes on which day is NOT here.** That is Mahek's timeline and
 belongs to the scheduler; these rules answer only "is this message true".
+
+**Wati's API calls are a monthly quota, and the hourly tick poll spent it.**
+The Growth plan allows 10,000 calls a month (reset on the 1st) and 10
+history reads per 10 seconds. The hourly `whatsapp-receipts` pass read every
+number messaged in the past week, every hour: over 40,000 calls in November
+2026, most of them refused with 429, and 281 real sends failed "rate-limiting
+us" behind it. It is now behind `whatsapp.receiptsPollHourly`, off by default.
+Ticks belong to the webhook, whose delivered/read/failed events must be ticked
+in Wati's own webhook settings; `parseWatiEvent` already reads them.

@@ -1069,6 +1069,12 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   // the webhook has not been bringing them (see lib/wati-receipts.ts).
   results.push(
     await run("whatsapp-receipts", async () => {
+      // Off unless an admin turns it on: read hourly, it spent the month's
+      // Wati API quota in a week and starved real sends. Ticks belong to the
+      // webhook; see "whatsapp.receiptsPollHourly".
+      if (!(await getConfig())["whatsapp.receiptsPollHourly"]) {
+        return { recordsAffected: 0, detail: "Off — ticks come from Wati's webhook (Settings › WhatsApp to turn it back on)." };
+      }
       const { refreshReceipts } = await import("./services/whatsapp-receipts-service");
       const r = await refreshReceipts({ days: 7 });
       return {

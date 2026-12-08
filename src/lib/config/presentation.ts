@@ -232,6 +232,7 @@ export const PRESENTATION: Record<string, Presentation> = {
   "whatsapp.contactsPerWeekLimit": { tab: "WhatsApp", group: "Limits", unit: "per week" },
   "whatsapp.unconfirmedExpiryHours": { tab: "WhatsApp", group: "Limits", unit: "hours" },
   "whatsapp.autoConfirmAfterHours": { tab: "WhatsApp", group: "Limits", unit: "hours" },
+  "whatsapp.receiptsPollHourly": { tab: "WhatsApp", group: "Limits" },
 
   /* ------------------------------------------------------------- reminders */
   "reminders.rollForwardOnNonWorkingDays": { tab: "Reminders", group: "Types and behaviour" },
