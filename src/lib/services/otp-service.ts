@@ -392,6 +392,7 @@ export async function sendOtp(
     params: [{ name: avail.param, value: code }],
     localMessageId: id,
     broadcastName: "mahekone_sign_in_code",
+    purpose: "otp",
   });
   if (!sent.ok) {
     await db

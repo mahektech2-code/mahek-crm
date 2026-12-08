@@ -4272,6 +4272,8 @@ export const waMessages = pgTable(
      */
     inReplyToId: text("in_reply_to_id"),
 
+    /** When the tick safety net last asked Wati about this message; it asks once. */
+    receiptCheckedAt: timestamp("receipt_checked_at", { withTimezone: true }),
     idempotencyKey: text("idempotency_key"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -20208,6 +20210,26 @@ export const integrationUsage = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.provider, t.day] })],
+);
+
+/**
+ * Wati's API calls a day, by what they were for — the monthly quota's ledger.
+ * `integration_usage` counts every request to Wati as one figure; this splits
+ * it by purpose, so background reads can be capped without touching sends.
+ * See `lib/engines/wati-budget.ts`.
+ */
+export const watiUsage = pgTable(
+  "wati_usage",
+  {
+    day: date("day").notNull(),
+    purpose: text("purpose").notNull(),
+    calls: integer("calls").notNull().default(0),
+    failures: integer("failures").notNull().default(0),
+    /** Of the failures, the ones Wati refused for speed or quota (429). */
+    refused: integer("refused").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.purpose] })],
 );
 
 /**

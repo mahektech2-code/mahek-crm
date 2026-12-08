@@ -1072,14 +1072,15 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
       // Off unless an admin turns it on: read hourly, it spent the month's
       // Wati API quota in a week and starved real sends. Ticks belong to the
       // webhook; see "whatsapp.receiptsPollHourly".
-      if (!(await getConfig())["whatsapp.receiptsPollHourly"]) {
+      const config = await getConfig();
+      if (!config["whatsapp.receiptsPollHourly"]) {
         return { recordsAffected: 0, detail: "Off — ticks come from Wati's webhook (Settings › WhatsApp to turn it back on)." };
       }
       const { refreshReceipts } = await import("./services/whatsapp-receipts-service");
-      const r = await refreshReceipts({ days: 7 });
+      const r = await refreshReceipts({ days: 7, safetyNetAfterHours: config["whatsapp.receiptsCheckAfterHours"] });
       return {
         recordsAffected: r.updated,
-        detail: `${r.updated} ticks moved across ${r.numbers} numbers${r.errors ? `, ${r.errors} numbers Wati did not answer for` : ""}`,
+        detail: `${r.updated} ticks found across ${r.numbers} numbers still at one tick${r.stopped ? ` — stopped: ${r.stopped}` : r.errors ? `, ${r.errors} numbers Wati did not answer for` : ""}`,
       };
     }, triggeredById),
   );

@@ -1294,7 +1294,7 @@ export async function backfillReplyMedia(sinceDays?: number): Promise<{ found: n
   for (const [waId, mine] of byNumber) {
     const items = [];
     for (let page = 1; page <= 3; page++) {
-      const r = await watiHistoryPage(waId, page);
+      const r = await watiHistoryPage(waId, page, 100, "backfill");
       if (!r.ok) break;
       items.push(...r.items);
       if (r.items.length < 100) break;

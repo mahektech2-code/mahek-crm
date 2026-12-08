@@ -113,7 +113,7 @@ export async function backfillWatiReplies(input: { dryRun: boolean }): Promise<R
     if (c.lastUpdated && Date.parse(c.lastUpdated) < since) continue;
     const items: WatiHistoryItem[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const r = await watiHistoryPage(c.waId, page, PAGE_SIZE);
+      const r = await watiHistoryPage(c.waId, page, PAGE_SIZE, "backfill");
       if (!r.ok) {
         failed.push({ waId: c.waId, error: r.error });
         break;
