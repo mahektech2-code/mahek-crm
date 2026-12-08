@@ -12,6 +12,7 @@ import {
   lineDone,
   quantityDifferenceNote,
   requirementStage,
+  openPosFor,
   type RequirementState,
 } from "./purchase-flow";
 
@@ -320,4 +321,21 @@ test("what's next after a GRN: labels, testing and the bill per line", () => {
   const [, held] = whatsNext([{ ...base, item: "MEK", type: "Chemical", drums: 5, routed: "Purchase", purchaseId: "p2" }, { ...base, item: "MEK", type: "Chemical", drums: 5, routed: "Purchase", purchaseId: "p2" }], { ...o, canLabels: false, canBill: false });
   assert.equal(held.labels.kind, "waiting");
   assert.equal(held.bill.kind, "waiting");
+});
+
+/* #1234: a requirement may be added to an open ERP PO — never one already
+   carrying the item or one nothing can be received against; its supplier's first. */
+test("openPosFor: open POs only, never one carrying the item, the requirement's supplier first", () => {
+  const pos = [
+    { id: "p5", status: "Sent", supplierId: "s2", materialIds: ["m9"] },
+    { id: "p4", status: "Approved", supplierId: "s1", materialIds: [] },
+    { id: "p3", status: "Partly received", supplierId: "s2", materialIds: ["m1"] },
+    { id: "p2", status: "Received", supplierId: "s1", materialIds: [] },
+    { id: "p1", status: "Sent", supplierId: "s1", materialIds: ["m2"] },
+    { id: "p0", status: "Pending approval", supplierId: "s1", materialIds: [] },
+  ];
+  const got = openPosFor(pos, { materialId: "m1", supplierIds: [null, "s1"] });
+  assert.deepEqual(got.map((p) => p.id), ["p4", "p1", "p5"]);
+  assert.deepEqual(got.map((p) => p.sameSupplier), [true, true, false]);
+  assert.deepEqual(openPosFor(pos, { materialId: "m1", supplierIds: [] }).map((p) => p.id), ["p5", "p4", "p1"], "no supplier yet: newest first, as given");
 });

@@ -497,6 +497,22 @@ panel):
   with no rate. The PO is **Approved** on save, ready to send and receive.
 - **Buyer decision** — either.
 
+**A QUOTATION ITEM MAY ALSO JOIN AN OPEN PLAIN PO (#1234, Dec 2026).** On a
+quotation or buyer-decides requirement, **Add to an existing PO**
+(`addRequirementToPo`, action `addToPo`, Edit on Requirements plus Purchase
+orders on the account) puts it as one more line on an open `source = 'erp'` PO
+— listed by `openPosForRequirement` through the pure `openPosFor`
+(receivable status only, never a PO already carrying the item, the
+requirement's or item's supplier first). The rate is the item's price, as
+Create PO; a PO already Sent or Partly received gets `revision + 1`. A
+Quotation manager PO is NOT offered there: its line is keyed on the bought
+cell, so it is linked by number. Unlink stays Quotation-manager only; a line
+added this way comes off by editing the PO. **Open Quotation manager** is a
+plain link (row menu and the PO number box) — the grid has no per-material
+filter, its column heading already says "REQ-n waiting". Creating a PO
+directly for a quotation item is still NOT offered: that is an open business
+decision.
+
 A new PO on the Purchase orders screen is Approved on save too. POs raised
 before this that still say Pending approval keep their Approve / Send back
 buttons, and the dashboard tile shows only while one is left. A new GRN starts

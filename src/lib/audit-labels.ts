@@ -511,6 +511,7 @@ const DESCRIBE: Record<string, Describer> = {
   /* ---- a requirement's PO, by the item's purchase rule */
   "erp.requisition.linkPo": () => ["linked a purchase requirement to a PO number from the Quotation manager"],
   "erp.requisition.unlinkPo": () => ["took a Quotation manager PO number off a purchase requirement"],
+  "erp.requisition.addToPo": () => ["added a purchase requirement to an existing PO"],
   "erp.requisition.createPo": () => ["created a PO for a direct-purchase requirement, at the item's price"],
   "erp.canGroup.byName": () => ["grouped the cans by name"],
   "erp.drum.empty": () => ["recorded an empty drum, weighed"],
