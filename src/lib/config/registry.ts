@@ -4468,6 +4468,28 @@ export const SETTINGS = [
     max: 90,
   },
   {
+    key: "mbos.leads.pinPlaceMaxAccuracyM",
+    type: "integer",
+    category: "mbos-leads",
+    label: "Trust a shop's GPS for its town within",
+    description:
+      "Metres. A lead or shop whose typed town cannot be placed is placed from its GPS instead, but only where the phone's fix was at least this accurate. A wide fix can sit in the next town.",
+    default: 150,
+    min: 10,
+    max: 2000,
+  },
+  {
+    key: "mbos.leads.pinPlaceMaxAgeMinutes",
+    type: "integer",
+    category: "mbos-leads",
+    label: "Trust a shop's GPS for its town when fresher than",
+    description:
+      "Minutes. The phone sends its latest known position rather than waiting for a new one; an older reading may have been taken on the road to the shop, so it is not used to place it.",
+    default: 10,
+    min: 1,
+    max: 240,
+  },
+  {
     key: "mbos.leads.visitsBeforeDecision",
     type: "integer",
     category: "mbos-leads",
@@ -8447,6 +8469,8 @@ export type Config = {
   "mbos.leads.recentDays": number;
   "mbos.leads.archiveDays": number;
   "mbos.leads.escalateAfterDays": number;
+  "mbos.leads.pinPlaceMaxAccuracyM": number;
+  "mbos.leads.pinPlaceMaxAgeMinutes": number;
   "mbos.leads.visitsBeforeDecision": number;
   "mbos.leads.maxSuspectVisits": number;
   "mbos.samples.reviewAfterDays": number;
