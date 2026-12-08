@@ -34,7 +34,7 @@ type Rules = {
 
 export const PURCHASE_TICKS: Readonly<Record<string, Rules>> = {
   requisitions: {
-    actions: { edit: "edit", linkPo: "edit", unlinkPo: "edit", createPo: "edit", decide: "edit", vendor: "edit", cancel: "delete" },
+    actions: { edit: "edit", linkPo: "edit", unlinkPo: "edit", createPo: "edit", addToPo: "edit", decide: "edit", vendor: "edit", cancel: "delete" },
     forms: { edit: "edit" },
     /* Create one PO over ticked requirements of one supplier: Create PO, for several at once. */
     bulk: { createOnePo: "edit" },

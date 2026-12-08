@@ -259,6 +259,24 @@ export function poName(po: { poNumber: number; qmPoNo?: string | null }): string
   return po.qmPoNo || poLabel(po.poNumber);
 }
 
+/** An open ERP PO, as "Add to an existing PO" on a requirement is offered it. */
+export type OpenPoChoice = { id: string; status: string; supplierId: string; materialIds: string[] };
+
+/**
+ * The open POs a requirement may be ADDED TO (#1234), in the order they are
+ * offered: only a PO goods can still be received against, never one already
+ * carrying this item (two lines of one item on one PO cannot be told apart at
+ * the gate), and the supplier the requirement leans to first — the one it
+ * has, else the item's default — then as given (newest first).
+ */
+export function openPosFor<T extends OpenPoChoice>(pos: T[], req: { materialId: string; supplierIds: (string | null | undefined)[] }): (T & { sameSupplier: boolean })[] {
+  const want = new Set(req.supplierIds.filter((x): x is string => !!x));
+  const fits = pos
+    .filter((p) => RECEIVABLE_PO.includes(p.status) && !p.materialIds.includes(req.materialId))
+    .map((p) => ({ ...p, sameSupplier: want.has(p.supplierId) }));
+  return [...fits.filter((p) => p.sameSupplier), ...fits.filter((p) => !p.sameSupplier)];
+}
+
 export type PoLineIn = { quantity: number; ratePaise: number; gstBp: number };
 
 export function poLineFigures(l: PoLineIn) {
