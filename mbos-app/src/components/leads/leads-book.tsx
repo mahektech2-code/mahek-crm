@@ -21,12 +21,12 @@ import {
 } from '../../data/leads';
 import { leadSources } from '../../data/config';
 import { territoryState } from '../../sync/pull';
-import { areaRule, type AreaChoice, type AreaRule } from '../../engines/lead-areas';
+import { areaRule, matchPinArea, type AreaChoice, type AreaRule } from '../../engines/lead-areas';
 import { takePhoto } from '../../native/capture';
 import { discardQueuedMedia } from '../../sync/media';
 import { LeadScanPanel, useLeadScan, type LeadScanFill } from './lead-scan';
 import { AreaField, AreaPickerPage } from './area-picker';
-import { rememberPickedArea } from '../../data/lead-areas';
+import { placeHere, rememberPickedArea } from '../../data/lead-areas';
 import { LeadVoicePanel, useLeadVoice } from './lead-voice';
 import type { LeadVoiceFill } from '../../engines/lead-voice';
 import { answeredDetails, detailsSummary, fillTouchesDetails } from '../../engines/lead-form';
@@ -528,6 +528,20 @@ export function LeadsBook({
      last said about his area — see `engines/lead-areas.ts`. */
   const [areas, setAreas] = React.useState<AreaRule>({ kind: 'free' });
   const [pickedArea, setPickedArea] = React.useState<AreaChoice | null>(null);
+  /* WHETHER AN AREA IS ALREADY CHOSEN, by any path — his tap, a scan, the
+     phone's location. A ref beside the state because the location answers
+     seconds after the form opens, and must never replace a choice made in
+     the meantime. Every write goes through `chooseArea`. */
+  const areaChosen = React.useRef(false);
+  const chooseArea = React.useCallback((a: AreaChoice | null) => {
+    areaChosen.current = a !== null;
+    setPickedArea(a);
+  }, []);
+  /* Where the phone says he is standing, as a line under the area — see
+     `matchPinArea`. Null until it answers, and when it cannot. */
+  const [here, setHere] = React.useState<{ text: string; outside: boolean } | null>(null);
+  /* Which opening of the form a location answer belongs to. */
+  const openedAt = React.useRef(0);
   /* The area picker is a page of the form's own sheet — see `area-picker.tsx`. */
   const [choosingArea, setChoosingArea] = React.useState(false);
   /**
@@ -687,7 +701,8 @@ export function LeadsBook({
     setCompany('');
     setMobile('');
     setCity('');
-    setPickedArea(null);
+    chooseArea(null);
+    setHere(null);
     setChoosingArea(false);
     setSource(null);
     setSourceDetail('');
@@ -707,12 +722,36 @@ export function LeadsBook({
     setVoicing(false);
     setErr(null);
     setDup(null);
-  }, []);
+  }, [chooseArea]);
 
   const openForm = React.useCallback(() => {
-    void territoryState().then((t) => setAreas(areaRule(t)));
+    const opening = ++openedAt.current;
+    setHere(null);
     setFormOpen(true);
-  }, []);
+    void (async () => {
+      const rule = areaRule(await territoryState());
+      setAreas(rule);
+      /* THE PLACE FROM WHERE HE STANDS, never typed — see `placeHere`. It
+         only suggests: an area already chosen stays, and he may pick any of
+         his. With no fix or no signal nothing is said and he picks. */
+      const place = await placeHere();
+      if (opening !== openedAt.current || !place) return;
+      if (rule.kind === 'free') {
+        if (place.town) setCity((c) => (c.trim() ? c : (place.town as string)));
+        return;
+      }
+      const m = matchPinArea(rule, place);
+      if (!m) return;
+      if (m.kind === 'outside') {
+        setHere({ text: `You are in ${m.town}, which is not one of your areas. Choose the area this shop is in.`, outside: true });
+        return;
+      }
+      setHere({ text: `From your location: ${place.town ?? m.area.label}`, outside: false });
+      if (areaChosen.current) return;
+      chooseArea(m.area);
+      if (m.town) setCity((c) => (c.trim() ? c : (m.town as string)));
+    })();
+  }, [chooseArea]);
 
   /* The + sheet on every screen offers "Add lead", which lands here with the
      form already asked for — the salesman is standing outside the shop. */
@@ -768,7 +807,7 @@ export function LeadsBook({
     let outside: string | null = null;
     const loc = fill.location;
     if (loc?.kind === 'area') {
-      setPickedArea(loc.area);
+      chooseArea(loc.area);
       if (loc.city) setCity(loc.city);
     } else if (loc?.kind === 'free') {
       setCity(loc.city);
@@ -1161,7 +1200,7 @@ export function LeadsBook({
             choices={areas.choices}
             pickedKey={pickedArea?.key ?? null}
             onPick={(a) => {
-              setPickedArea(a);
+              chooseArea(a);
               setErr(null);
               setChoosingArea(false);
             }}
@@ -1360,11 +1399,26 @@ export function LeadsBook({
                     choices={areas.choices}
                     picked={pickedArea}
                     onPick={(a) => {
-                      setPickedArea(a);
+                      chooseArea(a);
                       setErr(null);
                     }}
                     onOpen={() => setChoosingArea(true)}
                   />
+                ) : null}
+                {here ? (
+                  here.outside ? (
+                    <View style={{ paddingBottom: 12 }}>
+                      <WarnPill text={here.text} />
+                    </View>
+                  ) : (
+                    <View
+                      accessible
+                      accessibilityLabel={here.text}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: 12 }}>
+                      <Icon name="pin" size={14} color={C.muted} strokeWidth={2} />
+                      <Text style={{ fontSize: 12, lineHeight: 17, color: C.muted }}>{here.text}</Text>
+                    </View>
+                  )
                 ) : null}
                 {/* A town picks itself; a state, or no rule at all, asks for one. */}
                 {pickedArea?.city ? null : (

@@ -53,6 +53,25 @@ export type ColSpec = {
   tags?: boolean;
   /** The row value the column is ORDERED by, where its own value is words that do not sort ("30 Oct – 3 Nov"). */
   sortKey?: string;
+  /** What a blank value says instead of "—" — "Not Available" — on the row, in its filter and in the export. */
+  empty?: string;
+};
+
+/**
+ * A SECOND LEVEL under a list's group: rows sharing the value of `k` sit under
+ * one heading naming it (`title`), which states each of `facts` once where
+ * they all agree (`lib/erp/sub-group.ts`). Only while grouped; ungrouped, and
+ * in the export, the list is flat with every column.
+ */
+export type SubGroupSpec = {
+  /** The row value that identifies a sub-group. Not a column. */
+  k: string;
+  /** The row value the heading is named by. Not a column. */
+  title: string;
+  /** Columns the heading speaks for; a row draws its own only where the sub-group disagrees. `blank` is the word for no value. */
+  facts: { k: string; blank: string }[];
+  /** Columns the heading replaces outright while grouped. */
+  hide?: string[];
 };
 
 /**
@@ -637,6 +656,8 @@ export type SubtabView = Partial<
 >;
 
 export type ListSpec = {
+  /** A second level inside each group (Bills: Party → PR). */
+  subGroup?: SubGroupSpec;
   screen: string;
   cols: ColSpec[];
   /** Columns never drawn in the table that are still searched, filtered (name them in `filters`) and exported. */
@@ -704,8 +725,6 @@ export type ListSpec = {
   /** Aggregate on each group — one, or several drawn side by side ("12 stickers · 480 kg"). */
   agg?: ListAgg | ListAgg[];
   groupSel?: boolean;
-  /** Only a row some bulk action fits may be ticked. */
-  tickOnlyBulk?: boolean;
   /**
    * Columns that belong to the GROUP rather than the line — an SFG batch's
    * date, product and QC are one fact about the batch, however many lots it
@@ -1049,6 +1068,7 @@ export function moneyText(col: Pick<ColSpec, "whole">, v: CellValue | undefined)
 }
 
 export function cellText(col: ColSpec, v: CellValue | undefined): string {
+  if (col.empty && (v == null || v === "")) return col.empty;
   if (col.t === "d") return fd(v) || "—";
   if (col.t === "at") return v == null || v === "" ? "—" : stamp(String(v));
   if (col.t === "m") return v === "" || v == null ? "—" : moneyText(col, v);

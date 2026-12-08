@@ -505,7 +505,7 @@ describe("register and stock", () => {
     const ctx = await as(admin);
     const [can] = await db.select().from(erpPurchases).where(eq(erpPurchases.rawMaterialId, "rm_can"));
     assert.equal(purchaseStage(can), "Arrived");
-    assert.ok((await mod("register").actions!.billReceived(ctx, can.id, { billNo: "AS/77" })).ok);
+    assert.ok((await mod("register").actions!.billReceived(ctx, can.id, { billNo: "AS/77", billDate: "2026-09-10" })).ok);
     const [billed] = await db.select().from(erpPurchases).where(eq(erpPurchases.id, can.id));
     assert.equal(billed.status, "Invoice Received", "a bill in hand is the Invoice Received step");
     assert.equal(purchaseStage(billed), "Bill received");
@@ -523,6 +523,10 @@ describe("register and stock", () => {
     const ctx = await as(admin);
     await db.execute(sql`delete from erp_user_powers`);
     const [p] = await db.select().from(erpPurchases).limit(1);
+    await db.update(erpPurchases).set({ status: "Pending", billReceived: null, billDate: null }).where(eq(erpPurchases.id, p.id));
+    const unbilled = await mod("register").actions!.status(ctx, p.id, { status: "Purchase Verified" });
+    assert.ok(!unbilled.ok && /invoice date/.test(unbilled.error), "verifying cannot record a bill without its date");
+    assert.ok((await mod("register").actions!.billReceived(ctx, p.id, { billNo: "AS/1", billDate: "2026-09-10" })).ok);
     assert.ok((await mod("register").actions!.status(ctx, p.id, { status: "Purchase Verified" })).ok);
     await db.execute(sql`insert into erp_user_powers (user_id, power) values (${clerk.id}, 'viewPurchaseMoney')`);
     const c2 = await as(clerk);
@@ -541,6 +545,7 @@ describe("register and stock", () => {
     const before = rest[0].supplierId;
     await db.update(erpPurchases).set({ supplierId: first.supplierId === "sup_b" ? "sup_a" : "sup_b" }).where(eq(erpPurchases.id, rest[0].id));
     const others = [rest[0]];
+    await db.update(erpPurchases).set({ status: "Pending", billReceived: null, billNumber: null, billDate: null });
     const offered = async (c: Awaited<ReturnType<typeof as>>, ids: string[]) => {
       const { spec, rows } = await reg.load(c);
       /* This test is about the bill and verifying; the shape-led actions have their own. */
@@ -549,17 +554,18 @@ describe("register and stock", () => {
         .map((o) => o.label);
     };
 
-    /* Both are offered on rows that can take them: this is what the bar draws. */
-    assert.deepEqual(await offered(ctx, [first.id]), ["Record the bill", "Verify purchase"]);
+    /* Verify waits for the bill and its invoice date. */
+    assert.deepEqual(await offered(ctx, [first.id]), ["Record the bill"]);
+    assert.ok(!(await reg.bulk!.verifyMany(ctx, [first.id], {})).ok, "no bill recorded");
 
     /* One bill comes from one party. */
-    const mixed = await reg.bulk!.billReceived(ctx, [first.id, others[0].id], { billNo: "AS/500" });
+    const mixed = await reg.bulk!.billReceived(ctx, [first.id, others[0].id], { billNo: "AS/500", billDate: "2026-09-10" });
     assert.ok(!mixed.ok && mixed.code === "rule_violation");
     assert.ok(!(await reg.bulk!.billReceived(ctx, [first.id], { billNo: " " })).ok, "the number is required");
 
     /* A row with its bill keeps its number, and the count says so. */
     await db.update(erpPurchases).set({ billReceived: "Received", billNumber: "OLD/1", status: "Invoice Received" }).where(eq(erpPurchases.id, others[0].id));
-    const billed = await reg.bulk!.billReceived(ctx, [first.id, others[0].id], { billNo: "AS/500" });
+    const billed = await reg.bulk!.billReceived(ctx, [first.id, others[0].id], { billNo: "AS/500", billDate: "2026-09-10" });
     assert.ok(billed.ok);
     assert.match(billed.message ?? "", /1 purchase · 1 already had a bill/);
     const after = async (id: string) => (await db.select().from(erpPurchases).where(eq(erpPurchases.id, id)))[0];
@@ -1239,6 +1245,9 @@ describe("a selection, by its shape", () => {
     await db.execute(sql`insert into erp_user_powers (user_id, power) values (${clerk.id}, 'viewPurchaseMoney')`);
     const c = await as(clerk);
     assert.ok(!(await reg.bulk!.status(c, ids, { status: "Purchase Verified" })).ok, "only the verifier sets Purchase Verified");
+    await db.update(erpPurchases).set({ status: "Pending", billReceived: null, billDate: null }).where(inArray(erpPurchases.id, ids));
+    assert.ok(!(await reg.bulk!.status(c, ids, { status: "Purchase Matched" })).ok, "no bill recorded yet");
+    await db.update(erpPurchases).set({ billDate: "2026-09-10" }).where(inArray(erpPurchases.id, ids));
     assert.ok((await reg.bulk!.status(c, ids, { status: "Purchase Matched" })).ok);
     const matched = await db.select().from(erpPurchases).where(inArray(erpPurchases.id, ids));
     assert.ok(matched.every((p) => p.status === "Purchase Matched" && p.billReceived === "Received"), "past Pending the bill is in hand");
@@ -1441,7 +1450,7 @@ describe("voiding a mistaken goods inward line", () => {
     assert.ok((await grn(ctx, a.po, { poLine: a.lines["1 L Tin Can"], qty: "100" })).ok);
     const line = await lineOf(a.poId);
     const [lot] = await db.select().from(erpPurchases).where(eq(erpPurchases.inwardId, line.id));
-    const billed = await mod("register").actions!.billReceived(ctx, lot.id, { billNo: "B-77" });
+    const billed = await mod("register").actions!.billReceived(ctx, lot.id, { billNo: "B-77", billDate: "2026-09-10" });
     assert.ok(billed.ok, JSON.stringify(billed));
     const held = await impact("erp-inward-void", line.id);
     assert.match(held.report.blockers[0] ?? "", /bill is recorded/);

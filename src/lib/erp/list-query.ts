@@ -15,6 +15,7 @@
 
 import { validPeriod } from "./period";
 import { aggsOf, cellText, inr, type ColSpec, type ListRow, type ListSpec, type ListSubtab, type SelectSum, type StatSpec, type Tone } from "./ui";
+import { clusterBySubGroup, subGroupsOf, type SubGroup } from "./sub-group";
 
 export type ListSort = { k: string; d: 1 | -1 };
 
@@ -219,6 +220,9 @@ export type ListPage = {
   /** The group label of each row on the page, by id. */
   groupOf: Record<string, string>;
   groups: Record<string, ListGroup>;
+  /** `subGroup`, while grouped: each page row's sub-group, and the headings. */
+  subOf?: Record<string, string>;
+  subs?: Record<string, SubGroup>;
   /** The longest badge each status and flags column draws across ALL rows, so widths do not jump page to page. */
   badgeChars: Record<string, number>;
   /** Rows the screen holds before any filter — the difference between "nothing yet" and "nothing matches". */
@@ -398,7 +402,7 @@ function byFilter(rows: ListRow[], c: ColSpec, v: string): ListRow[] {
 
 /** The rows the filters, chip and search leave, sorted and grouped — every page of them. */
 export function queryRows(
-  spec0: Pick<ListSpec, "cols" | "chips" | "godownKey" | "sortDefault" | "groups" | "fold" | "filters" | "colFilters" | "subtabs">,
+  spec0: Pick<ListSpec, "cols" | "chips" | "godownKey" | "sortDefault" | "groups" | "fold" | "filters" | "colFilters" | "subtabs" | "subGroup">,
   rows: ListRow[],
   query: ListQuery,
   flagWords: Record<string, [string, Tone]>,
@@ -450,6 +454,8 @@ export function queryRows(
     if (at) at.push(r);
     else by.set(g, [r]);
   }
+  /* A second level (`subGroup`) keeps its rows together inside their group. */
+  if (spec.subGroup) for (const [g, rs] of by) by.set(g, clusterBySubGroup(spec.subGroup, rs));
   return { list: Array.from(by.values()).flat(), beforeFx, beforeCf, beforeSubtab, beforeChip, sort, gk, gOf, by };
 }
 
@@ -548,12 +554,6 @@ export function groupHeadValues(rs: ListRow[], keys: string[]): ListRow["v"] {
     if (seen.length > 1 || (seen.length === 1 && head[k] !== seen[0])) head[k] = seen.join(", ");
   }
   return head;
-}
-
-/** May this row be ticked? Every row, unless the list says only rows a bulk action fits (`tickOnlyBulk`). */
-export function rowTickable(spec: Pick<ListSpec, "tickOnlyBulk" | "bulk">, r: Pick<ListRow, "actions"> | undefined): boolean {
-  if (!spec.tickOnlyBulk) return true;
-  return !!r?.actions?.some((a) => !a.why && !a.tickHidden && spec.bulk?.some((b) => (b.fits || b.id) === a.id));
 }
 
 /**
@@ -768,6 +768,7 @@ export function pageOf(spec0: ListSpec, rows: ListRow[], query: ListQuery, flagW
     sort: r.sort,
     groupOf,
     groups,
+    ...(r.by && spec.subGroup ? subGroupsOf(spec.subGroup, spec.cols, slice, r.list, unfold(spec, rows, query)) : {}),
     badgeChars: badgeWidths(spec.cols, ownRows(unfold(spec, rows, query)), flagWords),
     all: rows.length,
     stats: statsOf(spec, r.list, ownRows(unfold(spec, rows, query)), query),

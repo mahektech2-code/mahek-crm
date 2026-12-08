@@ -569,6 +569,8 @@ export type CreatePoChoices = {
   canCreate: boolean;
   /** Edit on Requirements: linking, creating or unlinking its PO. */
   canEdit: boolean;
+  /** Where the Quotation manager is, for a person who holds it; null otherwise. */
+  quoteManager: string | null;
 };
 
 /**
@@ -656,6 +658,9 @@ function flowPanel(
         open && v.r.status !== "Cancelled" && choices.canEdit
           ? {
               link: route !== "create",
+              /* Add to an existing PO-n (#1234): offered beside the PO number box, where Purchase orders is on the account. */
+              addToPo: route !== "create" && choices.canCreate,
+              quoteManager: route !== "create" ? choices.quoteManager : null,
               create:
                 route !== "link"
                   ? {
@@ -738,6 +743,7 @@ const requisitions: ScreenModule = {
       canCreate: ctx.screens.has("purchaseOrders"),
       /* Linking, creating and unlinking a PO change the requirement: Edit on Requirements (`action-ticks.ts`). */
       canEdit: holdsTick(ctx, "requisitions", "edit"),
+      quoteManager: ctx.screens.has("quoteManager") ? erpLink("quoteManager") : null,
     };
     const prices = new Map(priceRows.map((x) => [x.id, x.p == null ? null : Number(x.p)]));
     const money = ctx.powers.has("viewPurchaseMoney");
@@ -813,6 +819,9 @@ const requisitions: ScreenModule = {
         /* THE NEXT STEP, by the item's purchase rule: drawn as the row's button and the record's primary. Create PO and the PO number box are started IN the record (`opens`). */
         if (toOrder && route !== "link") actions.push({ id: "createPo", l: "Create PO", primary: true, opens: true, why: choices.canCreate ? "" : "Purchase orders is not on your account" });
         if (toOrder && route !== "create") actions.push({ id: "linkPo", l: "Link PO number", short: "Link PO no.", primary: route === "link", soft: true, opens: true });
+        /* #1234: the other two ways a quotation item gets its PO — add it to an open PO-n, or go and buy it on the Quotation manager. */
+        if (toOrder && route !== "create") actions.push({ id: "addToPo", l: "Add to an existing PO", opens: true, why: choices.canCreate ? "" : "Purchase orders is not on your account" });
+        if (toOrder && route !== "create" && choices.quoteManager) actions.push({ id: "quoteManager", l: "Open Quotation manager", href: choices.quoteManager });
         if (v.po && RECEIVABLE_PO.includes(v.po.status))
           actions.push({
             id: "receive",
@@ -943,6 +952,10 @@ const requisitions: ScreenModule = {
     },
     async createPo(ctx, id, values) {
       return (await import("./requirement-po")).createRequirementPo(ctx, id, values);
+    },
+    /* #1234: a quotation (or buyer-decides) item onto an open plain PO-n, picked from the list the panel reads. */
+    async addToPo(ctx, id, values) {
+      return (await import("./requirement-po")).addRequirementToPo(ctx, id, text(values.poId) ?? "");
     },
     async decide(ctx, id, values) {
       if (!ctx.powers.has("purchaseBuyer")) return err("Only the buyer decides how a requirement is bought.", "not_permitted");

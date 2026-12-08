@@ -27,6 +27,7 @@ export const WEIGHTS = {
   "src/lib/journeys.test.ts": 116,
   "src/lib/customer-create.test.ts": 3,
   "src/lib/lead-territory.test.ts": 4,
+  "src/lib/mbos-held.test.ts": 3,
   "src/lib/lead-scope.test.ts": 2,
   "src/lib/order-change.test.ts": 3,
   "src/lib/erp/erp-foundation.test.ts": 2,

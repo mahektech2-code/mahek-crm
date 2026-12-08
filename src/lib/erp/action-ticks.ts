@@ -34,7 +34,7 @@ type Rules = {
 
 export const PURCHASE_TICKS: Readonly<Record<string, Rules>> = {
   requisitions: {
-    actions: { edit: "edit", linkPo: "edit", unlinkPo: "edit", createPo: "edit", decide: "edit", vendor: "edit", cancel: "delete" },
+    actions: { edit: "edit", linkPo: "edit", unlinkPo: "edit", createPo: "edit", addToPo: "edit", decide: "edit", vendor: "edit", cancel: "delete" },
     forms: { edit: "edit" },
     /* Create one PO over ticked requirements of one supplier: Create PO, for several at once. */
     bulk: { createOnePo: "edit" },
@@ -54,9 +54,9 @@ export const PURCHASE_TICKS: Readonly<Record<string, Rules>> = {
     actions: { verify: "edit", unverify: "edit" },
   },
   register: {
-    actions: { edit: "edit", rate: "edit", billReceived: "edit", billNotReceived: "edit", status: "edit", aiBill: "edit", void: "delete", reopen: "delete" },
+    actions: { edit: "edit", rate: "edit", billDate: "edit", billReceived: "edit", billNotReceived: "edit", status: "edit", aiBill: "edit", void: "delete", reopen: "delete" },
     forms: { edit: "edit", aiBill: "edit" },
-    bulk: { billReceived: "edit", billNotReceived: "edit", rate: "edit", status: "edit", verifyMany: "edit", reopen: "delete" },
+    bulk: { billDate: "edit", billReceived: "edit", billNotReceived: "edit", rate: "edit", status: "edit", verifyMany: "edit", reopen: "delete" },
   },
 };
 

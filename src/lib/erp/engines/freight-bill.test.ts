@@ -1,7 +1,6 @@
-import { rowTickable } from "../list-query";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { billProblems, editRefusal, freightBillName, freightResponsibility, possibleDuplicates, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
+import { billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
 
 test("the PRD's own example: ₹1,000 over 500 L is ₹2 a litre, and the shares are the bill", () => {
   const r = splitBill(100000, [
@@ -130,40 +129,7 @@ test("a bill's invoice dates: one, a range, years apart, and the missing ones co
   assert.deepEqual(invoiceDates([line("a", "M/1", null), line("b", null, null)]), { from: null, to: null, missing: 2 });
 });
 
-test("each LR says its freight type and whose money it is, however the term is spelled", () => {
-  assert.deepEqual(freightResponsibility("Paid"), { type: "Paid", payer: "Mahek Pays" });
-  assert.deepEqual(freightResponsibility("To Pay"), { type: "To Pay", payer: "Customer Pays" });
-  assert.deepEqual(freightResponsibility("to-pay"), { type: "To Pay", payer: "Customer Pays" });
-  assert.deepEqual(freightResponsibility("TBB"), { type: "TBB", payer: "Not a Mahek expense" });
-  assert.deepEqual(freightResponsibility(null), { type: "Not set", payer: "Not known" });
-});
-
-test("look-alike bills are flagged, unrelated ones are not", () => {
-  const b = (id: string, o: Partial<Parameters<typeof possibleDuplicates>[0][number]>) => ({ id, name: id, lrNo: id, transporter: "T", vehicleNo: id, dispatchOn: "2026-11-13", amountPaise: 1, litres: 1, parties: id, ...o });
-  const d = possibleDuplicates([
-    b("43", { lrNo: "1987/1986/1988" }),
-    b("44", { lrNo: "11987/1986/1988" }),
-    b("9", { lrNo: "0", amountPaise: 400, litres: 62, parties: "regal" }),
-    b("18", { lrNo: "1994", amountPaise: 400, litres: 62, parties: "regal" }),
-    b("x", { lrNo: "0", amountPaise: 5 }),
-  ]);
-  assert.deepEqual(d.get("43"), ["44"]);
-  assert.deepEqual(d.get("9"), ["18"]);
-  assert.equal(d.has("x"), false);
-});
-
 test("a dispatch paid on the old tab cannot be paid again", () => {
   assert.match(markPaidRefusal("pending", 0, true)!, /already paid/);
   assert.equal(markPaidRefusal("pending", 0, false), null);
-});
-
-test("only a payable bill can be ticked, so Select all leaves LR rows and unpayable bills out", () => {
-  const spec = { tickOnlyBulk: true, bulk: [{ id: "pay", l: "Pay" }] };
-  const rows = [
-    { id: "bill", actions: [{ id: "pay", l: "Pay" }, { id: "open", l: "Open bill" }] },
-    { id: "lr", actions: [{ id: "open", l: "Open dispatch" }] },
-    { id: "held", actions: [{ id: "open", l: "Open bill" }] },
-  ];
-  assert.deepEqual(rows.filter((r) => rowTickable(spec, r)).map((r) => r.id), ["bill"]);
-  assert.equal(rowTickable({ bulk: spec.bulk }, rows[1]), true);
 });

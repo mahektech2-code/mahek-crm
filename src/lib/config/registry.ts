@@ -4331,6 +4331,15 @@ export const SETTINGS = [
     max: 365,
   },
   {
+    key: "mbos.sync.holdRefusals",
+    type: "boolean",
+    category: "mbos-sync",
+    label: "Keep refused records for the office",
+    description:
+      "On: a record from a handset that a rule would refuse (credit, an inactive product, a dead shop, a bad field) is taken off the phone anyway and held on Sales → Held from handsets for the back office to correct and apply, or discard. Off: it is refused back to the phone, as before, and waits there.",
+    default: true,
+  },
+  {
     key: "mbos.sync.accessTokenMinutes",
     type: "integer",
     category: "mbos-sync",
@@ -4466,6 +4475,28 @@ export const SETTINGS = [
     default: 7,
     min: 1,
     max: 90,
+  },
+  {
+    key: "mbos.leads.pinPlaceMaxAccuracyM",
+    type: "integer",
+    category: "mbos-leads",
+    label: "Trust a shop's GPS for its town within",
+    description:
+      "Metres. A lead or shop whose typed town cannot be placed is placed from its GPS instead, but only where the phone's fix was at least this accurate. A wide fix can sit in the next town.",
+    default: 150,
+    min: 10,
+    max: 2000,
+  },
+  {
+    key: "mbos.leads.pinPlaceMaxAgeMinutes",
+    type: "integer",
+    category: "mbos-leads",
+    label: "Trust a shop's GPS for its town when fresher than",
+    description:
+      "Minutes. The phone sends its latest known position rather than waiting for a new one; an older reading may have been taken on the road to the shop, so it is not used to place it.",
+    default: 10,
+    min: 1,
+    max: 240,
   },
   {
     key: "mbos.leads.visitsBeforeDecision",
@@ -8433,6 +8464,7 @@ export type Config = {
   "mbos.sync.statementMonths": number;
   "mbos.sync.maxItemsPerRequest": number;
   "mbos.sync.handoverIgnoreDays": number;
+  "mbos.sync.holdRefusals": boolean;
   "mbos.sync.accessTokenMinutes": number;
 
   "mbos.devices.onePerPerson": boolean;
@@ -8447,6 +8479,8 @@ export type Config = {
   "mbos.leads.recentDays": number;
   "mbos.leads.archiveDays": number;
   "mbos.leads.escalateAfterDays": number;
+  "mbos.leads.pinPlaceMaxAccuracyM": number;
+  "mbos.leads.pinPlaceMaxAgeMinutes": number;
   "mbos.leads.visitsBeforeDecision": number;
   "mbos.leads.maxSuspectVisits": number;
   "mbos.samples.reviewAfterDays": number;

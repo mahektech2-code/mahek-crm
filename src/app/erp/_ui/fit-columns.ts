@@ -112,6 +112,7 @@ export function fitColumns({
   chosen = null,
   badgeChars,
   headExtra = 0,
+  prefer,
 }: {
   cols: ColSpec[];
   /** The width the table has, in px. */
@@ -124,6 +125,8 @@ export function fitColumns({
   badgeChars?: Record<string, number>;
   /** Width every heading carries beside its words — a column filter's funnel. */
   headExtra?: number;
+  /** Offered room straight after the essential columns — values a list must show per row just now. */
+  prefer?: string[];
 }): ColumnFit {
   const mw = (c: ColSpec) => minWidth(c, badgeChars?.[c.k]) + (c.t === "f" ? 0 : headExtra);
   const room = Math.max(0, avail - (check ? CHECK_COL : 0));
@@ -133,7 +136,7 @@ export function fitColumns({
   /* Candidates in the order they are offered the room. */
   const order: string[] = pick?.length
     ? cols.filter((c) => pick.includes(c.k)).map((c) => c.k)
-    : [...essentialKeys(cols), ...cols.map((c) => c.k)].filter((k, i, a) => a.indexOf(k) === i);
+    : [...essentialKeys(cols), ...(prefer ?? []).filter((k) => known.has(k)), ...cols.map((c) => c.k)].filter((k, i, a) => a.indexOf(k) === i);
 
   const byKey = new Map(cols.map((c) => [c.k, c]));
   const keep = new Set<string>();
@@ -149,7 +152,7 @@ export function fitColumns({
       /* The automatic set stops at the first column that does not fit, so
          what is drawn is a prefix of the server's order, not a scatter of
          narrow columns that happened to squeeze in from further along. */
-      if (!essentialKeys(cols).includes(k)) break;
+      if (!essentialKeys(cols).includes(k) && !prefer?.includes(k)) break;
     }
   }
 

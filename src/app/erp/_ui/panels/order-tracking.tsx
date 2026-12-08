@@ -52,7 +52,7 @@ function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
 function LinkRow({ label, href, hint }: { label: string; href: string; hint?: string }) {
   const full = href.startsWith("/") && typeof window !== "undefined" ? `${window.location.origin}${href}` : href;
   return (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 grid-cols-1 gap-1">
       <SectionLabel>{label}</SectionLabel>
       <div className="flex items-center gap-2 rounded-control border border-line bg-canvas px-2.5 py-1.5">
         <a href={full} target="_blank" rel="noreferrer" className={linkClass("brand", "min-w-0 flex-1 truncate font-mono text-xs")}>
@@ -90,8 +90,10 @@ function Body({ orderNo }: { orderNo: number }) {
   if (!data) return <div className="text-meta text-muted">Reading what the customer sees…</div>;
   const p = data.preview;
   return (
-    <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
-      <section className="grid content-start gap-3.5">
+    /* Two columns only where the PANEL has the room: it sits in a narrow column of the order's pop-up on a wide screen. */
+    <div className="@container">
+    <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      <section className="grid min-w-0 grid-cols-1 content-start gap-3.5">
         {data.notConfirmedYet ? (
           <Callout tone="neutral">No tracking link yet. It is made, and the confirmation sent, when the back office verifies the order (and Accounts approve a new customer).</Callout>
         ) : (
@@ -161,7 +163,7 @@ function Body({ orderNo }: { orderNo: number }) {
           </div>
         ) : null}
       </section>
-      <section className={cx("grid content-start gap-1", insetClass)}>
+      <section className={cx("grid min-w-0 grid-cols-1 content-start gap-1", insetClass)}>
         <SectionLabel>Messages to the customer</SectionLabel>
         {data.messages.length ? (
           data.messages.map((m) => {
@@ -179,7 +181,7 @@ function Body({ orderNo }: { orderNo: number }) {
                   {m.why && waiting ? ` · ${m.why}` : ""}
                 </span>
                 {waiting ? (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Copy text={m.body} />
                     {m.waLink ? (
                       <a href={m.waLink} target="_blank" rel="noreferrer" className={linkClass("brand", "text-xs")}>
@@ -205,6 +207,7 @@ function Body({ orderNo }: { orderNo: number }) {
           <span className="text-meta text-muted">Nothing sent yet. A step saved twice is told once; every message is also on Logistics → Customer messages.</span>
         )}
       </section>
+    </div>
     </div>
   );
 }

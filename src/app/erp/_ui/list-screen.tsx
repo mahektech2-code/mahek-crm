@@ -10,7 +10,7 @@ import { isNextStep, menuBlock } from "@/lib/erp/action-ticks";
 import { isFlowLayout } from "@/lib/erp/registry";
 import type { Result } from "@/lib/result";
 import { aggsOf, cellText, moneyText, nf, NEW_FORM_ACTION } from "@/lib/erp/ui";
-import { colOf as colIn, listCsv, listQueryParams, LIST_QUERY_KEYS, pageOf, queryRows, rowTickable, SEARCH_PAUSE_MS, searchWorthAsking, selectionTotals, specForSubtab, subtabOf, selectionTotalText, subMatches, type ColFilter, type ListPage, type ListQuery, type SelectionTotal, type StatPick } from "@/lib/erp/list-query";
+import { colOf as colIn, listCsv, listQueryParams, LIST_QUERY_KEYS, pageOf, queryRows, SEARCH_PAUSE_MS, searchWorthAsking, selectionTotals, specForSubtab, subtabOf, selectionTotalText, subMatches, type ColFilter, type ListPage, type ListQuery, type SelectionTotal, type StatPick } from "@/lib/erp/list-query";
 import { Icon as ShellIcon } from "@/components/shell/icons";
 import { Button, Card, checkboxClass, cx, EmptyState, Input, Select, SortableTh, Td, Th, Tr } from "@/components/ui/primitives";
 import { eyebrowClass, IconButton, LinkButton, linkClass } from "./look";
@@ -22,6 +22,7 @@ import { PeriodPicker } from "./period-picker";
 import { FlagBadge, flagsBesideStatus, rowTone, StatusBadge } from "./badge";
 import type { PickItem } from "./godown-picker";
 import { Icon } from "./icons";
+import type { SubGroup } from "@/lib/erp/sub-group";
 import { InvoiceButtons } from "./invoice-buttons";
 import { BillingViewModal } from "./billing-view";
 import { CombinedViewModal } from "./combined-view";
@@ -583,12 +584,7 @@ export function ListScreen({
   const [printing, setPrinting] = useState<string[] | null>(null);
   const [billingView, setBillingView] = useState<string[] | null>(null);
   const [combinedView, setCombinedView] = useState<string[] | null>(null);
-  /* `tickOnlyBulk`: a row no bulk action fits (an LR with nothing to pay) cannot be ticked, by itself or by any "Select all". */
-  const tickable = (id: string) => rowTickable(spec, (server ? pageRows : rows).find((x) => x.id === id));
-  const pageTicks = pageRows.filter((r) => tickable(r.id));
-  /* What "Select all" would really tick: on a `tickOnlyBulk` list, the rows it can, not every row listed. */
-  const selectableTotal = spec.tickOnlyBulk && !server ? pageOf(spec, rows, { ...local, page: 1, size: Number.MAX_SAFE_INTEGER }, FLAG).rows.filter((r) => rowTickable(spec, r)).length : lp.total;
-  const allOnPage = pageTicks.length > 0 && pageTicks.every((r) => sel[r.id]);
+  const allOnPage = pageRows.length > 0 && pageRows.every((r) => sel[r.id]);
   const bulkOn = !!spec.bulk?.length;
   /* A row carries a checkbox where something can be done with a selection —
      a bulk action, or only reading what the ticked rows add up to. */
@@ -604,7 +600,11 @@ export function ListScreen({
      a header that says Bhiwandi is noise. */
   /* A sub-tab may leave out columns that say nothing on it (`ListSubtab.hide`) — they stay in the record and the export. */
   const stHide = subtabOf(spec, query)?.hide;
-  const lineCols = (gk ? cols.filter((c) => !headCols.includes(c) && !gk.includes(c.k)) : cols).filter((c) => !stHide?.includes(c.k) && !spec.offScreen?.includes(c.k));
+  /* A second level's heading speaks for its columns: one is drawn on the rows only while a sub-group on this page disagrees about it. */
+  const subSpec = gk ? spec.subGroup : undefined;
+  const perRow = [...new Set(Object.values(subSpec ? (lp.subs ?? {}) : {}).flatMap((x) => x.facts.filter((f) => f.state === "differs").map((f) => f.k)))];
+  const headed = new Set(subSpec ? [...(subSpec.hide ?? []), ...subSpec.facts.map((f) => f.k).filter((k) => !perRow.includes(k))] : []);
+  const lineCols = (gk ? cols.filter((c) => !headCols.includes(c) && !gk.includes(c.k) && !headed.has(c.k)) : cols).filter((c) => !stHide?.includes(c.k) && !spec.offScreen?.includes(c.k));
   /* The longest badge each status and flags column will draw, over every row rather than this page, so widths hold still from page to page. */
   const badgeChars = lp.badgeChars;
   /* A row's actions take a narrow column of their own at the end. A screen
@@ -617,7 +617,7 @@ export function ListScreen({
   const editOn = !flow && !menuIds && pageRows.some((r) => rowEdit(r) || !!r.sub?.some((x) => rowEdit(x)));
   const primaryOn = flow && pageRows.some((r) => !!rowPrimary(r) || !!r.sub?.some((x) => !!rowPrimary(x)));
   const menuCol = MENU_COL + (editOn ? EDIT_COL : 0) + (primaryOn ? PRIMARY_COL : 0);
-  const fit = fitColumns({ cols: lineCols, avail: menuOn ? Math.max(0, avail - menuCol) : avail, check: selectOn, chosen: chosenCols, badgeChars, headExtra: 0 });
+  const fit = fitColumns({ cols: lineCols, avail: menuOn ? Math.max(0, avail - menuCol) : avail, check: selectOn, chosen: chosenCols, badgeChars, headExtra: 0, prefer: perRow });
   const shownCols = fit.shown;
 
   const exportCsv = async () => {
@@ -646,7 +646,7 @@ export function ListScreen({
       const res = await listIds(spec.screen, listQueryParamsWithIds(query));
       if (!res.ok) return ui.toast(res.error);
       ids = res.data;
-    } else ids = pageOf(spec, rows, { ...local, page: 1, size: Number.MAX_SAFE_INTEGER }, FLAG).rows.map((r) => r.id).filter(tickable);
+    } else ids = pageOf(spec, rows, { ...local, page: 1, size: Number.MAX_SAFE_INTEGER }, FLAG).rows.map((r) => r.id);
     setSel((s) => {
       const n = { ...s };
       ids.forEach((id) => (n[id] = true));
@@ -1111,7 +1111,7 @@ export function ListScreen({
                           aria-label="Select this page"
                           onChange={() => {
                             const n = { ...sel };
-                            pageTicks.forEach((r) => (n[r.id] = !allOnPage));
+                            pageRows.forEach((r) => (n[r.id] = !allOnPage));
                             setSel(n);
                           }}
                         />
@@ -1142,6 +1142,7 @@ export function ListScreen({
                 <tbody>
                   {(() => {
                     let lastG: string | null = null;
+                    let lastSub: string | null = null;
                     const out: React.ReactNode[] = [];
                     pageRows.forEach((r) => {
                       if (gk) {
@@ -1156,9 +1157,7 @@ export function ListScreen({
                             aggText += ` · ${colOf(a.k).t === "m" ? moneyText(colOf(a.k), got.v) : nf(got.v)} ${a.l}`;
                             if (got.missing) aggText += ` (${nf(got.missing)} ${got.missing === 1 ? "row" : "rows"} ${a.missing})`;
                           });
-                          /* The rows this group's "Select all" can tick — all of them, unless the list is `tickOnlyBulk`. */
-                          const groupTicks = spec.tickOnlyBulk ? grp.ids.filter(tickable) : grp.ids;
-                          const allSel = groupTicks.length > 0 && groupTicks.every((id) => sel[id]);
+                          const allSel = grp.ids.every((id) => sel[id]);
                           out.push(
                             <Tr key={`g:${g}`} className="bg-canvas">
                               <Td colSpan={shownCols.length + (selectOn ? 1 : 0) + (menuOn ? 1 : 0)} className="py-2 whitespace-normal">
@@ -1203,16 +1202,16 @@ export function ListScreen({
                                       {spec.groupBulk.l.replace("{n}", nf(grp.bulkIds.length)).replace("{noun}", grp.bulkIds.length === 1 ? one : many)}
                                     </Button>
                                   ) : null}
-                                  {spec.groupSel && selectOn && groupTicks.length ? (
+                                  {spec.groupSel && selectOn ? (
                                     <LinkButton
                                       onClick={() => {
                                         const n = { ...sel };
-                                        groupTicks.forEach((id) => (n[id] = !allSel));
+                                        grp.ids.forEach((id) => (n[id] = !allSel));
                                         setSel(n);
                                       }}
                                       className="text-xs"
                                     >
-                                      {allSel ? "Clear" : `Select all ${spec.tickOnlyBulk ? groupTicks.length : grp.n}`}
+                                      {allSel ? "Clear" : `Select all ${grp.n}`}
                                     </LinkButton>
                                   ) : null}
                                 </span>
@@ -1220,7 +1219,21 @@ export function ListScreen({
                             </Tr>,
                           );
                           lastG = g;
+                          lastSub = null;
                         }
+                      }
+                      const subKey = subSpec ? lp.subOf?.[r.id] : undefined;
+                      const subHead = subKey ? lp.subs?.[subKey] : undefined;
+                      if (subKey && subHead && subKey !== lastSub) {
+                        out.push(
+                          <SubGroupRow
+                            key={`s:${lastG}:${subKey}`}
+                            sub={subHead}
+                            span={shownCols.length + (selectOn ? 1 : 0) + (menuOn ? 1 : 0)}
+                            noun={spec.groupNoun ?? ["row", "rows"]}
+                          />,
+                        );
+                        lastSub = subKey;
                       }
                       const tone = rowTone(r.flags, FLAG);
                       out.push(
@@ -1230,13 +1243,22 @@ export function ListScreen({
                               <input
                                 type="checkbox" className={checkboxClass}
                                 checked={!!sel[r.id]}
-                                disabled={!tickable(r.id)}
                                 aria-label="Select row"
                                 onChange={() => setSel((s) => ({ ...s, [r.id]: !s[r.id] }))}
                               />
                             </Td>
                           ) : null}
-                          {shownCols.map((c, i) => (
+                          {shownCols.map((c, i) => {
+                            const fact = subHead?.facts.find((f) => f.k === c.k);
+                            /* Said once in the heading above, so not again on the row. */
+                            if (fact && fact.state !== "differs") return <Td key={c.k} />;
+                            if (fact && (r.v[c.k] == null || r.v[c.k] === ""))
+                              return (
+                                <Td key={c.k} className="truncate font-medium text-warn-ink" title={fact.blank}>
+                                  {fact.blank}
+                                </Td>
+                              );
+                            return (
                             <Cell
                               key={c.k}
                               c={c}
@@ -1253,7 +1275,8 @@ export function ListScreen({
                                 ) : undefined
                               }
                             />
-                          ))}
+                            );
+                          })}
                           {menuOn ? <MenuCell row={r} ids={menuIds} screen={spec.screen} onRowAct={onRowAct} purchase={flow} onOpenRow={setOpenId} onStart={startIn} /> : null}
                         </Tr>,
                       );
@@ -1312,7 +1335,7 @@ export function ListScreen({
           ) : null}
           {/* The header box takes this page; this takes everything the
               search, chips and godown filter leave, across every page. */}
-          {chosen.length < selectableTotal ? (
+          {chosen.length < total ? (
             <button
               onClick={selectAll}
               className={cx(
@@ -1320,7 +1343,7 @@ export function ListScreen({
                 v4 ? "font-semibold text-brand-lime" : "text-line-strong hover:text-white",
               )}
             >
-              Select all {nf(selectableTotal)}
+              Select all {nf(total)}
             </button>
           ) : null}
           {offers.map(({ b, label, row }) => (
@@ -1493,6 +1516,32 @@ function MenuCell({
         {items.length ? <RowMenu items={items} /> : null}
       </span>
     </Td>
+  );
+}
+
+/**
+ * A second level's heading (`ListSpec.subGroup`): its name, then each fact —
+ * once where the rows agree, and in the warning ink where they do not or none
+ * carries it.
+ */
+function SubGroupRow({ sub, span, noun }: { sub: SubGroup; span: number; noun: [string, string] }) {
+  const [one, many] = noun;
+  const count = sub.shown === sub.all ? `${nf(sub.all)} ${sub.all === 1 ? one : many}` : `${nf(sub.shown)} of ${nf(sub.all)} ${many} match`;
+  return (
+    <Tr>
+      <Td colSpan={span} className="border-l-2 border-brand-softer bg-brand-soft/40 py-1.5 pl-8 whitespace-normal">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-meta font-semibold text-ink">{sub.title}</span>
+          {sub.continued ? <span className="text-xs text-muted">continued</span> : null}
+          {sub.facts.map((f) => (
+            <span key={f.k} className="text-xs text-muted">
+              {f.l} <span className={f.state === "same" ? "text-meta font-medium text-body" : "text-meta font-semibold text-warn-ink"}>{f.text}</span>
+            </span>
+          ))}
+          <span className="ml-auto text-xs text-muted">{count}</span>
+        </span>
+      </Td>
+    </Tr>
   );
 }
 

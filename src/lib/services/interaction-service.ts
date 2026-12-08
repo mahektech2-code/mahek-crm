@@ -30,7 +30,6 @@ import { getConfig } from "../config/store";
 import {
   recomputeBuyingCycle,
   recomputeFollowUpState,
-  recomputeInactivity,
   recomputeOutstanding,
   today,
 } from "../recompute";
@@ -2105,11 +2104,8 @@ export async function saveInteraction(
   /* --------------------------------------------- post-commit recomputation */
 
   if (orderId) {
+    // Re-evaluates THIS customer's inactivity too, from the date it writes.
     await recomputeBuyingCycle(customer.id);
-    // THIS CUSTOMER, not the book. An order cannot move anybody else's
-    // inactivity, and the unscoped pass was ~5,900 queries awaited in series
-    // between the telecaller pressing Save and the confirmation appearing.
-    await recomputeInactivity(customer.id);
   }
 
   // A payment promise on either leg is a collections attempt by call. Stage 1
