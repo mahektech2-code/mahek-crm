@@ -10167,6 +10167,56 @@ export const mbosSyncReceipts = pgTable(
 );
 
 /**
+ * WHAT THE OFFICE WOULD HAVE REFUSED, KEPT RATHER THAN BOUNCED.
+ *
+ * A refusal used to go back to the phone and stop there: the order, the lead,
+ * the visit sat in a salesman's outbox that nobody in the office could see,
+ * and everything queued behind it sat with it. Now a record a rule would
+ * refuse is accepted off the phone and parked here, with the rule's own
+ * reason, for the back office to correct and apply, or to discard. A record
+ * that depends on a held one is held behind it (`heldBehind`) and applied
+ * after it. `lib/services/mbos-held-service.ts` owns it.
+ */
+export const mbosHeldItems = pgTable(
+  "mbos_held_items",
+  {
+    id: text("id").primaryKey(),
+    /** The handset's key for this write — one held row per write, ever. */
+    idempotencyKey: text("idempotency_key").notNull(),
+    deviceId: text("device_id"),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    entityType: text("entity_type").notNull(),
+    /** The handset's id for the record — the id it lands under when applied. */
+    entityId: text("entity_id").notNull(),
+    op: text("op").notNull(),
+    /** The whole SyncItem as the phone sent it, so applying replays it exactly. */
+    item: jsonb("item").notNull(),
+    /** The shop it is about, where it names one — for the list and its filter. */
+    customerId: text("customer_id"),
+    /** The rule's code (`credit_blocked`, `validation`, …) and its sentence. */
+    code: text("code").notNull(),
+    message: text("message").notNull(),
+    /** The held record this one waits on, where that is why it is here. */
+    heldBehind: text("held_behind"),
+    /** `held` · `applied` · `discarded`. */
+    status: text("status").notNull().default("held"),
+    heldAt: timestamp("held_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The last time the phone sent it again, or somebody tried to apply it. */
+    lastTriedAt: timestamp("last_tried_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedById: text("resolved_by_id").references(() => users.id),
+    resolutionNote: text("resolution_note"),
+  },
+  (t) => [
+    uniqueIndex("mbos_held_items_key").on(t.idempotencyKey),
+    index("mbos_held_items_status_idx").on(t.status, t.heldAt),
+    index("mbos_held_items_entity_idx").on(t.entityId),
+  ],
+);
+
+/**
  * §2.11 — the conflict log. A mutable record edited on two devices.
  *
  * Append-only entities cannot conflict: a visit, an order or a payment created

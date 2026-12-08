@@ -4331,6 +4331,15 @@ export const SETTINGS = [
     max: 365,
   },
   {
+    key: "mbos.sync.holdRefusals",
+    type: "boolean",
+    category: "mbos-sync",
+    label: "Keep refused records for the office",
+    description:
+      "On: a record from a handset that a rule would refuse (credit, an inactive product, a dead shop, a bad field) is taken off the phone anyway and held on Sales → Held from handsets for the back office to correct and apply, or discard. Off: it is refused back to the phone, as before, and waits there.",
+    default: true,
+  },
+  {
     key: "mbos.sync.accessTokenMinutes",
     type: "integer",
     category: "mbos-sync",
@@ -8455,6 +8464,7 @@ export type Config = {
   "mbos.sync.statementMonths": number;
   "mbos.sync.maxItemsPerRequest": number;
   "mbos.sync.handoverIgnoreDays": number;
+  "mbos.sync.holdRefusals": boolean;
   "mbos.sync.accessTokenMinutes": number;
 
   "mbos.devices.onePerPerson": boolean;

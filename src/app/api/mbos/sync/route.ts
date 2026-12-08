@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticate, buildPull } from "@/lib/services/mbos-service";
-import { ingestSyncBatch } from "@/lib/actions/mbos";
+import { ingestHoldingRefusals } from "@/lib/services/mbos-held-service";
 import { getConfig } from "@/lib/config/store";
 import { SYNC_ENTITY_TYPES, type SyncItem, type SyncResult } from "@/lib/mbos/types";
 import { syncTimingHeader, type SyncPhase } from "@/lib/mbos/sync-timing";
@@ -163,7 +163,7 @@ export async function POST(request: Request) {
   }
 
   lap("check");
-  const results = [...refusals, ...(await ingestSyncBatch(auth.principal, items))];
+  const results = [...refusals, ...(await ingestHoldingRefusals(auth.principal, items))];
   lap("ingest");
   /* Shops in his book the handset says it was never sent — see `buildPull`.
      Bounded and re-checked against his scope there; anything else is

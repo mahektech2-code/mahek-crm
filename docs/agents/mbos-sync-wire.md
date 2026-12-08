@@ -332,3 +332,25 @@ picks share the day's id), and an edit waiting on its own record's create is
 not something anything else waits on. Both live in that one function; my own
 record's create, while it is still in the outbox, is the one row under my own
 id that does hold me.
+
+**A REFUSAL IS HELD FOR THE OFFICE, NOT LEFT ON THE PHONE (Dec 2026).** A
+refused record waited in a salesman's outbox, which nobody in the office can
+see, with everything queued behind it waiting too — Sync health counted 18 in
+a week and could show none of them. The phone's door, `/api/mbos/sync`, now
+calls `ingestHoldingRefusals` (`lib/services/mbos-held-service.ts`): a
+`rejected` answer from `ingestSyncBatch` is turned into `accepted` under the
+handset's OWN id (every APK understands that, so no release was needed) and
+the whole `SyncItem` is kept in `mbos_held_items` with the rule's code and
+sentence. A record whose `dependsOn` names a held one is held behind it
+(`heldBehind`) before the rules see it — its parent is in no table, so the
+rules could only answer `retry` for ever. The office applies or discards on
+Sales → Sync health: Apply deletes the item's receipt (it says "accepted" and
+would be replayed without the rules running) and sends it through
+`ingestSyncBatch` again as the salesman (`loadPrincipal` with
+`requireDevice: false`, because the phone may be released by then), then
+applies what was held behind it in order; Discard takes what waits on it too
+and tells the salesman the reason. **`ingestSyncBatch` still REFUSES** — the
+rules are unchanged and the integration tests pin them; only the door holds.
+`mbos.sync.holdRefusals` (on) puts the old answer back. Refusals at the door
+itself (no entity id, no idempotency key, an unknown entity type) are still
+refused: there is nothing there to hold. `mbos-held.test.ts` runs it end to end.
