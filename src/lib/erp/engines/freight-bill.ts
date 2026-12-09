@@ -48,6 +48,30 @@ export function splitBill(amountPaise: number, lines: { orderId: string; litres:
   );
 }
 
+export type CommonRow = { id: string; label: string; litres: number | null };
+export type CommonShare = { ok: true; shares: Map<string, number> } | { ok: false; reason: string };
+
+/**
+ * One transporter's single invoice shared over its LRs by litres — the same
+ * largest-remainder split a bill uses over its lines, so the LR amounts add
+ * up to the common amount to the paisa. Each LR is then saved as its own bill
+ * and split over its own lines as ever; this only fills in the amounts. An LR
+ * with no eligible litres is named and refuses the split rather than being
+ * left out or given a made-up share.
+ */
+export function shareCommonAmount(totalPaise: number | null, rows: CommonRow[]): CommonShare {
+  if (totalPaise == null) return { ok: false, reason: "Type the common amount first." };
+  if (!rows.length) return { ok: false, reason: "There is no LR to share the amount over." };
+  const none = rows.filter((r) => r.litres == null || !(r.litres > 0));
+  if (none.length) return { ok: false, reason: `${none.map((r) => r.label).join(", ")} ${none.length === 1 ? "has" : "have"} no eligible litres — tick a Paid line on ${none.length === 1 ? "it" : "them"} first.` };
+  const a = allocateByLitres(
+    totalPaise,
+    rows.map((r) => ({ id: r.id, litres: r.litres })),
+  );
+  if (!a.ok) return { ok: false, reason: a.reason };
+  return { ok: true, shares: new Map(a.rows.map((x) => [x.id, x.amountPaise])) };
+}
+
 /** Rupees as typed ("1,000", "₹ 1000.50") to paise; null where it is not a positive amount. */
 export function paiseFromRupees(v: string): number | null {
   const t = v.replace(/[,₹\s]/g, "");
