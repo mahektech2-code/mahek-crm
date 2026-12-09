@@ -846,6 +846,12 @@ const rowOf = (t: TripPick, today: string): EnterRow => ({
   error: null,
 });
 
+/** This dialog asks for the transporter's invoice date; the engine's own wording still says "bill date". Same order, same rules, only the date's words change. */
+const firstProblem = (problems: Record<string, string>): string | null => {
+  const [key, text] = Object.entries(problems)[0] ?? [];
+  return key === "billDate" ? text.replace("bill date", "invoice date") : (text ?? null);
+};
+
 /** What a row would save as, and whether it may. */
 function rowState(r: EnterRow, rows: EnterRow[], rates: Record<string, number>, today: string) {
   const paise = paiseFromRupees(r.amount);
@@ -864,7 +870,7 @@ function rowState(r: EnterRow, rows: EnterRow[], rates: Record<string, number>, 
         ? "Type the LR number and the amount"
         : twin
           ? "Same LR as another row — one bill is entered once"
-          : (Object.values(problems)[0] ?? (split && !split.ok ? split.reason : null));
+          : (firstProblem(problems) ?? (split && !split.ok ? split.reason : null));
   const usual = rates[trKey(r.transporter)];
   const rate = paise != null && litres > 0 ? paise / litres : null;
   const odd = rate != null && usual ? rate / usual : null;
@@ -990,7 +996,7 @@ function BatchEnterDialog({
         {rows.length > 1 ? (
           <div className={cx(insetClass, "flex flex-wrap items-end gap-3 bg-canvas")}>
             <span className="self-center text-sm font-medium text-ink">Same for every row</span>
-            <Field label="Bill date">
+            <Field label="Invoice date">
               <Input type="date" value={allDate} max={today} onChange={(e) => setAllDate(e.target.value)} className="w-40" />
             </Field>
             <Field label="Transporter">
@@ -1012,7 +1018,7 @@ function BatchEnterDialog({
                 <Th>Trip</Th>
                 <Th>Transporter</Th>
                 <Th>Bill / LR number</Th>
-                <Th>Bill date</Th>
+                <Th>Invoice date</Th>
                 <Th align="right">Amount on bill</Th>
                 <Th align="right">Cost / L</Th>
                 <Th>Check</Th>
@@ -1041,7 +1047,7 @@ function BatchEnterDialog({
                         <Input value={r.lrNo} disabled={locked} onChange={(e) => patch(r.key, { lrNo: e.target.value })} placeholder="LR 88213" aria-label={`Bill or LR number for row ${i + 1}`} className="w-32" />
                       </Td>
                       <Td>
-                        <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Bill date for row ${i + 1}`} className="w-40" />
+                        <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Invoice date for row ${i + 1}`} className="w-40" />
                       </Td>
                       <Td align="right">
                         <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="w-32" />
