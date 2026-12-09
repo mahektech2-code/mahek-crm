@@ -45,6 +45,7 @@ export function splitBill(amountPaise: number, lines: { orderId: string; litres:
   return allocateByLitres(
     amountPaise,
     lines.map((l) => ({ id: l.orderId, litres: l.litres })),
+    { allowZero: true },
   );
 }
 
@@ -72,12 +73,12 @@ export function shareCommonAmount(totalPaise: number | null, rows: CommonRow[]):
   return { ok: true, shares: new Map(a.rows.map((x) => [x.id, x.amountPaise])) };
 }
 
-/** Rupees as typed ("1,000", "₹ 1000.50") to paise; null where it is not a positive amount. */
+/** Rupees as typed ("1,000", "₹ 1000.50") to paise; null where it is blank or not an amount. ₹0 is an amount. */
 export function paiseFromRupees(v: string): number | null {
   const t = v.replace(/[,₹\s]/g, "");
   if (!/^\d+(\.\d{0,2})?$/.test(t)) return null;
   const p = Math.round(Number(t) * 100);
-  return p > 0 ? p : null;
+  return p >= 0 ? p : null;
 }
 
 export type BillInput = {
@@ -101,7 +102,7 @@ export function billProblems(b: BillInput, today: string): Record<string, string
   if (!b.transporter.trim()) out.transporter = "Pick the transporter.";
   /* The vehicle number is optional: many dispatches carry none. The day it left is not. */
   if (!DAY.test(b.dispatchOn)) out.dispatchOn = "Pick the day it left.";
-  if (b.amountPaise == null || !Number.isInteger(b.amountPaise) || b.amountPaise <= 0) out.amount = "Enter the total amount on the bill.";
+  if (b.amountPaise == null || !Number.isInteger(b.amountPaise) || b.amountPaise < 0) out.amount = "Enter the total amount on the bill.";
   if (!b.orderIds.length) out.orderIds = "Tick at least one Paid-freight dispatch on the vehicle.";
   return out;
 }

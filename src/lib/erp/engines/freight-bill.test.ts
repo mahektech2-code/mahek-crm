@@ -50,7 +50,10 @@ test("a line already on another bill, or with no litres, cannot be ticked", () =
 test("rupees as typed become paise, and nonsense is refused", () => {
   assert.equal(paiseFromRupees("1,000"), 100000);
   assert.equal(paiseFromRupees("₹ 1000.5"), 100050);
-  assert.equal(paiseFromRupees("0"), null);
+  assert.equal(paiseFromRupees("0"), 0);
+  assert.equal(paiseFromRupees("0.00"), 0);
+  assert.equal(paiseFromRupees(""), null);
+  assert.equal(paiseFromRupees("-5"), null);
   assert.equal(paiseFromRupees("ten"), null);
   assert.equal(paiseFromRupees("1.234"), null);
 });
@@ -61,6 +64,28 @@ test("a bill needs its number, date, transporter, vehicle, amount and at least o
   assert.deepEqual(billProblems({ ...ok, vehicleNo: "" }, "2026-11-13"), {});
   const bad = billProblems({ ...ok, lrNo: " ", amountPaise: null, orderIds: [], billDate: "2026-12-01" }, "2026-11-13");
   assert.deepEqual(Object.keys(bad).sort(), ["amount", "billDate", "lrNo", "orderIds"]);
+});
+
+test("a bill of ₹0 is allowed, and a missing or negative amount still is not", () => {
+  const ok = { lrNo: "88213", billDate: "2026-11-02", transporter: "Shree Ganesh", vehicleNo: "MH04", dispatchOn: "2026-11-02", amountPaise: 0, orderIds: ["a"] };
+  assert.deepEqual(billProblems(ok, "2026-11-13"), {});
+  assert.deepEqual(Object.keys(billProblems({ ...ok, amountPaise: null }, "2026-11-13")), ["amount"]);
+  assert.deepEqual(Object.keys(billProblems({ ...ok, amountPaise: -1 }, "2026-11-13")), ["amount"]);
+  assert.deepEqual(Object.keys(billProblems({ ...ok, amountPaise: 10.5 }, "2026-11-13")), ["amount"]);
+  /* Shared over its lines, ₹0 is ₹0 on every one, and the litres are still counted. */
+  const s = splitBill(0, [{ orderId: "a", litres: 30 }, { orderId: "b", litres: 70 }]);
+  assert.ok(s.ok);
+  if (s.ok) {
+    assert.deepEqual(s.rows.map((r) => [r.id, r.litres, r.amountPaise]), [["a", 30, 0], ["b", 70, 0]]);
+    assert.equal(s.totalLitres, 100);
+    assert.equal(s.costPerLitrePaise, 0);
+  }
+  /* A line with no litres still stops the split, whatever the amount. */
+  assert.equal(splitBill(0, [{ orderId: "a", litres: 0 }]).ok, false);
+  /* A non-zero bill splits exactly as before. */
+  const n = splitBill(1001, [{ orderId: "a", litres: 1 }, { orderId: "b", litres: 2 }]);
+  assert.ok(n.ok);
+  if (n.ok) assert.equal(n.rows.reduce((a, r) => a + r.amountPaise, 0), 1001);
 });
 
 test("a split goes stale when a line's litres, freight or dispatch change", () => {

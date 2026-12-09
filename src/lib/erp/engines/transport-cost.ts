@@ -27,8 +27,12 @@ export type Allocation =
 /** Litres are kept to two decimals, as `erp_transports.litres` and the allocation row store them. */
 const litres2 = (v: number) => Math.round(v * 100) / 100;
 
-export function allocateByLitres(totalPaise: number, items: LitreItem[]): Allocation {
-  if (!Number.isFinite(totalPaise) || !Number.isInteger(totalPaise) || totalPaise <= 0) return { ok: false, reason: "The transport amount must be more than zero." };
+/**
+ * `allowZero` lets a transporter's bill of ₹0 be shared out (every line gets ₹0). Off
+ * by default: the trip payment that also uses this still needs an amount above zero.
+ */
+export function allocateByLitres(totalPaise: number, items: LitreItem[], opts?: { allowZero?: boolean }): Allocation {
+  if (!Number.isFinite(totalPaise) || !Number.isInteger(totalPaise) || totalPaise < 0 || (totalPaise === 0 && !opts?.allowZero)) return { ok: false, reason: "The transport amount must be more than zero." };
   if (!items.length) return { ok: false, reason: "Choose at least one bill to share the amount over." };
   const seen = new Set<string>();
   for (const it of items) {
