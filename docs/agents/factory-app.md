@@ -411,7 +411,11 @@ button in the header sends what is waiting, pulls the latest from the office
 and asks whether a newer APK is out, all in one press. The newer build is read
 off `/downloads/factory.json`, the manifest the release workflow already writes
 beside the APK, compared by versionCode (`factory-mobile/src/update.ts`, pure
-and tested). It is asked on opening, on every return to the app and every half
+and tested). The phone's OWN code is the one built into the APK
+(`apkCode`: the native constants module's embedded config), never
+`Constants.expoConfig`, which under an over-the-air update is the update's
+config and carries the repo's placeholder 100 — that made every updated phone
+ask for the APK it already had, again after each install (9 December 2026). It is asked on opening, on every return to the app and every half
 hour. Where one exists, a popup offers Update now or Update later. Later is a
 three-hour snooze (`SNOOZE_MS`, one per phone in `kv`), never a dismissal, and
 a refresh pressed by hand asks at once. The popup waits while a job, a scan or

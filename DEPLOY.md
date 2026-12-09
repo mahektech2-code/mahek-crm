@@ -515,7 +515,17 @@ EXPO_PUBLIC_SITE=https://one.mahekindia.com npx eas-cli@latest update \
 ```
 
 Forgetting `EXPO_PUBLIC_SITE` falls back to `extra.site`, which is production
-too, but say it anyway. ANY native change (a new Expo module, a plugin, a
+too, but say it anyway.
+
+**The update carries `app.json` as the repo has it, `versionCode` 100 included**
+— the workflow stamps the real code only into the APK. A phone running an
+update used to read its own code from the update, believe it was build 100,
+and ask for the APK it already had after every install (9 December 2026;
+fixed by `apkCode` in `factory-mobile/src/update.ts`, which reads the code
+built into the APK). Phones still on a bundle from before that fix need the
+update published with the APK's code stamped in, so set
+`expo.android.versionCode` to the one `/downloads/factory.json` names before
+`eas update`, and do not commit it. ANY native change (a new Expo module, a plugin, a
 permission) needs a new version and a new APK: an update cannot carry native
 code, and published under the old version it would load on a binary without it.
 
