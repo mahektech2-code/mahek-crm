@@ -216,6 +216,8 @@ export type JobName =
   | "sheet-lot-costing"
   /** Leads sharing a live customer's name, to the Lead Trash. `--dry-run` first. */
   | "trash-lead-twins"
+  /** One shop, one identity: finishes half-saved conversions, lists what a person must decide. Nightly; `--dry-run` writes nothing. */
+  | "identity-check"
   /** Person ids (0353) filled from the names stored beside them, through the person directory. `--dry-run` first; never guesses, idempotent. */
   | "person-ids-backfill"
   /** Every active, linked account that lacks HRMS gets it as an associate, with an audit row each. `--dry-run` first; idempotent. */
@@ -234,6 +236,13 @@ export type JobName =
   | "call-intel-eval";
 
 export type JobResult = { job: JobName; recordsAffected: number; detail: string };
+
+/** See `account-identity-service.ts`. The count is what was written. */
+async function identityCheckStep(dryRun?: boolean) {
+  const { checkAccountIdentity, identityReportText } = await import("./services/account-identity-service");
+  const r = await checkAccountIdentity({ dryRun });
+  return { recordsAffected: r.repaired, detail: identityReportText(r) };
+}
 
 async function feedbackFixesStep() {
   const { syncFeedbackFixes } = await import("./services/feedback-fix-service");
@@ -337,6 +346,14 @@ export async function runNightly(triggeredById?: string): Promise<JobResult[]> {
     results.push(await run("task-automations", taskAutomationsStep, triggeredById));
   } catch (e) {
     console.error("Automatic tasks failed:", e instanceof Error ? e.message : e);
+  }
+
+  /* One shop, one identity — after the field app's tidy-up, which can convert
+     and archive leads. Guarded: a report must never stop the rest. */
+  try {
+    results.push(await run("identity-check", () => identityCheckStep(false), triggeredById));
+  } catch (e) {
+    console.error("Identity check failed:", e instanceof Error ? e.message : e);
   }
 
   /* Old price lists whose successor has taken over — the hourly does this
@@ -1750,6 +1767,8 @@ export async function runJob(
       ];
     case "trash-lead-twins":
       return [await runTrashLeadTwins(triggeredById, options)];
+    case "identity-check":
+      return [await run("identity-check", () => identityCheckStep(options.dryRun), triggeredById)];
     case "provision-team":
       return [await runTeamProvision(triggeredById, options)];
     case "backfill-timeline":

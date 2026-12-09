@@ -5,6 +5,7 @@ import { OrderThreads } from "@/components/orders/order-journey";
 import type { OrderRow } from "@/lib/services/order-journey-service";
 import * as React from "react";
 import { placeLine } from "@/lib/place-tree";
+import { accountTypeLabel } from "@/lib/account-types";
 import type { PlaceNames } from "@/lib/place-filters";
 import { seatLabel, type AmRole } from "@/lib/seat-labels";
 import { categoryLabel } from "@/lib/complaint-labels";
@@ -551,11 +552,11 @@ export function RecordScreen({
      header, because the person about to ring should not have to open the
      Contacts tab to find out it is the owner's birthday today. */
   const birthdays = upcomingBirthdays(contacts, businessDay, birthdayHeadsUpDays);
-  const typeLabel = customer.thirdParty
-    ? "Third-party customer"
-    : customer.kind === "lead"
-      ? "Lead"
-      : "Direct customer";
+  const typeLabel = accountTypeLabel(customer);
+  /* Worked as a lead only while it is one: a third-party shop is `kind =
+     'lead'` underneath, and "Lead owner" / "Lead since" on its record is the
+     second identity a shop must not have. */
+  const asLead = customer.kind === "lead" && !customer.thirdParty;
   const where = (customer.place?.state ? placeLine(customer.place) : "") || customer.city;
   const targetPct =
     target.amount === null ? null : pct(target.achieved, target.amount);
@@ -1238,7 +1239,7 @@ export function RecordScreen({
               owner, which is what `ASSIGNED_TO_SQL` reads for one.
             */}
             <dl className={FACTS}>
-              {customer.kind === "lead" ? (
+              {asLead ? (
                 <Fact label="Lead owner" value={customer.ownerName} />
               ) : (
                 <Fact label="Sales" value={customer.salesAmName} />
@@ -1316,7 +1317,7 @@ export function RecordScreen({
           <SideCard title="Details">
             {customer.address ? <AddressBlock address={customer.address} /> : null}
             <dl className={FACTS}>
-              {customer.kind === "lead" ? (
+              {asLead ? (
                 <>
                   <Fact label="Lead since" value={shortDate(customer.createdAt)} />
                   <Fact label="Source" value={customer.leadSource} />

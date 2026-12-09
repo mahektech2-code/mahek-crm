@@ -22,8 +22,8 @@ import { bootstrap, contextFor, factoryAudit, inList, type FactoryCtx } from "./
 import { historyFor } from "./history";
 import { addDays, calendarDate } from "@/lib/business-date";
 import { submitJob } from "./post";
-import { assignTask, decideReview, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "./head";
-import { isLorryTask, lorryKeyOf, stepsOf, boxCode, stickerCode, emptyBoxShort, fillFromLot, mixDeviation, packBatchPlan, packFromLot, packNeeds, recipeLines, recipeProblem, recipeRm, resolveScan, startsOwnBatch, stepCheck, taskCode, typedCode } from "./rules";
+import { assignTask, cancelTask, decideReview, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "./head";
+import { isLorryTask, lorryKeyOf, stepsOf, boxCode, stickerCode, emptyBoxShort, fillFromLot, mixDeviation, packBatchPlan, packFromLot, packNeeds, recipeLines, recipeProblem, recipeRm, resolveScan, startsOwnBatch, startsOwnFill, stepCheck, taskCode, typedCode } from "./rules";
 import { boxInfo, loadBoard, lrKit, saveLr, scanBox, unloadBox } from "./dispatch";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload, lorryWords } from "./lorry";
 import { lorryScanBatch } from "./scan-batch";
@@ -304,6 +304,22 @@ describe("filling and packing", () => {
     assert.ok(held && !held.ok && held.title === "Cannot fill yet");
     const empty = fillFromLot(me, { ...data, lots: { ...data.lots, [lot.code]: { ...lot, status: "used", avail: 0 } } }, lot.code);
     assert.ok(empty && !empty.ok && empty.title === "Nothing left");
+    const packer = fillFromLot({ head: false, area: "packing" }, data, lot.code);
+    assert.ok(packer && !packer.ok && packer.show && packer.title === "Not your work", "anybody else who does not fill is told why, not shown a bare OK");
+
+    /* Start a filling on Home: shown to whoever fills, and its scan takes a tank and nothing else. */
+    assert.ok(startsOwnFill(me), "a filling worker has the button");
+    assert.ok(startsOwnFill({ head: false, area: "packing", areas: ["packing", "filling"] }), "so does one with filling among his departments");
+    assert.equal(startsOwnFill({ head: true, area: "head", scopes: ["filling"] }), false, "a supervisor gives tasks instead");
+    assert.equal(startsOwnFill({ head: false, area: "mixing" }), false);
+    const tankScan = resolveScan(lot.code, { db: data, purpose: "fill", meta: {} });
+    assert.ok(tankScan.ok, "a tank here, approved and not empty, is taken");
+    const notTank = Object.values(data.lots).find((l) => l.type !== "sfg" && l.status === "ok" && l.loc === data.loc && l.avail > 0);
+    assert.ok(notTank, "the seed holds a lot that is not a tank");
+    const refused = resolveScan(notTank.code, { db: data, purpose: "fill", meta: {} });
+    assert.ok(!refused.ok && refused.title === "This is not a base-liquid tank", JSON.stringify(refused));
+    const heldScan = resolveScan(lot.code, { db: { ...data, lots: { ...data.lots, [lot.code]: { ...lot, status: "hold" } } }, purpose: "fill", meta: {} });
+    assert.ok(!heldScan.ok, "a tank waiting for QC is refused at the scan");
 
     const anil = (await as("anil")).fc;
     assert.equal((await startFillFromLot(anil, { lot: lot.code, item, qty: 2 })).ok, false, "mixing staff cannot start a filling");
@@ -1035,6 +1051,62 @@ describe("the Production Head", () => {
     assert.equal((await startMixingBatch(sunita, { item: nc, qty: 1 })).ok, false, "packing cannot start a mixing batch");
   });
 
+  test("Start pressed again for the same base opens the job already made, with the new count", async () => {
+    const { fc: anil, data } = await as("anil");
+    const nc = Object.keys(data.sfg).find((k) => data.sfg[k].short === "NC")!;
+    const first = await startMixingBatch(anil, { item: nc, qty: 1 });
+    const again = await startMixingBatch(anil, { item: nc, qty: 4 });
+    assert.ok(first.ok && again.ok);
+    assert.equal(again.ok && again.data.id, first.ok && first.data.id, "one job, not two");
+    const [t] = await q<{ batches: number }>(sql`select batches from factory_tasks where id = ${first.ok ? first.data.id : ""}`);
+    assert.equal(t.batches, 4, "the count he chose the second time");
+    /* Once anything of it has been sent, Start makes a new job. */
+    await db.execute(sql`insert into factory_submissions (key, task_id, user_id, payload, status) values (${key()}, ${first.ok ? first.data.id : ""}, ${floor.users.anil.id}, '{}'::jsonb, 'failed')`);
+    const third = await startMixingBatch(anil, { item: nc, qty: 1 });
+    assert.ok(third.ok && first.ok && third.data.id !== first.data.id);
+    /* Somebody else's job of the same base is never his to reopen. */
+    const { fc: head } = await as("vijay");
+    const given = await assignTask(head, { proc: "mixing", item: nc, qty: 2, due: "16:00" });
+    const mine = await startMixingBatch(anil, { item: nc, qty: 2 });
+    assert.ok(given.ok && mine.ok && given.data.id !== mine.data.id);
+    /* The tests after this pick the first open NC job: leave none of these behind. */
+    await db.execute(sql`update factory_tasks set status = 'cancelled' where id in ${inList([first, third, given, mine].map((x) => (x.ok ? x.data.id : "")))}`);
+  });
+
+  test("a job is cancelled by the worker who started it or a supervisor, never once it is being sent", async () => {
+    const { fc: anil, data } = await as("anil");
+    const nc = Object.keys(data.sfg).find((k) => data.sfg[k].short === "NC")!;
+    const { fc: head } = await as("vijay");
+    const given = await assignTask(head, { proc: "mixing", item: nc, qty: 1, due: "16:00" });
+    assert.ok(given.ok);
+    const givenId = given.ok ? given.data.id : "";
+    assert.equal((await cancelTask(anil, { id: givenId, reason: "Not needed today" })).ok, false, "a worker cannot cancel a job he was given");
+    assert.equal((await cancelTask(head, { id: givenId, reason: "" })).ok, false, "a reason is asked");
+    assert.ok((await cancelTask(head, { id: givenId, reason: "Not needed today" })).ok, "the supervisor can");
+    assert.ok((await cancelTask(head, { id: givenId, reason: "Not needed today" })).ok, "asking twice is not an error");
+
+    const own = await startMixingBatch(anil, { item: nc, qty: 1 });
+    const ownId = own.ok ? own.data.id : "";
+    const { fc: sunita } = await as("sunita");
+    assert.equal((await cancelTask(sunita, { id: ownId, reason: "Made twice" })).ok, false, "not hers");
+    const { fc: anil2 } = await as("anil");
+    assert.ok((await cancelTask(anil2, { id: ownId, reason: "Made twice" })).ok, "his own");
+    const [row] = await q<{ status: string }>(sql`select status from factory_tasks where id = ${ownId}`);
+    assert.equal(row.status, "cancelled");
+    const { data: after } = await as("anil");
+    assert.ok(!after.tasks.some((x) => x.id === ownId || x.id === givenId), "off the list for everybody");
+    const [a] = await q<{ detail: string }>(sql`select after_state->>'detail' as detail from audit_log where action = 'factory.task.cancel' and entity_id = ${ownId}`);
+    assert.match(a.detail, /Made twice/);
+
+    const busy = await startMixingBatch(anil2, { item: nc, qty: 1 });
+    const busyId = busy.ok ? busy.data.id : "";
+    await db.execute(sql`insert into factory_submissions (key, task_id, user_id, payload, status) values (${key()}, ${busyId}, ${floor.users.anil.id}, '{}'::jsonb, 'processing')`);
+    assert.equal((await cancelTask(anil2, { id: busyId, reason: "Made twice" })).ok, false, "being sent");
+    const [still] = await q<{ status: string }>(sql`select status from factory_tasks where id = ${busyId}`);
+    assert.equal(still.status, "ready");
+    await db.execute(sql`update factory_tasks set status = 'cancelled' where id = ${busyId}`);
+  });
+
   test("a correction changes nothing until somebody else approves it, and then goes through the ERP", async () => {
     const { fc: head } = await as("vijay");
     const [t] = await q<{ id: string; lot: string; rej: number }>(sql`
@@ -1512,5 +1584,37 @@ describe("signing in", () => {
     const last = answers[answers.length - 1];
     assert.ok(!last.ok && last.error !== "notFound", "the lookup is refused, not answered");
     await db.execute(sql`delete from sign_in_failures`);
+  });
+});
+
+describe("a mixing job's batch count", () => {
+  test("a part batch (1.5) changed inside the job is what the ERP gets and what the job keeps; 0 and 1.3 are refused", async () => {
+    const { fc: anil, data } = await as("anil");
+    const nc = Object.keys(data.sfg).find((k) => data.sfg[k].short === "NC")!;
+    assert.equal((await startMixingBatch(anil, { item: nc, qty: 1.1 })).ok, false, "not on the quarter grid");
+    const made = await startMixingBatch(anil, { item: nc, qty: 0.75 });
+    assert.ok(made.ok, JSON.stringify(made));
+    const { data: now } = await as("anil");
+    const t = now.tasks.find((x) => x.id === (made.ok ? made.data.id : ""))!;
+    /* Last in the file, and small: the drums are the seed's, shared with every test before it.
+       His own recipe of 10 L of the fullest material keeps it to 15 L for one and a half batches. */
+    const fullest = Object.values(now.lots).filter((l) => l.type === "rm" && l.loc === now.loc && l.status === "ok").sort((x, y) => y.avail - x.avail)[0];
+    assert.ok(fullest && fullest.avail >= 15, "the seed still has a drum with 15 L in it");
+    const d: Draft = {
+      team: { ...JSON.parse(JSON.stringify(t.team)), op: t.team.op ?? floor.users.rakesh.id }, down: false, downR: null, downMin: null, out: null,
+      batches: 1.5, ownRecipe: true, rm: [{ item: fullest.item, per: 10, lot: fullest.code, qty: 15 }],
+    };
+    for (const bad of [0, 1.3]) {
+      const refused = await submitJob(anil, sub(t, { ...d, batches: bad }));
+      assert.equal(refused.kind, "failed");
+      assert.equal((refused as { step: string | null }).step, "identify", `a count of ${bad} goes back to the first step`);
+    }
+
+    const r = await submitJob(anil, sub(t, d));
+    assert.equal(r.kind, "done", JSON.stringify(r));
+    const [erp] = await q<{ batches: number }>(sql`select batches::float8 as batches from erp_sfg_lines where lot_code = ${(r as { label: { code: string } }).label.code} limit 1`);
+    assert.equal(erp.batches, 1.5, "the ERP batch is one and a half batches");
+    const [job] = await q<{ batches: number }>(sql`select batches from factory_tasks where id = ${t.id}`);
+    assert.equal(job.batches, 1.5, "and so is the job, for the plan figures");
   });
 });

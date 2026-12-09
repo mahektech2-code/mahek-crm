@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { isLeadSql } from "@/lib/lead-identity";
 import { requireActIn, requireNoteIn, requireSection, founderAccess, NotAllowedHere } from "@/lib/command-centre/access";
 import { readPeriodState } from "@/lib/command-centre/period";
 import { providerFor } from "@/lib/command-centre/registry";
@@ -160,14 +161,16 @@ export async function optionsAction(kind: string, q: string): Promise<{ v: strin
   }
   if (term.length < 2) return [];
   const digits = term.replace(/\D/g, "");
-  const rows = await db.execute<{ id: string; name: string; city: string | null; kind: string }>(sql`
-    select c.id, c.name, c.city, c.kind::text as kind from customers c
+  /* A shop is a lead only by the ONE rule (`isLeadSql`) — a third-party shop
+     is `kind = 'lead'` underneath and must not be offered, or labelled, as one. */
+  const rows = await db.execute<{ id: string; name: string; city: string | null; is_lead: boolean }>(sql`
+    select c.id, c.name, c.city, ${isLeadSql("c")} as is_lead from customers c
      where (c.name ilike ${like} or c.city ilike ${like}
             ${digits.length >= 4 ? sql`or regexp_replace(coalesce(c.phone,''), '\\D', '', 'g') like ${`%${digits}%`}` : sql``})
-       ${kind === "customer" ? sql`and c.kind = 'customer'` : kind === "lead" ? sql`and c.kind = 'lead'` : sql``}
+       ${kind === "customer" ? sql`and c.kind = 'customer'` : kind === "lead" ? sql`and ${isLeadSql("c")}` : sql``}
      order by (c.name ilike ${term.replace(/[%_]/g, "") + "%"}) desc, c.name limit 15
   `);
-  return rows.map((r) => ({ v: r.id, l: `${r.name} · ${r.city ?? "no city"}${r.kind === "lead" ? " · lead" : ""}` }));
+  return rows.map((r) => ({ v: r.id, l: `${r.name} · ${r.city ?? "no city"}${r.is_lead ? " · lead" : ""}` }));
 }
 
 export async function quickFormAction(index: number, period: PeriodIn): Promise<Result<FormSpec>> {

@@ -181,7 +181,7 @@ function systemPrompt(input: {
     "HOW TO WORK",
     "- Go straight to the query; do not ask the manager to clarify unless the question is truly ambiguous. Prefer one well-built query with joins and aggregates over many small ones; run more only when needed.",
     input.crm
-      ? "- Find a customer by name with ILIKE on customers.name (and contact_person, phone). Find people by name with ILIKE on users.name. A lead is customers.kind = 'lead'."
+      ? "- Find a customer by name with ILIKE on customers.name (and contact_person, phone). Find people by name with ILIKE on users.name. A lead is customers.kind = 'lead' and not customers.third_party and customers.lead_converted_at is null — a third-party shop is never a lead."
       : "- Find people by name with ILIKE on users.name (and employees.name). A field salesman is a user with an app_access row where app = 'field'.",
     "- The session time zone is Asia/Kolkata: current_date is today in India, and some_timestamp::date gives the Indian date. Timestamps in results are already shown in IST.",
     "- Money columns ending _paise, and orders.total_amount / bills.amount / payment_receipts.amount / customers.outstanding, are in PAISE: divide by 100 for rupees. Show rupees with Indian grouping, e.g. ₹1,25,000.",

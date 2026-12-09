@@ -21,7 +21,7 @@ import { hashPassword } from "@/lib/auth";
 import { findAccount } from "@/lib/services/otp-service";
 import { rederiveAccountLevel } from "@/lib/services/app-provisioning";
 
-const AREAS = ["head", "mixing", "filling", "packing", "dispatch", "qc"];
+const AREAS = ["head", "mixing", "filling", "packing", "dispatch", "qc", "lots"];
 const CREW = ["owner", "operator", "helper", "verifier"];
 
 function arg(name: string): string | undefined {

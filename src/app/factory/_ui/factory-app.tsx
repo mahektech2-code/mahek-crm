@@ -20,10 +20,15 @@ import {
   lotName,
   lotUnit,
   mixDeviation,
+  mayCancelTask,
+  clampBatches,
+  stepBatches,
+  CANCEL_REASONS,
   mixMade,
   nf,
   resolveScan,
   startsOwnBatch,
+  startsOwnFill,
   fillFromLot,
   fillStartQty,
   FILL_FROM_LOT_MAX,
@@ -52,7 +57,7 @@ import {
   type ScanPurpose,
   type ScanResult,
 } from "@/lib/factory/rules";
-import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team } from "@/lib/factory/types";
+import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team, type LtField, type LtLot } from "@/lib/factory/types";
 import { clock12, clockText, dayLine, hhmm } from "@/lib/factory/time";
 import { addDays } from "@/lib/business-date";
 import type { Me } from "@/lib/actions/factory";
@@ -60,7 +65,7 @@ import { call, NotReceived, PAGE_BUILD, watchBuild } from "./api";
 import { art, ic, qr } from "./art";
 import { avStyle, btn, card, initials, mono, msg, MsgBox, Pill, artWell, type Msg } from "./kit";
 import { buzz, CameraScanner, GunInput, ScanField, shrinkPhoto } from "./camera";
-import { dropPhoto, forget, keepPhoto, keptPhoto, load, mintKey, readNet, save, type Flow, type KpSheet, type Net, type PeopleSheet, type QItem, type ReasonSheet, type Res, type State, type TilesSheet, type Feed, mintDrumKey, type StockEntry, type QcEntry, mintCheckKey, type RecipeSheet, type FillSheet, type PackSheet, type ReqEntry, mintReqKey, type LorryUi, LORRY0 } from "./model";
+import { dropPhoto, forget, keepPhoto, keptPhoto, load, mintKey, readNet, save, type Flow, type KpSheet, type Net, type PeopleSheet, type QItem, type ReasonSheet, type Res, type State, type TilesSheet, type Feed, mintDrumKey, type StockEntry, type QcEntry, type LtEntry, mintCheckKey, type RecipeSheet, type FillSheet, type PackSheet, type ReqEntry, mintReqKey, type LorryUi, LORRY0 } from "./model";
 
 /* ---------------------------------------------------------------------------
  * THE FACTORY APP — "Mahek Factory App" from the design, screen for screen.
@@ -158,6 +163,7 @@ export class FactoryApp extends Component<Props, State> {
       drum: null,
       stock: null,
       qc: null,
+      lt: null,
       req: null,
       hist: null,
       newBuild: false,
@@ -282,6 +288,7 @@ export class FactoryApp extends Component<Props, State> {
       (r === "drum" && me.drums === false) ||
       (r === "lr" && !me.dispatch) ||
       (r === "qc" && me.qc === false) ||
+      (r === "lot" && !me.lots) ||
       (r === "req" && !me.reqs?.length);
     return lost ? { db: data, me, route: me.head ? "today" : "home", sheet: null } : { db: data, me, route: r, sheet: cur.sheet };
   }
@@ -642,6 +649,10 @@ export class FactoryApp extends Component<Props, State> {
       if (ol) add(ol.code, db.rm[ol.item]?.n + " · wrong", 0);
       return out;
     }
+    if (P === "fill") {
+      lots.filter((x) => x.type === "sfg").forEach((x) => add(x.code, (db.sfg[x.item]?.short ?? "") + " base" + (x.status === "used" ? " · empty" : x.status === "hold" ? " · QC" : x.loc !== db.loc ? " · " + x.loc : ""), x.avail > 0 && x.status === "ok" && x.loc === db.loc));
+      return out;
+    }
     if (P === "sfg" && f?.d.sku) {
       const want = db.sku[f.d.sku].sfg;
       lots.filter((x) => x.type === "sfg").forEach((x) => add(x.code, (db.sfg[x.item]?.short ?? "") + " base" + (x.status === "used" ? " · empty" : x.item !== want ? " · wrong" : x.status === "hold" ? " · QC" : ""), x.item === want && x.avail > 0 && x.status === "ok"));
@@ -806,6 +817,15 @@ export class FactoryApp extends Component<Props, State> {
       if (box || !lotGiven(this.db(), order, code)) return this.scanOntoOrder(order, box ?? code, !!box, manual);
     }
     const r = resolveScan(code, { db: this.db(), purpose: sc.purpose, meta: sc.meta, area: st.me?.head ? "head" : st.me?.area, areas: st.me && !st.me.head ? myDepts(st.me) : undefined, task: st.flow?.task, d: st.flow?.d });
+    /* Start a filling: a tank that can be filled from opens New filling at
+       once — the lot card and its "Fill from this lot" are the long way round.
+       One that cannot says why, in the words the lot card uses. */
+    if (sc.purpose === "fill" && r.ok) {
+      const fl = fillFromLot(st.me!, this.db(), code);
+      if (fl?.ok) return this.openFill(code);
+      const why = fl ?? { title: "This is not a base-liquid tank", text: "We cannot fill from this label." };
+      return this.setState({ scan: { ...sc, res: { ok: false, code, title: why.title, text: why.text, fix: "Scan another tank, or ask your supervisor." } } });
+    }
     this.setState({ scan: { ...sc, res: { ...r, manual: !!manual } } });
   }
 
@@ -1407,6 +1427,360 @@ export class FactoryApp extends Component<Props, State> {
       return;
     }
     this.setState({ route: "more", qc: null });
+  }
+
+  /* ================================================================ lot testing
+   * ERP → Purchase → Lot testing on the phone: the same queue, the same
+   * evidence per test, saved and decided by the ERP's own handlers under the
+   * person's own ERP access (lib/factory/lot-test.ts).
+   */
+
+  openLot() {
+    const blank: LtEntry = { loading: true, err: null, kit: null, tab: "toTest", pick: null, values: {}, local: {}, uploading: null, remark: "", saving: false, confirmFail: false, saved: null };
+    this.setState({ sheet: null, route: "lot", lt: blank }, () => void this.loadLt());
+  }
+
+  /** Merges onto the LATEST lot-testing state, like `setQc`. */
+  setLt(p: Partial<LtEntry>) {
+    this.setState((st) => (st.lt ? { lt: { ...st.lt, ...p } } : null));
+  }
+
+  async loadLt() {
+    if (!this.state.lt) return;
+    this.setLt({ loading: true, err: null });
+    try {
+      const r = await call("lotKit");
+      if (r.ok) this.setState((st) => (st.lt ? { lt: { ...st.lt, loading: false, kit: r, tab: st.lt.kit ? st.lt.tab : !r.toTest.length && r.toVerify.length ? "toVerify" : "toTest" } } : null));
+      else this.setLt({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
+    } catch (e) {
+      this.setLt({ loading: false, err: { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. Lot testing needs the network — it is saved straight into the ERP." } });
+      if (!(e instanceof NotReceived)) throw e;
+    }
+  }
+
+  pickLt(lot: LtLot) {
+    this.setLt({ pick: lot, values: { ...lot.values }, local: {}, uploading: null, remark: lot.bucket === "toTest" ? "" : (lot.remark ?? ""), saving: false, confirmFail: false, saved: null, err: null });
+  }
+
+  /** Changed since it was opened: Verify reads what is SAVED, so it waits for Save. */
+  ltDirty(): boolean {
+    const s = this.state.lt;
+    if (!s?.pick) return false;
+    const a = s.pick.values, b = s.values;
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const k of keys) if ((a[k] ?? "") !== (b[k] ?? "")) return true;
+    return s.pick.bucket !== "toTest" && (s.pick.remark ?? "") !== s.remark;
+  }
+
+  async saveLt() {
+    const s = this.state.lt;
+    if (!s?.pick || s.saving || s.uploading) return;
+    this.setLt({ saving: true, err: null });
+    try {
+      const r = await call("lotSave", { id: s.pick.id, bucket: s.pick.bucket, values: s.values, remark: s.remark.trim() || null });
+      if (r.ok) {
+        const first = s.pick.bucket === "toTest";
+        this.setLt({ saving: false, saved: { title: first ? "Test saved" : "Evidence saved", msg: r.msg, tone: "ok" } });
+        this.toast(r.msg);
+        return;
+      }
+      this.setLt({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
+    } catch (e) {
+      this.setLt({ saving: false, err: { title: "No network", text: "The test is not saved yet.", fix: "Check the Wi-Fi and press Save again." } });
+      if (!(e instanceof NotReceived)) throw e;
+    }
+  }
+
+  async decideLt(verdict: "verify" | "unverify") {
+    const s = this.state.lt;
+    if (!s?.pick || s.saving) return;
+    this.setLt({ saving: true, err: null, confirmFail: false });
+    try {
+      const r = await call("lotDecide", s.pick.id, verdict);
+      if (r.ok) {
+        this.setLt({ saving: false, saved: { title: verdict === "verify" ? "Verified" : "Not verified", msg: r.msg, tone: verdict === "verify" ? "ok" : "bad" } });
+        this.toast(r.msg);
+        return;
+      }
+      this.setLt({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
+    } catch (e) {
+      this.setLt({ saving: false, err: { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." } });
+      if (!(e instanceof NotReceived)) throw e;
+    }
+  }
+
+  /** Back from a lot to the list — reloading it, so a lot just saved moves on. */
+  ltBack() {
+    const s = this.state.lt;
+    if (s?.pick) {
+      const reload = !!s.saved;
+      this.setLt({ pick: null, saved: null, err: null, confirmFail: false });
+      if (reload) void this.loadLt();
+      return;
+    }
+    this.setState({ route: "more", lt: null });
+  }
+
+  /** The field a photo is being taken for, and the hidden camera input it comes in through. */
+  ltPhotoFor: string | null = null;
+  ltInput: HTMLInputElement | null = null;
+
+  ltInputEl(): ReactNode {
+    return <input ref={(el) => { this.ltInput = el; }} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void this.ltPhotoTaken(e.target.files?.[0]); e.target.value = ""; }} />;
+  }
+
+  /** A test photo: the camera, shrunk, uploaded at once — Lot testing needs the network, so it is never kept for later. */
+  ltPhoto(k: string) {
+    if (!this.state.lt?.pick || this.state.lt.uploading) return;
+    this.ltPhotoFor = k;
+    this.ltInput?.click();
+  }
+
+  async ltPhotoTaken(file: File | undefined) {
+    const k = this.ltPhotoFor;
+    if (!file || !k || !this.state.lt) return;
+    const blob = await shrinkPhoto(file);
+    const local = URL.createObjectURL(blob);
+    this.setState((st) => (st.lt ? { lt: { ...st.lt, uploading: k, err: null, local: { ...st.lt.local, [k]: local } } } : null));
+    let id: string | null = null;
+    try {
+      const body = new FormData();
+      body.append("file", blob, "test.jpg");
+      const r = await fetch("/api/factory/photo", { method: "POST", body });
+      const j = (await r.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (r.ok && j.id) id = j.id;
+      else this.toast(j.error ?? "The photo was not taken in. Take it again.", "warn");
+    } catch {
+      this.toast("No network. Take the photo again when it is back.", "warn");
+    }
+    this.setState((st) => {
+      if (!st.lt) return null;
+      const values = { ...st.lt.values };
+      const kept = { ...st.lt.local };
+      if (id) values[k] = id;
+      else delete kept[k];
+      return { lt: { ...st.lt, uploading: null, values, local: kept } };
+    });
+  }
+
+  /** A test photo on screen: the one just taken, or one already on the test. */
+  ltImg(k: string): ReactNode {
+    const s = this.state.lt!;
+    const src = s.local[k] ?? (s.values[k] ? "/api/factory/photo/" + s.values[k] : null);
+    if (!src) return null;
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={src} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />;
+  }
+
+  renderLot(): ReactNode {
+    const st = this.state, T = this.T(), s = st.lt;
+    const fact = (l: string, v: string, tone?: string) => (
+      <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: "12px", padding: "10px 0", borderBottom: "1px solid #EDEFF3" }}>
+        <span style={{ fontSize: "15px", color: "#6B7385" }}>{l}</span>
+        <span style={{ fontSize: "15px", fontWeight: 700, color: tone ?? "#1A1E28", textAlign: "right", flex: 1 }}>{v}</span>
+      </div>
+    );
+    const errBox = (e: { title: string; text: string; fix: string }) => (
+      <div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
+        <div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{e.title}</div>
+        <div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{e.text}</div>
+        <div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><span style={{ fontWeight: 700 }}>What to do: </span>{e.fix}</div>
+      </div>
+    );
+    const round = { width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" } as CSSProperties;
+    const head = (
+      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+        <button onClick={() => this.ltBack()} aria-label={T.back} style={round}>{ic("back", 22, "#5223E0")}</button>
+        <span style={{ flex: 1 }}>
+          <span style={{ display: "block", fontSize: "20px", fontWeight: 700 }}>Lot testing</span>
+          <span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>Chemical lots that came in, tested before use</span>
+        </span>
+        {!s?.pick && <button onClick={() => void this.loadLt()} aria-label="Refresh" style={round}>{ic("sync", 22, "#5223E0")}</button>}
+      </div>
+    );
+    /* The page scrolls; the column inside it never shrinks its rows to fit. */
+    const wrap = (kids: ReactNode) => (
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>{head}{kids}</div>
+        {this.ltInputEl()}
+      </div>
+    );
+    if (!s) return wrap(null);
+    const kit = s.kit;
+    const TONE: Record<LtLot["bucket"], { bg: string; fg: string; l: string }> = {
+      toTest: { bg: "#FDF6E7", fg: "#8A5C05", l: "To test" },
+      toVerify: { bg: "#E8F1FD", fg: "#1A5BB5", l: "To verify" },
+      verified: { bg: "#E9F5EE", fg: "#1D7A45", l: "Verified" },
+      failed: { bg: "#FCECEC", fg: "#B3261E", l: "Not verified" },
+    };
+    const tags = (tests: string[]) => <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>{tests.map((t) => <Pill key={t} l={t} bg="#EDEFF3" fg="#3D4453" />)}</div>;
+    const p = s.pick;
+
+    /* ---- the answer */
+    if (p && s.saved) {
+      const ok = s.saved.tone === "ok";
+      const next = s.saved.title === "Test saved" || s.saved.title === "Evidence saved" ? "It waits for the verifier now. It cannot be used until it is verified." : ok ? "The lot is released. It is on the purchase register now." : "The lot stays held. The office will see it under Failed.";
+      return wrap(
+        <>
+          <div style={{ ...card, padding: "16px", border: "2px solid " + (ok ? "#BFE3CC" : "#F6CFCF") }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "50%", background: ok ? "#E9F5EE" : "#FCECEC", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic(ok ? "check" : "alert", 28, ok ? "#1D7A45" : "#B3261E")}</span>
+              <span style={{ flex: 1 }}>
+                <span style={{ display: "block", fontSize: "22px", fontWeight: 700, color: ok ? "#1D7A45" : "#B3261E" }}>{s.saved.title}</span>
+                <span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>{p.item + " · " + p.lot}</span>
+              </span>
+            </div>
+            <div style={{ marginTop: "12px", fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}>{s.saved.msg}</div>
+            <div style={{ marginTop: "6px", fontSize: "14px", lineHeight: "20px", color: "#6B7385" }}>{next}</div>
+          </div>
+          <button onClick={() => this.ltBack()} style={btn("p", 58)}>Test the next lot</button>
+        </>,
+      );
+    }
+
+    /* ---- one lot */
+    if (p && kit) {
+      const tt = TONE[p.bucket];
+      const may = p.bucket === "toTest" ? kit.canRecord : p.bucket !== "verified" && kit.canEdit;
+      const dirty = this.ltDirty();
+      const need = p.fields.filter((f) => f.req && !s.values[f.k]);
+      const canSave = may && !s.saving && !s.uploading && (p.bucket === "toTest" ? !need.length : dirty);
+      const photos = p.fields.filter((f) => f.t === "photo");
+      const readings = p.fields.filter((f) => f.t !== "photo");
+      const choice = (k: string, o: string) => {
+        const on = s.values[k] === o;
+        return (
+          <button key={o} onClick={() => may && this.setLt({ values: { ...s.values, [k]: o }, err: null })} aria-label={o} aria-pressed={on} style={{ flex: 1, height: "48px", borderRadius: "12px", border: "2px solid " + (on ? "#6835FB" : "#DDE1E8"), background: on ? "#F7F4FF" : "#FFFFFF", color: on ? "#3D14A8" : "#3D4453", fontSize: "16px", fontWeight: 700, cursor: may ? "pointer" : "default", display: "flex", alignItems: "center", justifyContent: "center" }}>{o}</button>
+        );
+      };
+      const reading = (f: LtField) =>
+        f.t === "select" ? (
+          <div key={f.k} style={{ ...card, padding: "12px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
+            <span style={{ fontSize: "16px", fontWeight: 700 }}>{f.l + (f.req ? "" : " (optional)")}</span>
+            <div style={{ display: "flex", gap: "8px" }}>{(f.opts ?? []).map((o) => choice(f.k, o))}</div>
+          </div>
+        ) : (
+          this.fieldEl({
+            l: f.l + (f.req ? "" : " (optional)"),
+            v: s.values[f.k] ? Number(s.values[f.k]) : null,
+            unit: "",
+            open: () => may && this.openKp({ l: f.l, unit: "", v: s.values[f.k] ? Number(s.values[f.k]) : null, decimals: true, max: f.max ?? null, ...(f.max != null ? { maxL: "Between " + f.min + " and " + f.max + "." } : {}), set: (v) => this.setLt({ values: { ...s.values, [f.k]: String(v) }, err: null }) }),
+            ...(f.min != null && f.max != null ? { sub: "Between " + f.min + " and " + f.max } : {}),
+          })
+        );
+      const tile = (f: LtField) => {
+        const has = !!(s.local[f.k] || s.values[f.k]);
+        const busy = s.uploading === f.k;
+        return (
+          <div key={f.k} style={{ width: "48%", display: "flex", flexDirection: "column", gap: "6px" }}>
+            <button onClick={() => may && void this.ltPhoto(f.k)} aria-label={(has ? "Retake " : "Take ") + f.l} style={{ width: "100%", height: "140px", borderRadius: "14px", overflow: "hidden", padding: "0", border: has ? "1px solid #E1E4EA" : "1.5px dashed " + (f.req ? "#B9A6FF" : "#C2C8D2"), background: has ? "#EDEFF3" : "#FFFFFF", cursor: may ? "pointer" : "default", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
+              {has ? this.ltImg(f.k) : <span style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}>{ic("camera", 28, "#5223E0")}<span style={{ fontSize: "14px", fontWeight: 700, color: "#5223E0" }}>{may ? "Take photo" : "No photo"}</span></span>}
+              {busy && <span style={{ position: "absolute", left: "0", right: "0", bottom: "0", padding: "4px 0", background: "rgba(26,30,40,0.6)", color: "#FFFFFF", fontSize: "12px", fontWeight: 700, textAlign: "center" }}>Sending…</span>}
+            </button>
+            <span style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453" }}>{f.l.replace(/ photo$/i, "")}{has && may && !busy ? <span style={{ fontWeight: 600, color: "#5223E0" }}>{" · tap to retake"}</span> : null}</span>
+          </div>
+        );
+      };
+      const inputStyle: CSSProperties = { width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" };
+      const verifyBlock = !kit.canVerify ? kit.verifyWhy : dirty ? "Save the evidence first." : p.missing.length ? "Evidence missing: " + p.missing.join(", ") : "";
+      return wrap(
+        <>
+          <div style={{ ...card, padding: "16px" }}>
+            <span style={{ display: "block", fontSize: "21px", lineHeight: "26px", fontWeight: 700 }}>{p.item}</span>
+            <span style={{ display: "block", ...mono, fontSize: "14px", fontWeight: 600, color: "#3D4453", marginTop: "2px" }}>{p.lot}</span>
+            {fact("From", p.line)}
+            {!!p.qty && fact("Quantity", p.qty)}
+            {fact("Arrived", p.waiting ? p.waiting + " ago" : p.received.slice(0, 10), p.late ? "#B3261E" : undefined)}
+            {fact("Now", tt.l, tt.fg)}
+            {!!p.tester && fact("Tested by", p.tester + (p.date ? " · " + p.date : ""))}
+          </div>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+            <span style={{ fontSize: "18px", fontWeight: 700 }}>Tests</span>
+            <span style={{ fontSize: "14px", color: "#6B7385" }}>{p.tests.length + (p.tests.length === 1 ? " test" : " tests")}</span>
+          </div>
+          {p.tests.length ? tags(p.tests) : <div style={{ ...card, padding: "16px", fontSize: "15px", lineHeight: "21px", color: "#6B7385" }}>This item has no tests on its Testing list. The office sets them in ERP → Masters → Raw materials.</div>}
+          {photos.length > 0 && <span style={{ fontSize: "18px", fontWeight: 700 }}>Photos</span>}
+          {photos.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: "12px 4%" }}>{photos.map(tile)}</div>}
+          {readings.length > 0 && <span style={{ fontSize: "18px", fontWeight: 700 }}>Readings</span>}
+          {readings.map(reading)}
+          {may && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <span style={{ fontSize: "15px", color: "#6B7385" }}>Remark (optional)</span>
+              <input onFocus={(e) => this.revealField(e.currentTarget)} value={s.remark} onChange={(e) => this.setLt({ remark: String(e.target.value).slice(0, 1000), err: null })} maxLength={1000} placeholder="Anything the verifier should know" aria-label="Remark" style={inputStyle} />
+            </div>
+          )}
+          {!may && !!p.remark && p.bucket !== "toTest" && <div style={{ ...card, padding: "12px 14px", fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}><span style={{ color: "#6B7385" }}>Remark · </span>{p.remark}</div>}
+          {p.bucket === "toTest" && may && need.length > 0 && <MsgBox m={msg("Still to record: " + need.map((f) => f.l.replace(/ photo$/i, " photo")).join(", ") + ".", "info")} />}
+          {p.bucket === "toVerify" && p.missing.length > 0 && !dirty && <MsgBox m={msg("The verifier needs: " + p.missing.join(", ") + ".", "warn")} />}
+          {!may && p.bucket !== "verified" && <MsgBox m={msg(p.bucket === "toTest" ? "Recording a test needs Lot testing in the ERP with Access." : "Changing the evidence needs Edit on Lot testing in the ERP.", "info")} />}
+          {s.err && errBox(s.err)}
+          {may && <button onClick={() => void this.saveLt()} style={btn(canSave ? (p.bucket === "toTest" ? "p" : "s") : "off", p.bucket === "toTest" ? 60 : 54)}>{s.saving ? "Saving…" : s.uploading ? "Wait for the photo…" : p.bucket === "toTest" ? "Save test — send to the verifier" : dirty ? "Save evidence" : "Nothing changed"}</button>}
+          {(p.bucket === "toVerify" || p.bucket === "failed") && (
+            <button onClick={() => !verifyBlock && void this.decideLt("verify")} style={btn(!verifyBlock && !s.saving ? "p" : "off", 60)}>{s.saving ? "Saving…" : "Verify — release the lot"}</button>
+          )}
+          {p.bucket === "verified" && kit.canVerify && !s.confirmFail && <button onClick={() => this.setLt({ confirmFail: true })} style={btn("s", 54)}>Mark not verified</button>}
+          {p.bucket === "toVerify" && kit.canVerify && !s.confirmFail && <button onClick={() => this.setLt({ confirmFail: true })} style={btn("s", 54)}>Not verified</button>}
+          {s.confirmFail && (
+            <div style={{ ...card, padding: "14px", display: "flex", flexDirection: "column", gap: "10px", border: "2px solid #F6CFCF" }}>
+              <span style={{ fontSize: "16px", lineHeight: "22px", fontWeight: 700 }}>{"Mark " + p.item + " (" + p.lot + ") not verified? It stays held and is not used."}</span>
+              <div style={{ display: "flex", gap: "10px" }}>
+                <button onClick={() => this.setLt({ confirmFail: false })} style={{ ...btn("s", 52), flex: 1 }}>Keep it</button>
+                <button onClick={() => void this.decideLt("unverify")} style={{ ...btn("d", 52), flex: 1 }}>Not verified</button>
+              </div>
+            </div>
+          )}
+          {!kit.canVerify && p.bucket === "toVerify" && <div style={{ fontSize: "14px", lineHeight: "20px", color: "#6B7385", textAlign: "center" }}>{"Waiting for the verifier. " + kit.verifyWhy}</div>}
+        </>,
+      );
+    }
+
+    /* ---- the list */
+    const row = (l: LtLot) => {
+      const tt = TONE[l.bucket];
+      return (
+        <button key={l.bucket + l.id} onClick={() => this.pickLt(l)} style={{ ...card, padding: "14px 16px", display: "flex", flexDirection: "column", alignItems: "stretch", gap: "6px", textAlign: "left", cursor: "pointer" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span style={{ fontSize: "17px", fontWeight: 700, flex: 1 }}>{l.item}</span>
+            <span style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{l.lot}</span>
+          </div>
+          <span style={{ fontSize: "14px", color: "#3D4453" }}>{l.line + (l.qty ? " · " + l.qty : "")}</span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            <Pill l={tt.l} bg={tt.bg} fg={tt.fg} />
+            {l.waiting && <Pill l={"Waiting " + l.waiting} bg={l.late ? "#FCECEC" : "#EDEFF3"} fg={l.late ? "#B3261E" : "#3D4453"} />}
+            {l.bucket === "toVerify" && l.missing.length > 0 && <Pill l="Evidence missing" bg="#FDF6E7" fg="#8A5C05" />}
+            {l.tests.map((t) => <Pill key={t} l={t} bg="#F7F8FA" fg="#6B7385" />)}
+          </div>
+        </button>
+      );
+    };
+    const lists = { toTest: kit?.toTest ?? [], toVerify: kit?.toVerify ?? [], decided: kit?.decided ?? [] };
+    const tab = (t: LtEntry["tab"], l: string) => {
+      const on = s.tab === t;
+      return <button key={t} onClick={() => this.setLt({ tab: t })} aria-pressed={on} style={{ padding: "10px 14px", borderRadius: "18px", border: "none", background: on ? "#6835FB" : "#F1ECFF", color: on ? "#FFFFFF" : "#5223E0", fontSize: "15px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}>{l}<span style={{ padding: "0 6px", borderRadius: "10px", lineHeight: "20px", fontSize: "12px", background: on ? "rgba(255,255,255,0.25)" : "#FFFFFF" }}>{String(lists[t].length)}</span></button>;
+    };
+    const EMPTY: Record<LtEntry["tab"], string> = {
+      toTest: "Nothing to test. Chemical lots come here as they are received.",
+      toVerify: "Nothing waiting for the verifier.",
+      decided: "No lot was decided in the last week.",
+    };
+    return wrap(
+      <>
+        {s.err && errBox(s.err)}
+        {s.err && <button onClick={() => void this.loadLt()} style={btn("s", 54)}>Try again</button>}
+        {s.loading && !kit && !s.err && <div style={{ fontSize: "15px", color: "#6B7385" }}>Loading…</div>}
+        {kit && (
+          <>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {tab("toTest", "To test")}
+              {tab("toVerify", "To verify")}
+              {tab("decided", "Done this week")}
+            </div>
+            {s.tab !== "decided" && lists[s.tab].length > 0 && <span style={{ fontSize: "13px", color: "#6B7385" }}>Every lot waiting, oldest first</span>}
+            {lists[s.tab].length ? lists[s.tab].map(row) : <div style={{ ...card, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>{EMPTY[s.tab]}</div>}
+          </>
+        )}
+      </>,
+    );
   }
 
   /* ============================================================ purchase requirement
@@ -2549,7 +2923,10 @@ export class FactoryApp extends Component<Props, State> {
     const t = this.task(id);
     if (!t) return;
     if (t.status === "blocked") return this.toast(this.db().orders[t.order!]?.blocked ?? "This order is not ready yet. Wait for the office.");
-    const keep = st.drafts[id];
+    /* A job opened again with something newly chosen — Start pressed again
+       with another count — keeps what was done and takes the new choice. */
+    const saved = st.drafts[id];
+    const keep = saved && preset ? { ...saved, d: { ...saved.d, ...preset } } : saved;
     if (keep) return this.setState({ flow: { ...keep, task: { ...keep.task, ...t } } });
     const db = this.db();
     const team = JSON.parse(JSON.stringify(t.team)) as Team;
@@ -2636,6 +3013,34 @@ export class FactoryApp extends Component<Props, State> {
   readBack(f: Flow) {
     const rv = this.reviewVM(f);
     return rv.name + ". " + rv.rows.map((r) => r.l.split(" · ")[0] + ": " + r.v).join(". ") + ".";
+  }
+
+  /** Take a job off the list — one started by mistake or twice, or no longer wanted. The server asks `mayCancelTask` again. */
+  openCancel(t: Task) {
+    const sheet: ReasonSheet = {
+      type: "reason",
+      title: "Cancel " + t.id + "?",
+      sub: "It comes off the list for everybody. Nothing is taken from stock.",
+      reasons: [...CANCEL_REASONS],
+      okL: "Cancel job",
+      danger: true,
+      done: async (r) => {
+        this.setState({ busy: true });
+        try {
+          const res = await call("cancelTask", t.id, r);
+          if (!res.ok) return this.toast(res.error);
+          const drafts = { ...this.state.drafts };
+          delete drafts[t.id];
+          this.setState({ flow: null, sheet: null, db: res.data, drafts });
+          this.toast(t.id + " cancelled");
+        } catch {
+          this.toast("No network. Try again when it is back.");
+        } finally {
+          this.setState({ busy: false });
+        }
+      },
+    };
+    this.setState({ sheet });
   }
 
   openReport(t: Task) {
@@ -2904,6 +3309,7 @@ export class FactoryApp extends Component<Props, State> {
           {shell && R === "drum" && this.renderDrum()}
           {shell && R === "stock" && this.renderStock()}
           {shell && R === "qc" && this.renderQc()}
+          {shell && R === "lot" && this.renderLot()}
           {shell && R === "req" && this.renderReq()}
           {shell && R === "history" && this.renderHistory()}
           {shell && head && R === "today" && this.renderToday()}
@@ -3073,7 +3479,7 @@ export class FactoryApp extends Component<Props, State> {
     const navH: [string, string, string][] = [["today", "list", T.today], ["review", "alert", T.review], ["scan", "qr", T.scan], ["teams", "people", T.teams], ["more", "chart", T.more]];
     const pendN = st.queue.filter((q) => q.status === "pending").length;
     /* A page reached from More or Settings keeps its tab lit. */
-    const tabOf: Record<string, string> = { help: "settings", history: "more", stock: "more", qc: "more", req: "more", drum: "more", machines: head ? "more" : "machines", sync: head ? "more" : "sync" };
+    const tabOf: Record<string, string> = { help: "settings", history: "more", stock: "more", qc: "more", lot: "more", req: "more", drum: "more", machines: head ? "more" : "machines", sync: head ? "more" : "sync" };
     return (
       <div style={{ flex: "none", height: "78px", background: "#FFFFFF", borderTop: "1px solid #EDEFF3", display: "flex", alignItems: "center", justifyContent: "space-around", padding: "0 6px 8px 6px" }}>
         {(head ? navH : navW).map(([k, icn, l]) => {
@@ -3130,6 +3536,16 @@ export class FactoryApp extends Component<Props, State> {
             {ic("chev", 24)}
           </button>
         )}
+        {startsOwnFill(me) && (
+          <button onClick={() => this.openScan("fill")} style={{ background: "#FFFFFF", border: "2px solid #6835FB", borderRadius: "20px", padding: "14px 18px", color: "#3D14A8", display: "flex", alignItems: "center", gap: "14px", textAlign: "left", cursor: "pointer", minHeight: "76px" }}>
+            <span style={{ width: "48px", height: "48px", flex: "none", borderRadius: "14px", background: "#FDF6E7", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("fill", 28, "#8A5C05")}</span>
+            <span style={{ flex: 1 }}>
+              <span style={{ display: "block", fontSize: "19px", lineHeight: "24px", fontWeight: 700 }}>Start a filling</span>
+              <span style={{ display: "block", fontSize: "14px", color: "#6B7385", marginTop: "2px" }}>Scan the tank. Then pick the product.</span>
+            </span>
+            {ic("chev", 24)}
+          </button>
+        )}
         {this.renderLorries()}
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginTop: "4px" }}>
           <span style={{ fontSize: "20px", fontWeight: 700 }}>{T.myTasks}</span>
@@ -3137,7 +3553,6 @@ export class FactoryApp extends Component<Props, State> {
         </div>
         {this.deptChips()}
         {!open.length && <div style={{ background: "#FFFFFF", border: "1px solid #DDE1E8", borderRadius: "16px", padding: "28px 20px", textAlign: "center", fontSize: "16px", color: "#6B7385" }}>You have no work right now. New work will show here.</div>}
-        {!open.length && !me.head && myDepts(me).includes("filling") && <MsgBox m={msg("Scan a base-liquid tank to start a filling from it.", "info")} />}
         {!open.length && !me.head && myDepts(me).includes("packing") && <MsgBox m={msg("Scan a pallet of filled cans to start packing from it.", "info")} />}
         {open.map((t) => {
           const over = t.due < now && t.status === "ready";
@@ -3203,7 +3618,7 @@ export class FactoryApp extends Component<Props, State> {
   renderTyping(labels: { code: string; what: string; good: boolean }[]): ReactNode {
     const st = this.state, T = this.T(), sc = st.scan!, P = sc.purpose, m = sc.meta, db = st.db;
     const rmName = m.item && db?.rm[m.item] ? db.rm[m.item].n : "";
-    const what = { badge: "your company badge", home: "a task sheet, order, lot or box label", rm: "the " + rmName + " drum", sfg: "the base-liquid tank", pm: "the empty-can stack", fg: "the filled-can pallet", load: "the box label going on the lorry", drum: "the GRN label on the empty drum", lr: "the LR receipt" }[P];
+    const what = { badge: "your company badge", home: "a task sheet, order, lot or box label", fill: "the base-liquid tank", rm: "the " + rmName + " drum", sfg: "the base-liquid tank", pm: "the empty-can stack", fg: "the filled-can pallet", load: "the box label going on the lorry", drum: "the GRN label on the empty drum", lr: "the LR receipt" }[P];
     const typed = sc.typed ?? "", ready = !!typed.trim();
     const noCam = st.cam === "none" || st.cam === "denied";
     const lr = P === "lr";
@@ -3252,8 +3667,8 @@ export class FactoryApp extends Component<Props, State> {
     const typing = sc.typed != null;
     const db = st.db;
     const rmName = m.item && db?.rm[m.item] ? db.rm[m.item].n : "";
-    const title = { badge: T.scanBadge, home: T.scanQR, rm: rmName, sfg: "Base liquid", pm: "Empty cans", fg: "Filled cans", load: f ? (f.task.order ?? taskName(this.db(), f.task)) : "", drum: "Empty drum", lr: "LR number" }[P] || T.scanQR;
-    const hint = { badge: "Show your company badge", home: "Scan a task sheet, order or lot label", rm: "Scan the " + rmName + " drum", sfg: "Scan the base-liquid tank", pm: "Scan the empty-can stack", fg: "Scan the filled-can pallet", load: this.lorryStickered() ? "Scan each box and its dispatch sticker" : "Scan each box as it goes on", drum: "Scan the GRN label on the empty drum", lr: "Scan the barcode printed on the LR" }[P];
+    const title = { badge: T.scanBadge, home: T.scanQR, fill: "Base liquid", rm: rmName, sfg: "Base liquid", pm: "Empty cans", fg: "Filled cans", load: f ? (f.task.order ?? taskName(this.db(), f.task)) : "", drum: "Empty drum", lr: "LR number" }[P] || T.scanQR;
+    const hint = { badge: "Show your company badge", home: "Scan a task sheet, order or lot label", fill: "Scan the base-liquid tank you fill from", rm: "Scan the " + rmName + " drum", sfg: "Scan the base-liquid tank", pm: "Scan the empty-can stack", fg: "Scan the filled-can pallet", load: this.lorryStickered() ? "Scan each box and its dispatch sticker" : "Scan each box as it goes on", drum: "Scan the GRN label on the empty drum", lr: "Scan the barcode printed on the LR" }[P];
     const hasManual = ["rm", "sfg", "pm", "fg", "load"].indexOf(P) > -1 && !(P === "load" && f && isLorryTask(f.task));
     const noCam = st.cam === "none" || st.cam === "denied";
     const labels = noCam && (this.props.dev || st.cam === "none") ? this.scanLabels() : [];
@@ -3317,7 +3732,7 @@ export class FactoryApp extends Component<Props, State> {
                   {!!sc.dropped && this.droppedNote(sc.dropped)}
                   <div style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
                     <button onClick={() => this.speak(r.title + ". " + r.fix)} aria-label={T.listen} style={{ ...btn("s", 58), width: "64px", flex: "none" }}>{ic("speaker", 20)}</button>
-                    <button onClick={() => (P === "load" ? this.clearRefusal() : this.setState({ scan: { ...sc, res: null } }))} style={{ ...btn("p", 58), flex: 2 }}>{P === "load" ? "OK, scan next" : typing ? T.retry : T.scanAgain}</button>
+                    <button onClick={() => (P === "load" ? this.clearRefusal() : this.setState({ scan: { ...sc, res: null } }))} style={{ ...btn("p", 58), flex: 2 }}>{P === "load" ? "OK, scan next" : P === "fill" ? "Scan another tank" : typing ? T.retry : T.scanAgain}</button>
                   </div>
                 </div>
               )}
@@ -3532,8 +3947,22 @@ export class FactoryApp extends Component<Props, State> {
             )}
           </div>
         )}
+        {/* The count lives here: the step that asked it ("How much was made") went in Oct 2026, and with it the only way to change it once a job was open. */}
+        {t.proc === "mixing" && d && this.fieldEl({
+          l: "Number of batches",
+          v: d.batches ?? t.batches ?? 1,
+          unit: (d.batches ?? t.batches ?? 1) > 1 ? "batches" : "batch",
+          open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches ?? t.batches ?? 1, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }),
+          step: true,
+          minus: () => this.setD((z) => { z.batches = stepBatches(z.batches, -1); }),
+          plus: () => this.setD((z) => { z.batches = stepBatches(z.batches, 1); }),
+          sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + ". The materials change with it.",
+        })}
         {(t.proc === "filling" || t.proc === "packing") && d?.fromLot && <MsgBox m={msg("Started by you from " + d.fromLot + ".", "ok")} />}
         <div style={{ fontSize: "19px", fontWeight: 700, textAlign: "center", marginTop: "4px" }}>{T.isRight}</div>
+        {d && this.state.me && mayCancelTask(this.state.me, t) && (
+          <button onClick={() => this.openCancel(t)} style={{ alignSelf: "center", height: "44px", padding: "0 16px", border: "none", background: "transparent", color: "#B3261E", fontSize: "15px", fontWeight: 700, cursor: "pointer" }}>Cancel this job</button>
+        )}
       </div>
     );
   }
@@ -3643,7 +4072,7 @@ export class FactoryApp extends Component<Props, State> {
       const { exp, dev, over } = mixDeviation(db, t, d);
       const inp = (d.rm ?? []).reduce((a, r) => a + (r.qty || 0), 0);
       fields.push(
-        { l: "Number of batches", v: d.batches ?? null, unit: (d.batches ?? 1) > 1 ? "batches" : "batch", open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches, max: MIX_BATCH_MAX, set: (v) => this.setD((z) => { z.batches = v; }) }), step: true, minus: () => this.setD((z) => { z.batches = Math.max(1, (z.batches ?? 1) - 1); }), plus: () => this.setD((z) => { z.batches = Math.min(MIX_BATCH_MAX, (z.batches ?? 1) + 1); }) },
+        { l: "Number of batches", v: d.batches ?? null, unit: (d.batches ?? 1) > 1 ? "batches" : "batch", open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }), step: true, minus: () => this.setD((z) => { z.batches = stepBatches(z.batches, -1); }), plus: () => this.setD((z) => { z.batches = stepBatches(z.batches, 1); }) },
         { l: "Litres made", v: d.out ?? null, unit: "L", open: () => this.openKp({ l: "How many litres of " + sf.short + " base were made?", unit: "L", v: d.out, max: Math.min(Math.round(exp * 1.2), Math.max(inp, 1)), maxL: inp && exp * 1.2 > inp ? "More than you poured (" + nf(inp) + " L). Check the tank again." : "Too much. Check the tank again.", quick: [{ l: nf(exp) + " L", v: exp }], set: (v) => this.setD((z) => { z.out = v; }) }), sub: "Read the tank gauge after mixing." },
       );
       info.push(infoCard("Expected", nf(exp) + " L"), infoCard("Materials poured", nf(inp) + " L"), infoCard("Difference", d.out ? (dev >= 0 ? "+" : "") + dev.toFixed(1) + "%" : "—", over), infoCard("Allowed", "±" + sf.tol + "%"));
@@ -4173,6 +4602,7 @@ export class FactoryApp extends Component<Props, State> {
     const tools: ReactNode[] = [];
     if (me.counts) tools.push(this.menuRow("Stock check", "Count any stock and check it against the book", "chart", () => this.openStock()));
     if (me.qc) tools.push(this.menuRow("Quality check", "Test base liquid lots and approve or reject them", "flask", () => this.openQc()));
+    if (me.lots) tools.push(this.menuRow("Lot testing", "Test chemical lots that came in, and verify them", "flask", () => this.openLot()));
     const buy = me.reqs?.length ? this.menuRow("Purchase requirement", "Ask the office to buy what " + (me.reqs.length > 1 ? "your departments need" : REQ_WORD[me.reqs[0]] + " needs") + ", and track it", "cart", () => this.openReq()) : null;
     if (me.drums) tools.push(this.menuRow("Empty drum entry", "Scan and weigh a drum once it is empty", "box", () => this.openDrum()));
     return (
@@ -4854,7 +5284,7 @@ export class FactoryApp extends Component<Props, State> {
         {problem && <MsgBox m={msg(problem, "warn")} />}
       </>
     );
-    return out("Your recipe", "Litres for 1 batch" + (nb > 1 ? " — you are making " + nb + " batches" : "") + ". Your supervisor will see that you changed the recipe.", body, [
+    return out("Your recipe", "Litres for 1 batch" + (nb !== 1 ? " — you are making " + nb + " batches" : "") + ". Your supervisor will see that you changed the recipe.", body, [
       { l: "Cancel", run: close, style: { ...btn("s", 58), flex: 1 } },
       { l: "Use this recipe", run: use, style: { ...btn(problem ? "off" : "p", 58), flex: 2 } },
     ]);
@@ -5022,7 +5452,7 @@ export class FactoryApp extends Component<Props, State> {
       try {
         const r = await call("startBatch", { item: a.item, qty: a.qty });
         if (!r.ok) return this.toast(r.error);
-        this.setState({ db: r.data, sheet: null }, () => this.startTask(r.id));
+        this.setState({ db: r.data, sheet: null }, () => this.startTask(r.id, { batches: a.qty }));
       } catch {
         this.toast("No network. Try again when it is back.");
       } finally {
@@ -5044,7 +5474,7 @@ export class FactoryApp extends Component<Props, State> {
         </div>
         {!bases.length && <MsgBox m={msg("No base has a recipe in the ERP yet. Ask the office to add one in ERP → Recipes.", "warn")} />}
         <div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-          <button onClick={() => this.openKp({ l: "How many batches?", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, set: (v) => this.setState({ sheet: { type: "start" }, asg: { ...a, qty: v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
+          <button onClick={() => this.openKp({ l: "How many batches?", sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + " — 1.5 is one and a half.", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setState({ sheet: { type: "start" }, asg: { ...a, qty: clampBatches(v) } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
             <span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</span>
             <span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " batches"}</span>
             <span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</span>
@@ -5092,7 +5522,7 @@ export class FactoryApp extends Component<Props, State> {
         {!items.length && <MsgBox m={msg("Nothing is set up for this work in the ERP yet.", "warn")} />}
         {g("Due by", 4, ["12:00", "14:00", "16:00", "18:00"].map((d) => ({ k: d, l: clock12(d), on: a.due === d, pick: () => set({ due: d }), extra: { height: "48px" } })))}
         <div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-          <button onClick={() => this.openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, set: (v) => this.setState({ sheet: { type: "assign" }, asg: { ...this.state.asg!, qty: v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
+          <button onClick={() => this.openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, decimals: a.proc === "mixing", ...(a.proc === "mixing" ? { sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + "." } : {}), set: (v) => this.setState({ sheet: { type: "assign" }, asg: { ...this.state.asg!, qty: a.proc === "mixing" ? clampBatches(v) : v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
             <span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</span>
             <span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " " + unit}</span>
             <span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</span>

@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { designatedApprover } from "./lead-verifier";
+import { notConverted } from "../lead-action-window";
 
 /**
  * SEAT THE DESIGNATED APPROVER ON EVERY LEAD THE SALES MANAGER RAISED HERSELF.
@@ -35,6 +36,10 @@ export async function ensureSelfRaisedVerifierSeats(): Promise<number> {
        and lead_archived = false
        and deleted_at is null
        and lead_stage::text in ('new', 'suspect', 'contacted', 'prospect', 'qualification', 'qualified')
+       -- Only a shop still being won: a third-party or converted one keeps its
+       -- old early stage as history, and seating a verifier on it put the shop
+       -- on a qualification queue it can never leave.
+       and ${notConverted("customers")}
        and sales_manager_id is not null
        and sales_manager_id <> ${approver.id}
        and (owner_id is null or owner_id = sales_manager_id)

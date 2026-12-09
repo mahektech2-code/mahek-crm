@@ -2771,7 +2771,21 @@
       "idx": 396,
       "version": "7",
       "when": 1796725003000,
-      "tag": "0403_erp_freight_bill_zero_amount",
+      "tag": "0403_factory_task_quarter_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 397,
+      "version": "7",
+      "when": 1796725004000,
+      "tag": "0404_factory_lot_testing_department",
+      "breakpoints": true
+    },
+    {
+      "idx": 398,
+      "version": "7",
+      "when": 1796725005000,
+      "tag": "0405_erp_freight_bill_zero_amount",
       "breakpoints": true
     }
   ]

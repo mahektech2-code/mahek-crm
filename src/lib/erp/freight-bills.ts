@@ -6,6 +6,7 @@ import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import type { ErpContext } from "./access";
 import { addDays } from "./engines/logistics";
 import {
+  amountEditProblems,
   billProblems,
   editRefusal,
   freightBillName,
@@ -64,6 +65,8 @@ export type VehicleLine = {
   product: string;
   productId: string | null;
   litres: number | null;
+  /** `erp_orders.qty_cans` as stored. */
+  cans: number;
   freightTerm: string | null;
   vehicleNo: string | null;
   dispatchOn: string | null;
@@ -82,6 +85,7 @@ const LINE_COLS = sql`
   coalesce(t.bill_no, o.tally_bill_no) as "billNo",
   c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product, p.id as "productId",
   (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
+  o.qty_cans as cans,
   coalesce(t.payment_type, c.freight_term) as "freightTerm",
   t.vehicle_no as "vehicleNo", d.dispatch_date::text as "dispatchOn",
   coalesce(t.transporter, o.transporter) as transporter,
@@ -113,6 +117,7 @@ function line(r: Row, editing: string | null): VehicleLine {
     product: String(r.product),
     productId: s(r.productId),
     litres: r.litres == null ? null : Math.round(Number(r.litres) * 1000) / 1000,
+    cans: Number(r.cans),
     freightTerm: s(r.freightTerm),
     vehicleNo: s(r.vehicleNo),
     dispatchOn: s(r.dispatchOn),
@@ -364,6 +369,8 @@ export type FreightShare = {
   customer: string;
   customerId: string;
   product: string;
+  /** The cans on the order line — `erp_orders.qty_cans` as stored, never worked back from litres. */
+  cans: number;
   litres: number;
   amountPaise: number;
 };
@@ -434,7 +441,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
       select bl.bill_id as "billId", bl.order_id as "orderId", o.order_no as "orderNo", coalesce(t.bill_no, o.tally_bill_no) as "billNo",
              (${INVOICE_DATE})::text as "invoiceDate",
              c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product,
-             bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
+             o.qty_cans as cans, bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
         from erp_freight_bill_lines bl
         join erp_orders o on o.id = bl.order_id
         join customers c on c.id = o.billing_customer_id
@@ -451,7 +458,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
   const sharesOf = new Map<string, FreightShare[]>();
   for (const r of shareRows) {
     const a = sharesOf.get(String(r.billId)) ?? [];
-    a.push({ orderId: String(r.orderId), orderNo: Number(r.orderNo), billNo: s(r.billNo), invoiceDate: s(r.invoiceDate), customer: String(r.customer), customerId: String(r.customerId), product: String(r.product), litres: Number(r.litres), amountPaise: Number(r.amountPaise) });
+    a.push({ orderId: String(r.orderId), orderNo: Number(r.orderNo), billNo: s(r.billNo), invoiceDate: s(r.invoiceDate), customer: String(r.customer), customerId: String(r.customerId), product: String(r.product), cans: Number(r.cans), litres: Number(r.litres), amountPaise: Number(r.amountPaise) });
     sharesOf.set(String(r.billId), a);
   }
   const eventsOf = new Map<string, FreightBillEvent[]>();
@@ -676,6 +683,51 @@ export async function resplitFreightBill(ctx: ErpContext, billId: string): Promi
   }
   await erpAudit(ctx, "erp.freightBill.resplit", "erp_freight_bill", billId, null, { words });
   return okVoid(words);
+}
+
+/**
+ * Correct the Amount on Bill of a PENDING bill and split it again by litres
+ * over the lines it is already split over. Nothing else about the bill moves.
+ * The old shares are kept as not-live rows and the old and new amounts go into
+ * the history with the reason. A bill whose dispatches changed since it was
+ * split is refused: that one is split again first, so the preview the person
+ * saw is the split that is written.
+ */
+export async function editFreightBillAmount(ctx: ErpContext, billId: string, amountPaise: number | null, reason: string): Promise<Result<unknown>> {
+  const why = (reason ?? "").trim().slice(0, 500);
+  const paise = amountPaise == null ? null : Math.round(Number(amountPaise));
+  let words = "";
+  let name = "";
+  let before = 0;
+  try {
+    const refused = await db.transaction(async (tx) => {
+      const [cur] = (await tx.execute(sql`select id, bill_no as "billNo", lr_no as "lrNo", status, amount_paise as "amountPaise" from erp_freight_bills where id = ${billId} for update`)) as unknown as { id: string; billNo: number; lrNo: string; status: FreightBillStatus; amountPaise: number }[];
+      if (!cur) return "That bill no longer exists.";
+      const no = editRefusal(cur.status);
+      if (no) return no;
+      before = Number(cur.amountPaise);
+      const problem = Object.entries(amountEditProblems(paise, before, why))[0];
+      if (problem) return { field: problem[0], message: problem[1] };
+      const had = (await tx.execute(sql`select order_id as "orderId", litres::float8 as litres from erp_freight_bill_lines where bill_id = ${cur.id} and live`)) as unknown as { orderId: string; litres: number }[];
+      if (!had.length) return "This bill has no order lines to split over. Edit the bill instead.";
+      const lines = await linesOfIds(tx, had.map((h) => h.orderId), cur.id);
+      const now = new Map(lines.map((l) => [l.orderId, { orderId: l.orderId, litres: l.litres, freightTerm: l.freightTerm, gone: !l.transportId }]));
+      if (lines.length !== had.length || staleShares(had.map((h) => ({ orderId: h.orderId, litres: Number(h.litres) })), now).length) return "A dispatch on this bill changed since it was split. Split it again first, then correct the amount.";
+      name = freightBillName(cur.billNo, cur.lrNo);
+      const split = await writeSplit(tx, cur.id, paise!, had.map((h) => h.orderId));
+      if (typeof split === "string") return split;
+      await tx.execute(sql`update erp_freight_bills set amount_paise = ${paise!}, updated_at = now(), updated_by_id = ${ctx.user.id} where id = ${cur.id}`);
+      words = `Amount changed from ${rupees(before)} to ${rupees(paise!)}, split over ${split.lines} order line${split.lines === 1 ? "" : "s"} · ${nf(split.litres)} L. Reason: ${why}`;
+      await event(tx, cur.id, "edited", words, ctx.user.id);
+      return null;
+    });
+    if (refused) return typeof refused === "string" ? err(refused, "rule_violation") : fieldErr(refused.field, refused.message);
+  } catch (e) {
+    if (takenRace(e)) return err("One of those dispatches was just put on another bill. Open the bill again.", "conflict");
+    throw e;
+  }
+  await erpAudit(ctx, "erp.freightBill.editAmount", "erp_freight_bill", billId, { amountPaise: before }, { amountPaise: paise, reason: why });
+  return okVoid(`${name} · ${rupees(before)} → ${rupees(paise!)}`);
 }
 
 export type PaymentFields = { paidOn: string; mode: string; reference?: string | null; remarks?: string | null };

@@ -49,3 +49,32 @@ export function promptDue(nowMs: number, snoozedUntilMs: number | null, pressed 
 export function snoozeUntil(nowMs: number): number {
   return nowMs + SNOOZE_MS;
 }
+
+/**
+ * THE APK'S OWN versionCode, never an over-the-air update's. `Constants.expoConfig`
+ * is the RUNNING update's config once one is applied, and an update published
+ * from the repo carries `app.json`'s placeholder code (100), not the one the
+ * release workflow stamped into the APK — so the phone read itself as older
+ * than the APK it had, asked to install it, and asked again after every
+ * install (9 December 2026). `embedded` is the config built INTO the APK
+ * (`assets/app.config`, which the native constants module serves; on Android
+ * a JSON string). Only a launch of the APK's own bundle may fall back to
+ * `running`; under an update with no readable embedded config the answer is
+ * null — a build that cannot say what it is never prompts.
+ */
+export function apkCode(embedded: unknown, running: unknown, embeddedLaunch: boolean): number | null {
+  const codeOf = (c: unknown): number | null => {
+    let o = c;
+    if (typeof o === "string") {
+      try {
+        o = JSON.parse(o);
+      } catch {
+        return null;
+      }
+    }
+    const n = (o as { android?: { versionCode?: unknown } } | null | undefined)?.android?.versionCode;
+    return typeof n === "number" && Number.isFinite(n) ? n : null;
+  };
+  return codeOf(embedded) ?? (embeddedLaunch ? codeOf(running) : null);
+}
+

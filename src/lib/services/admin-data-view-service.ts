@@ -3,6 +3,7 @@ import "server-only";
 import { and, desc, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { APP_TIMEZONE } from "@/lib/business-date";
+import { openLead } from "@/lib/lead-action-window";
 import { products, sheetSyncRuns } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { sheetSwitches, sourceRetired } from "@/lib/engines/sheet-retirement";
@@ -188,8 +189,9 @@ export async function extraHealthChecks(): Promise<ExtraCheck[]> {
           where c.phone is not null and c.phone <> '' and c.status <> 'deactivated'
           group by c.phone having count(*) >= 3) s)::int as shared,
       (select count(*) from customers c
-        where c.kind = 'lead' and c.status <> 'deactivated' and c.lead_stage is not null
-          and c.lead_stage::text not in ('won', 'lost') and c.lead_next_action is null)::int as unowed,
+        -- An open lead by the one rule, so the figure is the leads list's own
+        -- population and a third-party shop is not counted as owed lead work.
+        where ${openLead("c")} and c.status <> 'deactivated' and c.lead_next_action is null)::int as unowed,
       (select count(*) from mbos_attendance_days d
         where d.check_in_at is not null and d.check_out_at is null
           and d.day < (now() at time zone ${APP_TIMEZONE})::date - 2)::int as open_days

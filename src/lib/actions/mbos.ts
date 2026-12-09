@@ -6196,7 +6196,7 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
     const clash =
       digits.length === 10
         ? await db
-            .select({ id: customers.id, name: customers.name, kind: customers.kind })
+            .select({ id: customers.id, name: customers.name, kind: customers.kind, thirdParty: customers.thirdParty })
             .from(customers)
             .where(
               and(
@@ -6212,7 +6212,11 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
         kind: "rejected",
         value: reject(
           "duplicate",
-          clash[0].kind === "lead"
+          /* The mark first: a third-party shop is a `lead` only underneath,
+             and its phone shows it in his customers, not his leads. */
+          clash[0].thirdParty
+            ? `${p.mobile} is already on MahekOne as the third-party customer "${clash[0].name}". Open it from Customers rather than raising a lead — ask your manager if it is somebody else's.`
+            : clash[0].kind === "lead"
             ? `${p.mobile} is already on MahekOne as the lead "${clash[0].name}". Work that one rather than raising a second — ask your manager if it is somebody else's.`
             : `${p.mobile} is already on MahekOne as the customer "${clash[0].name}". Open it from Customers rather than raising a lead — ask your manager if it is somebody else's.`,
         ),

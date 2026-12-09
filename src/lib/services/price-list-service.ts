@@ -18,6 +18,7 @@ import type {
 import { getConfig } from "@/lib/config/store";
 import { addDays } from "@/lib/business-date";
 import { today } from "@/lib/recompute";
+import { leadOrCustomerSql } from "@/lib/lead-identity";
 import { assertCustomerInScope, canFor, resolveScope, userIdsInScope } from "@/lib/access-control";
 import { canonicalState } from "@/lib/india-states";
 import { inferDerivation, perLitrePaise, rateChange } from "@/lib/engines/price-math";
@@ -1658,7 +1659,9 @@ export async function searchCustomers(q: string, limit = 10): Promise<CustomerHi
   const ids = await userIdsInScope();
   const like = `%${term}%`;
   const rows = await db.execute<CustomerHit>(sql`
-    select c.id, c.name, c.city, c.region, c.kind
+    -- lead only while the one rule says so: a third-party shop is a lead
+    -- underneath and must not be tagged one in the picker.
+    select c.id, c.name, c.city, c.region, ${leadOrCustomerSql("c")} as kind
       from customers c
      where (c.name ilike ${like} or c.city ilike ${like} or c.dealer_code ilike ${like})
        and ${bookClause(ids)}

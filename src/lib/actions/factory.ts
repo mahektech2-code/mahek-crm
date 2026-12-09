@@ -14,9 +14,10 @@ import { bootstrap, contextFor, erpCtxFor, factoryAudit, factoryContext, textArr
 import { saveCheckReason, saveOfficeCount, saveStockCheck, stockKit } from "@/lib/factory/counts";
 import { qcKit, saveQcDecision } from "@/lib/factory/qc";
 import { cancelFromFloor, raiseFromFloor, requirementKit } from "@/lib/factory/purchase";
+import { decideLotTest, lotTestKit, saveLotTest } from "@/lib/factory/lot-test";
 import { submitJob } from "@/lib/factory/post";
-import { assignTask, changeTeam, decideReview, reportProblem, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "@/lib/factory/head";
-import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave } from "@/lib/factory/types";
+import { assignTask, cancelTask, changeTeam, decideReview, reportProblem, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "@/lib/factory/head";
+import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave, LtInput, LtKit, LtSave } from "@/lib/factory/types";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload } from "@/lib/factory/lorry";
 import { lorryScanBatch } from "@/lib/factory/scan-batch";
 import { historyFor } from "@/lib/factory/history";
@@ -82,6 +83,8 @@ export type Me = {
   qc?: boolean;
   /** The departments they raise purchase requirements for — in charge, a supervisor over it, or the Production Head. Absent or empty: none is offered. */
   reqs?: FactoryCtx["reqDepts"];
+  /** Opens ERP → Purchase → Lot testing, so the phone offers Lot testing. Absent on an older server: not offered. */
+  lots?: boolean;
 };
 export type Who = {
   key: string;
@@ -100,7 +103,7 @@ const NOT_FOUND = "notFound";
 const INACTIVE = "inactive";
 
 function meOf(fc: FactoryCtx): Me {
-  return { key: fc.user.id, n: fc.user.name, ini: initialsOf(fc.user.name), head: fc.head, area: fc.area, areas: fc.areas, lang: fc.lang, scope: fc.scope, scopes: fc.scopes, drums: fc.drums, dispatch: fc.dispatch, counts: true, qc: fc.qc, reqs: fc.reqDepts };
+  return { key: fc.user.id, n: fc.user.name, ini: initialsOf(fc.user.name), head: fc.head, area: fc.area, areas: fc.areas, lang: fc.lang, scope: fc.scope, scopes: fc.scopes, drums: fc.drums, dispatch: fc.dispatch, counts: true, qc: fc.qc, reqs: fc.reqDepts, lots: fc.lots };
 }
 
 async function whoFor(user: User, typed: string): Promise<{ ok: true; who: Who } | Fail> {
@@ -320,6 +323,10 @@ export async function factoryStartPack(a: { lot: string; item: string; qty: numb
 }
 export async function factoryChangeTeam(taskId: string, role: keyof Team, sel: string[]): Promise<Done> {
   return headDo((fc) => changeTeam(fc, taskId, role, sel));
+}
+/** A job taken off the list — a worker's own, or any a supervisor runs — before anything of it was sent. */
+export async function factoryCancelTask(id: string, reason: string): Promise<Done> {
+  return headDo((fc) => cancelTask(fc, { id, reason }));
 }
 export async function factoryReportProblem(taskId: string, reason: string, label: string): Promise<Done> {
   return headDo((fc) => reportProblem(fc, taskId, reason, label));
@@ -599,6 +606,29 @@ export async function factoryQcDecide(input: QcInput): Promise<QcSave> {
   const fc = await factoryContext();
   if (!fc) return { ok: false, title: "Please sign in again", text: "The decision was not saved.", fix: "Sign in, then decide it again." };
   return saveQcDecision(fc, input);
+}
+
+/* ------------------------------------------------------------ lot testing */
+
+/** ERP → Purchase → Lot testing on the phone: the lots at this godown, by where they stand. */
+export async function factoryLotKit(): Promise<LtKit> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "The lots could not be shown.", fix: "Sign in, then open Lot testing again." };
+  return lotTestKit(fc);
+}
+
+/** Record test on a lot waiting for one, or record more evidence on a recorded one. */
+export async function factoryLotSave(input: LtInput): Promise<LtSave> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "The test was not saved.", fix: "Sign in, then save it again." };
+  return saveLotTest(fc, input);
+}
+
+/** Verify a recorded test, or mark it Not verified — the verifier's decision. */
+export async function factoryLotDecide(id: string, verdict: "verify" | "unverify"): Promise<LtSave> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "The decision was not saved.", fix: "Sign in, then decide it again." };
+  return decideLotTest(fc, id, verdict);
 }
 
 /* ------------------------------------------------------------ purchase requirements */
