@@ -38,7 +38,7 @@ export const CRM_TABLES: TableSpec[] = [
   {
     table: "customers",
     about:
-      "Every account in this person's book: direct customers (kind='customer'), leads (kind='lead'; lead_stage is the funnel rung) and third-party shops billed by a distributor (third_party=true). outstanding is paise owed (stated bills only). last_order_date, last_order_value (paise), cycle_days (their buying cycle; cycle_is_default=true means not measured), last_call_date, last_contact_date, status (active/inactive/deactivated), slow_payer, do_not_contact, credit_term_days, credit_limit_paise, credit_blocked. Seats: owner_id/sales_am_id (whose book — join users), back_office_am_id, sales_person_name (as the sheet names the salesperson). city/region are as typed; resolved_city_id etc. point at places.",
+      "Every account in this person's book: direct customers (kind='customer'), leads (kind='lead' and not third_party and lead_converted_at is null; lead_stage is the funnel rung) and third-party shops billed by a distributor (third_party=true — a third-party shop is NEVER a lead, even though its kind is 'lead' underneath). outstanding is paise owed (stated bills only). last_order_date, last_order_value (paise), cycle_days (their buying cycle; cycle_is_default=true means not measured), last_call_date, last_contact_date, status (active/inactive/deactivated), slow_payer, do_not_contact, credit_term_days, credit_limit_paise, credit_blocked. Seats: owner_id/sales_am_id (whose book — join users), back_office_am_id, sales_person_name (as the sheet names the salesperson). city/region are as typed; resolved_city_id etc. point at places.",
     modules: [],
     scope: {
       kind: "custom",

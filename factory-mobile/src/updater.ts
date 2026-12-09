@@ -1,9 +1,11 @@
 import { Linking, Platform } from "react-native";
 import Constants from "expo-constants";
+import { requireOptionalNativeModule } from "expo";
+import * as Updates from "expo-updates";
 import * as IntentLauncher from "expo-intent-launcher";
 import { cacheDirectory, createDownloadResumable, deleteAsync, getContentUriAsync } from "expo-file-system/legacy";
 import { SITE } from "./api";
-import { updateVerdict, type UpdateVerdict } from "./update";
+import { apkCode, updateVerdict, type UpdateVerdict } from "./update";
 
 /**
  * THE IMPURE HALF of `update.ts`: read the manifest, and install a new APK
@@ -18,10 +20,19 @@ import { updateVerdict, type UpdateVerdict } from "./update";
 
 const TIMEOUT_MS = 6_000;
 
-/** The versionCode this APK was built with. The release workflow stamps it into app.json before the build. */
+/**
+ * The versionCode this APK was built with — read from the config built into
+ * the APK, never the running update's (`apkCode` says why).
+ */
 export function installedCode(): number | null {
-  const code = Number((Constants.expoConfig?.android as { versionCode?: number } | undefined)?.versionCode);
-  return Number.isFinite(code) ? code : null;
+  const native = requireOptionalNativeModule<{ manifest?: unknown }>("ExponentConstants");
+  let embeddedLaunch = true;
+  try {
+    embeddedLaunch = Updates.isEmbeddedLaunch;
+  } catch {
+    /* no updates module: this is the APK's own bundle */
+  }
+  return apkCode(native?.manifest, Constants.expoConfig, embeddedLaunch);
 }
 
 export async function checkForUpdate(): Promise<UpdateVerdict> {

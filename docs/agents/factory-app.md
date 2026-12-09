@@ -93,13 +93,17 @@ through a supervisor's Give a task, so a mixing worker with a recipe in the
 ERP and nobody to type it in had an empty Home and no way to start. "Start a
 mixing batch" on his Home (`startsOwnBatch` in `rules.ts`: a non-supervisor
 with mixing among his departments) picks a base that HAS a recipe and how
-many batches (up to `MIX_BATCH_MAX`, 10 — the same ceiling Give a task and
-the batch sheet use); `startMixingBatch` in `head.ts` checks the recipe again (an
+many batches (0.5 to `MIX_BATCH_MAX`, 10, in quarters — the same range Give
+a task and the batch sheet use); `startMixingBatch` in `head.ts` checks the recipe again (an
 active formulation with a line above 0 L), makes the same `factory_tasks` row
 Give a task makes — the standing mixing crew, with HIM in charge — and the job
 opens straight into its batch sheet. It posts through the ERP's SFG form like
 any other job. A packing worker starts his own packing from a scanned pallet, below. The op is
-`startBatch`, and the native APK needs a release to show the button.
+`startBatch`, and the native APK needs a release to show the button. Start
+pressed again for the same base — his own job, today's, nothing of it sent —
+reopens that job with the new count instead of making another
+(`startMixingBatch`); without it one worker left three untouched 1-batch jobs
+in five minutes looking for the count (Dec 2026).
 
 **A FILLING WORKER STARTS A FILLING FROM THE TANK HE SCANS.** Scanning (or
 typing) an SFG lot on Home used to show the card and close it with a toast.
@@ -112,8 +116,23 @@ product is of that base), makes the same `factory_tasks` row Give a task
 makes with him in charge and the lot as its `sfg_lot`, and the job opens
 with that tank already scanned (`Draft.fromLot`, phone-only). It posts
 through the ERP's FG fill form like any other filling. Saved offers "Fill
-more from" the same lot. A mixing or packing worker sees the card with OK
-only. The op is `startFill`.
+more from" the same lot. The op is `startFill`.
+
+**AND HOME SAYS SO: "START A FILLING" (Dec 2026).** The scan above was the
+only way in, with one blue line on an empty Home as the clue, and a filler
+with no task given read it as the app having nothing for him. Home now has
+"Start a filling" beside where mixing has its button (`startsOwnFill` in
+`rules.ts`: a non-supervisor with filling among his departments). It opens
+the scanner with purpose `fill`, which takes a base-liquid tank and nothing
+else (`resolveScan` refuses any other label as "This is not a base-liquid
+tank", then the usual empty / other godown / QC checks), and a good tank
+goes STRAIGHT to New filling — no lot card. A tank `fillFromLot` refuses
+shows its reason with "Scan another tank". Nothing new on the server: it is
+the same `startFill`. The lot card still offers "Fill from this lot" after a
+plain Scan QR. A mixing worker scanning a tank still sees the lot and OK
+only; anybody ELSE who does not fill (a packer, a loader, a supervisor of
+another department) is now told "Not your work" — a bare OK read as broken.
+A screen change, so it reaches the floor with a Factory APK release.
 
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
@@ -175,6 +194,42 @@ There is no "How much was made" step any more: the batch made what was poured
 (`mixMade`), and the machine-stopped question moved onto the materials page. A
 draft from an older page that carries `out` is still read with it. The Saved
 screen has no Print QR label button.
+
+**A MIXING JOB CAN BE PART BATCHES, IN QUARTERS.** Mahek mixes 1.5 and 2.5
+batches (Dec 2026), so the count runs 0.5, 0.75, 1 … 9.75, 10 everywhere it is
+set — Start, Give a task, the job's first step. −/+ move a quarter
+(`stepBatches`), the pad takes a point, and a typed count snaps to the nearest
+quarter (`clampBatches`); `mixBatchesProblem` is the one rule, on the phone and
+at the server (`assignTask`, `startMixingBatch`, `stepCheck`). The ERP's SFG
+batch already stored `numeric(10,2)` and took a fraction; the factory's own
+`factory_tasks.batches` was an integer and is `double precision` from 0403, the
+repo's rule for a quantity that takes a fraction. Every other factory count —
+cans, boxes, drums — stays whole.
+
+**THE BATCH COUNT IS ON A MIXING JOB'S FIRST STEP.** "Number of batches", −/+
+or typed, `MIX_BATCH_MIN` (0.5) to `MIX_BATCH_MAX` (10) in steps of
+`MIX_BATCH_STEP` (0.25), under the batch sheet on the Product step. It
+was a field of the "How much was made" step, and when that step went (Oct 2026)
+the count went with it: for two months a job stayed at the count it was given
+or started with, and the floor read the 10-batch feature as missing. Changing
+it changes what each material needs (`rmTotals` is `per × batches`). The count
+is checked by `stepCheck(…, "identify")` with `mixBatchesProblem`, so the
+server refuses 0, 1.3 or 11 before posting, and the job's
+`factory_tasks.batches` is rewritten from the draft when it is saved — the job
+card and the head's plan figures read that column. `mixDeviation` measures
+`mixMade` (what was poured), not `out` alone: with `out` never set the yield
+check had quietly stopped flagging anything.
+
+**A JOB NOBODY HAS SENT CAN BE CANCELLED.** "Cancel this job" on the first
+step, with a reason (`CANCEL_REASONS`). `mayCancelTask` in `rules.ts` is the
+rule on both sides: mixing, filling or packing, still `ready`; a worker his OWN
+job (`factory_tasks.created_by_id`, sent to the phone as `Task.by`), a
+supervisor any in the departments he runs. `cancelTask` in `head.ts` asks it
+again and refuses a job with any submission that is not a plain failure, or
+that already carries ERP progress — that is a review, not a cancel. The row
+stays as `cancelled`, with a `factory.task.cancel` audit line. Before it there
+was no way to take a job off: unfinished jobs are carried to every later day,
+and 300 had piled up on Home by December 2026. The op is `cancelTask`.
 
 **SIGNING IN IS A NUMBER AND FOUR DIGITS.** The mobile number, then a PIN
 (hashed like a password, throttled like one). A forgotten PIN is the SMS code
@@ -294,7 +349,7 @@ what a laptop opens; the queue, the 48 hours, the idempotency key and the old
 mixing the day's tools with the phone's settings. A worker's bar is Home ·
 More · Scan · Sending · Settings; the Production Head's is Today · Review ·
 Scan · Teams · More, with Machines and Sending inside More. More holds the work
-(Stock check, Quality check, Empty drum entry, Upload LR); Settings holds who they are, the
+(Stock check, Quality check, Lot testing, Empty drum entry, Upload LR); Settings holds who they are, the
 language, the PIN, Help and Sign out, and tapping the name opens it.
 
 **QUALITY CHECKS SFG LOTS FROM THE PHONE, WITH THE TESTING LIST.** More →
@@ -310,6 +365,38 @@ Mixing & Blending department, and nobody else — not Quality, not the
 Production Head, not an ERP power holder (Mahek's rule, Oct 2026; the ERP's
 `approveSfgQc` power still decides on ERP → SFG batches). It needs the network, like Stock check: the list is
 read again at the save.
+
+**LOT TESTING IS ERP → PURCHASE → LOT TESTING ON THE PHONE, NOT A COPY OF
+IT.** More → Lot testing lists the chemical lots at the phone's godown the way
+the ERP's desk buckets them — To test (an inward line routed to Testing with no
+test yet), To verify, and those decided in the last week — oldest first, with
+the ERP's waiting time and its red past `erp.purchase.testWaitingHours`. A lot
+asks for the ERP's evidence for its tests (`EVIDENCE_FIELDS`: photos from the
+camera, the density and pH readings on the number pad, the smell as three
+buttons), every piece required but the pH reading, as the ERP form has it.
+`lib/factory/lot-test.ts` decides nothing itself: Record test is
+`recordInwardTest` (the ERP's `saveTest` on that inward line), Record evidence
+is the screen's `forms.edit`, Verify and Not verified are its `actions.verify`
+and `actions.unverify`, so the ERP's own checks and audit lines apply. **Who
+sees it is a FACTORY DEPARTMENT, not the ERP grant** (Mahek's decision, 9
+December 2026): `FactoryCtx.lots` is anyone placed in the Lot testing
+department (`lots`, ticked in Admin → Manage access → Factory) or the
+Production Head (the whole floor is every department; `cleanDepts` keeps head
+alone, so a head could not tick it otherwise). Everyone in it records, edits
+AND verifies — there is no separate verifier on the phone. The handlers run
+with `erpCtxFor(fc)` widened to the `testing` screen and the `verifyTest`
+power, the way a mixing job posts through `sfgBatches` without an ERP grant;
+ERP → Purchase → Lot testing itself still follows the ERP's ticks and power.
+Migration `0404` added `lots` to both `factory_staff` department checks. Three things it does not do: take the test video (the
+phone records no sound and the ERP does not require one; a video already on a
+test is sent back unchanged, because `saveTest` writes every evidence column
+and a missing key would null it), read a photo with AI, or add a second test to
+a tested lot. A photo is the sender's own fresh upload or one already on that
+test — anybody else's id is refused before the ERP sees it, since `bindErpFiles`
+would silently leave it unbound. The phone shows saved evidence through
+`/api/factory/photo/<id>` (GET), because a PIN session cannot reach
+`/api/attachments`; it serves the person's own uploads and, to Lot testing
+department, photos on an `erp_test`. It needs the network, like Quality check.
 
 **THE SCAN PAGE HAS TWO MODES, SCAN AND TYPE.** "Type the code" swaps the
 whole screen: the camera stops, the frame and torch go, and a large box takes
@@ -339,7 +426,11 @@ button in the header sends what is waiting, pulls the latest from the office
 and asks whether a newer APK is out, all in one press. The newer build is read
 off `/downloads/factory.json`, the manifest the release workflow already writes
 beside the APK, compared by versionCode (`factory-mobile/src/update.ts`, pure
-and tested). It is asked on opening, on every return to the app and every half
+and tested). The phone's OWN code is the one built into the APK
+(`apkCode`: the native constants module's embedded config), never
+`Constants.expoConfig`, which under an over-the-air update is the update's
+config and carries the repo's placeholder 100 — that made every updated phone
+ask for the APK it already had, again after each install (9 December 2026). It is asked on opening, on every return to the app and every half
 hour. Where one exists, a popup offers Update now or Update later. Later is a
 three-hour snooze (`SNOOZE_MS`, one per phone in `kv`), never a dismissal, and
 a refresh pressed by hand asks at once. The popup waits while a job, a scan or

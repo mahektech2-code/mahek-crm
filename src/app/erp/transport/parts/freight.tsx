@@ -11,6 +11,7 @@ import { Badge } from "../../_ui/badge";
 import { DialogBody, DialogFooter, DialogHeader, DialogTitle, ErpDialog, StepBar, TabBar } from "../../_ui/dialog";
 import { eyebrowClass, insetClass, SubTitle, toggleClass } from "../../_ui/look";
 import {
+  erpFreightBillAmount,
   erpFreightBillDelete,
   erpFreightBillResplit,
   erpFreightBillSave,
@@ -21,7 +22,7 @@ import {
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
-import { billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
+import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
 import { shortDay } from "@/lib/erp/engines/logistics";
 import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
@@ -98,6 +99,7 @@ type Dialog =
   | { kind: "enter"; trips: TripPick[]; clear?: () => void }
   | { kind: "add" }
   | { kind: "edit"; bill: FreightBillView }
+  | { kind: "amount"; id: string }
   | { kind: "view"; id: string }
   | { kind: "pay"; ids: string[]; clear?: () => void }
   | { kind: "unpay"; id: string }
@@ -142,7 +144,17 @@ export function FreightDesk(p: Props) {
     const ok = ids.filter((id) => byId.get(id)?.status === "pending" && !byId.get(id)?.stale.length && !byId.get(id)?.oldPaid);
     if (ok.length && p.canWrite) setDialog({ kind: "pay", ids: ok, clear });
   };
-  const billAct = (actionId: string, id: string) => (actionId === "pay" ? payFor([id]) : actionId === "unpay" ? setDialog({ kind: "unpay", id }) : setDialog({ kind: "view", id }));
+  const billAct = (actionId: string, id: string) =>
+    actionId === "pay"
+      ? payFor([id])
+      : actionId === "unpay"
+        ? setDialog({ kind: "unpay", id })
+        : actionId === "editAmount"
+          ? setDialog({ kind: "amount", id })
+          : actionId === "delete"
+            ? setDialog({ kind: "delete", id })
+            : setDialog({ kind: "view", id });
+  const amountOf = dialog?.kind === "amount" ? byId.get(dialog.id) : null;
   const paying = dialog?.kind === "pay" ? dialog.ids.map((id) => byId.get(id)).filter((b): b is FreightBillView => !!b) : [];
   const monthWord = monthLabel(p.month);
 
@@ -267,6 +279,7 @@ export function FreightDesk(p: Props) {
           onResplit={() => run(() => erpFreightBillResplit(viewing.id))}
         />
       ) : null}
+      {amountOf && amountOf.status === "pending" ? <EditAmountDialog bill={amountOf} onClose={close} /> : null}
       {dialog?.kind === "pay" && paying.length ? (
         <BatchPayDialog
           bills={paying}
@@ -305,6 +318,149 @@ export function FreightDesk(p: Props) {
         onConfirm={(reason) => dialog?.kind === "delete" && run(() => erpFreightBillDelete(dialog.id, reason), (r) => r.ok && close())}
       />
     </div>
+  );
+}
+
+/**
+ * Correct a pending bill's Amount on Bill. The new split over the bill's order
+ * lines is worked out here with the server's own `splitBill`, so the preview is
+ * the split that is saved. Nothing is written until a reason is given.
+ */
+function EditAmountDialog({ bill, onClose }: { bill: FreightBillView; onClose: () => void }) {
+  const { run, pending } = useAct();
+  const [text, setText] = useState(String(bill.amountPaise / 100));
+  const [reason, setReason] = useState("");
+  const [serverError, setServerError] = useState<string | null>(null);
+  const paise = paiseFromRupees(text);
+  const stale = bill.stale.length > 0;
+  const problems = amountEditProblems(paise, bill.amountPaise, reason);
+  const typed = text.trim() !== String(bill.amountPaise / 100);
+  const split = paise ? splitBill(paise, bill.shares.map((s) => ({ orderId: s.orderId, litres: s.litres }))) : null;
+  const now = new Map(split?.ok ? split.rows.map((r) => [r.id, r.amountPaise]) : []);
+  const useNew = !!split?.ok;
+  const newTotal = useNew ? paise! : bill.amountPaise;
+  const delta = newTotal - bill.amountPaise;
+  const lt = bill.litres;
+  const hint = paise == null ? "Enter the amount as printed on the transporter's bill." : delta === 0 ? "Same as the current amount." : `${delta < 0 ? "Lower" : "Higher"} by ${inr(Math.abs(delta))}`;
+  const ready = !stale && !pending && Object.keys(problems).length === 0 && useNew;
+  const state = stale
+    ? "A dispatch changed since the split. Split it again first."
+    : ready
+      ? "Ready to save"
+      : problems.amount
+        ? "Enter a different amount"
+        : problems.reason
+          ? "Write the reason to save"
+          : "";
+  const save = () =>
+    run(
+      () => erpFreightBillAmount(bill.id, paise, reason),
+      (r) => {
+        if (r.ok) onClose();
+        else setServerError(r.fieldErrors?.[0]?.message ?? r.error);
+      },
+    );
+  return (
+    <ErpDialog onClose={onClose} label={`Edit amount ${bill.name}`} size="md" tall={false}>
+      <DialogHeader onClose={onClose}>
+        <DialogTitle>Edit amount · {bill.name}</DialogTitle>
+        <p className="text-sm text-muted">
+          {bill.transporter} · {plural(bill.shares.length, "order line")} · {nf(lt)} L
+        </p>
+      </DialogHeader>
+      <DialogBody className="gap-4">
+        <div className="grid grid-cols-[1fr_24px_1fr] items-end gap-2">
+          <Field label="Amount on bill (current)">
+            <Input value={inr(bill.amountPaise)} readOnly disabled />
+          </Field>
+          <span className="pb-2 text-center text-muted">→</span>
+          <Field label="Correct amount on bill" required error={typed && paise == null ? hint : null}>
+            <MoneyInput autoFocus value={text} onChange={(e) => setText(e.target.value)} invalid={typed && paise == null} />
+          </Field>
+        </div>
+        {paise != null ? <p className="-mt-2 text-meta text-muted">{hint}</p> : null}
+
+        <div>
+          <p className="mb-1.5 text-sm font-medium text-ink">New split over the order lines, by litres</p>
+          <div className="overflow-x-auto rounded-control border border-line">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <Th>Customer · product</Th>
+                  <Th align="right">Litres</Th>
+                  <Th align="right">Was</Th>
+                  <Th align="right">Now</Th>
+                  <Th align="right">Change</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {bill.shares.map((sh) => {
+                  const n = useNew ? (now.get(sh.orderId) ?? sh.amountPaise) : sh.amountPaise;
+                  const d = n - sh.amountPaise;
+                  return (
+                    <Tr key={sh.orderId}>
+                      <Td>
+                        {sh.customer} <span className="text-muted">· {sh.product}</span>
+                      </Td>
+                      <Td align="right">{nf(sh.litres)}</Td>
+                      <Td align="right" className="text-muted line-through">
+                        {inr(sh.amountPaise)}
+                      </Td>
+                      <Td align="right" className="bg-brand-soft/40 font-medium">
+                        {inr(n)}
+                      </Td>
+                      <Td align="right" className={d < 0 ? "text-success" : d > 0 ? "text-danger" : "text-muted"}>
+                        {d ? `${d > 0 ? "+" : "−"}${inr(Math.abs(d))}` : "—"}
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <Tr className="bg-canvas font-medium">
+                  <Td>Total</Td>
+                  <Td align="right">{nf(lt)}</Td>
+                  <Td align="right">{inr(bill.amountPaise)}</Td>
+                  <Td align="right">{inr(newTotal)}</Td>
+                  <Td align="right">{delta ? `${delta > 0 ? "+" : "−"}${inr(Math.abs(delta))}` : "—"}</Td>
+                </Tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <CardGrid min={150}>
+          <div className="rounded-card border border-line p-3">
+            <p className="text-meta text-muted">Cost per litre</p>
+            <p className="text-lg font-semibold text-ink">
+              <span className="text-muted line-through">{perLitre(bill.amountPaise, lt)}</span> → {perLitre(newTotal, lt)}
+            </p>
+          </div>
+          <div className="rounded-card border border-line p-3">
+            <p className="text-meta text-muted">Bill total in To pay</p>
+            <p className="text-lg font-semibold text-ink">{inr(newTotal)}</p>
+          </div>
+          <div className="rounded-card border border-brand bg-brand-soft p-3">
+            <p className="text-meta text-muted">Order costing</p>
+            <p className="text-sm font-semibold text-ink">{plural(bill.shares.length, "line")} updated</p>
+          </div>
+        </CardGrid>
+
+        <Field label="Reason for the change" required hint="Required. Saved in the bill's history with your name, the old and new amount." hintShown>
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="e.g. Keyed ₹600 by mistake; the transporter's bill says ₹480" />
+        </Field>
+        <p className="rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-meta text-warn-ink">
+          {stale ? "A dispatch on this bill changed since it was split, so the amount cannot be corrected yet. Open the bill and save the new split first." : "The old split is kept in the bill's history. Payment has not been made, so nothing paid is affected."}
+        </p>
+        {serverError ? <p className="text-sm text-danger">{serverError}</p> : null}
+      </DialogBody>
+      <DialogFooter left={<span className="text-meta text-muted">{state}</span>}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={!ready} onClick={save}>
+          Save new amount
+        </Button>
+      </DialogFooter>
+    </ErpDialog>
   );
 }
 
@@ -372,11 +528,12 @@ function MonthPicker({ base, month }: { base: string; month: string }) {
 type View = "lines" | "customer" | "product";
 
 function grouped(bill: Pick<FreightBillView, "shares">, by: View) {
-  if (by === "lines") return bill.shares.map((s) => ({ key: s.orderId, invoiceDate: s.invoiceDate, a: s.customer, b: `Order ${s.orderNo}${s.billNo ? ` · ${s.billNo}` : ""}`, c: s.product, litres: s.litres, amount: s.amountPaise }));
-  const m = new Map<string, { key: string; invoiceDate?: string | null; a: string; b: string; c: string; litres: number; amount: number; n: number }>();
+  if (by === "lines") return bill.shares.map((s) => ({ key: s.orderId, invoiceDate: s.invoiceDate, a: s.customer, b: `Order ${s.orderNo}${s.billNo ? ` · ${s.billNo}` : ""}`, c: s.product, cans: s.cans, litres: s.litres, amount: s.amountPaise }));
+  const m = new Map<string, { key: string; invoiceDate?: string | null; a: string; b: string; c: string; cans: number; litres: number; amount: number; n: number }>();
   for (const s of bill.shares) {
     const k = by === "customer" ? s.customerId : s.product;
-    const g = m.get(k) ?? { key: k, a: by === "customer" ? s.customer : s.product, b: "", c: "", litres: 0, amount: 0, n: 0 };
+    const g = m.get(k) ?? { key: k, a: by === "customer" ? s.customer : s.product, b: "", c: "", cans: 0, litres: 0, amount: 0, n: 0 };
+    g.cans += s.cans;
     g.litres += s.litres;
     g.amount += s.amountPaise;
     g.n += 1;
@@ -398,6 +555,7 @@ function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "
             <Th>{by === "product" ? "Product" : "Customer"}</Th>
             <Th>{by === "lines" ? "Order" : "Lines"}</Th>
             {by === "lines" ? <Th>Product</Th> : null}
+            <Th align="right">No. of Cans</Th>
             <Th align="right">Litres</Th>
             <Th align="right">Rate / L</Th>
             <Th align="right">Transport expense</Th>
@@ -412,6 +570,7 @@ function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "
                 {showDate ? <span className="block text-meta text-muted">Invoice date {r.invoiceDate ? fd(r.invoiceDate) : "—"}</span> : null}
               </Td>
               {by === "lines" ? <Td>{r.c}</Td> : null}
+              <Td align="right">{nf(r.cans)}</Td>
               <Td align="right">{nf(r.litres)}</Td>
               <Td align="right">{perLitre(r.amount, r.litres)}</Td>
               <Td align="right" className="font-medium">
@@ -425,6 +584,7 @@ function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "
             <Td>{by === "lines" ? plural(rows.length, "order line") : plural(rows.length, by === "customer" ? "customer" : "product")}</Td>
             <Td />
             {by === "lines" ? <Td /> : null}
+            <Td align="right">{nf(bill.shares.reduce((a, s) => a + s.cans, 0))}</Td>
             <Td align="right">{nf(bill.litres)}</Td>
             <Td align="right">{perLitre(bill.amountPaise, bill.litres)}</Td>
             <Td align="right">{inr(bill.shares.reduce((a, s) => a + s.amountPaise, 0))}</Td>
@@ -849,6 +1009,12 @@ const rowOf = (t: TripPick, today: string): EnterRow => ({
   error: null,
 });
 
+/** This dialog asks for the transporter's invoice date; the engine's own wording still says "bill date". Same order, same rules, only the date's words change. */
+const firstProblem = (problems: Record<string, string>): string | null => {
+  const [key, text] = Object.entries(problems)[0] ?? [];
+  return key === "billDate" ? text.replace("bill date", "invoice date") : (text ?? null);
+};
+
 /** What a row would save as, and whether it may. */
 function rowState(r: EnterRow, rows: EnterRow[], rates: Record<string, number>, today: string) {
   const paise = paiseFromRupees(r.amount);
@@ -867,7 +1033,7 @@ function rowState(r: EnterRow, rows: EnterRow[], rates: Record<string, number>, 
         ? "Type the LR number and the amount"
         : twin
           ? "Same LR as another row — one bill is entered once"
-          : (Object.values(problems)[0] ?? (split && !split.ok ? split.reason : null));
+          : (firstProblem(problems) ?? (split && !split.ok ? split.reason : null));
   const usual = rates[trKey(r.transporter)];
   const rate = paise != null && litres > 0 ? paise / litres : null;
   const odd = rate != null && usual ? rate / usual : null;
@@ -1014,7 +1180,7 @@ function BatchEnterDialog({
         {rows.length > 1 ? (
           <div className={cx(insetClass, "flex flex-wrap items-end gap-3 bg-canvas")}>
             <span className="self-center text-sm font-medium text-ink">Same for every row</span>
-            <Field label="Bill date">
+            <Field label="Invoice date">
               <Input type="date" value={allDate} max={today} onChange={(e) => setAllDate(e.target.value)} className="w-40" />
             </Field>
             <Field label="Transporter">
@@ -1093,7 +1259,7 @@ function BatchEnterDialog({
                 <Th>Trip</Th>
                 <Th>Transporter</Th>
                 <Th>Bill / LR number</Th>
-                <Th>Bill date</Th>
+                <Th>Invoice date</Th>
                 <Th align="right">Amount on bill</Th>
                 <Th align="right">Cost / L</Th>
                 <Th>Check</Th>
@@ -1122,7 +1288,7 @@ function BatchEnterDialog({
                         <Input value={r.lrNo} disabled={locked} onChange={(e) => patch(r.key, { lrNo: e.target.value })} placeholder="LR 88213" aria-label={`Bill or LR number for row ${i + 1}`} className="w-32" />
                       </Td>
                       <Td>
-                        <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Bill date for row ${i + 1}`} className="w-40" />
+                        <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Invoice date for row ${i + 1}`} className="w-40" />
                       </Td>
                       <Td align="right">
                         <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="ml-auto w-32" />
@@ -1390,7 +1556,7 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
       { k: "litres", l: "L" },
     ],
     bulk: !paid && canWrite ? [{ id: "pay", l: "Pay" }] : [],
-    rowMenu: ["pay", "unpay", "open"],
+    rowMenu: ["open", "editAmount", "pay", "unpay", "delete"],
     readOnly: true,
     noDataLine: paid ? "No transport bill was paid in this month." : "No transport bill is waiting to be paid.",
   };
@@ -1403,6 +1569,8 @@ function billRow(b: FreightBillView, today: string, canWrite: boolean, manager: 
   if (canWrite && b.status === "pending" && !b.stale.length && !b.oldPaid) actions.push({ id: "pay", l: "Pay", primary: true });
   if (canWrite && manager && b.status === "paid") actions.push({ id: "unpay", l: "Undo payment" });
   actions.push({ id: "open", l: b.stale.length && b.status === "pending" ? "Split again" : "Open bill" });
+  if (canWrite && b.status === "pending") actions.push({ id: "editAmount", l: "Edit amount…" });
+  if (canWrite && b.status === "pending") actions.push({ id: "delete", l: "Delete bill…" });
   return {
     id: b.id,
     v: {
@@ -1529,7 +1697,7 @@ function AddBillDialog({
     shares: preview?.ok
       ? preview.rows.map((r) => {
           const l = picked.find((x) => x.orderId === r.id)!;
-          return { orderId: l.orderId, orderNo: l.orderNo, billNo: l.billNo, customer: l.customer, customerId: l.customerId, product: l.product, litres: r.litres, amountPaise: r.amountPaise };
+          return { orderId: l.orderId, orderNo: l.orderNo, billNo: l.billNo, customer: l.customer, customerId: l.customerId, product: l.product, cans: l.cans, litres: r.litres, amountPaise: r.amountPaise };
         })
       : [],
     amountPaise: paise ?? 0,

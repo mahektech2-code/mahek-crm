@@ -3,7 +3,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { dueTodayWindow, overdueWindow, STILL_WORKING } from "../lead-action-window";
+import { dueTodayWindow, overdueWindow, OPEN_LEAD } from "../lead-action-window";
 import { leadsVisible, managerScope } from "./sales-service";
 
 /* ---------------------------------------------------------------------------
@@ -74,7 +74,10 @@ export async function leadSidebarCounts(day: string): Promise<LeadSidebarCounts>
     select count(*) filter (where ${dueTodayWindow(day)})::int as "dueToday",
            count(*) filter (where ${overdueWindow(day)})::int as overdue
       from customers c
-     where ${STILL_WORKING}
+     -- OPEN_LEAD, not STILL_WORKING: the views these two counts open leave a
+     -- converted or third-party shop out, and a badge counting them too said
+     -- "3 due" over a list of one.
+     where ${OPEN_LEAD}
        ${leadsVisible(scope)}
   `);
 

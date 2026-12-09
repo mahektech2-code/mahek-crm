@@ -2737,6 +2737,7 @@ export async function leadsInScope(ids: string[]) {
     select c.id, c.name, c.company_name as "companyName", c.city,
            c.owner_id as "ownerId", c.lead_archived as "leadArchived"
       from customers c
+     -- lead-identity-ok: ids a list already chose (the Handovers view sends converted ones on purpose)
      where c.lead_stage is not null
        and c.id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
        ${leadsVisible(scope)}
@@ -2865,6 +2866,10 @@ export async function archivedLeadsCount(): Promise<number> {
       from customers c
      where c.lead_stage is not null
        and c.lead_archived = true
+       -- The archived list it links to leaves converted and third-party shops
+       -- out (convertedOff); counting them here made the link promise rows
+       -- the list does not show.
+       and ${notConverted()}
        ${onlyMine(scope, "c.owner_id")}
   `);
   return Number(rows[0]?.n ?? 0);

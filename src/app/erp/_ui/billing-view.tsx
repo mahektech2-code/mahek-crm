@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Callout, Td, Th } from "@/components/ui/primitives";
+import { Badge, Callout, Td, Th } from "@/components/ui/primitives";
 import { erpBillingView } from "@/lib/actions/erp-tracking";
 import type { BillingField, BillingSheet, BillingValue } from "@/lib/erp/billing-view";
 import { DialogHeader, DialogTitle, ErpDialog } from "./dialog";
@@ -81,7 +81,15 @@ function Sheet({ sheet }: { sheet: BillingSheet }) {
   const showAmount = sheet.rows.some((r) => r.amount);
   return (
     <article className="rounded-card border border-line bg-surface p-4">
-      <SubTitle className="mb-3" aside={<span className="text-meta text-muted">{sheet.orderCount === 1 ? "1 order" : `${sheet.orderCount} orders`}</span>}>
+      <SubTitle
+        className="mb-3"
+        aside={
+          <span className="flex items-center gap-2 text-meta text-muted">
+            <Badge tone={sheet.billed ? "neutral" : "success"}>{sheet.billed ? "Billed" : "Not billed yet"}</Badge>
+            {sheet.orderCount === 1 ? "1 order" : `${sheet.orderCount} orders`}
+          </span>
+        }
+      >
         {sheet.title}
       </SubTitle>
       <div className="grid gap-3 md:grid-cols-3">
@@ -220,7 +228,7 @@ export function BillingViewModal({ screen, lineIds, onClose }: { screen: string;
         ) : !sheets ? (
           <div className="py-16 text-center text-meta text-muted">Reading the selection…</div>
         ) : !sheets.length ? (
-          <Callout tone="warn">Everything ticked is already billed or cancelled, so there is nothing left to bill.</Callout>
+          <Callout tone="warn">Everything ticked is cancelled, so there is no invoice to show.</Callout>
         ) : (
           <div className="flex flex-col gap-4">
             {sheets.map((s) => (

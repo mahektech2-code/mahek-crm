@@ -40,12 +40,27 @@ test("every ticked order is clubbed onto ONE invoice, whichever party it bills, 
   assert.equal(s.head.find((f) => f.l === "Terms of payment")!.v.copy, "30 days");
 });
 
-test("a billed line is left off, and the sheet says how many were", () => {
-  const sheets = billingSheets([line({ orderNo: 101 }), line({ orderNo: 102, billed: true }), line({ orderNo: 102, billed: true })], all);
-  assert.equal(sheets.length, 1);
-  assert.deepEqual(sheets[0].rows.map((r) => r.orderNo.show), ["101"]);
-  assert.ok(sheets[0].notes.includes("2 lines are already billed, so they are left off."));
-  assert.deepEqual(billingSheets([line({ billed: true })], all), [], "nothing left to bill draws no invoice");
+test("billed lines are drawn too, on their own sheet, so no total mixes an invoice already raised with one still to make", () => {
+  const billed = (over: Partial<BillingLine> = {}) => line({ billed: true, gstBp: 1200, ...over });
+  const sheets = billingSheets([line({ orderNo: 101 }), billed({ orderNo: 102 }), billed({ orderNo: 102, description: "PU Thinner" })], all);
+  assert.deepEqual(sheets.map((s) => [s.title, s.billed]), [["New invoice", false], ["Already billed", true]], "the invoice to make comes first");
+  const [fresh, done] = sheets;
+  assert.deepEqual(fresh.rows.map((r) => r.orderNo.show), ["101"]);
+  assert.equal(fresh.rows[0].gst.copy, "18");
+  assert.deepEqual(done.rows.map((r) => r.orderNo.show), ["102", "102"]);
+  /* A billed line keeps the GST order details holds, not the usual 18%. */
+  assert.ok(done.rows.every((r) => r.gst.copy === "12"));
+  assert.ok(done.notes.some((n) => n.startsWith("Already billed")));
+  assert.ok(!done.notes.some((n) => n.includes("usual 18%")));
+  assert.equal(total(done, "Value of goods"), "20010.00", "two lines of 10 cans at 1000.50 a can");
+});
+
+test("an all-billed selection (Invoice check) is one billed sheet with the bill's own figures", () => {
+  const [s, ...rest] = billingSheets([line({ billed: true, qtyCans: 3, ratePaise: 33_333, discountBp: 500, transportCostPaise: 10_000 })], all);
+  assert.equal(rest.length, 0);
+  assert.equal(s.billed, true);
+  assert.equal(total(s, "Invoice total"), "1239.00", "same arithmetic as an unbilled line");
+  assert.deepEqual(billingSheets([], all), []);
 });
 
 test("each row says what it weighs, and the invoice its total weight, whatever money the viewer may see", () => {

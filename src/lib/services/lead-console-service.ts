@@ -12,7 +12,7 @@ import {
   type LeadStage,
 } from "../lead-labels";
 import type { LeadPriority } from "../lead-priority";
-import { OPEN_LEAD, unworkedWindow } from "../lead-action-window";
+import { everALead, OPEN_LEAD, unworkedWindow } from "../lead-action-window";
 import { APP_TIMEZONE, asDate } from "../business-date";
 import { orderCountsSql } from "../order-status";
 import { NOTHING_RECORDED, type OrderProducts } from "../order-lines";
@@ -297,7 +297,9 @@ export async function leadFunnel(): Promise<FunnelByType[]> {
            count(*)::int as n,
            coalesce(sum(c.lead_estimated_potential_paise), 0) as potential
       from customers c
-     where c.lead_stage is not null
+     -- A won lead stays in the funnel (it is the won band); a third-party shop
+     -- does not, because it is a customer somebody else bills — see everALead.
+     where ${everALead()}
        and c.lead_archived = false
        ${leadsVisible(scope)}
      group by 1, 2
@@ -837,7 +839,7 @@ export async function nurtureSchedule(
       from mbos_tasks t
       join customers c on c.id = t.customer_id
       left join users u on u.id = t.assigned_to_user_id
-     where c.lead_stage is not null
+     where ${everALead()}
        and c.lead_archived = false
        ${only}
        ${onlyMine(scope, "t.assigned_to_user_id")}
@@ -867,7 +869,7 @@ export async function nurtureSchedule(
            count(*) filter (where t.status in ('done', 'cancelled'))::int as done
       from mbos_tasks t
       join customers c on c.id = t.customer_id
-     where c.lead_stage is not null
+     where ${everALead()}
        and c.lead_archived = false
        ${only}
        ${onlyMine(scope, "t.assigned_to_user_id")}
@@ -1547,6 +1549,7 @@ export async function leadRecord(customerId: string, day: string): Promise<LeadR
       left join products p on p.id = c.lead_required_product_id
       left join distributor_profiles dp on dp.customer_id = c.id
      where c.id = ${customerId}
+       -- lead-identity-ok: the lead's own record page stays reachable (customer-types-third-party.md)
        and c.lead_stage is not null
        ${leadsVisible(scope)}
      limit 1

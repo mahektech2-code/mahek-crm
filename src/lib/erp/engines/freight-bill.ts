@@ -155,6 +155,19 @@ export function undoPaymentRefusal(status: FreightBillStatus, manager: boolean):
   return null;
 }
 
+/**
+ * What stops an amount-only correction, keyed by field; empty when it may be
+ * saved. Shared by the Edit amount dialog and the server, so the button is
+ * enabled exactly when the server would accept the save.
+ */
+export function amountEditProblems(newPaise: number | null, currentPaise: number, reason: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (newPaise == null || !Number.isInteger(newPaise) || newPaise <= 0) out.amount = "Enter the amount as printed on the transporter's bill.";
+  else if (newPaise === currentPaise) out.amount = "This is the amount the bill already has.";
+  if (reason.trim().length < 3) out.reason = "Say why the amount is changed.";
+  return out;
+}
+
 /** Paise per litre, unrounded; null with no litres. */
 export const costPerLitrePaise = (amountPaise: number, litres: number): number | null => (litres > 0 ? amountPaise / litres : null);
 

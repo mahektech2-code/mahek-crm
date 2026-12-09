@@ -21,6 +21,7 @@ import {
 } from "../engines/queue";
 import { nextStep, type NextStep } from "../engines/next-step";
 import { today } from "../recompute";
+import { leadOrCustomerSql } from "../lead-identity";
 import { billedValueSql } from "../order-status";
 import { getPaymentFollowUpPlan, paymentCadencesFor, type PaymentCadence } from "./payment-service";
 import {
@@ -168,7 +169,10 @@ async function queueInputs(
         contactPerson: customers.contactPerson,
         phone: customers.phone,
         city: customers.city,
-        kind: customers.kind,
+        /* Worked AS a lead, by the ONE rule — not `kind`, which a third-party
+           shop carries as 'lead' underneath. The badge, the Leads filter and
+           the call panel's lead strip all read this. */
+        kind: leadOrCustomerSql("customers"),
         status: customers.status,
         createdAt: customers.createdAt,
         cycleDays: customers.cycleDays,
@@ -1018,7 +1022,9 @@ export async function adHocCallTarget(customerId: string) {
       contactPerson: customers.contactPerson,
       phone: customers.phone,
       city: customers.city,
-      kind: customers.kind,
+      // The same worked-as kind the ranked rows carry, so a shop reached from
+      // a promise is not a lead here and a customer one row up.
+      kind: leadOrCustomerSql("customers"),
       outstanding: customers.outstanding,
       lastOrderDate: customers.lastOrderDate,
       lastOrderValue: customers.lastOrderValue,

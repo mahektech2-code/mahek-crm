@@ -5,6 +5,7 @@ import path from "node:path";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { PROMO_FEED_FIELDS } from "./promo-feed";
 import { promoWhatsappTargetWhere } from "./promo-feed-sql";
+import { TERMINAL_STAGES } from "./engines/lead-ladder";
 import {
   PROMO_WHATSAPP_CONTRACT,
   PROMO_WHATSAPP_TARGET_FIELDS,
@@ -374,10 +375,13 @@ describe("the query selects only a lost, unarchived, untrashed lead, by id, with
     assert.ok(where);
     const { sql, params } = dialect.sqlToQuery(where);
     assert.match(sql, /"deleted_at" is null/);
-    assert.match(sql, /"customers"\."kind" = \$\d+ and "customers"\."lead_archived" = \$\d+ and "customers"\."lead_stage" = \$\d+/);
+    // Lead-ness is the one rule (`leadOrCustomerSql`): a third-party shop at `lost` is not a lost lead.
+    assert.match(sql, /\(case when \(customers\.kind = 'lead' and [\s\S]*?not customers\.third_party[\s\S]*? then 'lead' else 'customer' end\) = \$\d+ and "customers"\."lead_archived" = \$\d+ and "customers"\."lead_stage" = \$\d+/);
     assert.match(sql, /"customers"\."id" = \$\d+/);
-    assert.ok(!/<>/.test(sql), "never the active scope's exclusion");
-    assert.deepEqual(params.map(String).sort(), ["cus_1", "false", "lead", "lead", "lost"]); // the kind filter and the lost-scope clause each bind "lead"
+    assert.ok(!/"lead_stage" <>/.test(sql), "never the active scope's exclusion");
+    // the kind filter and the lost-scope clause each bind "lead", and each reads the rule's winning rungs
+    const win = TERMINAL_STAGES.filter((s) => s !== "lost");
+    assert.deepEqual(params.map(String).sort(), ["cus_1", "false", "lead", "lead", "lost", ...win, ...win].sort());
     assert.ok(!sql.includes("cus_1"), "the id is not in the SQL text");
   });
   test("a hostile id is a bound parameter, never part of the SQL text", () => {
@@ -416,7 +420,8 @@ describe("a number can leave through this endpoint and no other", () => {
   test("the service reads exactly these columns, and the number columns only here", () => {
     const text = code("lib", "services", "promo-whatsapp-target-service.ts");
     const used = [...new Set([...text.matchAll(/customers\.([A-Za-z]+)/g)].map((m) => m[1]))].sort();
-    assert.deepEqual(used, ["deletedAt", "doNotContact", "id", "kind", "leadArchived", "leadStage", "phone", "whatsappDnd", "whatsappPhone"]);
+    // `kind` is read through PROMO_KIND (the one lead rule), never as the bare column
+    assert.deepEqual(used, ["deletedAt", "doNotContact", "id", "leadArchived", "leadStage", "phone", "whatsappDnd", "whatsappPhone"]);
   });
   test("the number code writes exactly two kinds of log line: the kind of a failure, and the audit line (codes and an opaque id)", () => {
     const text = code("lib", "promo-whatsapp-target.ts") + code("lib", "services", "promo-whatsapp-target-service.ts") + code("app", "api", "integrations", "promo", "v1", "recipients", "[id]", "whatsapp-target", "route.ts");

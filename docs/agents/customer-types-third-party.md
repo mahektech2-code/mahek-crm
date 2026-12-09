@@ -225,3 +225,26 @@ has nobody to withdraw it. `/crm/status-requests` lets a non-decider in ONLY
 while they have an undecided request of their own (`hasOwnStatusRequest`), and
 then shows only their rows, with Withdraw and no Approve/Reject; the sidebar
 entry stays `managerOnly`.
+
+**ONE SHOP, ONE IDENTITY (Dec 2026) — and the readers were the bug.** 155
+third-party shops showed on Customers and on lead screens at once. Nothing was
+wrong with the rows: a third-party shop is `kind = 'lead'` underneath and keeps
+its old `lead_stage` on purpose (lifting the mark resumes the ladder), and the
+screens that asked `lead_stage is not null` alone drew it as a lead. So "has a
+stage" is never "is a lead". Three predicates in `lib/lead-action-window.ts`
+answer every lead question: `openLead`/`OPEN_LEAD` for a worklist, `notConverted`
+for "not a customer by any of the four facts", and `everALead` for the funnel,
+nurture and won-lead history (keeps won leads, never a third-party shop). The
+customer side is `NOT_A_LEAD_SQL`, and a label is `accountTypeLabel`.
+`lead-identity-readers.test.ts` fails the build on a reader that picks leads by
+stage without one of them; a deliberate one (a record's own page, a count of
+leads ever raised) carries `lead-identity-ok: <why>` on or above the line.
+
+**The nightly `identity-check` asks the rows.** `services/account-identity-service.ts`
+finishes a half-saved conversion (`kind = 'lead'` with `lead_converted_at` set —
+nothing turns a customer back into a lead, so it has one answer, and such a row
+is on no list at all) through the ordinary conversion writer, keeping the stamp's
+date. What needs a person it LISTS in the job's detail (Admin → Jobs): a direct
+customer carrying the mark, a lead on a winning rung that never converted, and a
+lead and a customer sharing a phone. Same-name twins stay with the by-hand
+`trash-lead-twins`. `npm run jobs -- identity-check --dry-run` writes nothing.

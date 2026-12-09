@@ -112,6 +112,7 @@ export async function editLeadBasics(input: EditLeadBasicsInput): Promise<Result
     const [lead] = await db
       .select()
       .from(customers)
+      // lead-identity-ok: one record's own edit, opened from its own page; the lists that lead there already apply the rule
       .where(and(eq(customers.id, v.customerId), isNotNull(customers.leadStage)))
       .limit(1);
     if (!lead) return err("That lead is no longer here.", "not_found");
@@ -251,6 +252,7 @@ export async function loadLeadEditForm(customerId: string): Promise<Result<LeadE
     const [lead] = await db
       .select()
       .from(customers)
+      // lead-identity-ok: one record's own edit, opened from its own page
       .where(and(eq(customers.id, customerId), isNotNull(customers.leadStage)))
       .limit(1);
     if (!lead) return err("That lead is no longer here.", "not_found");

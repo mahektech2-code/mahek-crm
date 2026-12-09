@@ -701,6 +701,33 @@ describe("the billing view", () => {
   });
 });
 
+describe("the billing view across tabs", () => {
+  test("billed lines (Invoice check) and unbilled lines (Ready to bill) both draw, on separate sheets, and nothing is written", async () => {
+    const ctx = await as(admin);
+    const made = await placeOrder(ctx, { source: "Phone", date: "2026-09-24", godown: "Bhiwandi", billing: "No List Traders" }, [{ sku: LOOSE, qty: "3", rate: "300" }]);
+    assert.ok(made.ok, msg(made));
+    const other = await placeOrder(ctx, { source: "Phone", date: "2026-09-25", godown: "Bhiwandi", billing: "No List Traders" }, [{ sku: LOOSE, qty: "4", rate: "300" }]);
+    assert.ok(other.ok, msg(other));
+    const [toBill] = await db.select().from(erpOrders).where(eq(erpOrders.orderDate, "2026-09-24"));
+    const [open] = await db.select().from(erpOrders).where(eq(erpOrders.orderDate, "2026-09-25"));
+    await db.update(erpOrders).set({ status: "Ready" }).where(eq(erpOrders.id, toBill.id));
+    assert.ok((await billIt(ctx, [toBill.id], { invoiceNo: "MMI/26-27/777", invoiceDate: TODAY })).ok);
+    assert.ok((await mod("invoiceCheck").load(ctx)).rows.some((r) => r.id === toBill.id), "the billed line is on Invoice check");
+    const detailsBefore = (await db.select().from(erpOrderDetails)).length;
+
+    const onlyBilled = await billingViewFor(ctx, [toBill.id]);
+    assert.deepEqual(onlyBilled.map((s) => [s.title, s.billed]), [["Already billed", true]], "Invoice check alone is no longer empty");
+    assert.equal(onlyBilled[0].rows[0].cans.copy, "3");
+    assert.ok(onlyBilled[0].totals.some((t) => t.l === "Invoice total"));
+
+    const mixed = await billingViewFor(ctx, [open.id, toBill.id]);
+    assert.deepEqual(mixed.map((s) => [s.title, s.billed]), [["New invoice", false], ["Already billed", true]]);
+    assert.deepEqual(mixed[0].rows.map((r) => r.cans.copy), ["4"]);
+    assert.deepEqual(mixed[1].rows.map((r) => r.cans.copy), ["3"]);
+    assert.equal((await db.select().from(erpOrderDetails)).length, detailsBefore, "reading writes no invoice");
+  });
+});
+
 describe("deleting a line", () => {
   test("says what goes with it first, and a retired follow-up remark no longer pins the line in place", async () => {
     const ctx = await as(admin);

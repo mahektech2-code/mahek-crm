@@ -74,6 +74,13 @@ export type FactoryCtx = {
    */
   qc: boolean;
   /**
+   * Lot testing from the phone: somebody placed in the Lot testing department
+   * (Admin → Manage access → Factory), or the Production Head, whose whole
+   * floor is every department. Anyone in it records, edits and verifies — no
+   * ERP grant is needed; the ERP's own handlers do the work (lot-test.ts).
+   */
+  lots: boolean;
+  /**
    * The departments this person raises PURCHASE REQUIREMENTS for: the ones
    * they are IN CHARGE of (their standing crew seat is `owner`), or supervise
    * as a manager — every one of the three for the Production Head. Only the
@@ -121,6 +128,7 @@ export async function contextFor(user: User): Promise<FactoryCtx | null> {
   const drumDepts = (await getConfig())["erp.drums.factoryDepartments"].split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   return {
     qc: areas.includes("mixing"),
+    lots: areas.includes("lots") || areas.includes("head"),
     reqDepts,
     drums: head || areas.some((a) => drumDepts.includes(a)),
     dispatch: (head && (!scopes || scopes.includes("dispatch"))) || areas.includes("dispatch"),
@@ -472,7 +480,7 @@ export async function ordersFor(godown: { id: string; name: string }, m: Masters
 
 /* ======================================================= the people */
 
-const AREA_WORD: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "Quality" };
+const AREA_WORD: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "Quality", lots: "Lot testing" };
 
 export async function people(godownId: string): Promise<{ emp: Record<string, Emp>; hours: Record<string, number> }> {
   const rows = await q<{ id: string; name: string; phone: string | null; area: Area; areas: Area[] | null; roleLabel: string | null; badge: string | null; code: string | null; confirmed: boolean; empId: string | null }>(sql`
@@ -573,8 +581,8 @@ export async function writeTeam(ex: { execute: (s: ReturnType<typeof sql>) => Pr
 }
 
 export async function tasksFor(godownId: string, open: OpenBatch[]): Promise<Task[]> {
-  const rows = await q<{ id: string; proc: Proc; due: string; status: string; item: string | null; batches: number | null; target: number | null; sfgLot: string | null; orderNo: string | null; out: Task["out"] | null }>(sql`
-    select id, proc, due, status, item, batches, target, sfg_lot as "sfgLot", order_no as "orderNo", out
+  const rows = await q<{ id: string; proc: Proc; due: string; status: string; item: string | null; batches: number | null; target: number | null; sfgLot: string | null; orderNo: string | null; out: Task["out"] | null; by: string | null }>(sql`
+    select id, proc, due, status, item, batches, target, sfg_lot as "sfgLot", order_no as "orderNo", out, created_by_id as "by"
       from factory_tasks
      where godown_id = ${godownId} and status <> 'cancelled'
        and (work_date = ${today()}::date or (status = 'ready' and work_date < ${today()}::date))
@@ -601,6 +609,7 @@ export async function tasksFor(godownId: string, open: OpenBatch[]): Promise<Tas
     if (r.sfgLot) t.sfg = r.sfgLot;
     if (r.orderNo) t.order = orderKey(r.orderNo);
     if (r.out) t.out = r.out;
+    if (r.by) t.by = r.by;
     if (t.proc === "packing" && t.status !== "done") {
       const carry = open.find((b) => b.skuId === t.item);
       if (carry) {

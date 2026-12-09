@@ -126,7 +126,7 @@ export const TABLES: TableSpec[] = [
   {
     table: "customers",
     about:
-      "Every account: direct customers (kind='customer'), leads (kind='lead'; lead_stage is the funnel rung) and third-party shops (third_party=true). Whose book: coalesce(sales_am_id, owner_id) for customers, owner_id for leads. outstanding is paise owed. city/region are as typed; resolved_*_id point at places.",
+      "Every account: direct customers (kind='customer'), leads (kind='lead' and not third_party and lead_converted_at is null; lead_stage is the funnel rung) and third-party shops (third_party=true — never a lead, even though its kind is 'lead' underneath). Whose book: coalesce(sales_am_id, owner_id) for customers, owner_id for leads. outstanding is paise owed. city/region are as typed; resolved_*_id point at places.",
     modules: [],
     scope: {
       kind: "custom",

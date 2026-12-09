@@ -6,7 +6,7 @@
  * it is the ERP's answer, reshaped into what one phone screen needs.
  * ------------------------------------------------------------------------- */
 
-export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc";
+export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots";
 export type Proc = "mixing" | "filling" | "packing" | "dispatch";
 export const PROCS: Proc[] = ["mixing", "filling", "packing", "dispatch"];
 
@@ -96,6 +96,8 @@ export type Task = {
   status: TaskStatus;
   team: Team;
   out?: TaskOut;
+  /** Who made the job — Give a task's supervisor, or the worker who started it himself. Decides who may cancel it (`mayCancelTask`). */
+  by?: string;
 };
 
 export type ReviewKind = "tolerance" | "manual" | "correction" | "attribution" | "issue" | "unposted";
@@ -440,6 +442,10 @@ export const LR_PICK_MAX = 10;
 
 /** The most batches one mixing job can hold — Give a task, Start a mixing batch and the batch sheet alike. */
 export const MIX_BATCH_MAX = 10;
+/** The fewest: half a batch. Mahek mixes part batches (Dec 2026). */
+export const MIX_BATCH_MIN = 0.5;
+/** Batches go in quarters — 0.5, 0.75, 1, 1.25 … 10. The − / + buttons move by this. */
+export const MIX_BATCH_STEP = 0.25;
 
 export type LrBatchSave =
   | { ok: true; ids: string[]; stored: number; already: number; refused: number; reading: boolean; msg: string; recent: LrRecent[] }
@@ -553,6 +559,51 @@ export type QcInput = { lot: string; verdict: "Approved" | "Rejected"; results: 
 export type QcSave =
   | { ok: true; msg: string; lot: QcLot }
   | { ok: false; title: string; text: string; fix: string; test?: string };
+
+/* ---------------------------------------------------------------- lot testing
+ *
+ * The ERP's Purchase → Lot testing on the phone: the same queue (To test ·
+ * To verify · Verified · Failed), the same evidence per test, saved and
+ * decided by the ERP's own handlers under the person's own ERP access
+ * (`lib/factory/lot-test.ts`). Needs the network, like Quality check.
+ */
+
+export type LtBucket = "toTest" | "toVerify" | "verified" | "failed";
+/** One piece of evidence a lot's tests ask for — a photo, a reading, or the smell. */
+export type LtField = { k: string; l: string; t: "photo" | "num" | "select"; test: string; opts?: string[]; min?: number; max?: number; req: boolean };
+export type LtLot = {
+  /** The inward line's id while nothing is recorded (To test), the test's id after. */
+  id: string;
+  bucket: LtBucket;
+  /** The lot number, "ASTOL-15". */
+  lot: string;
+  item: string;
+  /** "PR-15 · PO-2 · Asian Solvents" */
+  line: string;
+  /** "200 Litre", or "" */
+  qty: string;
+  godown: string;
+  /** When it arrived, ISO. */
+  received: string;
+  /** "3 hours" while it waits; null once decided. */
+  waiting: string | null;
+  late: boolean;
+  tests: string[];
+  fields: LtField[];
+  /** The evidence as stored, by field key: photo ids, the readings, the smell — and `video`, kept as it is. */
+  values: Record<string, string>;
+  /** What the verifier still needs, in words ("pH photo"). */
+  missing: string[];
+  tester: string | null;
+  /** "YYYY-MM-DD" */
+  date: string | null;
+  remark: string | null;
+};
+export type LtKit =
+  | { ok: true; today: string; canRecord: boolean; canEdit: boolean; canVerify: boolean; verifyWhy: string; toTest: LtLot[]; toVerify: LtLot[]; decided: LtLot[] }
+  | { ok: false; title: string; text: string; fix: string };
+export type LtInput = { id: string; bucket: LtBucket; values: Record<string, string>; remark: string | null };
+export type LtSave = { ok: true; msg: string } | { ok: false; title: string; text: string; fix: string; field?: string };
 
 /* ---------------------------------------------------------------- purchase requirements
  *
