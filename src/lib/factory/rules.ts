@@ -15,7 +15,8 @@ import { CHECK_ITEMS, LORRY_STEPS, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP,
 
 export const nf = (n: number | null | undefined) => Number(n || 0).toLocaleString("en-IN");
 
-export type ScanPurpose = "badge" | "home" | "rm" | "sfg" | "pm" | "fg" | "load" | "drum" | "lr";
+/** `fill` is Home's "Start a filling": a base-liquid tank to fill from, and nothing else. */
+export type ScanPurpose = "badge" | "home" | "fill" | "rm" | "sfg" | "pm" | "fg" | "load" | "drum" | "lr";
 export type ScanMeta = { item?: string; idx?: number };
 export type ScanResult =
   | { ok: false; code: string; title: string; text: string; fix: string }
@@ -198,6 +199,9 @@ export function resolveScan(code: string, c: ScanCtx): ScanResult {
     return bad("We do not know this QR", "This is not a Mahek label.", "Scan the white Mahek label. If it is torn, pick from photos.");
   }
   if (!x) return bad("We do not know this QR", "We cannot read this label.", "Scan again, closer and in good light. Or pick from photos.");
+  /* Start a filling asks for a tank, so anything else is refused before the
+     stock questions, which would otherwise answer about the wrong label. */
+  if (P === "fill" && x.type !== "sfg") return bad("This is not a base-liquid tank", "You scanned " + lotName(db, x) + ".", "Scan the label on the base-liquid tank you fill from.");
   /* An allocated lot has already left free stock in the ERP — allocation takes
      it off the ledger — so loading asks about the ORDER before it asks
      whether anything is left. */
@@ -594,6 +598,15 @@ export function activeDept(me: DeptMe, picked: string | null | undefined): Proc 
  */
 export const startsOwnBatch = (me: DeptMe) => !me.head && myDepts(me).includes("mixing");
 
+/**
+ * May this person start a filling on their own? A filling worker can, from
+ * the tank: "Start a filling" on Home opens the scanner for a base-liquid
+ * tank and then New filling, the same path a tank scanned from Scan QR takes.
+ * Before the button, that path existed with nothing on the screen saying so,
+ * and a filler with no task given had an empty Home. Supervisors give tasks.
+ */
+export const startsOwnFill = (me: DeptMe) => !me.head && myDepts(me).includes("filling");
+
 /** Reasons offered when a job is cancelled; the first is the commonest. */
 export const CANCEL_REASONS = ["Started by mistake", "Made twice", "Not needed today", "Material is not here"] as const;
 
@@ -632,22 +645,26 @@ export const FILL_FROM_LOT_MAX = 5000;
 
 export type FillFromLot =
   | { ok: true; lot: Lot; skus: string[] }
-  /** `show` false: not this person's work, so the card offers OK only and no refusal. */
+  /** `show` false: a mixing worker looking at a tank, so the card offers OK only and no refusal. */
   | { ok: false; show: boolean; title: string; text: string };
 
 /**
  * May the person who scanned this SFG lot start a filling from it, and which
  * products may it fill? The server asks the same question again
- * (`startFillFromLot`) — this is only what the scan card draws. A mixing or
- * packing worker sees the lot and nothing to press, a supervisor of another
- * department is told it is not theirs, and anybody who fills is told in words
- * why a lot they cannot use cannot be used.
+ * (`startFillFromLot`) — this is only what the scan card draws. A mixing
+ * worker sees the lot and nothing to press; anybody else who does not fill
+ * (a packer, a loader, a supervisor of another department) is told it is not
+ * theirs, and anybody who fills is told in words why a lot they cannot use
+ * cannot be used.
  */
 export function fillFromLot(me: DeptMe, db: Pick<FactoryData, "lots" | "sku" | "loc">, code: string): FillFromLot | null {
   const lot = db.lots[code];
   if (!lot || lot.type !== "sfg") return null;
   if (!myDepts(me).includes("filling"))
-    return { ok: false, show: me.head, title: "Not your work", text: "Filling is for the filling team. Tell your supervisor." };
+    /* A mixing worker looks at his own tanks all day, so he sees the lot and
+       nothing to press; anybody else is told why there is nothing to press —
+       a bare OK read as the app being broken. */
+    return { ok: false, show: me.head || !myDepts(me).includes("mixing"), title: "Not your work", text: "Filling is for the filling team. Tell your supervisor." };
   if (lot.loc !== db.loc) return { ok: false, show: true, title: "At another godown", text: "This lot is at " + lot.loc + ", not " + db.loc + "." };
   if (lot.status === "used" || !(lot.avail > 0)) return { ok: false, show: true, title: "Nothing left", text: lot.code + " is empty. Scan another lot." };
   if (lot.status !== "ok")

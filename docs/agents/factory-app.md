@@ -116,8 +116,23 @@ product is of that base), makes the same `factory_tasks` row Give a task
 makes with him in charge and the lot as its `sfg_lot`, and the job opens
 with that tank already scanned (`Draft.fromLot`, phone-only). It posts
 through the ERP's FG fill form like any other filling. Saved offers "Fill
-more from" the same lot. A mixing or packing worker sees the card with OK
-only. The op is `startFill`.
+more from" the same lot. The op is `startFill`.
+
+**AND HOME SAYS SO: "START A FILLING" (Dec 2026).** The scan above was the
+only way in, with one blue line on an empty Home as the clue, and a filler
+with no task given read it as the app having nothing for him. Home now has
+"Start a filling" beside where mixing has its button (`startsOwnFill` in
+`rules.ts`: a non-supervisor with filling among his departments). It opens
+the scanner with purpose `fill`, which takes a base-liquid tank and nothing
+else (`resolveScan` refuses any other label as "This is not a base-liquid
+tank", then the usual empty / other godown / QC checks), and a good tank
+goes STRAIGHT to New filling — no lot card. A tank `fillFromLot` refuses
+shows its reason with "Scan another tank". Nothing new on the server: it is
+the same `startFill`. The lot card still offers "Fill from this lot" after a
+plain Scan QR. A mixing worker scanning a tank still sees the lot and OK
+only; anybody ELSE who does not fill (a packer, a loader, a supervisor of
+another department) is now told "Not your work" — a bare OK read as broken.
+A screen change, so it reaches the floor with a Factory APK release.
 
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
