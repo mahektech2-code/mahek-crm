@@ -740,6 +740,7 @@ export async function transitionsHead(customerId: string): Promise<TransitionsHe
       from customers c
       left join users u on u.id = c.owner_id
      where c.id = ${customerId}
+       -- lead-identity-ok: one record's stage history, reachable from its own page by design
        and c.lead_stage is not null
        ${leadsVisible(scope)}
      limit 1

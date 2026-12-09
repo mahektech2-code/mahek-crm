@@ -29,6 +29,14 @@ import {
   type PromoRecord,
 } from "./promo-feed";
 import { promoOrderBy, promoWhere } from "./promo-feed-sql";
+import { TERMINAL_STAGES } from "./engines/lead-ladder";
+
+/* LEAD OR CUSTOMER IS THE ONE RULE (`leadOrCustomerSql`), not `kind`: a
+   third-party shop is a `lead` underneath and must never be offered as one.
+   The rule binds the winning rungs first, so every params list starts with them. */
+const WORKED = String.raw`\(case when \(customers\.kind = 'lead' and [\s\S]*?not customers\.third_party[\s\S]*?\) is not false\) then 'lead' else 'customer' end\) = \$\d+`;
+const WIN: string[] = TERMINAL_STAGES.filter((s) => s !== "lost");
+const ACTIVE = new RegExp(WORKED + String.raw` or \("customers"\."lead_archived" = \$\d+ and \("customers"\."lead_stage" is null or "customers"\."lead_stage" <> \$\d+\)\)`);
 
 // The contract of the Promotional App feed: exactly which fields leave, who may ask, what a request may
 // be, that the SQL is built from bound parameters, and that nothing is written. Pure: no database.
@@ -197,6 +205,9 @@ describe("read only", () => {
         "${DISPLAY_OWNER_ID} = ${f.owner}",
         "case when ${customers.kind} = 'lead' then ${customers.ownerId} else coalesce(${customers.salesAmId}, ${customers.ownerId}) end",
         "count(*)::int",
+        "${PROMO_KIND} = ${k}",
+        "${PROMO_KIND} = 'lead'",
+        "${PROMO_KIND} = 'customer'",
       ].sort(),
     );
   });
@@ -317,13 +328,13 @@ describe("the SQL is built from bound parameters (query safety)", () => {
   test("with no filter only the trash, archived leads and lost leads are excluded; nothing restricts by owner, manager, status or source", () => {
     const { sql, params } = render(promoWhere(NONE));
     assert.match(sql, /"deleted_at" is null/);
-    assert.deepEqual(params, ["customer", false, "lost"]);
+    assert.deepEqual(params, [...WIN, "customer", false, "lost"]);
     assert.ok(!/owner|sales_manager|sales_am|status|lead_source/.test(sql), sql);
   });
   test("archived and lost leads are always left out, for every kind and every filter; customers are never subject to it", () => {
     for (const f of [NONE, { ...NONE, kind: "lead" as const }, { ...NONE, kind: "customer" as const }, { ...NONE, stage: "lost" }, { ...NONE, q: "shah" }]) {
       const { sql } = render(promoWhere(f));
-      assert.match(sql, /"customers"\."kind" = \$\d+ or \("customers"\."lead_archived" = \$\d+ and \("customers"\."lead_stage" is null or "customers"\."lead_stage" <> \$\d+\)\)/, JSON.stringify(f));
+      assert.match(sql, ACTIVE, JSON.stringify(f));
     }
     assert.ok(!/"status"/.test(render(promoWhere(NONE)).sql), "a deactivated or inactive customer is not filtered out");
   });
@@ -338,8 +349,8 @@ describe("the SQL is built from bound parameters (query safety)", () => {
     assert.match(sql, /case when "customers"\."kind" = 'lead' then "customers"\."owner_id" else coalesce\("customers"\."sales_am_id", "customers"\."owner_id"\) end = /);
   });
   test("a stage filter only ever matches leads, a status filter only customers", () => {
-    assert.match(render(promoWhere({ ...NONE, stage: "new" })).sql, /"kind" = \$\d+ and "customers"\."lead_stage" = /);
-    assert.match(render(promoWhere({ ...NONE, status: "inactive" })).sql, /"kind" = \$\d+ and "customers"\."status" = /);
+    assert.match(render(promoWhere({ ...NONE, stage: "new" })).sql, new RegExp(WORKED + String.raw` and "customers"\."lead_stage" = `));
+    assert.match(render(promoWhere({ ...NONE, status: "inactive" })).sql, new RegExp(WORKED + String.raw` and "customers"\."status" = `));
   });
   test("every ordering ends on the id, so the order is total and pages do not overlap", () => {
     for (const sort of ["created_desc", "created_asc", "name_asc", "name_desc"] as const) {
@@ -545,9 +556,9 @@ describe("the lost scope (separate Lost Leads section)", () => {
   test("the lost scope selects lost, unarchived, untrashed leads, with every value bound", () => {
     const { sql, params } = lostWhere();
     assert.match(sql, /"deleted_at" is null/);
-    assert.match(sql, /"customers"\."kind" = \$\d+ and "customers"\."lead_archived" = \$\d+ and "customers"\."lead_stage" = \$\d+/);
-    assert.deepEqual(params, ["lead", false, "lost"]);
-    assert.ok(!/<>/.test(sql), "the lost scope never uses the active scope's exclusion");
+    assert.match(sql, new RegExp(WORKED + String.raw` and "customers"\."lead_archived" = \$\d+ and "customers"\."lead_stage" = \$\d+`));
+    assert.deepEqual(params, [...WIN, "lead", false, "lost"]);
+    assert.ok(!/"lead_stage" <>/.test(sql), "the lost scope never uses the active scope's exclusion");
   });
   test("the lost scope keeps the trash and archived leads out whatever else is asked, and filters still apply", () => {
     for (const f of [{}, { q: "shah" }, { state: "st_1", city: "Rajkot", owner: "u_1" }, { kind: "lead" as const }]) {
@@ -558,10 +569,10 @@ describe("the lost scope (separate Lost Leads section)", () => {
     }
     assert.ok(lostWhere({ owner: "u_1" }).params.includes("u_1"));
   });
-  test("the active scope is byte-for-byte what it was: it still hides lost and archived leads", () => {
+  test("the active scope is what it was, read through the one lead rule: it still hides lost and archived leads", () => {
     const { sql, params } = render(promoWhere(NONE));
-    assert.match(sql, /"customers"\."kind" = \$\d+ or \("customers"\."lead_archived" = \$\d+ and \("customers"\."lead_stage" is null or "customers"\."lead_stage" <> \$\d+\)\)/);
-    assert.deepEqual(params, ["customer", false, "lost"]);
+    assert.match(sql, ACTIVE);
+    assert.deepEqual(params, [...WIN, "customer", false, "lost"]);
     assert.deepEqual(render(promoWhere({ ...NONE, scope: undefined as never })).params, params, "a missing scope can never widen to lost leads");
   });
   test("the scope reaches the service for the list, the facets and a record, and the default never reaches lost", async () => {

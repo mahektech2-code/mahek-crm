@@ -249,6 +249,7 @@ const files = [
   "src/lib/wati-backfill.test.ts",
   "src/lib/lead-trash.test.ts",
   "src/lib/lead-twins.test.ts",
+  "src/lib/account-identity.test.ts",
   "src/lib/change-password.test.ts",
   "src/lib/otp.test.ts",
   "src/lib/either-identifier.test.ts",

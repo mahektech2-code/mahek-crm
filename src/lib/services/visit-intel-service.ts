@@ -126,10 +126,11 @@ export async function analyseVisit(
   const scoped = found.customer;
 
   const [row] = await db
-    .select({ kind: customers.kind, city: customers.city })
+    .select({ kind: customers.kind, thirdParty: customers.thirdParty, city: customers.city })
     .from(customers)
     .where(eq(customers.id, scoped.id));
-  const isLead = row?.kind === "lead";
+  // The mark wins, as on every label: a third-party shop is not briefed as a lead.
+  const isLead = row?.kind === "lead" && !row.thirdParty;
 
   const day = await today();
   const working = {

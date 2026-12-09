@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { leadOrCustomerSql } from "@/lib/lead-identity";
 import { customers, studioBatches, studioDesignVersions, studioDesigns, studioPeopleDates, studioPosters, studioPosterShares, studioReminderState, users, type StudioPoster } from "@/db/schema";
 import { resolveScope } from "@/lib/access-control";
 import { customerCaption, suggestedCaption, type TemplateCategory } from "./domain/caption";
@@ -417,7 +418,7 @@ export async function peopleDates(): Promise<SharedReminder[]> {
   const custIds = [...new Set(rows.flatMap((r) => (r.customerId ? [r.customerId] : [])))];
   const [names, kinds] = await Promise.all([
     userIds.length ? db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, userIds)) : [],
-    custIds.length ? db.select({ id: customers.id, kind: customers.kind }).from(customers).where(inArray(customers.id, custIds)) : [],
+    custIds.length ? db.select({ id: customers.id, kind: leadOrCustomerSql("customers") }).from(customers).where(inArray(customers.id, custIds)) : [],
   ]);
   const nameMap = new Map(names.map((n) => [n.id, n.name]));
   const kindMap = new Map(kinds.map((k) => [k.id, k.kind === "customer" ? ("customer" as const) : ("lead" as const)]));

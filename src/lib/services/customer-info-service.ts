@@ -213,7 +213,11 @@ export async function customerInformation(
   if (!customer) return null;
   await assertCustomerInScope(customer);
 
-  const isLead = customer.kind === "lead";
+  /* Worked as a lead only while it is one. A third-party shop is `kind =
+     'lead'` underneath, and handing the call panel a lead strip (Lead owner,
+     Source) and no purchase history for a shop that orders is the second
+     identity a shop must not have — the mark wins, as `accountTypeLabel` says. */
+  const isLead = customer.kind === "lead" && !customer.thirdParty;
 
   const [names] = await db.execute<{
     owner: string | null;
@@ -406,7 +410,7 @@ export async function customerInformation(
   }
 
   return {
-    kind: customer.kind,
+    kind: isLead ? "lead" : "customer",
     lead: isLead
       ? {
           source: customer.leadSource,

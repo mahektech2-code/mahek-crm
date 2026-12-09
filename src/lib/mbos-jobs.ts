@@ -164,6 +164,9 @@ export async function ageLeads(): Promise<Counted> {
         /* A permanently Dead lead is read-only and is never swept. */
         isNull(customers.leadDeadAt),
         isNotNull(customers.leadStage),
+        /* A third-party shop is a customer, not a quiet lead: archiving it
+           filed away a shop a distributor is selling to. */
+        eq(customers.thirdParty, false),
         eq(customers.leadArchived, false),
         lt(customers.leadLastActivityDate, sql`${TODAY} - ${archiveDays}::int`),
       ),
@@ -184,6 +187,7 @@ export async function ageLeads(): Promise<Counted> {
         eq(customers.kind, "lead"),
         isNull(customers.deletedAt),
         isNotNull(customers.leadStage),
+        eq(customers.thirdParty, false),
         eq(customers.leadArchived, false),
         lt(customers.leadLastActivityDate, sql`${TODAY} - ${staleDays}::int`),
       ),
@@ -926,6 +930,8 @@ export async function runNurturePass(): Promise<Counted> {
       and(
         isNotNull(mbosVisits.checkInAt),
         isNotNull(customers.leadStage),
+        /* A third-party shop keeps its old stage; it is a customer somebody else bills, never nurtured as a lead (`everALead`). */
+        eq(customers.thirdParty, false),
         sql`((${mbosVisits.checkInAt} AT TIME ZONE ${APP_TIMEZONE})::date) >= ${since}`,
       ),
     );
@@ -991,6 +997,8 @@ export async function runNurturePass(): Promise<Counted> {
       and(
         isNotNull(customers.leadExpectedOrderDate),
         isNotNull(customers.leadStage),
+        /* A third-party shop keeps its old stage; it is a customer somebody else bills, never nurtured as a lead (`everALead`). */
+        eq(customers.thirdParty, false),
         sql`${customers.leadExpectedOrderDate} >= ${since}`,
       ),
     );
@@ -1017,6 +1025,8 @@ export async function runNurturePass(): Promise<Counted> {
     .where(
       and(
         isNotNull(customers.leadStage),
+        /* A third-party shop keeps its old stage; it is a customer somebody else bills, never nurtured as a lead (`everALead`). */
+        eq(customers.thirdParty, false),
         sql`((${orders.orderedAt} AT TIME ZONE ${APP_TIMEZONE})::date) >= ${since}`,
       ),
     );
@@ -1040,6 +1050,8 @@ export async function runNurturePass(): Promise<Counted> {
       and(
         isNotNull(bills.dueDate),
         isNotNull(customers.leadStage),
+        /* A third-party shop keeps its old stage; it is a customer somebody else bills, never nurtured as a lead (`everALead`). */
+        eq(customers.thirdParty, false),
         sql`${bills.dueDate} >= ${since}`,
       ),
     );
@@ -1098,6 +1110,8 @@ export async function runNurturePass(): Promise<Counted> {
     .where(
       and(
         isNotNull(customers.leadStage),
+        /* A third-party shop keeps its old stage; it is a customer somebody else bills, never nurtured as a lead (`everALead`). */
+        eq(customers.thirdParty, false),
         isNotNull(customers.leadManagerId),
         // Nobody is nurtured from the trash.
         isNull(customers.deletedAt),

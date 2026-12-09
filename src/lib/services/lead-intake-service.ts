@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { isLeadSql } from "@/lib/lead-identity";
 import { APP_TIMEZONE } from "../business-date";
 import { leadsVisible, managerScope } from "./sales-service";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
@@ -107,7 +108,8 @@ export async function nextActionOwners(): Promise<NextActionOwner[]> {
     select u.id, u.name, u.email,
            (select count(*)::int from customers c
              where c.lead_next_action_owner_id = u.id
-               and c.kind = 'lead'
+               -- a lead by the one rule: a third-party shop's old next action is not owed lead work
+               and ${isLeadSql("c")}
                and c.lead_archived = false) as owed
       from users u
      where u.active
@@ -334,7 +336,9 @@ export async function duplicateCandidates({
     and b.lead_archived = false
     and a.deleted_at is null
     and b.deleted_at is null
-    and (a.kind = 'lead' or b.kind = 'lead')
+    -- at least one side a lead by the one rule: a third-party shop beside a
+    -- customer is not a lead duplicate, it is two customers
+    and (${isLeadSql("a")} or ${isLeadSql("b")})
     ${leadsVisible(scope, "a.owner_id")}
     ${leadsVisible(scope, "b.owner_id")}
   `;

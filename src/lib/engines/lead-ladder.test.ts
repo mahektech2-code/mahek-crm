@@ -504,6 +504,22 @@ describe("the Call Log and a lead on the funnel", () => {
     }
   });
 
+  /* ONE IDENTITY: a third-party shop keeps its old sales type as history, but
+     the funnel no longer nurtures it, so "on the lead funnel" would be a hold
+     nobody is behind. It is a customer, chased on its own cycle. */
+  test("a third-party shop is not held as a funnel lead", () => {
+    const shop = candidate({
+      leadSalesType: "direct",
+      thirdParty: true,
+      lastOrderDate: "2026-01-01",
+      cycleDays: 30,
+      cycleIsDefault: false,
+    });
+    const r = buildQueue([shop], TODAY, C);
+    assert.ok(!r.suppressed.some((s) => /funnel/i.test(s.reason)));
+    assert.equal(r.entries.length, 1);
+  });
+
   test("and the strip says why, in words", () => {
     const r = buildQueue([candidate({ leadSalesType: "direct" })], TODAY, C);
     const held = r.suppressed[0];

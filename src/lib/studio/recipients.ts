@@ -1,8 +1,9 @@
 import "server-only";
-import { aliasedTable, and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
+import { aliasedTable, and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, places } from "@/db/schema";
 import { scopedToUsers } from "@/lib/access-control";
+import { leadOrCustomerSql } from "@/lib/lead-identity";
 import { stageLabel, type LeadStage } from "@/lib/lead-labels";
 import { likePattern, searchTerms } from "@/lib/promo-feed";
 import { frequentProducts } from "@/lib/services/product-service";
@@ -65,10 +66,15 @@ function listClause(list: RecipientList): SQL | undefined {
   return and(ne(customers.status, "deactivated"), kindClause(list));
 }
 
+/* Lead or customer as the shop is WORKED (`leadOrCustomerSql`), not `kind`: a
+   third-party shop is a `lead` underneath, and on the lead and lost lists it
+   was offered a prospecting poster for a shop its distributor bills. */
+const WORKED_AS = leadOrCustomerSql("customers");
+
 function kindClause(list: RecipientList): SQL | undefined {
-  if (list === "customer") return eq(customers.kind, "customer");
-  if (list === "lost") return and(eq(customers.kind, "lead"), eq(customers.leadArchived, false), eq(customers.leadStage, "lost"));
-  return and(eq(customers.kind, "lead"), eq(customers.leadArchived, false), or(isNull(customers.leadStage), ne(customers.leadStage, "lost")));
+  if (list === "customer") return sql`${WORKED_AS} = 'customer'`;
+  if (list === "lost") return and(sql`${WORKED_AS} = 'lead'`, eq(customers.leadArchived, false), eq(customers.leadStage, "lost"));
+  return and(sql`${WORKED_AS} = 'lead'`, eq(customers.leadArchived, false), or(isNull(customers.leadStage), ne(customers.leadStage, "lost")));
 }
 
 function listOf(row: { kind: string; leadStage: string | null }): RecipientList {
@@ -78,7 +84,7 @@ function listOf(row: { kind: string; leadStage: string | null }): RecipientList 
 
 const COLUMNS = {
   id: customers.id,
-  kind: customers.kind,
+  kind: WORKED_AS,
   name: customers.name,
   companyName: customers.companyName,
   contactPerson: customers.contactPerson,
