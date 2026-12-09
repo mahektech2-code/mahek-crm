@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountEditProblems, billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
+import { amountEditProblems, billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, shareCommonAmount, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
 
 test("the PRD's own example: ₹1,000 over 500 L is ₹2 a litre, and the shares are the bill", () => {
   const r = splitBill(100000, [
@@ -132,6 +132,41 @@ test("a bill's invoice dates: one, a range, years apart, and the missing ones co
 test("a dispatch paid on the old tab cannot be paid again", () => {
   assert.match(markPaidRefusal("pending", 0, true)!, /already paid/);
   assert.equal(markPaidRefusal("pending", 0, false), null);
+});
+
+test("a common amount over five LRs: shares follow litres and add up to the paisa", () => {
+  const rows = [["9868", 30], ["9867", 360], ["09994", 70], ["0993", 40], ["240", 30]].map(([id, litres]) => ({ id: String(id), label: `LR ${id}`, litres: litres as number }));
+  const r = shareCommonAmount(1000000, rows);
+  assert.ok(r.ok);
+  assert.deepEqual(rows.map((x) => r.shares.get(x.id)), [56604, 679245, 132075, 75472, 56604]);
+  assert.equal([...r.shares.values()].reduce((a, b) => a + b, 0), 1000000);
+});
+
+test("a common amount that does not divide still adds up exactly, for awkward totals", () => {
+  for (const total of [1, 2, 3, 99999, 100001, 123457]) {
+    const rows = [{ id: "a", label: "a", litres: 33 }, { id: "b", label: "b", litres: 33 }, { id: "c", label: "c", litres: 34 }];
+    const r = shareCommonAmount(total, rows);
+    assert.ok(r.ok);
+    assert.equal([...r.shares.values()].reduce((a, b) => a + b, 0), total);
+  }
+});
+
+test("a common amount names the LR with no eligible litres and refuses to split", () => {
+  const r = shareCommonAmount(50000, [{ id: "a", label: "LR 1", litres: 10 }, { id: "b", label: "LR 2", litres: 0 }, { id: "c", label: "LR 3", litres: null }]);
+  assert.ok(!r.ok);
+  assert.match(r.reason, /LR 2, LR 3 have no eligible litres/);
+});
+
+test("a common amount needs an amount and a row", () => {
+  assert.ok(!shareCommonAmount(null, [{ id: "a", label: "a", litres: 5 }]).ok);
+  assert.ok(!shareCommonAmount(0, [{ id: "a", label: "a", litres: 5 }]).ok);
+  assert.ok(!shareCommonAmount(1000, []).ok);
+});
+
+test("one LR gets the whole common amount", () => {
+  const r = shareCommonAmount(77777, [{ id: "a", label: "a", litres: 12.5 }]);
+  assert.ok(r.ok);
+  assert.equal(r.shares.get("a"), 77777);
 });
 
 test("correcting an amount needs a different positive amount and a reason", () => {

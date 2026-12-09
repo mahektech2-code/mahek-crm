@@ -22,7 +22,7 @@ import {
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
-import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
+import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
 import { shortDay } from "@/lib/erp/engines/logistics";
 import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
@@ -990,6 +990,9 @@ type EnterRow = {
   error: string | null;
 };
 
+/** Paise as the rupee text an amount box takes. */
+const rupeesText = (paise: number) => (paise % 100 === 0 ? String(paise / 100) : (paise / 100).toFixed(2));
+
 const rowOf = (t: TripPick, today: string): EnterRow => ({
   key: t.key,
   trip: t,
@@ -1060,6 +1063,10 @@ function BatchEnterDialog({
   const [allDate, setAllDate] = useState(today);
   const [allTr, setAllTr] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  /* One common amount per transporter, typed once, and what the last split gave each LR. */
+  const [common, setCommon] = useState<Record<string, string>>({});
+  const [shared, setShared] = useState<Record<string, Record<string, { paise: number; litres: number }>>>({});
+  const [splitProblem, setSplitProblem] = useState<Record<string, string>>({});
   const patch = (key: string, v: Partial<EnterRow> | ((r: EnterRow) => Partial<EnterRow>)) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...(typeof v === "function" ? v(r) : v) } : r)));
 
   /*
@@ -1126,6 +1133,23 @@ function BatchEnterDialog({
   const offered = vehicles.filter((v) => v.unbilledLines > 0 && !rows.some((r) => r.key === tripKey({ vehicleNo: vkey(v.vehicleNo), dispatchOn: v.dispatchOn })));
   const savedAny = rows.some((r) => r.saved);
 
+  /* A transporter's open LRs form one group — a common amount never crosses transporters. */
+  const byTransporter = new Map<string, EnterRow[]>();
+  for (const r of rows) if (!r.saved) byTransporter.set(trKey(r.transporter), [...(byTransporter.get(trKey(r.transporter)) ?? []), r]);
+  const groups = [...byTransporter].filter(([, g]) => g.length > 1);
+  const groupOf = new Map(groups.flatMap(([k, g]) => g.map((r) => [r.key, k] as const)));
+  const lrLabel = (r: EnterRow) => (r.lrNo.trim() ? `LR ${r.lrNo.trim()}` : `${vehicleWords(r.trip.vehicleNo)} (left ${shortDay(r.trip.dispatchOn)})`);
+  const splitGroup = (k: string, g: EnterRow[]) => {
+    const res = shareCommonAmount(
+      paiseFromRupees(common[k] ?? ""),
+      g.map((r) => ({ id: r.key, label: lrLabel(r), litres: states.get(r.key)!.litres })),
+    );
+    if (!res.ok) return setSplitProblem((p) => ({ ...p, [k]: res.reason }));
+    setSplitProblem((p) => ({ ...p, [k]: "" }));
+    setShared((s) => ({ ...s, [k]: Object.fromEntries(g.map((r) => [r.key, { paise: res.shares.get(r.key)!, litres: states.get(r.key)!.litres }])) }));
+    setRows((rs) => rs.map((r) => (res.shares.has(r.key) ? { ...r, amount: rupeesText(res.shares.get(r.key)!) } : r)));
+  };
+
   const save = () => {
     if (!ready.length) return setProblem("No row is ready yet — each needs its LR number, date, transporter and amount.");
     setProblem(null);
@@ -1171,6 +1195,63 @@ function BatchEnterDialog({
           </div>
         ) : null}
 
+        {groups.map(([k, g]) => {
+          const name = g[0].transporter.trim();
+          const mine = shared[k] ?? {};
+          const commonPaise = paiseFromRupees(common[k] ?? "");
+          const members = rows.filter((r) => g.includes(r) || (r.saved && mine[r.key]));
+          const allocated = members.reduce((a, r) => a + (paiseFromRupees(r.amount) ?? 0), 0);
+          const diff = commonPaise == null ? null : commonPaise - allocated;
+          const loading = g.some((r) => r.lines == null);
+          const noLitres = g.filter((r) => r.lines != null && states.get(r.key)!.litres <= 0);
+          const stale =
+            g.some((r) => mine[r.key] && mine[r.key].litres !== states.get(r.key)!.litres) ||
+            (Object.keys(mine).length > 0 && g.some((r) => !mine[r.key])) ||
+            rows.some((r) => !r.saved && mine[r.key] && !g.includes(r));
+          const edited = g.filter((r) => mine[r.key] && r.amount !== rupeesText(mine[r.key].paise));
+          const litresAll = g.reduce((a, r) => a + states.get(r.key)!.litres, 0);
+          const why = !name ? "Pick the transporter on these rows first." : loading ? "Reading the dispatches…" : null;
+          return (
+            <div key={k} className={cx(insetClass, "flex flex-col gap-2 bg-canvas")} data-testid="common-amount-group">
+              <div className="flex flex-wrap items-end gap-3">
+                <span className="flex min-w-48 flex-col">
+                  <span className="font-medium text-ink">{name || "No transporter"}</span>
+                  <span className="text-meta text-muted">
+                    {plural(g.length, "LR")} · {nf(litresAll)} L eligible
+                  </span>
+                </span>
+                <Field label="Common amount on bill">
+                  <MoneyInput value={common[k] ?? ""} disabled={!!why} onChange={(e) => setCommon((c) => ({ ...c, [k]: e.target.value }))} inputMode="decimal" placeholder="Total of the transporter's bill" aria-label={`Common amount for ${name || "no transporter"}`} className="w-56" />
+                </Field>
+                <Button disabled={!!why || commonPaise == null} onClick={() => splitGroup(k, g)} title={why ?? undefined}>
+                  Split by litres
+                </Button>
+                {why ? <span className="text-meta text-muted">{why}</span> : null}
+              </div>
+              {noLitres.length ? (
+                <p className="text-meta text-danger">
+                  {noLitres.map(lrLabel).join(", ")} {noLitres.length === 1 ? "has" : "have"} no eligible litres — tick a Paid line on {noLitres.length === 1 ? "it" : "them"} before splitting.
+                </p>
+              ) : null}
+              {splitProblem[k] && !noLitres.length ? <p className="text-meta text-danger">{splitProblem[k]}</p> : null}
+              {stale ? <p className="text-meta text-warn-ink">The litres or rows changed since you split — press Split by litres again.</p> : null}
+              {edited.length ? <p className="text-meta text-warn-ink">Edited by hand: {edited.map(lrLabel).join(", ")}.</p> : null}
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm" data-testid="common-amount-totals">
+                <span>
+                  Entered <b className="text-ink">{commonPaise == null ? "—" : inr(commonPaise)}</b>
+                </span>
+                <span>
+                  Allocated <b className="text-ink">{inr(allocated)}</b>
+                </span>
+                <span className={diff === 0 ? "text-ink" : "text-danger"}>
+                  Difference <b>{diff == null ? "—" : inr(diff)}</b>
+                </span>
+                {diff === 0 ? <Badge label="Matches" tone="success" /> : diff != null ? <Badge label={diff > 0 ? "LRs add up to less" : "LRs add up to more"} tone="danger" /> : null}
+              </div>
+            </div>
+          );
+        })}
+
         <div className="overflow-x-auto rounded-control border border-line">
           <table className="w-full min-w-[920px] text-sm">
             <thead>
@@ -1210,7 +1291,9 @@ function BatchEnterDialog({
                         <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Invoice date for row ${i + 1}`} className="w-40" />
                       </Td>
                       <Td align="right">
-                        <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="w-32" />
+                        <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="ml-auto w-32" />
+                        {!locked && groupOf.has(r.key) && r.lines && st.litres <= 0 ? <span className="mt-0.5 block text-meta text-danger">No eligible litres</span> : null}
+                        {!locked && shared[groupOf.get(r.key) ?? ""]?.[r.key] && r.amount !== rupeesText(shared[groupOf.get(r.key)!][r.key].paise) ? <span className="mt-0.5 block text-meta text-warn-ink">Edited · split gave {inr(shared[groupOf.get(r.key)!][r.key].paise)}</span> : null}
                       </Td>
                       <Td align="right" className={cx("font-medium", st.warn ? "text-warn-ink" : "text-ink")}>
                         {st.paise != null && st.litres > 0 ? perLitre(st.paise, st.litres) : "—"}
