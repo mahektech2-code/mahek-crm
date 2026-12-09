@@ -17934,7 +17934,8 @@ export const factoryTasks = pgTable(
     /** ready | done | cancelled — blocked and waiting-to-send are derived. */
     status: text("status").notNull().default("ready"),
     item: text("item"),
-    batches: integer("batches"),
+    /** Mixing batches — 0.5 to 10 in quarters, so a fraction (`MIX_BATCH_STEP`). */
+    batches: doublePrecision("batches"),
     target: integer("target"),
     sfgLot: text("sfg_lot"),
     orderNo: text("order_no"),

@@ -2766,6 +2766,13 @@
       "when": 1796725002000,
       "tag": "0402_wati_usage_budget",
       "breakpoints": true
+    },
+    {
+      "idx": 396,
+      "version": "7",
+      "when": 1796725003000,
+      "tag": "0403_factory_task_quarter_batches",
+      "breakpoints": true
     }
   ]
 }

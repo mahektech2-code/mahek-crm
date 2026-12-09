@@ -16,8 +16,8 @@ import { qcKit, saveQcDecision } from "@/lib/factory/qc";
 import { cancelFromFloor, raiseFromFloor, requirementKit } from "@/lib/factory/purchase";
 import { decideLotTest, lotTestKit, saveLotTest } from "@/lib/factory/lot-test";
 import { submitJob } from "@/lib/factory/post";
-import { assignTask, changeTeam, decideReview, reportProblem, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "@/lib/factory/head";
-import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, LtInput, LtKit, LtSave, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave } from "@/lib/factory/types";
+import { assignTask, cancelTask, changeTeam, decideReview, reportProblem, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "@/lib/factory/head";
+import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave, LtInput, LtKit, LtSave } from "@/lib/factory/types";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload } from "@/lib/factory/lorry";
 import { lorryScanBatch } from "@/lib/factory/scan-batch";
 import { historyFor } from "@/lib/factory/history";
@@ -323,6 +323,10 @@ export async function factoryStartPack(a: { lot: string; item: string; qty: numb
 }
 export async function factoryChangeTeam(taskId: string, role: keyof Team, sel: string[]): Promise<Done> {
   return headDo((fc) => changeTeam(fc, taskId, role, sel));
+}
+/** A job taken off the list — a worker's own, or any a supervisor runs — before anything of it was sent. */
+export async function factoryCancelTask(id: string, reason: string): Promise<Done> {
+  return headDo((fc) => cancelTask(fc, { id, reason }));
 }
 export async function factoryReportProblem(taskId: string, reason: string, label: string): Promise<Done> {
   return headDo((fc) => reportProblem(fc, taskId, reason, label));

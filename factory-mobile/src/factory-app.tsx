@@ -30,6 +30,10 @@ import {
   lotName,
   lotUnit,
   mixDeviation,
+  mayCancelTask,
+  clampBatches,
+  stepBatches,
+  CANCEL_REASONS,
   mixMade,
   nf,
   resolveScan,
@@ -55,7 +59,7 @@ import {
   type ScanPurpose,
   type ScanResult,
 } from "@/lib/factory/rules";
-import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, LR_PICK_MAX, type CheckStage, type CheckUnit, type QcLot, type LtField, type LtLot, type Draft, type FactoryData, type LorryBatch, type LorryBatchResult, type LorryBoard, type LorryHalf, type LorryLocal, type LoadBoard, type LrFields, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team } from "@/lib/factory/types";
+import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, LR_PICK_MAX, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBatch, type LorryBatchResult, type LorryBoard, type LorryHalf, type LorryLocal, type LoadBoard, type LrFields, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team, type LtField, type LtLot } from "@/lib/factory/types";
 import { clock12, clockText, dayLine, hhmm } from "@/lib/factory/time";
 import { addDays, calendarDate } from "@/lib/business-date";
 import type { Me } from "./types";
@@ -3746,7 +3750,10 @@ export class FactoryApp extends Component<Props, State> {
     const t = this.task(id);
     if (!t) return;
     if (t.status === "blocked") return this.toast(this.db().orders[t.order!]?.blocked ?? "This order is not ready yet. Wait for the office.");
-    const keep = st.drafts[id];
+    /* A job opened again with something newly chosen — Start pressed again
+       with another count — keeps what was done and takes the new choice. */
+    const saved = st.drafts[id];
+    const keep = saved && preset ? { ...saved, d: { ...saved.d, ...preset } } : saved;
     if (keep) return this.setState({ flow: { ...keep, task: { ...keep.task, ...t } } }, () => { if (stepsOf(t)[keep.step] === "load") void (isLorryTask(t) ? this.refreshLorry(t.item) : this.refreshBoard()); });
     const db = this.db();
     const team = JSON.parse(JSON.stringify(t.team)) as Team;
@@ -3833,6 +3840,34 @@ export class FactoryApp extends Component<Props, State> {
   readBack(f: Flow) {
     const rv = this.reviewVM(f);
     return rv.name + ". " + rv.rows.map((r) => r.l.split(" · ")[0] + ": " + r.v).join(". ") + ".";
+  }
+
+  /** Take a job off the list — one started by mistake or twice, or no longer wanted. The server asks `mayCancelTask` again. */
+  openCancel(t: Task) {
+    const sheet: ReasonSheet = {
+      type: "reason",
+      title: "Cancel " + t.id + "?",
+      sub: "It comes off the list for everybody. Nothing is taken from stock.",
+      reasons: [...CANCEL_REASONS],
+      okL: "Cancel job",
+      danger: true,
+      done: async (r) => {
+        this.setState({ busy: true });
+        try {
+          const res = await call("cancelTask", t.id, r);
+          if (!res.ok) return this.toast(res.error);
+          const drafts = { ...this.state.drafts };
+          delete drafts[t.id];
+          this.setState({ flow: null, sheet: null, db: res.data, drafts });
+          this.toast(t.id + " cancelled");
+        } catch {
+          this.toast("No network. Try again when it is back.");
+        } finally {
+          this.setState({ busy: false });
+        }
+      },
+    };
+    this.setState({ sheet });
   }
 
   openReport(t: Task) {
@@ -4739,8 +4774,22 @@ export class FactoryApp extends Component<Props, State> {
             )}
           </Div>
         )}
+        {/* The count lives here: the step that asked it ("How much was made") went in Oct 2026, and with it the only way to change it once a job was open. */}
+        {t.proc === "mixing" && d && this.fieldEl({
+          l: "Number of batches",
+          v: d.batches ?? t.batches ?? 1,
+          unit: (d.batches ?? t.batches ?? 1) > 1 ? "batches" : "batch",
+          open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches ?? t.batches ?? 1, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }),
+          step: true,
+          minus: () => this.setD((z) => { z.batches = stepBatches(z.batches, -1); }),
+          plus: () => this.setD((z) => { z.batches = stepBatches(z.batches, 1); }),
+          sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + ". The materials change with it.",
+        })}
         {(t.proc === "filling" || t.proc === "packing") && d?.fromLot && <MsgBox m={msg("Started by you from " + d.fromLot + ".", "ok")} />}
         <Div style={{ fontSize: "19px", fontWeight: 700, textAlign: "center", marginTop: "4px" }}>{T.isRight}</Div>
+        {d && this.state.me && mayCancelTask(this.state.me, t) && (
+          <Btn onClick={() => this.openCancel(t)} style={{ alignSelf: "center", height: "44px", padding: "0 16px", border: "none", background: "transparent", color: "#B3261E", fontSize: "15px", fontWeight: 700, cursor: "pointer" }}>Cancel this job</Btn>
+        )}
       </Div>
     );
   }
@@ -4851,7 +4900,7 @@ export class FactoryApp extends Component<Props, State> {
       const { exp, dev, over } = mixDeviation(db, t, d);
       const inp = (d.rm ?? []).reduce((a, r) => a + (r.qty || 0), 0);
       fields.push(
-        { l: "Number of batches", v: d.batches ?? null, unit: (d.batches ?? 1) > 1 ? "batches" : "batch", open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches, max: MIX_BATCH_MAX, set: (v) => this.setD((z) => { z.batches = v; }) }), step: true, minus: () => this.setD((z) => { z.batches = Math.max(1, (z.batches ?? 1) - 1); }), plus: () => this.setD((z) => { z.batches = Math.min(MIX_BATCH_MAX, (z.batches ?? 1) + 1); }) },
+        { l: "Number of batches", v: d.batches ?? null, unit: (d.batches ?? 1) > 1 ? "batches" : "batch", open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }), step: true, minus: () => this.setD((z) => { z.batches = stepBatches(z.batches, -1); }), plus: () => this.setD((z) => { z.batches = stepBatches(z.batches, 1); }) },
         { l: "Litres made", v: d.out ?? null, unit: "L", open: () => this.openKp({ l: "How many litres of " + sf.short + " base were made?", unit: "L", v: d.out, max: Math.min(Math.round(exp * 1.2), Math.max(inp, 1)), maxL: inp && exp * 1.2 > inp ? "More than you poured (" + nf(inp) + " L). Check the tank again." : "Too much. Check the tank again.", quick: [{ l: nf(exp) + " L", v: exp }], set: (v) => this.setD((z) => { z.out = v; }) }), sub: "Read the tank gauge after mixing." },
       );
       info.push(infoCard("Expected", nf(exp) + " L"), infoCard("Materials poured", nf(inp) + " L"), infoCard("Difference", d.out ? (dev >= 0 ? "+" : "") + dev.toFixed(1) + "%" : "—", over), infoCard("Allowed", "±" + sf.tol + "%"));
@@ -6070,7 +6119,7 @@ export class FactoryApp extends Component<Props, State> {
         {problem && <MsgBox m={msg(problem, "warn")} />}
       </>
     );
-    return out("Your recipe", "Litres for 1 batch" + (nb > 1 ? " — you are making " + nb + " batches" : "") + ". Your supervisor will see that you changed the recipe.", body, [
+    return out("Your recipe", "Litres for 1 batch" + (nb !== 1 ? " — you are making " + nb + " batches" : "") + ". Your supervisor will see that you changed the recipe.", body, [
       { l: "Cancel", run: close, style: { ...btn("s", 58), flex: 1 } },
       { l: "Use this recipe", run: use, style: { ...btn(problem ? "off" : "p", 58), flex: 2 } },
     ]);
@@ -6238,7 +6287,7 @@ export class FactoryApp extends Component<Props, State> {
       try {
         const r = await call("startBatch", { item: a.item, qty: a.qty });
         if (!r.ok) return this.toast(r.error);
-        this.setState({ db: r.data, sheet: null }, () => this.startTask(r.id));
+        this.setState({ db: r.data, sheet: null }, () => this.startTask(r.id, { batches: a.qty }));
       } catch {
         this.toast("No network. Try again when it is back.");
       } finally {
@@ -6260,7 +6309,7 @@ export class FactoryApp extends Component<Props, State> {
         </Div>
         {!bases.length && <MsgBox m={msg("No base has a recipe in the ERP yet. Ask the office to add one in ERP → Recipes.", "warn")} />}
         <Div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-          <Btn onClick={() => this.openKp({ l: "How many batches?", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, set: (v) => this.setState({ sheet: { type: "start" }, asg: { ...a, qty: v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
+          <Btn onClick={() => this.openKp({ l: "How many batches?", sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + " — 1.5 is one and a half.", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setState({ sheet: { type: "start" }, asg: { ...a, qty: clampBatches(v) } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
             <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</Span>
             <Span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " batches"}</Span>
             <Span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</Span>
@@ -6308,7 +6357,7 @@ export class FactoryApp extends Component<Props, State> {
         {!items.length && <MsgBox m={msg("Nothing is set up for this work in the ERP yet.", "warn")} />}
         {g("Due by", 4, ["12:00", "14:00", "16:00", "18:00"].map((d) => ({ k: d, l: clock12(d), on: a.due === d, pick: () => set({ due: d }), extra: { height: "48px" } })))}
         <Div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-          <Btn onClick={() => this.openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, set: (v) => this.setState({ sheet: { type: "assign" }, asg: { ...this.state.asg!, qty: v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
+          <Btn onClick={() => this.openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, decimals: a.proc === "mixing", ...(a.proc === "mixing" ? { sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + "." } : {}), set: (v) => this.setState({ sheet: { type: "assign" }, asg: { ...this.state.asg!, qty: a.proc === "mixing" ? clampBatches(v) : v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
             <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</Span>
             <Span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " " + unit}</Span>
             <Span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</Span>

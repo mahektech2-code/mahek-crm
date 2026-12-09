@@ -66,3 +66,53 @@ test("a formulation with no recipe rows expects nothing, and the difference is n
   const some = { ...db, sfg: { nc: { short: "NC", batch: 100, tol: 5, recipe: [] } } } as unknown as FactoryData;
   assert.deepEqual(mixDeviation(some, mix, { ...draft([]), batches: 1, out: 110 }), { exp: 100, dev: 10, over: true });
 });
+
+test("the batch count is whole batches from 1 to MIX_BATCH_MAX, on the step and on the server", async () => {
+  const { clampBatches, mixBatchesProblem, stepBatches } = await import("./rules");
+  const { MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP } = await import("./types");
+  assert.deepEqual([MIX_BATCH_MIN, MIX_BATCH_STEP, MIX_BATCH_MAX], [0.5, 0.25, 10], "half a batch to ten, in quarters");
+  for (const ok of [0.5, 0.75, 1, 1.25, 1.5, 2.5, 9.75, 10, "1.5"]) assert.equal(mixBatchesProblem(ok), null, `takes ${String(ok)}`);
+  assert.equal(mixBatchesProblem("4"), null, "an older page sends numbers as text");
+  for (const bad of [0, 0.25, -1, 1.1, 1.3, 10.25, 11, Number.NaN, "x"]) assert.ok(mixBatchesProblem(bad), `refuses ${String(bad)}`);
+  assert.deepEqual([clampBatches(0), clampBatches(11), clampBatches(null), clampBatches(1.3), clampBatches(1.4), clampBatches(2.5)], [0.5, 10, 1, 1.25, 1.5, 2.5], "typed counts snap to the nearest quarter");
+  assert.deepEqual([stepBatches(1, 1), stepBatches(1, -1), stepBatches(0.5, -1), stepBatches(10, 1), stepBatches(null, 1)], [1.25, 0.75, 0.5, 10, 1.25], "− and + move a quarter, held to 0.5 – 10");
+  const mix = { proc: "mixing", batches: 1 } as Task;
+  assert.equal(stepCheck(db, mix, { ...draft([]), batches: 4 }, "identify"), "", "four batches go on");
+  assert.equal(stepCheck(db, mix, { ...draft([]), batches: 1.5 }, "identify"), "", "one and a half goes on");
+  assert.equal(stepCheck(db, mix, { ...draft([]), batches: 0 }, "identify"), "Choose 0.5 to " + MIX_BATCH_MAX + " batches, in steps of 0.25");
+  assert.equal(stepCheck(db, { proc: "filling" } as Task, draft([]), "identify"), "", "only mixing counts batches");
+});
+
+test("raising the count in the job raises what each material needs", () => {
+  const d = draft([{ item: "tol", per: 50, lot: "T2", qty: 100 }, { item: "mek", per: 25, lot: "M1", qty: 50 }]);
+  assert.equal(stepCheck(db, t, d, "materials"), "", "two batches poured");
+  d.batches = 4;
+  assert.equal(stepCheck(db, t, d, "materials"), "Toluene: 100 L more needed — add another drum");
+});
+
+test("the yield check reads what was poured, now nobody types what was made", async () => {
+  const { mixDeviation } = await import("./rules");
+  const sheet = { ...db, sfg: { s: { short: "S", batch: 75, tol: 5, recipe: [["tol", 50], ["mek", 25]] } } } as unknown as FactoryData;
+  const mix = { proc: "mixing", item: "s" } as Task;
+  const onSheet = draft([{ item: "tol", per: 50, lot: "T2", qty: 100 }, { item: "mek", per: 25, lot: "M1", qty: 50 }]);
+  assert.deepEqual(mixDeviation(sheet, mix, onSheet), { exp: 150, dev: 0, over: false });
+  /* A material the sheet asks none of is not held to a figure on the step — the yield check is where it shows. */
+  const extra = draft([...onSheet.rm!, { item: "mek", per: 0, lot: "M1", qty: 30 }]);
+  assert.equal(mixDeviation(sheet, mix, extra).over, true);
+});
+
+test("a worker cancels only a job he started; a supervisor any in his departments; nobody a sent or loading job", async () => {
+  const { mayCancelTask } = await import("./rules");
+  const rakesh = { key: "u1", head: false, area: "mixing", areas: ["mixing", "filling"] };
+  const mine = { proc: "mixing", status: "ready", by: "u1" } as const;
+  assert.equal(mayCancelTask(rakesh, mine), true);
+  assert.equal(mayCancelTask(rakesh, { ...mine, by: "boss" }), false, "given by a supervisor");
+  assert.equal(mayCancelTask(rakesh, { ...mine, by: undefined }), false);
+  assert.equal(mayCancelTask(rakesh, { ...mine, status: "held" }), false, "already sent");
+  assert.equal(mayCancelTask(rakesh, { ...mine, status: "done" }), false);
+  assert.equal(mayCancelTask({ ...rakesh, areas: ["filling"], area: "filling" }, mine), false, "no longer in mixing");
+  const mixHead = { key: "h", head: true, area: "mixing", scopes: ["mixing" as const] };
+  assert.equal(mayCancelTask(mixHead, { ...mine, by: "anyone" }), true);
+  assert.equal(mayCancelTask(mixHead, { proc: "packing", status: "ready", by: "h" }), false, "not his department");
+  assert.equal(mayCancelTask({ key: "p", head: true, area: "head", scopes: null }, { proc: "dispatch", status: "ready", by: "p" }), false, "loading follows the office's orders");
+});
