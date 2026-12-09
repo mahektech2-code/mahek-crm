@@ -573,8 +573,8 @@ export async function writeTeam(ex: { execute: (s: ReturnType<typeof sql>) => Pr
 }
 
 export async function tasksFor(godownId: string, open: OpenBatch[]): Promise<Task[]> {
-  const rows = await q<{ id: string; proc: Proc; due: string; status: string; item: string | null; batches: number | null; target: number | null; sfgLot: string | null; orderNo: string | null; out: Task["out"] | null }>(sql`
-    select id, proc, due, status, item, batches, target, sfg_lot as "sfgLot", order_no as "orderNo", out
+  const rows = await q<{ id: string; proc: Proc; due: string; status: string; item: string | null; batches: number | null; target: number | null; sfgLot: string | null; orderNo: string | null; out: Task["out"] | null; by: string | null }>(sql`
+    select id, proc, due, status, item, batches, target, sfg_lot as "sfgLot", order_no as "orderNo", out, created_by_id as "by"
       from factory_tasks
      where godown_id = ${godownId} and status <> 'cancelled'
        and (work_date = ${today()}::date or (status = 'ready' and work_date < ${today()}::date))
@@ -601,6 +601,7 @@ export async function tasksFor(godownId: string, open: OpenBatch[]): Promise<Tas
     if (r.sfgLot) t.sfg = r.sfgLot;
     if (r.orderNo) t.order = orderKey(r.orderNo);
     if (r.out) t.out = r.out;
+    if (r.by) t.by = r.by;
     if (t.proc === "packing" && t.status !== "done") {
       const carry = open.find((b) => b.skuId === t.item);
       if (carry) {

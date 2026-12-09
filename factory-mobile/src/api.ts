@@ -79,6 +79,7 @@ type Ops = {
   reqKit: () => ReqKit;
   reqRaise: (input: ReqInput) => ReqSave;
   reqCancel: (id: string, reason: string) => { ok: true; msg: string } | { ok: false; error: string };
+  cancelTask: (id: string, reason: string) => ({ ok: true; data: FactoryData; msg: string }) | Fail;
 };
 
 export class NotReceived extends Error {}

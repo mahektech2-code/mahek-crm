@@ -64,6 +64,7 @@ const OPS = {
   reqKit: A.factoryReqKit,
   reqRaise: A.factoryReqRaise,
   reqCancel: A.factoryReqCancel,
+  cancelTask: A.factoryCancelTask,
 } as const;
 
 export type FactoryOp = keyof typeof OPS;

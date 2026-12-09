@@ -10,7 +10,7 @@ import { getConfig } from "@/lib/config/store";
 import { err, okVoid, ok, type Result } from "@/lib/result";
 import type { Proc, Team } from "./types";
 import { MIX_BATCH_MAX, PROCS } from "./types";
-import { emptyBoxShort, FILL_FROM_LOT_MAX, PACK_FROM_LOT_MAX, packBatchPlan } from "./rules";
+import { CANCEL_REASONS, emptyBoxShort, FILL_FROM_LOT_MAX, mayCancelTask, PACK_FROM_LOT_MAX, packBatchPlan } from "./rules";
 import { contextFor, emptyBoxesAt, erpCtxFor, factoryAudit, nextTaskId, nowHM, openPackBatches, teamDefaults, worksOn, writeTeam, type FactoryCtx } from "./server";
 import { submitJob } from "./post";
 
@@ -108,6 +108,25 @@ export async function startMixingBatch(fc: FactoryCtx, a: { item: string; qty: n
     select 1 from erp_recipes r join product_formulations f on f.id = r.formulation_id
      where r.formulation_id = ${a.item} and f.active and r.qty_per_batch > 0 and r.retired_at is null limit 1`);
   if (!r) return err("This base has no approved batch sheet.", "validation");
+
+  /* Start pressed again for the same base — a retry on a slow network, or
+     Back and Start once more to change the count — opens the job already made
+     instead of adding another. Only his own, today's, and only while nothing
+     of it has been sent; the count is the one he just chose. Without this one
+     worker left three untouched jobs on the board in five minutes, each of
+     them on everybody's Home until somebody finished it. */
+  const [same] = await q<{ id: string }>(sql`
+    select t.id from factory_tasks t
+     where t.proc = 'mixing' and t.status = 'ready' and t.godown_id = ${fc.godown.id} and t.item = ${a.item}
+       and t.created_by_id = ${fc.user.id} and t.work_date = ${calendarDate(new Date())}::date
+       and not exists (select 1 from factory_submissions s where s.task_id = t.id)
+     order by t.created_at desc limit 1`);
+  if (same) {
+    await db.execute(sql`update factory_tasks set batches = ${qty} where id = ${same.id}`);
+    await factoryAudit(fc, "factory.task.start", same.id, "Mixing batch opened again by " + fc.user.name + " · " + qty + " batch" + (qty > 1 ? "es" : ""));
+    return ok({ id: same.id }, same.id + " is already started — it is open now");
+  }
+
   const team = meInCharge(fc, (await teamDefaults()).mixing);
   const id = await insertTask(fc, { proc: "mixing", item: a.item, qty, due: nowHM() > "18:00" ? nowHM() : "18:00", sfgLot: null }, team);
   await factoryAudit(fc, "factory.task.start", id, "Mixing batch started by " + fc.user.name);
@@ -143,6 +162,36 @@ export async function startFillFromLot(fc: FactoryCtx, a: { lot: string; item: s
   const id = await insertTask(fc, { proc: "filling", item: a.item, qty, due: nowHM() > "18:00" ? nowHM() : "18:00", sfgLot: a.lot }, team);
   await factoryAudit(fc, "factory.task.start", id, "Filling started by " + fc.user.name + " from " + a.lot);
   return ok({ id }, id + " started");
+}
+
+/**
+ * A job taken off the list before anything of it was sent: a batch started by
+ * mistake or twice, or work no longer wanted. `mayCancelTask` is the rule
+ * (a worker his own job, a supervisor any in his departments), asked again
+ * here; and a job somebody has begun to send, or that the ERP already holds
+ * part of, is refused — it is a supervisor's review then, not a cancel. The
+ * row stays, as `cancelled`, with the reason on its history.
+ */
+export async function cancelTask(fc: FactoryCtx, a: { id: string; reason: string }): Promise<Result<void>> {
+  const id = String(a?.id ?? "");
+  const reason = String(a?.reason ?? "").trim().slice(0, 200);
+  if (!reason) return err("Choose why it is cancelled.", "validation");
+  const [t] = await q<{ proc: Proc; status: string; by: string | null }>(sql`
+    select proc, status, created_by_id as by from factory_tasks where id = ${id} and godown_id = ${fc.godown.id}`);
+  if (!t) return err("This job is not on the list any more.", "not_found");
+  if (t.status === "cancelled") return okVoid(id + " is cancelled");
+  if (t.status !== "ready") return err("This job is already saved. Ask your supervisor.", "rule_violation");
+  if (!mayCancelTask({ ...fc, key: fc.user.id }, { proc: t.proc, status: "ready", by: t.by ?? undefined }))
+    return err(fc.head ? notYours(fc) : "Only the person who started this job, or a supervisor, can cancel it.", "not_permitted");
+  const gone = await q(sql`
+    update factory_tasks set status = 'cancelled'
+     where id = ${id} and status = 'ready'
+       and not exists (select 1 from factory_submissions s
+                        where s.task_id = ${id} and (s.status <> 'failed' or jsonb_array_length(s.progress) > 0))
+    returning id`);
+  if (!gone.length) return err("This job is already being sent, so it cannot be cancelled. Ask your supervisor.", "rule_violation");
+  await factoryAudit(fc, "factory.task.cancel", id, "Cancelled by " + fc.user.name + " · " + reason, { reason, known: (CANCEL_REASONS as readonly string[]).includes(reason) });
+  return okVoid(id + " cancelled");
 }
 
 /** A department's standing crew with the person starting the job in charge — whoever was in charge becomes a helper. */

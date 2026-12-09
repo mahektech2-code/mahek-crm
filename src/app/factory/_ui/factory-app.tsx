@@ -20,6 +20,9 @@ import {
   lotName,
   lotUnit,
   mixDeviation,
+  mayCancelTask,
+  clampBatches,
+  CANCEL_REASONS,
   mixMade,
   nf,
   resolveScan,
@@ -2549,7 +2552,10 @@ export class FactoryApp extends Component<Props, State> {
     const t = this.task(id);
     if (!t) return;
     if (t.status === "blocked") return this.toast(this.db().orders[t.order!]?.blocked ?? "This order is not ready yet. Wait for the office.");
-    const keep = st.drafts[id];
+    /* A job opened again with something newly chosen — Start pressed again
+       with another count — keeps what was done and takes the new choice. */
+    const saved = st.drafts[id];
+    const keep = saved && preset ? { ...saved, d: { ...saved.d, ...preset } } : saved;
     if (keep) return this.setState({ flow: { ...keep, task: { ...keep.task, ...t } } });
     const db = this.db();
     const team = JSON.parse(JSON.stringify(t.team)) as Team;
@@ -2636,6 +2642,34 @@ export class FactoryApp extends Component<Props, State> {
   readBack(f: Flow) {
     const rv = this.reviewVM(f);
     return rv.name + ". " + rv.rows.map((r) => r.l.split(" · ")[0] + ": " + r.v).join(". ") + ".";
+  }
+
+  /** Take a job off the list — one started by mistake or twice, or no longer wanted. The server asks `mayCancelTask` again. */
+  openCancel(t: Task) {
+    const sheet: ReasonSheet = {
+      type: "reason",
+      title: "Cancel " + t.id + "?",
+      sub: "It comes off the list for everybody. Nothing is taken from stock.",
+      reasons: [...CANCEL_REASONS],
+      okL: "Cancel job",
+      danger: true,
+      done: async (r) => {
+        this.setState({ busy: true });
+        try {
+          const res = await call("cancelTask", t.id, r);
+          if (!res.ok) return this.toast(res.error);
+          const drafts = { ...this.state.drafts };
+          delete drafts[t.id];
+          this.setState({ flow: null, sheet: null, db: res.data, drafts });
+          this.toast(t.id + " cancelled");
+        } catch {
+          this.toast("No network. Try again when it is back.");
+        } finally {
+          this.setState({ busy: false });
+        }
+      },
+    };
+    this.setState({ sheet });
   }
 
   openReport(t: Task) {
@@ -3532,8 +3566,22 @@ export class FactoryApp extends Component<Props, State> {
             )}
           </div>
         )}
+        {/* The count lives here: the step that asked it ("How much was made") went in Oct 2026, and with it the only way to change it once a job was open. */}
+        {t.proc === "mixing" && d && this.fieldEl({
+          l: "Number of batches",
+          v: d.batches ?? t.batches ?? 1,
+          unit: (d.batches ?? t.batches ?? 1) > 1 ? "batches" : "batch",
+          open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches ?? t.batches ?? 1, max: MIX_BATCH_MAX, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }),
+          step: true,
+          minus: () => this.setD((z) => { z.batches = clampBatches((z.batches ?? 1) - 1); }),
+          plus: () => this.setD((z) => { z.batches = clampBatches((z.batches ?? 1) + 1); }),
+          sub: "Up to " + MIX_BATCH_MAX + ". The materials change with it.",
+        })}
         {(t.proc === "filling" || t.proc === "packing") && d?.fromLot && <MsgBox m={msg("Started by you from " + d.fromLot + ".", "ok")} />}
         <div style={{ fontSize: "19px", fontWeight: 700, textAlign: "center", marginTop: "4px" }}>{T.isRight}</div>
+        {d && this.state.me && mayCancelTask(this.state.me, t) && (
+          <button onClick={() => this.openCancel(t)} style={{ alignSelf: "center", height: "44px", padding: "0 16px", border: "none", background: "transparent", color: "#B3261E", fontSize: "15px", fontWeight: 700, cursor: "pointer" }}>Cancel this job</button>
+        )}
       </div>
     );
   }
@@ -5022,7 +5070,7 @@ export class FactoryApp extends Component<Props, State> {
       try {
         const r = await call("startBatch", { item: a.item, qty: a.qty });
         if (!r.ok) return this.toast(r.error);
-        this.setState({ db: r.data, sheet: null }, () => this.startTask(r.id));
+        this.setState({ db: r.data, sheet: null }, () => this.startTask(r.id, { batches: a.qty }));
       } catch {
         this.toast("No network. Try again when it is back.");
       } finally {

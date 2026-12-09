@@ -99,7 +99,11 @@ active formulation with a line above 0 L), makes the same `factory_tasks` row
 Give a task makes — the standing mixing crew, with HIM in charge — and the job
 opens straight into its batch sheet. It posts through the ERP's SFG form like
 any other job. A packing worker starts his own packing from a scanned pallet, below. The op is
-`startBatch`, and the native APK needs a release to show the button.
+`startBatch`, and the native APK needs a release to show the button. Start
+pressed again for the same base — his own job, today's, nothing of it sent —
+reopens that job with the new count instead of making another
+(`startMixingBatch`); without it one worker left three untouched 1-batch jobs
+in five minutes looking for the count (Dec 2026).
 
 **A FILLING WORKER STARTS A FILLING FROM THE TANK HE SCANS.** Scanning (or
 typing) an SFG lot on Home used to show the card and close it with a toast.
@@ -175,6 +179,30 @@ There is no "How much was made" step any more: the batch made what was poured
 (`mixMade`), and the machine-stopped question moved onto the materials page. A
 draft from an older page that carries `out` is still read with it. The Saved
 screen has no Print QR label button.
+
+**THE BATCH COUNT IS ON A MIXING JOB'S FIRST STEP.** "Number of batches", −/+
+or typed, 1 to `MIX_BATCH_MAX`, under the batch sheet on the Product step. It
+was a field of the "How much was made" step, and when that step went (Oct 2026)
+the count went with it: for two months a job stayed at the count it was given
+or started with, and the floor read the 10-batch feature as missing. Changing
+it changes what each material needs (`rmTotals` is `per × batches`). The count
+is checked by `stepCheck(…, "identify")` with `mixBatchesProblem`, so the
+server refuses 0, a fraction or 11 before posting, and the job's
+`factory_tasks.batches` is rewritten from the draft when it is saved — the job
+card and the head's plan figures read that column. `mixDeviation` measures
+`mixMade` (what was poured), not `out` alone: with `out` never set the yield
+check had quietly stopped flagging anything.
+
+**A JOB NOBODY HAS SENT CAN BE CANCELLED.** "Cancel this job" on the first
+step, with a reason (`CANCEL_REASONS`). `mayCancelTask` in `rules.ts` is the
+rule on both sides: mixing, filling or packing, still `ready`; a worker his OWN
+job (`factory_tasks.created_by_id`, sent to the phone as `Task.by`), a
+supervisor any in the departments he runs. `cancelTask` in `head.ts` asks it
+again and refuses a job with any submission that is not a plain failure, or
+that already carries ERP progress — that is a review, not a cancel. The row
+stays as `cancelled`, with a `factory.task.cancel` audit line. Before it there
+was no way to take a job off: unfinished jobs are carried to every later day,
+and 300 had piled up on Home by December 2026. The op is `cancelTask`.
 
 **SIGNING IN IS A NUMBER AND FOUR DIGITS.** The mobile number, then a PIN
 (hashed like a password, throttled like one). A forgotten PIN is the SMS code

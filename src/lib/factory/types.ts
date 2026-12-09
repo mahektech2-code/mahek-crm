@@ -96,6 +96,8 @@ export type Task = {
   status: TaskStatus;
   team: Team;
   out?: TaskOut;
+  /** Who made the job — Give a task's supervisor, or the worker who started it himself. Decides who may cancel it (`mayCancelTask`). */
+  by?: string;
 };
 
 export type ReviewKind = "tolerance" | "manual" | "correction" | "attribution" | "issue" | "unposted";

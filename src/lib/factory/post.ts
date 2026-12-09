@@ -251,7 +251,7 @@ async function postMixing(fc: FactoryCtx, sub: Submission, live: FactoryData, t:
     if (bad) return failed(sub.key, "The recipe is not finished", bad + " Nothing was saved.", "Tap Fix it and finish the recipe on the first step.", "identify");
   }
   if (made > poured + 1e-9)
-    return failed(sub.key, "More litres than you poured", "You poured " + nf(poured) + " L but entered " + nf(made) + " L made. Nothing was saved.", "Tap Fix it and read the tank gauge again.", "output");
+    return failed(sub.key, "More litres than you poured", "You poured " + nf(poured) + " L but entered " + nf(made) + " L made. Nothing was saved.", "Tap Fix it and check how much you poured.", "materials");
 
   let lot = progress.find((p) => p.doc === "sfg")?.ref;
   if (!lot) {
@@ -507,7 +507,10 @@ async function finish(fc: FactoryCtx, sub: Submission, live: FactoryData, t: Tas
 
   await db.transaction(async (tx) => {
     await tx.execute(sql`
-      update factory_tasks set status = 'done', out = ${JSON.stringify({ ...outRow, ...extra })}::jsonb, done_at = now()
+      update factory_tasks set status = 'done', out = ${JSON.stringify({ ...outRow, ...extra })}::jsonb, done_at = now(),
+             /* The count the worker settled on in the job, not the one it was
+                given with: the plan figures and the job card read this column. */
+             batches = coalesce(${t.proc === "mixing" ? (d.batches ?? t.batches ?? 1) : null}::int, batches)
        where id = ${t.id}`);
     await writeTeam(tx, t.id, d.team, fc.user.id);
     if (d.down && d.downR && d.downMin)
@@ -527,8 +530,8 @@ async function finish(fc: FactoryCtx, sub: Submission, live: FactoryData, t: Tas
       const sf = live.sfg[t.item!];
       await review("tolerance", "Mixing output outside the limit",
         exp > 0
-          ? `${r.label?.code} made ${nf(d.out)} L against ${nf(exp)} L expected (${dev >= 0 ? "+" : ""}${dev.toFixed(1)}%). The limit is ±${sf.tol}%.`
-          : `${r.label?.code} made ${nf(d.out)} L, and its recipe expects nothing — the formulation has no recipe lines to measure it against.`,
+          ? `${r.label?.code} made ${nf(mixMade(d))} L against ${nf(exp)} L expected (${dev >= 0 ? "+" : ""}${dev.toFixed(1)}%). The limit is ±${sf.tol}%.`
+          : `${r.label?.code} made ${nf(mixMade(d))} L, and its recipe expects nothing — the formulation has no recipe lines to measure it against.`,
         "Today " + at + " · " + names([d.team.owner, d.team.op, ...d.team.helpers]));
     }
     if (d.ownRecipe) {

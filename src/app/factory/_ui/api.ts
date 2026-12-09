@@ -23,6 +23,7 @@ type Ops = {
   assign: typeof Actions.factoryAssign;
   changeTeam: typeof Actions.factoryChangeTeam;
   reportProblem: typeof Actions.factoryReportProblem;
+  cancelTask: typeof Actions.factoryCancelTask;
   requestCorrection: typeof Actions.factoryRequestCorrection;
   decide: typeof Actions.factoryDecide;
   drumLookup: typeof Actions.factoryDrumLookup;
