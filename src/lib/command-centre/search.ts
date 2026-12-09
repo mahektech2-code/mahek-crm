@@ -1,6 +1,8 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { accountTypeLabel } from "@/lib/account-types";
+import { isLeadSql } from "@/lib/lead-identity";
 import { crore, fmtDate, plural } from "./format";
 import { auditFor, notesFor, stampIST } from "./provider";
 import type { RecordView, SearchHit } from "./types";
@@ -21,8 +23,8 @@ export async function globalSearch(qRaw: string): Promise<(SearchHit & { rk: Sea
   const phone = digits.length >= 4 ? `%${digits.slice(-10)}%` : null;
 
   const [customers, staff, orders, bills, lists, enquiries] = await Promise.all([
-    db.execute<{ id: string; name: string; city: string | null; kind: string; outstanding: string | null; who: string | null; status: string }>(sql`
-      select c.id, c.name, c.city, c.kind::text as kind, c.outstanding::text as outstanding, c.status::text as status,
+    db.execute<{ id: string; name: string; city: string | null; is_lead: boolean; third_party: boolean; outstanding: string | null; who: string | null; status: string }>(sql`
+      select c.id, c.name, c.city, ${isLeadSql("c")} as is_lead, c.third_party, c.outstanding::text as outstanding, c.status::text as status,
              coalesce(u.name, c.sales_person_name) as who
         from customers c left join users u on u.id = coalesce(c.sales_am_id, c.back_office_am_id)
        where (c.name ilike ${like} or c.city ilike ${like} or c.gstin ilike ${like}
@@ -68,7 +70,9 @@ export async function globalSearch(qRaw: string): Promise<(SearchHit & { rk: Sea
   const hits: (SearchHit & { rk: SearchKind; rid: string })[] = [];
   for (const c of customers)
     hits.push({
-      kind: c.kind === "lead" ? "Lead" : "Customer",
+      /* One identity per shop: a third-party shop is `kind = 'lead'` underneath,
+         and `isLeadSql` is what decides whether that still makes it a lead. */
+      kind: accountTypeLabel({ kind: c.is_lead ? "lead" : "customer", thirdParty: c.third_party }),
       name: c.name,
       meta: [c.city ?? "City not recorded", c.status !== "active" ? words(c.status) : null, Number(c.outstanding ?? 0) > 0 ? `owes ${crore(Number(c.outstanding))}` : null, c.who ?? "Unassigned"].filter(Boolean).join(" · "),
       ref: { section: "customers", table: "search", id: c.id },
@@ -92,7 +96,7 @@ export async function globalSearch(qRaw: string): Promise<(SearchHit & { rk: Sea
 export async function searchRecord(kind: SearchKind, id: string): Promise<RecordView> {
   if (kind === "customer") {
     const [c] = await db.execute<Record<string, string | null>>(sql`
-      select c.*, c.kind::text as kind_t, c.status::text as status_t,
+      select c.*, ${isLeadSql("c")} as is_lead_t, c.status::text as status_t,
              sa.name as sales_name, bo.name as bo_name, sm.name as sm_name
         from customers c
         left join users sa on sa.id = c.sales_am_id
@@ -107,7 +111,7 @@ export async function searchRecord(kind: SearchKind, id: string): Promise<Record
        where t.customer_id = ${id} order by t.occurred_at desc limit 10
     `);
     return {
-      kind: `${c.kind_t === "lead" ? "Lead" : "Customer"} · Customers`,
+      kind: `${accountTypeLabel({ kind: c.is_lead_t ? "lead" : "customer", thirdParty: Boolean(c.third_party) })} · Customers`,
       title: String(c.name),
       sub: [c.city, c.region].filter(Boolean).join(", ") || "Company-wide record",
       fields: [

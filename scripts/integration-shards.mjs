@@ -94,6 +94,7 @@ export const WEIGHTS = {
   "src/lib/wati-backfill.test.ts": 2,
   "src/lib/lead-trash.test.ts": 1,
   "src/lib/lead-twins.test.ts": 2,
+  "src/lib/account-identity.test.ts": 2,
   "src/lib/change-password.test.ts": 3,
   "src/lib/otp.test.ts": 6,
   "src/lib/either-identifier.test.ts": 4,

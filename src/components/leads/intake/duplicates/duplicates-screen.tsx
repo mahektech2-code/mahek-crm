@@ -312,8 +312,10 @@ function Side({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <Link
+            /* The record the badge beside it names: a third-party shop is a
+               `lead` underneath and opens as the customer it is. */
             href={
-              side.kind === "lead"
+              side.kind === "lead" && !side.thirdParty
                 ? leadHref(workspace, `leads/${side.id}`)
                 : `/crm/customers/${side.id}`
             }

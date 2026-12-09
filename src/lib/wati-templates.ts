@@ -207,7 +207,8 @@ type OrderView = {
 
 function orderView(f: CustomerFacts): OrderView | string[] {
   const refusals = commonRefusals(f);
-  if (f.customer.kind !== "customer") refusals.push("A lead has never ordered — there is no buying cycle to speak of.");
+  // Only a real lead: a third-party shop is `kind = 'lead'` underneath and has its own reason below.
+  if (f.customer.kind !== "customer" && !f.customer.thirdParty) refusals.push("A lead has never ordered — there is no buying cycle to speak of.");
   if (f.customer.thirdParty) refusals.push("A third-party shop is billed by its distributor — order follow-ups go through them.");
   if (!f.cycle.measured) refusals.push("The buying cycle has not been measured yet (it is still the default), so it cannot be quoted to the customer.");
   if (f.cycle.days <= 0) refusals.push("The buying cycle is not a positive number of days.");

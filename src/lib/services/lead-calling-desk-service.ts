@@ -1,5 +1,5 @@
 import "server-only";
-import { notConverted } from "../lead-action-window";
+import { everALead, notConverted } from "../lead-action-window";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getConfig } from "../config/store";
@@ -476,7 +476,7 @@ async function inDeskScope(customerId: string): Promise<boolean> {
      seat holder - the same exception `reachable` makes in the action. */
   const rows = await db.execute<{ n: number }>(sql`
     select 1 as n from customers
-     where customers.id = ${customerId} and customers.lead_stage is not null
+     where customers.id = ${customerId} and ${everALead("customers")}
        ${own ? sql`and (${own} or customers.sales_manager_id = ${ctx.user.id})` : sql``}
      limit 1`);
   return rows.length > 0;
@@ -564,6 +564,7 @@ export async function deskLeadRecord(customerId: string, today: string): Promise
              ou.name as "ownerName",
              customers.lead_expected_order_blocker_code as blocker,
              (select count(*)::int from customers c2
+               -- lead-identity-ok: the lead's running number, which must not change when other shops are marked
                where c2.lead_stage is not null
                  and (c2.created_at, c2.id) <= (customers.created_at, customers.id)) as rank
         from customers

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, customers, whatsappDndEvents } from "@/db/schema";
+import { isLeadSql } from "../lead-identity";
 import { err, okVoid, type Result } from "../result";
 import { requireFounderDesk } from "./whatsapp-switch-service";
 
@@ -27,7 +28,9 @@ export type ContactFilter = "all" | "dnd" | "open";
 export type ContactRow = {
   id: string;
   name: string;
-  kind: string;
+  /* A lead by the ONE rule (`isLeadSql`), not by `kind` — a third-party
+     shop is `kind = 'lead'` underneath and is not one. */
+  isLead: boolean;
   phone: string;
   whatsappPhone: string | null;
   city: string;
@@ -65,7 +68,7 @@ export async function listContacts(input: { q?: string; filter?: ContactFilter; 
     db.execute<{
       id: string;
       name: string;
-      kind: string;
+      is_lead: boolean;
       phone: string;
       whatsapp_phone: string | null;
       city: string;
@@ -78,7 +81,7 @@ export async function listContacts(input: { q?: string; filter?: ContactFilter; 
       last_at: string | null;
       last_status: string | null;
     }>(sql`
-      select c.id, c.name, c.kind::text as kind, c.phone, c.whatsapp_phone, c.city, c.status::text as status,
+      select c.id, c.name, ${isLeadSql("c")} as is_lead, c.phone, c.whatsapp_phone, c.city, c.status::text as status,
              c.do_not_contact, c.whatsapp_dnd, c.whatsapp_dnd_reason, to_json(c.whatsapp_dnd_at) #>> '{}' as whatsapp_dnd_at,
              c.whatsapp_dnd_by_name, to_json(m.at) #>> '{}' as last_at, m.status as last_status
         from customers c
@@ -108,7 +111,7 @@ export async function listContacts(input: { q?: string; filter?: ContactFilter; 
       (r): ContactRow => ({
         id: r.id,
         name: r.name,
-        kind: r.kind,
+        isLead: r.is_lead,
         phone: r.phone,
         whatsappPhone: r.whatsapp_phone,
         city: r.city,

@@ -497,7 +497,7 @@ function CalendarGrid({
               <span className="block text-[11px] leading-[14px] text-body">
                 {d.visits.slice(0, 3).map((v) => (
                   <span key={v.id} className="block truncate" title={`${v.customerName} — ${label(VISIT_OUTCOME_LABEL, v.outcome)}`}>
-                    <span className={v.customerKind === "lead" ? "text-warn-ink" : "text-success"}>•</span> {v.customerName}
+                    <span className={v.customerKind === "lead" && !v.customerThirdParty ? "text-warn-ink" : "text-success"}>•</span> {v.customerName}
                   </span>
                 ))}
                 {d.visits.length > 3 ? <span className="block text-muted">+{d.visits.length - 3} more</span> : null}
