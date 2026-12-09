@@ -14801,7 +14801,7 @@ export const erpFreightBills = pgTable(
     uniqueIndex("erp_freight_bills_no_key").on(t.billNo),
     index("erp_freight_bills_status_idx").on(t.status, t.billDate),
     index("erp_freight_bills_vehicle_idx").on(t.dispatchOn, sql`upper(${t.vehicleNo})`),
-    check("erp_freight_bills_amount_check", sql`${t.amountPaise} > 0`),
+    check("erp_freight_bills_amount_check", sql`${t.amountPaise} >= 0`),
     check("erp_freight_bills_status_check", sql`${t.status} in ('pending', 'paid', 'deleted')`),
     check("erp_freight_bills_mode_check", sql`${t.paymentMode} is null or ${t.paymentMode} in ('bank', 'upi', 'cash')`),
     check("erp_freight_bills_paid_check", sql`(${t.status} = 'paid') = (${t.paidOn} is not null and ${t.paymentMode} is not null and ${t.paidAt} is not null)`),

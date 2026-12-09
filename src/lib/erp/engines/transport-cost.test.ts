@@ -77,6 +77,10 @@ test("zero, missing or invalid litres are refused, naming the bill", () => {
 
 test("no amount, a fractional paisa, no bills and a bill chosen twice are refused", () => {
   assert.equal(allocateByLitres(0, [{ id: "a", litres: 1 }]).ok, false);
+  /* ₹0 is only for a transporter's bill, which asks for it; the default is unchanged. */
+  assert.equal(allocateByLitres(0, [{ id: "a", litres: 1 }], { allowZero: false }).ok, false);
+  assert.equal(allocateByLitres(0, [{ id: "a", litres: 1 }], { allowZero: true }).ok, true);
+  assert.equal(allocateByLitres(-1, [{ id: "a", litres: 1 }], { allowZero: true }).ok, false);
   assert.equal(allocateByLitres(-100, [{ id: "a", litres: 1 }]).ok, false);
   assert.equal(allocateByLitres(10.5, [{ id: "a", litres: 1 }]).ok, false);
   assert.equal(allocateByLitres(100, []).ok, false);
