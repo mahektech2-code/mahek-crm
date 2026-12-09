@@ -64,6 +64,8 @@ export type VehicleLine = {
   product: string;
   productId: string | null;
   litres: number | null;
+  /** `erp_orders.qty_cans` as stored. */
+  cans: number;
   freightTerm: string | null;
   vehicleNo: string | null;
   dispatchOn: string | null;
@@ -82,6 +84,7 @@ const LINE_COLS = sql`
   coalesce(t.bill_no, o.tally_bill_no) as "billNo",
   c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product, p.id as "productId",
   (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
+  o.qty_cans as cans,
   coalesce(t.payment_type, c.freight_term) as "freightTerm",
   t.vehicle_no as "vehicleNo", d.dispatch_date::text as "dispatchOn",
   coalesce(t.transporter, o.transporter) as transporter,
@@ -113,6 +116,7 @@ function line(r: Row, editing: string | null): VehicleLine {
     product: String(r.product),
     productId: s(r.productId),
     litres: r.litres == null ? null : Math.round(Number(r.litres) * 1000) / 1000,
+    cans: Number(r.cans),
     freightTerm: s(r.freightTerm),
     vehicleNo: s(r.vehicleNo),
     dispatchOn: s(r.dispatchOn),
@@ -364,6 +368,8 @@ export type FreightShare = {
   customer: string;
   customerId: string;
   product: string;
+  /** The cans on the order line — `erp_orders.qty_cans` as stored, never worked back from litres. */
+  cans: number;
   litres: number;
   amountPaise: number;
 };
@@ -434,7 +440,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
       select bl.bill_id as "billId", bl.order_id as "orderId", o.order_no as "orderNo", coalesce(t.bill_no, o.tally_bill_no) as "billNo",
              (${INVOICE_DATE})::text as "invoiceDate",
              c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product,
-             bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
+             o.qty_cans as cans, bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
         from erp_freight_bill_lines bl
         join erp_orders o on o.id = bl.order_id
         join customers c on c.id = o.billing_customer_id
@@ -451,7 +457,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
   const sharesOf = new Map<string, FreightShare[]>();
   for (const r of shareRows) {
     const a = sharesOf.get(String(r.billId)) ?? [];
-    a.push({ orderId: String(r.orderId), orderNo: Number(r.orderNo), billNo: s(r.billNo), invoiceDate: s(r.invoiceDate), customer: String(r.customer), customerId: String(r.customerId), product: String(r.product), litres: Number(r.litres), amountPaise: Number(r.amountPaise) });
+    a.push({ orderId: String(r.orderId), orderNo: Number(r.orderNo), billNo: s(r.billNo), invoiceDate: s(r.invoiceDate), customer: String(r.customer), customerId: String(r.customerId), product: String(r.product), cans: Number(r.cans), litres: Number(r.litres), amountPaise: Number(r.amountPaise) });
     sharesOf.set(String(r.billId), a);
   }
   const eventsOf = new Map<string, FreightBillEvent[]>();

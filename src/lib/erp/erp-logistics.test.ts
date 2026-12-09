@@ -391,6 +391,9 @@ describe("dispatch opens the transport record (§18)", () => {
     const [vl] = await F.vehicleLines("mh04kl2231", day);
     assert.equal(Number(vl.litres), 10);
     assert.equal(vl.freightTerm, "Paid");
+    /* Cans are the order's stored quantity, not worked back from litres. */
+    const [orderRow] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    assert.equal(vl.cans, orderRow.qtyCans);
     /* Before its bill arrives the trip is waiting on Pending expense, with the litres and customers still unbilled. */
     const waiting = (await F.recentVehicles(3650)).find((v) => v.vehicleNo === "MH04 KL 2231");
     assert.equal(waiting?.unbilledLines, 1);
@@ -429,6 +432,7 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.equal(bill.billDate, day);
     assert.equal((await F.freightReport(day, day)).byOrder.find((r) => r.key === vl.orderId)?.invoiceDate, invoice);
     assert.equal(bill.shares.length, 1);
+    assert.equal(bill.shares[0].cans, orderRow.qtyCans, "a share carries its order's stored cans");
     assert.equal(bill.shares[0].amountPaise, 25000, "one line carries the whole bill");
     /* The same LR from the same transporter is the same bill; the same line cannot carry freight twice. */
     assert.match(msg(await F.saveFreightBill(ctx, input)), /already entered as TB-/);
