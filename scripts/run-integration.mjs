@@ -267,6 +267,8 @@ const files = [
   "src/lib/erp/erp-purchase-ticks.integration.test.ts",
   // Lot testing, Bills and Drum labels as desks: buckets, waiting, the group bill, the label print log.
   "src/lib/erp/erp-purchase-desks.integration.test.ts",
+  // Lot testing on the factory phone: the ERP's queue, Record test, evidence, Verify — under the ERP's own access.
+  "src/lib/factory/lot-test.integration.test.ts",
   "src/lib/storage-fallback.test.ts",
   "src/lib/relationship-handover.test.ts",
   "src/lib/seat-mirrors.test.ts",

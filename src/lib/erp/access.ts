@@ -337,7 +337,16 @@ export async function requireErpForm(screen: string): Promise<ErpContext> {
   return requireErpScreen(await erpContext(), screen);
 }
 
-async function requireErpScreen(ctx: ErpContext, screen: string, power?: ErpPower): Promise<ErpContext> {
+/**
+ * The ERP as this person holds it, for a door outside the ERP's own pages —
+ * the factory phone's Lot testing. The same screens, powers and ticks as their
+ * ERP session, never a preview (a phone has no "view as").
+ */
+export async function erpContextFor(user: User): Promise<ErpContext> {
+  return { ...(await resolveFor(user)), actor: user, viewingAs: null };
+}
+
+export async function requireErpScreen(ctx: ErpContext, screen: string, power?: ErpPower): Promise<ErpContext> {
   const apps = await listUserApps(ctx.actor.id);
   if (!apps.includes("erp") || !ctx.level) throw new ErpNotPermitted("The ERP is not on your account.");
   if (!ctx.screens.has(screen) || ctx.withheld?.has(screen)) throw new ErpNotPermitted("That screen is not on your account.");
