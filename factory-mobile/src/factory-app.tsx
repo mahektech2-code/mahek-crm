@@ -38,6 +38,7 @@ import {
   nf,
   resolveScan,
   startsOwnBatch,
+  startsOwnFill,
   fillFromLot,
   fillStartQty,
   FILL_FROM_LOT_MAX,
@@ -815,6 +816,10 @@ export class FactoryApp extends Component<Props, State> {
       if (ol) add(ol.code, db.rm[ol.item]?.n + " · wrong", 0);
       return out;
     }
+    if (P === "fill") {
+      lots.filter((x) => x.type === "sfg").forEach((x) => add(x.code, (db.sfg[x.item]?.short ?? "") + " base" + (x.status === "used" ? " · empty" : x.status === "hold" ? " · QC" : x.loc !== db.loc ? " · " + x.loc : ""), x.avail > 0 && x.status === "ok" && x.loc === db.loc));
+      return out;
+    }
     if (P === "sfg" && f?.d.sku) {
       const want = db.sku[f.d.sku].sfg;
       lots.filter((x) => x.type === "sfg").forEach((x) => add(x.code, (db.sfg[x.item]?.short ?? "") + " base" + (x.status === "used" ? " · empty" : x.item !== want ? " · wrong" : x.status === "hold" ? " · QC" : ""), x.item === want && x.avail > 0 && x.status === "ok"));
@@ -1016,6 +1021,15 @@ export class FactoryApp extends Component<Props, State> {
       return;
     }
     const r = resolveScan(code, { db: this.db(), purpose: sc.purpose, meta: sc.meta, area: st.me?.head ? "head" : st.me?.area, areas: st.me && !st.me.head ? myDepts(st.me) : undefined, task: st.flow?.task, d: st.flow?.d });
+    /* Start a filling: a tank that can be filled from opens New filling at
+       once — the lot card and its "Fill from this lot" are the long way round.
+       One that cannot says why, in the words the lot card uses. */
+    if (sc.purpose === "fill" && r.ok) {
+      const fl = fillFromLot(st.me!, this.db(), code);
+      if (fl?.ok) return this.openFill(code);
+      const why = fl ?? { title: "This is not a base-liquid tank", text: "We cannot fill from this label." };
+      return this.setState({ scan: { ...sc, res: { ok: false, code, title: why.title, text: why.text, fix: "Scan another tank, or ask your supervisor." } } });
+    }
     this.setState({ scan: { ...sc, res: { ...r, manual: !!manual } } });
   }
 
@@ -4364,6 +4378,16 @@ export class FactoryApp extends Component<Props, State> {
             {ic("chev", 24)}
           </Btn>
         )}
+        {startsOwnFill(me) && (
+          <Btn onClick={() => this.openScan("fill")} style={{ background: "#FFFFFF", border: "2px solid #6835FB", borderRadius: "20px", padding: "14px 18px", color: "#3D14A8", display: "flex", alignItems: "center", gap: "14px", textAlign: "left", cursor: "pointer", minHeight: "76px" }}>
+            <Span style={{ width: "48px", height: "48px", flex: "none", borderRadius: "14px", background: "#FDF6E7", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("fill", 28, "#8A5C05")}</Span>
+            <Span style={{ flex: 1 }}>
+              <Span style={{ display: "block", fontSize: "19px", lineHeight: "24px", fontWeight: 700 }}>Start a filling</Span>
+              <Span style={{ display: "block", fontSize: "14px", color: "#6B7385", marginTop: "2px" }}>Scan the tank. Then pick the product.</Span>
+            </Span>
+            {ic("chev", 24)}
+          </Btn>
+        )}
         {this.renderLorries()}
         <Div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginTop: "4px" }}>
           <Span style={{ fontSize: "20px", fontWeight: 700 }}>{T.myTasks}</Span>
@@ -4371,7 +4395,6 @@ export class FactoryApp extends Component<Props, State> {
         </Div>
         {this.deptChips()}
         {!open.length && <Div style={{ background: "#FFFFFF", border: "1px solid #DDE1E8", borderRadius: "16px", padding: "28px 20px", textAlign: "center", fontSize: "16px", color: "#6B7385" }}>You have no work right now. New work will show here.</Div>}
-        {!open.length && !me.head && myDepts(me).includes("filling") && <MsgBox m={msg("Scan a base-liquid tank to start a filling from it.", "info")} />}
         {!open.length && !me.head && myDepts(me).includes("packing") && <MsgBox m={msg("Scan a pallet of filled cans to start packing from it.", "info")} />}
         {open.map((t) => {
           const over = t.due < now && t.status === "ready";
@@ -4438,7 +4461,7 @@ export class FactoryApp extends Component<Props, State> {
   renderTyping(labels: { code: string; what: string; good: boolean }[]): ReactNode {
     const st = this.state, T = this.T(), sc = st.scan!, P = sc.purpose, m = sc.meta, db = st.db;
     const rmName = m.item && db?.rm[m.item] ? db.rm[m.item].n : "";
-    const what = { badge: "your company badge", home: "a task sheet, order, lot or box label", rm: "the " + rmName + " drum", sfg: "the base-liquid tank", pm: "the empty-can stack", fg: "the filled-can pallet", load: "the box label going on the lorry", drum: "the GRN label on the empty drum", lr: "the LR receipt" }[P];
+    const what = { badge: "your company badge", home: "a task sheet, order, lot or box label", fill: "the base-liquid tank", rm: "the " + rmName + " drum", sfg: "the base-liquid tank", pm: "the empty-can stack", fg: "the filled-can pallet", load: "the box label going on the lorry", drum: "the GRN label on the empty drum", lr: "the LR receipt" }[P];
     const typed = sc.typed ?? "", ready = !!typed.trim();
     const noCam = st.cam === "none" || st.cam === "denied";
     const lr = P === "lr";
@@ -4491,8 +4514,8 @@ export class FactoryApp extends Component<Props, State> {
     const typing = sc.typed != null;
     const db = st.db;
     const rmName = m.item && db?.rm[m.item] ? db.rm[m.item].n : "";
-    const title = { badge: T.scanBadge, home: T.scanQR, rm: rmName, sfg: "Base liquid", pm: "Empty cans", fg: "Filled cans", load: f ? (f.task.order ?? taskName(this.db(), f.task)) : "", drum: "Empty drum", lr: "LR number" }[P] || T.scanQR;
-    const hint = { badge: "Show your company badge", home: "Scan a task sheet, order, lot or box label", rm: "Scan the " + rmName + " drum", sfg: "Scan the base-liquid tank", pm: "Scan the empty-can stack", fg: "Scan the filled-can pallet", load: this.lorryStickered() ? "Scan each box and its dispatch sticker" : "Scan each box as it goes on", drum: "Scan the GRN label on the empty drum", lr: "Scan the barcode printed on the LR" }[P];
+    const title = { badge: T.scanBadge, home: T.scanQR, fill: "Base liquid", rm: rmName, sfg: "Base liquid", pm: "Empty cans", fg: "Filled cans", load: f ? (f.task.order ?? taskName(this.db(), f.task)) : "", drum: "Empty drum", lr: "LR number" }[P] || T.scanQR;
+    const hint = { badge: "Show your company badge", home: "Scan a task sheet, order, lot or box label", fill: "Scan the base-liquid tank you fill from", rm: "Scan the " + rmName + " drum", sfg: "Scan the base-liquid tank", pm: "Scan the empty-can stack", fg: "Scan the filled-can pallet", load: this.lorryStickered() ? "Scan each box and its dispatch sticker" : "Scan each box as it goes on", drum: "Scan the GRN label on the empty drum", lr: "Scan the barcode printed on the LR" }[P];
     const hasManual = ["rm", "sfg", "pm", "fg", "load"].indexOf(P) > -1 && !(P === "load" && f && isLorryTask(f.task));
     const noCam = st.cam === "none" || st.cam === "denied";
     const labels = noCam && (DEV || st.cam === "none") ? this.scanLabels() : [];
@@ -4557,7 +4580,7 @@ export class FactoryApp extends Component<Props, State> {
                   {!!sc.dropped && this.droppedNote(sc.dropped)}
                   <Div style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
                     <Btn onClick={() => this.speak(r.title + ". " + r.fix)} aria-label={T.listen} style={{ ...btn("s", 58), width: "64px", flex: "none" }}>{ic("speaker", 20)}</Btn>
-                    <Btn onClick={() => (P === "load" ? this.clearRefusal() : this.setState({ scan: { ...sc, res: null } }))} style={{ ...btn("p", 58), flex: 2 }}>{P === "load" ? "OK, scan next" : typing ? T.retry : T.scanAgain}</Btn>
+                    <Btn onClick={() => (P === "load" ? this.clearRefusal() : this.setState({ scan: { ...sc, res: null } }))} style={{ ...btn("p", 58), flex: 2 }}>{P === "load" ? "OK, scan next" : P === "fill" ? "Scan another tank" : typing ? T.retry : T.scanAgain}</Btn>
                   </Div>
                 </Div>
               )}

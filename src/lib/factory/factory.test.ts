@@ -23,7 +23,7 @@ import { historyFor } from "./history";
 import { addDays, calendarDate } from "@/lib/business-date";
 import { submitJob } from "./post";
 import { assignTask, cancelTask, decideReview, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "./head";
-import { isLorryTask, lorryKeyOf, stepsOf, boxCode, stickerCode, emptyBoxShort, fillFromLot, mixDeviation, packBatchPlan, packFromLot, packNeeds, recipeLines, recipeProblem, recipeRm, resolveScan, startsOwnBatch, stepCheck, taskCode, typedCode } from "./rules";
+import { isLorryTask, lorryKeyOf, stepsOf, boxCode, stickerCode, emptyBoxShort, fillFromLot, mixDeviation, packBatchPlan, packFromLot, packNeeds, recipeLines, recipeProblem, recipeRm, resolveScan, startsOwnBatch, startsOwnFill, stepCheck, taskCode, typedCode } from "./rules";
 import { boxInfo, loadBoard, lrKit, saveLr, scanBox, unloadBox } from "./dispatch";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload, lorryWords } from "./lorry";
 import { lorryScanBatch } from "./scan-batch";
@@ -304,6 +304,22 @@ describe("filling and packing", () => {
     assert.ok(held && !held.ok && held.title === "Cannot fill yet");
     const empty = fillFromLot(me, { ...data, lots: { ...data.lots, [lot.code]: { ...lot, status: "used", avail: 0 } } }, lot.code);
     assert.ok(empty && !empty.ok && empty.title === "Nothing left");
+    const packer = fillFromLot({ head: false, area: "packing" }, data, lot.code);
+    assert.ok(packer && !packer.ok && packer.show && packer.title === "Not your work", "anybody else who does not fill is told why, not shown a bare OK");
+
+    /* Start a filling on Home: shown to whoever fills, and its scan takes a tank and nothing else. */
+    assert.ok(startsOwnFill(me), "a filling worker has the button");
+    assert.ok(startsOwnFill({ head: false, area: "packing", areas: ["packing", "filling"] }), "so does one with filling among his departments");
+    assert.equal(startsOwnFill({ head: true, area: "head", scopes: ["filling"] }), false, "a supervisor gives tasks instead");
+    assert.equal(startsOwnFill({ head: false, area: "mixing" }), false);
+    const tankScan = resolveScan(lot.code, { db: data, purpose: "fill", meta: {} });
+    assert.ok(tankScan.ok, "a tank here, approved and not empty, is taken");
+    const notTank = Object.values(data.lots).find((l) => l.type !== "sfg" && l.status === "ok" && l.loc === data.loc && l.avail > 0);
+    assert.ok(notTank, "the seed holds a lot that is not a tank");
+    const refused = resolveScan(notTank.code, { db: data, purpose: "fill", meta: {} });
+    assert.ok(!refused.ok && refused.title === "This is not a base-liquid tank", JSON.stringify(refused));
+    const heldScan = resolveScan(lot.code, { db: { ...data, lots: { ...data.lots, [lot.code]: { ...lot, status: "hold" } } }, purpose: "fill", meta: {} });
+    assert.ok(!heldScan.ok, "a tank waiting for QC is refused at the scan");
 
     const anil = (await as("anil")).fc;
     assert.equal((await startFillFromLot(anil, { lot: lot.code, item, qty: 2 })).ok, false, "mixing staff cannot start a filling");
