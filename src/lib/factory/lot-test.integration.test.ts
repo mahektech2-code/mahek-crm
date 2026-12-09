@@ -2,20 +2,21 @@
  * Lot testing on the factory phone (lib/factory/lot-test.ts) — ERP → Purchase
  * → Lot testing, the same work:
  *
- *   - whoever opens Lot testing in the ERP gets it on the phone, nobody else;
+ *   - the Lot testing DEPARTMENT (and the Production Head) gets it on the
+ *     phone, nobody else — the ERP grant does not matter;
  *   - a lot routed to testing is To test, with the evidence its tests ask for;
  *   - Record test saves through the ERP's handler and the lot moves to To verify;
  *   - a photo somebody else took, or one on another test, is refused;
  *   - recording more evidence keeps the photos already on the test;
- *   - only the verifier (the `verifyTest` power) decides, Verify refuses while
- *     evidence is missing, and Not verified moves it to Failed.
+ *   - anyone in the department verifies; Verify refuses while evidence is
+ *     missing, and Not verified moves it to Failed.
  */
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { appAccess, attachments, employees, erpGodowns, erpRawMaterials, erpSuppliers, erpTests, users } from "@/db/schema";
+import { appAccess, attachments, employees, erpGodowns, erpRawMaterials, erpSuppliers, erpTests, factoryStaff, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { setAccess, type ScreenGrantInput } from "@/lib/actions/access";
@@ -23,7 +24,7 @@ import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { approvedPo } from "@/lib/erp/po-fixture";
 import { decideLotTest, lotTestKit, ltFields, mayViewLotPhoto, saveLotTest } from "./lot-test";
-import type { FactoryCtx } from "./server";
+import { contextFor, type FactoryCtx } from "./server";
 import type { LtKit } from "./types";
 
 type User = typeof users.$inferSelect;
@@ -55,11 +56,11 @@ const purchase = (pages: string[]): ScreenGrantInput => ({
   screens: pages.map((k) => ({ screen: `erp.${k}`, edit: false, delete: false, autoEdit: false })),
 });
 
-/** The phone's context: only what lot testing reads of it. */
+/** The phone's context: only what lot testing reads of it. Only the tester is in the Lot testing department. */
 const fcOf = async (u: User): Promise<FactoryCtx> => {
   const [fresh] = await db.select().from(users).where(eq(users.id, u.id));
   setTestUser(fresh);
-  return { user: fresh, godown, lots: true } as unknown as FactoryCtx;
+  return { user: fresh, godown, lots: u.id === tester.id } as unknown as FactoryCtx;
 };
 
 const kitOf = async (u: User) => {
@@ -91,7 +92,7 @@ before(async () => {
   await db.execute(sql`
     truncate table app_screen_access, app_module_access, app_access, erp_user_powers, erp_godown_staff, erp_user_settings,
       erp_raw_materials, erp_suppliers, erp_inward, erp_tests, erp_purchases, erp_rm_entries, erp_requisitions,
-      erp_purchase_orders, erp_po_lines, attachments, notifications, sessions, audit_log, employees, users
+      erp_purchase_orders, erp_po_lines, factory_staff, attachments, notifications, sessions, audit_log, employees, users
     restart identity cascade
   `);
   invalidateConfig();
@@ -129,15 +130,28 @@ describe("lot testing on the factory phone", () => {
     assert.deepEqual(ltFields(["Smell"])[0].opts, ["Good", "Moderate", "Bad"]);
   });
 
-  test("only somebody who opens Lot testing in the ERP gets it", async () => {
+  test("Lot testing is the department's: placed in it, or the Production Head — not Mixing, not the ERP grant", async () => {
+    setTestUser(admin);
+    const place = async (u: User, areas: string[], level: "associate" | "manager" = "associate") => {
+      await db.insert(appAccess).values({ id: id("aca"), userId: u.id, app: "factory", role: level }).onConflictDoNothing();
+      await db.insert(factoryStaff).values({ userId: u.id, area: areas[0], areas }).onConflictDoUpdate({ target: factoryStaff.userId, set: { area: areas[0], areas } });
+      return (await contextFor(u))!;
+    };
+    const lots = await account("Meena Lots");
+    const mixer = await account("Anil Mixer");
+    const boss = await account("Prakash Head");
+    assert.equal((await place(lots, ["lots"])).lots, true, "the Lot testing department, with no ERP access at all");
+    assert.equal((await place(mixer, ["mixing", "qc"])).lots, false, "Mixing and Quality are not Lot testing");
+    assert.equal((await place(boss, ["head"], "manager")).lots, true, "the whole floor is every department");
+    assert.equal((await place(mixer, ["mixing", "lots"])).lots, true, "added to it beside Mixing");
+
     const k = await lotTestKit(await fcOf(outsider));
-    assert.equal(k.ok, false);
+    assert.equal(k.ok, false, "somebody outside it, even with Purchase in the ERP");
     const s = await saveLotTest(await fcOf(outsider), { id: "x", bucket: "toTest", values: {}, remark: null });
     assert.equal(s.ok, false, "and cannot save either");
     const mine = await kitOf(tester);
     assert.equal(mine.canRecord, true);
-    assert.equal(mine.canVerify, false, "Access alone is not the verifier");
-    assert.match(mine.verifyWhy, /verifier/);
+    assert.equal(mine.canVerify, true, "anyone in the department verifies");
   });
 
   test("a lot routed to testing is To test, with its tests and the evidence they ask for", async () => {
@@ -197,30 +211,30 @@ describe("lot testing on the factory phone", () => {
 
   test("the photo route shows a test's evidence to Lot testing, and nobody else's upload to anyone", async () => {
     const lot = (await kitOf(tester)).toVerify[0];
-    assert.equal(await mayViewLotPhoto(await fcOf(admin), lot.values.densityPhoto), true);
+    assert.equal(await mayViewLotPhoto(await fcOf(tester), lot.values.densityPhoto), true);
     const stray = await photo(admin);
     assert.equal(await mayViewLotPhoto(await fcOf(tester), stray), false);
     assert.equal(await mayViewLotPhoto({ ...(await fcOf(outsider)), lots: false }, lot.values.densityPhoto), false);
   });
 
-  test("only the verifier decides; Verify refuses missing evidence; Not verified moves it to Failed", async () => {
+  test("the department decides; Verify refuses missing evidence; Not verified moves it to Failed", async () => {
     const lot = (await kitOf(tester)).toVerify[0];
-    const no = await decideLotTest(await fcOf(tester), lot.id, "verify");
-    assert.equal(no.ok, false, "the tester cannot verify their own lot");
+    const no = await decideLotTest(await fcOf(outsider), lot.id, "verify");
+    assert.equal(no.ok, false, "nobody outside the department");
 
     await db.update(erpTests).set({ densityPhotoId: null }).where(eq(erpTests.id, lot.id));
-    const missing = await decideLotTest(await fcOf(admin), lot.id, "verify");
+    const missing = await decideLotTest(await fcOf(tester), lot.id, "verify");
     assert.equal(missing.ok, false, "evidence missing");
     await db.update(erpTests).set({ densityPhotoId: lot.values.densityPhoto }).where(eq(erpTests.id, lot.id));
 
-    const fail = await decideLotTest(await fcOf(admin), lot.id, "unverify");
+    const fail = await decideLotTest(await fcOf(tester), lot.id, "unverify");
     assert.ok(fail.ok, JSON.stringify(fail));
-    let k = await kitOf(admin);
+    let k = await kitOf(tester);
     assert.equal(k.decided[0]?.bucket, "failed");
 
-    const ok = await decideLotTest(await fcOf(admin), lot.id, "verify");
+    const ok = await decideLotTest(await fcOf(tester), lot.id, "verify");
     assert.ok(ok.ok, JSON.stringify(ok));
-    k = await kitOf(admin);
+    k = await kitOf(tester);
     assert.equal(k.toVerify.length, 0);
     assert.equal(k.decided[0]?.bucket, "verified");
     assert.equal(k.canVerify, true);

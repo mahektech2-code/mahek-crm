@@ -6,7 +6,7 @@
  * it is the ERP's answer, reshaped into what one phone screen needs.
  * ------------------------------------------------------------------------- */
 
-export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc";
+export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots";
 export type Proc = "mixing" | "filling" | "packing" | "dispatch";
 export const PROCS: Proc[] = ["mixing", "filling", "packing", "dispatch"];
 
