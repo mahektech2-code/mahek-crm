@@ -442,6 +442,10 @@ export const LR_PICK_MAX = 10;
 
 /** The most batches one mixing job can hold — Give a task, Start a mixing batch and the batch sheet alike. */
 export const MIX_BATCH_MAX = 10;
+/** The fewest: half a batch. Mahek mixes part batches (Dec 2026). */
+export const MIX_BATCH_MIN = 0.5;
+/** Batches go in quarters — 0.5, 0.75, 1, 1.25 … 10. The − / + buttons move by this. */
+export const MIX_BATCH_STEP = 0.25;
 
 export type LrBatchSave =
   | { ok: true; ids: string[]; stored: number; already: number; refused: number; reading: boolean; msg: string; recent: LrRecent[] }

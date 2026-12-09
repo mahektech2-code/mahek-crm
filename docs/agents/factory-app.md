@@ -93,8 +93,8 @@ through a supervisor's Give a task, so a mixing worker with a recipe in the
 ERP and nobody to type it in had an empty Home and no way to start. "Start a
 mixing batch" on his Home (`startsOwnBatch` in `rules.ts`: a non-supervisor
 with mixing among his departments) picks a base that HAS a recipe and how
-many batches (up to `MIX_BATCH_MAX`, 10 — the same ceiling Give a task and
-the batch sheet use); `startMixingBatch` in `head.ts` checks the recipe again (an
+many batches (0.5 to `MIX_BATCH_MAX`, 10, in quarters — the same range Give
+a task and the batch sheet use); `startMixingBatch` in `head.ts` checks the recipe again (an
 active formulation with a line above 0 L), makes the same `factory_tasks` row
 Give a task makes — the standing mixing crew, with HIM in charge — and the job
 opens straight into its batch sheet. It posts through the ERP's SFG form like
@@ -180,14 +180,26 @@ There is no "How much was made" step any more: the batch made what was poured
 draft from an older page that carries `out` is still read with it. The Saved
 screen has no Print QR label button.
 
+**A MIXING JOB CAN BE PART BATCHES, IN QUARTERS.** Mahek mixes 1.5 and 2.5
+batches (Dec 2026), so the count runs 0.5, 0.75, 1 … 9.75, 10 everywhere it is
+set — Start, Give a task, the job's first step. −/+ move a quarter
+(`stepBatches`), the pad takes a point, and a typed count snaps to the nearest
+quarter (`clampBatches`); `mixBatchesProblem` is the one rule, on the phone and
+at the server (`assignTask`, `startMixingBatch`, `stepCheck`). The ERP's SFG
+batch already stored `numeric(10,2)` and took a fraction; the factory's own
+`factory_tasks.batches` was an integer and is `double precision` from 0403, the
+repo's rule for a quantity that takes a fraction. Every other factory count —
+cans, boxes, drums — stays whole.
+
 **THE BATCH COUNT IS ON A MIXING JOB'S FIRST STEP.** "Number of batches", −/+
-or typed, 1 to `MIX_BATCH_MAX`, under the batch sheet on the Product step. It
+or typed, `MIX_BATCH_MIN` (0.5) to `MIX_BATCH_MAX` (10) in steps of
+`MIX_BATCH_STEP` (0.25), under the batch sheet on the Product step. It
 was a field of the "How much was made" step, and when that step went (Oct 2026)
 the count went with it: for two months a job stayed at the count it was given
 or started with, and the floor read the 10-batch feature as missing. Changing
 it changes what each material needs (`rmTotals` is `per × batches`). The count
 is checked by `stepCheck(…, "identify")` with `mixBatchesProblem`, so the
-server refuses 0, a fraction or 11 before posting, and the job's
+server refuses 0, 1.3 or 11 before posting, and the job's
 `factory_tasks.batches` is rewritten from the draft when it is saved — the job
 card and the head's plan figures read that column. `mixDeviation` measures
 `mixMade` (what was poured), not `out` alone: with `out` never set the yield

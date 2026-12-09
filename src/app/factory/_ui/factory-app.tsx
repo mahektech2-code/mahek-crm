@@ -22,6 +22,7 @@ import {
   mixDeviation,
   mayCancelTask,
   clampBatches,
+  stepBatches,
   CANCEL_REASONS,
   mixMade,
   nf,
@@ -55,7 +56,7 @@ import {
   type ScanPurpose,
   type ScanResult,
 } from "@/lib/factory/rules";
-import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team } from "@/lib/factory/types";
+import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team } from "@/lib/factory/types";
 import { clock12, clockText, dayLine, hhmm } from "@/lib/factory/time";
 import { addDays } from "@/lib/business-date";
 import type { Me } from "@/lib/actions/factory";
@@ -3571,11 +3572,11 @@ export class FactoryApp extends Component<Props, State> {
           l: "Number of batches",
           v: d.batches ?? t.batches ?? 1,
           unit: (d.batches ?? t.batches ?? 1) > 1 ? "batches" : "batch",
-          open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches ?? t.batches ?? 1, max: MIX_BATCH_MAX, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }),
+          open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches ?? t.batches ?? 1, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }),
           step: true,
-          minus: () => this.setD((z) => { z.batches = clampBatches((z.batches ?? 1) - 1); }),
-          plus: () => this.setD((z) => { z.batches = clampBatches((z.batches ?? 1) + 1); }),
-          sub: "Up to " + MIX_BATCH_MAX + ". The materials change with it.",
+          minus: () => this.setD((z) => { z.batches = stepBatches(z.batches, -1); }),
+          plus: () => this.setD((z) => { z.batches = stepBatches(z.batches, 1); }),
+          sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + ". The materials change with it.",
         })}
         {(t.proc === "filling" || t.proc === "packing") && d?.fromLot && <MsgBox m={msg("Started by you from " + d.fromLot + ".", "ok")} />}
         <div style={{ fontSize: "19px", fontWeight: 700, textAlign: "center", marginTop: "4px" }}>{T.isRight}</div>
@@ -3691,7 +3692,7 @@ export class FactoryApp extends Component<Props, State> {
       const { exp, dev, over } = mixDeviation(db, t, d);
       const inp = (d.rm ?? []).reduce((a, r) => a + (r.qty || 0), 0);
       fields.push(
-        { l: "Number of batches", v: d.batches ?? null, unit: (d.batches ?? 1) > 1 ? "batches" : "batch", open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches, max: MIX_BATCH_MAX, set: (v) => this.setD((z) => { z.batches = v; }) }), step: true, minus: () => this.setD((z) => { z.batches = Math.max(1, (z.batches ?? 1) - 1); }), plus: () => this.setD((z) => { z.batches = Math.min(MIX_BATCH_MAX, (z.batches ?? 1) + 1); }) },
+        { l: "Number of batches", v: d.batches ?? null, unit: (d.batches ?? 1) > 1 ? "batches" : "batch", open: () => this.openKp({ l: "Number of batches", unit: "", v: d.batches, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setD((z) => { z.batches = clampBatches(v); }) }), step: true, minus: () => this.setD((z) => { z.batches = stepBatches(z.batches, -1); }), plus: () => this.setD((z) => { z.batches = stepBatches(z.batches, 1); }) },
         { l: "Litres made", v: d.out ?? null, unit: "L", open: () => this.openKp({ l: "How many litres of " + sf.short + " base were made?", unit: "L", v: d.out, max: Math.min(Math.round(exp * 1.2), Math.max(inp, 1)), maxL: inp && exp * 1.2 > inp ? "More than you poured (" + nf(inp) + " L). Check the tank again." : "Too much. Check the tank again.", quick: [{ l: nf(exp) + " L", v: exp }], set: (v) => this.setD((z) => { z.out = v; }) }), sub: "Read the tank gauge after mixing." },
       );
       info.push(infoCard("Expected", nf(exp) + " L"), infoCard("Materials poured", nf(inp) + " L"), infoCard("Difference", d.out ? (dev >= 0 ? "+" : "") + dev.toFixed(1) + "%" : "—", over), infoCard("Allowed", "±" + sf.tol + "%"));
@@ -4902,7 +4903,7 @@ export class FactoryApp extends Component<Props, State> {
         {problem && <MsgBox m={msg(problem, "warn")} />}
       </>
     );
-    return out("Your recipe", "Litres for 1 batch" + (nb > 1 ? " — you are making " + nb + " batches" : "") + ". Your supervisor will see that you changed the recipe.", body, [
+    return out("Your recipe", "Litres for 1 batch" + (nb !== 1 ? " — you are making " + nb + " batches" : "") + ". Your supervisor will see that you changed the recipe.", body, [
       { l: "Cancel", run: close, style: { ...btn("s", 58), flex: 1 } },
       { l: "Use this recipe", run: use, style: { ...btn(problem ? "off" : "p", 58), flex: 2 } },
     ]);
@@ -5092,7 +5093,7 @@ export class FactoryApp extends Component<Props, State> {
         </div>
         {!bases.length && <MsgBox m={msg("No base has a recipe in the ERP yet. Ask the office to add one in ERP → Recipes.", "warn")} />}
         <div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-          <button onClick={() => this.openKp({ l: "How many batches?", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, set: (v) => this.setState({ sheet: { type: "start" }, asg: { ...a, qty: v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
+          <button onClick={() => this.openKp({ l: "How many batches?", sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + " — 1.5 is one and a half.", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, decimals: true, set: (v) => this.setState({ sheet: { type: "start" }, asg: { ...a, qty: clampBatches(v) } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
             <span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</span>
             <span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " batches"}</span>
             <span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</span>
@@ -5140,7 +5141,7 @@ export class FactoryApp extends Component<Props, State> {
         {!items.length && <MsgBox m={msg("Nothing is set up for this work in the ERP yet.", "warn")} />}
         {g("Due by", 4, ["12:00", "14:00", "16:00", "18:00"].map((d) => ({ k: d, l: clock12(d), on: a.due === d, pick: () => set({ due: d }), extra: { height: "48px" } })))}
         <div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-          <button onClick={() => this.openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, set: (v) => this.setState({ sheet: { type: "assign" }, asg: { ...this.state.asg!, qty: v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
+          <button onClick={() => this.openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, decimals: a.proc === "mixing", ...(a.proc === "mixing" ? { sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + "." } : {}), set: (v) => this.setState({ sheet: { type: "assign" }, asg: { ...this.state.asg!, qty: a.proc === "mixing" ? clampBatches(v) : v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
             <span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</span>
             <span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " " + unit}</span>
             <span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</span>

@@ -9,8 +9,8 @@ import { fgLots, sfgLots } from "@/lib/erp/stock";
 import { getConfig } from "@/lib/config/store";
 import { err, okVoid, ok, type Result } from "@/lib/result";
 import type { Proc, Team } from "./types";
-import { MIX_BATCH_MAX, PROCS } from "./types";
-import { CANCEL_REASONS, emptyBoxShort, FILL_FROM_LOT_MAX, mayCancelTask, PACK_FROM_LOT_MAX, packBatchPlan } from "./rules";
+import { PROCS } from "./types";
+import { CANCEL_REASONS, emptyBoxShort, FILL_FROM_LOT_MAX, mayCancelTask, mixBatchesProblem, PACK_FROM_LOT_MAX, packBatchPlan } from "./rules";
 import { contextFor, emptyBoxesAt, erpCtxFor, factoryAudit, nextTaskId, nowHM, openPackBatches, teamDefaults, worksOn, writeTeam, type FactoryCtx } from "./server";
 import { submitJob } from "./post";
 
@@ -46,8 +46,12 @@ export async function assignTask(fc: FactoryCtx, a: { proc: Proc; item: string; 
   if (!PROCS.includes(a.proc) || a.proc === "dispatch") return err("Loading jobs come from the ERP's orders.", "validation");
   if (outOfScope(fc, a.proc)) return err(notYours(fc), "not_permitted");
   if (!HHMM.test(a.due)) return err("Choose when it is due.", "validation");
-  const qty = Math.floor(Number(a.qty));
-  if (!(qty > 0) || (a.proc === "mixing" ? qty > MIX_BATCH_MAX : qty > 5000)) return err("Enter how many, more than 0.", "validation");
+  /* Mixing counts batches in quarters (0.5 to 10); everything else counts whole cans, boxes or drums. */
+  const qty = a.proc === "mixing" ? Number(a.qty) : Math.floor(Number(a.qty));
+  if (a.proc === "mixing") {
+    const why = mixBatchesProblem(qty);
+    if (why) return err(why + ".", "validation");
+  } else if (!(qty > 0) || qty > 5000) return err("Enter how many, more than 0.", "validation");
 
   /* The item has to be something the ERP can make here — the formula is the
      approved batch sheet and is never edited from a phone. */
@@ -102,8 +106,9 @@ async function insertTask(fc: FactoryCtx, a: { proc: Proc; item: string; qty: nu
  */
 export async function startMixingBatch(fc: FactoryCtx, a: { item: string; qty: number }): Promise<Result<{ id: string }>> {
   if (!worksOn(fc, "mixing")) return err("Starting a batch is for the mixing team.", "not_permitted");
-  const qty = Math.floor(Number(a.qty));
-  if (!(qty > 0) || qty > MIX_BATCH_MAX) return err(`Enter how many batches, 1 to ${MIX_BATCH_MAX}.`, "validation");
+  const qty = Number(a.qty);
+  const why = mixBatchesProblem(qty);
+  if (why) return err(why + ".", "validation");
   const [r] = await q(sql`
     select 1 from erp_recipes r join product_formulations f on f.id = r.formulation_id
      where r.formulation_id = ${a.item} and f.active and r.qty_per_batch > 0 and r.retired_at is null limit 1`);

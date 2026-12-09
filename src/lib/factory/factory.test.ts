@@ -1572,30 +1572,33 @@ describe("signing in", () => {
 });
 
 describe("a mixing job's batch count", () => {
-  test("the count changed inside the job is what the ERP gets and what the job keeps", async () => {
+  test("a part batch (1.5) changed inside the job is what the ERP gets and what the job keeps; 0 and 1.3 are refused", async () => {
     const { fc: anil, data } = await as("anil");
     const nc = Object.keys(data.sfg).find((k) => data.sfg[k].short === "NC")!;
-    const made = await startMixingBatch(anil, { item: nc, qty: 1 });
-    assert.ok(made.ok);
+    assert.equal((await startMixingBatch(anil, { item: nc, qty: 1.1 })).ok, false, "not on the quarter grid");
+    const made = await startMixingBatch(anil, { item: nc, qty: 0.75 });
+    assert.ok(made.ok, JSON.stringify(made));
     const { data: now } = await as("anil");
     const t = now.tasks.find((x) => x.id === (made.ok ? made.data.id : ""))!;
     /* Last in the file, and small: the drums are the seed's, shared with every test before it.
-       His own recipe of 10 L of the fullest material keeps it to 20 L for two batches. */
+       His own recipe of 10 L of the fullest material keeps it to 15 L for one and a half batches. */
     const fullest = Object.values(now.lots).filter((l) => l.type === "rm" && l.loc === now.loc && l.status === "ok").sort((x, y) => y.avail - x.avail)[0];
-    assert.ok(fullest && fullest.avail >= 20, "the seed still has a drum with 20 L in it");
+    assert.ok(fullest && fullest.avail >= 15, "the seed still has a drum with 15 L in it");
     const d: Draft = {
       team: { ...JSON.parse(JSON.stringify(t.team)), op: t.team.op ?? floor.users.rakesh.id }, down: false, downR: null, downMin: null, out: null,
-      batches: 2, ownRecipe: true, rm: [{ item: fullest.item, per: 10, lot: fullest.code, qty: 20 }],
+      batches: 1.5, ownRecipe: true, rm: [{ item: fullest.item, per: 10, lot: fullest.code, qty: 15 }],
     };
-    const refused = await submitJob(anil, sub(t, { ...d, batches: 0 }));
-    assert.equal(refused.kind, "failed");
-    assert.equal((refused as { step: string | null }).step, "identify", "a count of 0 goes back to the first step");
+    for (const bad of [0, 1.3]) {
+      const refused = await submitJob(anil, sub(t, { ...d, batches: bad }));
+      assert.equal(refused.kind, "failed");
+      assert.equal((refused as { step: string | null }).step, "identify", `a count of ${bad} goes back to the first step`);
+    }
 
     const r = await submitJob(anil, sub(t, d));
     assert.equal(r.kind, "done", JSON.stringify(r));
-    const [erp] = await q<{ batches: number }>(sql`select batches::int from erp_sfg_lines where lot_code = ${(r as { label: { code: string } }).label.code} limit 1`);
-    assert.equal(erp.batches, 2, "the ERP batch is two batches");
+    const [erp] = await q<{ batches: number }>(sql`select batches::float8 as batches from erp_sfg_lines where lot_code = ${(r as { label: { code: string } }).label.code} limit 1`);
+    assert.equal(erp.batches, 1.5, "the ERP batch is one and a half batches");
     const [job] = await q<{ batches: number }>(sql`select batches from factory_tasks where id = ${t.id}`);
-    assert.equal(job.batches, 2, "and so is the job, for the plan figures");
+    assert.equal(job.batches, 1.5, "and so is the job, for the plan figures");
   });
 });

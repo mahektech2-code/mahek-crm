@@ -510,7 +510,7 @@ async function finish(fc: FactoryCtx, sub: Submission, live: FactoryData, t: Tas
       update factory_tasks set status = 'done', out = ${JSON.stringify({ ...outRow, ...extra })}::jsonb, done_at = now(),
              /* The count the worker settled on in the job, not the one it was
                 given with: the plan figures and the job card read this column. */
-             batches = coalesce(${t.proc === "mixing" ? (d.batches ?? t.batches ?? 1) : null}::int, batches)
+             batches = coalesce(${t.proc === "mixing" ? (d.batches ?? t.batches ?? 1) : null}::double precision, batches)
        where id = ${t.id}`);
     await writeTeam(tx, t.id, d.team, fc.user.id);
     if (d.down && d.downR && d.downMin)

@@ -11,7 +11,7 @@
  * Xylene", not an error code.
  * ------------------------------------------------------------------------- */
 import type { Draft, FactoryData, Lot, Proc, RmLine, Task } from "./types";
-import { CHECK_ITEMS, LORRY_STEPS, MIX_BATCH_MAX, STEPS } from "./types";
+import { CHECK_ITEMS, LORRY_STEPS, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, STEPS } from "./types";
 
 export const nf = (n: number | null | undefined) => Number(n || 0).toLocaleString("en-IN");
 
@@ -337,17 +337,29 @@ export function firstBlockedStep(db: FactoryData, t: Task, d: Draft): { step: st
   return null;
 }
 
-/** Why a mixing job's batch count cannot be used, or null: a whole number from 1 to `MIX_BATCH_MAX`. The phone's step and the server's check say the same sentence. */
+/** Whether a count sits on the quarter-batch grid (0.5, 0.75, 1 …), allowing for floating-point dust. */
+const onBatchGrid = (v: number) => Math.abs(v / MIX_BATCH_STEP - Math.round(v / MIX_BATCH_STEP)) < 1e-9;
+
+/**
+ * Why a mixing job's batch count cannot be used, or null: `MIX_BATCH_MIN` to
+ * `MIX_BATCH_MAX` in steps of `MIX_BATCH_STEP` — 0.5, 0.75, 1 … 9.75, 10. The
+ * phone's step and the server's check say the same sentence.
+ */
 export function mixBatchesProblem(n: unknown): string | null {
   const v = typeof n === "number" ? n : Number(n);
-  return Number.isInteger(v) && v >= 1 && v <= MIX_BATCH_MAX ? null : "Choose 1 to " + MIX_BATCH_MAX + " batches";
+  return Number.isFinite(v) && v >= MIX_BATCH_MIN && v <= MIX_BATCH_MAX && onBatchGrid(v)
+    ? null
+    : "Choose " + MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + " batches, in steps of " + MIX_BATCH_STEP;
 }
 
-/** A batch count moved by a − or + press, or typed: kept to whole batches from 1 to `MIX_BATCH_MAX`. */
+/** A batch count typed, or moved by a − or + press: put on the quarter grid, from `MIX_BATCH_MIN` to `MIX_BATCH_MAX`. */
 export function clampBatches(n: number | null | undefined): number {
-  const v = Math.round(Number(n ?? 1));
-  return Number.isFinite(v) ? Math.min(MIX_BATCH_MAX, Math.max(1, v)) : 1;
+  const v = Math.round(Number(n ?? 1) / MIX_BATCH_STEP) * MIX_BATCH_STEP;
+  return Number.isFinite(v) ? Math.min(MIX_BATCH_MAX, Math.max(MIX_BATCH_MIN, v)) : 1;
 }
+
+/** One press of − (dir -1) or + (dir 1) on a batch count. */
+export const stepBatches = (n: number | null | undefined, dir: 1 | -1): number => clampBatches(Number(n ?? 1) + dir * MIX_BATCH_STEP);
 
 /**
  * Litres a batch was expected to make, and how far the actual is from it, in percent.

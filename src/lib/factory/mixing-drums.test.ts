@@ -68,16 +68,18 @@ test("a formulation with no recipe rows expects nothing, and the difference is n
 });
 
 test("the batch count is whole batches from 1 to MIX_BATCH_MAX, on the step and on the server", async () => {
-  const { clampBatches, mixBatchesProblem } = await import("./rules");
-  const { MIX_BATCH_MAX } = await import("./types");
-  assert.equal(mixBatchesProblem(1), null);
-  assert.equal(mixBatchesProblem(MIX_BATCH_MAX), null);
+  const { clampBatches, mixBatchesProblem, stepBatches } = await import("./rules");
+  const { MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP } = await import("./types");
+  assert.deepEqual([MIX_BATCH_MIN, MIX_BATCH_STEP, MIX_BATCH_MAX], [0.5, 0.25, 10], "half a batch to ten, in quarters");
+  for (const ok of [0.5, 0.75, 1, 1.25, 1.5, 2.5, 9.75, 10, "1.5"]) assert.equal(mixBatchesProblem(ok), null, `takes ${String(ok)}`);
   assert.equal(mixBatchesProblem("4"), null, "an older page sends numbers as text");
-  for (const bad of [0, -1, 1.5, MIX_BATCH_MAX + 1, Number.NaN, "x"]) assert.ok(mixBatchesProblem(bad), `refuses ${String(bad)}`);
-  assert.deepEqual([clampBatches(0), clampBatches(11), clampBatches(null), clampBatches(3.6)], [1, MIX_BATCH_MAX, 1, 4]);
+  for (const bad of [0, 0.25, -1, 1.1, 1.3, 10.25, 11, Number.NaN, "x"]) assert.ok(mixBatchesProblem(bad), `refuses ${String(bad)}`);
+  assert.deepEqual([clampBatches(0), clampBatches(11), clampBatches(null), clampBatches(1.3), clampBatches(1.4), clampBatches(2.5)], [0.5, 10, 1, 1.25, 1.5, 2.5], "typed counts snap to the nearest quarter");
+  assert.deepEqual([stepBatches(1, 1), stepBatches(1, -1), stepBatches(0.5, -1), stepBatches(10, 1), stepBatches(null, 1)], [1.25, 0.75, 0.5, 10, 1.25], "− and + move a quarter, held to 0.5 – 10");
   const mix = { proc: "mixing", batches: 1 } as Task;
   assert.equal(stepCheck(db, mix, { ...draft([]), batches: 4 }, "identify"), "", "four batches go on");
-  assert.equal(stepCheck(db, mix, { ...draft([]), batches: 0 }, "identify"), "Choose 1 to " + MIX_BATCH_MAX + " batches");
+  assert.equal(stepCheck(db, mix, { ...draft([]), batches: 1.5 }, "identify"), "", "one and a half goes on");
+  assert.equal(stepCheck(db, mix, { ...draft([]), batches: 0 }, "identify"), "Choose 0.5 to " + MIX_BATCH_MAX + " batches, in steps of 0.25");
   assert.equal(stepCheck(db, { proc: "filling" } as Task, draft([]), "identify"), "", "only mixing counts batches");
 });
 
