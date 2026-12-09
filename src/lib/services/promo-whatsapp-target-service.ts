@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/db";
 import { customers } from "@/db/schema";
-import { promoWhatsappTargetWhere } from "@/lib/promo-feed-sql";
+import { PROMO_KIND, promoWhatsappTargetWhere } from "@/lib/promo-feed-sql";
 import { shapeWhatsappTarget, type NormalizeOptions, type PromoWhatsappTarget } from "@/lib/promo-whatsapp-target";
 
 /* ---------------------------------------------------------------------------
@@ -18,7 +18,7 @@ import { shapeWhatsappTarget, type NormalizeOptions, type PromoWhatsappTarget } 
 
 const TARGET_COLUMNS = {
   id: customers.id,
-  kind: customers.kind,
+  kind: PROMO_KIND,
   leadStage: customers.leadStage,
   leadArchived: customers.leadArchived,
   deletedAt: customers.deletedAt,

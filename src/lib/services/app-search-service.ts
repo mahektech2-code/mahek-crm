@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { isLeadSql } from "@/lib/lead-identity";
 import { listUserModules } from "@/lib/access";
 import { resolveScope, scopedToUsers, scopedUserIds } from "@/lib/access-control";
 import { money, phoneDisplay, shortDate } from "@/lib/format";
@@ -146,9 +147,12 @@ export async function crmSearch(userId: string, q: string): Promise<SearchHit[]>
 
   const hits: SearchHit[] = [];
   for (const c of cust) {
-    const lead = c.kind === "lead";
+    /* The mark first: a third-party shop is `kind = 'lead'` underneath, and
+       typing it "Lead" — and opening it on the lead desk — gave one shop two
+       identities in one search box. */
+    const lead = c.kind === "lead" && !c.thirdParty;
     hits.push({
-      kind: lead ? "Lead" : c.thirdParty ? "Third party" : "Customer",
+      kind: c.thirdParty ? "Third party" : lead ? "Lead" : "Customer",
       name: c.name,
       meta: [
         c.city,
@@ -223,7 +227,8 @@ export async function salesSearch(userId: string, q: string): Promise<SearchHit[
     ? await db.execute<{ id: string; name: string; city: string | null; stage: string | null; owner: string | null }>(sql`
         select c.id, c.name, c.city, c.lead_stage as stage, u.name as owner
           from customers c left join users u on u.id = c.owner_id
-         where c.kind = 'lead'
+         -- A lead by the one rule: a third-party or converted shop is not one.
+         where ${isLeadSql("c")}
            and (c.name ilike ${like} or coalesce(c.contact_person, '') ilike ${like}
                 ${digits.length >= 4 ? sql`or c.phone like ${"%" + digits + "%"}` : sql``})
            ${leadsVisible(scope)}

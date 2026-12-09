@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openLead } from "@/lib/lead-action-window";
 import { APP_TIMEZONE } from "@/lib/business-date";
 
 /* ---------------------------------------------------------------------------
@@ -100,8 +101,9 @@ export async function personCard(userId: string, windowMinutes: number): Promise
         where d.user_id = ${userId} and d.active order by d.bound_at desc nulls last limit 1) as "handset",
       (select count(*)::int from customers c where c.back_office_am_id = ${userId} and c.kind <> 'lead') as "backOffice",
       (select count(*)::int from customers c where c.sales_am_id = ${userId} and c.kind <> 'lead') as "salesBook",
-      (select count(*)::int from customers c where c.owner_id = ${userId} and c.kind = 'lead'
-        and coalesce(c.lead_stage::text, '') not in ('won', 'lost')) as "openLeads",
+      -- Open leads by the one rule, so the card agrees with the leads lists:
+      -- a third-party or converted shop he still owns is not his lead work.
+      (select count(*)::int from customers c where c.owner_id = ${userId} and ${openLead("c")}) as "openLeads",
       (select count(*)::int from tasks t where t.assignee_id = ${userId} and t.status <> 'done' and t.status <> 'missed') as "openTasks",
       right(regexp_replace(coalesce(e.personal_mobile, ''), '\D', '', 'g'), 4) as "otpLast4",
       e.office_name as "office"

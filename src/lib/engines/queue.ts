@@ -1070,6 +1070,10 @@ function outcomeWindow(
  */
 function funnelHold(c: QueueCandidate): string | null {
   if (!c.leadSalesType) return null;
+  /* A third-party shop keeps its old sales type as history, but the funnel no
+     longer works it (`everALead`), so holding it here as "on the lead funnel"
+     would leave nobody calling it at all. */
+  if (c.thirdParty) return null;
   return `On the sales team's lead funnel (${salesTypeLabel(c.leadSalesType)}) - they are asking for the order, so the Call Log does not`;
 }
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS } from '../db/schema';
+import { leadCustomerClause } from './lead-query';
 
 /**
  * THE READS BEHIND A DAY THAT IS NOT TODAY, against a REAL SQLite carrying the
@@ -30,9 +31,7 @@ const STOPS_FOR_DAY = `SELECT s.customerId FROM journey_stops s
       WHERE d.id = ? ORDER BY s.seq`;
 const PICKED_IDS = 'SELECT pickedIds FROM journey_days WHERE id = ?';
 const SHOP_FACTS = `c.name, c.area, c.city, c.kind, c.thirdParty,
-            (EXISTS (SELECT 1 FROM leads l WHERE l.id = c.id AND l.archived = 0
-              AND COALESCE(l.funnelStage, '') <> 'won' AND COALESCE(l.stage, '') <> 'Converted')
-             AND COALESCE(c.kind, 'lead') <> 'customer') AS isLead`;
+            ${leadCustomerClause('c')} AS isLead`;
 
 /* The same three steps `pickedFor` takes, in its order. */
 function pickedFor(db: DatabaseSync, id: string): string[] {

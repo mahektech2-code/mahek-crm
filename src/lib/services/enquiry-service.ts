@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 
 import { requireUser } from "@/lib/auth";
+import { leadOrCustomerSql } from "@/lib/lead-identity";
 import { listUserApps } from "@/lib/access";
 import { levelInApp } from "@/lib/access-control";
 import { monthKey, monthWindowSql } from "@/lib/business-date";
@@ -537,7 +538,7 @@ export type EnquiryDetail = {
   customerName: string | null;
   customerPhone: string | null;
   customerCity: string | null;
-  /** `lead` while the linked account has never ordered — the desk's own word for what it is. */
+  /** `lead` while the linked account is still a lead by `isLeadSql` — the desk's own word for what it is. */
   customerKind: string | null;
   /** Who owns the linked lead, so an enquiry turned into a lead says whether anybody has it yet. */
   customerOwnerName: string | null;
@@ -568,7 +569,10 @@ export async function getEnquiry(enquiryId: string): Promise<EnquiryDetail | nul
       customerName: customers.name,
       customerPhone: customers.phone,
       customerCity: customers.city,
-      customerKind: customers.kind,
+      /* `lead` only while the ONE rule says it is still one: an enquiry linked
+         to a shop since marked third-party, or converted, must not keep
+         offering "Open on the Calling desk" for a lead nobody works. */
+      customerKind: sql<"lead" | "customer" | null>`case when ${customers.id} is null then null else ${leadOrCustomerSql("customers")} end`,
       customerOwnerName: sql<string | null>`(select name from users where users.id = customers.owner_id)`,
     })
     .from(enquiries)

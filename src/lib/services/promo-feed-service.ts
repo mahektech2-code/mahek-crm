@@ -18,6 +18,7 @@ import {
 import {
   COUNT,
   DISPLAY_OWNER_ID,
+  PROMO_KIND,
   promoAccountManager,
   promoDistrict,
   promoOrderBy,
@@ -50,7 +51,7 @@ import {
 /** The one columns list every read of a record uses, so a record by id is exactly a record in the list. */
 const RECORD_COLUMNS = {
   id: customers.id,
-  kind: customers.kind,
+  kind: PROMO_KIND,
   name: customers.name,
   companyName: customers.companyName,
   contactPerson: customers.contactPerson,
@@ -171,13 +172,14 @@ export async function promoFacets(query: PromoFacetsQuery): Promise<PromoFacets>
     db
       .select({ value: customers.leadStage, count: COUNT })
       .from(customers)
-      .where(and(where, eq(customers.kind, "lead"), isNotNull(customers.leadStage)))
+      // lead-identity-ok: PROMO_KIND is leadOrCustomerSql, the one rule (third party, converted) already applied
+      .where(and(where, sql`${PROMO_KIND} = 'lead'`, isNotNull(customers.leadStage)))
       .groupBy(customers.leadStage)
       .orderBy(asc(customers.leadStage)),
     db
       .select({ value: customers.status, count: COUNT })
       .from(customers)
-      .where(and(where, eq(customers.kind, "customer")))
+      .where(and(where, sql`${PROMO_KIND} = 'customer'`))
       .groupBy(customers.status)
       .orderBy(asc(customers.status)),
   ]);

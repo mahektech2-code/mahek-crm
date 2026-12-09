@@ -8,7 +8,7 @@ import { NOTHING_RECORDED, type OrderProducts } from "../order-lines";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
 import { leadsVisible, managerScope } from "./sales-service";
 import { commitmentRecordedSql, confirmedCommitmentSql } from "../lead-commitment";
-import { notConverted, openLead } from "../lead-action-window";
+import { everALead, notConverted, openLead } from "../lead-action-window";
 import { rawStagesOf } from "../lead-display";
 
 /* Every stored rung the record draws as Negotiation — derived from the
@@ -346,7 +346,9 @@ export async function commitments(
          go past. */
       ${sql.raw(commitmentRecordedSql("customers"))}
       and customers.lead_archived = false
-      and customers.lead_stage is not null
+      -- Converted leads stay (the Converted view is made of them); a
+      -- third-party shop does not — it is a customer somebody else bills.
+      and ${everALead("customers")}
       and customers.lead_stage <> 'lost'
       and customers.deleted_at is null
       ${leadsVisible(scope, "customers.owner_id")}

@@ -372,11 +372,12 @@ function MonthPicker({ base, month }: { base: string; month: string }) {
 type View = "lines" | "customer" | "product";
 
 function grouped(bill: Pick<FreightBillView, "shares">, by: View) {
-  if (by === "lines") return bill.shares.map((s) => ({ key: s.orderId, invoiceDate: s.invoiceDate, a: s.customer, b: `Order ${s.orderNo}${s.billNo ? ` · ${s.billNo}` : ""}`, c: s.product, litres: s.litres, amount: s.amountPaise }));
-  const m = new Map<string, { key: string; invoiceDate?: string | null; a: string; b: string; c: string; litres: number; amount: number; n: number }>();
+  if (by === "lines") return bill.shares.map((s) => ({ key: s.orderId, invoiceDate: s.invoiceDate, a: s.customer, b: `Order ${s.orderNo}${s.billNo ? ` · ${s.billNo}` : ""}`, c: s.product, cans: s.cans, litres: s.litres, amount: s.amountPaise }));
+  const m = new Map<string, { key: string; invoiceDate?: string | null; a: string; b: string; c: string; cans: number; litres: number; amount: number; n: number }>();
   for (const s of bill.shares) {
     const k = by === "customer" ? s.customerId : s.product;
-    const g = m.get(k) ?? { key: k, a: by === "customer" ? s.customer : s.product, b: "", c: "", litres: 0, amount: 0, n: 0 };
+    const g = m.get(k) ?? { key: k, a: by === "customer" ? s.customer : s.product, b: "", c: "", cans: 0, litres: 0, amount: 0, n: 0 };
+    g.cans += s.cans;
     g.litres += s.litres;
     g.amount += s.amountPaise;
     g.n += 1;
@@ -398,6 +399,7 @@ function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "
             <Th>{by === "product" ? "Product" : "Customer"}</Th>
             <Th>{by === "lines" ? "Order" : "Lines"}</Th>
             {by === "lines" ? <Th>Product</Th> : null}
+            <Th align="right">No. of Cans</Th>
             <Th align="right">Litres</Th>
             <Th align="right">Rate / L</Th>
             <Th align="right">Transport expense</Th>
@@ -412,6 +414,7 @@ function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "
                 {showDate ? <span className="block text-meta text-muted">Invoice date {r.invoiceDate ? fd(r.invoiceDate) : "—"}</span> : null}
               </Td>
               {by === "lines" ? <Td>{r.c}</Td> : null}
+              <Td align="right">{nf(r.cans)}</Td>
               <Td align="right">{nf(r.litres)}</Td>
               <Td align="right">{perLitre(r.amount, r.litres)}</Td>
               <Td align="right" className="font-medium">
@@ -425,6 +428,7 @@ function SplitTable({ bill, by, dated = false }: { bill: Pick<FreightBillView, "
             <Td>{by === "lines" ? plural(rows.length, "order line") : plural(rows.length, by === "customer" ? "customer" : "product")}</Td>
             <Td />
             {by === "lines" ? <Td /> : null}
+            <Td align="right">{nf(bill.shares.reduce((a, s) => a + s.cans, 0))}</Td>
             <Td align="right">{nf(bill.litres)}</Td>
             <Td align="right">{perLitre(bill.amountPaise, bill.litres)}</Td>
             <Td align="right">{inr(bill.shares.reduce((a, s) => a + s.amountPaise, 0))}</Td>
@@ -1446,7 +1450,7 @@ function AddBillDialog({
     shares: preview?.ok
       ? preview.rows.map((r) => {
           const l = picked.find((x) => x.orderId === r.id)!;
-          return { orderId: l.orderId, orderNo: l.orderNo, billNo: l.billNo, customer: l.customer, customerId: l.customerId, product: l.product, litres: r.litres, amountPaise: r.amountPaise };
+          return { orderId: l.orderId, orderNo: l.orderNo, billNo: l.billNo, customer: l.customer, customerId: l.customerId, product: l.product, cans: l.cans, litres: r.litres, amountPaise: r.amountPaise };
         })
       : [],
     amountPaise: paise ?? 0,

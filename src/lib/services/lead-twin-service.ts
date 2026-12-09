@@ -60,7 +60,7 @@ const reasonOf = (t: LeadTwin) =>
 export async function findLeadTwins(): Promise<LeadTwin[]> {
   const rows = await db.execute(sql`
     with folded as (
-      select c.id, c.name, c.city, c.kind, c.created_at,
+      select c.id, c.name, c.city, c.kind, c.third_party, c.created_at,
              upper(btrim(regexp_replace(c.name, '\\s+', ' ', 'g'))) as key
         from customers c
        where c.deleted_at is null
@@ -77,6 +77,10 @@ export async function findLeadTwins(): Promise<LeadTwin[]> {
       from folded l
       join cust on cust.key = l.key
      where l.kind = 'lead'
+       -- A third-party shop is not a lead, whatever its kind says: somebody
+       -- marked it, it is on no calling list, and trashing it would lose who
+       -- bills it. A name it shares with a customer is a person's to read.
+       and not l.third_party
      order by l.name asc
   `);
   return (rows as unknown as LeadTwin[]).map((r) => ({ ...r, leadOrders: Number(r.leadOrders) }));

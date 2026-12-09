@@ -7,6 +7,7 @@ import { conversionFor, type Conversion } from "@/lib/engines/owner-kpis";
 import type { LeadRow } from "@/lib/engines/owner-kpis";
 import { bandOf, displayStageOf, foldStage, TERMINAL_STAGES } from "@/lib/engines/lead-ladder";
 import { OPEN_LEAD } from "@/lib/lead-action-window";
+import { raisedAsLead } from "@/lib/lead-identity";
 import { displayStageLabel, rawStagesOf } from "@/lib/lead-display";
 import { salesTypeLabel, sampleStateLabel, stageSentence, type LeadStage } from "@/lib/lead-labels";
 import { reassignLead } from "@/lib/actions/sales";
@@ -554,7 +555,7 @@ export const provider: SectionProvider = {
         db.execute<{ m: string; n: number }>(sql`
           select to_char(c.created_at at time zone ${TZ}, 'YYYY-MM') as m, count(*)::int as n
             from customers c
-           where (c.kind = 'lead' or c.lead_stage is not null)
+           where ${raisedAsLead("c")}
              and c.created_at >= ${`${keys[0]}-01 00:00:00+05:30`}::timestamptz
            group by 1
         `),

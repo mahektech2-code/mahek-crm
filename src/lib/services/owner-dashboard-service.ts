@@ -7,6 +7,7 @@ import type { BusinessDate, DateRange } from "@/lib/business-date";
 import { monthKey } from "@/lib/business-date";
 import { orderCountsSql } from "@/lib/order-status";
 import { MBOS_EVENT } from "@/lib/timeline";
+import { raisedAsLead } from "@/lib/lead-identity";
 import { creditedToSql } from "@/lib/sales-attribution";
 import { resolveScope, scopedUserIds } from "@/lib/access-control";
 import {
@@ -325,7 +326,7 @@ export async function leadsCreatedIn(
       from customers c
       left join users u on u.id = c.owner_id
       left join first_order f on f.customer_id = c.id
-     where (c.kind = 'lead' or c.lead_stage is not null)
+     where ${raisedAsLead("c")}
        -- A lead in the trash is not one the business generated.
        and c.deleted_at is null
        and c.created_at >= ${w.start} and c.created_at <= ${w.end}

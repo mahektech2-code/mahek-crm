@@ -477,10 +477,12 @@ function ShopChip({
           invoices and shops that have never bought anything, and the three are
           three different calls to make. Silent on a direct customer, because
           that is the ordinary case and a word on every chip is no word at all. */}
-      {c.kind === "lead" ? (
-        <span className="text-muted">lead</span>
-      ) : c.thirdParty ? (
+      {/* The mark first: a third-party shop is `kind = 'lead'` underneath, and
+          calling it a lead here is the one identity a shop must not have. */}
+      {c.thirdParty ? (
         <span className="text-muted">third party</span>
+      ) : c.kind === "lead" ? (
+        <span className="text-muted">lead</span>
       ) : null}
       {showCity && c.city ? <span className="text-muted">{c.city}</span> : null}
       {!c.hasGps ? <span className="text-warn-ink">no pin</span> : null}

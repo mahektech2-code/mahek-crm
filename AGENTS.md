@@ -73,6 +73,9 @@ npm run jobs -- revert-sheet-paid --dry-run
                            # what a default-settled run wrote over the Payment
                            # Status tab's word, and what undoing it gives back
 npm run jobs -- revert-sheet-paid          # undo it, then rebuild the caches
+npm run jobs -- identity-check --dry-run   # one shop, one identity: what it
+                           # would repair and what a person must decide (also
+                           # nightly, writing the repairs)
 npm run jobs -- person-ids-backfill --dry-run
                            # the account ids 0353 added (advances, old petty
                            # cash, complaint salesmen, Locker holders) filled

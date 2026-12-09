@@ -1,6 +1,7 @@
 import { all, newId, one, run } from '../db';
 import { isoDate } from '../lib/format';
 import { accountType } from '../lib/account-label';
+import { leadCustomerClause } from './lead-query';
 import { enqueue } from '../sync/queue';
 import { pickOrigin } from '../engines/route';
 import { haversineMetres } from '../engines/geo';
@@ -738,11 +739,12 @@ export type ShopDay = {
   offRoute: boolean;
 };
 
-/* What kind of account a row is, read the way the Customers tab reads it. */
+/* What kind of account a row is, read the way the Customers tab reads it —
+   `leadCustomerClause` itself rather than a copy. The copy that stood here
+   knew one winning rung of three and not the mark, so a third-party shop or
+   an active distributor read as a lead in the day's journey. */
 const SHOP_FACTS = `c.name, c.area, c.city, c.kind, c.thirdParty,
-            (EXISTS (SELECT 1 FROM leads l WHERE l.id = c.id AND l.archived = 0
-              AND COALESCE(l.funnelStage, '') <> 'won' AND COALESCE(l.stage, '') <> 'Converted')
-             AND COALESCE(c.kind, 'lead') <> 'customer') AS isLead`;
+            ${leadCustomerClause('c')} AS isLead`;
 
 type ShopFacts = {
   name: string | null;

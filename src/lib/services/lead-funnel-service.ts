@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { APP_TIMEZONE, type DateRange } from "../business-date";
 import { isOnTheBookAt, ladderFor } from "../engines/lead-ladder";
 import { notConverted } from "../lead-action-window";
+import { raisedAsLead } from "../lead-identity";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
 import { leadsVisible, managerScope } from "./sales-service";
 
@@ -303,7 +304,7 @@ async function cohortLeads(range: DateRange): Promise<CohortLead[]> {
            c.lead_source as source,
            to_char(c.created_at at time zone ${APP_TIMEZONE}, 'YYYY-MM-DD') as "createdOn"
       from customers c
-     where (c.kind = 'lead' or c.lead_stage is not null)
+     where ${raisedAsLead("c")}
        and c.deleted_at is null
        and c.created_at >= ${w.start}
        and c.created_at < ${w.end}
@@ -579,7 +580,7 @@ export async function allLeadSources(): Promise<Array<{ source: string; leads: n
       from customers c
      where c.lead_source is not null
        and btrim(c.lead_source) <> ''
-       and (c.kind = 'lead' or c.lead_stage is not null)
+       and ${raisedAsLead("c")}
        and c.deleted_at is null
        ${leadsVisible(scope)}
      group by 1
