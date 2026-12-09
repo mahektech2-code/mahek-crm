@@ -1269,6 +1269,7 @@ export const VERBS: Record<string, string> = {
   reverse: "reversed",
   resplit: "split again",
   unpay: "undid the payment of {}",
+  editAmount: "changed the amount of {}",
   /* The logistics desk (erp.logistics.*). */
   atTransport: "marked {} as reached the transporter",
   callAttempt: "logged a call that reached nobody about {}",
