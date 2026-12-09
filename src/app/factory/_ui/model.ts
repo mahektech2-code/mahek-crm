@@ -6,7 +6,7 @@ import type { HistoryDay } from "@/lib/factory/types";
 import type { Lang } from "@/lib/factory/i18n";
 import type { ScanMeta, ScanPurpose, ScanResult } from "@/lib/factory/rules";
 import type { LorryBoard, LorryHalf } from "@/lib/factory/types";
-import type { Draft, FactoryData, Proc, SubmitResult, Task, CheckItem, CheckStage, CountTask, StockSave, QcLot, ReqDept, ReqKit, ReqSave } from "@/lib/factory/types";
+import type { Draft, FactoryData, Proc, SubmitResult, Task, CheckItem, CheckStage, CountTask, StockSave, QcLot, ReqDept, ReqKit, ReqSave, LtKit, LtLot } from "@/lib/factory/types";
 import type { Me, Who } from "@/lib/actions/factory";
 import type { DrumLotView, DrumSaved } from "@/lib/factory/types";
 
@@ -138,6 +138,7 @@ export type State = {
   stock: StockEntry | null;
   /** Quality check: the SFG lots waiting for QC and the one being decided. */
   qc: QcEntry | null;
+  lt: LtEntry | null;
   /** Purchase requirement: the department's items and requirements, and the one being raised. */
   req: ReqEntry | null;
   /** My history: the day being shown and what the server said about it. */
@@ -350,6 +351,26 @@ export type QcEntry = {
   note: string;
   saving: boolean;
   saved: { msg: string; lot: QcLot } | null;
+};
+
+/** Lot testing: ERP → Purchase → Lot testing's queue, the lot open, and the evidence being recorded. Needs the network, like Quality check. */
+export type LtEntry = {
+  loading: boolean;
+  err: { title: string; text: string; fix: string } | null;
+  kit: Extract<LtKit, { ok: true }> | null;
+  tab: "toTest" | "toVerify" | "decided";
+  pick: LtLot | null;
+  /** The evidence as it is being recorded, by field key — photo ids once uploaded, the readings, the smell. */
+  values: Record<string, string>;
+  /** A photo just taken, shown from this phone while and after it uploads: field key → local picture. */
+  local: Record<string, string>;
+  /** The field whose photo is uploading. */
+  uploading: string | null;
+  remark: string;
+  saving: boolean;
+  /** "Not verified" asked once before it is done. */
+  confirmFail: boolean;
+  saved: { title: string; msg: string; tone: "ok" | "bad" } | null;
 };
 
 export function mintCheckKey(): string {

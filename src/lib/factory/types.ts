@@ -554,6 +554,51 @@ export type QcSave =
   | { ok: true; msg: string; lot: QcLot }
   | { ok: false; title: string; text: string; fix: string; test?: string };
 
+/* ---------------------------------------------------------------- lot testing
+ *
+ * The ERP's Purchase → Lot testing on the phone: the same queue (To test ·
+ * To verify · Verified · Failed), the same evidence per test, saved and
+ * decided by the ERP's own handlers under the person's own ERP access
+ * (`lib/factory/lot-test.ts`). Needs the network, like Quality check.
+ */
+
+export type LtBucket = "toTest" | "toVerify" | "verified" | "failed";
+/** One piece of evidence a lot's tests ask for — a photo, a reading, or the smell. */
+export type LtField = { k: string; l: string; t: "photo" | "num" | "select"; test: string; opts?: string[]; min?: number; max?: number; req: boolean };
+export type LtLot = {
+  /** The inward line's id while nothing is recorded (To test), the test's id after. */
+  id: string;
+  bucket: LtBucket;
+  /** The lot number, "ASTOL-15". */
+  lot: string;
+  item: string;
+  /** "PR-15 · PO-2 · Asian Solvents" */
+  line: string;
+  /** "200 Litre", or "" */
+  qty: string;
+  godown: string;
+  /** When it arrived, ISO. */
+  received: string;
+  /** "3 hours" while it waits; null once decided. */
+  waiting: string | null;
+  late: boolean;
+  tests: string[];
+  fields: LtField[];
+  /** The evidence as stored, by field key: photo ids, the readings, the smell — and `video`, kept as it is. */
+  values: Record<string, string>;
+  /** What the verifier still needs, in words ("pH photo"). */
+  missing: string[];
+  tester: string | null;
+  /** "YYYY-MM-DD" */
+  date: string | null;
+  remark: string | null;
+};
+export type LtKit =
+  | { ok: true; today: string; canRecord: boolean; canEdit: boolean; canVerify: boolean; verifyWhy: string; toTest: LtLot[]; toVerify: LtLot[]; decided: LtLot[] }
+  | { ok: false; title: string; text: string; fix: string };
+export type LtInput = { id: string; bucket: LtBucket; values: Record<string, string>; remark: string | null };
+export type LtSave = { ok: true; msg: string } | { ok: false; title: string; text: string; fix: string; field?: string };
+
 /* ---------------------------------------------------------------- purchase requirements
  *
  * The in-charge of Mixing, Refilling or Packing asks the office to buy what

@@ -42,6 +42,7 @@ export const WEIGHTS = {
   "src/lib/erp/erp-departments.test.ts": 2,
   "src/lib/erp/erp-production.test.ts": 2,
   "src/lib/factory/factory.test.ts": 5,
+  "src/lib/factory/lot-test.integration.test.ts": 1,
   "src/lib/erp/erp-traceability.test.ts": 2,
   "src/lib/erp/erp-sales.test.ts": 2,
   "src/lib/erp/erp-logistics.test.ts": 3,
