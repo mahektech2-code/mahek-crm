@@ -1203,8 +1203,11 @@ export function CustomersScreen({
                           ? (r.ownerName ?? "Unassigned")
                           : (r.salesAmName ?? "Unassigned")}
                       </span>
-                      <Badge tone={r.kind === "lead" ? "muted" : "brand"}>
-                        {r.kind === "lead" ? "Lead owner" : "Sales"}
+                      {/* The seat is the owner's on a `lead` underneath, but the
+                          WORD is the shop's one identity: a third-party shop
+                          is never called a lead, so its seat is "Sales". */}
+                      <Badge tone={r.kind === "lead" && !r.thirdParty ? "muted" : "brand"}>
+                        {r.kind === "lead" && !r.thirdParty ? "Lead owner" : "Sales"}
                       </Badge>
                     </span>
                     {/*
@@ -2853,7 +2856,10 @@ function CustomerFormBody({
           to the same fact is how one of them ends up unaudited.
         */}
         <Field
-          label={isLead ? "Lead owner" : "Account manager · sales"}
+          /* The seat written stays `kind`'s (the owner on a `lead`); the word
+             follows the mark, as `accountTypeLabel` does — a third-party shop
+             has no lead owner, it has a salesperson. */
+          label={isLead && !initial?.thirdParty ? "Lead owner" : "Account manager · sales"}
           hint={
             canReassign
               ? "Whose book this account is in."

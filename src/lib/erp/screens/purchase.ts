@@ -1813,7 +1813,7 @@ async function testForm(ctx: ErpContext, testId?: string): Promise<FormSpec | nu
 }
 
 /** Evidence a test still lacks for the tests its item needs. */
-function missingEvidence(t: typeof erpTests.$inferSelect): string[] {
+export function missingEvidence(t: typeof erpTests.$inferSelect): string[] {
   const miss: string[] = [];
   for (const test of t.tests) {
     if (test === "PH" && !t.phPhotoId) miss.push("pH photo");
@@ -2198,6 +2198,22 @@ const testing: ScreenModule = {
     },
   },
 };
+
+/**
+ * Record test on ONE inward line, named by its id — what the To test row's
+ * Record test does, for the factory phone. `forms.new` finds its line by the
+ * label "PR n · item", which two lines of one PR and item would share; the
+ * phone holds the id, so it says which.
+ */
+export async function recordInwardTest(ctx: ErpContext, inwardId: string, h: Record<string, string>): Promise<Result<unknown>> {
+  const [inw] = await db
+    .select()
+    .from(erpInward)
+    .where(and(eq(erpInward.id, inwardId), eq(erpInward.routed, "Testing"), sql`not exists (select 1 from erp_tests t where t.inward_id = ${erpInward.id})`));
+  if (!inw) return err("This lot is not waiting for a test any more. Somebody may have recorded it.", "conflict");
+  const [g] = await db.select({ name: erpGodowns.name }).from(erpGodowns).where(eq(erpGodowns.id, inw.godownId));
+  return saveTest(ctx, { ...h, godown: h.godown || g?.name || "" }, { inward: inw });
+}
 
 async function saveTest(
   ctx: ErpContext,

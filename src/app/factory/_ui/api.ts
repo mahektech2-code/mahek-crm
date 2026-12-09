@@ -24,6 +24,9 @@ type Ops = {
   changeTeam: typeof Actions.factoryChangeTeam;
   reportProblem: typeof Actions.factoryReportProblem;
   cancelTask: typeof Actions.factoryCancelTask;
+  lotKit: typeof Actions.factoryLotKit;
+  lotSave: typeof Actions.factoryLotSave;
+  lotDecide: typeof Actions.factoryLotDecide;
   requestCorrection: typeof Actions.factoryRequestCorrection;
   decide: typeof Actions.factoryDecide;
   drumLookup: typeof Actions.factoryDrumLookup;

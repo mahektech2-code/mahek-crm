@@ -43,6 +43,7 @@ import { TERMINAL_STAGES } from "./engines/lead-ladder";
  * The cast costs nothing here — it is a comparison, not a date.
  */
 export const STILL_WORKING: SQL = sql`
+  -- lead-identity-ok: a building block; every list that uses it adds convertedOff or notConverted
   c.lead_stage is not null
     and c.lead_archived = false
     and c.deleted_at is null
@@ -119,6 +120,24 @@ export function openLead(alias = "c"): SQL {
 
 /** `openLead()` on the conventional `c` alias. */
 export const OPEN_LEAD: SQL = openLead();
+
+/**
+ * EVER WORKED AS A LEAD — the funnel's population, which is wider than an open
+ * lead and narrower than "has a stage".
+ *
+ * The funnel, the nurture schedule and the lead record keep a won lead: how a
+ * lead was won is the question they exist to answer. What they must NOT keep
+ * is a third-party shop. Most of those were leads before they were marked and
+ * kept their stage, deliberately, so lifting the mark resumes the ladder — but
+ * while marked the shop is a customer somebody else bills, listed on
+ * Customers, and a reader that asked only `lead_stage is not null` drew the
+ * same shop as a lead as well: one shop, two identities, on 155 rows of the
+ * real book. Every reader that wants "has been a lead" asks this instead.
+ */
+export function everALead(alias = "c"): SQL {
+  const t = sql.raw(alias);
+  return sql`(${t}.lead_stage is not null and not ${t}.third_party)`;
+}
 
 /**
  * The same, for a list read through a VIEW: the one view that exists to show

@@ -179,7 +179,7 @@ export function ContactsControl({ data, q, filter }: { data: Data; q: string; fi
                         <Link href={`/crm/customers/${r.id}`} className="font-medium text-brand">
                           {r.name}
                         </Link>
-                        {r.kind === "lead" ? <span className="ml-1.5 text-xs text-muted">Lead</span> : null}
+                        {r.isLead ? <span className="ml-1.5 text-xs text-muted">Lead</span> : null}
                         {r.doNotContact ? (
                           <span className="ml-1.5">
                             <Badge tone="muted">Do not contact</Badge>

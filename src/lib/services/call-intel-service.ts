@@ -170,6 +170,7 @@ export async function prepareCall(input: {
       id: customers.id,
       name: customers.name,
       kind: customers.kind,
+      thirdParty: customers.thirdParty,
       city: customers.city,
       doNotContact: customers.doNotContact,
       ownerId: customers.ownerId,
@@ -196,7 +197,9 @@ export async function prepareCall(input: {
     customer: {
       id: customer.id,
       name: customer.name,
-      kind: String(customer.kind),
+      /* The prompt's "a lead — has never ordered" is the shop's identity, so
+         the mark wins: a third-party shop is a `lead` only underneath. */
+      kind: customer.kind === "lead" && !customer.thirdParty ? "lead" : "customer",
       city: customer.city,
       doNotContact: Boolean(customer.doNotContact),
     },

@@ -334,7 +334,7 @@ what a laptop opens; the queue, the 48 hours, the idempotency key and the old
 mixing the day's tools with the phone's settings. A worker's bar is Home ·
 More · Scan · Sending · Settings; the Production Head's is Today · Review ·
 Scan · Teams · More, with Machines and Sending inside More. More holds the work
-(Stock check, Quality check, Empty drum entry, Upload LR); Settings holds who they are, the
+(Stock check, Quality check, Lot testing, Empty drum entry, Upload LR); Settings holds who they are, the
 language, the PIN, Help and Sign out, and tapping the name opens it.
 
 **QUALITY CHECKS SFG LOTS FROM THE PHONE, WITH THE TESTING LIST.** More →
@@ -350,6 +350,32 @@ Mixing & Blending department, and nobody else — not Quality, not the
 Production Head, not an ERP power holder (Mahek's rule, Oct 2026; the ERP's
 `approveSfgQc` power still decides on ERP → SFG batches). It needs the network, like Stock check: the list is
 read again at the save.
+
+**LOT TESTING IS ERP → PURCHASE → LOT TESTING ON THE PHONE, NOT A COPY OF
+IT.** More → Lot testing lists the chemical lots at the phone's godown the way
+the ERP's desk buckets them — To test (an inward line routed to Testing with no
+test yet), To verify, and those decided in the last week — oldest first, with
+the ERP's waiting time and its red past `erp.purchase.testWaitingHours`. A lot
+asks for the ERP's evidence for its tests (`EVIDENCE_FIELDS`: photos from the
+camera, the density and pH readings on the number pad, the smell as three
+buttons), every piece required but the pH reading, as the ERP form has it.
+`lib/factory/lot-test.ts` decides nothing itself: Record test is
+`recordInwardTest` (the ERP's `saveTest` on that inward line), Record evidence
+is the screen's `forms.edit`, Verify and Not verified are its `actions.verify`
+and `actions.unverify` — all run with the person's OWN ERP context
+(`erpContextFor`), so screen access, ticks and the `verifyTest` power are what
+the ERP checks, and the ERP's audit lines are written. Who sees it is
+`FactoryCtx.lots`: whoever opens Lot testing in the ERP — nobody else, whatever
+their factory department. Three things it does not do: take the test video (the
+phone records no sound and the ERP does not require one; a video already on a
+test is sent back unchanged, because `saveTest` writes every evidence column
+and a missing key would null it), read a photo with AI, or add a second test to
+a tested lot. A photo is the sender's own fresh upload or one already on that
+test — anybody else's id is refused before the ERP sees it, since `bindErpFiles`
+would silently leave it unbound. The phone shows saved evidence through
+`/api/factory/photo/<id>` (GET), because a PIN session cannot reach
+`/api/attachments`; it serves the person's own uploads and, to Lot testing
+holders, photos on an `erp_test`. It needs the network, like Quality check.
 
 **THE SCAN PAGE HAS TWO MODES, SCAN AND TYPE.** "Type the code" swaps the
 whole screen: the camera stops, the frame and torch go, and a large box takes

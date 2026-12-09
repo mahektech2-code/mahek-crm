@@ -6,12 +6,14 @@
  * office asked for the selection to read as that one bill rather than as an
  * invoice per order. A row lists the order number(s) it came from; lines that
  * differ in nothing but quantity (product, per, GST, rate, discount) are one
- * row, quantities and amount added, and the totals never read the rows. Only lines NOT yet
- * billed are drawn — a billed line already has its invoice, in Tally and in
- * order details — and the sheet says how many it left out. The one split kept
- * is the company: GST decides it, and Mylac and Mahek Marketing India are never
- * one invoice (unbilled lines all carry the usual GST, so in practice it never
- * divides a selection).
+ * row, quantities and amount added, and the totals never read the rows. Billed and
+ * unbilled lines are BOTH drawn, from any tab, but never on one sheet: an
+ * unbilled line is the invoice still to be made ("New invoice"), a billed line is
+ * the invoice as already raised ("Already billed", at the GST order details
+ * holds). Adding the two would quote a total that is neither. Reading only —
+ * nothing here writes, so showing a billed line makes no second invoice. The
+ * other split kept is the company: GST decides it, and Mylac and Mahek
+ * Marketing India are never one invoice.
  * Every value carries two spellings. `show` is what the eye reads ("₹1,200.50");
  * `copy` is what a Tally field takes ("1200.50"), since a rupee sign or an
  * Indian comma pasted into a number field is one more thing to delete.
@@ -85,6 +87,8 @@ export type BillingRow = {
 export type BillingSheet = {
   key: string;
   title: string;
+  /** Lines already in order details: this sheet reproduces an invoice that exists, it is not one to make. */
+  billed: boolean;
   orderCount: number;
   head: BillingField[];
   /** One per billing party: clubbed orders can name more than one. */
@@ -116,16 +120,14 @@ function partyFields(p: BillingParty): BillingField[] {
 const listed = (values: string[]): string => [...new Set(values)].join(", ");
 
 export function billingSheets(all: BillingLine[], sight: BillingSight): BillingSheet[] {
-  const lines = all.filter((l) => !l.billed);
-  const billedOut = all.length - lines.length;
-  const figured = lines.map((l) => {
+  const figured = all.map((l) => {
     const gstBp = l.gstBp ?? USUAL_GST_BP;
     return { l, gstBp, bill: billFigures({ type: l.type, qtyCans: l.qtyCans, litresPerCan: l.litresPerCan, ratePaise: l.ratePaise, discountBp: l.discountBp, transportCostPaise: l.transportCostPaise, gstBp }) };
   });
   const groups = new Map<string, typeof figured>();
   for (const f of figured) {
-    /* `company` is decided by the GST, and two companies are never one invoice. */
-    const key = f.bill.company;
+    /* `company` is decided by the GST, and two companies are never one invoice; nor are billed and unbilled lines. */
+    const key = `${f.l.billed ? "billed" : "new"}|${f.bill.company}`;
     groups.set(key, [...(groups.get(key) ?? []), f]);
   }
 
@@ -134,6 +136,7 @@ export function billingSheets(all: BillingLine[], sight: BillingSight): BillingS
       const notes: string[] = [];
       const group = [...unordered].sort((a, b) => a.l.orderNo - b.l.orderNo);
       const first = group[0];
+      const billed = first.l.billed;
       const orderNos = group.map((f) => String(f.l.orderNo));
       const buyers = new Map(group.map((f) => [f.l.billing.id, f.l.billing]));
       const consignees = new Map(group.map((f) => [f.l.delivery.id, f.l.delivery]));
@@ -210,12 +213,13 @@ export function billingSheets(all: BillingLine[], sight: BillingSight): BillingS
         const unpriced = group.length - priced.length;
         if (unpriced) notes.push(`${unpriced} ${unpriced === 1 ? "line has" : "lines have"} no rate, so the total leaves ${unpriced === 1 ? "it" : "them"} out.`);
       }
-      if (group.some((f) => f.l.gstBp == null)) notes.push("Not billed yet, so GST shows the usual 18%.");
-      if (billedOut) notes.push(`${billedOut} ${billedOut === 1 ? "line is" : "lines are"} already billed, so ${billedOut === 1 ? "it is" : "they are"} left off.`);
+      if (billed) notes.push("Already billed: this is the invoice as raised, shown for reference. Nothing here makes or changes an invoice.");
+      else if (group.some((f) => f.l.gstBp == null)) notes.push("Not billed yet, so GST shows the usual 18%.");
 
       return {
         key,
-        title: "New invoice",
+        title: billed ? "Already billed" : "New invoice",
+        billed,
         orderCount: new Set(orderNos).size,
         head: [
           ...field("Company", first.bill.company),
@@ -231,5 +235,6 @@ export function billingSheets(all: BillingLine[], sight: BillingSight): BillingS
         notes,
       };
     })
-    .sort((a, b) => a.title.localeCompare(b.title));
+    /* The invoice still to be made comes first; a billed one is reference beneath it. */
+    .sort((a, b) => Number(a.billed) - Number(b.billed) || a.key.localeCompare(b.key));
 }

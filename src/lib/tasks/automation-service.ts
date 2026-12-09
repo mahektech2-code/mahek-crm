@@ -3,6 +3,7 @@ import { awaitingAccountsSql } from "@/lib/order-status";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { isLeadSql } from "@/lib/lead-identity";
 import { taskAutomations, taskEvents, tasks } from "@/db/schema";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { money } from "@/lib/format";
@@ -65,7 +66,9 @@ const READERS: Record<string, () => Promise<WantedTask[]>> = {
     const rows = await db.execute<Row>(sql`
       select c.id, c.name, c.lead_next_action as action, c.lead_next_action_date::text as due, c.lead_next_action_owner_id as who
         from customers c join users u on u.id = c.lead_next_action_owner_id and u.active = true
-       where c.kind = 'lead' and c.lead_next_action is not null
+       -- A lead by the one rule: a third-party shop keeps its old next action
+       -- as history, and is not lead work to be handed out as a task.
+       where ${isLeadSql("c")} and c.lead_next_action is not null
          and c.lead_next_action_date between ${WINDOW_FROM} and ${WINDOW_TO}`);
     return rows.map((r) => ({
       // The day is part of the key: a next action moved to another day is a new piece of work.

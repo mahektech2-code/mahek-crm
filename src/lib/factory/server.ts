@@ -74,6 +74,12 @@ export type FactoryCtx = {
    */
   qc: boolean;
   /**
+   * Lot testing from the phone: whoever opens ERP → Purchase → Lot testing in
+   * the ERP — the same screen access, read from their ERP grant. Recording,
+   * editing and verifying are then each the ERP's own tick or power.
+   */
+  lots: boolean;
+  /**
    * The departments this person raises PURCHASE REQUIREMENTS for: the ones
    * they are IN CHARGE of (their standing crew seat is `owner`), or supervise
    * as a manager — every one of the three for the Production Head. Only the
@@ -94,6 +100,13 @@ async function godownFor(userId: string): Promise<{ id: string; name: string } |
               g.name
      limit 1`);
   return rows[0] ?? null;
+}
+
+/** Whether this person opens ERP → Purchase → Lot testing — what the phone's Lot testing follows. */
+async function opensLotTesting(user: User): Promise<boolean> {
+  const { erpContextFor } = await import("@/lib/erp/access");
+  const ctx = await erpContextFor(user);
+  return !!ctx.level && ctx.screens.has("testing") && !ctx.withheld?.has("testing");
 }
 
 /** The signed-in person's factory context, or null when nobody is signed in or the app is not theirs. */
@@ -121,6 +134,7 @@ export async function contextFor(user: User): Promise<FactoryCtx | null> {
   const drumDepts = (await getConfig())["erp.drums.factoryDepartments"].split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   return {
     qc: areas.includes("mixing"),
+    lots: apps.includes("erp") ? await opensLotTesting(user) : false,
     reqDepts,
     drums: head || areas.some((a) => drumDepts.includes(a)),
     dispatch: (head && (!scopes || scopes.includes("dispatch"))) || areas.includes("dispatch"),

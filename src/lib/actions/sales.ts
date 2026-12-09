@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { and, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
+import { leadOrCustomerSql } from "@/lib/lead-identity";
 import {
   leadSeatHolders,
   liftLeadTombstones,
@@ -2531,7 +2532,9 @@ async function shopsLeavingTheBook(
 async function shopsElsewhere(salesmanId: string, wanted: Territory[]) {
   if (!wanted.length) return [];
   return (await db.execute(sql`
-    select customers.id, customers.kind, coalesce(u.name, 'Nobody') as holder
+    -- kind as the shop is worked, so the dialog counts a third-party shop
+    -- among the customers it is and not among the leads.
+    select customers.id, ${leadOrCustomerSql("customers")} as kind, coalesce(u.name, 'Nobody') as holder
       from customers
       left join users u on u.id = ${ASSIGNED_TO_SQL}
      where ${territoryClause(wanted)}
@@ -3132,6 +3135,7 @@ async function requireLead(leadId: string) {
   const [lead] = await db
     .select()
     .from(customers)
+    // lead-identity-ok: one record's own archive/reassign, which must still reach a won (converted) lead
     .where(and(eq(customers.id, leadId), isNotNull(customers.leadStage)))
     .limit(1);
   return lead ?? null;
