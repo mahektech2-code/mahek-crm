@@ -21,7 +21,7 @@
 
 export type ReachStage = "rm" | "sfg" | "fg" | "pack";
 
-type Dept = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc";
+type Dept = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots";
 
 type Grant = { rmTypes: readonly string[]; stages: readonly Exclude<ReachStage, "rm">[] };
 
@@ -31,6 +31,8 @@ export const STOCK_REACH: Record<Exclude<Dept, "head">, Grant> = {
   packing: { rmTypes: ["Box", "Stationary"], stages: [] },
   dispatch: { rmTypes: [], stages: ["fg", "pack"] },
   qc: { rmTypes: ["Chemical"], stages: ["sfg"] },
+  /* Lot testing tests incoming lots; it counts no stock. */
+  lots: { rmTypes: [], stages: [] },
 };
 
 /** `all` reaches everything; otherwise the raw-material types and the other stages. */

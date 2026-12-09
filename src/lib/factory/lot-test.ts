@@ -2,8 +2,6 @@ import "server-only";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments, erpGodowns, erpInward, erpPurchaseOrders, erpRawMaterials, erpSuppliers, erpTests, users } from "@/db/schema";
-import { holdsTick, tickFor, tickWhy } from "@/lib/erp/action-ticks";
-import { erpContextFor, ErpNotPermitted, requireErpScreen } from "@/lib/erp/access";
 import { lotNumber } from "@/lib/erp/engines/purchase";
 import { poName } from "@/lib/erp/engines/purchase-flow";
 import { testBucket, waitedTooLong, waitingText } from "@/lib/erp/engines/lot-testing";
@@ -13,7 +11,7 @@ import { missingEvidence, recordInwardTest } from "@/lib/erp/screens/purchase";
 import { screenModule } from "@/lib/erp/screens";
 import { getConfig } from "@/lib/config/store";
 import { calendarDate } from "@/lib/business-date";
-import { today, type FactoryCtx } from "./server";
+import { erpCtxFor, today, type FactoryCtx } from "./server";
 import type { LtField, LtInput, LtKit, LtLot, LtSave } from "./types";
 
 /* ---------------------------------------------------------------------------
@@ -24,9 +22,13 @@ import type { LtField, LtInput, LtKit, LtLot, LtSave } from "./types";
  * ERP's list for its tests (`EVIDENCE_FIELDS`, every piece required bar the pH
  * reading, as the ERP's form has it); Record test, Record evidence, Verify and
  * Not verified are the ERP screen's own handlers (`recordInwardTest`,
- * `forms.edit`, `actions.verify`, `actions.unverify`), run with the person's
- * OWN ERP context — so the screen access, the Edit tick and the `verifyTest`
- * power are checked exactly as `erpSubmitForm` and `erpRunAction` check them.
+ * `forms.edit`, `actions.verify`, `actions.unverify`).
+ *
+ * WHO: the Lot testing DEPARTMENT, set in Admin → Manage access → Factory
+ * (and the Production Head, whose whole floor is every department) — not the
+ * ERP grant. Anyone in it records, edits and verifies. The handlers run with
+ * a factory ERP context (`erpCtxFor`) that opens the testing screen and holds
+ * the `verifyTest` power, the way a mixing job posts through `sfgBatches`.
  *
  * It lists the lots at the phone's godown, as every factory screen does. The
  * test video is not taken on the phone (it records no sound, and the ERP does
@@ -52,8 +54,8 @@ const PHOTO_OF: Record<string, keyof typeof erpTests.$inferSelect> = {
 
 const NO_ACCESS = {
   title: "Lot testing is not on your account",
-  text: "Lot testing on the phone follows ERP → Purchase → Lot testing.",
-  fix: "Ask the office to give you Lot testing in the ERP.",
+  text: "Lot testing is for the Lot testing department.",
+  fix: "Ask the office to add you to Lot testing in Manage access → Factory.",
 };
 
 /** The evidence a lot's tests ask for, in the ERP form's order: every piece required but the pH reading. */
@@ -70,22 +72,13 @@ export function ltFields(tests: string[]): LtField[] {
   }));
 }
 
-type Access = { ctx: ErpContext; canRecord: boolean; canEdit: boolean; canVerify: boolean; verifyWhy: string };
+type Access = { ctx: ErpContext };
 
-/** The person's own ERP, asked as the ERP's actions ask it. Null when Lot testing is not theirs. */
+/** The department's ERP context. Null when Lot testing is not theirs. */
 async function access(fc: FactoryCtx): Promise<Access | null> {
-  const ctx = await erpContextFor(fc.user);
-  if (!ctx.level) return null;
-  try {
-    await requireErpScreen(ctx, SCREEN);
-  } catch (e) {
-    if (e instanceof ErpNotPermitted) return null;
-    throw e;
-  }
-  const tick = (kind: "forms" | "actions", id: string) => holdsTick(ctx, SCREEN, tickFor(SCREEN, kind, id));
-  const verifyTick = tickFor(SCREEN, "actions", "verify");
-  const verifyWhy = !ctx.powers.has("verifyTest") ? "Only the verifier decides a purchase test." : !tick("actions", "verify") ? tickWhy(SCREEN, verifyTick!) : "";
-  return { ctx, canRecord: tick("forms", "new"), canEdit: tick("forms", "edit"), canVerify: !verifyWhy, verifyWhy };
+  if (!fc.lots) return null;
+  const ctx: ErpContext = { ...erpCtxFor(fc), screens: new Set([SCREEN]), powers: new Set(["verifyTest"]) };
+  return { ctx };
 }
 
 /** "PR-15 · PO-2 · Asian Solvents": where the lot came from, as the ERP row says it. */
@@ -205,21 +198,17 @@ export async function lotTestKit(fc: FactoryCtx): Promise<LtKit> {
   return {
     ok: true,
     today: today(),
-    canRecord: a.canRecord,
-    canEdit: a.canEdit,
-    canVerify: a.canVerify,
-    verifyWhy: a.verifyWhy,
+    /* Everyone in the department records, edits and verifies. */
+    canRecord: true,
+    canEdit: true,
+    canVerify: true,
+    verifyWhy: "",
     toTest,
     toVerify: recorded.filter((l) => l.bucket === "toVerify").sort((p, q) => p.received.localeCompare(q.received)),
     decided: recorded.filter((l) => l.bucket === "verified" || l.bucket === "failed"),
   };
 }
 
-/** Why a form is refused — the ERP's own words for the tick it needs. */
-function whyNot(form: string): string {
-  const t = tickFor(SCREEN, "forms", form);
-  return t ? tickWhy(SCREEN, t) : "Lot testing in the ERP does not allow this on your account.";
-}
 
 /** The ERP's refusal, in the phone's three parts. */
 function refusal(error: string, field?: string): LtSave {
@@ -257,13 +246,11 @@ export async function saveLotTest(fc: FactoryCtx, input: LtInput): Promise<LtSav
   }
 
   if (input?.bucket === "toTest") {
-    if (!a.canRecord) return refusal(whyNot("new"));
     const res = await recordInwardTest(a.ctx, id, { ...h, tester: fc.user.id, date: today() });
     if (!res.ok) return refusal(res.error, res.fieldErrors?.[0]?.field);
     return { ok: true, msg: res.message ?? "Test saved · waiting for the verifier" };
   }
 
-  if (!a.canEdit) return refusal(whyNot("edit"));
   const [t] = await db.select({ testerId: erpTests.testerId, date: erpTests.testingDate, godownId: erpTests.godownId }).from(erpTests).where(eq(erpTests.id, id));
   if (!t) return refusal("That test no longer exists.");
   if (t.godownId !== fc.godown.id) return refusal("This test is at another godown.");
@@ -276,7 +263,6 @@ export async function saveLotTest(fc: FactoryCtx, input: LtInput): Promise<LtSav
 export async function decideLotTest(fc: FactoryCtx, id: string, verdict: "verify" | "unverify"): Promise<LtSave> {
   const a = await access(fc);
   if (!a) return { ok: false, ...NO_ACCESS };
-  if (!a.canVerify) return refusal(a.verifyWhy);
   const [t] = await db.select({ godownId: erpTests.godownId }).from(erpTests).where(eq(erpTests.id, String(id ?? "")));
   if (!t) return refusal("That test no longer exists.");
   if (t.godownId !== fc.godown.id) return refusal("This test is at another godown.");

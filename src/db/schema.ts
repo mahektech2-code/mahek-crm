@@ -17869,7 +17869,7 @@ export const factoryStaff = pgTable(
   "factory_staff",
   {
     userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-    /** head | mixing | filling | packing | dispatch | qc */
+    /** head | mixing | filling | packing | dispatch | qc | lots */
     area: text("area").notNull(),
     /**
      * Every department they work in — `area` is the first of these, their
@@ -17893,8 +17893,8 @@ export const factoryStaff = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check("factory_staff_area_check", sql`${t.area} in ('head', 'mixing', 'filling', 'packing', 'dispatch', 'qc')`),
-    check("factory_staff_areas_check", sql`${t.areas} <@ ARRAY['head','mixing','filling','packing','dispatch','qc']::text[] AND cardinality(${t.areas}) > 0 AND ${t.area} = ANY(${t.areas})`),
+    check("factory_staff_area_check", sql`${t.area} in ('head', 'mixing', 'filling', 'packing', 'dispatch', 'qc', 'lots')`),
+    check("factory_staff_areas_check", sql`${t.areas} <@ ARRAY['head','mixing','filling','packing','dispatch','qc','lots']::text[] AND cardinality(${t.areas}) > 0 AND ${t.area} = ANY(${t.areas})`),
     check("factory_staff_lang_check", sql`${t.lang} in ('en', 'hi', 'mr')`),
   ],
 );

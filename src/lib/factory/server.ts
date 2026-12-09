@@ -74,9 +74,10 @@ export type FactoryCtx = {
    */
   qc: boolean;
   /**
-   * Lot testing from the phone: whoever opens ERP → Purchase → Lot testing in
-   * the ERP — the same screen access, read from their ERP grant. Recording,
-   * editing and verifying are then each the ERP's own tick or power.
+   * Lot testing from the phone: somebody placed in the Lot testing department
+   * (Admin → Manage access → Factory), or the Production Head, whose whole
+   * floor is every department. Anyone in it records, edits and verifies — no
+   * ERP grant is needed; the ERP's own handlers do the work (lot-test.ts).
    */
   lots: boolean;
   /**
@@ -100,13 +101,6 @@ async function godownFor(userId: string): Promise<{ id: string; name: string } |
               g.name
      limit 1`);
   return rows[0] ?? null;
-}
-
-/** Whether this person opens ERP → Purchase → Lot testing — what the phone's Lot testing follows. */
-async function opensLotTesting(user: User): Promise<boolean> {
-  const { erpContextFor } = await import("@/lib/erp/access");
-  const ctx = await erpContextFor(user);
-  return !!ctx.level && ctx.screens.has("testing") && !ctx.withheld?.has("testing");
 }
 
 /** The signed-in person's factory context, or null when nobody is signed in or the app is not theirs. */
@@ -134,7 +128,7 @@ export async function contextFor(user: User): Promise<FactoryCtx | null> {
   const drumDepts = (await getConfig())["erp.drums.factoryDepartments"].split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   return {
     qc: areas.includes("mixing"),
-    lots: apps.includes("erp") ? await opensLotTesting(user) : false,
+    lots: areas.includes("lots") || areas.includes("head"),
     reqDepts,
     drums: head || areas.some((a) => drumDepts.includes(a)),
     dispatch: (head && (!scopes || scopes.includes("dispatch"))) || areas.includes("dispatch"),
@@ -486,7 +480,7 @@ export async function ordersFor(godown: { id: string; name: string }, m: Masters
 
 /* ======================================================= the people */
 
-const AREA_WORD: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "Quality" };
+const AREA_WORD: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "Quality", lots: "Lot testing" };
 
 export async function people(godownId: string): Promise<{ emp: Record<string, Emp>; hours: Record<string, number> }> {
   const rows = await q<{ id: string; name: string; phone: string | null; area: Area; areas: Area[] | null; roleLabel: string | null; badge: string | null; code: string | null; confirmed: boolean; empId: string | null }>(sql`

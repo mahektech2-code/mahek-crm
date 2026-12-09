@@ -362,11 +362,17 @@ buttons), every piece required but the pH reading, as the ERP form has it.
 `lib/factory/lot-test.ts` decides nothing itself: Record test is
 `recordInwardTest` (the ERP's `saveTest` on that inward line), Record evidence
 is the screen's `forms.edit`, Verify and Not verified are its `actions.verify`
-and `actions.unverify` — all run with the person's OWN ERP context
-(`erpContextFor`), so screen access, ticks and the `verifyTest` power are what
-the ERP checks, and the ERP's audit lines are written. Who sees it is
-`FactoryCtx.lots`: whoever opens Lot testing in the ERP — nobody else, whatever
-their factory department. Three things it does not do: take the test video (the
+and `actions.unverify`, so the ERP's own checks and audit lines apply. **Who
+sees it is a FACTORY DEPARTMENT, not the ERP grant** (Mahek's decision, 9
+December 2026): `FactoryCtx.lots` is anyone placed in the Lot testing
+department (`lots`, ticked in Admin → Manage access → Factory) or the
+Production Head (the whole floor is every department; `cleanDepts` keeps head
+alone, so a head could not tick it otherwise). Everyone in it records, edits
+AND verifies — there is no separate verifier on the phone. The handlers run
+with `erpCtxFor(fc)` widened to the `testing` screen and the `verifyTest`
+power, the way a mixing job posts through `sfgBatches` without an ERP grant;
+ERP → Purchase → Lot testing itself still follows the ERP's ticks and power.
+Migration `0404` added `lots` to both `factory_staff` department checks. Three things it does not do: take the test video (the
 phone records no sound and the ERP does not require one; a video already on a
 test is sent back unchanged, because `saveTest` writes every evidence column
 and a missing key would null it), read a photo with AI, or add a second test to
@@ -375,7 +381,7 @@ test — anybody else's id is refused before the ERP sees it, since `bindErpFile
 would silently leave it unbound. The phone shows saved evidence through
 `/api/factory/photo/<id>` (GET), because a PIN session cannot reach
 `/api/attachments`; it serves the person's own uploads and, to Lot testing
-holders, photos on an `erp_test`. It needs the network, like Quality check.
+department, photos on an `erp_test`. It needs the network, like Quality check.
 
 **THE SCAN PAGE HAS TWO MODES, SCAN AND TYPE.** "Type the code" swaps the
 whole screen: the camera stops, the frame and torch go, and a large box takes
