@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
+import { amountEditProblems, billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
 
 test("the PRD's own example: ₹1,000 over 500 L is ₹2 a litre, and the shares are the bill", () => {
   const r = splitBill(100000, [
@@ -132,4 +132,27 @@ test("a bill's invoice dates: one, a range, years apart, and the missing ones co
 test("a dispatch paid on the old tab cannot be paid again", () => {
   assert.match(markPaidRefusal("pending", 0, true)!, /already paid/);
   assert.equal(markPaidRefusal("pending", 0, false), null);
+});
+
+test("correcting an amount needs a different positive amount and a reason", () => {
+  assert.deepEqual(amountEditProblems(48000, 60000, "keyed wrong"), {});
+  assert.match(amountEditProblems(60000, 60000, "keyed wrong").amount, /already has/);
+  assert.match(amountEditProblems(null, 60000, "keyed wrong").amount, /Enter the amount/);
+  assert.match(amountEditProblems(0, 60000, "keyed wrong").amount, /Enter the amount/);
+  assert.match(amountEditProblems(48000, 60000, "  ").reason, /Say why/);
+  assert.match(amountEditProblems(48000, 60000, "ab").reason, /Say why/);
+});
+
+test("the corrected amount is split by litres to the paisa, like the original", () => {
+  const lines = [
+    { orderId: "a", litres: 40 },
+    { orderId: "b", litres: 30 },
+    { orderId: "c", litres: 17 },
+  ];
+  const was = splitBill(60000, lines);
+  const now = splitBill(48000, lines);
+  assert.ok(was.ok && now.ok);
+  assert.deepEqual(was.rows.map((r) => r.amountPaise), [27586, 20690, 11724]);
+  assert.deepEqual(now.rows.map((r) => r.amountPaise), [22069, 16552, 9379]);
+  assert.equal(now.rows.reduce((a, r) => a + r.amountPaise, 0), 48000);
 });

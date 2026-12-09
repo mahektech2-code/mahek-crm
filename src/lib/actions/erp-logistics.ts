@@ -241,6 +241,11 @@ export async function erpFreightBillResplit(billId: string) {
   return runTick("edit", (ctx) => F.resplitFreightBill(ctx, String(billId ?? "")));
 }
 
+/** Correct a pending bill's Amount on Bill, with a reason; its split is recalculated. Same permission as entering a bill. */
+export async function erpFreightBillAmount(billId: string, amountPaise: number | null, reason: string) {
+  return run((ctx) => F.editFreightBillAmount(ctx, String(billId ?? ""), amountPaise == null ? null : Number(amountPaise), String(reason ?? "")));
+}
+
 export async function erpFreightBillPay(billId: string, payment: F.PaymentFields) {
   return runTick("edit", (ctx) => F.markFreightBillPaid(ctx, String(billId ?? ""), payment ?? { paidOn: "", mode: "" }));
 }

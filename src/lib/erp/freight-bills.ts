@@ -6,6 +6,7 @@ import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import type { ErpContext } from "./access";
 import { addDays } from "./engines/logistics";
 import {
+  amountEditProblems,
   billProblems,
   editRefusal,
   freightBillName,
@@ -676,6 +677,51 @@ export async function resplitFreightBill(ctx: ErpContext, billId: string): Promi
   }
   await erpAudit(ctx, "erp.freightBill.resplit", "erp_freight_bill", billId, null, { words });
   return okVoid(words);
+}
+
+/**
+ * Correct the Amount on Bill of a PENDING bill and split it again by litres
+ * over the lines it is already split over. Nothing else about the bill moves.
+ * The old shares are kept as not-live rows and the old and new amounts go into
+ * the history with the reason. A bill whose dispatches changed since it was
+ * split is refused: that one is split again first, so the preview the person
+ * saw is the split that is written.
+ */
+export async function editFreightBillAmount(ctx: ErpContext, billId: string, amountPaise: number | null, reason: string): Promise<Result<unknown>> {
+  const why = (reason ?? "").trim().slice(0, 500);
+  const paise = amountPaise == null ? null : Math.round(Number(amountPaise));
+  let words = "";
+  let name = "";
+  let before = 0;
+  try {
+    const refused = await db.transaction(async (tx) => {
+      const [cur] = (await tx.execute(sql`select id, bill_no as "billNo", lr_no as "lrNo", status, amount_paise as "amountPaise" from erp_freight_bills where id = ${billId} for update`)) as unknown as { id: string; billNo: number; lrNo: string; status: FreightBillStatus; amountPaise: number }[];
+      if (!cur) return "That bill no longer exists.";
+      const no = editRefusal(cur.status);
+      if (no) return no;
+      before = Number(cur.amountPaise);
+      const problem = Object.entries(amountEditProblems(paise, before, why))[0];
+      if (problem) return { field: problem[0], message: problem[1] };
+      const had = (await tx.execute(sql`select order_id as "orderId", litres::float8 as litres from erp_freight_bill_lines where bill_id = ${cur.id} and live`)) as unknown as { orderId: string; litres: number }[];
+      if (!had.length) return "This bill has no order lines to split over. Edit the bill instead.";
+      const lines = await linesOfIds(tx, had.map((h) => h.orderId), cur.id);
+      const now = new Map(lines.map((l) => [l.orderId, { orderId: l.orderId, litres: l.litres, freightTerm: l.freightTerm, gone: !l.transportId }]));
+      if (lines.length !== had.length || staleShares(had.map((h) => ({ orderId: h.orderId, litres: Number(h.litres) })), now).length) return "A dispatch on this bill changed since it was split. Split it again first, then correct the amount.";
+      name = freightBillName(cur.billNo, cur.lrNo);
+      const split = await writeSplit(tx, cur.id, paise!, had.map((h) => h.orderId));
+      if (typeof split === "string") return split;
+      await tx.execute(sql`update erp_freight_bills set amount_paise = ${paise!}, updated_at = now(), updated_by_id = ${ctx.user.id} where id = ${cur.id}`);
+      words = `Amount changed from ${rupees(before)} to ${rupees(paise!)}, split over ${split.lines} order line${split.lines === 1 ? "" : "s"} · ${nf(split.litres)} L. Reason: ${why}`;
+      await event(tx, cur.id, "edited", words, ctx.user.id);
+      return null;
+    });
+    if (refused) return typeof refused === "string" ? err(refused, "rule_violation") : fieldErr(refused.field, refused.message);
+  } catch (e) {
+    if (takenRace(e)) return err("One of those dispatches was just put on another bill. Open the bill again.", "conflict");
+    throw e;
+  }
+  await erpAudit(ctx, "erp.freightBill.editAmount", "erp_freight_bill", billId, { amountPaise: before }, { amountPaise: paise, reason: why });
+  return okVoid(`${name} · ${rupees(before)} → ${rupees(paise!)}`);
 }
 
 export type PaymentFields = { paidOn: string; mode: string; reference?: string | null; remarks?: string | null };
