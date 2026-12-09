@@ -47,6 +47,11 @@ export type PhoneTwin = {
   customer: IdentityRow;
 };
 
+export type SharedNumber = { phone: string; shops: number };
+
+/** More shops than this on one number is an office line, not a twin. */
+const SHARED_NUMBER_SHOPS = 4;
+
 export type IdentityReport = {
   dryRun: boolean;
   /** Half-saved conversions found; finished unless a dry run. */
@@ -54,6 +59,8 @@ export type IdentityReport = {
   repaired: number;
   directMarkedThirdParty: IdentityRow[];
   wonNeverConverted: IdentityRow[];
+  /** Numbers on so many shops they are an office line or a placeholder. */
+  sharedNumbers: SharedNumber[];
   phoneTwins: PhoneTwin[];
 };
 
@@ -130,21 +137,36 @@ export async function checkAccountIdentity({
 
   /* Last ten digits, so "+91 98200 11001" and "9820011001" are one number.
      Deactivated rows are left out: a closed account sharing a number with a
-     new lead is history, not a second identity. */
+     new lead is history, not a second identity.
+
+     A number on MORE than a handful of shops is not a twin, it is an office
+     line or a placeholder somebody typed when the real one was unknown — on
+     the real book one number sat on 93 shops and made 1,952 of 2,146 "pairs".
+     Those are reported once, as a number to clean up, and only the rest are
+     listed pair by pair. */
+  const live = sql`
+    select id, name, city, kind, third_party,
+           right(regexp_replace(phone, '\\D', '', 'g'), 10) as ph
+      from customers
+     where deleted_at is null
+       and status <> 'deactivated'
+       and length(regexp_replace(phone, '\\D', '', 'g')) >= 10`;
+  const busy = (await db.execute(sql`
+    with p as (${live})
+    select ph as phone, count(*)::int as shops from p
+     group by ph having count(*) > ${SHARED_NUMBER_SHOPS}
+     order by count(*) desc
+  `)) as unknown as SharedNumber[];
+
   const twins = (await db.execute(sql`
-    with p as (
-      select id, name, city, kind, third_party,
-             right(regexp_replace(phone, '\\D', '', 'g'), 10) as ph
-        from customers
-       where deleted_at is null
-         and status <> 'deactivated'
-         and length(regexp_replace(phone, '\\D', '', 'g')) >= 10
-    )
+    with p as (${live}),
+         n as (select ph, count(*) as k from p group by ph)
     select l.ph as phone,
            l.id as "leadId", l.name as "leadName", l.city as "leadCity",
            c.id as "customerId", c.name as "customerName", c.city as "customerCity"
       from p l
       join p c on c.ph = l.ph and c.id <> l.id
+      join n on n.ph = l.ph and n.k <= ${SHARED_NUMBER_SHOPS}
      where l.kind = 'lead' and not l.third_party
        and (c.kind = 'customer' or c.third_party)
      order by l.name, c.name
@@ -164,6 +186,7 @@ export async function checkAccountIdentity({
     repaired,
     directMarkedThirdParty,
     wonNeverConverted,
+    sharedNumbers: busy.map((b) => ({ phone: b.phone, shops: Number(b.shops) })),
     phoneTwins: twins.map((t) => ({
       phone: t.phone,
       lead: { id: t.leadId, name: t.leadName, city: t.leadCity },
@@ -184,7 +207,8 @@ export function identityReportText(r: IdentityReport): string {
   lines.push(
     `For a person: ${r.directMarkedThirdParty.length} direct customers marked third-party, ` +
       `${r.wonNeverConverted.length} leads on a winning stage that never converted, ` +
-      `${r.phoneTwins.length} lead/customer pairs sharing a phone.`,
+      `${r.phoneTwins.length} lead/customer pairs sharing a phone, ` +
+      `${r.sharedNumbers.length} numbers on more than ${SHARED_NUMBER_SHOPS} shops.`,
   );
   const section = (title: string, rows: string[]) => {
     if (rows.length) lines.push("", title, ...rows.map((s) => `  ${s}`));
@@ -192,6 +216,10 @@ export function identityReportText(r: IdentityReport): string {
   section("Half-saved conversions:", r.halfConverted.map(at));
   section("Direct customers marked third-party (bill them, or lift the mark):", r.directMarkedThirdParty.map(at));
   section("Won but still a lead (convert, or move the stage back):", r.wonNeverConverted.map(at));
+  section(
+    `Numbers on more than ${SHARED_NUMBER_SHOPS} shops (an office line or a placeholder — put each shop's own number in):`,
+    r.sharedNumbers.map((n) => `${n.phone}: ${n.shops} shops`),
+  );
   section(
     "Same phone on a lead and a customer (one shop twice? trash the lead):",
     r.phoneTwins.map((t) => `${t.phone}: lead ${at(t.lead)} ↔ customer ${at(t.customer)}`),

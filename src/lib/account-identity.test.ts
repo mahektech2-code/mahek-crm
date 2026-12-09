@@ -108,5 +108,13 @@ test("C: what needs a person is listed and left as it is", async () => {
 test("D: a third-party shop that kept its old stage is the design, not a finding", async () => {
   await shop({ name: "Third Party Shop", thirdParty: true, leadStage: "prospect" });
   const r = await checkAccountIdentity();
-  assert.equal(r.halfConverted.length + r.directMarkedThirdParty.length + r.wonNeverConverted.length + r.phoneTwins.length, 0);
+  assert.equal(r.halfConverted.length + r.directMarkedThirdParty.length + r.wonNeverConverted.length + r.phoneTwins.length + r.sharedNumbers.length, 0);
+});
+
+test("E: a number on many shops is reported once as a number, not as pairs", async () => {
+  for (let i = 0; i < 3; i++) await shop({ name: `Office Lead ${i}`, leadStage: "suspect", phone: "9000000001" });
+  for (let i = 0; i < 3; i++) await shop({ name: `Office Customer ${i}`, kind: "customer", phone: "9000000001" });
+  const r = await checkAccountIdentity();
+  assert.equal(r.phoneTwins.length, 0, "six shops on one number are not nine twins");
+  assert.deepEqual(r.sharedNumbers, [{ phone: "9000000001", shops: 6 }]);
 });
