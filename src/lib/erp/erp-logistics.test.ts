@@ -440,12 +440,34 @@ describe("dispatch opens the transport record (§18)", () => {
     /* The share reaches the line, where costing and margin read it. */
     const { rows } = await mod("orderDetails").load(ctx);
     assert.equal(rows.find((r) => r.id === vl.orderId)?.v.freightShare, 25000);
+    /* Correcting the Amount on Bill: a reason is needed, the split is redone, the old share is kept, and costing follows. */
+    assert.match(msg(await F.editFreightBillAmount(ctx, billId, 20000, "")), /Say why/);
+    assert.match(msg(await F.editFreightBillAmount(ctx, billId, 25000, "typo")), /already has/);
+    assert.match(msg(await F.editFreightBillAmount(ctx, billId, null, "typo")), /Enter the amount/);
+    assert.ok((await F.editFreightBillAmount(ctx, billId, 20000, "keyed 250 instead of 200")).ok);
+    [bill] = await F.freightBills({ status: "pending", ids: [billId] });
+    assert.equal(bill.amountPaise, 20000);
+    assert.equal(bill.shares.length, 1);
+    assert.equal(bill.shares[0].amountPaise, 20000, "the one line carries the corrected bill");
+    assert.equal((await F.freightSharesFor([vl.orderId])).get(vl.orderId)?.amountPaise, 20000, "costing reads the new share");
+    assert.deepEqual(
+      (await db.execute(sql`select amount_paise::int as a, live from erp_freight_bill_lines where bill_id = ${billId} order by created_at, id`)).map((r) => [r.a, r.live]),
+      [[25000, false], [20000, true]],
+      "the old share is kept, no longer live",
+    );
+    assert.match(bill.events[bill.events.length - 1].note ?? "", /₹250.*₹200.*keyed 250 instead of 200/);
+    assert.equal(bill.events[bill.events.length - 1].kind, "edited");
+    assert.equal((await F.freightReport("2000-01-01", "2100-01-01")).pendingPaise, 20000);
+    assert.ok((await F.editFreightBillAmount(ctx, billId, 25000, "the first figure was right")).ok);
+    [bill] = await F.freightBills({ status: "pending", ids: [billId] });
+    assert.equal(bill.shares[0].amountPaise, 25000);
     /* A line that stops being Paid freight makes the split stale: it cannot be paid until split again. */
     await db.update(erpTransports).set({ paymentType: "To Pay" }).where(eq(erpTransports.id, t.id));
     [bill] = await F.freightBills({ status: "pending", ids: [billId] });
     assert.equal(bill.stale[0]?.why, "not_paid");
     assert.match(msg(await F.markFreightBillPaid(ctx, billId, { paidOn: day, mode: "bank" })), /Split it again/);
     assert.match(msg(await F.resplitFreightBill(ctx, billId)), /None of this bill's dispatches is Paid freight/);
+    assert.match(msg(await F.editFreightBillAmount(ctx, billId, 12345, "stale")), /Split it again first/);
     await db.update(erpTransports).set({ paymentType: "Paid" }).where(eq(erpTransports.id, t.id));
     /* Paid: it leaves Pending expense; the clerk cannot undo it, a manager can, and the history keeps both. */
     assert.match(msg(await F.markFreightBillPaid(ctx, billId, { paidOn: day, mode: "cheque" })), /Bank, UPI or Cash/);
@@ -453,17 +475,19 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.equal((await F.freightBills({ status: "pending" })).length, 0);
     assert.equal((await F.freightBills({ status: "paid" })).length, 1);
     assert.match(msg(await F.saveFreightBill(ctx, { ...input, id: billId })), /Undo the payment first/);
+    assert.match(msg(await F.editFreightBillAmount(ctx, billId, 12345, "too late")), /bill is paid/);
     assert.match(msg(await F.undoFreightBillPayment(await as(clerk), billId, "wrong account")), /Only a manager/);
     assert.equal((await F.undoFreightBillPayment(await as(admin), billId, "")).ok, false, "an undo says why");
     assert.ok((await F.undoFreightBillPayment(await as(admin), billId, "paid from the wrong account")).ok);
     [bill] = await F.freightBills({ status: "pending", ids: [billId] });
     assert.equal(bill.status, "pending");
     assert.equal(bill.shares[0].amountPaise, 25000, "undoing a payment keeps the split");
-    assert.deepEqual(bill.events.map((e) => e.kind), ["created", "paid", "unpaid"]);
+    assert.deepEqual(bill.events.map((e) => e.kind), ["created", "edited", "edited", "paid", "unpaid"]);
     /* Deleted with a reason: the share leaves the order, the row stays. */
     assert.ok((await F.deleteFreightBill(ctx, billId, "entered against the wrong vehicle")).ok);
     assert.equal((await F.freightSharesFor([vl.orderId])).size, 0);
     assert.equal((await db.execute(sql`select status from erp_freight_bills where id = ${billId}`))[0].status, "deleted");
+    assert.match(msg(await F.editFreightBillAmount(ctx, billId, 12345, "too late")), /deleted/);
     /* And the line is free for a new bill. */
     assert.ok((await F.saveFreightBill(ctx, { ...input, lrNo: "88215", amountPaise: 30000 })).ok);
     const report = await F.freightReport("2000-01-01", "2100-01-01");
