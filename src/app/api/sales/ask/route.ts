@@ -3,6 +3,7 @@ import { z } from "zod";
 import { listUserApps } from "@/lib/access";
 import { voiceSchema } from "@/lib/ask-voice";
 import { getCurrentUser } from "@/lib/auth";
+import { askRecorder } from "@/lib/services/ask-history-service";
 import { askTeamStream, warmTeamAsk, type AskEvent } from "@/lib/services/team-ask-service";
 
 /* ---------------------------------------------------------------------------
@@ -30,6 +31,8 @@ const body = z.object({
   /** Asked by voice: the words as spoken, so the answer comes back in that language. */
   voice: voiceSchema,
   warm: z.boolean().optional(),
+  /** The conversation this question continues, as the last answer's `saved` event named it. */
+  conversationId: z.string().max(64).nullish(),
 });
 
 export async function POST(request: Request) {
@@ -54,14 +57,27 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const emit = (e: AskEvent) => {
+      const send = (e: AskEvent | { type: "saved"; id: string }) => {
         try {
           controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
         } catch {
           /* the drawer was closed; the answer finishes and is dropped */
         }
       };
+      // Kept for the asker's History once it has finished — see ask-history-service.ts.
+      const recorder = askRecorder({
+        app: "sales",
+        userId: user.id,
+        conversationId: parsed.data.conversationId ?? null,
+        question,
+        spoken: parsed.data.voice?.spoken,
+      });
+      const emit = (e: AskEvent) => {
+        recorder.observe(e);
+        send(e);
+      };
       await askTeamStream(question, parsed.data.history, emit, parsed.data.voice ?? null);
+      await recorder.save(send);
       try {
         controller.close();
       } catch {

@@ -4,6 +4,7 @@ import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
 import { getConfig } from "@/lib/config/store";
 import { aiModels, firstAnswer } from "@/lib/ai-model";
+import { identityRules } from "@/lib/team-ask/boundary";
 import type { ErpContext } from "./access";
 import { featureState, logSuggestion } from "./ai";
 import { erpLink, erpListLabel, erpScreen } from "./registry";
@@ -142,6 +143,7 @@ export async function askErp(
       providerOptions: m.providerOptions,
       system: [
         "You answer questions about Mahek Marketing India's ERP for one member of staff.",
+        ...identityRules(),
         "Use ONLY what the tools return. Never invent, estimate or compute a figure the tools did not give; you may count and add up rows they returned.",
         "If a tool says a screen is not on this person's account, say so plainly. If no tool fits the question, say which part of the ERP to look in.",
         "If a result lists columns hidden from this person, never guess them.",

@@ -20699,3 +20699,31 @@ export const customerSalesNotes = pgTable(
   },
   (t) => [index("customer_sales_notes_customer_idx").on(t.customerId, t.month, t.createdAt)],
 );
+
+/* ---------------------------------------------------------------------------
+ * ASK AI CONVERSATIONS, kept so a person can reopen what they asked.
+ *
+ * One row per conversation in one app's drawer (`app`: crm, sales, erp,
+ * admin). `turns` is what was asked and what came back — the answer's words,
+ * its tables and charts and the links it gave — written by the server as the
+ * answer finishes, never by the browser. An old answer is a picture of the
+ * book on the day it was asked: the drawer says when, and offers to ask again.
+ * Kept for `askHistory.days` after the last question; only its owner reads it,
+ * and only while the app is still on their account.
+ * ------------------------------------------------------------------------- */
+export const askConversations = pgTable(
+  "ask_conversations",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    app: text("app").notNull(),
+    /** The first question, shortened — what the list shows. */
+    title: text("title").notNull(),
+    turns: jsonb("turns").notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ask_conversations_user_app_idx").on(t.userId, t.app, t.updatedAt)],
+);

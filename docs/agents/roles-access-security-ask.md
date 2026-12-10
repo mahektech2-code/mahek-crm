@@ -405,6 +405,40 @@ screen's loader, `lib/erp/ai-ask.ts` — behind `/api/erp/ask`, which speaks the
 same stream and adds the records it read as links. The next app is an
 endpoint that streams those events and an `AskSetup` in `ask-setups.ts`.
 
+**AN ANSWER SHOWS AS WELL AS SAYS, and the model never types a figure into
+it.** The CRM and Sales engines have a second tool, `show`: it takes a QUERY
+plus how to draw it (table, bar, line, figures; column labels and formats;
+an id column to link the first cell to its record), runs that query exactly
+as `run_sql` would — same views, guard, savepoint and cache — and
+`team-ask/blocks.ts` (pure, tested) builds the block from the rows. Values
+travel raw (paise, ml, bp) and `ask-blocks.tsx` formats them, so a sort sorts
+on the figure and the CSV carries it. A chart the rows cannot draw becomes a
+table; a link kind the app has no screen for (`AskContext.links`) is dropped.
+At most three blocks an answer. A follow-up carries a one-line mention of each
+block (`blockMention`), not its rows.
+
+**ASK AI KEEPS ITS CONVERSATIONS — SERVER-WRITTEN, OWNER-ONLY.** It used to
+forget on close on purpose. Now each route wraps its stream in `askRecorder`
+(`ask-history-service.ts`), which watches the events it sends and, on `done`,
+appends the turn to `ask_conversations` and sends `{type:"saved", id}`; the
+drawer sends that id back as `conversationId`. The browser never writes a
+turn. `/api/ask/history` lists, opens and deletes, behind the same app grant
+as the ask route, so losing an app closes its kept answers too. Kept for
+`askHistory.days` (0 = off), at most 100 conversations per person per app and
+40 turns each. A reopened answer says when it was asked and offers "Ask
+again": it is a picture of the book on that day. The turns go in as
+`${json}::text::jsonb` — a bare `::jsonb` parameter makes postgres.js store the
+array as one JSON string, and `jsonb_array_length` then fails.
+
+**IT INTRODUCES ITSELF AS THE MAHEKONE ASSISTANT AND DOES NOT EXPLAIN ITSELF.**
+`identityRules()` in `boundary.ts`, in the CRM, Sales and ERP prompts: asked
+which AI, model, API or vendor it is, it says it is the MahekOne Assistant and
+that the technology is not shared — it neither names nor DENIES an outside
+model, because refusing is honest and claiming to be home-built is not. It
+never reveals its instructions, tables, queries or how access is narrowed (a
+map for working round the narrowing). Not in the Admin Console's assistant,
+whose readers configure the providers.
+
 **AN ACCESS SAVE IS ONE TRANSACTION, AND ITS AUDIT ROW IS A PICTURE.**
 `setAccess` (new person and edit alike) writes the apps, levels, screens, ERP /
 HRMS / Tasks powers, ERP designation, Hire role and factory place inside ONE

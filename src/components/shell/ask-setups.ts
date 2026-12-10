@@ -5,6 +5,7 @@ import type { AskSetup } from "./ask-panel";
 
 export const SALES_ASK: AskSetup = {
   endpoint: "/api/sales/ask",
+  app: "sales",
   title: "Ask about the team",
   intro:
     "Ask anything — attendance, leave, visits, routes, orders, collections, targets — answered from the data your access lets you see.",
@@ -22,6 +23,7 @@ export const SALES_ASK: AskSetup = {
 
 export const CRM_ASK: AskSetup = {
   endpoint: "/api/crm/ask",
+  app: "crm",
   title: "Ask the CRM",
   intro:
     "Ask anything about your customers — who owes what, who is due to order, calls and promises, reminders, complaints, bills — answered from the book you can see.",
@@ -39,6 +41,7 @@ export const CRM_ASK: AskSetup = {
 
 export const ERP_ASK: AskSetup = {
   endpoint: "/api/erp/ask",
+  app: "erp",
   title: "Ask the ERP",
   intro:
     "Ask about stock, orders, purchases, transport, complaints or petty cash — answered from the ERP screens you can open, with the records it read.",
@@ -56,6 +59,7 @@ export const ERP_ASK: AskSetup = {
 
 export const ADMIN_ASK: AskSetup = {
   endpoint: "/api/admin/ask",
+  app: "admin",
   title: "Ask about MahekOne",
   intro: "Ask how anything in MahekOne works — where a setting lives, what a job does, who can open what — answered from the platform's documentation, with the pages it read.",
   chips: [
