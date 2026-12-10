@@ -192,6 +192,16 @@ export function invoiceDates(lines: { orderId: string; billNo: string | null; in
   return { from: dated[0] ?? null, to: dated[dated.length - 1] ?? null, missing: bills.size - dated.length };
 }
 
+/**
+ * The one sales invoice date a set of sales bills shares, or null. Null where they
+ * carry different dates or any of them has none recorded — the caller asks a
+ * person rather than picking one of several, or guessing a missing one.
+ */
+export function singleInvoiceDate(lines: { orderId: string; billNo: string | null; invoiceDate?: string | null }[]): string | null {
+  const d = invoiceDates(lines);
+  return d.from && d.from === d.to && !d.missing ? d.from : null;
+}
+
 /** "30 Oct", "30 Oct – 3 Nov", "30 Dec 2026 – 3 Jan 2027", with "· 1 missing" where some have none, and "—" where none do. */
 export function invoiceDatesText(d: InvoiceDates): string {
   if (!d.from || !d.to) return "—";
