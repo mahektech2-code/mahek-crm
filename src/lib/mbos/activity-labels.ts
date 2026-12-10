@@ -28,6 +28,10 @@ const LABELS: Record<string, string> = {
   plan_day: "Day agreed",
   plan_stops: "Shops picked",
   stop_skip: "Stop skipped",
+  /* The travel claim's own rows. Unlabelled, the day's timeline printed
+     "travel leg" and "expense day" in lower case beside "Punched in". */
+  travel_leg: "Trip logged for the travel claim",
+  expense_day: "Travel claim updated",
 };
 
 export function activityLabel(entityType: string): string {

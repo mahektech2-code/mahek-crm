@@ -19,6 +19,7 @@ import {
   Table,
 } from "@/components/console/parts";
 import { CustomerName } from "@/components/console/customer-name";
+import { accountTypeLabel } from "@/lib/account-types";
 import { readSort, sortHref, sortRows, type SortColumns } from "@/components/console/sort";
 import { VISIT_OUTCOME_LABEL, label } from "@/components/console/words";
 
@@ -228,18 +229,20 @@ export function VisitsTab({
           }
         />
       ) : (
+        /* 1180, not 1360: a 1512 laptop leaves the table about 1230 after the
+           sidebar, and at 1360 every visit's state scrolled off the right. */
         <Table
-          minWidth={1360}
+          minWidth={1180}
           head={
             <>
-              {head("salesman", "Salesman", 170)}
-              {head("customer", "Customer", 200)}
-              {head("in", "At", 80)}
-              {head("duration", "Inside", 80, "right")}
-              {head("distance", "From shop", 110, "right")}
-              {head("outcome", "Outcome", 150)}
-              <HeadCell align="right" width={80}>Photos</HeadCell>
-              {head("value", "Value", 130, "right")}
+              {head("salesman", "Salesman", 150)}
+              {head("customer", "Customer", 220)}
+              {head("in", "At", 64)}
+              {head("duration", "Inside", 72, "right")}
+              {head("distance", "From shop", 96, "right")}
+              {head("outcome", "Outcome", 120)}
+              <HeadCell align="right" width={76}>Photos</HeadCell>
+              {head("value", "Value", 100, "right")}
               <HeadCell>State</HeadCell>
               <HeadCell width={44} />
             </>
@@ -248,7 +251,7 @@ export function VisitsTab({
           {sorted.map((v, i) => (
             <React.Fragment key={v.id}>
             <Row striped={i % 2 === 1} selected={open.has(v.id)} onClick={() => toggle(v.id)}>
-              <Cell truncate={170} onClick={(e) => e.stopPropagation()}>
+              <Cell truncate={150} onClick={(e) => e.stopPropagation()}>
                 <Link
                   href={`/sales/journeys?tab=salesman&salesman=${v.salesmanId}&month=${day.slice(0, 7)}&open=${day}${stay}`}
                   className="no-underline"
@@ -256,8 +259,17 @@ export function VisitsTab({
                   {v.salesmanName}
                 </Link>
               </Cell>
-              <Cell truncate={200} onClick={(e) => e.stopPropagation()}>
-                <CustomerName id={v.customerId} name={v.customerName} />
+              <Cell onClick={(e) => e.stopPropagation()}>
+                <span className="block truncate">
+                  <CustomerName id={v.customerId} name={v.customerName} />
+                </span>
+                {/* What kind of door it was, as Activity history says it: a lead
+                    and a third-party shop read the same as a customer here. */}
+                <span className="block truncate text-[12px] text-muted">
+                  {[v.customerCity, accountTypeLabel({ kind: v.customerKind, thirdParty: v.customerThirdParty })]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </Cell>
               <Cell>{v.checkInAt ? clock(v.checkInAt) : <span className="text-muted">—</span>}</Cell>
               <Cell align="right">
@@ -301,7 +313,7 @@ export function VisitsTab({
                   <span className="text-muted">—</span>
                 )}
               </Cell>
-              <Cell truncate={340}>
+              <Cell>
                 <VisitState v={v} />
               </Cell>
               <Cell align="right" onClick={(e) => e.stopPropagation()}>

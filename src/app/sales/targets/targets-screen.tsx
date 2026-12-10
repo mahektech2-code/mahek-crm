@@ -222,20 +222,22 @@ export function TargetsScreen({
           body="A target can be set for anybody who carries customers — a salesperson on the account, or the back office person where there is no salesperson."
         />
       ) : (
+        /* 1200: a 1512 laptop leaves about 1230 after the sidebar, and at 1340
+           the last two columns — the comparison and the actions — scrolled away. */
         <Table
-          minWidth={1340}
+          minWidth={1200}
           head={
             <>
-              <HeadCell width={170}>Person</HeadCell>
-              <HeadCell width={110}>Status</HeadCell>
-              <HeadCell align="right" width={150}>Revenue excl. GST</HeadCell>
-              <HeadCell align="right" width={160}>From existing customers</HeadCell>
-              <HeadCell align="right" width={130}>Volume</HeadCell>
-              <HeadCell align="right" width={90}>New</HeadCell>
-              <HeadCell align="right" width={140}>Collection</HeadCell>
-              <HeadCell align="right" width={90}>Activity</HeadCell>
-              <HeadCell width={200}>Against their own average</HeadCell>
-              <HeadCell width={100}> </HeadCell>
+              <HeadCell width={160}>Person</HeadCell>
+              <HeadCell width={120}>Status</HeadCell>
+              <HeadCell align="right" width={130}>Revenue excl. GST</HeadCell>
+              <HeadCell align="right" width={140}>Existing customers</HeadCell>
+              <HeadCell align="right" width={100}>Volume</HeadCell>
+              <HeadCell align="right" width={70}>New</HeadCell>
+              <HeadCell align="right" width={110}>Collection</HeadCell>
+              <HeadCell align="right" width={80}>Activity</HeadCell>
+              <HeadCell width={200}>Against own average</HeadCell>
+              <HeadCell width={90}> </HeadCell>
             </>
           }
         >
@@ -243,7 +245,7 @@ export function TargetsScreen({
             const base = baselines[r.userId];
             return (
               <Row key={r.userId} striped={i % 2 === 1}>
-                <Cell truncate={170}>
+                <Cell truncate={160}>
                   <span className="font-medium text-ink">{r.userName}</span>
                 </Cell>
                 <Cell>
