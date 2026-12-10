@@ -80,10 +80,16 @@ export function periodRange(p: Period, day: string): { from: string; to: string 
 const BANK_TO = sql`exists (select 1 from erp_money_accounts a where a.id = t.to_account_id and a.kind = 'bank')`;
 const UNMATCHED = sql`t.amount_paise > coalesce((select sum(m.amount_paise) from erp_bank_matches m where m.txn_id = t.id and m.voided_at is null), 0)`;
 
+/* The two expense lists: an office expense, and petty cash (a petty spend or a bill against an advance). */
+const OFFICE_EXPENSE = sql`t.kind = 'expense' and t.status = 'active' and not t.petty and t.advance_id is null`;
+const PETTY_EXPENSE = sql`t.kind = 'expense' and t.status = 'active' and (t.petty or t.advance_id is not null)`;
+
 /** Which transactions each Petty Cash list holds, and whether its period applies. */
 export const TXN_VIEWS: Record<string, { where: SQL; windowed: boolean }> = {
-  expenses: { where: sql`t.kind = 'expense' and t.status = 'active' and not t.petty and t.advance_id is null`, windowed: true },
-  pettyExpenses: { where: sql`t.kind = 'expense' and t.status = 'active' and (t.petty or t.advance_id is not null)`, windowed: true },
+  expenses: { where: OFFICE_EXPENSE, windowed: true },
+  pettyExpenses: { where: PETTY_EXPENSE, windowed: true },
+  /* Paid › Expenses draws both lists as one: exactly the rows of the two above, nothing more. */
+  expensesBoth: { where: sql`((${OFFICE_EXPENSE}) or (${PETTY_EXPENSE}))`, windowed: true },
   moneyReview: { where: sql`t.status = 'active' and t.review in ('to_review', 'sent_back')`, windowed: false },
   expensesCancelled: { where: sql`t.status = 'cancelled'`, windowed: true },
   moneyTxns: { where: sql`t.kind = 'expense'`, windowed: true },
@@ -122,6 +128,8 @@ export async function txnView(key: string, f: TxnFilters, day: string): Promise<
   const dups = new Set<string>();
   for (const r of [...rows].reverse()) {
     if (r.kind !== "expense" || r.status !== "active") continue;
+    /* On the combined list, only office expenses are compared — exactly what the office list compared, so a petty spend is never newly marked. */
+    if (key === "expensesBoth" && (r.petty || r.advanceId)) continue;
     const k = invoiceKey(r.invoiceNo);
     if (!k) continue;
     const before = seen.get(k);
