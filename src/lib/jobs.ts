@@ -216,6 +216,8 @@ export type JobName =
   | "revert-sheet-paid"
   /** The old order sheet's "Lotcode Costing" onto ERP lines that left before lots were allocated. `--dry-run` first; idempotent. */
   | "sheet-lot-costing"
+  /** The order sheet's "Extra Expenses" (paid freight) onto ERP lines that have none, so they leave Bill to enter. `--dry-run` first; fills blanks only. */
+  | "sheet-extra-expenses"
   /** Leads sharing a live customer's name, to the Lead Trash. `--dry-run` first. */
   | "trash-lead-twins"
   /** One shop, one identity: finishes half-saved conversions, lists what a person must decide. Nightly; `--dry-run` writes nothing. */
@@ -1730,6 +1732,8 @@ export async function runJob(
       return [await runRevertSheetPaid(triggeredById, options)];
     case "sheet-lot-costing":
       return [await runSheetLotCosting(triggeredById, options)];
+    case "sheet-extra-expenses":
+      return [await runSheetExtraExpenses(triggeredById, options)];
     case "person-ids-backfill":
       return [
         await run(
@@ -2289,6 +2293,31 @@ async function runSheetLotCosting(triggeredById?: string, options: JobOptions = 
         months ? `By dispatch month: ${months}` : "",
         ...r.examples,
       ].filter(Boolean).join("\n");
+      return { recordsAffected: r.dryRun ? 0 : r.written, detail };
+    },
+    triggeredById,
+  );
+}
+
+/**
+ * The order sheet's "Extra Expenses" — how it recorded paid freight — onto the
+ * ERP lines that carry none. Fills blanks only; a dry run writes nothing.
+ */
+async function runSheetExtraExpenses(triggeredById?: string, options: JobOptions = {}): Promise<JobResult> {
+  return run(
+    "sheet-extra-expenses",
+    async () => {
+      const { backfillSheetExtraExpenses } = await import("./erp/sheet-extra-expenses");
+      const r = await backfillSheetExtraExpenses({ dryRun: options.dryRun });
+      const head = r.dryRun
+        ? `dry run — ${r.written} lines would get the sheet's extra expense (${money(r.writtenPaise)}).`
+        : `${r.written} lines given the sheet's extra expense (${money(r.writtenPaise)}).`;
+      const detail = [
+        head,
+        `${r.matched} matched the sheet of ${r.candidates} lines with none yet. ${r.onBill} already on a transport bill, ` +
+          `${r.differs} carry a different ERP figure, ${r.ambiguous} ambiguous — all left as they are.`,
+        ...r.examples,
+      ].join("\n");
       return { recordsAffected: r.dryRun ? 0 : r.written, detail };
     },
     triggeredById,

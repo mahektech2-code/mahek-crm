@@ -79,8 +79,18 @@ export type VehicleLine = {
 /** Already paid on the retired Trips & freight tab: its payment is still on record, so the same dispatch must not be billed again. `t` is the transport record. */
 const OLD_PAID = sql`exists (select 1 from erp_transport_allocations a where a.transport_id = t.id and not a.reversed)`;
 
+/**
+ * Paid as an extra expense on the line itself (`d` the order details) — how the
+ * order sheet recorded paid freight, carried in by `sheet-extra-expenses`, and
+ * what Logistics → Paid freight types. That freight is already in the line's
+ * costing, so the line is not waiting for a transporter's bill, and a bill
+ * that took it as well would count the same freight twice.
+ */
+const EXTRA_PAID = sql`d.extra_expenses_paise is not null`;
+
 const LINE_COLS = sql`
   ${OLD_PAID} as "oldPaid",
+  ${EXTRA_PAID} as "extraPaid", d.extra_expenses_paise as "extraPaise",
   o.id as "orderId", o.order_no as "orderNo", d.transport_id as "transportId",
   coalesce(t.bill_no, o.tally_bill_no) as "billNo",
   c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product, p.id as "productId",
@@ -122,7 +132,14 @@ function line(r: Row, editing: string | null): VehicleLine {
     vehicleNo: s(r.vehicleNo),
     dispatchOn: s(r.dispatchOn),
     transporter: s(r.transporter),
-    takenBy: takenById && !mine ? freightBillName(Number(r.takenNo), String(r.takenLr)) : r.oldPaid === true ? "an old Trips & freight payment" : null,
+    takenBy:
+      takenById && !mine
+        ? freightBillName(Number(r.takenNo), String(r.takenLr))
+        : r.oldPaid === true
+          ? "an old Trips & freight payment"
+          : r.extraPaid === true && takenById == null
+            ? `an extra expense of ${rupees(Number(r.extraPaise))}`
+            : null,
     takenById: takenById && !mine ? takenById : null,
   };
 }
@@ -213,7 +230,7 @@ export async function recentVehicles(days?: number): Promise<VehicleTrip[]> {
              coalesce(t.transporter, o.transporter) as transporter,
              lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\\s-]+', '_', 'g')) = 'paid' as paid,
              (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
-             (exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live) or ${OLD_PAID}) as billed
+             (exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live) or ${OLD_PAID} or ${EXTRA_PAID}) as billed
         from erp_order_details d
         join erp_orders o on o.id = d.order_id
         join erp_transports t on t.id = d.transport_id
@@ -313,6 +330,7 @@ export async function waitingBills(days?: number): Promise<WaitingBill[]> {
          and lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) = 'paid'
          and not exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live)
          and not ${OLD_PAID}
+         and not ${EXTRA_PAID}
     ), k as (
       /* A blank vehicle never joins two dispatches. An "LR number" with no digit in it is a note, not an identity. */
       select l.*, case

@@ -38,6 +38,8 @@ import {
   finishedGoods,
   places,
   productBrands,
+  sheetOrderRows,
+  sheetSyncRuns,
   productFormulations,
   products,
   users,
@@ -51,6 +53,7 @@ import { today as businessToday } from "@/lib/erp/screens/common";
 import { erpAudit } from "@/lib/erp/server";
 import * as T from "@/lib/erp/trips";
 import * as F from "@/lib/erp/freight-bills";
+import { backfillSheetExtraExpenses } from "@/lib/erp/sheet-extra-expenses";
 import { createComplaint } from "@/lib/services/complaint-create";
 import { impactReport } from "@/lib/impact/registry";
 import { IMPACT_FIELD } from "@/lib/impact/types";
@@ -596,6 +599,72 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.ok(res.ok, JSON.stringify(res));
     const [t] = await db.select().from(erpTransports);
     assert.equal(t.extraExpensePaise, 12500);
+  });
+
+  test("an extra expense on the line is freight already paid: off Bill to enter, and no transport bill may take it again", async () => {
+    await db.execute(sql`update erp_freight_bill_lines set live = false`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
+    await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
+    await db.update(erpTransports).set({ extraExpensePaise: null });
+    const [t] = await db.select().from(erpTransports);
+    await db.update(erpTransports).set({ vehicleNo: "MH04 KL 2231", paymentType: "Paid" }).where(eq(erpTransports.id, t.id));
+    const day = String(t.billDate);
+    const [vl] = await F.vehicleLines("MH04 KL 2231", day);
+    const waiting = async () => (await F.waitingBills(3650)).filter((w) => w.orderIds.includes(vl.orderId)).length;
+    assert.equal(await waiting(), 1, "Paid freight with nothing recorded waits for its bill");
+    await db.update(erpOrderDetails).set({ extraExpensesPaise: 1700 }).where(eq(erpOrderDetails.orderId, vl.orderId));
+    assert.equal(await waiting(), 0, "an extra expense on the line is the freight, paid");
+    assert.equal((await F.recentVehicles(3650)).find((v) => v.vehicleNo === "MH04 KL 2231")?.unbilledLines, 0);
+    const [taken] = await F.vehicleLines("MH04 KL 2231", day);
+    assert.match(taken.takenBy ?? "", /extra expense/);
+    const input = { lrNo: "EX-1", billDate: day, transporter: "VRL", vehicleNo: "MH04 KL 2231", dispatchOn: day, amountPaise: 10000, orderIds: [vl.orderId] };
+    assert.match(msg(await F.saveFreightBill(await as(admin), input)), /extra expense/, "the same freight is not billed twice");
+    await db.update(erpOrderDetails).set({ extraExpensesPaise: null }).where(eq(erpOrderDetails.orderId, vl.orderId));
+  });
+
+  test("the order sheet's Extra Expenses fill a blank, never a person's figure, and never a line already on a transport bill", async () => {
+    await db.execute(sql`update erp_freight_bill_lines set live = false`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
+    await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
+    await db.update(erpTransports).set({ extraExpensePaise: null });
+    const [t] = await db.select().from(erpTransports);
+    const day = String(t.billDate);
+    const [vl] = await F.vehicleLines("MH04 KL 2231", day);
+    const [o] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    const run = id("syn");
+    await db.insert(sheetSyncRuns).values({ id: run, source: "order_details", spreadsheetId: "sheet1", tabTitle: "Order Details", status: "ok", startedAt: new Date(), finishedAt: new Date() });
+    await db.insert(sheetOrderRows).values({
+      id: id("sor"), syncId: run, rowNumber: 2, lineKey: `extra-${tag}`, rowHash: tag, status: "present",
+      orderNumber: String(o.orderNo), description: SKU, cans: o.qtyCans,
+      raw: { "Extra Expenses": "17", "Transportation Cost": "900" },
+    } as typeof sheetOrderRows.$inferInsert);
+    const extraOf = async () => (await db.select().from(erpOrderDetails).where(eq(erpOrderDetails.orderId, vl.orderId)))[0].extraExpensesPaise;
+    try {
+      /* On a transport bill already: its freight is that bill's share, and the sheet's is not added on top. */
+      const billed = await F.saveFreightBill(await as(admin), { lrNo: "EX-2", billDate: day, transporter: "VRL", vehicleNo: "MH04 KL 2231", dispatchOn: day, amountPaise: 10000, orderIds: [vl.orderId] });
+      assert.ok(billed.ok, msg(billed));
+      assert.ok((await backfillSheetExtraExpenses()).onBill >= 1);
+      assert.equal(await extraOf(), null);
+      await db.execute(sql`update erp_freight_bill_lines set live = false`);
+      await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
+      /* A dry run writes nothing. */
+      const dry = await backfillSheetExtraExpenses({ dryRun: true });
+      assert.ok(dry.written >= 1);
+      assert.equal(await extraOf(), null);
+      /* Extra Expenses, in paise — Transportation Cost is a different figure and is not read. */
+      await backfillSheetExtraExpenses();
+      assert.equal(await extraOf(), 1700);
+      assert.equal((await db.select().from(erpTransports).where(eq(erpTransports.id, t.id)))[0].extraExpensePaise, 1700, "the transport record carries its lines' extras");
+      assert.equal((await F.waitingBills(3650)).filter((w) => w.orderIds.includes(vl.orderId)).length, 0, "off Bill to enter");
+      /* Re-running writes nothing, and a figure a person typed is never overwritten. */
+      await db.update(erpOrderDetails).set({ extraExpensesPaise: 2500 }).where(eq(erpOrderDetails.orderId, vl.orderId));
+      const again = await backfillSheetExtraExpenses();
+      assert.ok(again.differs >= 1);
+      assert.equal(await extraOf(), 2500);
+    } finally {
+      await db.delete(sheetSyncRuns).where(eq(sheetSyncRuns.id, run));
+      await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
+    }
   });
 });
 
