@@ -3,6 +3,8 @@ import { z } from "zod";
 import { listUserApps } from "@/lib/access";
 import { voiceSchema } from "@/lib/ask-voice";
 import { getCurrentUser } from "@/lib/auth";
+import { askRecorder } from "@/lib/services/ask-history-service";
+import type { AskEvent } from "@/components/shell/ask-panel";
 import { erpContext } from "@/lib/erp/access";
 
 /* ---------------------------------------------------------------------------
@@ -27,6 +29,8 @@ const body = z.object({
   /** Asked by voice: the words as spoken, so the answer comes back in that language. */
   voice: voiceSchema,
   warm: z.boolean().optional(),
+  /** The conversation this question continues, as the last answer's `saved` event named it. */
+  conversationId: z.string().max(64).nullish(),
 });
 
 export async function POST(request: Request) {
@@ -44,12 +48,23 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const emit = (e: object) => {
+      const recorder = askRecorder({
+        app: "erp",
+        userId: user.id,
+        conversationId: parsed.data.conversationId ?? null,
+        question,
+        spoken: parsed.data.voice?.spoken,
+      });
+      const send = (e: AskEvent) => {
         try {
           controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
         } catch {
           /* the drawer was closed */
         }
+      };
+      const emit = (e: AskEvent) => {
+        recorder.observe(e);
+        send(e);
       };
       const started = Date.now();
       emit({ type: "step", text: "Reading the ERP screens you can open" });
@@ -70,6 +85,7 @@ export async function POST(request: Request) {
         console.error("Ask the ERP failed:", e instanceof Error ? e.message : e);
         emit({ type: "error", message: "The question could not be answered just now. Try the screens, or ask again in a minute." });
       }
+      await recorder.save(send);
       try {
         controller.close();
       } catch {

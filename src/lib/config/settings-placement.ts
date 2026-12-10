@@ -266,6 +266,7 @@ const RULES: Rule[] = [
   { test: /^callIntel\./, page: "ai", tab: "call-assistant" },
   { test: /^docsAsk\./, page: "ai", tab: "assistants", group: "Ask the docs" },
   { test: /^crmAsk\./, page: "ai", tab: "assistants", group: "Ask the CRM" },
+  { test: /^askHistory\./, page: "ai", tab: "assistants", group: "Ask AI conversations" },
   { test: /^feedbackFix\./, page: "ai", tab: "assistants", group: "Fixing feedback" },
   { test: /^readTrial\./, page: "ai", tab: "assistants", group: "Reading trial: Sarvam beside OpenAI" },
   {

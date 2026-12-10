@@ -7115,6 +7115,23 @@ export const SETTINGS = [
       "The OpenAI model that reads the question and writes the queries. A faster model answers sooner; a stronger one handles harder questions.",
     default: "gpt-5-mini",
   },
+  /* ------------------------------------------- ask AI · conversations
+   *
+   * Every Ask AI drawer (CRM, Sales Dashboard, ERP, Admin Console) keeps its
+   * conversations for the person who asked, so they can reopen one. An old
+   * answer is a picture of the day it was asked; this is how long they stay.
+   */
+  {
+    key: "askHistory.days",
+    type: "integer",
+    category: "voice",
+    label: "Ask AI · keep conversations for",
+    description:
+      "Days an Ask AI conversation is kept after its last question, so the person who asked can reopen it from the drawer's History. Only they can see it. 0 keeps nothing and hides History.",
+    default: 30,
+    min: 0,
+    max: 365,
+  },
   {
     key: "docsAsk.enabled",
     type: "boolean",
@@ -8526,6 +8543,7 @@ export type Config = {
   "salesAsk.contextCacheSeconds": number;
   "crmAsk.enabled": boolean;
   "crmAsk.model": string;
+  "askHistory.days": number;
   "docsAsk.enabled": boolean;
   "docsAsk.model": string;
   "docsAsk.reasoningEffort": string;

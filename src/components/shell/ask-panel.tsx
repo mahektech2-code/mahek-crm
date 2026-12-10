@@ -3,6 +3,7 @@
 import * as React from "react";
 import { BodyPortal } from "@/components/ui/body-portal";
 import { SalesIcon } from "@/components/console/icons";
+import type { AskBlock } from "@/lib/team-ask/blocks";
 
 /* ---------------------------------------------------------------------------
  * ASK AI — one drawer for every MahekOne app that answers questions from its
@@ -20,10 +21,17 @@ import { SalesIcon } from "@/components/console/icons";
  * instead of a spinner; they collapse to a count once the answer lands. What
  * it may read is the asker's own access.
  *
- * THE THREAD IS A CONVERSATION while the drawer is open: earlier turns ride
- * along so "and last month?" means something. It is NOT persisted — closing
- * the drawer clears it, because a stored answer is a month-old sentence about
- * a number that has since moved.
+ * THE THREAD IS A CONVERSATION: earlier turns ride along so "and last month?"
+ * means something. Closing the drawer starts the next one fresh, but the
+ * server keeps each finished conversation for the person who asked
+ * (`ask-history-service.ts`), and History in the drawer's head reopens it —
+ * marked with when it was asked, with "Ask again" on every question, because
+ * a stored answer is a sentence about a number that has since moved.
+ *
+ * AN ANSWER CAN SHOW AS WELL AS SAY: tables, bar and line charts and headline
+ * figures built on the server from the rows a query returned
+ * (`team-ask/blocks.ts`), drawn by `ask-blocks.tsx`, with a record's name as
+ * a link to it.
  *
  * THE HEADER SEARCH ASKS IT TOO. Typing a question into the search box and
  * choosing "Ask AI" fires `askAi(question)`, which opens this drawer with the
@@ -49,6 +57,8 @@ export function askAi(question: string) {
 export type AskSetup = {
   /** The streaming endpoint, e.g. `/api/crm/ask`. */
   endpoint: string;
+  /** Whose History this drawer keeps — `ask-history-service.ts`'s app. */
+  app: "crm" | "sales" | "erp" | "admin";
   /** The drawer's heading, e.g. "Ask the CRM". */
   title: string;
   /** The line under the heading. */
@@ -70,6 +80,10 @@ export type Message =
       steps: string[];
       /** Records the answer read, to open — the ERP's answers carry them. */
       links?: Array<{ label: string; href: string }>;
+      /** Tables, charts and figures, in the order they were shown. */
+      blocks?: AskBlock[];
+      /** Reopened from History: when it was answered (ISO). A live answer has none. */
+      asOf?: string;
       done: boolean;
       meta?: { queries: number; dbQueries: number; cached: boolean; ms: number };
     };
@@ -78,6 +92,9 @@ export type AskEvent =
   | { type: "step"; text: string }
   | { type: "delta"; text: string }
   | { type: "links"; links: Array<{ label: string; href: string }> }
+  | { type: "block"; block: AskBlock }
+  /** The answer was kept; this is its conversation, to continue. */
+  | { type: "saved"; id: string }
   | { type: "done"; queries: number; dbQueries: number; cached: boolean; ms: number }
   | { type: "error"; message: string };
 

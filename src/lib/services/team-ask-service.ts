@@ -17,8 +17,9 @@ import { TABLES, allowedTables, buildViews, type BuiltView, type TableSpec } fro
 import { CRM_MODULE_LABEL, CRM_TABLES } from "@/lib/team-ask/crm-catalog";
 import { resolveScope, scopedUserIds } from "@/lib/access-control";
 import { guardSql } from "@/lib/team-ask/sql-guard";
-import { accessRules, type AskReach } from "@/lib/team-ask/boundary";
+import { accessRules, identityRules, type AskReach } from "@/lib/team-ask/boundary";
 import { TtlCache, normaliseQuestion, normaliseSql } from "@/lib/team-ask/cache";
+import { BLOCK_MAX_ROWS, blockSummary, buildBlock, showInput, type AskBlock, type AskLinkKind } from "@/lib/team-ask/blocks";
 
 /* ---------------------------------------------------------------------------
  * "Ask about the team", answered from the database.
@@ -52,6 +53,12 @@ import { TtlCache, normaliseQuestion, normaliseSql } from "@/lib/team-ask/cache"
  * everywhere else, applied to SQL nobody here wrote.
  *
  * WHAT IT CANNOT DO is act. There is no write, no approval and no nudge.
+ *
+ * IT CAN SHOW AS WELL AS SAY. A second tool, `show`, takes a query and how to
+ * draw it — a table, a bar or line chart, a row of figures, each row's name a
+ * link to its record — and the server runs that query exactly as `run_sql`
+ * would and builds the block from the rows (`team-ask/blocks.ts`). The model
+ * names columns and formats; it never types a figure into the table.
  * ------------------------------------------------------------------------- */
 
 export type AskTurn = { role: "user" | "assistant"; text: string };
@@ -59,11 +66,16 @@ export type AskTurn = { role: "user" | "assistant"; text: string };
 export type AskEvent =
   | { type: "step"; text: string }
   | { type: "delta"; text: string }
+  | { type: "block"; block: AskBlock }
   | { type: "done"; queries: number; dbQueries: number; cached: boolean; ms: number }
   | { type: "error"; message: string };
 
 const MAX_ROWS = 200;
 const MAX_RESULT_CHARS = 40_000;
+/** Rows a `show` query keeps — a block carries at most BLOCK_MAX_ROWS of them. */
+const BLOCK_ROWS_READ = BLOCK_MAX_ROWS;
+/** Blocks in one answer: more than this is a report, not an answer. */
+const MAX_BLOCKS = 3;
 
 /* ------------------------------------------------------------ the schema */
 
@@ -171,12 +183,15 @@ function systemPrompt(input: {
   reach: AskReach;
   /** Who is asking and about what — the Sales Dashboard's manager unless the CRM's prompt is asked for. */
   crm?: boolean;
+  /** What a row can link to in this app, and the id column that names it. */
+  linkKinds: Array<{ kind: AskLinkKind; idColumn: string }>;
 }): string {
+  const reader = input.crm ? "reader" : "manager";
   return [
     input.crm
       ? "You answer questions from a member of the telecalling team in Mahek Marketing India's CRM (thinner and paint products, sold to shops across India) about the customers in their book: who owes what, who is due to order, calls made and promised, reminders, complaints, orders, bills and payments."
       : "You answer a sales manager's questions about their field team at Mahek Marketing India (thinner and paint products, sold to shops across India).",
-    "You have a read-only Postgres database through the run_sql tool. Answer ONLY from what your queries return — never invent, estimate or guess a name, figure or date. If the data cannot answer, say so plainly.",
+    "You have a read-only Postgres database through two tools: run_sql to read, and show to put a table or chart in front of the reader. Answer ONLY from what your queries return — never invent, estimate or guess a name, figure or date. If the data cannot answer, say so plainly.",
     "",
     "HOW TO WORK",
     "- Go straight to the query; do not ask the manager to clarify unless the question is truly ambiguous. Prefer one well-built query with joins and aggregates over many small ones; run more only when needed.",
@@ -187,16 +202,30 @@ function systemPrompt(input: {
     "- Money columns ending _paise, and orders.total_amount / bills.amount / payment_receipts.amount / customers.outstanding, are in PAISE: divide by 100 for rupees. Show rupees with Indian grouping, e.g. ₹1,25,000.",
     "- Volumes in ml: divide by 1000 for litres. *_bp columns are basis points: divide by 100 for percent.",
     "- Always aggregate in SQL (count, sum) rather than counting rows yourself, and LIMIT long lists. Never select every column of a big table.",
-    "- Use only the tables and columns listed below; schema-qualified names, comments and pg_* functions are refused.",
+    "- Use only the tables and columns listed below; schema-qualified names, comments and pg_* functions are refused. The same rules hold for the SQL you give to show.",
     "",
     "HOW TO ANSWER",
-    "- Lead with the answer. Be short: a sentence or two, then a compact list only when it helps. Use names, not ids.",
-    "- Plain text only: no markdown headings, bold, code or tables. For a list, one item per line starting with '- '.",
-    "- Never show SQL, table names or ids to the manager.",
+    "- Lead with the answer. Be short: a sentence or two. Use names, not ids.",
+    "- Plain text only: no markdown headings, bold, code or tables. A list of up to three items may be written, one per line starting with '- '.",
+    `- Never show SQL, table names or ids to the ${reader}.`,
+    "",
+    "SHOWING RATHER THAN LISTING (the show tool)",
+    "- When the answer is more than three records, a comparison, or a trend, call show with the query instead of writing the list out. The reader sees it as a sortable table or chart; it can be exported.",
+    "- as='table' for records (customers, bills, calls); 'bar' to compare amounts across names, months or people (first column the label, second the number, at most about 15 rows, sorted); 'line' for a trend over time (first column the date or month in order, then the number); 'figures' for two to four headline totals in ONE row.",
+    "- Select exactly the columns to show, in order, with readable aliases; ORDER BY what matters and LIMIT (a table at most 50 rows unless asked for all). Keep money in paise, volumes in ml and *_bp in basis points and give the format — the screen converts them.",
+    ...(input.linkKinds.length
+      ? [
+          `- Make names clickable: ${input.linkKinds.map((l) => `link.to='${l.kind}' with the ${l.idColumn} column selected`).join("; ")}. Put the name first. The id column is hidden.`,
+        ]
+      : ["- link must be null here: this app has no record screen to open."]),
+    "- After a show, write one or two sentences that lead with the answer (the total, the biggest, the count). Do not repeat the block's rows in words.",
+    "- A short factual answer (one number, one name, yes or no) needs no block.",
     "- Answer in the language the question was asked in.",
     "- If something is not available because of this person's access (listed below), say which screen access they would need.",
     "",
     ...accessRules(input.reach, input.crm ? "crm" : "sales"),
+    "",
+    ...identityRules(),
     "",
     input.crm ? "TABLES YOU CAN READ (all already narrowed to this person's book)" : "TABLES YOU CAN READ (all already narrowed to what this manager may see)",
     input.schema,
@@ -246,11 +275,17 @@ type AskContext = {
   visibility: string;
   /** The prompt, less the question. */
   system: string;
+  /** Today's business date, as the prompt states it. */
+  day: string;
+  /** Where a row of each link kind opens: a path prefix the id is appended to. */
+  links: Partial<Record<AskLinkKind, string>>;
 };
 
 const contexts = new TtlCache<AskContext>(500);
 const results = new TtlCache<ReturnType<typeof serialise>>(2_000);
-const answers = new TtlCache<{ text: string; queries: number }>(1_000);
+/** A `show` query's plain rows, keyed like `results` — same visibility, same SQL. */
+const rowsCache = new TtlCache<{ rows: Record<string, unknown>[]; columns: string[] }>(500);
+const answers = new TtlCache<{ text: string; queries: number; blocks: AskBlock[] }>(1_000);
 
 /**
  * What this person may read, resolved once and then remembered.
@@ -313,7 +348,10 @@ async function contextFor(
       schema: describe(views, enums),
       missing,
       reach: scope.national ? "national" : scope.own ? "own" : "team",
+      linkKinds: [{ kind: "person", idColumn: "the salesman's user id (users.id)" }],
     }),
+    day,
+    links: { person: "/sales/people/" },
   };
   contexts.set(user.id, ctx, ttlSeconds * 1000);
   return ctx;
@@ -445,6 +483,7 @@ async function answerStream(
   const answerKey = history.length ? null : `${ctx.visibility}|${normaliseQuestion(question)}${answerLanguageKey(voice)}`;
   const remembered = answerKey ? answers.get(answerKey) : undefined;
   if (remembered) {
+    for (const block of remembered.blocks) emit({ type: "block", block });
     emit({ type: "delta", text: remembered.text });
     emit({ type: "done", queries: 0, dbQueries: 0, cached: true, ms: Date.now() - started });
     return;
@@ -455,6 +494,32 @@ async function answerStream(
     const resultTtl = limits.resultCacheSeconds * 1000;
     let queries = 0;
     let text = "";
+    const blocks: AskBlock[] = [];
+
+    /** One read, through the guard and the cache — what both tools run. */
+    const read = async (
+      sqlText: string,
+    ): Promise<{ ok: true; rows: Record<string, unknown>[]; columns: string[] } | { ok: false; error: string }> => {
+      const guard = guardSql(sqlText);
+      if (!guard.ok) return { ok: false, error: guard.reason };
+      const cacheKey = `rows|${ctx.visibility}|${normaliseSql(guard.sql)}`;
+      const hit = rowsCache.get(cacheKey);
+      if (hit) return { ok: true, ...hit };
+      try {
+        const raw = (await live.run(guard.sql)) as Record<string, unknown>[] & { columns?: Array<{ name: string; type: number }> };
+        const types = new Map((raw.columns ?? []).map((c) => [c.name, c.type]));
+        const rows = raw.slice(0, BLOCK_ROWS_READ).map((r) => {
+          const out: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(r)) out[k] = plain(v, types.get(k));
+          return out;
+        });
+        const value = { rows, columns: (raw.columns ?? []).map((c) => c.name) };
+        rowsCache.set(cacheKey, value, resultTtl);
+        return { ok: true, ...value };
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+    };
 
     const messages: ModelMessage[] = [
       ...history.slice(-8).map((t) => ({ role: t.role, content: t.text.slice(0, 4000) }) as ModelMessage),
@@ -469,6 +534,26 @@ async function answerStream(
       system: ctx.system,
       messages,
       tools: {
+        show: tool({
+          description:
+            "Show the reader a table, a bar chart, a line chart or a row of headline figures, built from ONE read-only SELECT against the same tables as run_sql. The rows come straight from the query; you name the columns, their headings and formats. Returns a preview of what was shown.",
+          inputSchema: showInput,
+          execute: async ({ purpose, sql: sqlText, ...spec }) => {
+            queries += 1;
+            emit({ type: "step", text: purpose });
+            const got = await read(sqlText);
+            if (!got.ok) return { error: got.error };
+            const built = buildBlock(spec, got.rows, got.columns, (kind, id) => {
+              const base = ctx.links[kind];
+              return base ? `${base}${encodeURIComponent(id)}` : null;
+            }, ctx.day);
+            if (!built.ok) return { error: built.reason };
+            if (blocks.length >= MAX_BLOCKS) return { error: `At most ${MAX_BLOCKS} blocks in one answer. Write the rest in words.` };
+            blocks.push(built.block);
+            emit({ type: "block", block: built.block });
+            return blockSummary(built.block);
+          },
+        }),
         run_sql: tool({
           description:
             "Run ONE read-only PostgreSQL SELECT (or WITH … SELECT) against the tables listed in the instructions, and get the rows back as JSON (at most 200 rows). Use unqualified table names.",
@@ -525,7 +610,7 @@ async function answerStream(
     if (!text.trim()) {
       emit({ type: "delta", text: "I could not put an answer together from the data for that. Try asking it another way." });
     } else if (answerKey) {
-      answers.set(answerKey, { text, queries }, limits.answerCacheSeconds * 1000);
+      answers.set(answerKey, { text, queries, blocks }, limits.answerCacheSeconds * 1000);
     }
     emit({ type: "done", queries, dbQueries: live.dbQueries, cached: false, ms: Date.now() - started });
   } finally {
@@ -636,7 +721,10 @@ async function crmContextFor(user: { id: string; name: string }, ttlSeconds: num
       missing,
       reach: ids === null ? "national" : ids.length <= 1 ? "own" : "team",
       crm: true,
+      linkKinds: [{ kind: "customer", idColumn: "customers.id" }],
     }),
+    day,
+    links: { customer: "/crm/customers/" },
   };
   contexts.set(cacheKey, ctx, ttlSeconds * 1000);
   return ctx;

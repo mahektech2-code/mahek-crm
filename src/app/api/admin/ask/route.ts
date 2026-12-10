@@ -3,6 +3,7 @@ import { z } from "zod";
 import { canFor, isPlatformAdmin } from "@/lib/access-control";
 import { voiceSchema } from "@/lib/ask-voice";
 import { getCurrentUser } from "@/lib/auth";
+import { askRecorder } from "@/lib/services/ask-history-service";
 import { askDocsStream, type DocsAskEvent } from "@/lib/services/docs-ask-service";
 import type { AskEvent } from "@/components/shell/ask-panel";
 
@@ -25,6 +26,8 @@ const body = z.object({
     .max(20)
     .default([]),
   voice: voiceSchema,
+  /** The conversation this question continues, as the last answer's `saved` event named it. */
+  conversationId: z.string().max(64).nullish(),
 });
 
 export async function POST(request: Request) {
@@ -42,7 +45,15 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      const recorder = askRecorder({
+        app: "admin",
+        userId: user.id,
+        conversationId: parsed.data.conversationId ?? null,
+        question: parsed.data.question,
+        spoken: parsed.data.voice?.spoken,
+      });
       const send = (e: AskEvent) => {
+        recorder.observe(e);
         try {
           controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
         } catch {
@@ -63,6 +74,7 @@ export async function POST(request: Request) {
         send(e);
       };
       await askDocsStream(parsed.data.question, parsed.data.history, null, "platform", emit, parsed.data.voice ?? null);
+      await recorder.save(send);
       try {
         controller.close();
       } catch {
