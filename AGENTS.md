@@ -49,6 +49,11 @@ npm run jobs -- erp-seed-profiles          # ERP customer profiles from the Sale
                            # Party sheet — fills blanks only, re-runnable.
                            # Never transport or standing instructions: the
                            # sheet has no customer id
+npm run jobs -- erp-own-company-names --dry-run
+                           # parties whose company name is OUR company
+                           # ("Mahek Marketing India", any spelling), copied
+                           # from the Sales Party sheet — MBOS showed it as the
+                           # shop's name. Without the flag it clears them
 npm run jobs -- erp-cycle-counts           # today's ABC cycle counts (Inventory
                            # Accuracy Control) — they also open hourly
 npm run jobs -- tally-sync                 # read TallyPrime on the office PCs
