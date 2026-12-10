@@ -1,8 +1,10 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { customers, erpCustomerProfiles, erpRefValues, sheetPartyRows } from "@/db/schema";
+import { auditLog, customers, erpCustomerProfiles, erpRefValues, sheetPartyRows } from "@/db/schema";
 import { sheetKeys } from "@/lib/customer-rename";
+import { isOwnCompanyName } from "./own-company";
 import { erpId } from "./server";
 
 /* ---------------------------------------------------------------------------
@@ -26,6 +28,13 @@ import { erpId } from "./server";
  * sheet's "Pending" is an older answer to it. Email and company name land on
  * the customer itself, blanks only, and an email shared by three or more
  * parties is a placeholder and is skipped.
+ *
+ * NEVER OUR OWN COMPANY AS THE PARTY'S NAME. On about two hundred rows the
+ * sheet's "Company Name" is the company that bills the party — "Mahek
+ * Marketing India" — not the party's own registered name. Copied, it became
+ * the shop's name on every handset (MBOS shows `company_name` before `name`),
+ * so a salesman read "Mahek Marketing India" on COLOUR CAMP's target. See
+ * `isOwnCompanyName`; `clearOwnCompanyNames` undoes what was already copied.
  *
  * It also seeds the open reference lists with the values the sheet actually
  * uses.
@@ -83,7 +92,7 @@ export async function seedErpCustomerProfiles(): Promise<{ matched: number; crea
     const email = sheetEmail(p.email);
     const onCustomer: { email?: string; companyName?: string } = {};
     if (c && !c.email && email && !shared.has(email)) onCustomer.email = email;
-    if (c && !c.companyName && p.companyName?.trim()) onCustomer.companyName = p.companyName.trim();
+    if (c && !c.companyName && p.companyName?.trim() && !isOwnCompanyName(p.companyName)) onCustomer.companyName = p.companyName.trim();
     if (Object.keys(onCustomer).length) {
       await db.update(customers).set(onCustomer).where(eq(customers.id, customerId));
       customersFilled++;
@@ -125,4 +134,67 @@ export async function seedErpCustomerProfiles(): Promise<{ matched: number; crea
     }
   }
   return { matched, created, filled, customersFilled, refAdded };
+}
+
+/**
+ * UNDO WHAT THE SEED COPIED: our own company written as a party's name.
+ *
+ * Only where the customer's `company_name` is our own company AND a Sales
+ * Party row matched to it says the same thing — the exact value the seed
+ * would have put there. A person who typed "Mahek Marketing" into a lead's
+ * company box did that by hand, outside this bug, and is left for a person
+ * to look at. Idempotent; `dryRun` lists and writes nothing. One audit row
+ * per customer, carrying the value it held.
+ */
+export async function clearOwnCompanyNames(opts: { dryRun?: boolean } = {}): Promise<{
+  cleared: { id: string; name: string; city: string | null; was: string }[];
+  leftAlone: { id: string; name: string; was: string }[];
+}> {
+  const parties = await db
+    .select({ partyKey: sheetPartyRows.partyKey, companyName: sheetPartyRows.companyName })
+    .from(sheetPartyRows)
+    .where(eq(sheetPartyRows.status, "present"));
+  const all = await db
+    .select({ id: customers.id, name: customers.name, sheetName: customers.sheetName, city: customers.city, companyName: customers.companyName })
+    .from(customers);
+  const byKey = new Map(all.flatMap((c) => sheetKeys(c).map((k) => [k, c.id] as const)));
+  const fromSheet = new Map<string, string>();
+  for (const p of parties) {
+    const id = byKey.get(p.partyKey);
+    if (id && p.companyName && isOwnCompanyName(p.companyName)) fromSheet.set(id, p.companyName.trim());
+  }
+
+  const cleared: { id: string; name: string; city: string | null; was: string }[] = [];
+  const leftAlone: { id: string; name: string; was: string }[] = [];
+  for (const c of all) {
+    if (!c.companyName || !isOwnCompanyName(c.companyName)) continue;
+    if (fromSheet.get(c.id) === c.companyName.trim()) cleared.push({ id: c.id, name: c.name, city: c.city, was: c.companyName });
+    else leftAlone.push({ id: c.id, name: c.name, was: c.companyName });
+  }
+  if (opts.dryRun) return { cleared, leftAlone };
+
+  const written: typeof cleared = [];
+  for (const c of cleared) {
+    const done = await db.transaction(async (tx) => {
+      /* Asked again inside the write: a name somebody corrected meanwhile is theirs. */
+      const res = await tx
+        .update(customers)
+        .set({ companyName: null, updatedAt: new Date() })
+        .where(and(eq(customers.id, c.id), eq(customers.companyName, c.was)))
+        .returning({ id: customers.id });
+      if (!res.length) return false;
+      await tx.insert(auditLog).values({
+        id: `aud_${randomUUID().slice(0, 12)}`,
+        actorId: null,
+        action: "customer.own-company-name-cleared",
+        entityType: "customer",
+        entityId: c.id,
+        beforeState: { companyName: c.was } as never,
+        afterState: { companyName: null, detail: "our own company, copied from the Sales Party sheet (erp-own-company-names)" } as never,
+      });
+      return true;
+    });
+    if (done) written.push(c);
+  }
+  return { cleared: written, leftAlone };
 }

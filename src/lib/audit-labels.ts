@@ -804,6 +804,7 @@ const DESCRIBE: Record<string, Describer> = {
     ],
     changes: false,
   }),
+  "customer.own-company-name-cleared": (c) => ({ says: ["cleared our own company from the company name of", c.subject()], changes: false }),
   "customer.deactivate": (c) => ({ says: ["deactivated", c.subject()], changes: false }),
   "customer.focus.add": (c) => ({ says: ["added", c.subject(), "to focus customers"], changes: false }),
   "customer.focus.remove": (c) => ({ says: ["took", c.subject(), "off focus customers"], changes: false }),

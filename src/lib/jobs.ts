@@ -164,6 +164,8 @@ export type JobName =
   | "taken-order-reparse"
   /** The ERP customer profile from the Sales Party sheet — fills blanks only. */
   | "erp-seed-profiles"
+  /** Our own company ("Mahek Marketing India") cleared from parties' company names, where the seed copied it from the Sales Party sheet. `--dry-run` first; idempotent, audited. */
+  | "erp-own-company-names"
   /** The Mahek Plus "My Products" tab's Can Use and boxes onto ERP packing. `--dry-run` to look first. */
   | "erp-packing-import"
   | "erp-alerts"
@@ -1667,6 +1669,23 @@ export async function runJob(
             const { writeErpDigest } = await import("./erp/digest");
             const r = await writeErpDigest();
             return { recordsAffected: 1, detail: `${r.day} · written by ${r.servedBy}` };
+          },
+          triggeredById,
+        ),
+      ];
+    case "erp-own-company-names":
+      return [
+        await run(
+          "erp-own-company-names",
+          async () => {
+            const { clearOwnCompanyNames } = await import("./erp/profile-seed");
+            const r = await clearOwnCompanyNames({ dryRun: options.dryRun });
+            for (const c of r.cleared) console.log(`${options.dryRun ? "would clear" : "cleared"}: ${c.name}${c.city ? `, ${c.city}` : ""} (was "${c.was}")`);
+            for (const c of r.leftAlone) console.log(`left for a person: ${c.name} (company name "${c.was}", not from the sheet)`);
+            return {
+              recordsAffected: options.dryRun ? 0 : r.cleared.length,
+              detail: `${options.dryRun ? "dry run: " : ""}${r.cleared.length} customers ${options.dryRun ? "would have" : "had"} our own company cleared from their company name · ${r.leftAlone.length} left for a person`,
+            };
           },
           triggeredById,
         ),
