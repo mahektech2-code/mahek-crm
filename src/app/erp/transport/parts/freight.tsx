@@ -88,8 +88,7 @@ type Props = {
  * here: only they start ticked, so a bill entered from one row is split over
  * that row alone, and from three rows over those three. Null where the trip
  * was added whole from the vehicle picker — then every Paid line starts ticked.
- */
-/**
+ *
  * `invoiceDate` is the sales invoice date the dialog's Invoice date box starts on, read off the picked
  * sales bills (`erp_orders.invoice_date`). Absent where the trip was not opened from sales bills (+ Add
  * another trip), which keeps the box's old default; null where the bills carry no single recorded date.
