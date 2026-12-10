@@ -603,7 +603,7 @@ describe("dispatch opens the transport record (§18)", () => {
 
   test("an extra expense on the line is freight already paid: off Bill to enter, and no transport bill may take it again", async () => {
     await db.execute(sql`update erp_freight_bill_lines set live = false`);
-    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
     await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
     await db.update(erpTransports).set({ extraExpensePaise: null });
     const [t] = await db.select().from(erpTransports);
@@ -624,7 +624,7 @@ describe("dispatch opens the transport record (§18)", () => {
 
   test("the order sheet's Extra Expenses fill a blank, never a person's figure, and never a line already on a transport bill", async () => {
     await db.execute(sql`update erp_freight_bill_lines set live = false`);
-    await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
     await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
     await db.update(erpTransports).set({ extraExpensePaise: null });
     const [t] = await db.select().from(erpTransports);
@@ -646,7 +646,7 @@ describe("dispatch opens the transport record (§18)", () => {
       assert.ok((await backfillSheetExtraExpenses()).onBill >= 1);
       assert.equal(await extraOf(), null);
       await db.execute(sql`update erp_freight_bill_lines set live = false`);
-      await db.execute(sql`update erp_freight_bills set status = 'deleted'`);
+      await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
       /* A dry run writes nothing. */
       const dry = await backfillSheetExtraExpenses({ dryRun: true });
       assert.ok(dry.written >= 1);
