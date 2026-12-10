@@ -14,6 +14,7 @@ import { renderPanel } from "./panels";
 import { History, NextStep, Stepper, SumFact } from "./panels/parts";
 import { isFlowLayout } from "@/lib/erp/registry";
 import { orderLayout } from "./order-record-layout";
+import { billLayout } from "./bill-record-layout";
 import { DialogBody, DialogTitle, DialogFooter, DialogHeader, ErpDialog, MoreMenu, TabBar, type DialogTab } from "./dialog";
 import "./panels/index";
 
@@ -147,6 +148,11 @@ export function RecordDialog({
   const panels = [...(row.panel ? [row.panel] : []), ...(row.panels ?? [])];
   const trackingAt = panels.findIndex((p) => p.kind === "orderTracking");
   const order = laid && trackingAt >= 0;
+  /* A Bills lot is laid out the same way, without the customer column: the
+     summary and the lot's status down the left, the rest of its facts in cards
+     under the flow. Only where the screen sent the flow (purchase money held);
+     without it the pop-up stays the plain grid it was. */
+  const bill = laid && !order && screen.screen === "register" && !!flow?.steps?.length;
   const drawn = [panel, ...more.map((m) => m.node)];
   /* Nothing to say on the right — no flow, no card, no panel, no history: the
      facts take the whole width rather than leaving half the pop-up blank. */
@@ -182,9 +188,9 @@ export function RecordDialog({
     </div>
   ) : null;
   const orderBody = () => {
-    const { summary, other: otherFacts, cards } = orderLayout(shown);
+    const { summary, other: otherFacts, cards } = (bill ? billLayout : orderLayout)(shown);
     const strip = [
-      { title: "Order summary", facts: summary },
+      { title: bill ? "Bill summary" : "Order summary", facts: summary },
       { title: "Other details", facts: otherFacts },
     ].filter((s) => s.facts.length);
     /* The checker's tab opens for the invoice, so it comes first; elsewhere it follows the details. */
@@ -197,7 +203,7 @@ export function RecordDialog({
     );
     return (
       <div className="@container min-h-0 flex-1 overflow-y-auto">
-        <div className="grid min-h-full grid-cols-1 @3xl:grid-cols-[210px_minmax(0,1fr)] @6xl:grid-cols-[210px_minmax(0,1fr)_430px]">
+        <div className={cx("grid min-h-full grid-cols-1", bill ? "@3xl:grid-cols-[230px_minmax(0,1fr)]" : "@3xl:grid-cols-[210px_minmax(0,1fr)] @6xl:grid-cols-[210px_minmax(0,1fr)_430px]")}>
           <div className="grid content-start gap-4 border-divider bg-canvas px-5 py-4 max-@3xl:border-b @3xl:row-span-2 @3xl:border-r @6xl:row-span-1">
             {strip.map((s, n) => (
               <section key={s.title} aria-label={s.title} className={cx("grid gap-3", n > 0 && "border-t border-line pt-4")}>
@@ -229,11 +235,13 @@ export function RecordDialog({
             <History items={flow?.history ?? []} />
             {whyNote}
           </div>
-          <div className="min-w-0 border-t border-divider px-5 py-3.5 @3xl:col-start-2 @6xl:col-start-3 @6xl:border-t-0 @6xl:border-l">
-            {/* Where it was a part under a heading of its own (the invoice came first), it keeps the heading. */}
-            {trackingAt > 0 ? <Eyebrow className="mb-2">{PANEL_TAB.orderTracking}</Eyebrow> : null}
-            {drawn[trackingAt]}
-          </div>
+          {order ? (
+            <div className="min-w-0 border-t border-divider px-5 py-3.5 @3xl:col-start-2 @6xl:col-start-3 @6xl:border-t-0 @6xl:border-l">
+              {/* Where it was a part under a heading of its own (the invoice came first), it keeps the heading. */}
+              {trackingAt > 0 ? <Eyebrow className="mb-2">{PANEL_TAB.orderTracking}</Eyebrow> : null}
+              {drawn[trackingAt]}
+            </div>
+          ) : null}
         </div>
       </div>
     );
@@ -244,9 +252,20 @@ export function RecordDialog({
      the action removes from the list (deleted, filtered out) closes on its
      own, because the list no longer holds a row to draw. */
   return (
-    <ErpDialog onClose={onClose} label={title} size={panel || more.length || laid ? "lg" : "md"} width={order ? 1480 : undefined} tall={!order && (tabs.length > 1 || whole || laid)}>
+    <ErpDialog onClose={onClose} label={title} size={panel || more.length || laid ? "lg" : "md"} width={order ? 1480 : bill ? 1180 : undefined} tall={!order && (tabs.length > 1 || whole || laid)}>
       <DialogHeader onClose={onClose} aside={status && !whole && !laid ? <StatusBadge value={status.v} /> : null}>
-        <SectionLabel>{row.ref ? `${kind} · ${row.ref}` : kind}</SectionLabel>
+        <SectionLabel>
+          {row.refParty ? (
+            <>
+              {row.ref ? `${row.ref} · ` : null}
+              <b className="font-bold text-ink">{row.refParty}</b>
+            </>
+          ) : row.ref ? (
+            `${kind} · ${row.ref}`
+          ) : (
+            kind
+          )}
+        </SectionLabel>
         <DialogTitle className={cx("mt-0.5", (whole || laid) && "flex flex-wrap items-center gap-2.5")}>
           {title}
           {(whole || laid) && status ? <StatusBadge value={status.v} /> : null}
@@ -276,7 +295,7 @@ export function RecordDialog({
         ) : null}
       </DialogHeader>
       {tabs.length > 1 ? <TabBar tabs={tabs} active={active} onChange={setTab} /> : null}
-      {order ? (
+      {order || bill ? (
         orderBody()
       ) : laid ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">

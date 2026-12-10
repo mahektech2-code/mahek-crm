@@ -591,6 +591,12 @@ export type ListRow = {
    * there is no Details tab and the status is said beside the title.
    */
   ref?: string;
+  /**
+   * The party the record is with, said after `ref` in bold ("Invoice 8812 ·
+   * **Shree Ganesh Chemical**"). Set, the heading is `ref` and the party alone:
+   * the screen's name is left out, because the reference already says what it is.
+   */
+  refParty?: string;
   /** More screen-drawn panels, each a tab after `panel` (an order's Invoice beside its Customer tracking). */
   panels?: { kind: string; data: unknown }[];
   /**
