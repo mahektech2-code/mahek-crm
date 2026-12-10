@@ -270,8 +270,19 @@ export function SalesmanDayScreen({
   }, [readings, summary.firstInAt, summary.lastOutAt, phoneEndMs, isToday, clockMs]);
   const dayWords = isToday ? "Today" : longDay(day);
 
-  const customers = detail.visits.filter((v) => v.customerKind !== "lead" || v.customerThirdParty).length;
-  const leads = detail.visits.length - customers;
+  /* Three kinds, as the map's legend has them. A third-party shop used to be
+     counted as a customer here, so a day of third-party visits read
+     "2 customer · 0 lead" beside a timeline that called them third-party. */
+  const thirdParty = detail.visits.filter((v) => v.customerThirdParty).length;
+  const leads = detail.visits.filter((v) => v.customerKind === "lead" && !v.customerThirdParty).length;
+  const customers = detail.visits.length - thirdParty - leads;
+  const visitSplit = [
+    customers ? plural(customers, "customer") : null,
+    leads ? plural(leads, "lead") : null,
+    thirdParty ? `${thirdParty} third-party` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const orderValue = detail.orders.reduce((n, o) => n + o.totalPaise, 0);
   const collected = detail.payments
     .filter((p) => p.status !== "rejected")
@@ -295,7 +306,12 @@ export function SalesmanDayScreen({
   const shown = show === "all" ? items : items.filter((i) => groupOf(i) === show);
 
   return (
-    <div className="flex h-full min-h-[700px] flex-col gap-4 px-6 pt-5 pb-5">
+    /* MIN-H-FULL, NOT H-FULL. Pinned to the frame's height, the map and the
+       timeline were handed whatever the header, the figures and the phone strip
+       left over — about a hundred pixels on a laptop — and the page could not
+       scroll, so the day's visits were on the page and nowhere a manager could
+       read them. Now the column grows past the window and the frame scrolls. */
+    <div className="flex min-h-full flex-col gap-4 px-6 pt-5 pb-5">
       {/* ------------------------------------------------------------ header */}
       <div className="flex flex-none flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 items-center gap-3.5">
@@ -408,7 +424,7 @@ export function SalesmanDayScreen({
 
       {/* ------------------------------------------------------------- figures */}
       <CardGrid
-        min={112}
+        min={120}
         gap="gap-0"
         className="flex-none overflow-hidden rounded-[10px] border border-line bg-surface shadow-[0_1px_2px_rgba(16,24,40,0.04)]"
       >
@@ -472,7 +488,7 @@ export function SalesmanDayScreen({
           icon="visit"
           label="Visits"
           value={String(summary.visits)}
-          foot={summary.visits ? `${customers} customer · ${leads} lead` : undefined}
+          foot={summary.visits ? visitSplit || undefined : undefined}
         />
         <Stat
           icon="order"
@@ -488,12 +504,11 @@ export function SalesmanDayScreen({
           foot={summary.stops ? minutesWords(summary.stopMinutes) : undefined}
           tone={summary.stops ? "warn" : undefined}
         />
-        <Stat
-          icon="list"
-          label="Route"
-          value={planned.length ? `${walked}/${planned.length}` : "—"}
-          foot={detail.plan?.city ?? undefined}
-        />
+        {/* Only with a plan: an empty "Route —" was the one card that wrapped
+            onto a row of its own and left a band of white beside it. */}
+        {planned.length ? (
+          <Stat icon="list" label="Route" value={`${walked}/${planned.length}`} foot={detail.plan?.city ?? undefined} />
+        ) : null}
       </CardGrid>
 
       {/* ---------------------------------------------------------- the phone */}
@@ -511,7 +526,11 @@ export function SalesmanDayScreen({
         className={
           fullscreen
             ? "fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)_clamp(360px,30%,460px)] grid-rows-[minmax(0,1fr)] gap-4 bg-canvas p-4"
-            : "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(360px,34%,460px)] grid-rows-[minmax(0,1fr)] gap-4"
+            : /* A DEFINITE HEIGHT: nearly a screen, never under 560px. Scrolled
+                 to, the map and the visit history fill the view; the timeline
+                 scrolls inside its own card rather than growing the page by
+                 five thousand pixels, which `flex-1` on a growing column did. */
+              "grid h-[calc(100dvh-7rem)] min-h-[560px] flex-none grid-cols-[minmax(0,1fr)_clamp(360px,34%,460px)] grid-rows-[minmax(0,1fr)] gap-4"
         }
       >
         <StreetMap
@@ -738,13 +757,14 @@ function Stat({
       </div>
       <div
         className={cx(
-          "mt-1 truncate text-[20px] leading-7 font-semibold tracking-[-0.01em] tabular-nums",
+          "mt-1 truncate text-[18px] leading-7 font-semibold tracking-[-0.01em] tabular-nums",
           tone === "warn" ? "text-warn-ink" : tone === "danger" ? "text-danger" : "text-ink",
         )}
       >
         {value}
       </div>
-      <div className="truncate text-[12px] text-muted">{foot ?? "\u00a0"}</div>
+      {/* Wraps to a second line rather than cutting "1 customer · 2 leads" off mid-word. */}
+      <div className="line-clamp-2 text-[12px] leading-4 text-muted">{foot ?? "\u00a0"}</div>
     </div>
   );
 }

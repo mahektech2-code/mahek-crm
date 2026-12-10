@@ -176,25 +176,27 @@ export default async function Page({
         />
       ) : (
         <Table
-          minWidth={1400}
+          /* 1180, not 1400: at 1400 "Field spend" and "Revenue to spend" — the
+             two columns the screen is for — sat off the right of a laptop. */
+          minWidth={1180}
           head={
             <>
-              {head("name", "Salesman", 170)}
-              {head("revenue", "Revenue", 130, "right")}
-              {head("distance", "Distance", 110, "right")}
-              {head("visits", "Visits", 90, "right")}
-              {head("new", "New customers", 120, "right")}
-              {head("perKm", "Sales per km", 130, "right")}
-              {head("perVisit", "Sales per visit", 130, "right")}
+              {head("name", "Salesman", 160)}
+              {head("revenue", "Revenue", 120, "right")}
+              {head("distance", "Distance", 90, "right")}
+              {head("visits", "Visits", 70, "right")}
+              {head("new", "New", 70, "right")}
+              {head("perKm", "Sales / km", 110, "right")}
+              {head("perVisit", "Sales / visit", 120, "right")}
               {head("expenseRatio", "Travel to sales", 130, "right")}
-              {head("cost", "Field spend", 140, "right")}
-              {head("multiple", "Revenue to spend", 140, "right")}
+              {head("cost", "Field spend", 120, "right")}
+              {head("multiple", "Revenue to spend", 150, "right")}
             </>
           }
         >
           {sorted.map((p, i) => (
             <Row key={p.userId} striped={i % 2 === 1}>
-              <Cell truncate={170}>
+              <Cell truncate={160}>
                 <EntityLink href={`/sales/people/${p.userId}`}>
                   {p.name}
                 </EntityLink>
