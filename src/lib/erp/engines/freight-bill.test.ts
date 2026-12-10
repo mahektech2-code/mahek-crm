@@ -154,7 +154,7 @@ test("a bill's invoice dates: one, a range, years apart, and the missing ones co
   assert.deepEqual(invoiceDates([line("a", "M/1", null), line("b", null, null)]), { from: null, to: null, missing: 2 });
 });
 
-test("the Enter the bill date starts on the sales invoice date only where the bills share one", () => {
+test("Enter the bill shows a sales invoice date only where the bills share one", () => {
   const line = (orderId: string, billNo: string | null, invoiceDate: string | null) => ({ orderId, billNo, invoiceDate });
   assert.equal(singleInvoiceDate([line("a", "MMI/26-27/1602", "2026-10-01")]), "2026-10-01");
   assert.equal(singleInvoiceDate([line("a", "M/1", "2026-10-01"), line("b", "m/1 ", "2026-10-01"), line("c", "M/2", "2026-10-01")]), "2026-10-01");

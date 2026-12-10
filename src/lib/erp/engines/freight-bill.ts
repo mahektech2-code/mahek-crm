@@ -194,8 +194,8 @@ export function invoiceDates(lines: { orderId: string; billNo: string | null; in
 
 /**
  * The one sales invoice date a set of sales bills shares, or null. Null where they
- * carry different dates or any of them has none recorded — the caller asks a
- * person rather than picking one of several, or guessing a missing one.
+ * carry different dates or any of them has none recorded — nothing picks one of
+ * several, or guesses a missing one. Shown in Enter the bill; never saved.
  */
 export function singleInvoiceDate(lines: { orderId: string; billNo: string | null; invoiceDate?: string | null }[]): string | null {
   const d = invoiceDates(lines);

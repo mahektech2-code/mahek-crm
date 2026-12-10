@@ -89,9 +89,10 @@ type Props = {
  * that row alone, and from three rows over those three. Null where the trip
  * was added whole from the vehicle picker — then every Paid line starts ticked.
  *
- * `invoiceDate` is the sales invoice date the dialog's Invoice date box starts on, read off the picked
- * sales bills (`erp_orders.invoice_date`). Absent where the trip was not opened from sales bills (+ Add
- * another trip), which keeps the box's old default; null where the bills carry no single recorded date.
+ * `invoiceDate` is the sales invoice date the dialog's read-only Invoice date box shows, read off the
+ * picked sales bills (`erp_orders.invoice_date`). Display only: it is never saved, and the bill's own
+ * date stays what it always was. Null or absent where the bills carry no single recorded date, or the
+ * trip was added with "+ Add another trip" and so was not opened from a sales bill.
  */
 type TripPick = { key: string; vehicleNo: string; dispatchOn: string; transporter: string | null; lrNo: string; salesBills: string[]; orderIds: Set<string> | null; invoiceDate?: string | null };
 
@@ -1004,7 +1005,7 @@ const rowOf = (t: TripPick, today: string): EnterRow => ({
   key: t.key,
   trip: t,
   lrNo: t.lrNo,
-  billDate: t.invoiceDate === undefined ? today : (t.invoiceDate ?? ""),
+  billDate: today,
   transporter: t.transporter ?? "",
   amount: "",
   lines: null,
@@ -1295,7 +1296,14 @@ function BatchEnterDialog({
                         <Input value={r.lrNo} disabled={locked} onChange={(e) => patch(r.key, { lrNo: e.target.value })} placeholder="LR 88213" aria-label={`Bill or LR number for row ${i + 1}`} className="w-32" />
                       </Td>
                       <Td>
-                        <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Invoice date for row ${i + 1}`} className="w-40" />
+                        {/* The sales invoice date, shown and never saved: the bill's own date is still r.billDate, today as before. */}
+                        <Input
+                          readOnly
+                          value={r.trip.invoiceDate ? r.trip.invoiceDate.split("-").reverse().join("-") : "—"}
+                          title={r.trip.invoiceDate ? "Sales invoice date, as recorded at Bill it" : "No single sales invoice date: the sales bills on this trip carry different dates, or none is recorded"}
+                          aria-label={`Invoice date for row ${i + 1}`}
+                          className="w-40 bg-canvas text-ink"
+                        />
                       </Td>
                       <Td align="right">
                         <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="ml-auto w-32" />
