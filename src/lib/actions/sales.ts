@@ -1,7 +1,9 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { monthLabel } from "@/lib/format";
+import { money, monthLabel } from "@/lib/format";
+import { tourSpan } from "@/lib/tour-runs";
+import { tourLastDaySql, tourStateSql } from "@/lib/services/tour-service";
 import { monthDuePaise } from "@/lib/services/expense-ledger-service";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -32,6 +34,7 @@ import {
   mbosHolidays,
   mbosHolidayAssignments,
   mbosLeaveRequests,
+  mbosTours,
   mbosUserTerritories,
   mbosJourneyPlans,
   mbosJourneyStops,
@@ -472,8 +475,13 @@ export async function decideApproval(input: {
       attendance_regularisation: "sales.attendance",
       territory: "sales.territory",
     };
+    /* A tour is ALSO the Journeys screen's: it is reviewed there, against the
+       days he planned, by whoever plans them. */
+    const alsoOwning: Record<string, string[]> = { tour: ["sales.journeys"] };
     await requireSalesAccess({
-      modules: owning[approval.type] ? ["sales.approvals", owning[approval.type]] : ["sales.approvals"],
+      modules: owning[approval.type]
+        ? ["sales.approvals", owning[approval.type], ...(alsoOwning[approval.type] ?? [])]
+        : ["sales.approvals"],
       manager: true,
     });
 
@@ -1921,6 +1929,154 @@ export async function proposeJourneyDays(input: {
         ? `Proposed ${plural(proposed, "day")}. ${plural(leftAlone.length, "day")} left alone — already agreed or picked.`
         : `Proposed ${plural(proposed, "day")}.`,
     );
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/* ══════════════════════════════════════════════════════ outstation tours */
+
+const tourDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const proposeTourSchema = z.object({
+  salesmanId: z.string().min(1),
+  startDate: tourDate,
+  endDate: tourDate,
+  cities: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
+  nights: z.array(z.object({ date: tourDate, city: z.string().trim().min(1).max(120) })).max(31).default([]),
+  travelMode: z.string().trim().max(60).nullish(),
+  advancePaise: z.number().int().nonnegative().max(100_000_000).nullish(),
+});
+
+/**
+ * THE OFFICE PROPOSES A RUN OF AWAY DAYS AS ONE TOUR, and it is approved as it
+ * is made.
+ *
+ * The Journeys screen reads two or more consecutive days outside his
+ * hometowns off the saved plan and offers this. The proposer IS the approver:
+ * the tour and an approval row in state `approved` are written together, with
+ * the approval `requested_by` the SALESMAN — so the handset's approvals channel
+ * carries the verdict to his phone exactly as it carries one he asked for, and
+ * `myTours` carries the tour (`proposed_by_id` says whose idea it was). From
+ * then on the days are outstation days: his day may stay open past midnight
+ * and away from base is expected. docs/agents/app-ids-and-journeys.md.
+ */
+export async function proposeTour(input: {
+  salesmanId: string;
+  startDate: string;
+  endDate: string;
+  cities: string[];
+  nights?: Array<{ date: string; city: string }>;
+  travelMode?: string | null;
+  advancePaise?: number | null;
+}): Promise<Result<{ tourId: string; approvalId: string }>> {
+  try {
+    const user = await requireSalesAccess(SALES_MANAGER("sales.journeys"));
+    const parsed = proposeTourSchema.safeParse(input);
+    if (!parsed.success) {
+      return err("Name the dates and at least one city for the tour.", "validation");
+    }
+    const p = parsed.data;
+    if (await salesmanOutsideScope(p.salesmanId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    if (p.salesmanId === user.id) {
+      return err("A tour of your own is asked for from the handset, and somebody else approves it.", "not_permitted");
+    }
+    if (p.endDate < p.startDate) return err("That tour ends before it starts.", "validation");
+    const span = tourSpan(p.startDate, p.endDate);
+    if (span.days > MAX_PLAN_DAYS) {
+      return err(`A tour covers up to ${MAX_PLAN_DAYS} days at a time.`, "validation");
+    }
+
+    const [salesman] = await db
+      .select({ id: users.id, name: users.name, active: users.active })
+      .from(users)
+      .where(eq(users.id, p.salesmanId))
+      .limit(1);
+    if (!salesman) return err("That salesman is not on MahekOne.", "not_found");
+    if (!salesman.active) return err(`${salesman.name}'s account is closed.`, "validation");
+
+    /* One tour at a time on a day. A refused one is not a tour. */
+    const overlapping = await db.execute<{ id: string }>(sql`
+      select t.id from mbos_tours t
+       where t.user_id = ${p.salesmanId}
+         and t.start_date <= ${p.endDate}::date
+         and ${tourLastDaySql("t")} >= ${p.startDate}::date
+         and coalesce(${tourStateSql(sql`t.id`)}, 'pending') <> 'rejected'
+       limit 1
+    `);
+    if ((overlapping as unknown as unknown[]).length) {
+      return err(
+        `${salesman.name} already has a tour on some of these days. Review that one rather than proposing a second.`,
+        "conflict",
+      );
+    }
+
+    const tourId = gen("mbos_tour");
+    const approvalId = gen("mbos_approval");
+    const nights = p.nights.filter((n) => n.date >= p.startDate && n.date < p.endDate);
+    const advance = p.advancePaise ?? null;
+    const now = new Date();
+
+    await db.transaction(async (tx) => {
+      await tx.insert(mbosTours).values({
+        id: tourId,
+        userId: p.salesmanId,
+        startDate: p.startDate,
+        endDate: p.endDate,
+        cities: p.cities,
+        purpose: "Proposed from the office",
+        estimatedCostPaise: advance,
+        nights,
+        travelMode: p.travelMode?.trim() || null,
+        proposedById: user.id,
+        createdById: user.id,
+        updatedById: user.id,
+      });
+      await tx.insert(mbosApprovals).values({
+        id: approvalId,
+        type: "tour",
+        requestedByUserId: p.salesmanId,
+        subjectType: "tour",
+        subjectId: tourId,
+        reason: "Proposed from the office as an outstation tour.",
+        requestedAt: now,
+        approverUserId: user.id,
+        state: "approved",
+        decidedAt: now,
+        approvedAmountPaise: advance,
+        createdById: user.id,
+        updatedById: user.id,
+      });
+      await tx.insert(auditLog).values({
+        id: gen("aud"),
+        actorId: user.id,
+        action: "mbos.tour.propose",
+        entityType: "mbos_tour",
+        entityId: tourId,
+        afterState: {
+          salesman: salesman.name,
+          from: p.startDate,
+          to: p.endDate,
+          cities: p.cities,
+          nights: nights.length,
+          advancePaise: advance,
+          approvalId,
+        } as never,
+      });
+    });
+
+    const route = p.cities.join(" → ");
+    await tell(
+      p.salesmanId,
+      "An outstation tour for you",
+      `${user.name} has set ${p.startDate} to ${p.endDate} as a tour: ${route}, ${plural(span.days, "day")} and ${plural(span.nights, "night")}.` +
+        (advance ? ` Advance ${money(advance)}.` : "") +
+        " Your day may stay open overnight on these days.",
+      "/journeys",
+      "/sales/journeys",
+    );
+
+    refresh();
+    return ok({ tourId, approvalId }, `Proposed as a tour — ${route}.`);
   } catch (e) {
     return fromThrown(e);
   }

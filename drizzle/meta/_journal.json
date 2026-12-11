@@ -2794,6 +2794,13 @@
       "when": 1796725006000,
       "tag": "0406_ask_conversations",
       "breakpoints": true
+    },
+    {
+      "idx": 400,
+      "version": "7",
+      "when": 1796725006001,
+      "tag": "0407_outstation_tours",
+      "breakpoints": true
     }
   ]
 }

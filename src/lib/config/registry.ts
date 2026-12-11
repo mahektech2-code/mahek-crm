@@ -4049,6 +4049,17 @@ export const SETTINGS = [
     max: 20000,
   },
   {
+    key: "mbos.attendance.tourMaxDayHours",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Longest a day may stay open on an outstation tour",
+    description:
+      "Hours. On a day covered by an APPROVED outstation tour that has not ended, this replaces the recorder's ordinary deadline (Longest a handset may record without hearing from the app again): a salesman on the overnight bus from Wardha to Amravati is still working, and the ordinary deadline would stop his trail at the depot. It applies only on tour days, on the handset and on the server's positions route alike — every other day keeps the shorter deadline. Must be at least the ordinary one.",
+    default: 30,
+    min: 16,
+    max: 48,
+  },
+  {
     key: "mbos.attendance.fullDayHours",
     type: "decimal",
     category: "mbos-attendance",
@@ -7943,6 +7954,14 @@ export function checkConsistency(config: Config): string[] {
     );
   }
 
+  // A tour day is a LONGER day, never a shorter one: below the ordinary
+  // ceiling, approving a tour would cut a salesman's trail short.
+  if (config["mbos.attendance.tourMaxDayHours"] < config["mbos.location.serviceMaxDayHours"]) {
+    problems.push(
+      "The longest day on an outstation tour must be at least the ordinary recording deadline, or a tour would end his day sooner than an ordinary one.",
+    );
+  }
+
   // A score out of an unstated total. Every screen reads it as a percentage.
   const weights = config["mbos.health.componentWeights"];
   if (!weights || typeof weights !== "object") {
@@ -8700,6 +8719,7 @@ export type Config = {
 
   "mbos.attendance.baseLocation": { lat: number; lng: number } | null;
   "mbos.attendance.geofenceRadiusM": number;
+  "mbos.attendance.tourMaxDayHours": number;
   "mbos.attendance.fullDayHours": number;
   "mbos.attendance.halfDayHours": number;
   "mbos.attendance.autoCheckOutHour": number;

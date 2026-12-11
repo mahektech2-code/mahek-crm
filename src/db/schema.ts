@@ -8770,6 +8770,16 @@ export const mbosAttendanceDays = pgTable(
     vehicleSeconds: integer("vehicle_seconds"),
     /** Derived: geofence crossings of the home circle the OS reported that day. */
     homeEvents: integer("home_events"),
+
+    /*
+     * HOW A DAY ON AN OUTSTATION TOUR ENDED, as he said at punch-out.
+     * `night_halt` (he sleeps in `nightHaltCity`), `overnight` (travelling,
+     * the day stays open) or `home` (back home — the tour is over). Null on a
+     * day that was not on a tour. See docs/agents/app-ids-and-journeys.md.
+     */
+    dayEnd: text("day_end"),
+    nightHaltCity: text("night_halt_city"),
+    tourId: text("tour_id").references(() => mbosTours.id, { onDelete: "set null" }),
   },
   (t) => [
     uniqueIndex("mbos_attendance_days_user_day_key").on(t.userId, t.day),
@@ -9419,9 +9429,20 @@ export const mbosTours = pgTable(
     /** The cities as typed, in order. A list, because a tour is a route. */
     cities: jsonb("cities").$type<string[]>().notNull().default([]),
     purpose: text("purpose"),
-    /** Paise. What it was expected to cost when it was asked for. */
+    /**
+     * Paise. The ADVANCE ASKED (or, on an office-proposed tour, offered). The
+     * advance APPROVED is the approval row's `approved_amount_paise`.
+     */
     estimatedCostPaise: bigint("estimated_cost_paise", { mode: "number" }),
     notes: text("notes"),
+    /** `{ date, city }[]` — the town he sleeps in the night of `date`. */
+    nights: jsonb("nights").$type<{ date: string; city: string }[]>().notNull().default([]),
+    /** The handset's travel mode id for the trip; null = not said. */
+    travelMode: text("travel_mode"),
+    /** Set when the OFFICE proposed the tour rather than the salesman asking. */
+    proposedById: text("proposed_by_id").references(() => users.id),
+    /** The last day actually on tour, when he came home before `end_date`. */
+    endedOn: date("ended_on"),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );

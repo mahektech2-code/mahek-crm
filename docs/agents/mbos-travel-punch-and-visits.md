@@ -403,3 +403,58 @@ newest is offered the camera — the meter has moved since the others — and th
 earlier days are named on the card so he can ask the office. A cold-start tap
 on the check-out reminder restores the visit draft before setting the arrival,
 or the draft writer saved an empty form over the one on disk.
+
+## Outstation tours on the handset (mbos/outstation-tour-mode)
+
+**ONE ANSWER TO "IS HE ON TOUR TODAY", `activeTourOn(day)`** in
+`mbos-app/src/data/tour.ts`, over the pure `tourOn` in `engines/tour.ts`
+(tested in `tour.test.ts`). Approved only — a pending tour honoured would let a
+man give himself 30-hour days by asking — and covering start..end, or
+start..`endedOn` where he came home early. It gives the day index ("day 2 of
+3"), today's town, last night's and tonight's, and the advance APPROVED
+(`tours.advancePaise`, not `estimatedCostPaise`, which is the advance ASKED).
+Home, the punch-in, the punch-out and the hour limit all read it, so a tour the
+screen draws is the tour the tracker honours.
+
+**THE HOUR LIMIT IS `maxDayHoursFor(inAt)`**, asked by `currentRow`, the trail
+recorder's `trackingWindowSeconds` and the arrival's `punchedInSince`:
+`mbos.attendance.tourMaxDayHours` (30) when the OPEN SESSION STARTED on a tour
+day, `mbos.location.serviceMaxDayHours` (16) otherwise, never less than the
+ordinary one. Keyed on where the session began, because a night bus boarded on
+day 2 is still day 2's session at 7am on day 3.
+
+**PUNCH-IN ON A TOUR DAY DOES NOT ASK "You are not at base".** Being away is
+the approved point of the day.
+
+**PUNCH-OUT ON A TOUR DAY ASKS "How does today end?" BEFORE THE SELFIE**,
+because two of the three answers are not that punch-out:
+- *Night halt* (town prefilled from the tour's nights, editable) — the ordinary
+  punch-out, with `dayEnd: 'night_halt'`, `nightHaltCity`, `tourId` on the
+  attendance payload and on the row.
+- *Travelling overnight* — NO punch-out. A kv record (`tour.overnight`, keyed to
+  the open session's `inAt` so a stale one is rubbed out) makes Home draw the
+  overnight hero and card; "I have arrived" is the punch-out (selfie, `dayEnd:
+  'overnight'`, no question) followed straight by the punch-in flow, with no
+  expenses prompt or update sheet in between.
+- *Back home, tour over* — punch-out with `dayEnd: 'home'`; before the tour's
+  last day it also sends the tour `update { endedOn: today }` (the phone's copy
+  moves at once, so tomorrow is not a tour day even with no signal). Preselected
+  on the last day. The "Tour over" sheet (days, nights, work, advance against
+  the expenses logged on the tour's dates) replaces the after-punch-out
+  expenses prompt that day.
+Punching back in on a day that had ended clears `dayEnd`/`nightHaltCity` (sent
+as nulls): a night halt said at six is not how the day ended if he went out at
+eight.
+
+**THE PULL REFRESHES A TOUR IT ALREADY HOLDS.** `fillGaps` is INSERT OR IGNORE,
+so `refreshTours` writes `endedOn`, `nights`, `advancePaise`, `travelMode` over
+a row with `syncState = 'synced'`, and only the keys the row carries — an older
+server sends none, and a missing column is not a null. The approvals branch
+writes `advancePaise = COALESCE(approvedAmountPaise, estimatedCostPaise)` on a
+yes, null otherwise.
+
+**REQUEST A TOUR** asks each night's town (prefilled with the NEXT day's town —
+he sleeps where he starts tomorrow; edits are kept by date over the computed
+default, so changing the dates never needs a state reset), the trip's travel
+mode (`TravelModeList` with `selectedKey`), and "Advance you need" (the old cost
+field). `nights`/`travelMode` ride on the create as lists, the columns hold JSON.

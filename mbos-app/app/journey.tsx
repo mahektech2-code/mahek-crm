@@ -3,7 +3,9 @@ import { View, Pressable } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { AppFrame } from '../src/components/shell/AppFrame';
 import { HeroButton } from '../src/components/shell/Chrome';
-import { abandonLeg, openLegOf, travelModes, type TravelLeg } from '../src/data/travel';
+import { abandonLeg, openLegOf, travelModes, travelModesFor, type TravelLeg, type TravelMode } from '../src/data/travel';
+import { TravelModeList } from '../src/components/ui/travel-mode-list';
+import { defaultNights } from '../src/engines/tour';
 import { legLine, travellingFor } from '../src/lib/travel-leg';
 import { Badge, Input, T } from '../src/components/ui/primitives';
 import { VoiceField } from '../src/components/ui/dictate';
@@ -85,7 +87,12 @@ export default function JourneyScreen() {
   const boot = useBoot();
   const [moreOpen, setMoreOpen] = React.useState(false);
   const [tourOpen, setTourOpen] = React.useState(false);
-  const [tour, setTour] = React.useState({ from: '', to: '', cities: '', purpose: '', cost: '' });
+  const [tour, setTour] = React.useState({ from: '', to: '', cities: '', purpose: '', cost: '', mode: '' });
+  /* The nights as he EDITED them, by date. What is drawn is the default
+     (`defaultNights`: each night in the next day's town) with these over it,
+     so changing the dates or the towns never has to reset anything. */
+  const [nightEdits, setNightEdits] = React.useState<Record<string, string>>({});
+  const [tourModes, setTourModes] = React.useState<TravelMode[]>([]);
   const [tourPick, setTourPick] = React.useState<'from' | 'to' | null>(null);
   const [tourErr, setTourErr] = React.useState<string | null>(null);
   const [tourBusy, setTourBusy] = React.useState(false);
@@ -530,6 +537,22 @@ export default function JourneyScreen() {
       },
     });
 
+  const tourNights =
+    tour.from && tour.to
+      ? defaultNights(
+          tour.from,
+          tour.to,
+          tour.cities.split(',').map((c) => c.trim()).filter(Boolean),
+        ).map((n) => ({ date: n.date, city: nightEdits[n.date] ?? n.city }))
+      : [];
+
+  const openTourSheet = () => {
+    void travelModesFor('day')
+      .then(setTourModes)
+      .catch(() => setTourModes([]));
+    setTourOpen(true);
+  };
+
   const sendTour = async () => {
     if (!tour.from || !tour.to) return setTourErr('Pick the dates you would be away.');
     if (!tour.purpose.trim()) return setTourErr('Say why. Your manager decides only on this.');
@@ -545,12 +568,15 @@ export default function JourneyScreen() {
       cities,
       purpose: tour.purpose.trim(),
       estimatedCostPaise: costPaise > 0 ? costPaise : null,
+      nights: tourNights,
+      travelMode: tour.mode || null,
     });
     setTourBusy(false);
 
     if (!result.ok) return setTourErr(result.message);
     setTourOpen(false);
-    setTour({ from: '', to: '', cities: '', purpose: '', cost: '' });
+    setTour({ from: '', to: '', cities: '', purpose: '', cost: '', mode: '' });
+    setNightEdits({});
     notify('Tour request sent to your manager · ' + dmy(tour.from) + ' to ' + dmy(tour.to));
   };
 
@@ -610,7 +636,7 @@ export default function JourneyScreen() {
       sub: 'Work away from your usual beat for a few days',
       short: 'Request a tour',
       shortSub: 'Away from your beat for a few days',
-      run: () => setTourOpen(true),
+      run: openTourSheet,
     },
   ];
 
@@ -1711,16 +1737,56 @@ export default function JourneyScreen() {
           />
         </View>
 
-        <FieldBox style={{ marginTop: 10 }}>
+        {/* WHERE HE SLEEPS, night by night. Each is prefilled with the next
+            day's town — he sleeps where he starts tomorrow — and he types over
+            any that is wrong. The last day has no night: tonight is home. */}
+        {tourNights.length ? (
+          <View style={{ marginTop: 14 }}>
+            <T style={[{ fontSize: 13, lineHeight: 18, color: C.ink }, weight(700)]}>Night halts</T>
+            {tourNights.map((n) => (
+              <View key={n.date} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 }}>
+                <T style={[{ width: 84, fontSize: 13, lineHeight: 18, color: C.muted }, weight(600)]}>
+                  {dayLabel(n.date)}
+                </T>
+                <FieldBox style={{ flex: 1, minWidth: 0 }}>
+                  <Input
+                    value={n.city}
+                    accessibilityLabel={'Staying in, the night of ' + dmy(n.date)}
+                    onChangeText={(v) => setNightEdits((e) => ({ ...e, [n.date]: v }))}
+                    placeholder="Town"
+                    style={bareInput}
+                  />
+                </FieldBox>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {tourModes.length ? (
+          <View style={{ marginTop: 14 }}>
+            <T style={[{ fontSize: 13, lineHeight: 18, color: C.ink }, weight(700)]}>How are you travelling?</T>
+            <TravelModeList
+              modes={tourModes}
+              where="day"
+              selectedKey={tour.mode || null}
+              onPick={(m) => setTour((t) => ({ ...t, mode: t.mode === m.key ? '' : m.key }))}
+            />
+          </View>
+        ) : null}
+
+        {/* The advance. The office approves this much, or less, and it is
+            settled against his bills when he is back. */}
+        <T style={[{ fontSize: 13, lineHeight: 18, color: C.ink, marginTop: 14 }, weight(700)]}>Advance you need</T>
+        <FieldBox style={{ marginTop: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <T style={[{ fontSize: 15, color: C.primaryDeep }, weight(700)]}>₹</T>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Input
                 value={tour.cost}
-                accessibilityLabel="About how much it will cost in rupees, if you know"
+                accessibilityLabel="Advance you need, in rupees"
                 onChangeText={(v) => setTour((t) => ({ ...t, cost: cleanAmount(v) }))}
                 keyboardType="decimal-pad"
-                placeholder="About 4500, if you know"
+                placeholder="0 if you need none"
                 style={bareInput}
               />
             </View>

@@ -1,5 +1,5 @@
 import { all, getKv, newId, one, setKv } from '../db';
-import { getConfig } from './config';
+import { maxDayHoursFor } from './tour';
 import { IN_FLIGHT_LEG_SHOPS_SQL, IN_FLIGHT_LEG_WINDOW_MS } from './day-shape';
 import { isoDate } from '../lib/format';
 import { arrivalIsCurrent, withCheckIn } from '../lib/visit';
@@ -161,7 +161,7 @@ export async function readArrival(): Promise<Arrival | null> {
  * which needs the user and drags the tracker and the outbox into a module the
  * store imports — the arrival has no user on it, and the handset has one
  * person's attendance on it at a time. Bounded by the same ceiling
- * `currentRow` keeps (`mbos.location.serviceMaxDayHours`) so a session left
+ * `currentRow` keeps (`maxDayHoursFor`: 16 hours, 30 on a tour) so a session left
  * open on Friday does not keep Friday's arrival alive on Monday.
  */
 async function punchedInSince(): Promise<number | null> {
@@ -173,8 +173,8 @@ async function punchedInSince(): Promise<number | null> {
     const sessions = JSON.parse(row.sessions) as { inAt?: number; outAt?: number | null }[];
     const open = sessions.find((s) => typeof s?.inAt === 'number' && s.outAt == null);
     if (!open?.inAt) return null;
-    const hours = await getConfig<number>('mbos.location.serviceMaxDayHours', 16);
-    return Date.now() - open.inAt < Math.max(1, hours) * 3_600_000 ? open.inAt : null;
+    const hours = await maxDayHoursFor(open.inAt);
+    return Date.now() - open.inAt < hours * 3_600_000 ? open.inAt : null;
   } catch {
     /* A row nobody can read proves no punch-in; the date rule stands. */
     return null;
