@@ -2305,7 +2305,7 @@ export class FactoryApp extends Component<Props, State> {
   private rtWatch: GeoWatch | null = null;
 
   openRt() {
-    const blank: RtEntry = { loading: true, err: null, kit: null, q: "", fix: null, locErr: null, open: null, sel: [], pinGodown: null, pinLabel: "", sure: false, saving: false, refused: null, done: null, asked: null, asking: false, note: "" };
+    const blank: RtEntry = { loading: true, err: null, kit: null, q: "", fix: null, locErr: null, open: null, sel: [], pinGodown: null, pinLabel: "", sure: false, saving: false, refused: null, done: null, doneOf: null, asked: null, asking: false, note: "" };
     this.setState({ sheet: null, route: "rt", rt: blank }, () => {
       void this.loadRt();
       this.rtLocate();
@@ -2347,19 +2347,20 @@ export class FactoryApp extends Component<Props, State> {
 
   rtGroup(): RtGroup | null {
     const s = this.state.rt;
-    return s?.open ? (s.kit?.groups.find((g) => g.key === s.open) ?? null) : null;
+    if (!s?.open) return null;
+    return s.kit?.groups.find((g) => g.key === s.open) ?? (s.done && s.doneOf?.key === s.open ? s.doneOf : null);
   }
 
   pickRt(g: RtGroup) {
     const unpinned = g.godowns.filter((x) => x.lat == null);
-    this.setRt({ open: g.key, sel: g.bills.map((b) => b.id), pinGodown: unpinned.length ? unpinned[0].id : "new", pinLabel: "", sure: false, refused: null, done: null, asked: null, asking: false, note: "" });
+    this.setRt({ open: g.key, sel: g.bills.map((b) => b.id), pinGodown: unpinned.length ? unpinned[0].id : "new", pinLabel: "", sure: false, refused: null, done: null, doneOf: null, asked: null, asking: false, note: "" });
     if (!this.rtWatch) this.rtLocate();
   }
 
   rtBack() {
     const s = this.state.rt;
     if (s?.done) {
-      this.setRt({ open: null, done: null, refused: null });
+      this.setRt({ open: null, done: null, doneOf: null, refused: null });
       if (!this.rtWatch) this.rtLocate();
       return void this.loadRt();
     }
@@ -2387,7 +2388,7 @@ export class FactoryApp extends Component<Props, State> {
       });
       if (r.ok) {
         this.rtStop();
-        this.setRt({ saving: false, done: r });
+        this.setRt({ saving: false, done: r, doneOf: g });
         this.toast(r.msg);
         void this.loadRtQuiet();
         return;
@@ -5682,7 +5683,7 @@ export class FactoryApp extends Component<Props, State> {
           <Btn onClick={() => openDirections(j.pin.lat, j.pin.lng)} style={btn("s", 50)}>{ic("route", 20)}Directions to the godown</Btn>
         </>
       );
-      else verdict = banner("warn", "pin", "No location saved for this godown yet", "Stand at the godown gate and save this spot. Everyone after you is checked against it.");
+      else verdict = banner("warn", "pin", "No location saved for this godown yet", "Stand at the godown gate and save this spot. Everyone after you is checked against it." + (s.fix ? " GPS ±" + nf(s.fix.accuracyM) + " m — good enough to save." : ""));
       const pinForm = !noMaster && j?.kind === "noPin";
       const chip = (id: string, l: string) => {
         const on = s.pinGodown === id;

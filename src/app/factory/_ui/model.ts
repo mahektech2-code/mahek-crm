@@ -408,6 +408,8 @@ export type RtEntry = {
   /** The server said no: its words. */
   refused: { title: string; text: string; fix: string } | null;
   done: Extract<import("@/lib/factory/types").RtMarkSave, { ok: true }> | null;
+  /** The transporter as it was when marked: marking every bill takes it off the list, and the done screen still names it. */
+  doneOf: import("@/lib/factory/types").RtGroup | null;
   asked: string | null;
   /** Writing the note for "send to supervisor". */
   asking: boolean;

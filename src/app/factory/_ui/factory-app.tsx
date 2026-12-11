@@ -111,6 +111,9 @@ const HELP: [string, string, string, string, string[]][] = [
 /** A lorry opened before its first scan: the job is made on the server by that scan. */
 const NEW_LORRY = "new-lorry:";
 
+/* The Reached transporter screen scrolls in a flex column, where a fixed-height button is squeezed to its text (50 px became 23). */
+const fixedBtn = (k: Parameters<typeof btn>[0], h?: number): CSSProperties => ({ ...btn(k, h), flexShrink: 0 });
+
 export class FactoryApp extends Component<Props, State> {
   private ivs: number[] = [];
   private tt = 0;
@@ -1445,7 +1448,7 @@ export class FactoryApp extends Component<Props, State> {
   private rtWatch: GeoWatch | null = null;
 
   openRt() {
-    const blank: RtEntry = { loading: true, err: null, kit: null, q: "", fix: null, locErr: null, open: null, sel: [], pinGodown: null, pinLabel: "", sure: false, saving: false, refused: null, done: null, asked: null, asking: false, note: "" };
+    const blank: RtEntry = { loading: true, err: null, kit: null, q: "", fix: null, locErr: null, open: null, sel: [], pinGodown: null, pinLabel: "", sure: false, saving: false, refused: null, done: null, doneOf: null, asked: null, asking: false, note: "" };
     this.setState({ sheet: null, route: "rt", rt: blank }, () => {
       void this.loadRt();
       this.rtLocate();
@@ -1487,19 +1490,20 @@ export class FactoryApp extends Component<Props, State> {
 
   rtGroup(): RtGroup | null {
     const s = this.state.rt;
-    return s?.open ? (s.kit?.groups.find((g) => g.key === s.open) ?? null) : null;
+    if (!s?.open) return null;
+    return s.kit?.groups.find((g) => g.key === s.open) ?? (s.done && s.doneOf?.key === s.open ? s.doneOf : null);
   }
 
   pickRt(g: RtGroup) {
     const unpinned = g.godowns.filter((x) => x.lat == null);
-    this.setRt({ open: g.key, sel: g.bills.map((b) => b.id), pinGodown: unpinned.length ? unpinned[0].id : "new", pinLabel: "", sure: false, refused: null, done: null, asked: null, asking: false, note: "" });
+    this.setRt({ open: g.key, sel: g.bills.map((b) => b.id), pinGodown: unpinned.length ? unpinned[0].id : "new", pinLabel: "", sure: false, refused: null, done: null, doneOf: null, asked: null, asking: false, note: "" });
     if (!this.rtWatch) this.rtLocate();
   }
 
   rtBack() {
     const s = this.state.rt;
     if (s?.done) {
-      this.setRt({ open: null, done: null, refused: null });
+      this.setRt({ open: null, done: null, doneOf: null, refused: null });
       if (!this.rtWatch) this.rtLocate();
       return void this.loadRt();
     }
@@ -1527,7 +1531,7 @@ export class FactoryApp extends Component<Props, State> {
       });
       if (r.ok) {
         this.rtStop();
-        this.setRt({ saving: false, done: r });
+        this.setRt({ saving: false, done: r, doneOf: g });
         this.toast(r.msg);
         void this.loadRtQuiet();
         return;
@@ -4757,7 +4761,7 @@ export class FactoryApp extends Component<Props, State> {
         </div>
       );
     };
-    const round = { width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" } as CSSProperties;
+    const round = { width: "44px", height: "44px", flex: "none", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" } as CSSProperties;
     const g = this.rtGroup();
     const head = (
       <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -4771,7 +4775,7 @@ export class FactoryApp extends Component<Props, State> {
     );
     const wrap = (kids: ReactNode) => <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>{head}{kids}</div>;
     if (!s) return wrap(null);
-    if (s.err) return wrap(<>{errBox(s.err)}<button onClick={() => void this.loadRt()} style={btn("p", 56)}>Try again</button></>);
+    if (s.err) return wrap(<>{errBox(s.err)}<button onClick={() => void this.loadRt()} style={fixedBtn("p", 56)}>Try again</button></>);
     if (!s.kit) return wrap(<div style={{ ...card, padding: "20px", fontSize: "15px", color: "#6B7385", textAlign: "center" }}>Loading the bills…</div>);
     const kit = s.kit;
     const plural = (n: number, w: string) => nf(n) + " " + w + (n === 1 ? "" : "s");
@@ -4784,7 +4788,7 @@ export class FactoryApp extends Component<Props, State> {
       return wrap(
         <>
           <div style={{ ...card, padding: "24px 16px", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", textAlign: "center", border: "2px solid #BFE3CC" }}>
-            <span style={{ width: "72px", height: "72px", borderRadius: "50%", background: "#1D7A45", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("check", 38, "#FFFFFF")}</span>
+            <span style={{ width: "72px", height: "72px", flex: "none", borderRadius: "50%", background: "#1D7A45", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("check", 38, "#FFFFFF")}</span>
             <span style={{ fontSize: "22px", lineHeight: "28px", fontWeight: 800 }}>{d.msg}</span>
             {d.distanceM != null && <span style={{ fontSize: "14px", fontWeight: 700, color: "#1D7A45", background: "#E9F5EE", borderRadius: "14px", padding: "4px 12px" }}>{"Verified at " + (d.godown ?? "the godown") + " · " + distanceWords(d.distanceM)}</span>}
             {d.pinned && <span style={{ fontSize: "14px", lineHeight: "20px", color: "#3D4453" }}>{"The godown's location is saved. Next time anyone marking here is checked against it."}</span>}
@@ -4797,10 +4801,10 @@ export class FactoryApp extends Component<Props, State> {
                 <span style={{ display: "block", fontSize: "16px", fontWeight: 700, marginTop: "2px" }}>{next.name}</span>
                 <span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{distanceWords(next.distanceM!) + " · " + plural(next.bills.length, "bill")}</span>
               </span>
-              <button onClick={() => this.pickRt(next)} style={{ ...btn("p", 48), width: "auto", padding: "0 18px", fontSize: "16px" }}>Go</button>
+              <button onClick={() => this.pickRt(next)} style={{ ...fixedBtn("p", 48), width: "auto", padding: "0 18px", fontSize: "16px" }}>Go</button>
             </div>
           )}
-          <button onClick={() => this.rtBack()} style={btn("s", 54)}>Back to the list</button>
+          <button onClick={() => this.rtBack()} style={fixedBtn("s", 54)}>Back to the list</button>
         </>,
       );
     }
@@ -4813,7 +4817,7 @@ export class FactoryApp extends Component<Props, State> {
       const unpinned = g.godowns.filter((d) => d.lat == null);
       const nSel = s.sel.length;
       let verdict: ReactNode;
-      if (s.locErr) verdict = <>{banner("bad", "alert", "Location not found", s.locErr)}<button onClick={() => this.rtLocate()} style={btn("s", 50)}>Try again</button></>;
+      if (s.locErr) verdict = <>{banner("bad", "alert", "Location not found", s.locErr)}<button onClick={() => this.rtLocate()} style={fixedBtn("s", 50)}>Try again</button></>;
       else if (!s.fix) verdict = banner("info", "pin", "Finding where you are…", "Stand still for a few seconds. Outdoors or near the door works best.");
       else if (noMaster) verdict = banner("warn", "alert", "This transporter is not on the office's list", "It is typed on the bills but has no godown saved, so the phone cannot check you. Send it to the supervisor.");
       else if (j?.kind === "weak") verdict = banner("info", "pin", "Getting an exact fix · ±" + nf(j.accuracyM) + " m", "Needs ±" + j.needM + " m or better. Step outside and stand still.");
@@ -4821,10 +4825,10 @@ export class FactoryApp extends Component<Props, State> {
       else if (j?.kind === "outside") verdict = (
         <>
           {banner("bad", "pin", "You're " + distanceWords(j.distanceM) + " from the godown", "Bills can be marked reached only within " + kit.radiusM + " m of " + j.pin.label + ". Go closer and it updates by itself.")}
-          <button onClick={() => openDirections(j.pin.lat, j.pin.lng)} style={btn("s", 50)}>{ic("route", 20)}Directions to the godown</button>
+          <button onClick={() => openDirections(j.pin.lat, j.pin.lng)} style={fixedBtn("s", 50)}>{ic("route", 20)}Directions to the godown</button>
         </>
       );
-      else verdict = banner("warn", "pin", "No location saved for this godown yet", "Stand at the godown gate and save this spot. Everyone after you is checked against it.");
+      else verdict = banner("warn", "pin", "No location saved for this godown yet", "Stand at the godown gate and save this spot. Everyone after you is checked against it." + (s.fix ? " GPS ±" + nf(s.fix.accuracyM) + " m — good enough to save." : ""));
       const pinForm = !noMaster && j?.kind === "noPin";
       const chip = (id: string, l: string) => {
         const on = s.pinGodown === id;
@@ -4843,7 +4847,7 @@ export class FactoryApp extends Component<Props, State> {
                 {unpinned.map((d) => chip(d.id, d.label))}
                 {chip("new", unpinned.length ? "Another godown" : "Main godown")}
               </div>
-              {s.pinGodown === "new" && unpinned.length > 0 && <input value={s.pinLabel} onChange={(e) => this.setRt({ pinLabel: String(e.target.value).slice(0, 80) })} maxLength={80} placeholder="Its name, e.g. Booking office" aria-label="Godown name" style={{ width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" }} />}
+              {s.pinGodown === "new" && unpinned.length > 0 && <input value={s.pinLabel} onChange={(e) => this.setRt({ pinLabel: String(e.target.value).slice(0, 80) })} maxLength={80} placeholder="Its name, e.g. Booking office" aria-label="Godown name" style={{ flex: "none", width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" }} />}
               <button onClick={() => this.setRt({ sure: !s.sure })} aria-label="I am standing at the godown" style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 0", border: "none", background: "none", textAlign: "left", cursor: "pointer" }}>
                 <span style={{ width: "26px", height: "26px", flex: "none", borderRadius: "8px", border: "2px solid " + (s.sure ? "#6835FB" : "#9BA3B2"), background: s.sure ? "#6835FB" : "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center" }}>{s.sure && ic("check", 18, "#FFFFFF")}</span>
                 <span style={{ flex: 1, fontSize: "15px", lineHeight: "21px", color: "#1A1E28" }}>{"I am standing at " + g.name + "'s godown"}</span>
@@ -4871,24 +4875,24 @@ export class FactoryApp extends Component<Props, State> {
           </div>
           {s.refused && errBox(s.refused)}
           {pinForm ? (
-            <button onClick={() => void this.markRt(true)} style={btn(canPin ? "p" : "off", 60)}>{s.saving ? "Saving…" : !s.sure ? "Tick that you are at the godown" : "Save location & mark " + plural(nSel, "bill") + " reached"}</button>
+            <button onClick={() => void this.markRt(true)} style={fixedBtn(canPin ? "p" : "off", 60)}>{s.saving ? "Saving…" : !s.sure ? "Tick that you are at the godown" : "Save location & mark " + plural(nSel, "bill") + " reached"}</button>
           ) : (
-            <button onClick={() => void this.markRt(false)} style={btn(canMark ? "g" : "off", 60)}>{s.saving ? "Saving…" : j?.kind === "inside" ? "Mark " + plural(nSel, "bill") + " reached" : !s.fix ? "Checking your location…" : "Mark reached (only at the godown)"}</button>
+            <button onClick={() => void this.markRt(false)} style={fixedBtn(canMark ? "g" : "off", 60)}>{s.saving ? "Saving…" : j?.kind === "inside" ? "Mark " + plural(nSel, "bill") + " reached" : !s.fix ? "Checking your location…" : "Mark reached (only at the godown)"}</button>
           )}
           {s.asked && banner("info", "check", "Sent to the office", s.asked)}
           {askable && !s.asking && (
             <div style={{ borderTop: "1px solid #DDE1E8", paddingTop: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
               <span style={{ fontSize: "15px", fontWeight: 700 }}>Standing at the godown but it says no?</span>
               <span style={{ fontSize: "14px", lineHeight: "20px", color: "#6B7385" }}>The saved location may be wrong, or this is a second godown. Send it to the office with where you are — they can move the pin and mark the bills.</span>
-              <button onClick={() => this.setRt({ asking: true })} style={{ ...btn("s", 50), background: "#FDF6E7", color: "#8A5C05", border: "none" }}>Send to supervisor</button>
+              <button onClick={() => this.setRt({ asking: true })} style={{ ...fixedBtn("s", 50), background: "#FDF6E7", color: "#8A5C05", border: "none" }}>Send to supervisor</button>
             </div>
           )}
           {askable && s.asking && (
             <div style={{ ...card, padding: "14px", display: "flex", flexDirection: "column", gap: "10px" }}>
               <span style={{ fontSize: "15px", fontWeight: 700 }}>Send to supervisor</span>
-              <input value={s.note} onChange={(e) => this.setRt({ note: String(e.target.value).slice(0, 300) })} maxLength={300} placeholder="Anything to add (optional)" aria-label="Note for the office" style={{ width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" }} />
-              <button onClick={() => void this.askRt()} style={btn(s.saving ? "off" : "p", 54)}>{s.saving ? "Sending…" : "Send with my location"}</button>
-              <button onClick={() => this.setRt({ asking: false })} style={btn("s", 48)}>Cancel</button>
+              <input value={s.note} onChange={(e) => this.setRt({ note: String(e.target.value).slice(0, 300) })} maxLength={300} placeholder="Anything to add (optional)" aria-label="Note for the office" style={{ flex: "none", width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" }} />
+              <button onClick={() => void this.askRt()} style={fixedBtn(s.saving ? "off" : "p", 54)}>{s.saving ? "Sending…" : "Send with my location"}</button>
+              <button onClick={() => this.setRt({ asking: false })} style={fixedBtn("s", 48)}>Cancel</button>
             </div>
           )}
         </>,
@@ -4920,14 +4924,14 @@ export class FactoryApp extends Component<Props, State> {
     const where = s.locErr ? (
       <div style={{ ...card, padding: "12px 14px", display: "flex", alignItems: "center", gap: "10px", background: "#FDF6E7", border: "none" }}>
         <span style={{ flex: 1, fontSize: "14px", lineHeight: "20px", color: "#8A5C05" }}>{s.locErr}</span>
-        <button onClick={() => this.rtLocate()} style={{ ...btn("s", 40), width: "auto", padding: "0 12px", fontSize: "14px" }}>Try again</button>
+        <button onClick={() => this.rtLocate()} style={{ ...fixedBtn("s", 40), width: "auto", padding: "0 12px", fontSize: "14px" }}>Try again</button>
       </div>
     ) : (
       <div style={{ fontSize: "13px", color: "#6B7385" }}>{(s.fix ? "Nearest first · GPS ±" + nf(s.fix.accuracyM) + " m" : "Finding where you are…") + " · " + plural(kit.groups.reduce((a, x) => a + x.bills.length, 0), "bill") + " · " + plural(kit.groups.length, "transporter")}</div>
     );
     return wrap(
       <>
-        <div style={{ height: "48px", borderRadius: "14px", background: "#FFFFFF", border: "1.5px solid #DDE1E8", display: "flex", alignItems: "center", gap: "10px", padding: "0 14px" }}>
+        <div style={{ height: "48px", flex: "none", borderRadius: "14px", background: "#FFFFFF", border: "1.5px solid #DDE1E8", display: "flex", alignItems: "center", gap: "10px", padding: "0 14px" }}>
           {ic("search", 20, "#6B7385")}
           <input value={s.q} onChange={(e) => this.setRt({ q: String(e.target.value).slice(0, 60) })} placeholder="Transporter, bill or customer" aria-label="Search" style={{ flex: 1, height: "44px", border: "none", background: "transparent", fontSize: "16px", color: "#1A1E28", outline: "none" }} />
         </div>
