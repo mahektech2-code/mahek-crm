@@ -248,7 +248,19 @@ function Control({
   if (f.t === "select") {
     /* An option may be a key (a person's account id) with a name to show: the key is sent, only the name is seen. */
     const say = (o: string) => f.optLabels?.[o] ?? o;
-    if ((opts.length > 12 || f.typed) && !f.readOnly) return <Combo value={value} opts={opts} label={f.optLabels ? say : undefined} error={error} onChange={onChange} placeholder={f.typed} />;
+    if ((opts.length > 12 || f.typed || f.addNew) && !f.readOnly)
+      return (
+        <Combo
+          value={value}
+          opts={opts}
+          label={f.optLabels ? say : undefined}
+          error={error}
+          onChange={onChange}
+          placeholder={f.typed}
+          addNew={f.addNew}
+          clearable={!!f.addNew && !f.req}
+        />
+      );
     /* A locked field offers nothing, so it draws no list: a fixed billing party was six thousand <option>s in the page. */
     if (f.readOnly && opts.length > 12) return <input value={say(value)} disabled readOnly className={control(error)} />;
     return (
@@ -352,7 +364,10 @@ function Control({
   return withUnit;
 }
 
-/** A select with more than twelve options becomes a search box. */
+/**
+ * A select with more than twelve options becomes a search box. With `addNew`
+ * it also takes a value that is not in the list (`FieldSpec.addNew`).
+ */
 function Combo({
   value,
   opts,
@@ -360,6 +375,8 @@ function Combo({
   error,
   onChange,
   placeholder,
+  addNew,
+  clearable,
 }: {
   value: string;
   opts: string[];
@@ -368,6 +385,10 @@ function Combo({
   error: boolean;
   onChange: (v: string) => void;
   placeholder?: string;
+  /** The noun of a new value ("name"): typing one not in the list offers to add it. */
+  addNew?: string;
+  /** Offer Clear while a value is chosen. */
+  clearable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -375,11 +396,18 @@ function Combo({
   const say = label ?? ((o: string) => o);
   const m = matchOptions(opts, q, say);
   const shownValue = value ? say(value) : "";
+  const typed = q.trim().replace(/\s+/g, " ");
+  const offerNew = !!addNew && !!typed && !opts.some((o) => say(o).toLowerCase() === typed.toLowerCase());
+  const choose = (v: string) => {
+    onChange(v);
+    setOpen(false);
+    setQ("");
+  };
   return (
     <span className="relative block">
       <input
         value={open ? q : shownValue}
-        placeholder={shownValue || placeholder || `Search ${nf(opts.length)} options`}
+        placeholder={shownValue || placeholder || (addNew ? (opts.length ? `Pick or type a ${addNew}` : `Type a ${addNew}`) : `Search ${nf(opts.length)} options`)}
         onFocus={() => {
           setOpen(true);
           setQ("");
@@ -394,7 +422,8 @@ function Combo({
         className={control(error, "pr-8")}
       />
       <span className="pointer-events-none absolute top-2 right-2.5 flex text-muted">
-        <Icon n="search" />
+        {/* A list that also takes a new value reads as a dropdown; a long one is a search. */}
+        <Icon n={addNew ? "down" : "search"} />
       </span>
       {open ? (
         <span
@@ -419,7 +448,33 @@ function Combo({
             </button>
           ))}
           {m.length > limit ? <span className="block border-t border-divider px-3 py-2 text-xs text-muted">Showing {nf(limit)} of {nf(m.length)} — scroll for more</span> : null}
-          {m.length === 0 ? <span className="block px-3 py-2.5 text-meta text-muted">Nothing matches “{q}”</span> : null}
+          {m.length === 0 && !offerNew ? (
+            <span className="block px-3 py-2.5 text-meta text-muted">{addNew && !typed ? `Nothing saved yet — type a ${addNew} to add it` : `Nothing matches “${q}”`}</span>
+          ) : null}
+          {offerNew ? (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(typed);
+              }}
+              className={cx("block min-h-8.5 w-full cursor-pointer px-3 py-[7px] text-left text-sm font-medium text-brand-hover hover:bg-canvas", m.length > 0 && "border-t border-divider")}
+            >
+              + Add “{typed}” as a new {addNew}
+            </button>
+          ) : null}
+          {clearable && value ? (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose("");
+              }}
+              className="block min-h-8.5 w-full cursor-pointer border-t border-divider px-3 py-[7px] text-left text-meta text-muted hover:bg-canvas"
+            >
+              Clear
+            </button>
+          ) : null}
         </span>
       ) : null}
     </span>
