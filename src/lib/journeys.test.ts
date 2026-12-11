@@ -1842,17 +1842,22 @@ describe("who may see a customer's target", () => {
       false,
       "a direct customer with no target is not on the table",
     );
-    assert.equal(before.allocation.unallocated, 1, "it is counted as waiting for one");
+    // The direct customer and the third-party customer both wait for one.
+    assert.equal(before.allocation.unallocated, 2, "both customers are counted as waiting for one");
     assert.equal(
       before.bookTotal,
-      1,
+      2,
       "and the book total counts the book this screen shows",
     );
 
-    // The allocate dialog offers the direct customer and nobody else.
+    // The allocate dialog offers the two customers and neither the lead nor the old shop.
     const candidates = await targetCandidates({});
-    const candidateIds = candidates.map((c) => c.customerId);
-    assert.deepEqual(candidateIds, [direct.id], "only a direct customer can be given a target");
+    const candidateIds = candidates.map((c) => c.customerId).sort();
+    assert.deepEqual(
+      candidateIds,
+      [direct.id, tpCustomer.id].sort(),
+      "a direct customer and a third-party customer can be given a target",
+    );
 
     const allocated = await setTarget(direct.id, 500000);
     assert.ok(allocated.ok, allocated.ok ? "" : allocated.error);
@@ -1863,14 +1868,16 @@ describe("who may see a customer's target", () => {
     assert.equal(pagedIds.includes(shop.id), false);
     assert.equal(page.allocation.allocated, 1);
     assert.equal(page.allocation.hand, 1, "and it reads as set by hand");
-    assert.equal(page.allocation.unallocated, 0);
+    assert.equal(page.allocation.unallocated, 1, "the third-party customer is still waiting");
 
     // A server action is a URL, so the rule is checked there too rather than
     // only by what the list draws.
     const refusedLead = await setTarget(lead.id, 500000);
     assert.equal(refusedLead.ok, false, "a target cannot be set on a lead");
     const refusedShop = await setTarget(shop.id, 500000);
-    assert.equal(refusedShop.ok, false, "nor on a third-party shop");
+    assert.equal(refusedShop.ok, false, "nor on a shop we never billed");
+    const tpTarget = await setTarget(tpCustomer.id, 300000);
+    assert.ok(tpTarget.ok, tpTarget.ok ? "" : tpTarget.error);
   });
 
   test("the table splits by Behind and Met, and a bulk uplift gives the unallocated a target from what they bought", async () => {
