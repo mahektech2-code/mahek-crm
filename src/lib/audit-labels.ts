@@ -848,6 +848,18 @@ const DESCRIBE: Record<string, Describer> = {
   "customer.addDistributor": (c) => ["named", c.customer(c.a.distributorId, "a distributor"), "as a distributor of", c.subject()],
   "customer.updateDistributor": (c) => ["changed how", c.customer(c.a.distributorId, "a distributor"), "serves", c.subject()],
   "customer.removeDistributor": (c) => ["removed", c.customer(c.b.distributorId, "a distributor"), "as a distributor of", c.subject()],
+  "customer.thirdParty.create": (c) => ({
+    says: ["added", c.subject(), "as a third-party customer under", strong(str(c.a.parent) ?? "its parent customer")],
+    changes: false,
+  }),
+  "customer.thirdParty.link": (c) => ({
+    says: ["linked", c.subject(), "under", c.customer(c.a.parentId, "a parent customer"), "as a third-party customer"],
+    changes: false,
+  }),
+  "customer.thirdParty.fromLead": (c) => ({
+    says: ["moved the third-party lead", c.subject(), "to Third Parties under", c.customer(c.a.parentId, "a parent customer")],
+    changes: false,
+  }),
   "customer.convertedFromLead": (c) => ({ says: ["turned the lead", c.subject(), "into a customer"], changes: false }),
   "customer.bypassConvert": (c) => ({ says: ["converted the lead", c.subject(), "straight to a customer, skipping the funnel"], changes: false }),
   "queue.skip": (c) => ({ says: ["took", c.subject(), "off today's Call Log"], changes: false }),
