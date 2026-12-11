@@ -13153,6 +13153,33 @@ export const erpPurchases = pgTable(
 );
 
 /**
+ * 0407: THE NAME PRINTED ON A SUPPLIER'S INVOICE, where it is not the party's
+ * own — Shree Ganesh Chemical billing under Shree Aaiji Traders. One row per
+ * BILL (the party and its bill number, as `erp_purchases` carries them), not
+ * per lot: every lot on the bill reads the same row, so they cannot disagree,
+ * and a lot recorded onto the bill later shows it without anything copying it.
+ * The party itself (`erp_purchases.supplier_id`) is never touched. No row is
+ * no name, and the screens show nothing extra.
+ */
+export const erpPurchaseBillNames = pgTable(
+  "erp_purchase_bill_names",
+  {
+    id: text("id").primaryKey(),
+    supplierId: text("supplier_id")
+      .notNull()
+      .references(() => erpSuppliers.id),
+    /** As on the lots, trimmed. */
+    billNumber: text("bill_number").notNull(),
+    nameOnBill: text("name_on_bill").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdById: text("created_by_id").references(() => users.id),
+    updatedById: text("updated_by_id"),
+  },
+  (t) => [uniqueIndex("erp_purchase_bill_names_bill_key").on(t.supplierId, t.billNumber)],
+);
+
+/**
  * 0373: EVERY TIME A PURCHASED LOT'S DRUM LABELS WENT TO PAPER, reprints
  * included — one row per lot per print, written where the label page actually
  * printed (sent to the label printer, saved as a print file, or the print
