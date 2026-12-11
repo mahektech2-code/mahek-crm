@@ -348,14 +348,18 @@ test("only shops credited to him, and only accounts we invoice", async () => {
     .where(eq(customers.id, backOffice.id));
   const lead = await makeCustomer();
   await db.update(customers).set({ kind: "lead" }).where(eq(customers.id, lead.id));
+  /* An older third-party shop we never invoiced: its distributor's month. */
   const thirdParty = await makeCustomer();
-  await db.update(customers).set({ thirdParty: true }).where(eq(customers.id, thirdParty.id));
+  await db.update(customers).set({ kind: "lead", thirdParty: true }).where(eq(customers.id, thirdParty.id));
+  /* A third-party CUSTOMER behaves like a direct one, target and all. */
+  const tpCustomer = await makeCustomer();
+  await db.update(customers).set({ thirdParty: true }).where(eq(customers.id, tpCustomer.id));
   /* His, but nothing asked, nothing bought, nothing waiting. */
   const quiet = await makeCustomer();
 
   /* Written directly: `setTarget` checks the caller's scope, and would quietly
      refuse the other salesman's shop — passing this test for the wrong reason. */
-  for (const c of [mine, theirs, backOffice, lead, thirdParty]) {
+  for (const c of [mine, theirs, backOffice, lead, thirdParty, tpCustomer]) {
     await db.insert(monthlyTargets).values({
       id: id("mt"),
       customerId: c.id,
@@ -373,6 +377,7 @@ test("only shops credited to him, and only accounts we invoice", async () => {
   assert.ok(ids.has(backOffice.id), "a shop with no salesman counts to its back office");
   assert.ok(!ids.has(theirs.id), "another salesman's shop leaked onto his phone");
   assert.ok(!ids.has(lead.id), "a lead carries no target");
-  assert.ok(!ids.has(thirdParty.id), "a third-party shop is billed to its distributor");
+  assert.ok(!ids.has(thirdParty.id), "a shop we never billed is billed to its distributor");
+  assert.ok(ids.has(tpCustomer.id), "a third-party customer carries its own target");
   assert.ok(!ids.has(quiet.id), "a shop with nothing to say is not sent");
 });

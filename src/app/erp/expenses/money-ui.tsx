@@ -29,6 +29,12 @@ export type MoneyKit = {
   billsDays: number;
   accounts: KitAccount[];
   categories: string[];
+  /** The Masters list "Expense subcategory", as `Category=Subcategory` values. */
+  subcategories: string[];
+  /** HRMS's departments, for the Add expense form. */
+  departments: string[];
+  /** The signed-in person's own HRMS department: the Add expense form starts on it. Null: none recorded. */
+  myDepartment: string | null;
   employees: { id: string; name: string; dept: string | null; open: boolean }[];
   customers: { id: string; label: string }[];
   customerCash: CashSource[];

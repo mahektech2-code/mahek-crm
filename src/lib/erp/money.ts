@@ -7,6 +7,8 @@ import { getConfig } from "@/lib/config/store";
 import { calendarDate } from "@/lib/business-date";
 import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import { bindErpFiles } from "./attachments";
+import { subcategoriesFor } from "./expense-subcategories";
+import { refValues } from "./refs";
 import {
   advanceLabel,
   advancePosition,
@@ -126,6 +128,8 @@ export type TxnRow = {
   mode: string | null;
   reference: string | null;
   category: string | null;
+  subcategory: string | null;
+  department: string | null;
   payee: string | null;
   invoiceNo: string | null;
   description: string | null;
@@ -159,11 +163,27 @@ export type TxnRow = {
 };
 
 /** Transactions, newest first, narrowed by a condition on `t`. */
+/** The departments HRMS records (`employees.department`) on anybody still employed, A–Z. Empty until HRMS has any. */
+export async function hrmsDepartments(): Promise<string[]> {
+  const rows = (await db.execute(
+    sql`select distinct trim(department) as d from employees where status = 'active' and nullif(trim(department), '') is not null order by 1`,
+  )) as unknown as { d: string }[];
+  return rows.map((r) => r.d);
+}
+
+/** The signed-in person's own HRMS department, read through their account's HRMS link — never by matching a name. Null: no link, or HRMS records none. */
+export async function departmentOfUser(userId: string): Promise<string | null> {
+  const [r] = (await db.execute(
+    sql`select nullif(trim(e.department), '') as d from users u join employees e on e.id = u.employee_id where u.id = ${userId}`,
+  )) as unknown as { d: string | null }[];
+  return r?.d ?? null;
+}
+
 export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnRow[]> {
   const rows = await q<Record<string, unknown>>(ex, sql`
     select t.id, t.txn_no as "txnNo", t.txn_date::text as date, t.kind, t.amount_paise::float8 as amount,
            t.from_account_id as "fromAccountId", t.to_account_id as "toAccountId", fa.name as "from", ta.name as "to", fa.kind as "fromKind", ta.kind as "toKind",
-           t.mode, t.reference, t.category, t.payee, t.invoice_no as "invoiceNo", t.description, t.petty, t.customer_id as "customerId",
+           t.mode, t.reference, t.category, t.subcategory, t.department, t.payee, t.invoice_no as "invoiceNo", t.description, t.petty, t.customer_id as "customerId",
            c.name as customer, t.payer, t.bills_text as "billsText", t.scrap_receipt_id as "scrapReceiptId",
            t.source_txn_id as "sourceTxnId", s.txn_no as "sourceNo", s.txn_date::text as "sourceDate",
            t.advance_id as "advanceId", a.advance_no as "advanceNo", a.issued_on::text as "advanceOn", coalesce(au.name, a.employee_name) as "advanceEmployee",
@@ -199,6 +219,8 @@ export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnR
     mode: (r.mode as string) ?? null,
     reference: (r.reference as string) ?? null,
     category: (r.category as string) ?? null,
+    subcategory: (r.subcategory as string) ?? null,
+    department: (r.department as string) ?? null,
     payee: (r.payee as string) ?? null,
     invoiceNo: (r.invoiceNo as string) ?? null,
     description: (r.description as string) ?? null,
@@ -307,6 +329,13 @@ export type ExpenseInput = {
   note: string | null;
   files: string[];
   duplicateOverride: boolean;
+  /**
+   * The Add expense dialog's own fields: it asks a subcategory and a
+   * department, and asks no bill number, purpose or UTR. Left out (the petty
+   * cash form, the correction form), the expense is asked and stored exactly
+   * as before and these two columns are not touched.
+   */
+  short?: { subcategory: string | null; department: string | null };
 };
 
 /** Records an expense — always one already paid. On `id`, corrects it, keeping the before in the audit log. */
@@ -314,8 +343,18 @@ export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result
   if (!x.date) return fieldErr("date", "When was it paid?");
   if (x.date > today()) return fieldErr("date", "A payment cannot be dated in the future.");
   if (!x.category) return fieldErr("category", "Choose the category.");
-  if (!x.invoiceNo) return fieldErr("invoiceNo", "The invoice or bill number is required.");
-  if (!x.description && !x.petty) return fieldErr("description", "Say what it was for.");
+  if (x.short) {
+    if (!x.payee) return fieldErr("payee", "Who was it paid to?");
+    const subs = subcategoriesFor(await refValues("expenseSubcategory"), x.category);
+    if (subs.length && !x.short.subcategory) return fieldErr("subcategory", "Choose the subcategory.");
+    if (x.short.subcategory && !subs.includes(x.short.subcategory)) return fieldErr("subcategory", "That subcategory is not on the list for this category.");
+    const depts = await hrmsDepartments();
+    if (depts.length && !x.short.department) return fieldErr("department", "Choose the department.");
+    if (x.short.department && !depts.includes(x.short.department)) return fieldErr("department", "That department is not in HRMS.");
+  } else {
+    if (!x.invoiceNo) return fieldErr("invoiceNo", "The invoice or bill number is required.");
+    if (!x.description && !x.petty) return fieldErr("description", "Say what it was for.");
+  }
   if (!(x.amountPaise && x.amountPaise > 0)) return fieldErr("amount", "Enter the amount paid.");
   if (x.mode && !(PAY_MODES as readonly string[]).includes(x.mode)) return fieldErr("mode", "Choose how it was paid.");
 
@@ -336,8 +375,11 @@ export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result
   if (!mode) return fieldErr("mode", "Choose how it was paid.");
 
   const cfg = await getConfig();
-  const existing = await txnRows(sql`t.kind = 'expense' and t.status = 'active' and regexp_replace(lower(coalesce(t.invoice_no, '')), '[^a-z0-9]', '', 'g') = ${x.invoiceNo.toLowerCase().replace(/[^a-z0-9]/g, "")}`);
-  const dup = duplicateOf({ id: x.id, invoiceNo: x.invoiceNo, payee: x.payee, amountPaise: x.amountPaise }, existing);
+  /* No bill number, nothing to match a duplicate on. */
+  const existing = x.invoiceNo
+    ? await txnRows(sql`t.kind = 'expense' and t.status = 'active' and regexp_replace(lower(coalesce(t.invoice_no, '')), '[^a-z0-9]', '', 'g') = ${x.invoiceNo.toLowerCase().replace(/[^a-z0-9]/g, "")}`)
+    : [];
+  const dup = x.invoiceNo && duplicateOf({ id: x.id, invoiceNo: x.invoiceNo, payee: x.payee, amountPaise: x.amountPaise }, existing);
   if (dup && !x.duplicateOverride) return fieldErr("invoiceNo", `Already on ${dup.label} (${dup.date}, ${inr(dup.amountPaise)}, ${dup.payee ?? "no payee"}). Open it — or tick "This is a different invoice" to save anyway.`);
 
   const r = await inTx<{ id: string; label: string; before: TxnRow | null }>(async (tx) => {
@@ -371,6 +413,7 @@ export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result
       mode,
       reference: x.reference,
       category: x.category,
+      ...(x.short ? { subcategory: x.short.subcategory, department: x.short.department } : {}),
       payee: x.payee,
       invoiceNo: x.invoiceNo,
       description: x.description,

@@ -644,7 +644,7 @@ export async function removeDistributor(linkId: string, confirmation?: ImpactCon
 
     if (link.thirdParty && Number(link.remaining) === 0) {
       return err(
-        "A third-party customer has to have somebody billing it. Name another distributor first, or stop treating this account as a third-party customer.",
+        "A third-party customer has to have a parent customer billing it. Add another parent customer first, or use No longer third party on its record.",
         "rule_violation",
       );
     }

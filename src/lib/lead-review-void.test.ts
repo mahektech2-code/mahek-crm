@@ -214,6 +214,8 @@ const NOT_A_REVIEW_WRITER: Record<string, string> = {
     "a lead being created, or a bulk file of new ones — nothing has been reviewed",
   "src/lib/services/customer-master-projection-service.ts":
     "sets the sales type only when INSERTING a shop it has never seen; its one update enriches contact details on an existing account and never touches an answer a review reads",
+  "src/lib/actions/third-party-customer.ts":
+    "third-party CUSTOMERS: it inserts a new customer, marks an existing customer (never a lead) under a parent, or turns an old third-party lead into a customer — which takes it off the funnel, so there is no qualification review left to void",
 };
 
 describe("no writer of a material column can go round the rule", () => {

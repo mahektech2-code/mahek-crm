@@ -270,6 +270,11 @@ export function RecordDialog({
           {title}
           {(whole || laid) && status ? <StatusBadge value={status.v} /> : null}
         </DialogTitle>
+        {row.titleLine ? (
+          <div className="mt-1 text-sm text-ink">
+            <span className="text-muted">{row.titleLine.l}:</span> <b className="font-semibold">{row.titleLine.v}</b>
+          </div>
+        ) : null}
         {row.header ? <div className="mt-0.5 text-meta text-body">{row.header}</div> : null}
         {flags.length ? (
           <div className="mt-2 flex flex-wrap gap-1">

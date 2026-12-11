@@ -9,6 +9,7 @@ import { VoiceTextarea } from "@/components/ui/dictate";
 import { useToast } from "@/components/ui/toast";
 import { offeredSalesTypes, salesTypeLabel, type LeadSalesType } from "@/lib/lead-labels";
 import { captureLead } from "@/lib/actions/lead-intake";
+import { createThirdPartyCustomer, existingForPhone, linkCustomersAsThirdParty } from "@/lib/actions/third-party-customer";
 import type { NextActionOwner } from "@/lib/services/lead-intake-service";
 import { Banner, Button, ScreenHeader } from "@/components/console/parts";
 import { useInLeadHub } from "@/components/leads/hub/hub-context";
@@ -73,6 +74,9 @@ export function IntakeForm({
   distributors,
   defaultOwnerId = "",
   productSearchEnabled = true,
+  initialType = null,
+  initialParentId = "",
+  canClassify = false,
 }: {
   /** Which app is drawing this. See `lib/lead-workspace.ts`. */
   workspace: LeadWorkspace;
@@ -101,15 +105,21 @@ export function IntakeForm({
    * "we do not sell that" — so the picker is not drawn and the box says so.
    */
   productSearchEnabled?: boolean;
+  /** `?type=third_party` — opened from Customers › Third Parties. */
+  initialType?: Answer | null;
+  /** `?parent=` — the parent customer already chosen on its Third Parties page. */
+  initialParentId?: string;
+  /** May link an existing customer from the duplicate banner (`customer.classify`). */
+  canClassify?: boolean;
 }) {
   const router = useRouter();
   const { push } = useToast();
 
-  const [answer, setAnswer] = React.useState<Answer | null>(null);
+  const [answer, setAnswer] = React.useState<Answer | null>(initialType);
   const [busy, setBusy] = React.useState(false);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [duplicate, setDuplicate] = React.useState<string | null>(null);
-  const [done, setDone] = React.useState<{ id: string; name: string } | null>(null);
+  const [done, setDone] = React.useState<{ id: string; name: string; parent?: { id: string; name: string } } | null>(null);
 
   const [f, setF] = React.useState({
     name: "",
@@ -130,8 +140,14 @@ export function IntakeForm({
     ownerId: defaultOwnerId,
     notes: "",
     priority: "",
-    distributorCustomerId: "",
+    distributorCustomerId: initialParentId,
   });
+
+  /* THIRD-PARTY CUSTOMER: the same form saves a CUSTOMER under its parent, never a lead. */
+  const isThirdParty = answer === "third_party";
+  const parentName = distributors.find((d) => d.id === f.distributorCustomerId)?.name ?? null;
+  /* The account a duplicate mobile already belongs to — offered to link instead of adding twice. */
+  const [twin, setTwin] = React.useState<{ id: string; name: string; city: string | null; kind: string; thirdParty: boolean } | null>(null);
 
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
 
@@ -146,6 +162,48 @@ export function IntakeForm({
     setErrors({});
     try {
       const litres = f.monthlyLitres.replace(/[\s,]/g, "");
+      if (isThirdParty) {
+        const tp = await createThirdPartyCustomer({
+          name: f.name,
+          companyName: f.companyName || undefined,
+          contactPerson: f.contactPerson || undefined,
+          phone: f.phone,
+          city: f.city,
+          address: f.address || undefined,
+          source: f.source,
+          sourceDetail: f.sourceDetail.trim() || undefined,
+          customerType: CUSTOMER_TYPE_CODES.find((c) => c === f.customerType) ?? null,
+          monthlyLitres: litres ? Number(litres) : null,
+          competitor: f.competitor || undefined,
+          requirement: requirementProductId ? undefined : f.requirement || undefined,
+          requirementProductId: requirementProductId ?? undefined,
+          application: f.application || undefined,
+          /* Empty means the person adding it: a customer nobody owns is in
+             nobody's book, so nobody — its creator included — could open it. */
+          ownerId: f.ownerId || undefined,
+          notes: f.notes || undefined,
+          parentId: f.distributorCustomerId,
+          allowDuplicate,
+        });
+        if (tp.ok) {
+          setDuplicate(null);
+          setTwin(null);
+          setDone({ id: tp.data.customerId, name: f.name, parent: { id: f.distributorCustomerId, name: tp.data.parentName } });
+          if (tp.message) push(tp.message);
+          router.refresh();
+          return;
+        }
+        if (tp.code === "duplicate") {
+          setDuplicate(tp.error);
+          const found = await existingForPhone(f.phone);
+          setTwin(found.ok ? found.data : null);
+        } else push(tp.error, "error");
+        const next: Record<string, string> = {};
+        for (const fe of tp.fieldErrors ?? []) next[fe.field === "parentId" ? "distributorCustomerId" : fe.field] = fe.message;
+        if (!f.distributorCustomerId) next.distributorCustomerId = "Pick the parent customer who bills them.";
+        setErrors(next);
+        return;
+      }
       const result = await captureLead({
         workspace,
         salesType: answer,
@@ -173,10 +231,8 @@ export function IntakeForm({
         ownerId: f.ownerId || null,
         notes: f.notes || undefined,
         priority: f.priority ? (f.priority as "high" | "medium" | "low") : null,
-        /* Meaningful only on the third-party ladder — the field itself is
-           not drawn for any other answer, so there is nothing to send. */
-        distributorCustomerId:
-          answer === "third_party" ? f.distributorCustomerId || null : null,
+        /* A third-party customer is saved above, as a customer; a lead names nobody here. */
+        distributorCustomerId: null,
         allowDuplicate,
       });
 
@@ -211,8 +267,14 @@ export function IntakeForm({
       <div className="mx-auto max-w-[860px]">
         <Card className="flex flex-wrap items-center gap-3 p-5">
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-semibold text-ink">Lead added</div>
-            <div className="text-[13px] text-muted">{done.name}</div>
+            <div className="text-[15px] font-semibold text-ink">
+              {done.parent ? "Third-party customer added" : "Lead added"}
+            </div>
+            <div className="text-[13px] text-muted">
+              {done.parent
+                ? `${done.name} · under ${done.parent.name}. It is in Customers, not in Lead Management.`
+                : done.name}
+            </div>
           </div>
           {/*
             Cleared in the handler, never in an effect watching a prop — the
@@ -223,7 +285,7 @@ export function IntakeForm({
           <Button
             onClick={() => {
               setDone(null);
-              setAnswer(null);
+              setAnswer(done.parent ? "third_party" : null);
               setRequirementProductId(null);
               setF((s) => ({
                 ...s,
@@ -239,18 +301,31 @@ export function IntakeForm({
                 application: "",
                 notes: "",
                 priority: "",
-                distributorCustomerId: "",
+                distributorCustomerId: done.parent ? s.distributorCustomerId : "",
               }));
             }}
           >
             Add another
           </Button>
-          <Link href={leadHref(workspace, "leads")} className={SECONDARY}>
-            All leads
-          </Link>
-          <Link href={leadHref(workspace, `leads/${done.id}`)} className={PRIMARY}>
-            Open the lead
-          </Link>
+          {done.parent ? (
+            <>
+              <Link href={`/crm/third-parties/${done.parent.id}`} className={SECONDARY}>
+                Third parties under {done.parent.name}
+              </Link>
+              <Link href={`/crm/customers/${done.id}`} className={PRIMARY}>
+                Open the customer
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link href={leadHref(workspace, "leads")} className={SECONDARY}>
+                All leads
+              </Link>
+              <Link href={leadHref(workspace, `leads/${done.id}`)} className={PRIMARY}>
+                Open the lead
+              </Link>
+            </>
+          )}
         </Card>
       </div>
     );
@@ -268,7 +343,7 @@ export function IntakeForm({
     <div className="mx-auto max-w-[860px]">
       {inHub ? null : (
         <ScreenHeader
-          title="New lead"
+          title={isThirdParty ? "New third-party customer" : "New lead"}
           actions={
             <Link href={leadHref(workspace, "leads/intake/bulk")} className={SECONDARY}>
               From a file
@@ -346,21 +421,80 @@ export function IntakeForm({
                   </div>
                 </section>
               ) : null}
+              {isThirdParty ? (
+                <Banner
+                  tone="info"
+                  fact
+                  title="This adds a customer, not a lead"
+                  body="It goes straight into Customers with everything a direct customer has — calls, orders, bills, payments, complaints, WhatsApp — marked third-party under the customer who bills it. No stage, no calling desk, no qualification, no conversion."
+                />
+              ) : null}
               {duplicate ? (
                 <Banner
                   tone="danger"
                   fact
                   title="That mobile number is already on the book"
-                  body={duplicate}
+                  body={
+                    /* The way past it sits UNDER the sentence: three buttons in
+                       the banner's side slot crushed the sentence to one word
+                       a line. */
+                    <>
+                      {duplicate}
+                      {isThirdParty ? (
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          {isThirdParty && twin ? (
+                            twin.kind === "customer" && f.distributorCustomerId && canClassify && twin.id !== f.distributorCustomerId ? (
+                              <Button
+                                tone="primary"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    const r = await linkCustomersAsThirdParty({ parentId: f.distributorCustomerId, customerIds: [twin.id] });
+                                    if (r.ok) {
+                                      push(`${twin.name} linked under ${parentName ?? "its parent customer"}. No duplicate was created.`);
+                                      router.push(`/crm/third-parties/${f.distributorCustomerId}`);
+                                    } else push(r.error, "error");
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                Link {twin.name} under {parentName ?? "the parent"}
+                              </Button>
+                            ) : null
+                          ) : null}
+                          {isThirdParty && twin ? (
+                            <Link
+                              href={twin.kind === "lead" && !twin.thirdParty ? leadHref(workspace, `leads/${twin.id}`) : `/crm/customers/${twin.id}`}
+                              className={SECONDARY}
+                            >
+                              {twin.kind === "lead" && !twin.thirdParty ? "It is a lead — open it" : "Open it"}
+                            </Link>
+                          ) : null}
+                          <Button
+                            tone="danger"
+                            disabled={busy}
+                            title={busy ? "Saving…" : undefined}
+                            onClick={() => submit(true)}
+                          >
+                            It is a different shop — add it anyway
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
+                  }
                   action={
-                    <Button
-                      tone="danger"
-                      disabled={busy}
-                      title={busy ? "Saving…" : undefined}
-                      onClick={() => submit(true)}
-                    >
-                      It is a different shop — add it anyway
-                    </Button>
+                    isThirdParty ? undefined : (
+                      <Button
+                        tone="danger"
+                        disabled={busy}
+                        title={busy ? "Saving…" : undefined}
+                        onClick={() => submit(true)}
+                      >
+                        It is a different shop — add it anyway
+                      </Button>
+                    )
                   }
                 />
               ) : null}
@@ -472,7 +606,7 @@ export function IntakeForm({
                   </F>
                   <F label="Owner" error={errors.ownerId}>
                     <Select value={f.ownerId} onChange={(e) => set("ownerId")(e.target.value)}>
-                      <option value="">Unassigned</option>
+                      <option value="">{isThirdParty ? "Me" : "Unassigned"}</option>
                       {owners.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.name}
@@ -486,19 +620,22 @@ export function IntakeForm({
                     the same eligibility again.
                   */}
                   {answer === "third_party" ? (
-                    <F label="Under" error={errors.distributorCustomerId}>
-                      <Select
+                    <F
+                      label="Parent customer"
+                      required
+                      error={errors.distributorCustomerId}
+                      className="sm:col-span-3"
+                    >
+                      <ParentPicker
+                        options={distributors}
                         value={f.distributorCustomerId}
-                        onChange={(e) => set("distributorCustomerId")(e.target.value)}
-                      >
-                        <option value="">Unassigned</option>
-                        {distributors.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.name}
-                            {d.city ? ` — ${d.city}` : ""}
-                          </option>
-                        ))}
-                      </Select>
+                        invalid={Boolean(errors.distributorCustomerId)}
+                        onChange={(id) => {
+                          set("distributorCustomerId")(id);
+                          setDuplicate(null);
+                          setTwin(null);
+                        }}
+                      />
                     </F>
                   ) : null}
                   {/* Only under Other, and required there — an empty Other is
@@ -595,7 +732,7 @@ export function IntakeForm({
                   <F
                     label="Note"
                     error={errors.notes}
-                    className={canPrioritise ? "sm:col-span-2" : "sm:col-span-3"}
+                    className={canPrioritise && !isThirdParty ? "sm:col-span-2" : "sm:col-span-3"}
                   >
                     <VoiceTextarea
                       rows={2}
@@ -605,7 +742,7 @@ export function IntakeForm({
                     />
                   </F>
                   {/* Priority is a manager's word (`lead.verify`). */}
-                  {canPrioritise ? (
+                  {canPrioritise && !isThirdParty ? (
                     <F label="Priority" error={errors.priority}>
                       <Select value={f.priority} onChange={(e) => set("priority")(e.target.value)}>
                         <option value="">Not set</option>
@@ -623,8 +760,12 @@ export function IntakeForm({
 
         <div className="flex flex-wrap items-center gap-2.5 border-t border-divider bg-canvas px-[22px] py-4">
           <span className="flex-1 text-[13px] text-muted">
-            {answer === null ? null : "Starts at Suspect"}
-            {typeLabel ? ` · ${typeLabel}` : null}
+            {answer === null
+              ? null
+              : isThirdParty
+                ? `Saved as a customer${parentName ? ` under ${parentName}` : ""} · never a lead`
+                : "Starts at Suspect"}
+            {typeLabel && !isThirdParty ? ` · ${typeLabel}` : null}
           </span>
           <Link href={leadHref(workspace, "leads")} className={SECONDARY}>
             Cancel
@@ -635,7 +776,7 @@ export function IntakeForm({
             title={saveBlocked}
             onClick={() => submit(false)}
           >
-            {busy ? "Saving…" : "Add lead"}
+            {busy ? "Saving…" : isThirdParty ? "Add customer" : "Add lead"}
           </Button>
         </div>
       </Card>
@@ -685,5 +826,88 @@ function F({
       <span className="block [&>select]:w-full">{children}</span>
       {error ? <span className="mt-1 block text-[12.5px] text-danger">{error}</span> : null}
     </label>
+  );
+}
+
+/**
+ * THE PARENT CUSTOMER — searchable, because the real book has hundreds of
+ * direct customers and a plain dropdown of them is a list nobody can use.
+ * The options are `distributorOptions()`: active customers we bill, never a
+ * third party — the same rule the action checks again.
+ */
+function ParentPicker({
+  options,
+  value,
+  invalid,
+  onChange,
+}: {
+  options: { id: string; name: string; city: string | null }[];
+  value: string;
+  invalid: boolean;
+  onChange: (id: string) => void;
+}) {
+  const chosen = options.find((o) => o.id === value) ?? null;
+  const [text, setText] = React.useState(chosen?.name ?? "");
+  const [open, setOpen] = React.useState(false);
+  const q = text.trim().toLowerCase();
+  const hits = options
+    .filter((o) => !q || (chosen && text === chosen.name) || `${o.name} ${o.city ?? ""}`.toLowerCase().includes(q))
+    .slice(0, 8);
+  return (
+    <div className="relative">
+      <Input
+        value={text}
+        invalid={invalid}
+        role="combobox"
+        aria-expanded={open}
+        aria-label="Parent customer"
+        placeholder="Search the customer who bills them — name or town"
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setOpen(true);
+          if (value) onChange("");
+        }}
+      />
+      {open ? (
+        <div className="absolute top-full right-0 left-0 z-20 mt-1 max-h-[280px] overflow-y-auto rounded-[6px] border border-line bg-surface p-1 shadow-pop">
+          {hits.length ? (
+            hits.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setText(o.name);
+                  setOpen(false);
+                  onChange(o.id);
+                }}
+                className={cx(
+                  "block w-full cursor-pointer rounded-[4px] px-2.5 py-1.5 text-left text-sm hover:bg-canvas",
+                  o.id === value && "bg-brand-soft",
+                )}
+              >
+                <span className="font-medium text-ink">{o.name}</span>
+                {o.city ? <span className="text-muted"> · {o.city}</span> : null}
+              </button>
+            ))
+          ) : (
+            <p className="px-2.5 py-2 text-[13px] text-muted">
+              No active direct customer matches. A parent customer must be an account we bill.
+            </p>
+          )}
+        </div>
+      ) : null}
+      <div className="mt-1 text-[12px] text-muted">
+        {chosen ? (
+          <>
+            <b className="font-medium text-ink">{chosen.name}</b> becomes its primary parent customer.
+          </>
+        ) : (
+          "Only active direct customers can be a parent customer."
+        )}
+      </div>
+    </div>
   );
 }

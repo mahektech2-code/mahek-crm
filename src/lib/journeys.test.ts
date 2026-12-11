@@ -1799,7 +1799,7 @@ describe("who may see a customer's target", () => {
     );
   });
 
-  test("a lead and a third-party shop carry no target, however the list is read", async () => {
+  test("a lead and a shop we never billed carry no target; a third-party customer does", async () => {
     const manager = await makeUser("Targets Manager", "manager");
     const telecaller = await makeUser("Their Telecaller", "associate", manager.id);
 
@@ -1809,11 +1809,16 @@ describe("who may see a customer's target", () => {
       name: "Lead Paints",
       kind: "lead",
     });
-    // Buys through a distributor, so its rupees count towards that account's
-    // month. Kind is `customer` on purpose: the mark is the more specific
-    // answer, and reading the kind alone would put the shop back on the list.
+    // An older third-party shop we never invoiced (`kind = 'lead'` with the
+    // mark): its rupees count towards its distributor's month.
     const shop = await makeCustomer(telecaller.id, {
       name: "Delivered Shop",
+      kind: "lead",
+      thirdParty: true,
+    });
+    // A third-party CUSTOMER (Dec 2026) behaves like a direct one, target included.
+    const tpCustomer = await makeCustomer(telecaller.id, {
+      name: "Third Party Customer Ltd",
       thirdParty: true,
     });
 
@@ -1825,8 +1830,9 @@ describe("who may see a customer's target", () => {
     assert.equal(
       ids.includes(shop.id),
       false,
-      "nor does a shop somebody else bills",
+      "nor does a shop we never billed",
     );
+    assert.ok(ids.includes(tpCustomer.id), "a third-party customer carries a target like a direct one");
 
     // The paged read is the TABLE, and the table is the allocated targets:
     // a direct customer with nothing allocated is counted, not listed.
@@ -1836,17 +1842,22 @@ describe("who may see a customer's target", () => {
       false,
       "a direct customer with no target is not on the table",
     );
-    assert.equal(before.allocation.unallocated, 1, "it is counted as waiting for one");
+    // The direct customer and the third-party customer both wait for one.
+    assert.equal(before.allocation.unallocated, 2, "both customers are counted as waiting for one");
     assert.equal(
       before.bookTotal,
-      1,
+      2,
       "and the book total counts the book this screen shows",
     );
 
-    // The allocate dialog offers the direct customer and nobody else.
+    // The allocate dialog offers the two customers and neither the lead nor the old shop.
     const candidates = await targetCandidates({});
-    const candidateIds = candidates.map((c) => c.customerId);
-    assert.deepEqual(candidateIds, [direct.id], "only a direct customer can be given a target");
+    const candidateIds = candidates.map((c) => c.customerId).sort();
+    assert.deepEqual(
+      candidateIds,
+      [direct.id, tpCustomer.id].sort(),
+      "a direct customer and a third-party customer can be given a target",
+    );
 
     const allocated = await setTarget(direct.id, 500000);
     assert.ok(allocated.ok, allocated.ok ? "" : allocated.error);
@@ -1857,14 +1868,16 @@ describe("who may see a customer's target", () => {
     assert.equal(pagedIds.includes(shop.id), false);
     assert.equal(page.allocation.allocated, 1);
     assert.equal(page.allocation.hand, 1, "and it reads as set by hand");
-    assert.equal(page.allocation.unallocated, 0);
+    assert.equal(page.allocation.unallocated, 1, "the third-party customer is still waiting");
 
     // A server action is a URL, so the rule is checked there too rather than
     // only by what the list draws.
     const refusedLead = await setTarget(lead.id, 500000);
     assert.equal(refusedLead.ok, false, "a target cannot be set on a lead");
     const refusedShop = await setTarget(shop.id, 500000);
-    assert.equal(refusedShop.ok, false, "nor on a third-party shop");
+    assert.equal(refusedShop.ok, false, "nor on a shop we never billed");
+    const tpTarget = await setTarget(tpCustomer.id, 300000);
+    assert.ok(tpTarget.ok, tpTarget.ok ? "" : tpTarget.error);
   });
 
   test("the table splits by Behind and Met, and a bulk uplift gives the unallocated a target from what they bought", async () => {
@@ -10835,7 +10848,7 @@ describe("third-party customers and their distributors", () => {
     /* The modal explains the refusal before anybody presses the button. */
     const explained = await impactReport("crm-distributor-link", link.linkId!);
     assert.ok(explained.ok, explained.ok ? "" : explained.error);
-    assert.match(explained.data.blockers[0] ?? "", /somebody billing it/);
+    assert.match(explained.data.blockers[0] ?? "", /parent customer billing it/);
     const refused = await removeDistributor(link.linkId!);
     assert.equal(refused.ok, false, "a third-party customer was left with nobody billing it");
     assert.equal((await distributorsFor(shop.id)).length, 1);
