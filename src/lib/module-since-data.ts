@@ -37,6 +37,7 @@ export const MODULE_SINCE: Readonly<Record<string, string>> = {
   "crm.outstanding": "2026-09-01",
   "crm.bills": "2026-09-01",
   "crm.customers": "2026-09-01",
+  "crm.third-parties": "2026-12-11",
   "crm.complaints": "2026-09-01",
   "crm.price-lists": "2026-09-22",
   "crm.deactivations": "2026-09-01",
