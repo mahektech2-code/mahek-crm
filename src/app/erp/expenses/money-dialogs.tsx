@@ -115,7 +115,8 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
   const [date, setDate] = React.useState(kit.today);
   const [category, setCategory] = React.useState("");
   const [subcategory, setSubcategory] = React.useState("");
-  const [department, setDepartment] = React.useState("");
+  /* Starts on the person's own HRMS department; the dropdown changes it. */
+  const [department, setDepartment] = React.useState(kit.myDepartment && kit.departments.includes(kit.myDepartment) ? kit.myDepartment : "");
   const [amount, setAmount] = React.useState<number | null>(null);
   const [payee, setPayee] = React.useState("");
   const subs = subcategoriesFor(kit.subcategories, category);

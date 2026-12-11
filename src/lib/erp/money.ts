@@ -171,6 +171,14 @@ export async function hrmsDepartments(): Promise<string[]> {
   return rows.map((r) => r.d);
 }
 
+/** The signed-in person's own HRMS department, read through their account's HRMS link — never by matching a name. Null: no link, or HRMS records none. */
+export async function departmentOfUser(userId: string): Promise<string | null> {
+  const [r] = (await db.execute(
+    sql`select nullif(trim(e.department), '') as d from users u join employees e on e.id = u.employee_id where u.id = ${userId}`,
+  )) as unknown as { d: string | null }[];
+  return r?.d ?? null;
+}
+
 export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnRow[]> {
   const rows = await q<Record<string, unknown>>(ex, sql`
     select t.id, t.txn_no as "txnNo", t.txn_date::text as date, t.kind, t.amount_paise::float8 as amount,
