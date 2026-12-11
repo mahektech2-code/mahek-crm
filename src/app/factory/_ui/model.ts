@@ -138,6 +138,8 @@ export type State = {
   stock: StockEntry | null;
   /** Quality check: the SFG lots waiting for QC and the one being decided. */
   qc: QcEntry | null;
+  /** Reached transporter (More), while it is open. */
+  rt: RtEntry | null;
   lt: LtEntry | null;
   /** Purchase requirement: the department's items and requirements, and the one being raised. */
   req: ReqEntry | null;
@@ -378,3 +380,36 @@ export function mintCheckKey(): string {
 }
 
 export type HistEntry = { day: string | null; loading: boolean; err: string | null; got: HistoryDay | null };
+
+/**
+ * Reached transporter on the phone. The list is read from the server
+ * (`reachKit`); the position is watched only while the screen is open. `open`
+ * is the transporter the loader picked; the verdict is worked out from `fix`
+ * on every reading with the server's own rule (`judgeReach`), and the server
+ * judges again when they press.
+ */
+export type RtEntry = {
+  loading: boolean;
+  err: { title: string; text: string; fix: string } | null;
+  kit: Extract<import("@/lib/factory/types").RtKit, { ok: true }> | null;
+  q: string;
+  /** The latest reading, for sorting the list and for the check. */
+  fix: import("@/lib/factory/types").RtFix | null;
+  locErr: string | null;
+  /** The transporter opened, by key. */
+  open: string | null;
+  /** The bills ticked in it. */
+  sel: string[];
+  /** Saving a pin: which godown (an id, or "new"), its name when new, and "I am standing at it". */
+  pinGodown: string | null;
+  pinLabel: string;
+  sure: boolean;
+  saving: boolean;
+  /** The server said no: its words. */
+  refused: { title: string; text: string; fix: string } | null;
+  done: Extract<import("@/lib/factory/types").RtMarkSave, { ok: true }> | null;
+  asked: string | null;
+  /** Writing the note for "send to supervisor". */
+  asking: boolean;
+  note: string;
+};

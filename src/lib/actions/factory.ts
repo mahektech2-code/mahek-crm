@@ -15,8 +15,10 @@ import { saveCheckReason, saveOfficeCount, saveStockCheck, stockKit } from "@/li
 import { qcKit, saveQcDecision } from "@/lib/factory/qc";
 import { cancelFromFloor, raiseFromFloor, requirementKit } from "@/lib/factory/purchase";
 import { decideLotTest, lotTestKit, saveLotTest } from "@/lib/factory/lot-test";
+import { askSupervisor, markReached, reachKit } from "@/lib/factory/reach-transporter";
 import { submitJob } from "@/lib/factory/post";
 import { assignTask, cancelTask, changeTeam, decideReview, reportProblem, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "@/lib/factory/head";
+import type { RtAskInput, RtAskSave, RtKit, RtMarkInput, RtMarkSave } from "@/lib/factory/types";
 import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave, LtInput, LtKit, LtSave } from "@/lib/factory/types";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload } from "@/lib/factory/lorry";
 import { lorryScanBatch } from "@/lib/factory/scan-batch";
@@ -85,6 +87,8 @@ export type Me = {
   reqs?: FactoryCtx["reqDepts"];
   /** Opens ERP → Purchase → Lot testing, so the phone offers Lot testing. Absent on an older server: not offered. */
   lots?: boolean;
+  /** Reached transporter on More: the Reached transporter department, or the Production Head. */
+  reach?: boolean;
 };
 export type Who = {
   key: string;
@@ -103,7 +107,7 @@ const NOT_FOUND = "notFound";
 const INACTIVE = "inactive";
 
 function meOf(fc: FactoryCtx): Me {
-  return { key: fc.user.id, n: fc.user.name, ini: initialsOf(fc.user.name), head: fc.head, area: fc.area, areas: fc.areas, lang: fc.lang, scope: fc.scope, scopes: fc.scopes, drums: fc.drums, dispatch: fc.dispatch, counts: true, qc: fc.qc, reqs: fc.reqDepts, lots: fc.lots };
+  return { key: fc.user.id, n: fc.user.name, ini: initialsOf(fc.user.name), head: fc.head, area: fc.area, areas: fc.areas, lang: fc.lang, scope: fc.scope, scopes: fc.scopes, drums: fc.drums, dispatch: fc.dispatch, counts: true, qc: fc.qc, reqs: fc.reqDepts, lots: fc.lots, reach: fc.reach };
 }
 
 async function whoFor(user: User, typed: string): Promise<{ ok: true; who: Who } | Fail> {
@@ -652,4 +656,27 @@ export async function factoryReqCancel(id: string, reason: string): Promise<{ ok
   const fc = await factoryContext();
   if (!fc) return { ok: false, error: "Please sign in again." };
   return cancelFromFloor(fc, String(id ?? ""), String(reason ?? ""));
+}
+
+/* ------------------------------------------------------ reached transporter */
+
+/** Logistics → To transporter on the phone: this godown's bills waiting at each transporter, with the godowns' pins. */
+export async function factoryReachKit(): Promise<RtKit> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "The bills could not be shown.", fix: "Sign in, then open Reached transporter again." };
+  return reachKit(fc);
+}
+
+/** Mark bills reached, the phone standing at the godown — checked against its pin, or saving the pin where it has none. */
+export async function factoryReachMark(input: RtMarkInput): Promise<RtMarkSave> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "Nothing was marked.", fix: "Sign in, then mark it again.", kind: "other" };
+  return markReached(fc, input);
+}
+
+/** "I am at the godown but the phone says I'm not" — to the Logistics desk, with where the phone is. */
+export async function factoryReachAsk(input: RtAskInput): Promise<RtAskSave> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "Nothing was sent.", fix: "Sign in, then send it again." };
+  return askSupervisor(fc, input);
 }

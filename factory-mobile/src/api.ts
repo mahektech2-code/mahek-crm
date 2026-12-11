@@ -17,7 +17,7 @@ import { File } from "expo-file-system";
 import { Platform } from "react-native";
 import { fitForUpload, photoBytes } from "./photo-fit";
 import type { LoadingPack } from "@/lib/factory/lorry-judge";
-import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, LtInput, LtKit, LtSave, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave } from "@/lib/factory/types";
+import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, LtInput, LtKit, LtSave, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave, RtAskInput, RtAskSave, RtKit, RtMarkInput, RtMarkSave } from "@/lib/factory/types";
 import type { BoxInfo, BoxScan, CountInput, DrumLookup, StockCheckInput, StockKit, StockSave, DrumSave, FactoryData, LoadBoard, LrBatchSave, LrFields, LrKit, LrReading, LrSave, Proc, Submission, SubmitResult, Team } from "@/lib/factory/types";
 import type { Me, Who } from "./types";
 import { kvGet, kvSet } from "./model";
@@ -73,6 +73,9 @@ type Ops = {
   checkReason: (kind: "check" | "count", id: string, reason: string) => { ok: boolean };
   qcKit: () => QcKit;
   qcDecide: (input: QcInput) => QcSave;
+  reachKit: () => RtKit;
+  reachMark: (input: RtMarkInput) => RtMarkSave;
+  reachAsk: (input: RtAskInput) => RtAskSave;
   startBatch: (a: { item: string; qty: number }) => ({ ok: true; id: string; data: FactoryData; msg: string }) | Fail;
   startFill: (a: { lot: string; item: string; qty: number }) => ({ ok: true; id: string; data: FactoryData; msg: string }) | Fail;
   startPack: (a: { lot: string; item: string; qty: number }) => ({ ok: true; id: string; data: FactoryData; msg: string }) | Fail;

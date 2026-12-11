@@ -359,6 +359,9 @@ const strong = (s: string): Piece => ({ strong: s });
  * not enough.
  */
 const DESCRIBE: Record<string, Describer> = {
+  /* ---- Logistics, answering a loader's "send to supervisor" from a transporter's godown */
+  "erp.logistics.reachAsk.pin": () => ["moved a transporter godown's pin to where a loader stood"],
+  "erp.logistics.reachAsk.dismiss": () => ["set aside a loader's ask to mark bills reached"],
   /* ---- the website's review workflow */
   "website.assignment.assigned": () => ["assigned website content to an employee"],
   "website.assignment.revoked": () => ["took website content away from an employee"],

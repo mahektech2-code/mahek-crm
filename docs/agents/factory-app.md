@@ -457,3 +457,38 @@ every deploy. Test the app with no device: `cd factory-mobile &&
 EXPO_PUBLIC_SITE=http://localhost:3000 npx expo start --web` runs the same
 code in a browser, where the scanner takes its no-camera path and offers the
 floor's real labels to tap.
+
+**REACHED TRANSPORTER IS MARKED FROM THE GODOWN, CHECKED BY LOCATION (Dec
+2026).** More → Reached transporter is Logistics → To transporter, step 2, on
+the phone: the bills that left THIS godown (an order naming no godown shows
+everywhere), by transporter, nearest first. A loader opens one, the phone
+watches its position (foreground only — `geo.ts` in each app; the APK carries
+`expo-location` and blocks background location), and `judgeReach` in
+`lib/factory/reach-rules.ts` (pure, on the phone's import allow-list) says
+inside / outside / no pin / GPS too vague. The server judges again with the
+same function and the settings as they are now (`reach-transporter.ts`), then
+moves the bills through the desk's own `markAtTransportWith`, which locks the
+rows first — two loaders, or a loader and the desk, mark a bill once; the
+second hears "already marked by …". It records who, `at_transport_from`
+(office | factory | request), the godown, the phone's position, accuracy and
+distance from the pin. Radius `erp.factory.reachRadiusM` (500), GPS needed to
+compare `erp.factory.reachAccuracyM` (100), GPS needed to SET a pin
+`erp.factory.pinAccuracyM` (50) — stricter, because a pin is what every later
+loader is measured against. A transporter with no pinned godown takes the
+loader's position as one (an unpinned godown row, or a new one named on the
+phone), `pin_from = 'factory'`; the transporter form keeps that author while
+the pin is sent back unmoved and makes it the office's once it is moved
+(`writeGodowns`). A godown made on the phone has no area, so the form asks for
+one the next time the transporter is edited, as for any godown saved without
+it. Further than the radius, nothing is marked: Send to supervisor writes a
+`factory_reach_requests` row (one open per transporter per person), shown on
+To transporter, where the desk moves the pin and marks, marks only, or sets
+it aside. NOT a foreign key: `at_transport_godown_id` and the request's
+`godown_id`, because `writeGodowns` deletes and re-inserts the rows and
+`set null` would clear them on every save. WHO: the **Reached transporter**
+department (`reach`, migration 0410 widened both `factory_staff` checks), ticked
+in Admin → Manage access → Factory, or the Production Head — not Dispatch by
+itself (Mahek's ask, Dec 2026). It needs the network, like Quality check: a
+reach is judged when it arrives, so it is not queued. The ops are
+`reachKit`, `reachMark` and `reachAsk`; the screens reach the floor with a
+Factory APK release (the native app also needs the new location permission).
