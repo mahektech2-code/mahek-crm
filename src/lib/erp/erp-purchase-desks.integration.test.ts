@@ -19,7 +19,8 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, appSettings, erpGodownStaff, erpInward, erpLabelPrints, erpPurchases, erpRawMaterials, erpSuppliers, erpTests, users } from "@/db/schema";
+import { appAccess, appSettings, erpGodownStaff, erpInward, erpLabelPrints, erpPurchaseBillNames, erpPurchases, erpRawMaterials, erpSuppliers, erpTests, users } from "@/db/schema";
+import { planPages } from "@/app/erp/_ui/form-pages";
 import { setTestUser } from "@/lib/auth";
 import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
@@ -412,5 +413,91 @@ describe("Bills · Party → PR → lots, and the supplier's invoice date", () =
     assert.ok((await db.select().from(erpPurchases)).some((p) => p.billNumber === "N/1" && p.billDate === DAY));
     const bare = await reg().forms!.new(ctx, h, []);
     assert.ok(bare.ok, JSON.stringify(bare));
+  });
+});
+
+describe("Bills · Name on bill (0407), kept once per bill", () => {
+  const reg = () => mod("register");
+  const DAY = "2026-11-18";
+  const NAME = "Shree Aaiji Traders";
+  let ids: string[] = [];
+  const shown = async () => new Map((await reg().load(await as(admin))).rows.map((r) => [r.id, r.titleLine?.v ?? null]));
+  const editInit = async (lotId: string) => ({ ...((await reg().formLoaders!.edit(await as(admin), lotId))!.init as Record<string, string>) });
+
+  before(async () => {
+    await db.execute(sql`truncate erp_inward, erp_tests, erp_purchases, erp_rm_entries, erp_purchase_bill_names restart identity cascade`);
+    await receive("Asian Solvents", [{ item: "MEK", drums: "1", qty: "100" }], { MEK: 9000 });
+    await receive("Kaveri Packaging", [{ item: "Carton 12", qty: "10" }], { "Carton 12": 500 });
+    await receive("Asian Solvents", [{ item: "MEK", drums: "1", qty: "200" }], { MEK: 9000 });
+    ids = (await db.select().from(erpPurchases)).sort((a, b) => a.prNumber - b.prNumber).map((p) => p.id);
+    /* Two Asian Solvents lots on one bill, and Kaveri's lot on a bill with the SAME number — a different bill. */
+    await db.update(erpPurchases).set({ billReceived: "Received", billNumber: "AS/77", billDate: DAY, status: "Invoice Received" });
+  });
+
+  test("an optional dropdown that takes a new name, on page 1 beside the party", async () => {
+    const f = (await reg().formLoaders!.edit(await as(admin), ids[0]))!;
+    const keys = f.header.map((x) => x.k);
+    assert.equal(keys.indexOf("billName"), keys.indexOf("supplier") + 1);
+    const field = f.header.find((x) => x.k === "billName")!;
+    assert.equal(field.t, "select");
+    assert.equal(field.addNew, "name");
+    assert.deepEqual(field.opts, ["Asian Solvents", "Kaveri Packaging"], "every Purchase party, before any name is used");
+    assert.ok(!field.req, "optional");
+    assert.equal(f.header.find((x) => x.k === "supplier")!.t, "derived", "the party is untouched");
+    assert.equal((f.init as Record<string, string>).billName, "");
+    const first = planPages(f.header)[0];
+    assert.ok(first.kind === "fields" && first.keys.includes("billName"), "on the first page");
+  });
+
+  test("saved from one lot, shown on every lot of that bill and on no other", async () => {
+    const ctx = await as(admin);
+    assert.deepEqual([...(await shown()).values()], [null, null, null], "nothing extra until somebody names it");
+    const r = await reg().forms!.edit(ctx, { ...(await editInit(ids[0])), billName: `  ${NAME} ` }, [], ids[0]);
+    assert.ok(r.ok, JSON.stringify(r));
+    const s = await shown();
+    assert.equal(s.get(ids[0]), NAME);
+    assert.equal(s.get(ids[2]), NAME, "the other lot on the same bill");
+    assert.equal(s.get(ids[1]), null, "another party's bill with the same number is another bill");
+    assert.ok((await db.select().from(erpPurchases)).every((p) => p.supplierId === (p.id === ids[1] ? "sup_k" : "sup_a")), "no party moved");
+    assert.equal((await editInit(ids[2])).billName, NAME, "the other lot's form opens on it");
+    const f = (await reg().formLoaders!.edit(ctx, ids[1]))!;
+    assert.deepEqual(f.header.find((x) => x.k === "billName")!.opts, [NAME, "Asian Solvents", "Kaveri Packaging"], "a name used before first, then every Purchase party");
+  });
+
+  test("a page without the field keeps it; a name needs a bill number", async () => {
+    const ctx = await as(admin);
+    const older = await editInit(ids[2]);
+    delete older.billName;
+    assert.ok((await reg().forms!.edit(ctx, { ...older, notes: "checked" }, [], ids[2])).ok);
+    assert.equal((await shown()).get(ids[0]), NAME);
+    const noBill = await reg().forms!.edit(ctx, { ...(await editInit(ids[1])), billNumber: "", billDate: "", billName: "Somebody" }, [], ids[1]);
+    assert.ok(!noBill.ok && noBill.code === "validation" && /bill number/.test(noBill.error), JSON.stringify(noBill));
+  });
+
+  test("taking the bill number off one lot leaves the name with the bill's other lots", async () => {
+    const ctx = await as(admin);
+    const init = await editInit(ids[2]);
+    assert.equal(init.billName, NAME, "the form opens on the bill's name");
+    const r = await reg().forms!.edit(ctx, { ...init, billNumber: "", billDate: "" }, [], ids[2]);
+    assert.ok(r.ok, JSON.stringify(r));
+    let s = await shown();
+    assert.equal(s.get(ids[2]), null, "off the bill, no name");
+    assert.equal(s.get(ids[0]), NAME, "the bill's other lot keeps it");
+    await db.update(erpPurchases).set({ billNumber: "AS/77", billDate: DAY }).where(eq(erpPurchases.id, ids[2]));
+    s = await shown();
+    assert.equal(s.get(ids[2]), NAME, "back on the bill, the name is back");
+  });
+
+  test("cleared on one lot, it is gone from the whole bill and the pop-up reads as before", async () => {
+    const ctx = await as(admin);
+    assert.ok((await reg().forms!.edit(ctx, { ...(await editInit(ids[2])), billName: "" }, [], ids[2])).ok);
+    assert.deepEqual([...(await shown()).values()], [null, null, null]);
+    assert.equal((await db.select().from(erpPurchaseBillNames)).length, 0);
+  });
+
+  test("the party's own name is not drawn as a name on bill", async () => {
+    const ctx = await as(admin);
+    assert.ok((await reg().forms!.edit(ctx, { ...(await editInit(ids[1])), billName: "kaveri packaging" }, [], ids[1])).ok);
+    assert.equal((await shown()).get(ids[1]), null);
   });
 });

@@ -216,7 +216,7 @@ export const distributorLinkImpact: ImpactSource = {
         confirmWord: word(link.distributor, "remove"),
         items: [],
         blockers: [
-          "A third-party customer has to have somebody billing it. Name another distributor first, or stop treating this account as a third-party customer.",
+          "A third-party customer has to have a parent customer billing it. Add another parent customer first, or use No longer third party on its record.",
         ],
       };
     }

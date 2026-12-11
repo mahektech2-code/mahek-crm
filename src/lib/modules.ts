@@ -280,6 +280,12 @@ export const APP_MODULES: AppModule[] = [
   ),
   crm("bills", "Sales Bills", "Collections"),
   crm("customers", "Customers", "Customer records", "The customer list and every customer record behind it."),
+  crm(
+    "third-parties",
+    "Third Parties",
+    "Customer records",
+    "Customers we deliver to that a parent customer bills: pick a parent, see everyone under it, add a third party or link an existing customer. Reading is everybody's; linking and changing parents needs customer.classify.",
+  ),
   crm("complaints", "Complaints", "Customer records"),
   crm(
     "price-lists",
