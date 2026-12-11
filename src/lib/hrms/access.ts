@@ -197,7 +197,7 @@ export function scopeOf(ctx: HrmsContext, ...widening: HrmsPower[]): Scope {
 }
 
 /** Whether this person holds a screen: any of its lists is open to them. */
-export const holdsScreen = (ctx: HrmsContext, sc: HrmsScreen) => hrmsListKeys(sc).some((k) => ctx.screens.has(k));
+export const holdsScreen = (ctx: Pick<HrmsContext, "screens">, sc: HrmsScreen) => hrmsListKeys(sc).some((k) => ctx.screens.has(k));
 
 /**
  * WHO A LEAVE DECISION MAY BE MADE FOR. Somebody granted the power (or HR, or

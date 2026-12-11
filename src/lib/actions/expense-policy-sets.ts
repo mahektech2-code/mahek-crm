@@ -11,8 +11,7 @@ import {
   expensePolicySetRevisions,
   expensePolicySets,
 } from "@/db/schema";
-import { requireUser } from "@/lib/auth";
-import { requireCapability } from "@/lib/access-control";
+import { requireExpensePolicyWriter } from "@/lib/expense-policy-access";
 import { STANDARD_POLICY } from "@/lib/expense-policy-standard";
 import {
   MAX_GUIDELINE_CHARS,
@@ -31,13 +30,16 @@ import { err as fail, ok, okVoid, type Result } from "@/lib/result";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
 import { ADMIN } from "@/lib/admin-routes";
+import { hrmsLink } from "@/lib/hrms/registry";
+
+const HRMS_EXPENSE_POLICY_PATH = hrmsLink("expensePolicy");
 
 /* ---------------------------------------------------------------------------
  * Writing named expense policies, and putting people on them.
  *
- * `expense.policy.write` on every path — accounts' and admin's, never a
- * manager's, because a manager may not author what his own team's travelling
- * is allowed to cost. Checked here, not by hiding a button: a server action is
+ * `requireExpensePolicyWriter` on every path — accounts', admin's and the HR
+ * team's in HRMS, never a manager's, because a manager may not author what his
+ * own team's travelling is allowed to cost. Checked here, not by hiding a button: a server action is
  * a URL.
  *
  * A save takes the WHOLE rule list and the revision it was edited from. A
@@ -47,9 +49,9 @@ import { ADMIN } from "@/lib/admin-routes";
 
 const newId = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 
+/** Accounts, the platform administrator, or the HR team in HRMS — see `expense-policy-access.ts`. */
 async function author() {
-  await requireCapability("expense.policy.write");
-  return requireUser();
+  return requireExpensePolicyWriter();
 }
 
 async function audit(userId: string, action: string, entityId: string | null, before: unknown, after: unknown) {
@@ -68,6 +70,8 @@ function refresh(setId?: string) {
   try {
     revalidatePath(ADMIN.expensePolicy());
     if (setId) revalidatePath(ADMIN.expensePolicy(setId));
+    revalidatePath(HRMS_EXPENSE_POLICY_PATH);
+    if (setId) revalidatePath(`${HRMS_EXPENSE_POLICY_PATH}/${setId}`);
     revalidatePath("/sales/expense-policy");
   } catch {
     /* No request scope — nothing cached to drop. */

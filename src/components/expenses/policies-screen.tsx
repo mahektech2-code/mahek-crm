@@ -28,8 +28,8 @@ import {
   duplicatePolicySet,
   setPolicySetActive,
 } from "@/lib/actions/expense-policy-sets";
-import { ADMIN } from "@/lib/admin-routes";
-import { AdminPage } from "../_shell/admin-page";
+import { AdminPage } from "@/app/admin/_shell/admin-page";
+import { POLICY_WRITE_REFUSAL, policyPaths } from "./policy-paths";
 import { HometownPicker } from "@/components/expenses/hometown-picker";
 import type { HometownState } from "@/lib/services/hometown-service";
 
@@ -90,6 +90,7 @@ export function PoliciesScreen({
   towns,
   canWrite,
   initialTab,
+  base,
 }: {
   sets: PolicySummary[];
   people: PersonRow[];
@@ -97,7 +98,10 @@ export function PoliciesScreen({
   towns: HometownState[];
   canWrite: boolean;
   initialTab: "policies" | "people";
+  /** Where the list lives in the app drawing this screen; each policy is one segment below. */
+  base: string;
 }) {
+  const paths = policyPaths(base);
   const router = useRouter();
   const { run, push } = useToast();
   const [tab, setTab] = React.useState<"policies" | "people">(initialTab);
@@ -110,7 +114,7 @@ export function PoliciesScreen({
   const onStandard =
     people.filter((p) => p.active).length - people.filter((p) => p.active && p.setId && !p.setInactive).length;
 
-  const refuse = canWrite ? undefined : "Only accounts and administrators may change expense policies.";
+  const refuse = canWrite ? undefined : POLICY_WRITE_REFUSAL;
 
   return (
     <AdminPage
@@ -167,7 +171,7 @@ export function PoliciesScreen({
                   {sets.map((s) => (
                     <Tr key={s.id}>
                       <Td className="py-2.5 whitespace-normal">
-                        <Link href={ADMIN.expensePolicy(s.id)} className="font-medium text-ink hover:underline">
+                        <Link href={paths.policy(s.id)} className="font-medium text-ink hover:underline">
                           {s.name}
                         </Link>
                         {s.isStandard ? (
@@ -206,7 +210,7 @@ export function PoliciesScreen({
                           items={[
                             {
                               label: canWrite ? "Edit" : "Open",
-                              onSelect: () => router.push(ADMIN.expensePolicy(s.id)),
+                              onSelect: () => router.push(paths.policy(s.id)),
                             },
                             {
                               label: "Duplicate",
@@ -260,7 +264,7 @@ export function PoliciesScreen({
           sets={sets}
           fromId={creating.fromId}
           onClose={() => setCreating(null)}
-          onCreated={(id) => router.push(ADMIN.expensePolicy(id))}
+          onCreated={(id) => router.push(paths.policy(id))}
         />
       ) : null}
 
@@ -269,7 +273,7 @@ export function PoliciesScreen({
           key={duplicating.id}
           source={duplicating}
           onClose={() => setDuplicating(null)}
-          onCreated={(id) => router.push(ADMIN.expensePolicy(id))}
+          onCreated={(id) => router.push(paths.policy(id))}
         />
       ) : null}
 
@@ -633,5 +637,5 @@ function PeopleTab({
 }
 
 function refuseTitle(canWrite: boolean) {
-  return canWrite ? undefined : "Only accounts and administrators may change who is on which policy.";
+  return canWrite ? undefined : "Only the HR team, accounts and administrators may change who is on which policy.";
 }

@@ -61,8 +61,8 @@ import {
   savePolicySet,
   setPolicySetActive,
 } from "@/lib/actions/expense-policy-sets";
-import { ADMIN } from "@/lib/admin-routes";
-import { AdminPage } from "../_shell/admin-page";
+import { AdminPage } from "@/app/admin/_shell/admin-page";
+import { POLICY_WRITE_REFUSAL, policyPaths } from "./policy-paths";
 
 /* ---------------------------------------------------------------------------
  * ONE EXPENSE POLICY, every figure in it editable.
@@ -139,6 +139,7 @@ export function PolicyEditor({
   members,
   standardCount,
   canWrite,
+  base,
 }: {
   set: EditorSet;
   drafts: RuleDraft[];
@@ -151,7 +152,10 @@ export function PolicyEditor({
   members: { userId: string; name: string; position: string | null }[];
   standardCount: number;
   canWrite: boolean;
+  /** Where the list lives in the app drawing this editor; each policy is one segment below. */
+  base: string;
 }) {
+  const paths = policyPaths(base);
   const router = useRouter();
   const { run, push } = useToast();
   const initialRows = React.useMemo(() => drafts.map((d, i) => ({ k: `r${i}`, d })), [drafts]);
@@ -242,7 +246,7 @@ export function PolicyEditor({
     }
   }
 
-  const refuse = canWrite ? undefined : "Only accounts and administrators may change expense policies.";
+  const refuse = canWrite ? undefined : POLICY_WRITE_REFUSAL;
   const gaps = policyGaps(rules);
 
   return (
@@ -261,7 +265,7 @@ export function PolicyEditor({
       }
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <Link href={ADMIN.expensePolicy()} className="text-[13px] text-muted hover:text-body">
+          <Link href={paths.list} className="text-[13px] text-muted hover:text-body">
             ← All policies
           </Link>
           <Button
@@ -269,7 +273,7 @@ export function PolicyEditor({
             title={dirty ? "Save or discard your changes first." : refuse}
             onClick={() =>
               void run(duplicatePolicySet({ id: set.id })).then((r) => {
-                if (r.ok) router.push(ADMIN.expensePolicy(r.data.id));
+                if (r.ok) router.push(paths.policy(r.data.id));
               })
             }
           >
@@ -535,7 +539,7 @@ export function PolicyEditor({
                   : "This policy is switched off, so these people are paid on the standard policy until it is switched back on."
             }
             action={
-              <Link href={`${ADMIN.expensePolicy()}?tab=people`} className="text-[13px] text-brand hover:underline">
+              <Link href={paths.people} className="text-[13px] text-brand hover:underline">
                 Change who is on which →
               </Link>
             }

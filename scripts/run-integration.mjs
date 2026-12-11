@@ -47,6 +47,8 @@ const files = [
   "src/lib/journeys.test.ts",
   // The call panel: area, transport name and standing instructions, and which source answered.
   "src/lib/customer-dispatch-facts.integration.test.ts",
+  // The HR team keeps the expense policy in HRMS; an HRMS manager may not write it.
+  "src/lib/expense-policy-access.integration.test.ts",
   // The Tasks app: closing with proof, transfers with consent, a manager's move.
   "src/lib/tasks/tasks.integration.test.ts",
   // The Studio: posters only for your own book, recipes that redraw, bulk skips

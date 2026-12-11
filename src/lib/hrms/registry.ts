@@ -147,6 +147,15 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("advances", "Advances", "Salary advances, and how much is still to be recovered."),
         ],
       }),
+      /* The HR team keeps the expense policy here — the same policies, editor
+         and "who is on which" as the Admin Console, writing through the same
+         actions (`lib/expense-policy-access.ts`). Never a manager's: the person
+         chasing a target must not write what the chase may cost. Its own route
+         (`app/hrms/expense-policy`), as the Org chart is. */
+      s("expensePolicy", "expense-policy", "Expense policy", "receipt", "What the field is paid back for travel, meals, hotels and bills, and who is on which policy.", {
+        view: "custom",
+        ...hr("hr", "payroll"),
+      }),
       /* The screen key is still `kpi`, because it is a grant: the daily sales
          entries it opened on are gone, and the screen opens on the month. */
       s("kpi", "performance", "Performance", "chart", "", {
@@ -225,7 +234,7 @@ export const HRMS_GROUPS: HrmsGroup[] = [
 export const HRMS_ROLES: { level: "associate" | "manager" | "admin"; name: string; sees: string; decides: string }[] = [
   { level: "associate", name: "Associate", sees: "Their own days, leave, pay, score, assets and requests", decides: "Nothing; asks for leave, help and corrections" },
   { level: "manager", name: "Manager", sees: "Their team, from the org chart, as well as their own", decides: "Their team's leave, help requests and expense claims; marks and checks out their team" },
-  { level: "admin", name: "HR team", sees: "Everybody", decides: "Everything: leave, salaries, people, offices, assets, settings" },
+  { level: "admin", name: "HR team", sees: "Everybody", decides: "Everything: leave, salaries, expense policies, people, offices, assets, settings" },
 ];
 
 /** Is a gate open for this level and these GRANTED powers. */
