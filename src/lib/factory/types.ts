@@ -6,7 +6,7 @@
  * it is the ERP's answer, reshaped into what one phone screen needs.
  * ------------------------------------------------------------------------- */
 
-export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots";
+export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots" | "reach";
 export type Proc = "mixing" | "filling" | "packing" | "dispatch";
 export const PROCS: Proc[] = ["mixing", "filling", "packing", "dispatch"];
 
@@ -784,3 +784,43 @@ export function historyKind(action: string): HistoryKind {
   if (a === "issue" || a === "downtime" || a === "held" || a === "correction.ask") return "problem";
   return "work";
 }
+
+/* ---------------------------------------------------------- reached transporter
+ *
+ * Logistics → To transporter on the phone: the bills that left this godown and
+ * are on their way to a transporter, by transporter, with each transporter's
+ * godown pins, so the phone can put the one the loader is standing at on top
+ * and check the 500 m itself before the server checks it again
+ * (`lib/factory/reach-rules.ts`, `lib/factory/reach-transporter.ts`).
+ */
+export type RtBill = { id: string; billNo: string | null; orderNo: number; party: string; city: string | null; boxes: number | null; litres: number | null; dueOn: string | null };
+export type RtGodown = { id: string; label: string; place: string | null; lat: number | null; lng: number | null };
+export type RtGroup = {
+  /** The transporter as the bills name it, lower-cased (`transporterKeyOf`). */
+  key: string;
+  name: string;
+  /** Null: typed on the bills but not on Logistics → Transporters, so it has no godowns to pin. */
+  transporterId: string | null;
+  phone: string | null;
+  godowns: RtGodown[];
+  bills: RtBill[];
+  /** This person's own open "send to supervisor" for it, if any. */
+  asked: { at: string } | null;
+};
+export type RtKit =
+  | { ok: true; radiusM: number; accuracyM: number; pinAccuracyM: number; groups: RtGroup[] }
+  | { ok: false; title: string; text: string; fix: string };
+export type RtFix = { lat: number; lng: number; accuracyM: number };
+export type RtMarkInput = {
+  /** The group's key. */
+  transporter: string;
+  ids: string[];
+  fix: RtFix;
+  /** Save this position as a godown's pin first: an existing godown with none, or a new one (`godownId` null) named `label`. */
+  pin?: { godownId: string | null; label?: string | null } | null;
+};
+export type RtMarkSave =
+  | { ok: true; msg: string; marked: number; already: number; by: string | null; godown: string | null; distanceM: number | null; pinned: boolean }
+  | { ok: false; title: string; text: string; fix: string; distanceM?: number | null; godown?: string | null; kind?: "outside" | "weak" | "noPin" | "other" };
+export type RtAskInput = { transporter: string; ids: string[]; fix: RtFix; godownId?: string | null; note?: string | null };
+export type RtAskSave = { ok: true; msg: string } | { ok: false; title: string; text: string; fix: string };

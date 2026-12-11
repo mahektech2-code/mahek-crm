@@ -6244,6 +6244,39 @@ export const SETTINGS = [
     default: "Shift A · 06:00–14:00",
   },
   {
+    key: "erp.factory.reachRadiusM",
+    type: "integer",
+    category: "erp",
+    label: "Factory app · reached transporter radius",
+    description:
+      "Metres. A loader may mark bills reached at the transporter only when the phone is this close to one of that transporter's godown pins. The pin is the one set on Logistics → Transporters, or read off the first loader's phone standing at a godown that had none. Further away the phone refuses and offers to send it to the supervisor, who can move the pin.",
+    default: 500,
+    min: 50,
+    max: 5000,
+  },
+  {
+    key: "erp.factory.reachAccuracyM",
+    type: "integer",
+    category: "erp",
+    label: "Factory app · GPS needed to mark reached",
+    description:
+      "Metres. How sure the phone's position must be before it is compared with the godown's pin. A phone indoors often reads 100 m or worse at first and sharpens within seconds outside; the app waits for this and tells the loader to step outside if it does not come.",
+    default: 100,
+    min: 10,
+    max: 1000,
+  },
+  {
+    key: "erp.factory.pinAccuracyM",
+    type: "integer",
+    category: "erp",
+    label: "Factory app · GPS needed to set a godown's pin",
+    description:
+      "Metres. Stricter than the check above, because a pin read off a phone becomes the place every later loader is measured against. A godown pinned badly can always be moved on Logistics → Transporters.",
+    default: 50,
+    min: 5,
+    max: 500,
+  },
+  {
     key: "erp.dispatch.requireScan",
     type: "boolean",
     category: "erp",
@@ -8494,6 +8527,9 @@ export type Config = {
   "erp.drums.factoryDepartments": string;
   "erp.drums.inUseFrom": string;
   "erp.factory.shift": string;
+  "erp.factory.reachRadiusM": number;
+  "erp.factory.reachAccuracyM": number;
+  "erp.factory.pinAccuracyM": number;
   "erp.factory.dispatchDue": string;
   "erp.dispatch.requireScan": boolean;
   "erp.labels.dotsPerMm": number;

@@ -81,6 +81,13 @@ export type FactoryCtx = {
    */
   lots: boolean;
   /**
+   * Reached transporter from the phone: somebody placed in the Reached
+   * transporter department (Admin → Manage access → Factory), or the
+   * Production Head. Marks bills reached at a transporter's godown, checked
+   * against the godown's pin (reach-transporter.ts).
+   */
+  reach: boolean;
+  /**
    * The departments this person raises PURCHASE REQUIREMENTS for: the ones
    * they are IN CHARGE of (their standing crew seat is `owner`), or supervise
    * as a manager — every one of the three for the Production Head. Only the
@@ -129,6 +136,7 @@ export async function contextFor(user: User): Promise<FactoryCtx | null> {
   return {
     qc: areas.includes("mixing"),
     lots: areas.includes("lots") || areas.includes("head"),
+    reach: areas.includes("reach") || areas.includes("head"),
     reqDepts,
     drums: head || areas.some((a) => drumDepts.includes(a)),
     dispatch: (head && (!scopes || scopes.includes("dispatch"))) || areas.includes("dispatch"),
@@ -501,7 +509,7 @@ export async function ordersFor(godown: { id: string; name: string }, m: Masters
 
 /* ======================================================= the people */
 
-const AREA_WORD: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "Quality", lots: "Lot testing" };
+const AREA_WORD: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "Quality", lots: "Lot testing", reach: "Reached transporter" };
 
 export async function people(godownId: string): Promise<{ emp: Record<string, Emp>; hours: Record<string, number> }> {
   const rows = await q<{ id: string; name: string; phone: string | null; area: Area; areas: Area[] | null; roleLabel: string | null; badge: string | null; code: string | null; confirmed: boolean; empId: string | null }>(sql`

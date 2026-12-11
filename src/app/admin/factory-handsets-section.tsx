@@ -36,7 +36,7 @@ const POLL_MS = 15_000;
 type Filter = "all" | OtaStatus | "problems";
 const FILTER_LABEL: Record<Filter, string> = { all: "All", problems: "With a problem", ...OTA_LABEL };
 const ORDER: Record<OtaStatus, number> = { apk: 0, ota: 1, unknown: 2, latest: 3, none: 4 };
-const AREA: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "QC", lots: "Lot testing" };
+const AREA: Record<string, string> = { head: "Production Head", mixing: "Mixing", filling: "Filling", packing: "Packing", dispatch: "Dispatch", qc: "QC", lots: "Lot testing", reach: "Reached transporter" };
 
 export function FactoryHandsetsSection({ tabCounts }: { tabCounts: { field: number; factory: number } }) {
   const [data, setData] = React.useState<FactoryHandsetsPayload | null>(null);

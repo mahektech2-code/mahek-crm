@@ -5,7 +5,7 @@ import { erpHref, erpScreenBySlug } from "@/lib/erp/registry";
 import { screenModule } from "@/lib/erp/screens";
 import { getConfig } from "@/lib/config/store";
 import { refValues } from "@/lib/erp/refs";
-import { consignments, lrUploadKit, messages, placeOptions, routeSuggestions, transporters, uploadedLrs } from "@/lib/erp/logistics";
+import { consignments, lrUploadKit, messages, placeOptions, reachRequests, routeSuggestions, transporters, uploadedLrs } from "@/lib/erp/logistics";
 import { today as businessToday } from "@/lib/erp/screens/common";
 import { syncDispatchedTransports } from "@/lib/erp/screens/sales";
 import { ListScreen, ListTabs } from "../_ui/list-screen";
@@ -117,6 +117,8 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
   const [tree, labels] = view === "transporters" ? await Promise.all([placeOptions(), refValues("consignmentLabel")]) : [[], []];
   const freight = view === "freight" ? await freightData(one, today) : null;
   const suggestions = view === "trackLr" ? await routeSuggestions() : null;
+  /* Loaders at a transporter's godown whose phone said "not there" — answered on To transporter. */
+  const asks = view === "toTransport" ? await reachRequests() : [];
   /* A dashboard tile opens a tab narrowed to the bills it counted. */
   const ids = one("f")?.split(",");
   const rows = ids ? all.filter((c) => ids.includes(c.id)) : all;
@@ -140,7 +142,7 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
       ) : null}
 
       {view === "transport" ? <Overview rows={rows} lrsWaiting={lrs.filter((l) => l.status === "unassigned" && l.kind === "lr").length} messagesWaiting={waitingMessages} today={today} lateAfterDays={cfg["erp.logistics.lateAfterDays"]} /> : null}
-      {view === "toTransport" ? <ToTransport rows={rows.filter((c) => c.phase === "toTransport")} today={today} canWrite={canWrite} /> : null}
+      {view === "toTransport" ? <ToTransport rows={rows.filter((c) => c.phase === "toTransport")} asks={asks} today={today} canWrite={canWrite} /> : null}
       {view === "pendingLr" ? (
         <DocumentsDesk
           copies={lrs}

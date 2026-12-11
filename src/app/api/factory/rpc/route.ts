@@ -68,6 +68,9 @@ const OPS = {
   lotKit: A.factoryLotKit,
   lotSave: A.factoryLotSave,
   lotDecide: A.factoryLotDecide,
+  reachKit: A.factoryReachKit,
+  reachMark: A.factoryReachMark,
+  reachAsk: A.factoryReachAsk,
 } as const;
 
 export type FactoryOp = keyof typeof OPS;

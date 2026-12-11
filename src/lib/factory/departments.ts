@@ -4,8 +4,9 @@
  * factory server enforces it, from this one copy.
  *
  * A person's Factory standing is two answers given together:
- *   - the DEPARTMENTS — any of mixing, filling, packing, dispatch, quality
- *     and lot testing, or the whole floor — and their place in each one's crew;
+ *   - the DEPARTMENTS — any of mixing, filling, packing, dispatch, quality,
+ *     lot testing and reached transporter, or the whole floor — and their
+ *     place in each one's crew;
  *   - the LEVEL on the Factory grant.
  * Together they are the department-level permission:
  *
@@ -19,7 +20,7 @@
  * ------------------------------------------------------------------------- */
 import type { Proc } from "./types";
 
-export const FACTORY_DEPTS = ["head", "mixing", "filling", "packing", "dispatch", "qc", "lots"] as const;
+export const FACTORY_DEPTS = ["head", "mixing", "filling", "packing", "dispatch", "qc", "lots", "reach"] as const;
 export type FactoryDept = (typeof FACTORY_DEPTS)[number];
 
 export const DEPT_LABEL: Record<FactoryDept, string> = {
@@ -30,6 +31,7 @@ export const DEPT_LABEL: Record<FactoryDept, string> = {
   dispatch: "Dispatch",
   qc: "Quality",
   lots: "Lot testing",
+  reach: "Reached transporter",
 };
 
 export const CREW_ROLES = ["owner", "operator", "helper", "verifier"] as const;
@@ -94,22 +96,35 @@ export function supervises(depts: readonly string[] | null | undefined, level: s
 
 const list = (words: string[]) => (words.length <= 1 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words[words.length - 1]);
 
-/** What Lot testing adds to a place, in the dialog's words. */
-const LOTS_WORDS = "records and verifies raw-material lot tests on the phone";
+/**
+ * The departments that are a DUTY rather than a line with jobs: whoever is
+ * placed in one does that on the phone, on top of whatever else they do. The
+ * Production Head, whose whole floor is every department, does each of them.
+ */
+const DUTY_WORDS: Partial<Record<FactoryDept, string>> = {
+  lots: "records and verifies raw-material lot tests on the phone",
+  reach: "marks bills reached at the transporter's godown from the phone, checked by location",
+};
+const isDuty = (d: FactoryDept) => d in DUTY_WORDS;
+const LOTS_WORDS = DUTY_WORDS.lots!;
+const REACH_WORDS = DUTY_WORDS.reach!;
 
 /** What the place lets them do, in the dialog's own words. */
 export function placeSentence(p: FactoryPlace | null, level: string): string {
   if (!p || !p.depts.length) return "Tick at least one department. Without one they open the app and have no work in it.";
   const d = cleanDepts(p.depts);
-  if (!d.includes("lots") || d.includes("head")) return floorSentence(p, d, level);
-  const rest = d.filter((x) => x !== "lots");
-  if (!rest.length) return `Lot testing: ${LOTS_WORDS}. Has no jobs of their own.`;
-  return floorSentence(p, rest, level) + ` Also ${LOTS_WORDS}.`;
+  if (d.includes("head")) return floorSentence(p, d, level);
+  const duties = d.filter(isDuty);
+  if (!duties.length) return floorSentence(p, d, level);
+  const words = list(duties.map((x) => DUTY_WORDS[x]!));
+  const rest = d.filter((x) => !isDuty(x));
+  if (!rest.length) return `${list(duties.map((x) => DEPT_LABEL[x]))}: ${words}. Has no jobs of their own.`;
+  return floorSentence(p, rest, level) + ` Also ${words}.`;
 }
 
 function floorSentence(p: FactoryPlace, d: FactoryDept[], level: string): string {
   const manager = level === "manager" || level === "admin";
-  if (d.includes("head")) return manager ? `Production Head: sees the whole floor, gives work to every department, decides every review item and ${LOTS_WORDS}.` : "The whole floor needs the manager level.";
+  if (d.includes("head")) return manager ? `Production Head: sees the whole floor, gives work to every department, decides every review item, ${LOTS_WORDS} and ${REACH_WORDS}.` : "The whole floor needs the manager level.";
   const procs = d.filter(isProc);
   const names = list(procs.map((x) => DEPT_LABEL[x]));
   const switcher = procs.length > 1 ? " On the phone they switch between them at the top of the screen." : "";

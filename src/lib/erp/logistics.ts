@@ -631,23 +631,97 @@ export async function setTransportDue(ctx: ErpContext, ids: string[], due: strin
   return okVoid(`${ts.length} bill${ts.length === 1 ? "" : "s"} due at the transporter ${d === today() ? "today" : d === addDays(today(), 1) ? "tomorrow" : d}`);
 }
 
+/**
+ * Where a reach was proved: a loader's phone at the godown (`factory`), or the
+ * desk acting on a loader's "send to supervisor" (`request`). The office's own
+ * button carries none and is recorded as `office`.
+ */
+export type ReachStamp = {
+  from: "factory" | "request";
+  godownId: string | null;
+  godownLabel: string | null;
+  lat: number;
+  lng: number;
+  accuracyM: number;
+  distanceM: number | null;
+};
+
 /** Step 2 — the transporter has the goods; now the LR is owed. Boxes can be corrected in the same breath. */
 export async function markAtTransport(ctx: ErpContext, ids: string[], packages?: Record<string, number | null>): Promise<Result<unknown>> {
-  const ts = (await load(ids)).filter((t) => phaseOf({ lrNo: t.lrNo, materialStage: t.materialStage }) === "toTransport");
-  if (!ts.length) return err("None of these is still on its way to the transporter.", "rule_violation");
-  await db.transaction(async (tx) => {
-    for (const t of ts) {
+  const r = await markAtTransportWith(ctx, ids, { packages });
+  if (!r.ok) return r;
+  /* The desk asked for these and none moved: say so, as it always has. A phone's retry hears "already marked" instead. */
+  if (!r.data.marked.length) return err("None of these is still on its way to the transporter.", "rule_violation");
+  return okVoid(r.message ?? "");
+}
+
+/**
+ * Step 2, saying which bills it moved. Two people marking the same bills at
+ * once — a loader at the godown and the desk, or two loaders — each lock the
+ * rows first and read their phase AFTER the lock, so a bill is moved once and
+ * the second hears it was already done, by whom.
+ */
+export async function markAtTransportWith(
+  ctx: ErpContext,
+  ids: string[],
+  opts: { packages?: Record<string, number | null>; stamp?: ReachStamp | null; transporterKey?: string | null } = {},
+): Promise<Result<{ marked: string[]; already: { id: string; by: string | null; at: string | null }[] }>> {
+  const want = [...new Set(ids)].slice(0, 500);
+  if (!want.length) return err("Pick the bills that reached the transporter.", "rule_violation");
+  const { packages, stamp } = opts;
+  const out = await db.transaction(async (tx) => {
+    const rows = (await tx.execute(sql`
+      select t.id, t.order_no as "orderNo", t.lr_no as "lrNo", t.material_stage as stage,
+             coalesce(t.transporter, l.transporter) as transporter, t.at_transport_at as "atTransportAt", u.name as "atBy"
+        from erp_transports t
+        left join erp_lrs l on l.id = t.lr_id
+        left join users u on u.id = t.at_transport_by_id
+       where t.id in ${want}
+         for update of t`)) as unknown as { id: string; orderNo: number; lrNo: string | null; stage: string; transporter: string | null; atTransportAt: Date | string | null; atBy: string | null }[];
+    const key = opts.transporterKey ?? null;
+    const mine = key == null ? rows : rows.filter((t) => String(t.transporter ?? "").trim().replace(/\s+/g, " ").toLowerCase() === key);
+    const open = mine.filter((t) => phaseOf({ lrNo: t.lrNo, materialStage: t.stage }) === "toTransport");
+    const already = mine
+      .filter((t) => !open.includes(t))
+      .map((t) => ({ id: t.id, by: t.atBy, at: t.atTransportAt ? new Date(String(t.atTransportAt)).toISOString() : null }));
+    if (!open.length) return { open, already };
+    const now = new Date();
+    for (const t of open) {
       const p = packages?.[t.id];
       await tx
         .update(erpTransports)
-        .set({ materialStage: "At transport", atTransportAt: new Date(), ...(p != null && p >= 0 ? { packages: p } : {}), updatedAt: new Date(), updatedById: ctx.user.id })
+        .set({
+          materialStage: "At transport",
+          atTransportAt: now,
+          atTransportById: ctx.user.id,
+          atTransportFrom: stamp?.from ?? "office",
+          atTransportGodownId: stamp?.godownId ?? null,
+          atTransportLat: stamp?.lat ?? null,
+          atTransportLng: stamp?.lng ?? null,
+          atTransportAccuracyM: stamp?.accuracyM ?? null,
+          atTransportDistanceM: stamp?.distanceM ?? null,
+          ...(p != null && p >= 0 ? { packages: p } : {}),
+          updatedAt: now,
+          updatedById: ctx.user.id,
+        })
         .where(eq(erpTransports.id, t.id));
     }
-    await addEvent(tx as unknown as typeof db, ctx, ts.map((t) => t.id), "at_transport", "At transport", null);
+    const where = stamp ? [stamp.godownLabel, stamp.distanceM != null ? `${Math.round(stamp.distanceM)} m from its pin` : null].filter(Boolean).join(" · ") : "";
+    const note = !stamp ? null : stamp.from === "factory" ? `Marked at the godown from the factory app${where ? ` — ${where}` : ""}` : `Marked by the desk on a loader's request from the godown${where ? ` — ${where}` : ""}`;
+    await addEvent(tx as unknown as typeof db, ctx, open.map((t) => t.id), "at_transport", "At transport", note);
+    return { open, already };
   });
-  await erpAudit(ctx, "erp.logistics.atTransport", "erp_transport", ts.map((t) => t.id).join(","), null, { packages });
-  await syncBookOrders([...new Set(ts.map((t) => t.orderNo))]);
-  return okVoid(`${ts.length} bill${ts.length === 1 ? "" : "s"} at the transporter — waiting for the LR`);
+  if (!out.open.length) {
+    if (out.already.length) {
+      const by = out.already.find((a) => a.by)?.by;
+      return ok({ marked: [], already: out.already }, `Already marked reached${by ? ` by ${by}` : ""}`);
+    }
+    return err("None of these is still on its way to the transporter.", "rule_violation");
+  }
+  await erpAudit(ctx, "erp.logistics.atTransport", "erp_transport", out.open.map((t) => t.id).join(","), null, { packages, from: stamp?.from ?? "office", ...(stamp ? { godownId: stamp.godownId, distanceM: stamp.distanceM, accuracyM: stamp.accuracyM } : {}) });
+  await syncBookOrders([...new Set(out.open.map((t) => t.orderNo))]);
+  const n = out.open.length;
+  return ok({ marked: out.open.map((t) => t.id), already: out.already }, `${n} bill${n === 1 ? "" : "s"} at the transporter — waiting for the LR`);
 }
 
 export async function setPackages(ctx: ErpContext, id: string, packages: number | null): Promise<Result<unknown>> {
@@ -1616,8 +1690,21 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function writeGodowns(tx: Tx, transporterId: string, godowns: Godown[]) {
   /* An id is kept only where it was this transporter's own — a posted id from
      somewhere else gets a fresh one rather than colliding with its owner. */
-  const mine = await tx.select({ id: erpTransporterGodowns.id }).from(erpTransporterGodowns).where(eq(erpTransporterGodowns.transporterId, transporterId));
+  const mine = await tx
+    .select({ id: erpTransporterGodowns.id, lat: erpTransporterGodowns.lat, lng: erpTransporterGodowns.lng, pinFrom: erpTransporterGodowns.pinFrom, pinById: erpTransporterGodowns.pinById, pinAt: erpTransporterGodowns.pinAt, pinAccuracyM: erpTransporterGodowns.pinAccuracyM })
+    .from(erpTransporterGodowns)
+    .where(eq(erpTransporterGodowns.transporterId, transporterId));
   const ownGodowns = new Set(mine.map((r) => r.id));
+  /* Rows are rewritten whole, so who put a pin there is carried over by hand:
+     a pin the form sends back unmoved keeps its author (a loader's, read off
+     the phone at the godown); a pin moved or typed on the form is the office's. */
+  const pinWas = new Map(mine.map((r) => [r.id, r]));
+  const pinOf = (id: string, lat: number | null, lng: number | null) => {
+    if (lat == null || lng == null) return { pinFrom: null, pinById: null, pinAt: null, pinAccuracyM: null };
+    const was = pinWas.get(id);
+    if (was && was.lat === lat && was.lng === lng) return { pinFrom: was.pinFrom ?? "office", pinById: was.pinById, pinAt: was.pinAt, pinAccuracyM: was.pinAccuracyM };
+    return { pinFrom: "office", pinById: null, pinAt: new Date(), pinAccuracyM: null };
+  };
   const ownPeople = new Set(
     ownGodowns.size
       ? (await tx.select({ id: erpTransporterContacts.id }).from(erpTransporterContacts).where(inArray(erpTransporterContacts.godownId, [...ownGodowns]))).map((r) => r.id)
@@ -1628,7 +1715,7 @@ async function writeGodowns(tx: Tx, transporterId: string, godowns: Godown[]) {
   for (const [gi, g] of godowns.entries()) {
     const godownId = g.id && ownGodowns.has(g.id) ? (ownGodowns.delete(g.id), g.id) : erpId("etg");
     const placeId = await placeFor(tx, g.place);
-    await tx.insert(erpTransporterGodowns).values({ id: godownId, transporterId, label: g.label, placeId, gstin: g.gstin, address: g.address, lat: g.lat, lng: g.lng, sortOrder: gi });
+    await tx.insert(erpTransporterGodowns).values({ id: godownId, transporterId, label: g.label, placeId, gstin: g.gstin, address: g.address, lat: g.lat, lng: g.lng, ...pinOf(godownId, g.lat, g.lng), sortOrder: gi });
     if (g.contacts.length)
       await tx.insert(erpTransporterContacts).values(
         g.contacts.map((c, ci) => ({ id: c.id && ownPeople.has(c.id) && !usedPeople.has(c.id) ? (usedPeople.add(c.id), c.id) : erpId("etc"), godownId, name: c.name, role: c.role, phones: c.phones, sortOrder: ci })),
@@ -1897,4 +1984,116 @@ export async function publicTracking(token: string): Promise<PublicTracking | nu
 /** Fresh tokens are 20 hex characters, like the migration's. */
 export function newTrackToken(): string {
   return randomBytes(10).toString("hex");
+}
+
+/* ============================================ the floor's "send to supervisor" */
+
+/**
+ * A loader at a transporter's godown whose phone said "not there" (further
+ * than `erp.factory.reachRadiusM` from every pin, or a transporter with no
+ * godown to pin) — waiting on To transporter with where the phone was.
+ */
+export type ReachRequest = {
+  id: string;
+  transporter: string;
+  transporterId: string | null;
+  godownId: string | null;
+  godown: string | null;
+  /** The godown's pin as it is now, for the map link beside the phone's. */
+  godownPin: { lat: number; lng: number } | null;
+  lat: number;
+  lng: number;
+  accuracyM: number;
+  distanceM: number | null;
+  note: string | null;
+  by: string;
+  at: string;
+  bills: { id: string; billNo: string | null; orderNo: number; party: string; waiting: boolean }[];
+};
+
+export async function reachRequests(): Promise<ReachRequest[]> {
+  const rows = (await db.execute(sql`
+    select r.id, r.transporter_name as transporter, r.transporter_id as "transporterId", r.godown_id as "godownId",
+           g.label as godown, g.lat as "gLat", g.lng as "gLng",
+           r.lat, r.lng, r.accuracy_m as "accuracyM", r.distance_m as "distanceM", r.note, u.name as by, r.at,
+           coalesce((select json_agg(json_build_object('id', t.id, 'billNo', t.bill_no, 'orderNo', t.order_no, 'party', c.name,
+                                                       'waiting', t.material_stage = 'Dispatched' and coalesce(btrim(t.lr_no), '') = '') order by t.order_no)
+                       from erp_transports t join customers c on c.id = t.billing_customer_id
+                      where t.id = any(r.transport_ids)), '[]'::json) as bills
+      from factory_reach_requests r
+      join users u on u.id = r.by_id
+      left join erp_transporter_godowns g on g.id = r.godown_id
+     where r.status = 'open'
+     order by r.at
+     limit 200`)) as unknown as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    transporter: String(r.transporter),
+    transporterId: s(r.transporterId),
+    godownId: s(r.godownId),
+    godown: s(r.godown),
+    godownPin: r.gLat != null && r.gLng != null ? { lat: Number(r.gLat), lng: Number(r.gLng) } : null,
+    lat: Number(r.lat),
+    lng: Number(r.lng),
+    accuracyM: Number(r.accuracyM),
+    distanceM: n(r.distanceM),
+    note: s(r.note),
+    by: String(r.by),
+    at: new Date(String(r.at)).toISOString(),
+    bills: (Array.isArray(r.bills) ? r.bills : []) as ReachRequest["bills"],
+  }));
+}
+
+/**
+ * The desk's answer to a loader's ask:
+ *   pin_and_mark  the loader was right — the godown's pin moves to where the
+ *                 phone was (a godown with none gets one) and the bills are marked;
+ *   mark          the bills reached, the pin stays where it is;
+ *   dismiss       nothing is marked; the loader's phone stops showing it as sent.
+ */
+export async function resolveReachRequest(ctx: ErpContext, id: string, decision: "pin_and_mark" | "mark" | "dismiss"): Promise<Result<unknown>> {
+  const [req] = (await db.execute(sql`select * from factory_reach_requests where id = ${id} and status = 'open'`)) as unknown as {
+    id: string; transporter_key: string; transporter_name: string; transporter_id: string | null; godown_id: string | null; transport_ids: string[];
+    lat: number; lng: number; accuracy_m: number; distance_m: number | null; by_id: string;
+  }[];
+  if (!req) return err("This ask was already answered.", "not_found");
+  if (decision === "dismiss") {
+    await db.execute(sql`update factory_reach_requests set status = 'dismissed', decision = 'dismiss', decided_by_id = ${ctx.user.id}, decided_at = now() where id = ${id} and status = 'open'`);
+    await erpAudit(ctx, "erp.logistics.reachAsk.dismiss", "factory_reach_request", id, null, { transporter: req.transporter_name });
+    return okVoid("Set aside — nothing was marked");
+  }
+  let godownId = req.godown_id;
+  let godownLabel: string | null = null;
+  if (decision === "pin_and_mark") {
+    if (!req.transporter_id) return err(`${req.transporter_name} is not on Transporters yet, so it has no godown to pin. Add it there, or mark the bills without moving a pin.`, "rule_violation");
+    const gds = await db.select().from(erpTransporterGodowns).where(eq(erpTransporterGodowns.transporterId, req.transporter_id)).orderBy(erpTransporterGodowns.sortOrder);
+    const target = godownId ? gds.find((g) => g.id === godownId) : gds.length === 1 ? gds[0] : null;
+    const pin = { lat: req.lat, lng: req.lng, pinFrom: "factory", pinById: req.by_id, pinAt: new Date(), pinAccuracyM: req.accuracy_m };
+    if (target) {
+      await db.update(erpTransporterGodowns).set(pin).where(eq(erpTransporterGodowns.id, target.id));
+      godownId = target.id;
+      godownLabel = target.label ?? "Godown";
+    } else {
+      godownId = erpId("etg");
+      godownLabel = gds.length ? `Godown ${gds.length + 1}` : "Main godown";
+      await db.insert(erpTransporterGodowns).values({ id: godownId, transporterId: req.transporter_id, label: godownLabel, ...pin, sortOrder: gds.length });
+    }
+    await erpAudit(ctx, "erp.logistics.reachAsk.pin", "erp_transporter_godown", godownId, null, { lat: req.lat, lng: req.lng, accuracyM: req.accuracy_m, request: id });
+  } else if (godownId) {
+    const [g] = await db.select({ label: erpTransporterGodowns.label }).from(erpTransporterGodowns).where(eq(erpTransporterGodowns.id, godownId));
+    godownLabel = g?.label ?? null;
+  }
+  const stamp: ReachStamp = {
+    from: "request",
+    godownId,
+    godownLabel,
+    lat: req.lat,
+    lng: req.lng,
+    accuracyM: req.accuracy_m,
+    distanceM: decision === "pin_and_mark" ? 0 : req.distance_m,
+  };
+  const r = await markAtTransportWith(ctx, req.transport_ids, { stamp, transporterKey: req.transporter_key });
+  await db.execute(sql`update factory_reach_requests set status = 'done', decision = ${decision}, decided_by_id = ${ctx.user.id}, decided_at = now() where id = ${id} and status = 'open'`);
+  if (!r.ok) return decision === "pin_and_mark" ? okVoid("Pin moved · the bills had already moved on") : r;
+  return okVoid(decision === "pin_and_mark" ? `Pin moved to where the loader stood · ${r.message ?? ""}` : (r.message ?? "Marked"));
 }

@@ -14283,6 +14283,21 @@ export const erpTransports = pgTable(
     transportDueOn: date("transport_due_on"),
     /** When logistics confirmed the transporter has it. */
     atTransportAt: timestamp("at_transport_at", { withTimezone: true }),
+    /* ---- 0410: who marked it reached, from where, and whether a phone stood at the godown. ---- */
+    atTransportById: text("at_transport_by_id").references(() => users.id),
+    /** office (the Logistics desk) | factory (a loader at the godown, location checked) | request (the desk, on a loader's "send to supervisor"). Null before 0410. */
+    atTransportFrom: text("at_transport_from"),
+    /**
+     * The transporter godown the phone was checked against. NOT a foreign key:
+     * the transporter form rewrites its godown rows whole (`writeGodowns`), and
+     * `on delete set null` would clear this on every save of the form.
+     */
+    atTransportGodownId: text("at_transport_godown_id"),
+    /** Where the phone was, how sure it was, and how far from the godown's pin — the proof behind "Verified at godown". */
+    atTransportLat: doublePrecision("at_transport_lat"),
+    atTransportLng: doublePrecision("at_transport_lng"),
+    atTransportAccuracyM: doublePrecision("at_transport_accuracy_m"),
+    atTransportDistanceM: integer("at_transport_distance_m"),
     /** The uploaded LR this bill travels under; `lr_no` mirrors its number. */
     lrId: text("lr_id"),
     /** The day the transporter expects it to reach the party. */
@@ -14976,6 +14991,12 @@ export const erpTransporterGodowns = pgTable(
     /** Where the godown is, as a map pin: picked on the map, typed, or read off a device standing in it. Both or neither. */
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
+    /** 0410 — who put the pin there: office (the form) | factory (a loader standing at the godown). Null before it was asked. */
+    pinFrom: text("pin_from"),
+    pinById: text("pin_by_id").references(() => users.id),
+    pinAt: timestamp("pin_at", { withTimezone: true }),
+    /** The GPS accuracy, in metres, of a pin read off a phone standing in the godown. */
+    pinAccuracyM: doublePrecision("pin_accuracy_m"),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -17921,7 +17942,7 @@ export const factoryStaff = pgTable(
   "factory_staff",
   {
     userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-    /** head | mixing | filling | packing | dispatch | qc | lots */
+    /** head | mixing | filling | packing | dispatch | qc | lots | reach */
     area: text("area").notNull(),
     /**
      * Every department they work in — `area` is the first of these, their
@@ -17945,8 +17966,8 @@ export const factoryStaff = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check("factory_staff_area_check", sql`${t.area} in ('head', 'mixing', 'filling', 'packing', 'dispatch', 'qc', 'lots')`),
-    check("factory_staff_areas_check", sql`${t.areas} <@ ARRAY['head','mixing','filling','packing','dispatch','qc','lots']::text[] AND cardinality(${t.areas}) > 0 AND ${t.area} = ANY(${t.areas})`),
+    check("factory_staff_area_check", sql`${t.area} in ('head', 'mixing', 'filling', 'packing', 'dispatch', 'qc', 'lots', 'reach')`),
+    check("factory_staff_areas_check", sql`${t.areas} <@ ARRAY['head','mixing','filling','packing','dispatch','qc','lots','reach']::text[] AND cardinality(${t.areas}) > 0 AND ${t.area} = ANY(${t.areas})`),
     check("factory_staff_lang_check", sql`${t.lang} in ('en', 'hi', 'mr')`),
   ],
 );
@@ -18208,6 +18229,46 @@ export const factoryScanEvents = pgTable(
  * problem reported before starting. Closed with a decision AND a reason, and
  * never deleted.
  */
+/**
+ * 0410 — "I am at the godown but the phone says I'm not": a loader's ask from
+ * the factory app's Reached transporter, with where the phone was. It waits on
+ * Logistics → To transporter, which moves the pin there and marks the bills, or
+ * marks them without moving it, or sets it aside. One open ask per transporter
+ * per person: asking again replaces the position and the bills.
+ */
+export const factoryReachRequests = pgTable(
+  "factory_reach_requests",
+  {
+    id: text("id").primaryKey(),
+    /** The transporter as the bills name it (lower-cased key), and its master row where one exists. */
+    transporterKey: text("transporter_key").notNull(),
+    transporterName: text("transporter_name").notNull(),
+    transporterId: text("transporter_id").references(() => erpTransporters.id, { onDelete: "set null" }),
+    /** The godown the loader says they are at — not a foreign key, for the reason on `atTransportGodownId`. Null: one with no row yet. */
+    godownId: text("godown_id"),
+    transportIds: text("transport_ids").array().notNull(),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    accuracyM: doublePrecision("accuracy_m").notNull(),
+    /** From the nearest pinned godown when there was one. */
+    distanceM: integer("distance_m"),
+    note: text("note"),
+    /** open | done | dismissed. */
+    status: text("status").notNull().default("open"),
+    byId: text("by_id").notNull().references(() => users.id),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** pin_and_mark | mark | dismiss. */
+    decision: text("decision"),
+  },
+  (t) => [
+    index("factory_reach_requests_open_idx").on(t.status, t.at),
+    uniqueIndex("factory_reach_requests_one_open_key").on(t.transporterKey, t.byId).where(sql`${t.status} = 'open'`),
+    check("factory_reach_requests_status_check", sql`${t.status} in ('open', 'done', 'dismissed')`),
+  ],
+);
+
 export const factoryReviews = pgTable(
   "factory_reviews",
   {
