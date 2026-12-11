@@ -49,6 +49,7 @@ import {
 } from "./money-ui";
 import { shrinkImage } from "@/lib/shrink-image";
 import { subcategoriesFor } from "@/lib/erp/expense-subcategories";
+import { VoiceTextarea } from "@/components/ui/dictate";
 
 const PAY_MODES = ["NEFT", "RTGS", "IMPS", "UPI", "Cheque", "Cash", "Card"];
 
@@ -205,8 +206,11 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
             <MField label="Bill / receipt photo">
               <FileBox value={file} onChange={setFile} empty="Add photo" />
             </MField>
-            <NoteBox value={note} onChange={setNote} />
           </div>
+          {/* Below the photo, always open, with the microphone — the same box the CRM's notes use. */}
+          <MField label="Note">
+            <VoiceTextarea value={note} rows={3} onChange={(x) => setNote(x.target.value)} onDictate={setNote} />
+          </MField>
           {e._ ? <Note tone="danger">{e._}</Note> : null}
         </div>
       </div>
