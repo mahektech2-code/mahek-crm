@@ -8,10 +8,10 @@ import { listPolicySets, policyChoices, policyPeople } from "@/lib/services/expe
 export const metadata = { title: "Expense policy — Sales Dashboard — MahekOne" };
 
 /**
- * What the field is allowed — the same policies the Admin Console edits and
+ * What the field is allowed — the same policies HRMS and the Admin Console edit and
  * the claims are priced with. A manager reads them because he is the person a
  * salesman argues with about a claim. Read-only here: the policies are
- * written on the Admin Console.
+ * written by the HR team in HRMS, or on the Admin Console.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ policy?: string }> }) {
   const [{ policy: picked }, sets, choices, people] = await Promise.all([

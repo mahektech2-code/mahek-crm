@@ -2,7 +2,7 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { expensePolicies, expensePolicyRules } from "@/db/schema";
-import { requireCapability } from "@/lib/access-control";
+import { requireExpensePolicyWriter } from "@/lib/expense-policy-access";
 import { addDays } from "@/lib/business-date";
 import { today } from "@/lib/recompute";
 import { ruleSpec } from "@/lib/expense-rule-forms";
@@ -22,11 +22,11 @@ import type { ImpactSource } from "../registry";
  * it; the report carries that refusal as a blocker so the modal never offers
  * a button the act would turn down.
  *
- * `expense.policy.write` for both, the capability the acts check.
+ * `requireExpensePolicyWriter` for both, the gate the acts check.
  * ------------------------------------------------------------------------- */
 
 const authorize = async () => {
-  await requireCapability("expense.policy.write");
+  await requireExpensePolicyWriter();
 };
 
 /** `expense-policy-set` — `deletePolicySet`. */

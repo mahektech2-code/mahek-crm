@@ -288,3 +288,8 @@ an audience that takes a document off the handsets writes the same
 `mbos_deletions` tombstone a withdrawal does. Every new handler is in
 `feature-ledger.ts` ADDED.
 
+**THE EXPENSE POLICY IS AN HRMS SCREEN (Dec 2026).** Pay & results → Expense
+policy, the HR team's only (`hr("hr", "payroll")`), its own route like the Org
+chart. It is the Admin Console's full editor, not a view; see
+`docs/agents/salary-expenses-travel.md` for who may write and why it is not a
+capability-matrix row.

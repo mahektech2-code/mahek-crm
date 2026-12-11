@@ -337,6 +337,22 @@ straight through would let one salesman open another's mileage evidence by id.
 It is not read through the customer's scope either, though a leg names a shop:
 this is evidence about a person's expense claim, not about the customer.
 
+**THE HR TEAM KEEPS THE POLICY IN HRMS TOO (Dec 2026).** Mahek: everything
+that is HR's work is created and managed from HRMS. HRMS → Pay & results →
+Expense policy (`/hrms/expense-policy`, screen `hrms.expensePolicy`) is the
+WHOLE of the Admin Console's screen — every policy, the editor, guidelines,
+history and restore, new/duplicate/switch off/delete, who is on which and
+hometowns — not a copy: both routes draw `ExpensePolicyRoute`
+(`components/expenses/`), handed a base address so their links stay in their
+own app (a string, because a function cannot cross into a client component).
+Who may WRITE is `lib/expense-policy-access.ts`: `expense.policy.write`
+(accounts, platform admin) OR holding that HRMS screen, whose gate opens only
+for the HR team — the admin level, or the `hr`/`payroll` power. Not a matrix
+row, because an HRMS admin reads the app's MANAGER column in `can()` and a
+manager must never hold this. Every policy action and the delete impact ask
+`requireExpensePolicyWriter`; a refusal still goes through `requireCapability`
+so it is audited. The Sales Dashboard's page stays read-only.
+
 **"Reset to shipped defaults" is the editor's, not a server action.** It fills
 the standard policy's editor with `STANDARD_POLICY`'s rules and guidelines and
 is saved through `savePolicySet` like any edit, with its note. The unused

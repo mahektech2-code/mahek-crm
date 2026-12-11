@@ -7,6 +7,7 @@ const HRMS_NOTES: Record<string, string> = {
   org: "Who reports to whom, and the only screen that can change it. Withholding it leaves the chart readable nowhere rather than read-only — there is no other view of it.",
   employees: "The directory, ID cards and working hours. Salaries and identity numbers stay behind their own powers.",
   payroll: "Salaries, advances and expenses. Payroll holders see everyone's; everyone else sees only their own.",
+  expensePolicy: "The expense policies, who is on which, and salesmen's hometowns — the HR team's to write. Opens only for the HR team — the admin level, or somebody granted the HR or payroll power.",
   home: "Checking in. Everybody who holds HRMS reaches it whatever else they were narrowed to.",
 };
 
