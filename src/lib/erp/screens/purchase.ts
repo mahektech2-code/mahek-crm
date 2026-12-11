@@ -2568,6 +2568,8 @@ const register: ScreenModule = {
       { k: "po", l: "PO", t: "mono" },
       { k: "unit", l: "Unit", t: "t" },
       { k: "gstin", l: "GSTIN", t: "mono" },
+      /* Taken off the bill's final amount — so "Amount" is already net of it; shown on its own in the combined view. */
+      { k: "feed", l: "Feed-adjusted amount", t: "m", pw: "viewPurchaseMoney" },
     ];
     const { cols, hidden, hiddenKeys } = visibleCols(all, has(ctx));
     return {
@@ -2682,11 +2684,12 @@ const register: ScreenModule = {
             : []),
         ],
         combined: {
-          cols: ["pr", "lot", "item", "qty", "unit", "rate", "gst", "final", "landing", "stage", "billNo", "billDate", "posting"],
+          cols: ["pr", "lot", "item", "qty", "unit", "rate", "gst", "feed", "final", "landing", "stage", "billNo", "billDate", "posting"],
           facts: ["party", "pr", "po", "billNo", "billDate", "date"],
           totals: [
             { l: "Lots" },
             { l: "On the bill", kind: "sum", k: "final", missing: "without a rate" },
+            { l: "Feed-adjusted amount", kind: "sum", k: "feed" },
             { l: "Landing cost", kind: "sum", k: "landing", missing: "without a landing cost" },
             { l: "Rate missing", where: { flag: "rateMissing" }, tone: "danger" },
             { l: "Rate differs from PO", where: { flag: "rateOffPo" }, tone: "warn" },
@@ -2816,6 +2819,7 @@ const register: ScreenModule = {
               rate: p.ratePaise,
               gst: p.gstBp / 100,
               final: f.finalPaise,
+              feed: p.feedAdjustedAmountPaise,
               landing: landings.get(p.lotNo)?.landingPaise ?? f.subTotalPaise,
               stage: purchaseStage(p),
               billNo: p.billNumber,
