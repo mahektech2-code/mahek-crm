@@ -36,7 +36,8 @@ import { buttonClass } from "@/components/ui/primitives";
 export const dynamic = "force-dynamic";
 
 const LIST_KIND: Record<string, ListKind> = {
-  expenses: "paid",
+  /* Office expenses and petty cash, drawn as ONE list with a Type column. */
+  expenses: "expenses",
   pettyExpenses: "petty",
   moneyReview: "review",
   expensesCancelled: "cancelled",
@@ -56,7 +57,8 @@ const STATEMENTS: Record<string, string> = { stmtKotak: "macc_kotak", stmtIcici:
  */
 const GROUPS: { label: string; segs: { key: string; label: string }[]; also?: string[] }[] = [
   { label: "Home", segs: [{ key: "moneyOverview", label: "Home" }] },
-  { label: "Paid", segs: [{ key: "expenses", label: "Expenses" }, { key: "pettyExpenses", label: "Petty cash" }, { key: "advances", label: "Advances" }] },
+  /* Petty cash is not a switch of its own: it is Expenses with Type set to Petty cash (`?type=petty`). */
+  { label: "Paid", segs: [{ key: "expenses", label: "Expenses" }, { key: "advances", label: "Advances" }], also: ["pettyExpenses"] },
   { label: "Received", segs: [{ key: "moneyReceipts", label: "All" }, { key: "receiptsUnmatched", label: "Not in bank yet" }], also: ["receiptsBank", "receiptsCash"] },
   { label: "Moved", segs: [{ key: "moneyTransfers", label: "Moved" }] },
   { label: "To approve", segs: [{ key: "moneyReview", label: "To approve" }] },
@@ -76,6 +78,18 @@ const MORE: { key: string; label: string }[] = [
 const BALANCE_VIEWS = new Set<string>([...Object.keys(STATEMENTS), "moneyAccounts", "moneyReports", "moneyAudit"]);
 const seesBalanceView = (key: string, sees: boolean) => sees || !BALANCE_VIEWS.has(key);
 
+/*
+ * Paid › Expenses holds both expense lists. `type` picks one of the two lists'
+ * own definitions in `TXN_VIEWS`, or both — so a filtered list is exactly the
+ * list it replaces, row for row.
+ */
+const EXPENSE_TYPES = [
+  { v: "", l: "Type: All ▾", key: "expensesBoth" },
+  { v: "office", l: "Office expenses", key: "expenses" },
+  { v: "petty", l: "Petty cash", key: "pettyExpenses" },
+] as const;
+const expenseTypeOf = (v: string | undefined) => EXPENSE_TYPES.find((x) => x.v === v) ?? EXPENSE_TYPES[0];
+
 /* The one obvious button on a tab: add the thing this tab lists. */
 const ADD: Record<string, { l: string; dlg: string }> = {
   expenses: { l: "Add expense", dlg: "expense" },
@@ -89,7 +103,7 @@ const ADD: Record<string, { l: string; dlg: string }> = {
   moneyTransfers: { l: "Move money", dlg: "transfer" },
 };
 const EMPTY: Record<string, string> = {
-  expenses: "No expenses this period. An expense is entered when it is paid, with the account it left.",
+  expenses: "No expenses this period. An expense is entered when it is paid, with the account it left; the Production Head's petty cash spends land here too.",
   pettyExpenses: "No petty cash this period. The Production Head's small spends land here, and the accountant reviews them.",
   moneyReview: "Nothing waiting for approval.",
   expensesCancelled: "Nothing cancelled this period.",
@@ -114,6 +128,14 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
   const known = new Set(views.map((v) => v.key).filter((k) => seesBalanceView(k, seesBalances({ approver: ctx.powers.has("approveMoney"), administrator: ctx.administrator }))));
   if (!known.size) redirect("/erp");
   const view = one("view") && known.has(one("view")!) ? one("view")! : (views.find((v) => known.has(v.key)) ?? views[0]).key;
+  /* The old Petty cash list is now Expenses with Type set to Petty cash; an old link (or its Add dialog) lands there. */
+  if (view === "pettyExpenses") {
+    const u = new URLSearchParams();
+    for (const [k, v] of Object.entries(raw)) if (typeof v === "string") u.set(k, v);
+    u.set("view", "expenses");
+    u.set("type", "petty");
+    redirect(`${erpLink("expenses").split("?")[0]}?${u.toString()}`);
+  }
   const day = today();
   const period = periodOf(one("p"));
   const approver = ctx.powers.has("approveMoney");
@@ -170,7 +192,19 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
       title="Petty Cash"
       actions={
         canWrite ? (
-          ADD[view] ? (
+          view === "expenses" ? (
+            /* Both lists' own buttons, each opening its own unchanged dialog. */
+            <div className="flex flex-wrap items-center gap-2">
+              <NavLink href={here({ dlg: "petty", open: null })} className={buttonClass({ variant: one("type") === "petty" ? "primary" : "secondary" })}>
+                <Icon name="plus" size={16} />
+                Add petty cash spend
+              </NavLink>
+              <NavLink href={here({ dlg: "expense", open: null })} className={buttonClass({ variant: one("type") === "petty" ? "secondary" : "primary" })}>
+                <Icon name="plus" size={16} />
+                Add expense
+              </NavLink>
+            </div>
+          ) : ADD[view] ? (
             <NavLink href={here({ dlg: ADD[view].dlg, open: null })} className={buttonClass({ variant: "primary" })}>
               <Icon name="plus" size={16} />
               {ADD[view].l}
@@ -197,10 +231,13 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
   /* ---------------------------------------------------------- the lists */
   if (LIST_KIND[view]) {
     const f = { period, category: one("cat"), party: one("party"), account: one("acc"), q: one("q") };
-    const [data, opts] = await Promise.all([txnView(view, f, day), filterOptions(view)]);
+    const type = view === "expenses" ? expenseTypeOf(one("type")) : null;
+    const listKey = type ? type.key : view;
+    const [data, opts] = await Promise.all([txnView(listKey, f, day), filterOptions(listKey)]);
     const kind = LIST_KIND[view];
     const filters: FilterDef[] = [];
-    if (TXN_VIEWS[view].windowed) filters.push({ name: "p", label: "Period", value: period, options: PERIODS.map((p) => ({ v: p.v, l: `${p.l} ▾` })) });
+    if (TXN_VIEWS[listKey].windowed) filters.push({ name: "p", label: "Period", value: period, options: PERIODS.map((p) => ({ v: p.v, l: `${p.l} ▾` })) });
+    if (type) filters.push({ name: "type", label: "Type", value: type.v, options: EXPENSE_TYPES.map((x) => ({ v: x.v, l: x.l })) });
     if (kind !== "receipts" && kind !== "transfers") filters.push({ name: "cat", label: "Category", value: f.category ?? "", options: [{ v: "", l: "Category: All ▾" }, ...opts.categories.map((c) => ({ v: c, l: c }))] });
     if (seesBal) filters.push({
       name: "party",
@@ -212,7 +249,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
     return shell(
       <>
         <Panel>
-          <TxnTable bank={seesBal} kind={kind} rows={data.rows} accounts={kit.accounts} approver={approver && canWrite} openId={openId} filters={filters} total={data.total} sum={data.sum} capped={data.capped} empty={EMPTY[view] ?? "Nothing here."} />
+          <TxnTable bank={seesBal} kind={kind} rows={data.rows} accounts={kit.accounts} approver={approver && canWrite} openId={openId} filters={filters} total={data.total} sum={data.sum} capped={data.capped} empty={EMPTY[type?.key === "pettyExpenses" ? "pettyExpenses" : view] ?? "Nothing here."} />
         </Panel>
         {drawerView}
       </>,

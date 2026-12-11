@@ -221,7 +221,11 @@ const TxnId = ({ t }: { t: TxnRow }) => <span className="font-mono text-sm text-
 
 /* ------------------------------------------------------------------ lists */
 
-export type ListKind = "paid" | "petty" | "review" | "cancelled" | "all" | "receipts" | "transfers";
+export type ListKind = "paid" | "petty" | "expenses" | "review" | "cancelled" | "all" | "receipts" | "transfers";
+
+/** Which of the two expense lists a row belongs to: petty cash is a petty spend or a bill against an advance. */
+const isPetty = (t: TxnRow) => t.petty || !!t.advanceId;
+const expenseType = (t: TxnRow) => (isPetty(t) ? "Petty cash" : "Office expense");
 
 export function TxnTable({
   bank = true,
@@ -261,6 +265,8 @@ export function TxnTable({
             ? [H("No.", undefined, "w-40"), H("Date", undefined, "w-24"), H("Type"), H("Party"), H("Amount", "right"), H("Why")]
             : kind === "petty"
               ? [H("No.", undefined, "w-40"), H("Date", undefined, "w-24"), H("Category"), H("Paid to"), H("Bill no."), H("Amount", "right"), H("Paid from"), H("Status")]
+              : kind === "expenses"
+                ? [H("No.", undefined, "w-40"), H("Date", undefined, "w-24"), H("Type", undefined, "w-32"), H("Category"), H("Paid to"), H("Bill no."), H("Amount", "right"), H("Paid from"), H("Status"), H("In bank?")]
               : [H("No.", undefined, "w-40"), H("Date", undefined, "w-24"), H("Category"), H("Paid to"), H("Invoice no."), H("Amount", "right"), H("Paid from"), H("In bank?")];
   /* Each exported row is the same columns as its tab's header, in the same order. */
   const rupees = (t: TxnRow) => String(t.amountPaise / 100);
@@ -273,6 +279,19 @@ export function TxnTable({
           ? [t.label, t.date, t.category ?? "", t.payee ?? "", paidFromText(t), rupees(t), t.by ?? "", reviewText(t)]
           : kind === "cancelled"
             ? [t.label, t.date, MONEY_KIND_LABEL[t.kind], t.payee ?? t.customer ?? t.payer ?? t.advanceEmployee ?? "", rupees(t), t.cancelReason ?? ""]
+            : kind === "expenses"
+              ? [
+                  t.label,
+                  t.date,
+                  t.advanceId ? `${expenseType(t)} (advance bill)` : expenseType(t),
+                  t.category ?? "",
+                  t.payee ?? "",
+                  t.invoiceNo ?? (t.noBillReason ? "no bill" : ""),
+                  rupees(t),
+                  paidFromText(t),
+                  reviewText(t),
+                  bankMatchText(t, !isPetty(t) && t.dup),
+                ]
             : [
                 t.label,
                 t.date,
@@ -359,6 +378,30 @@ export function TxnTable({
                     </Td>
                     <Td className="text-muted">{t.by ?? "—"}</Td>
                     <Td align="right">{approver && t.review === "to_review" ? <ReviewButtons ids={[t.id]} /> : <ReviewPill t={t} />}</Td>
+                  </>
+                ) : kind === "expenses" ? (
+                  <>
+                    <Td>
+                      <span className={cx("font-medium", isPetty(t) ? "text-warn-ink" : "text-ink")}>{expenseType(t)}</span>
+                      {t.advanceId ? <span className="block text-xs text-muted">Advance bill</span> : null}
+                    </Td>
+                    <Td>{t.category}</Td>
+                    <Td className="font-semibold text-ink">{t.payee ?? "—"}</Td>
+                    <Td className="text-body">{t.invoiceNo ?? (t.noBillReason ? <span className="text-muted">no bill</span> : "—")}</Td>
+                    <Td align="right" className="font-bold text-ink">
+                      {inr(t.amountPaise)}
+                    </Td>
+                    <Td>
+                      <PaidFromCell t={t} accounts={accounts} />
+                    </Td>
+                    <Td>
+                      <ReviewPill t={t} />
+                    </Td>
+                    {dropLast ? null : (
+                      <Td>
+                        <BankMatch t={t} dup={!isPetty(t) && t.dup} />
+                      </Td>
+                    )}
                   </>
                 ) : kind === "cancelled" ? (
                   <>
