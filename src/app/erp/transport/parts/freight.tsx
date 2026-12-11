@@ -22,7 +22,7 @@ import {
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
-import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
+import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, singleInvoiceDate, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
 import { shortDay } from "@/lib/erp/engines/logistics";
 import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
@@ -88,8 +88,13 @@ type Props = {
  * here: only they start ticked, so a bill entered from one row is split over
  * that row alone, and from three rows over those three. Null where the trip
  * was added whole from the vehicle picker — then every Paid line starts ticked.
+ *
+ * `invoiceDate` is the sales invoice date the dialog's read-only Invoice date box shows, read off the
+ * picked sales bills (`erp_orders.invoice_date`). Display only: it is never saved, and the bill's own
+ * date stays what it always was. Null or absent where the bills carry no single recorded date, or the
+ * trip was added with "+ Add another trip" and so was not opened from a sales bill.
  */
-type TripPick = { key: string; vehicleNo: string; dispatchOn: string; transporter: string | null; lrNo: string; salesBills: string[]; orderIds: Set<string> | null };
+type TripPick = { key: string; vehicleNo: string; dispatchOn: string; transporter: string | null; lrNo: string; salesBills: string[]; orderIds: Set<string> | null; invoiceDate?: string | null };
 
 const vehicleWords = (v: string) => v.trim() || "No vehicle number";
 /** With a vehicle, everything it carried that day is offered; with none, only the lines of the rows picked. */
@@ -467,7 +472,9 @@ function EditAmountDialog({ bill, onClose }: { bill: FreightBillView; onClose: (
 /** Sales bills folded into the trips they went on — one transporter's bill per vehicle per day, carrying the picked rows' order lines. */
 function tripsOf(ws: WaitingBill[]): TripPick[] {
   const m = new Map<string, TripPick>();
+  const dated = new Map<string, { orderId: string; billNo: string | null; invoiceDate: string | null }[]>();
   for (const w of ws) {
+    dated.set(w.tripKey, [...(dated.get(w.tripKey) ?? []), { orderId: w.orderIds[0] ?? w.tripKey, billNo: w.billNo, invoiceDate: w.invoiceDate }]);
     const k = w.tripKey;
     /* The LR number is filled in only where it identifies the trip — never from a note typed into the LR box. */
     const t = m.get(k) ?? { key: k, vehicleNo: w.vehicleNo, dispatchOn: w.dispatchOn, transporter: w.transporter?.trim() || null, lrNo: k.startsWith("lr|") ? (w.lrNo ?? "") : "", salesBills: [], orderIds: new Set<string>() };
@@ -476,6 +483,7 @@ function tripsOf(ws: WaitingBill[]): TripPick[] {
     if (!t.transporter && w.transporter?.trim()) t.transporter = w.transporter.trim();
     m.set(k, t);
   }
+  for (const t of m.values()) t.invoiceDate = singleInvoiceDate(dated.get(t.key) ?? []);
   return [...m.values()].sort((a, b) => a.dispatchOn.localeCompare(b.dispatchOn));
 }
 
@@ -1288,7 +1296,14 @@ function BatchEnterDialog({
                         <Input value={r.lrNo} disabled={locked} onChange={(e) => patch(r.key, { lrNo: e.target.value })} placeholder="LR 88213" aria-label={`Bill or LR number for row ${i + 1}`} className="w-32" />
                       </Td>
                       <Td>
-                        <Input type="date" value={r.billDate} max={today} disabled={locked} onChange={(e) => patch(r.key, { billDate: e.target.value })} aria-label={`Invoice date for row ${i + 1}`} className="w-40" />
+                        {/* The sales invoice date, shown and never saved: the bill's own date is still r.billDate, today as before. */}
+                        <Input
+                          readOnly
+                          value={r.trip.invoiceDate ? r.trip.invoiceDate.split("-").reverse().join("-") : "—"}
+                          title={r.trip.invoiceDate ? "Sales invoice date, as recorded at Bill it" : "No single sales invoice date: the sales bills on this trip carry different dates, or none is recorded"}
+                          aria-label={`Invoice date for row ${i + 1}`}
+                          className="w-40 bg-canvas text-ink"
+                        />
                       </Td>
                       <Td align="right">
                         <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="ml-auto w-32" />

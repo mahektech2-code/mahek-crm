@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountEditProblems, billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, shareCommonAmount, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
+import { amountEditProblems, billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, shareCommonAmount, singleInvoiceDate, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
 
 test("the PRD's own example: ₹1,000 over 500 L is ₹2 a litre, and the shares are the bill", () => {
   const r = splitBill(100000, [
@@ -152,6 +152,16 @@ test("a bill's invoice dates: one, a range, years apart, and the missing ones co
   assert.equal(text(line("a", "M/1", "2026-10-30"), line("b", "M/2", null), line("c", "m/2", null)), "30 Oct · 1 missing");
   assert.equal(text(line("a", "M/1", null), line("b", null, null)), "—");
   assert.deepEqual(invoiceDates([line("a", "M/1", null), line("b", null, null)]), { from: null, to: null, missing: 2 });
+});
+
+test("Enter the bill shows a sales invoice date only where the bills share one", () => {
+  const line = (orderId: string, billNo: string | null, invoiceDate: string | null) => ({ orderId, billNo, invoiceDate });
+  assert.equal(singleInvoiceDate([line("a", "MMI/26-27/1602", "2026-10-01")]), "2026-10-01");
+  assert.equal(singleInvoiceDate([line("a", "M/1", "2026-10-01"), line("b", "m/1 ", "2026-10-01"), line("c", "M/2", "2026-10-01")]), "2026-10-01");
+  assert.equal(singleInvoiceDate([line("a", "M/1", "2026-10-01"), line("b", "M/2", "2026-10-03")]), null, "different dates: nobody picks one for the user");
+  assert.equal(singleInvoiceDate([line("a", "M/1", "2026-10-01"), line("b", "M/2", null)]), null, "an undated bill is not assumed to share the other's date");
+  assert.equal(singleInvoiceDate([line("a", null, null)]), null);
+  assert.equal(singleInvoiceDate([]), null);
 });
 
 test("a dispatch paid on the old tab cannot be paid again", () => {
