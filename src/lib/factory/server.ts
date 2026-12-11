@@ -13,7 +13,7 @@ import type { ErpContext } from "@/lib/erp/access";
 import { erpId } from "@/lib/erp/server";
 import { fgLots, packLots, rmLevelAvailable, rmLots, sfgLots, type RmLot } from "@/lib/erp/stock";
 import { clock12, clockText, dayLine, hhmm } from "./time";
-import type { Area, BoxSku, Emp, FactoryData, FgSku, Lorry, Lot, Order, Proc, ReviewItem, SfgProduct, Task, Team } from "./types";
+import type { Area, BoxLot, BoxSku, Emp, FactoryData, FgSku, Lorry, Lot, Order, Proc, ReviewItem, SfgProduct, Task, Team } from "./types";
 import { PROCS, REQ_DEPTS, type ReqDept } from "./types";
 import { cleanDepts, isProc, supervises } from "./departments";
 
@@ -347,6 +347,8 @@ export async function lotsFor(
       avail: isPm ? Math.max(0, levelAvail(l.materialType, l.rawMaterialId, l.godownId)) : Math.max(0, l.stock),
       loc: l.godown,
       status: l.stock <= 0 ? "used" : "ok",
+      /* Empty cans have no label to scan: the fill names the oldest lot, the order the ERP draws them in. */
+      ...(isPm ? { made: l.firstDate } : {}),
     };
   }
   for (const l of sfgs) {
@@ -391,6 +393,16 @@ export async function lotsFor(
  * or a box type the raw-material master does not name.
  */
 export async function emptyBoxesAt(godownId: string, rmsRead?: Promise<RmLot[]>): Promise<Record<string, number | null>> {
+  return (await emptyBoxStock(godownId, rmsRead)).counts;
+}
+
+/**
+ * The same figure, and the box type's lots here oldest first — the order the
+ * ERP draws empty boxes down in (`firstDate`), so the lot the filling app names
+ * for packing is the lot packing will take. Lots are only listed for a box
+ * type the ERP counts.
+ */
+export async function emptyBoxStock(godownId: string, rmsRead?: Promise<RmLot[]>): Promise<{ counts: Record<string, number | null>; lots: Record<string, BoxLot[]> }> {
   const [skus, known, rms] = await Promise.all([
     q<{ id: string; boxType: string | null }>(sql`
       select p.id, pk.box_type as "boxType" from products p join erp_product_packing pk on pk.product_id = p.id
@@ -400,13 +412,22 @@ export async function emptyBoxesAt(godownId: string, rmsRead?: Promise<RmLot[]>)
   ]);
   const names = new Set(known.map((r) => r.name));
   const stock = new Map<string, number>();
-  for (const l of rms) if (l.godownId === godownId) stock.set(l.item.toLowerCase(), (stock.get(l.item.toLowerCase()) ?? 0) + l.stock);
-  const out: Record<string, number | null> = {};
+  const byType = new Map<string, BoxLot[]>();
+  for (const l of rms) {
+    if (l.godownId !== godownId) continue;
+    const t = l.item.toLowerCase();
+    stock.set(t, (stock.get(t) ?? 0) + l.stock);
+    if (l.stock > 0) byType.set(t, (byType.get(t) ?? []).concat([{ code: l.lotNo, avail: l.stock, first: l.firstDate }]));
+  }
+  const counts: Record<string, number | null> = {};
+  const lots: Record<string, BoxLot[]> = {};
   for (const s of skus) {
     const t = s.boxType?.toLowerCase();
-    out[s.id] = t && (stock.has(t) || names.has(t)) ? Math.max(0, stock.get(t) ?? 0) : null;
+    const counted = !!t && (stock.has(t) || names.has(t));
+    counts[s.id] = counted ? Math.max(0, stock.get(t!) ?? 0) : null;
+    if (counted) lots[s.id] = (byType.get(t!) ?? []).slice().sort((a, b) => a.first.localeCompare(b.first) || a.code.localeCompare(b.code));
   }
-  return out;
+  return { counts, lots };
 }
 
 export type OpenBatch = { batchNo: string; serial: number; skuId: string; boxes: number; cpb: number; cans: number };
@@ -659,6 +680,7 @@ type Floor = {
   hours: Record<string, number>;
   teams: Record<Proc, Team>;
   emptyBoxes: Record<string, number | null>;
+  boxLots: Record<string, BoxLot[]>;
   orders: Record<string, Order>;
   lorries: Record<string, Lorry>;
   /** Every job at the godown, whatever department. */
@@ -700,12 +722,12 @@ async function buildFloor(godown: { id: string; name: string }): Promise<Floor> 
   /* The raw-material book and the open batches are each read once, for every part that needs them. */
   const rmsRead = rmLots();
   const openRead = openPackBatches(godown.id);
-  const [lots, { emp, hours }, teams, open, emptyBoxes] = await Promise.all([
+  const [lots, { emp, hours }, teams, open, { counts: emptyBoxes, lots: boxLots }] = await Promise.all([
     lotsFor(godown, m, { rms: rmsRead, open: openRead }),
     people(godown.id),
     teamDefaults(),
     openRead,
-    emptyBoxesAt(godown.id, rmsRead),
+    emptyBoxStock(godown.id, rmsRead),
   ]);
   const orders = await ordersFor(godown, m, lots);
   await ensureDispatchTasks(godown.id, orders, teams);
@@ -720,7 +742,7 @@ async function buildFloor(godown: { id: string; name: string }): Promise<Floor> 
     q<{ c: number }>(sql`select count(*)::int as c from audit_log where actor_app = 'factory' and action = 'factory.duplicate' and at > now() - interval '7 days'`),
     q<{ c: number }>(sql`select count(*)::int as c from factory_reviews where kind = 'correction' and decision = 'approved' and decided_at > now() - interval '7 days'`),
   ]);
-  return { cfg, m, lots, emp, hours, teams, emptyBoxes, orders, lorries, tasks, review, audit, down, dup: n(dup[0]?.c), corr: n(corr[0]?.c), now: new Date() };
+  return { cfg, m, lots, emp, hours, teams, emptyBoxes, boxLots, orders, lorries, tasks, review, audit, down, dup: n(dup[0]?.c), corr: n(corr[0]?.c), now: new Date() };
 }
 
 type FloorSlot = { running: Promise<Floor> | null; next: Promise<Floor> | null };
@@ -810,6 +832,7 @@ export async function bootstrap(fc: FactoryCtx): Promise<FactoryData> {
     lots: f.lots,
     lorries: fc.dispatch ? f.lorries : {},
     emptyBoxes: f.emptyBoxes,
+    boxLots: f.boxLots,
     tasks,
     review: review.map((r) => ({ id: r.id, kind: r.kind, task: r.taskId, title: r.title, text: clockText(r.body), meta: clockText(r.meta), acts: ACTS[r.kind] ?? ACTS.issue })),
     audit: audit.map((a) => ({ task: a.task, at: clock12(hhmm(new Date(String(a.at)))), who: a.who, t: clockText(a.detail ?? "") })),
