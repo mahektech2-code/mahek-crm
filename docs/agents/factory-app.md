@@ -134,6 +134,31 @@ only; anybody ELSE who does not fill (a packer, a loader, a supervisor of
 another department) is now told "Not your work" — a bare OK read as broken.
 A screen change, so it reaches the floor with a Factory APK release.
 
+**A FILLING ASKS ONLY WHAT IT CANNOT WORK OUT (Dec 2026).** The job was
+six steps, three of them asking again what was already chosen: scan the base
+liquid, pick the can size and scan the empty-can stack, then count the cans.
+It is now four — `identify` ("Is this correct?"), `team`, `fbox`, `review`
+(`STEPS.filling`). The tank, product and cans are chosen on Start a filling;
+a given task, whose product and count the supervisor set, picks its tank on
+"Is this correct?" from the lots of that base here, oldest first, and the
+count can still change there. Typing a tank's code on the scanner lists the
+base liquid he can fill from (`fillableLots`: name, code, litres left,
+narrowed as he types) to tap instead of copying the code. EMPTY CANS HAVE NO
+LABEL: the job takes the oldest lot here (`fifoCanLot`, the pm lot's `made`
+is its `firstDate`, the order the ERP draws them down in) and the ERP's fill
+still checks the level, exactly as before. Who is working is three roles for
+a filling — Refill (`owner`), Machine operator, who fixes the cap and the
+inner (`op`), and Helper — with no "Checked by"; the stored roles did not
+change. `fbox`, "Empty boxes for packing", shows the box the cans go into, how
+many boxes that makes (it follows the cans) and the box type's oldest lot here
+(`FactoryData.boxLots`, from `emptyBoxStock`). Nothing there is typed and the
+ERP fill takes no boxes — packing draws them — so the step informs and the
+job keeps `packBox` and `emptyCanLot` on its `out`. The machine-stop and
+damaged-cans questions went with the count step; a draft from an older page
+still carries and posts them, and `normalizeDraft` keeps reading `sfg`, `pm`,
+`rej`. An ERP refusal on a filling now points Fix it at `identify`. A screen
+change, so it reaches the floor with a Factory APK release.
+
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
 is boxed, and "Pack from this lot" opens New packing batch — the ERP's own

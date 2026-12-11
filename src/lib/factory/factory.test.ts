@@ -23,7 +23,7 @@ import { historyFor } from "./history";
 import { addDays, calendarDate } from "@/lib/business-date";
 import { submitJob } from "./post";
 import { assignTask, cancelTask, decideReview, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "./head";
-import { isLorryTask, lorryKeyOf, stepsOf, boxCode, stickerCode, emptyBoxShort, fillFromLot, mixDeviation, packBatchPlan, packFromLot, packNeeds, recipeLines, recipeProblem, recipeRm, resolveScan, startsOwnBatch, startsOwnFill, stepCheck, taskCode, typedCode } from "./rules";
+import { isLorryTask, lorryKeyOf, stepsOf, boxCode, stickerCode, emptyBoxShort, fillBoxOptions, fillBoxPlan, fillCheck, fillFromLot, fillableLots, fifoCanLot, mixDeviation, packBatchPlan, packFromLot, packNeeds, recipeLines, recipeProblem, recipeRm, resolveScan, startsOwnBatch, startsOwnFill, stepCheck, taskCode, typedCode } from "./rules";
 import { boxInfo, loadBoard, lrKit, saveLr, scanBox, unloadBox } from "./dispatch";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload, lorryWords } from "./lorry";
 import { lorryScanBatch } from "./scan-batch";
@@ -375,6 +375,60 @@ describe("filling and packing", () => {
     assert.equal(emptyBoxShort(20, null, 1, 20, "Carton", "Here"), null, "a box type the ERP does not count is not refused");
     assert.equal(emptyBoxShort(20, 20, 1, 20, "Carton", "Here"), null);
     assert.match(emptyBoxShort(20, 5, 1, 20, "Carton", "Here") ?? "", /takes 20 empty Carton; 5 are at Here/);
+  });
+
+  test("a filling asks only what it cannot work out: the tank, the product and the cans — empty cans and boxes come oldest first", async () => {
+    const { fc, data } = await as("kamalkant");
+    const me = { head: false, area: "filling" };
+    /* The 5 L task: boxed, and not the 1 L one the test above sends. */
+    const t = open(data, "filling", (x) => data.sku[x.item!].size === "5 L");
+    assert.deepEqual(stepsOf(t), ["identify", "team", "fbox", "review"], "no scan-the-liquid, can-size, scan-the-cans or count step");
+    const k = data.sku[t.item!];
+
+    /* Typed rather than scanned: the tanks he can fill from here, oldest first, narrowed by what he types. */
+    const tanks = fillableLots(me, data);
+    assert.ok(tanks.length > 0 && tanks.every((l) => l.type === "sfg" && l.status === "ok" && l.loc === data.loc && l.avail > 0));
+    assert.deepEqual(tanks.map((l) => l.made ?? "9999"), tanks.map((l) => l.made ?? "9999").slice().sort(), "oldest first");
+    const one = tanks[0];
+    assert.ok(fillableLots(me, data, one.code.slice(-4).toLowerCase()).some((l) => l.code === one.code), "a few letters of the code find it, any case");
+    assert.deepEqual(fillableLots(me, data, "NO-SUCH-TANK"), []);
+    assert.ok(fillableLots(me, data, "", k.sfg).every((l) => l.item === k.sfg), "in a job, only the base its product is made of");
+    assert.deepEqual(fillableLots({ head: false, area: "packing" }, data), [], "nothing for somebody who does not fill");
+
+    /* Empty cans: never scanned — the oldest lot here with stock. */
+    const can = fifoCanLot(data, k.pm);
+    assert.ok(can, "the seed holds empty cans of this size here");
+    const cans = Object.values(data.lots).filter((l) => l.type === "pm" && l.item === k.pm && l.loc === data.loc && l.status === "ok");
+    assert.equal(can, cans.slice().sort((a, b) => (a.made ?? "").localeCompare(b.made ?? "") || a.code.localeCompare(b.code))[0].code);
+    assert.equal(fifoCanLot(data, ""), null, "a fill with no can takes none");
+
+    /* "Is this correct?" says what is missing, in words. */
+    const base: Draft = { team: t.team, down: false, downR: null, downMin: null, sku: t.item, sfg: null, pm: can, filled: 10, rej: 0, rejR: null };
+    assert.equal(fillCheck(data, base), "Choose the base liquid");
+    const d: Draft = { ...base, sfg: t.sfg! };
+    assert.equal(fillCheck(data, { ...d, filled: null }), "Enter how many cans you are filling");
+    assert.match(fillCheck(data, { ...d, filled: 1e7 }), /^Not enough base liquid/);
+    assert.equal(fillCheck(data, { ...d, pm: null }), "No empty cans of this size here");
+    assert.equal(fillCheck(data, d), "");
+    assert.equal(stepCheck(data, t, d, "identify"), "", "the step's check is the same");
+    assert.equal(stepCheck(data, t, { ...d, team: { ...d.team, owner: null } }, "team"), "Choose who is doing the refill");
+
+    /* Boxes for packing: worked out from the cans, the box's lot oldest first. */
+    const opts = fillBoxOptions(data, t.item);
+    assert.ok(opts.length > 0, "a 5 L can is boxed");
+    const b = data.box[opts[0]];
+    const plan = fillBoxPlan(data, opts[0], b.cpb * 3 + 1)!;
+    assert.deepEqual([plan.boxes, plan.loose, plan.need], [3, 1, 3 * (b.empty ?? 1)], "full boxes follow the cans; the rest are left over");
+    const lots = data.boxLots?.[opts[0]] ?? [];
+    assert.deepEqual(lots.map((l) => l.first), lots.map((l) => l.first).slice().sort(), "box lots come oldest first");
+    assert.equal(plan.lot, lots[0]?.code ?? null);
+    assert.equal(fillBoxPlan(data, null, 10), null);
+
+    /* It posts as before, and the job keeps what it named for packing. */
+    const r = await submitJob(fc, sub(t, { ...d, fbox: opts[0], team: { ...d.team, op: d.team.op ?? floor.users.kamalkant.id } }));
+    assert.equal(r.kind, "done", JSON.stringify(r));
+    const [row] = await q<{ can: string | null; box: string | null }>(sql`select out->>'emptyCanLot' as can, out->>'packBox' as box from factory_tasks where id = ${t.id}`);
+    assert.deepEqual([row.can, row.box], [can, opts[0]]);
   });
 
   test("a packing worker starts a packing from the FG lot he scanned, and it posts from that lot", async () => {
