@@ -27,8 +27,11 @@ import { conversionColumns, recordConversion } from "./lead-conversion-service";
  *   timeline rows, dated from the stamp.
  *
  *   REPORTED, because a person has to decide:
- *   - a direct customer carrying the third-party mark — the mark action
- *     refuses one, so this is old data, and whether we bill them is a fact;
+ *   - a third-party CUSTOMER with no parent customer recorded — since Dec
+ *     2026 a third-party customer is `kind = 'customer'` with the mark AND a
+ *     parent in `customer_distributors`, written together, so one without a
+ *     parent was half-written or had its last parent removed by hand. (A
+ *     customer carrying the mark is no longer a finding: it is the model.);
  *   - a lead on a winning rung that never converted — on no list either, and
  *     "did they actually buy" is not a thing to guess;
  *   - a lead and a customer that share a phone number — one shop written down
@@ -57,7 +60,8 @@ export type IdentityReport = {
   /** Half-saved conversions found; finished unless a dry run. */
   halfConverted: IdentityRow[];
   repaired: number;
-  directMarkedThirdParty: IdentityRow[];
+  /** Third-party customers (kind = 'customer') with nobody recorded as billing them. */
+  thirdPartyWithoutParent: IdentityRow[];
   wonNeverConverted: IdentityRow[];
   /** Numbers on so many shops they are an office line or a placeholder. */
   sharedNumbers: SharedNumber[];
@@ -115,11 +119,16 @@ export async function checkAccountIdentity({
     }
   }
 
-  const directMarkedThirdParty = await db
+  const thirdPartyWithoutParent = await db
     .select({ id: customers.id, name: customers.name, city: customers.city })
     .from(customers)
     .where(
-      and(eq(customers.kind, "customer"), eq(customers.thirdParty, true), isNull(customers.deletedAt)),
+      and(
+        eq(customers.kind, "customer"),
+        eq(customers.thirdParty, true),
+        isNull(customers.deletedAt),
+        sql`not exists (select 1 from customer_distributors cd where cd.customer_id = ${customers.id})`,
+      ),
     );
 
   const wonNeverConverted = await db
@@ -184,7 +193,7 @@ export async function checkAccountIdentity({
     dryRun,
     halfConverted: halfConverted.map(({ id, name, city }) => ({ id, name, city })),
     repaired,
-    directMarkedThirdParty,
+    thirdPartyWithoutParent,
     wonNeverConverted,
     sharedNumbers: busy.map((b) => ({ phone: b.phone, shops: Number(b.shops) })),
     phoneTwins: twins.map((t) => ({
@@ -205,7 +214,7 @@ export function identityReportText(r: IdentityReport): string {
       : `${r.repaired} half-saved conversions finished.`,
   );
   lines.push(
-    `For a person: ${r.directMarkedThirdParty.length} direct customers marked third-party, ` +
+    `For a person: ${r.thirdPartyWithoutParent.length} third-party customers with no parent customer, ` +
       `${r.wonNeverConverted.length} leads on a winning stage that never converted, ` +
       `${r.phoneTwins.length} lead/customer pairs sharing a phone, ` +
       `${r.sharedNumbers.length} numbers on more than ${SHARED_NUMBER_SHOPS} shops.`,
@@ -214,7 +223,7 @@ export function identityReportText(r: IdentityReport): string {
     if (rows.length) lines.push("", title, ...rows.map((s) => `  ${s}`));
   };
   section("Half-saved conversions:", r.halfConverted.map(at));
-  section("Direct customers marked third-party (bill them, or lift the mark):", r.directMarkedThirdParty.map(at));
+  section("Third-party customers with no parent customer (add one, or use No longer third party):", r.thirdPartyWithoutParent.map(at));
   section("Won but still a lead (convert, or move the stage back):", r.wonNeverConverted.map(at));
   section(
     `Numbers on more than ${SHARED_NUMBER_SHOPS} shops (an office line or a placeholder — put each shop's own number in):`,

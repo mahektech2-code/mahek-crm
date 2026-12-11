@@ -306,7 +306,8 @@ export async function runAutomation(opts: {
   if (kinds.has("order")) {
     const rows = await db.execute<{ id: string }>(sql`
       select c.id from customers c
-       where c.kind = 'customer' and not c.third_party and not c.cycle_is_default
+       -- kind = 'customer' includes a third-party customer, which is invoiced like any customer
+       where c.kind = 'customer' and not c.cycle_is_default
          and c.last_order_date is not null and c.status <> 'deactivated' and not c.do_not_contact
          and not c.whatsapp_dnd
     `);

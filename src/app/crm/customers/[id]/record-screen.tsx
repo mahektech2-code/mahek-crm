@@ -57,6 +57,7 @@ import {
   logComplaint,
 } from "@/lib/actions/crm";
 import { convertToThirdParty, revertThirdParty } from "@/lib/actions/third-party";
+import { linkCustomersAsThirdParty } from "@/lib/actions/third-party-customer";
 import { ThirdPartyDialog } from "@/components/crm/third-party-dialog";
 import { updateAccountManagers } from "@/lib/actions/account-manager";
 import { assignSalesManager } from "@/lib/actions/sales-manager";
@@ -496,6 +497,12 @@ export function RecordScreen({
     lastOrderDate: customer.lastOrderDate,
     lastOrderValue: customer.lastOrderValue,
     creditTermDays: customer.creditTermDays,
+    billTo: customer.thirdParty
+      ? distributors
+          .filter((d) => d.recorded)
+          .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+          .map((d) => ({ id: d.customerId, name: d.name, isPrimary: d.isPrimary }))
+      : undefined,
     targetGap: target.amount === null ? 0 : Math.max(0, target.amount - target.achieved),
     openComplaint: openComplaint?.description ?? null,
     history: timeline.slice(0, 3).map((t) => ({
@@ -539,7 +546,13 @@ export function RecordScreen({
       ? [
           {
             key: "delivery" as const,
-            label: "Delivery",
+            /* One word for the relationship on every screen: a third party
+               reads its PARENT customers; a parent reads its THIRD PARTIES. */
+            label: customer.thirdParty
+              ? "Parent customers"
+              : deliveryAddresses.length && !distributors.length
+                ? "Third parties"
+                : "Delivery",
             count: distributors.length + deliveryAddresses.length,
           },
         ]
@@ -553,6 +566,9 @@ export function RecordScreen({
      Contacts tab to find out it is the owner's birthday today. */
   const birthdays = upcomingBirthdays(contacts, businessDay, birthdayHeadsUpDays);
   const typeLabel = accountTypeLabel(customer);
+  /* The parent customers somebody RECORDED — the order sheet's evidence is not a parent. */
+  const recordedParents = distributors.filter((d) => d.recorded);
+  const primaryParent = recordedParents.find((d) => d.isPrimary) ?? recordedParents[0] ?? null;
   /* Worked as a lead only while it is one: a third-party shop is `kind =
      'lead'` underneath, and "Lead owner" / "Lead since" on its record is the
      second identity a shop must not have. */
@@ -651,6 +667,15 @@ export function RecordScreen({
               </button>
             ) : null}
             {where ? <span className="text-muted">{where}</span> : null}
+            {customer.thirdParty && primaryParent ? (
+              <span>
+                Under{" "}
+                <Link href={`/crm/third-parties/${primaryParent.customerId}`} className="font-medium">
+                  {primaryParent.name}
+                </Link>
+                {recordedParents.length > 1 ? <span className="text-muted"> +{recordedParents.length - 1}</span> : null}
+              </span>
+            ) : null}
           </div>
         </div>
         {/*
@@ -688,7 +713,7 @@ export function RecordScreen({
             not bill with us is a contradiction — the menu is absent rather
             than drawn and refused.
           */}
-          {canClassify && (customer.thirdParty || customer.kind === "lead") ? (
+          {canClassify && (customer.thirdParty || customer.kind === "lead" || customer.kind === "customer") ? (
             <RowMenu
               items={
                 customer.thirdParty
@@ -702,7 +727,15 @@ export function RecordScreen({
                         },
                       },
                     ]
-                  : [{ label: "Convert to third party", onSelect: () => setConverting(true) }]
+                  : customer.kind === "customer"
+                    ? [
+                        {
+                          label: "Make third-party customer",
+                          title: "Put this customer under the parent customer who bills it. It keeps everything it has.",
+                          onSelect: () => setConverting(true),
+                        },
+                      ]
+                    : [{ label: "Convert to third party", onSelect: () => setConverting(true) }]
               }
             />
           ) : null}
@@ -747,7 +780,7 @@ export function RecordScreen({
             target.amount === null
               ? /* Said in words rather than drawn as a 0% bar: the account
                    is not behind on anything. */
-                customer.thirdParty
+                customer.thirdParty && customer.kind === "lead"
                 ? "No target — billed by its distributor, so it counts to that account's month"
                 : "No target — a lead picks one up on its first order"
               : `of ${money(target.amount)}${target.isDefault ? " (default target)" : ""}`
@@ -1373,6 +1406,19 @@ export function RecordScreen({
         excludeCustomerId={customer.id}
         onClose={() => setConverting(false)}
         onConfirm={async (chosen) => {
+          /* A customer we bill is LINKED, not converted: it stays a customer
+             with everything it has and gains its parent customers. */
+          if (customer.kind === "customer" && !customer.thirdParty) {
+            const ordered = [...chosen].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+            for (const d of ordered) {
+              const linked = await run(
+                linkCustomersAsThirdParty({ parentId: d.id, customerIds: [customer.id], note: d.note.trim() || undefined }),
+              );
+              if (!linked.ok) return false;
+            }
+            router.refresh();
+            return true;
+          }
           const result = await run(
             convertToThirdParty({
               customerIds: [customer.id],
