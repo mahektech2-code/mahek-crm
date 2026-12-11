@@ -82,7 +82,9 @@ derives `departed_from_hometown` from `expense_hometowns` (set per salesman on
 "Who is on which") against the towns of the shops he checked in at, the city he
 named, and an overnight (`lib/expense-hometown.ts`, pure). With no hometown set
 the recorded answer stands. The tour advance the document describes (GPay 1–2
-days before a tour) is NOT built — there is no advance ledger yet.
+days before a tour) is AGREED on an outstation tour's approval (Dec 2026, see
+app-ids-and-journeys.md, OUTSTATION TOURS) but not PAID through anything —
+there is no advance ledger yet.
 
 **A HOMETOWN IS PICKED FROM THE REVIEWED TREE, AND IT LIVES BESIDE "WORKS".**
 Typed, a hometown was a string the pay rule compared against shop towns read

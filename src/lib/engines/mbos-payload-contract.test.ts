@@ -442,6 +442,8 @@ const ROUTES: Record<string, Route> = {
    */
   "leave/update": { readsDirectly: ["id", "state", "cancelReason"] },
   "tour/create": { schema: "tourSchema" },
+  /* "Back home, tour over" — `handleTourUpdate`. */
+  "tour/update": { schema: "tourUpdateSchema" },
   "territory_request/create": { schema: "territoryRequestSchema" },
   "competitor/create": { schema: "competitorSchema" },
   "lead_validation/create": { schema: "leadValidationSchema" },

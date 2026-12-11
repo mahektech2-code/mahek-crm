@@ -93,11 +93,15 @@ export function TravelModeList({
   modes,
   where,
   busy,
+  selectedKey,
   onPick,
 }: {
   modes: TravelMode[];
   where: 'day' | 'leg';
   busy?: boolean;
+  /** Where the list is a form field (a tour's mode) rather than a one-tap
+      question: the picked tile is drawn picked. */
+  selectedKey?: string | null;
   onPick: (mode: TravelMode) => void;
 }) {
   return (
@@ -111,6 +115,7 @@ export function TravelModeList({
           feedbackKind="select"
           accessibilityRole="button"
           accessibilityLabel={`${mode.label} — ${modeHint(mode, where)}`}
+          accessibilityState={selectedKey !== undefined ? { selected: selectedKey === mode.key } : undefined}
           disabled={busy}
           onPress={() => onPick(mode)}
           outerStyle={{ width: '48%', flexGrow: 1 }}
@@ -119,7 +124,9 @@ export function TravelModeList({
             justifyContent: 'space-between',
             gap: 8,
             borderRadius: 20,
-            backgroundColor: C.canvas,
+            backgroundColor: selectedKey === mode.key ? C.primaryTint : C.canvas,
+            borderWidth: selectedKey !== undefined ? 2 : 0,
+            borderColor: selectedKey === mode.key ? C.primary : 'transparent',
             padding: 12,
             opacity: busy ? 0.5 : 1,
           }}>

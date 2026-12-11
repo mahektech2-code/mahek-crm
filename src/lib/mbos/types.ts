@@ -488,6 +488,12 @@ export type PullDelta = {
   /** What he said about his allocated areas, and the office's answer. */
   territoryRequests: unknown[];
   /**
+   * His tours that changed since the cursor, or whose decision did — the
+   * bootstrap's `myTours` rows (`myToursFor`). Optional: the no-cursor reply
+   * sends none.
+   */
+  myTours?: unknown[];
+  /**
    * His own month, scored: the six figures, what was asked for each, and the
    * product mix behind the third of them.
    *

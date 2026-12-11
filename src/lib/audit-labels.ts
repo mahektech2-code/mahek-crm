@@ -962,6 +962,7 @@ const DESCRIBE: Record<string, Describer> = {
 
   /* ---- field */
   "mbos.journey.propose": (c) => ({ says: ["proposed a journey plan to", c.user(c.e.entityId, str(c.a.salesman) ?? "a salesman"), journeyDates(c)], changes: false }),
+  "mbos.tour.propose": (c) => ({ says: ["proposed an outstation tour for", strong(str(c.a.salesman) ?? "a salesman"), journeyDates(c)], changes: false }),
   "mbos.journey.answered": (c) => ({
     says: [c.a.answer === "refused" ? "refused the day proposed for" : "agreed the day proposed for", strong(str(c.a.planDate) ?? "a day")],
     note: str(c.a.reason),

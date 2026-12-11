@@ -82,6 +82,30 @@ import {
   type TravelMode,
   type UnpaidMeter,
 } from '../src/data/travel';
+import {
+  activeTourOn,
+  clearOvernight,
+  dayEndOn,
+  endTourEarly,
+  lastNightOn,
+  spentOnTour,
+  startOvernight,
+  tourSummary,
+  travellingOvernight,
+  type ActiveTour,
+  type Overnight,
+  type TourSummary,
+} from '../src/data/tour';
+import { tourRouteLabel } from '../src/engines/tour';
+import {
+  DayEndChoiceSheet,
+  OvernightCard,
+  TourCaption,
+  TourCard,
+  TourOverSheet,
+  TourStrip,
+  type DayEndChoice,
+} from '../src/components/home/TourParts';
 
 /**
  * Home is the first thing on screen at 9am and the thing returned to between
@@ -310,6 +334,28 @@ export default function Home() {
   const params = useLocalSearchParams<{ punchOut?: string }>();
 
   /*
+   * OUTSTATION MODE. `tourToday` is `activeTourOn(today)` — the one answer
+   * every part of this screen draws from, and the same one the hour limit
+   * reads — `undefined` while reading. `overnight` is "Travelling overnight"
+   * said at a punch-out: the day is still open and Home offers "I have
+   * arrived". docs/agents/mbos-travel-punch-and-visits.md.
+   */
+  const [tourToday, setTourToday] = React.useState<ActiveTour | null | undefined>(undefined);
+  const [tourFacts, setTourFacts] = React.useState<{
+    lastNight: { city: string | null; punchedOutAt: number | null } | null;
+    spentPaise: number;
+    todayEnd: { dayEnd: string | null; city: string | null } | null;
+    serviceHours: number;
+    tourHours: number;
+  }>({ lastNight: null, spentPaise: 0, todayEnd: null, serviceHours: 16, tourHours: 30 });
+  const [overnight, setOvernight] = React.useState<Overnight | null>(null);
+  /* "How does today end?" — promise-answered like the selfie and the mode,
+     and mounted fresh each time by `dayEndAsk.key`. */
+  const [dayEndAsk, setDayEndAsk] = React.useState<{ key: number; tour: ActiveTour } | null>(null);
+  const answerDayEnd = React.useRef<((a: DayEndChoice | null) => void) | null>(null);
+  const [tourOver, setTourOver] = React.useState<TourSummary | null>(null);
+
+  /*
    * The clock, as state and ticked — never read during render.
    *
    * Once a second while a session is open, and no timer at all once the day is
@@ -419,6 +465,35 @@ export default function Home() {
         }),
       );
     })().catch(() => setOfferSetup(false));
+
+    /* The tour, on its own read like the setup offer above: a tour card that
+       fails to load must not blank the day. */
+    void (async () => {
+      const [tour, state, serviceHours, tourHours] = await Promise.all([
+        activeTourOn(iso),
+        dayState(userId),
+        getConfig<number>('mbos.location.serviceMaxDayHours', 16),
+        getConfig<number>('mbos.attendance.tourMaxDayHours', 30),
+      ]);
+      const openInAt = state.sessions.find((x) => x.outAt == null)?.inAt ?? null;
+      const night = await travellingOvernight(openInAt);
+      const [lastNight, spent, todayEnd] = tour
+        ? await Promise.all([lastNightOn(userId, iso), spentOnTour(userId, tour.startDate, iso), dayEndOn(userId, iso)])
+        : [null, 0, null];
+      setTourToday(tour);
+      setOvernight(night);
+      setTourFacts({
+        lastNight: lastNight ? { city: lastNight.city, punchedOutAt: lastNight.punchedOutAt } : null,
+        spentPaise: spent,
+        todayEnd,
+        serviceHours,
+        tourHours,
+      });
+    })().catch(() => {
+      setTourToday(null);
+      setOvernight(null);
+    });
+
     void Promise.all([
       stopCounts(),
       collectionDue(),
@@ -773,9 +848,12 @@ export default function Home() {
     base: { lat: number; lng: number } | null,
     radiusM: number,
     okWords: string,
+    /* On a tour day being away from base is the point of the day, so the
+       question is not asked — the office already approved where he is. */
+    onTour = false,
   ) => {
     const geo = base && fix ? withinGeofence(fix, base, radiusM) : null;
-    if (geo && !geo.inside) {
+    if (geo && !geo.inside && !onTour) {
       askConfirm({
         title: 'You are not at base',
         body: 'Day started · your manager sees the reason',
@@ -914,7 +992,7 @@ export default function Home() {
       set({ gps: fix ? 'locked' : 'off' });
       load();
 
-      askWhyAwayFromBase(row.id, fix, base, radius, 'Day started');
+      askWhyAwayFromBase(row.id, fix, base, radius, 'Day started', !!(await activeTourOn(isoDate(new Date()))));
     } finally {
       setStarting(false);
     }
@@ -928,8 +1006,25 @@ export default function Home() {
    *
    * A location is taken but never required, the same rule as check-in.
    */
-  const endDay = async () => {
-    if (!userId || starting) return;
+  const askDayEnd = (tour: ActiveTour) =>
+    new Promise<DayEndChoice | null>((resolve) => {
+      answerDayEnd.current = resolve;
+      setDayEndAsk((prev) => ({ key: (prev?.key ?? 0) + 1, tour }));
+    });
+  const closeDayEnd = (a: DayEndChoice | null) => {
+    setDayEndAsk(null);
+    answerDayEnd.current?.(a);
+    answerDayEnd.current = null;
+  };
+
+  /**
+   * `arrived` is "I have arrived" after travelling overnight: the punch-out
+   * that closes the night's day, with no question (the answer was given last
+   * night). Answers whether the day was closed, so the arrival can go straight
+   * on into the punch-in.
+   */
+  const endDay = async (opts: { arrived?: boolean } = {}): Promise<boolean> => {
+    if (!userId || starting) return false;
     /*
      * A SHOP HE IS STILL AT IS ASKED ABOUT FIRST, before the camera opens.
      *
@@ -957,8 +1052,43 @@ export default function Home() {
           router.push('/visit');
         },
       });
-      return;
+      return false;
     }
+
+    /*
+     * ON A TOUR DAY, HOW DOES TODAY END — before the camera, because two of
+     * the three answers are not this punch-out. Travelling overnight keeps
+     * the day open (to `tourMaxDayHours`) and writes nothing but a note on
+     * the phone; the other two go on to the selfie carrying their answer.
+     * The tour is today's, or the one the running stretch opened on — a man
+     * arriving at 7am off a night bus is still on the tour he boarded on.
+     */
+    const stretchAt = await runningSince(userId);
+    const tour =
+      (await activeTourOn(isoDate(new Date()))) ??
+      (stretchAt != null ? await activeTourOn(isoDate(new Date(stretchAt))) : null);
+    let choice: DayEndChoice | null = null;
+    if (tour && opts.arrived) {
+      choice = { kind: 'overnight' };
+    } else if (tour) {
+      choice = await askDayEnd(tour);
+      if (!choice) return false;
+      if (choice.kind === 'overnight') {
+        if (stretchAt == null) return false;
+        const night: Overnight = {
+          tourId: tour.id,
+          sessionInAt: stretchAt,
+          from: tour.cityToday,
+          to: tour.nextCity ?? tour.tonight,
+          at: Date.now(),
+        };
+        await startOvernight(night);
+        setOvernight(night);
+        notify('Travelling overnight. Your day stays open until you arrive.', 'success');
+        return false;
+      }
+    }
+
     setStarting(true);
     try {
       const threshold = await getConfig<number>('mbos.location.gpsAccuracyThresholdM', 100);
@@ -974,7 +1104,7 @@ export default function Home() {
       });
       if (!selfie.ok) {
         if (selfie.why) notify(selfie.why, 'error');
-        return;
+        return false;
       }
 
       /*
@@ -1018,11 +1148,33 @@ export default function Home() {
           : null;
       if (closing === false) {
         dropShots(selfie.id);
-        return;
+        return false;
       }
 
       const fix = fixOf(await fixing);
-      const out = await checkOut(userId, fix, selfie.id);
+      const todayIso = isoDate(new Date());
+      const out = await checkOut(
+        userId,
+        fix,
+        selfie.id,
+        tour && choice
+          ? {
+              dayEnd: choice.kind,
+              nightHaltCity: choice.kind === 'night_halt' ? choice.city : null,
+              tourId: tour.id,
+            }
+          : undefined,
+      );
+      if (out.ok && opts.arrived) await clearOvernight().catch(() => {});
+      /* BACK HOME BEFORE THE LAST PLANNED DAY ends the tour today, so it stops
+         covering tomorrow here at once and at the office when it lands. */
+      if (out.ok && tour && choice?.kind === 'home' && todayIso < tour.lastDay) {
+        try {
+          await endTourEarly(tour.id, todayIso);
+        } catch {
+          notify('Punched out. The tour end did not save. Tell your manager you are back.', 'warn');
+        }
+      }
       /* NOTHING WAS CLOSED, so nothing else may be. The travel session used
          to be ended here whatever the punch-out said — so a punch-out refused
          after midnight still closed the day's meter at the closing reading,
@@ -1059,11 +1211,20 @@ export default function Home() {
           : (out.reason ?? 'Your day was already closed.'),
         out.ok ? 'success' : 'error',
       );
-      /* Not on a meter day — the readings are the claim. On every other day
-         the fares only reach the office if he raises them, so he is asked
-         now, while he still remembers the auto from the station. */
-      if (
+      /* THE TOUR IS OVER: its summary — days, nights, the advance against
+         what he logged — IS the expenses prompt today, so the bills he has
+         not added are one tap from the figure they would change. */
+      if (out.ok && tour && choice?.kind === 'home') {
+        try {
+          setTourOver(await tourSummary(userId, tour, todayIso));
+        } catch {
+          setClaimPrompt({ modeLabel: sessionMode?.label ?? null });
+        }
+      } else if (
         out.ok &&
+        /* Arriving goes straight on into the punch-in; the bus fare is asked
+           at tonight's punch-out, not over the selfie camera. */
+        !opts.arrived &&
         promptsForExpenses(
           session ? { modeKey: session.modeKey, odometerStartKm: session.odometerStartKm } : null,
         )
@@ -1074,13 +1235,24 @@ export default function Home() {
          done and he is usually off the road. A few seconds on, so the
          punch-out notice is read first — and a claim prompt still open holds
          it, like any sheet (see native/update-moment.ts). */
-      if (out.ok) {
+      if (out.ok && !opts.arrived) {
         const who = userId;
         setTimeout(() => void offerUpdateIfCalm(who, undefined, { force: true }), 4000);
       }
+      return out.ok;
     } finally {
       setStarting(false);
     }
+  };
+
+  /**
+   * "I HAVE ARRIVED" — the night bus is in. The punch-out that closes the
+   * night's day (selfie, `dayEnd: 'overnight'`), then straight into today's
+   * punch-in, because he is standing at the start of the next working day.
+   */
+  const arrived = async () => {
+    const closed = await endDay({ arrived: true });
+    if (closed) await startDay();
   };
 
   /**
@@ -1169,7 +1341,7 @@ export default function Home() {
       if (mode) await openSessionFor(mode, fix, meter);
       set({ gps: fix ? 'locked' : 'off' });
       load();
-      askWhyAwayFromBase(row.id, fix, base, radius, 'Punched back in');
+      askWhyAwayFromBase(row.id, fix, base, radius, 'Punched back in', !!(await activeTourOn(isoDate(new Date()))));
     } finally {
       setStarting(false);
     }
@@ -1198,6 +1370,41 @@ export default function Home() {
     if (day.running) void endDay();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- endDay is recreated every render; the ref is the guard
   }, [params.punchOut, day]);
+
+  /* ---- outstation: what the hero and the cards say about the tour ---- */
+  const openInAt = day?.sessions.find((x) => x.outAt == null)?.inAt ?? null;
+  const onOvernight = !!overnight && !!day?.running;
+  const todayEnd = tourFacts.todayEnd?.dayEnd ?? null;
+  const tourStrip: { title: string; sub: string | null } | null = onOvernight && overnight
+    ? {
+        title: 'Travelling overnight' + (overnight.from || overnight.to ? ' · ' + [overnight.from, overnight.to].filter(Boolean).join(' → ') : ''),
+        sub: 'Boarded ' + hhmm(overnight.at) + ' · the day stays open',
+      }
+    : tourToday
+      ? day && checkedIn && !day.running && todayEnd === 'night_halt'
+        ? {
+            title: 'Night halt' + (tourFacts.todayEnd?.city ? ' · ' + tourFacts.todayEnd.city : ''),
+            sub: tourToday.isLastDay ? null : `Tomorrow: day ${tourToday.dayIndex + 1} of ${tourToday.dayCount}, punch in from here`,
+          }
+        : day && checkedIn && !day.running && todayEnd === 'home'
+          ? { title: 'Back home · tour over', sub: null }
+          : {
+              title: `${tourRouteLabel(tourToday)} · day ${tourToday.dayIndex} of ${tourToday.dayCount}`,
+              sub:
+                day && !checkedIn && (tourFacts.lastNight?.city ?? tourToday.lastNight)
+                  ? `Stayed in ${tourFacts.lastNight?.city ?? tourToday.lastNight} last night · ` +
+                    (tourToday.tonight ? `tonight in ${tourToday.tonight}` : 'home tonight')
+                  : tourToday.tonight
+                    ? `Night halt tonight in ${tourToday.tonight}`
+                    : 'Last day · home tonight',
+            }
+      : null;
+  const weekdayOf = (ms: number) => WEEKDAYS[new Date(ms).getDay()];
+  const overnightOpenUntil =
+    onOvernight && openInAt != null
+      ? hhmm(openInAt + tourFacts.tourHours * 3_600_000) + ' ' + weekdayOf(openInAt + tourFacts.tourHours * 3_600_000)
+      : '';
+  const arriveLabel = overnight?.to ? `I have arrived in ${overnight.to}` : 'I have arrived';
 
   /* ---- the hero: who and when, and the day itself ---- */
   /* ---- who and when ---- drawn FIRST in the hero, beside refresh and the
@@ -1264,7 +1471,9 @@ export default function Home() {
           out is the moment the card changes, so it settles into its new state
           rather than cutting; no buzz of its own, because every punch already
           ends in a toast that carries one. */}
-      <Swap id={!day ? 'loading' : !checkedIn ? 'out' : day.running ? 'running' : 'closed'}>
+      {/* On tour: where, which day, tonight — Version 3's "A day on tour". */}
+      {tourStrip ? <TourStrip title={tourStrip.title} sub={tourStrip.sub} /> : null}
+      <Swap id={!day ? 'loading' : !checkedIn ? 'out' : day.running ? (onOvernight ? 'overnight' : 'running') : 'closed'}>
       {!day ? (
         <View style={{ marginTop: 18, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.06)', padding: 14 }}>
           <Text style={[{ fontSize: 13, lineHeight: 18, color: C.onNavyMuted }, weight(700)]}>Your day</Text>
@@ -1358,8 +1567,10 @@ export default function Home() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: day.running ? C.lime : C.onNavyMuted }} />
                 <Text style={[{ fontSize: 13, lineHeight: 18, color: day.running ? C.lime : C.onNavyMuted }, weight(700)]}>
-                  {(day.running ? 'On the road' : 'Day closed') +
-                    (day.running && day.checkedInAt ? ' · since ' + hhmm(day.checkedInAt) : '')}
+                  {onOvernight
+                    ? 'Travelling overnight' + (openInAt != null ? ' · since ' + hhmm(openInAt) + ' ' + weekdayOf(openInAt).slice(0, 3) : '')
+                    : (day.running ? 'On the road' : 'Day closed') +
+                      (day.running && day.checkedInAt ? ' · since ' + hhmm(day.checkedInAt) : '')}
                 </Text>
                 {!day.running && day.sessionCount > 1 ? <PunchIns n={day.sessionCount} /> : null}
               </View>
@@ -1373,7 +1584,9 @@ export default function Home() {
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, flexWrap: 'wrap' }}>
                 <Text style={[{ fontSize: 12, lineHeight: 17, color: C.onNavyMuted }, weight(400)]}>
-                  {day.running
+                  {onOvernight
+                    ? 'day open'
+                    : day.running
                     ? 'worked today'
                     : 'worked · ' + (day.stops > 0 ? day.stopsDone + ' of ' + plural(day.stops, 'shop') + ' done' : 'no shops planned today')}
                 </Text>
@@ -1410,25 +1623,41 @@ export default function Home() {
             stretch rather than replacing the first.
           */}
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-            <DayAction
-              icon="route"
-              label="Today’s route"
-              filled={!punchOutLoud}
-              onPress={() => router.push('/journey')}
-            />
+            {onOvernight ? (
+              /* Off the night bus: arriving is the main act — it closes the
+                 night's day and opens the next one. */
+              <DayAction
+                icon="camera"
+                label="I have arrived"
+                filled
+                disabled={starting}
+                onPress={() => void arrived()}
+              />
+            ) : (
+              <DayAction
+                icon="route"
+                label="Today’s route"
+                filled={!punchOutLoud}
+                onPress={() => router.push('/journey')}
+              />
+            )}
             <DayAction
               icon="camera"
               label={day.running ? 'Punch out' : 'Punch in again'}
-              filled={punchOutLoud}
+              filled={!onOvernight && punchOutLoud}
               tint={!day.running}
               disabled={starting}
-              onPress={day.running ? endDay : resumeDay}
+              onPress={() => void (day.running ? endDay() : resumeDay())}
             />
           </View>
-          {punchOutLoud ? (
+          {onOvernight && openInAt != null ? (
+            <TourCaption text={`I have arrived closes ${weekdayOf(openInAt)} and opens ${WEEKDAYS[(new Date(openInAt).getDay() + 1) % 7]}`} />
+          ) : punchOutLoud ? (
             <Text style={[{ fontSize: 12, lineHeight: 17, color: C.onNavyMuted, marginTop: 10, textAlign: 'center' }, weight(400)]}>
               Done for the day? Punch out so your hours count. Takes your photo.
             </Text>
+          ) : day.running && tourToday ? (
+            <TourCaption text="Tracking stays on past midnight while on tour" />
           ) : null}
         </View>
       )}
@@ -1447,6 +1676,29 @@ export default function Home() {
       contentStyle={{ paddingHorizontal: 14, paddingTop: 14, paddingBottom: 92, gap: 12 }}>
       {/* Home time: still at home after punching in, back home before
           punching out, or no home pin yet. See `HomeTimeCard`. */}
+      {/* ---- on tour ---- the overnight card while the bus is moving, the
+          tour card otherwise. First, because on a tour day they are what the
+          day is organised around. */}
+      {onOvernight ? (
+        <OvernightCard
+          openUntil={overnightOpenUntil}
+          serviceHours={tourFacts.serviceHours}
+          tourHours={tourFacts.tourHours}
+          arriveLabel={arriveLabel}
+          disabled={starting}
+          onArrived={() => void arrived()}
+        />
+      ) : tourToday && todayEnd !== 'home' ? (
+        <TourCard
+          tour={tourToday}
+          lastNight={
+            tourFacts.lastNight?.city
+              ? { city: tourFacts.lastNight.city, punchedOutAt: tourFacts.lastNight.punchedOutAt ? hhmm(tourFacts.lastNight.punchedOutAt) : null }
+              : null
+          }
+          spentPaise={tourFacts.spentPaise}
+        />
+      ) : null}
       <HomeTimeCard running={!!day?.running} sessionInAt={day?.sessions.find((x) => x.outAt == null)?.inAt ?? null} />
       {/* ---- whether this phone will record the day at all ----
 
@@ -2046,6 +2298,25 @@ export default function Home() {
             <T style={[{ fontSize: 15, lineHeight: 21, color: C.ink }, weight(700)]}>Later</T>
           </Pressable>
         </View>
+      </BottomSheet>
+
+      {/* ─────────────────────── on tour: how does today end? (before the selfie) */}
+      <BottomSheet open={!!dayEndAsk} onClose={() => closeDayEnd(null)} scroll>
+        {dayEndAsk ? <DayEndChoiceSheet key={dayEndAsk.key} tour={dayEndAsk.tour} onDone={closeDayEnd} /> : null}
+      </BottomSheet>
+
+      {/* ─────────────────────── back home: the tour, settled */}
+      <BottomSheet open={!!tourOver} onClose={() => setTourOver(null)} scroll>
+        {tourOver ? (
+          <TourOverSheet
+            summary={tourOver}
+            onAddExpenses={() => {
+              setTourOver(null);
+              router.push({ pathname: '/expenses', params: { add: '1' } });
+            }}
+            onLater={() => setTourOver(null)}
+          />
+        ) : null}
       </BottomSheet>
 
       <OdometerCamera

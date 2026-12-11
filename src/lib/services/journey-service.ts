@@ -6,6 +6,11 @@ import { APP_TIMEZONE } from "../business-date";
 import { managerScope, onlyMine } from "./sales-service";
 import { placeNameSql } from "./place-filter-service";
 import { planCityList } from "@/lib/journey-cities";
+import { tourAdvanceSql, tourLastDaySql, tourStateSql } from "./tour-service";
+import { hometownsOf } from "./hometown-service";
+import { policyForUserOn } from "./expense-policy-service";
+import { MEALS, ruleFor } from "@/lib/engines/expense-policy";
+import { tourDates, type TourNight } from "@/lib/tour-runs";
 
 const IST = sql.raw(`at time zone '${APP_TIMEZONE}'`);
 
@@ -214,6 +219,8 @@ export type TeamJourneySummary = {
   visits: TeamVisitDay[];
   leave: TeamLeaveDay[];
   holidays: CalendarHoliday[];
+  /** Tours touching the window, refused ones included (the screen decides). */
+  tours: TourSummary[];
 };
 
 /**
@@ -226,7 +233,7 @@ export async function teamJourneySummary(
   to: string,
 ): Promise<TeamJourneySummary> {
   const scope = await managerScope();
-  const [plans, visits, leave, holidays] = await Promise.all([
+  const [plans, visits, leave, holidays, tours] = await Promise.all([
     db.execute(sql`
       select p.user_id as "userId", p.plan_date::text as "planDate",
              p.day_state::text as "dayState", p.city, p.cities, p.self_planned as "selfPlanned",
@@ -276,6 +283,7 @@ export async function teamJourneySummary(
       select h.on_date::text as "onDate", h.name from mbos_holidays h
        where h.on_date between ${from}::date and ${to}::date
     `),
+    toursBetween(from, to),
   ]);
   return {
     plans: (plans as unknown as Array<Omit<TeamPlanDay, "cities"> & { cities: string[] | null }>).map((p) => ({
@@ -285,5 +293,178 @@ export async function teamJourneySummary(
     visits: visits as unknown as TeamVisitDay[],
     leave: (leave as unknown as TeamLeaveDay[]).filter((l) => l.state !== "rejected"),
     holidays: holidays as unknown as CalendarHoliday[],
+    tours,
+  };
+}
+
+/* ------------------------------------------------------------ the tours */
+
+export type TourSummary = {
+  id: string;
+  userId: string;
+  userName: string;
+  userInitials: string | null;
+  startDate: string;
+  endDate: string;
+  /** The last day it covers: the day he came home, or the planned end. */
+  lastDay: string;
+  endedOn: string | null;
+  cities: string[];
+  nights: TourNight[];
+  travelMode: string | null;
+  /** The travel mode's label where the id names one. */
+  travelModeLabel: string | null;
+  purpose: string | null;
+  /** The advance ASKED (or offered, on a tour the office proposed). */
+  estimatedCostPaise: number | null;
+  /** `pending` | `approved` | `partially_approved` | `rejected`. */
+  state: string;
+  /** The advance APPROVED — null until somebody approves. */
+  advancePaise: number | null;
+  /** The latest approval behind it — what Review tour decides. */
+  approvalId: string | null;
+  requestedAt: string | null;
+  proposedById: string | null;
+};
+
+/**
+ * Every tour touching a window, one salesman's or the team's — narrowed by
+ * `managerScope` like every other list here. The state and the advance are
+ * `tour-service.ts`'s, the one reading of them.
+ */
+export async function toursBetween(from: string, to: string, userId?: string): Promise<TourSummary[]> {
+  const scope = await managerScope();
+  const rows = await db.execute(sql`
+    select t.id, t.user_id as "userId", u.name as "userName", u.initials as "userInitials",
+           t.start_date::text as "startDate", t.end_date::text as "endDate",
+           ${tourLastDaySql("t")}::text as "lastDay", t.ended_on::text as "endedOn",
+           t.cities, t.nights, t.travel_mode as "travelMode",
+           (select m.label from mbos_travel_modes m
+             where m.id = t.travel_mode or m.key = t.travel_mode limit 1) as "travelModeLabel",
+           t.purpose, t.estimated_cost_paise::bigint as "estimatedCostPaise",
+           coalesce(${tourStateSql(sql`t.id`)}, 'pending') as state,
+           ${tourAdvanceSql(sql`t.id`, sql`t.estimated_cost_paise`)} as "advancePaise",
+           (select ap.id from mbos_approvals ap where ap.subject_id = t.id and ap.type = 'tour'
+             order by ap.step_index desc, ap.updated_at desc limit 1) as "approvalId",
+           (select ap.requested_at from mbos_approvals ap where ap.subject_id = t.id and ap.type = 'tour'
+             order by ap.step_index desc, ap.updated_at desc limit 1) as "requestedAt",
+           t.proposed_by_id as "proposedById"
+      from mbos_tours t
+      join users u on u.id = t.user_id
+     where t.start_date <= ${to}::date and t.end_date >= ${from}::date
+       ${userId ? sql`and t.user_id = ${userId}` : sql``}
+       ${onlyMine(scope, "t.user_id")}
+     order by t.start_date, u.name
+  `);
+  return (rows as unknown as Array<Record<string, unknown>>).map((r) => ({
+    ...(r as unknown as TourSummary),
+    estimatedCostPaise: r.estimatedCostPaise == null ? null : Number(r.estimatedCostPaise),
+    advancePaise: r.advancePaise == null ? null : Number(r.advancePaise),
+    requestedAt: r.requestedAt == null ? null : new Date(r.requestedAt as string).toISOString(),
+    cities: (r.cities as string[] | null) ?? [],
+    nights: (r.nights as TourNight[] | null) ?? [],
+  }));
+}
+
+/** His hometowns' names — what the away-run detection reads. */
+export async function hometownNames(userId: string): Promise<string[]> {
+  return (await hometownsOf(userId)).map((h) => h.city).filter((c): c is string => Boolean(c?.trim()));
+}
+
+export type TourRates = { hotelPerNightPaise: number | null; dailyPaise: number | null };
+
+/**
+ * What the expense policy pays him a night and a day, for an advance: the
+ * hotel ceiling and the three meals. Null where no policy is in force — the
+ * manager types the advance instead.
+ */
+export async function tourPolicyRates(userId: string, onDate: string, city: string | null): Promise<TourRates | null> {
+  const { policy, subject } = await policyForUserOn(userId, onDate, city);
+  if (!policy) return null;
+  const lodging = ruleFor(policy, "lodging", subject);
+  const meals = MEALS.map((meal) => ruleFor(policy, "meal_rate", subject, (r) => r.meal === meal)?.amountPaise ?? null);
+  const priced = meals.filter((m): m is number => m != null);
+  return {
+    hotelPerNightPaise: lodging?.maxPerNightPaise ?? null,
+    dailyPaise: priced.length ? priced.reduce((a, b) => a + b, 0) : null,
+  };
+}
+
+export type TourReviewDay = {
+  date: string;
+  /** The plan's cities that day, else the tour's own city for it. */
+  cities: string[];
+  /** Where he sleeps — a town, or null for the last night (home). */
+  night: string | null;
+  /** Shops picked on the plan that day. */
+  shops: number;
+};
+
+export type TourReview = {
+  tour: TourSummary;
+  approvalState: string;
+  reason: string | null;
+  days: TourReviewDay[];
+  shops: number;
+  /** Of the shops picked, how many he has not visited in 60 days. */
+  staleShops: number;
+  rates: TourRates | null;
+};
+
+/**
+ * One tour request opened for a decision: its days against his plan — the
+ * city each day names and the shops he picked — and what the policy would pay.
+ * Null where the approval is not a tour, or not in the viewer's team (the
+ * tour read is narrowed by `managerScope`).
+ */
+export async function tourReview(approvalId: string): Promise<TourReview | null> {
+  const [ap] = (await db.execute(sql`
+    select ap.subject_id as "tourId", ap.state::text as state, ap.reason, t.user_id as "userId",
+           t.start_date::text as "startDate", t.end_date::text as "endDate"
+      from mbos_approvals ap
+      join mbos_tours t on t.id = ap.subject_id
+     where ap.id = ${approvalId} and ap.type = 'tour'
+  `)) as unknown as Array<{ tourId: string; state: string; reason: string | null; userId: string; startDate: string; endDate: string }>;
+  if (!ap) return null;
+  const tour = (await toursBetween(ap.startDate, ap.endDate, ap.userId)).find((t) => t.id === ap.tourId);
+  if (!tour) return null;
+
+  const plans = (await db.execute(sql`
+    select p.plan_date::text as date, p.city, p.cities,
+           count(s.id)::int as shops,
+           count(s.id) filter (where not exists (
+             select 1 from mbos_visits v
+              where v.customer_id = s.customer_id
+                and v.check_in_at >= now() - interval '60 days'))::int as stale
+      from mbos_journey_plans p
+      left join mbos_journey_stops s on s.plan_id = p.id
+     where p.user_id = ${tour.userId}
+       and p.plan_date between ${tour.startDate}::date and ${tour.endDate}::date
+     group by p.id
+  `)) as unknown as Array<{ date: string; city: string | null; cities: string[] | null; shops: number; stale: number }>;
+  const byDate = new Map(plans.map((p) => [p.date, p]));
+
+  const dates = tourDates(tour.startDate, tour.endDate);
+  const nights = new Map(tour.nights.map((n) => [n.date, n.city]));
+  const days: TourReviewDay[] = dates.map((date, i) => {
+    const p = byDate.get(date);
+    const cities = p ? planCityList({ city: p.city, cities: p.cities }) : [];
+    const fallback = tour.cities[Math.min(i, Math.max(0, tour.cities.length - 1))];
+    return {
+      date,
+      cities: cities.length ? cities : fallback ? [fallback] : [],
+      night: i === dates.length - 1 ? null : (nights.get(date) ?? null),
+      shops: p?.shops ?? 0,
+    };
+  });
+
+  return {
+    tour,
+    approvalState: ap.state,
+    reason: ap.reason,
+    days,
+    shops: plans.reduce((n, p) => n + p.shops, 0),
+    staleShops: plans.reduce((n, p) => n + p.stale, 0),
+    rates: await tourPolicyRates(tour.userId, tour.startDate, tour.cities[0] ?? null),
   };
 }

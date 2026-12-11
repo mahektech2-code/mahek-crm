@@ -58,6 +58,7 @@ import { employeeLateral } from "../employee-link";
 /* The Accounts ledger's own read. See `customerBills` — the handset must not
    have a second opinion about what a shop owes. */
 import { listBills } from "./payment-service";
+import { tourAdvanceSql } from "./tour-service";
 import { activeScopesAndLists, geographyOf, ratesForCustomer } from "./price-list-service";
 import { resolvePriceList } from "../engines/price-resolution";
 import { phonePriceTables, phoneRateKey, type PhoneRateGroup } from "../engines/order-price-authority";
@@ -3116,6 +3117,55 @@ export async function expenseBookFor(userId: string): Promise<ExpenseBook> {
  */
 const OWN_HISTORY_DAYS = 180;
 
+/**
+ * HIS TOURS, in the handset's column names — the bootstrap's `myTours` and the
+ * delta's, ONE function so the two cannot drift (mbos-sync-wire.md). The delta
+ * passes its cursor and gets the tours that changed, or whose decision did:
+ * an office-proposed tour (approved as it is created) and a "back home" end
+ * both have to reach a phone that already signed in. The handset fills a gap
+ * with each row and refreshes `nights`/`endedOn`/`advancePaise` on one it
+ * already holds. `state` is the handset's word, as `applyApprovals` writes it.
+ */
+export async function myToursFor(userId: string, sinceIso?: string) {
+  const verdict = sql`(
+    select case ap.state::text
+             when 'approved' then 'Approved'
+             when 'partially_approved' then 'Approved'
+             when 'rejected' then 'Rejected'
+             else 'Pending' end
+      from mbos_approvals ap
+     where ap.subject_type = 'tour' and ap.subject_id = t.id
+     order by ap.updated_at desc
+     limit 1
+  )`;
+  const changed = sinceIso
+    ? sql`and (t.updated_at > ${sinceIso}::timestamptz
+               or exists (select 1 from mbos_approvals ap2
+                           where ap2.subject_type = 'tour' and ap2.subject_id = t.id
+                             and ap2.updated_at > ${sinceIso}::timestamptz))`
+    : sql``;
+  return db.execute<Record<string, unknown>>(sql`
+      select t.id, t.user_id as "userId", t.start_date::text as "startDate",
+             t.end_date::text as "endDate", t.cities, t.purpose,
+             t.estimated_cost_paise as "estimatedCostPaise", t.notes,
+             coalesce(${verdict}, 'Pending') as state,
+             /* Outstation mode (0407). nights goes down as the JSON text the
+                handset's TEXT column holds; the advance is the APPROVED one,
+                null until somebody approves — see tour-service.ts. */
+             t.nights::text as nights, t.travel_mode as "travelMode",
+             t.ended_on::text as "endedOn",
+             (${tourAdvanceSql(sql`t.id`, sql`t.estimated_cost_paise`)})::double precision as "advancePaise",
+             (extract(epoch from coalesce(t.client_created_at, t.server_created_at)) * 1000)::double precision as "clientCreatedAt",
+             (extract(epoch from t.server_created_at) * 1000)::double precision as "serverCreatedAt"
+        from mbos_tours t
+       where t.user_id = ${userId}
+         and t.end_date >= (now() at time zone ${APP_TIMEZONE})::date - ${OWN_HISTORY_DAYS}::int
+         ${changed}
+       order by t.start_date
+       limit 200
+    `);
+}
+
 async function ownHistory(userId: string) {
   const verdict = (subject: string, idCol: SQL) => sql`(
     select case ap.state::text
@@ -3160,17 +3210,7 @@ async function ownHistory(userId: string) {
        where e.user_id = ${userId}
          and e.expense_date >= (now() at time zone ${APP_TIMEZONE})::date - ${OWN_HISTORY_DAYS}::int
     `),
-    db.execute<Record<string, unknown>>(sql`
-      select t.id, t.user_id as "userId", t.start_date::text as "startDate",
-             t.end_date::text as "endDate", t.cities, t.purpose,
-             t.estimated_cost_paise as "estimatedCostPaise", t.notes,
-             coalesce(${verdict("tour", sql`t.id`)}, 'Pending') as state,
-             (extract(epoch from coalesce(t.client_created_at, t.server_created_at)) * 1000)::double precision as "clientCreatedAt",
-             (extract(epoch from t.server_created_at) * 1000)::double precision as "serverCreatedAt"
-        from mbos_tours t
-       where t.user_id = ${userId}
-         and t.end_date >= (now() at time zone ${APP_TIMEZONE})::date - ${OWN_HISTORY_DAYS}::int
-    `),
+    myToursFor(userId),
     db.execute<Record<string, unknown>>(sql`
       select ap.id, ap.type::text as type, ap.subject_type as "subjectType",
              ap.subject_id as "subjectId", ap.reason,
@@ -4326,6 +4366,11 @@ export async function buildPull(
     myComplaints: complaintStates.rows,
     orderChanges: await myOrderChanges(principal.user.id, sinceIso),
     territoryRequests: await myTerritoryRequests(principal.user.id, sinceIso),
+    /* His tours that changed, or whose decision did — the bootstrap's own
+       function. An office-proposed tour and a "back home" end reach a phone
+       that is already signed in only this way. Filled ahead of the approvals
+       on the handset (`fillOwnHistory`), like the bootstrap's. */
+    myTours: (await myToursFor(principal.user.id, sinceIso)) as unknown[],
     performance: await performanceFor(principal.user.id, sinceIso),
     /* NOT `since`-gated, and the same function the bootstrap calls. What a
        shop has achieved moves when an order is approved, which touches no row

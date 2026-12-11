@@ -1,10 +1,14 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { addDays } from "@/lib/business-date";
 import type { Salesman } from "@/lib/services/sales-service";
-import type { TeamJourneySummary, TeamPlanDay } from "@/lib/services/journey-service";
+import type { TeamJourneySummary, TeamPlanDay, TourSummary } from "@/lib/services/journey-service";
+import { tourDayOf, tourRangeLabel, tourRoute } from "@/lib/tour-runs";
+import { money } from "@/lib/format";
+import { TourTag } from "./tour-parts";
 import { DAY_STATE_LABEL, areaAnswerState, datesBetween, dayWhere } from "@/lib/journey-days";
 import { Cell, Empty, HeadCell, Row, Table } from "@/components/console/parts";
 import { plural } from "@/components/console/words";
@@ -36,6 +40,10 @@ type TeamRow = {
   todayVisits: TeamJourneySummary["visits"][number] | null;
   byDay: Map<string, TeamPlanDay>;
   leaveOn: (d: string) => Leave | null;
+  /** The approved tour covering a day, if any. */
+  tourOn: (d: string) => TourSummary | null;
+  /** His tours asking for a decision. */
+  tourAsks: TourSummary[];
   refused: TeamPlanDay[];
   proposed: TeamPlanDay[];
   agreed: TeamPlanDay[];
@@ -72,6 +80,9 @@ export function TeamTab({
     const visits = summary.visits.filter((v) => v.userId === t.id);
     const leave = summary.leave.filter((l) => l.userId === t.id);
     const leaveOn = (d: string) => leave.find((l) => l.fromDate <= d && l.toDate >= d) ?? null;
+    const tours = summary.tours.filter((x) => x.userId === t.id);
+    const approved = tours.filter((x) => x.state === "approved" || x.state === "partially_approved");
+    const tourOn = (d: string) => approved.find((x) => x.startDate <= d && x.lastDay >= d) ?? null;
     const future = plans.filter((p) => p.planDate >= today);
     const past = plans.filter((p) => p.planDate < today);
 
@@ -93,6 +104,8 @@ export function TeamTab({
       todayVisits: visits.find((v) => v.day === today) ?? null,
       byDay: new Map(plans.map((p) => [p.planDate, p])),
       leaveOn,
+      tourOn,
+      tourAsks: tours.filter((x) => x.state === "pending" && x.lastDay >= today),
       refused: future.filter((p) => p.dayState === "refused"),
       proposed: future.filter((p) => p.dayState === "proposed"),
       agreed: future.filter((p) => p.dayState === "agreed"),
@@ -111,12 +124,32 @@ export function TeamTab({
 
   const sum = (f: (r: TeamRow) => number) => rows.reduce((n, r) => n + f(r), 0);
   const teamAllocated = sum((r) => r.allocated);
-  const waitingOnYou = sum((r) => r.refused.length) + rows.filter((r) => r.area.key === "change-pending").length;
+  const waitingOnYou =
+    sum((r) => r.refused.length + r.tourAsks.length) + rows.filter((r) => r.area.key === "change-pending").length;
   const waitingOnThem = sum((r) => r.proposed.length + r.agreed.length);
   const bare = rows.filter((r) => r.bareTomorrow).length;
 
   /* What needs the manager, one line each — the old banners, without the prose. */
-  const needs = rows.flatMap((r) => [
+  const needs: Array<{
+    key: string;
+    id: string;
+    tone: "danger" | "warn" | "brand";
+    who: string;
+    what: string;
+    tour?: string;
+  }> = rows.flatMap((r) => [
+    /* A tour asked for, first: it is money and dates, and it is reviewed on
+       its own panel rather than in his month. */
+    ...r.tourAsks.map((x) => ({
+      key: `t:${x.id}`,
+      id: r.t.id,
+      tone: "brand" as const,
+      who: r.t.name,
+      what:
+        `asked for a tour: ${tourRoute(x.cities) || "away"}, ${tourRangeLabel(x.startDate, x.endDate)}` +
+        (x.estimatedCostPaise ? `, ${money(x.estimatedCostPaise)} advance` : ""),
+      tour: x.approvalId ?? undefined,
+    })),
     ...r.refused.map((p) => ({
       key: `r:${p.planId}`,
       id: r.t.id,
@@ -154,18 +187,31 @@ export function TeamTab({
           </div>
           <ul className="divide-y divide-divider">
             {needs.slice(0, 8).map((n) => (
-              <li key={n.key}>
+              <li key={n.key} className="flex items-center hover:bg-canvas">
                 <button
                   type="button"
                   onClick={() => openPerson(n.id)}
-                  className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] hover:bg-canvas"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 px-4 py-2 text-left text-[13px]"
                 >
                   <span
-                    className={cx("block size-2 flex-none rounded-full", n.tone === "danger" ? "bg-danger" : "bg-warn")}
+                    className={cx(
+                      "block size-2 flex-none rounded-full",
+                      n.tone === "danger" ? "bg-danger" : n.tone === "brand" ? "bg-brand" : "bg-warn",
+                    )}
                   />
                   <span className="font-medium text-ink">{n.who}</span>
                   <span className="truncate text-muted">{n.what}</span>
+                  {n.tour ? <TourTag /> : null}
                 </button>
+                {n.tour ? (
+                  <Link
+                    href={`/sales/journeys?tab=team&tour=${n.tour}`}
+                    scroll={false}
+                    className="flex-none px-4 py-2 text-[13px] font-semibold text-brand-hover"
+                  >
+                    Review tour
+                  </Link>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -235,6 +281,7 @@ export function TeamTab({
                       );
                     })}
                   </span>
+                  <TourBrackets strip={strip} tourOn={r.tourOn} />
                 </Cell>
                 <Cell>
                   <WaitingChips r={r} />
@@ -262,6 +309,22 @@ export function TeamTab({
 }
 
 function TodayLine({ r, today, holiday }: { r: TeamRow; today: string; holiday: string | null }) {
+  const tour = r.tourOn(today);
+  const onTour = tour ? tourDayOf(tour, today) : null;
+  if (tour && onTour) {
+    const where = (r.today && dayWhere(r.today).text) ?? tourCityOn(tour, today) ?? "Away";
+    return (
+      <>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate font-medium text-ink">{where}</span>
+          <TourTag />
+        </span>
+        <span className="block truncate text-[11px] text-brand-hover">
+          On tour · day {onTour.n} of {onTour.of}
+        </span>
+      </>
+    );
+  }
   if (r.today) {
     const where = dayWhere(r.today).text ?? "No city";
     return (
@@ -311,6 +374,46 @@ function WaitingChips({ r }: { r: TeamRow }) {
   );
 }
 
+/** Where a tour has him on a day, from its route: the day's place in it. */
+function tourCityOn(tour: TourSummary, day: string): string | null {
+  const n = tourDayOf(tour, day);
+  if (!n || !tour.cities.length) return null;
+  return tour.cities[Math.min(n.n - 1, tour.cities.length - 1)];
+}
+
+/**
+ * The bracket under the days an approved tour covers, one per tour, sized to
+ * the squares above it (20px each and a 3px gap).
+ */
+function TourBrackets({ strip, tourOn }: { strip: string[]; tourOn: (d: string) => TourSummary | null }) {
+  const runs: Array<{ start: number; len: number; id: string }> = [];
+  strip.forEach((d, i) => {
+    const t = tourOn(d);
+    if (!t) return;
+    const last = runs[runs.length - 1];
+    if (last && last.id === t.id && last.start + last.len === i) last.len += 1;
+    else runs.push({ start: i, len: 1, id: t.id });
+  });
+  if (!runs.length) return null;
+  return (
+    <span className="relative mt-0.5 block h-3" aria-label="Outstation tour">
+      {runs.map((run) => (
+        <span
+          key={`${run.id}:${run.start}`}
+          className="absolute top-0 flex items-start"
+          style={{ left: run.start * 23 }}
+        >
+          <span
+            className="block h-1.5 rounded-b-[2px] border-x-2 border-b-2 border-brand"
+            style={{ width: run.len * 23 - 3 }}
+          />
+          <span className="ml-1 text-[9px] leading-[10px] font-bold tracking-[0.06em] text-brand-hover">TOUR</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Legend() {
   const items = [
     ["bg-success-soft", "Route set"],
@@ -327,6 +430,11 @@ function Legend() {
           {label}
         </span>
       ))}
+      <span className="flex items-center gap-1.5">
+        <span className="block h-1.5 w-3 rounded-b-[2px] border-x-2 border-b-2 border-brand" />
+        Outstation tour
+        <TourTag />
+      </span>
       <span>Click a salesman for his detail.</span>
     </p>
   );

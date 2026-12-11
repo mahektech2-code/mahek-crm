@@ -8166,6 +8166,16 @@ const attendanceSchema = z.object({
    * below, next to the `checkOutAt` it exists to undo.
    */
   resumedAt: z.number().nullish(),
+  /*
+   * HOW A TOUR DAY ENDED, said at punch-out on a day inside an approved
+   * outstation tour. All optional: an older build sends none of them, and a
+   * key that is absent writes nothing (null, sent, clears it — he changed his
+   * answer). See docs/agents/app-ids-and-journeys.md, OUTSTATION TOURS.
+   */
+  /* An answer this build does not know is no answer, never a refused day. */
+  dayEnd: z.enum(["night_halt", "overnight", "home"]).nullish().catch(undefined),
+  nightHaltCity: z.string().trim().max(120).nullish(),
+  tourId: z.string().max(80).nullish(),
 });
 
 async function handleAttendance(
@@ -8231,6 +8241,28 @@ async function handleAttendance(
     outSelfieId: x.outSelfieId ?? null,
     ...(x.autoClosed ? { autoClosed: true, closedBy: x.closedBy ?? "home" } : {}),
   }));
+  /* The tour this day belongs to — kept only when it is a tour of HIS that
+     has reached us. It is a foreign key, and a tour created on the phone a
+     minute ago may still be in the outbox behind this row; the handset re-sends
+     the day, and a later pass fills it in. */
+  let tourRef: string | null | undefined = undefined;
+  if (p.tourId === null) tourRef = null;
+  else if (p.tourId) {
+    const [own] = await db
+      .select({ id: mbosTours.id })
+      .from(mbosTours)
+      .where(and(eq(mbosTours.id, p.tourId), eq(mbosTours.userId, principal.user.id)))
+      .limit(1);
+    tourRef = own ? own.id : undefined;
+  }
+  const tourFields = {
+    ...(p.dayEnd !== undefined ? { dayEnd: p.dayEnd } : {}),
+    ...(p.nightHaltCity !== undefined
+      ? { nightHaltCity: p.nightHaltCity?.trim() || null }
+      : {}),
+    ...(tourRef !== undefined ? { tourId: tourRef } : {}),
+  };
+
   /* The last close was the phone's, at home, rather than his. */
   const closedForHim = Boolean(sessions?.length && sessions[sessions.length - 1].outAt != null && sessions[sessions.length - 1].autoClosed);
 
@@ -8258,6 +8290,7 @@ async function handleAttendance(
       setupReady: p.setupReady ?? null,
       setupAcknowledgedAt: p.setupAcknowledgedAt ? new Date(p.setupAcknowledgedAt) : null,
       setupUnverified: p.setupUnverified ?? null,
+      ...tourFields,
       clientCreatedAt: new Date(item.clientCreatedAt),
       createdById: principal.user.id,
       updatedById: principal.user.id,
@@ -8371,6 +8404,7 @@ async function handleAttendance(
           ? { setupAcknowledgedAt: new Date(p.setupAcknowledgedAt) }
           : {}),
         ...(p.setupUnverified != null ? { setupUnverified: p.setupUnverified } : {}),
+        ...tourFields,
         updatedAt: new Date(),
         updatedById: principal.user.id,
       },
@@ -8783,6 +8817,30 @@ const tourSchema = z.object({
   purpose: z.string().max(500).nullish(),
   estimatedCostPaise: z.number().int().nonnegative().nullish(),
   notes: z.string().max(2000).nullish(),
+  /* Outstation mode (0407). Both optional: an older build sends neither. */
+  nights: z
+    .preprocess(
+      /* A handset column is TEXT; it may arrive as the JSON string. */
+      (v) => {
+        if (typeof v !== "string") return v;
+        try {
+          return JSON.parse(v);
+        } catch {
+          return undefined;
+        }
+      },
+      z
+        .array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), city: z.string().trim().min(1).max(120) }))
+        .max(60),
+    )
+    .nullish()
+    /* Nights the server cannot read cost the nights, never the tour. */
+    .catch(undefined),
+  travelMode: z.string().max(60).nullish(),
+});
+
+const tourUpdateSchema = z.object({
+  endedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
 /**
@@ -8795,6 +8853,7 @@ const tourSchema = z.object({
  * sends is what actually asks the office to decide it.
  */
 async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  if (item.op === "update") return handleTourUpdate(principal, item);
   const parsed = tourSchema.safeParse(item.payload);
   if (!parsed.success) return validationRejection(parsed.error);
   const p = parsed.data;
@@ -8817,6 +8876,8 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
       purpose: p.purpose ?? null,
       estimatedCostPaise: p.estimatedCostPaise ?? null,
       notes: p.notes ?? null,
+      nights: (p.nights ?? []).filter((n) => n.date >= p.startDate && n.date <= p.endDate),
+      travelMode: p.travelMode?.trim() || null,
       clientCreatedAt: new Date(item.clientCreatedAt),
       createdById: principal.user.id,
       updatedById: principal.user.id,
@@ -8831,6 +8892,63 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
   );
 
   return { kind: "accepted", value: { serverId: item.entityId } };
+}
+
+/**
+ * "BACK HOME, TOUR OVER" — the last day he was actually away, when he came
+ * home before the tour's end date. Only his own tour, and idempotent: the same
+ * date twice is one answer, and a later answer replaces an earlier one (he
+ * pressed it on the wrong day). From the day after `endedOn` the tour no
+ * longer covers him — the long day and the away-is-expected rule end with it.
+ */
+async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  const parsed = tourUpdateSchema.safeParse(item.payload);
+  if (!parsed.success) return validationRejection(parsed.error);
+  const { endedOn } = parsed.data;
+
+  const [tour] = await db
+    .select({
+      id: mbosTours.id,
+      userId: mbosTours.userId,
+      startDate: mbosTours.startDate,
+      endDate: mbosTours.endDate,
+      endedOn: mbosTours.endedOn,
+      cities: mbosTours.cities,
+    })
+    .from(mbosTours)
+    .where(eq(mbosTours.id, item.entityId))
+    .limit(1);
+  if (!tour) {
+    return { kind: "retry", message: "That tour has not reached the office yet. Ending it will be sent once it has." };
+  }
+  if (tour.userId !== principal.user.id) {
+    return { kind: "rejected", value: reject("not_permitted", "That tour is not yours to end.") };
+  }
+  if (endedOn < tour.startDate) {
+    return {
+      kind: "rejected",
+      value: reject("validation", "A tour cannot end before the day it started."),
+    };
+  }
+  /* Past the planned end is the planned end: the tour never covered it. */
+  const last = endedOn > tour.endDate ? tour.endDate : endedOn;
+  if (tour.endedOn === last) return { kind: "accepted", value: { serverId: tour.id } };
+
+  await db
+    .update(mbosTours)
+    .set({ endedOn: last, updatedAt: new Date(), updatedById: principal.user.id })
+    .where(eq(mbosTours.id, tour.id));
+
+  const where = tour.cities.length ? tour.cities.join(" → ") : "his tour";
+  await notifyManagers(
+    principal.user.id,
+    "Back home from a tour",
+    `${principal.user.name} is back home from ${where}. The tour ended on ${last}` +
+      (last < tour.endDate ? `, before the planned ${tour.endDate}.` : "."),
+    "/sales/journeys",
+  );
+
+  return { kind: "accepted", value: { serverId: tour.id } };
 }
 
 const territoryRequestSchema = z.object({

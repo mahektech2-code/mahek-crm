@@ -2292,6 +2292,31 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE positions ADD COLUMN speedMps REAL;`,
   ],
 
+  /*
+   * OUTSTATION MODE (Dec 2026). An approved tour is no longer a request on a
+   * list: on its dates the day may stay open to `tourMaxDayHours`, the base
+   * sheet is not asked and the punch-out asks how the day ends.
+   *
+   * `tours.nights` is `[{ date, city }]` — where he sleeps the night of each
+   * date — and `travelMode` the trip's mode key. `endedOn` is the office's
+   * copy of "back home early"; `advancePaise` the advance APPROVED (the
+   * approval's amount), as against `estimatedCostPaise`, the advance ASKED.
+   *
+   * `attendance_days.dayEnd` is how a tour day ended (`night_halt`,
+   * `overnight`, `home`), with the town he stayed in and the tour it belongs
+   * to — read back by Home for "Last night" and the closed day's strip.
+   * docs/agents/mbos-travel-punch-and-visits.md, "Outstation tours on the handset".
+   */
+  [
+    `ALTER TABLE tours ADD COLUMN nights TEXT NOT NULL DEFAULT '[]';`,
+    `ALTER TABLE tours ADD COLUMN travelMode TEXT;`,
+    `ALTER TABLE tours ADD COLUMN endedOn TEXT;`,
+    `ALTER TABLE tours ADD COLUMN advancePaise INTEGER;`,
+    `ALTER TABLE attendance_days ADD COLUMN dayEnd TEXT;`,
+    `ALTER TABLE attendance_days ADD COLUMN nightHaltCity TEXT;`,
+    `ALTER TABLE attendance_days ADD COLUMN tourId TEXT;`,
+  ],
+
 ];
 
 /**
