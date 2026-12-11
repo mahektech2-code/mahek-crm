@@ -1486,7 +1486,7 @@ function MenuCell({
               {next.short ?? next.l}
             </Button>
           ) : null}
-          {items.length ? <RowMenu items={items} heading={row.title ? { title: row.title, sub: row.ref } : undefined} /> : null}
+          {items.length ? <RowMenu items={items} heading={row.title ? { title: row.title, sub: [row.ref, row.refParty].filter(Boolean).join(" · ") || undefined } : undefined} /> : null}
         </span>
       </Td>
     );

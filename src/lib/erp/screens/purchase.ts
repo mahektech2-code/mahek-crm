@@ -2837,7 +2837,9 @@ const register: ScreenModule = {
           ],
           title: r.item,
           record: money ? billRecord(p, purchaseStage(p), r.by) : undefined,
-          ref: `PR-${p.prNumber} · ${r.supplier}`,
+          /* The supplier's invoice number once the bill is recorded; until then the PR. */
+          ref: p.billNumber ? `Invoice ${p.billNumber}` : `PR-${p.prNumber}`,
+          refParty: r.supplier,
           header: `Lot ${p.lotNo} · ${r.godown}`,
           fields: [
             { l: "Party code", v: r.partyCode ?? "—" },
