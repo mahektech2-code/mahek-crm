@@ -15694,6 +15694,10 @@ export const erpMoneyTxns = pgTable(
     /** UTR, cheque number or slip — what a bank line is matched on. */
     reference: text("reference"),
     category: text("category"),
+    /** Narrower than the category, picked from the Masters list "Expense subcategory" (`Category=Subcategory`). Null: none chosen. */
+    subcategory: text("subcategory"),
+    /** The HRMS department the expense is for (`employees.department`). Null: not asked, which is every row before the Add expense form asked it. */
+    department: text("department"),
     payee: text("payee"),
     invoiceNo: text("invoice_no"),
     description: text("description"),
