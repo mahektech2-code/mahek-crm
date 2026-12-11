@@ -113,7 +113,8 @@ async function liveData(fc: FactoryCtx): Promise<FactoryData> {
 /** Where a refusal from the ERP points the worker back to. */
 const STEP_OF: Record<Proc, Record<string, string>> = {
   mixing: { default: "materials" },
-  filling: { cans: "count", sfgLot: "sfg", canUse: "pack", default: "count" },
+  /* Lot, product and cans are all on "Is this correct?" now — an older page has that step too. */
+  filling: { default: "identify" },
   packing: { boxes: "boxes", lot: "fglot", cans: "fglot", default: "boxes" },
   dispatch: { default: "load" },
 };
@@ -324,7 +325,8 @@ async function postFilling(fc: FactoryCtx, sub: Submission, live: FactoryData, t
   const at = clock12(nowHM());
   return {
     kind: "done", key: sub.key, task: t.id, proc: "filling",
-    rows: [["New lot", lot], ["Good " + unit, nf(good)], ["Damaged", nf(rej)], ["Base liquid used", nf(filled * k.l) + " L"]],
+    /* Damaged cans are only asked by an older page now, so the row shows only when there are some. */
+    rows: [["New lot", lot], ["Good " + unit, nf(good)], ...(rej ? [["Damaged", nf(rej)] as [string, string]] : []), ["Base liquid used", nf(filled * k.l) + " L"]],
     label: { code: lot, name: k.n + " " + k.size, meta: nf(good) + " " + unit + " · " + at },
     msg: nf(good) + " good " + unit + " are now in stock. Stick this label on the pallet.",
   };
@@ -503,6 +505,8 @@ async function finish(fc: FactoryCtx, sub: Submission, live: FactoryData, t: Tas
   if (isLorryTask(t)) Object.assign(extra, { lorry: t.item, orders: live.lorries?.[t.item!]?.orders ?? 0 });
   else if (t.proc === "dispatch") Object.assign(extra, { loads: d.loads, checks: d.checks, photoId: d.photoId ?? null, order: orderNoOf(t.order!) });
   if (t.proc === "filling" && d.sku !== t.item) extra.sizeChangedFrom = t.item;
+  /* What the filling app named for packing: the box the cans go into, and the oldest empty cans it took. Kept for the head to read; the ERP fill took no boxes. */
+  if (t.proc === "filling") Object.assign(extra, { emptyCanLot: d.pm ?? null, packBox: d.fbox ?? null });
   if (t.proc === "mixing" && d.ownRecipe) extra.ownRecipe = true;
 
   await db.transaction(async (tx) => {

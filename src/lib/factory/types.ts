@@ -55,6 +55,8 @@ export type FgSku = {
 };
 /** `empty`: empty boxes one box takes (the ERP's empty_boxes_required); absent from an older server, read as 1. */
 export type BoxSku = { sku: string; cpb: number; batch: number; type: string; empty?: number };
+/** One raw-material lot of a box type at the godown; `first` is the day it first came in, "YYYY-MM-DD" — the order the ERP draws empty boxes down in. */
+export type BoxLot = { code: string; avail: number; first: string };
 export type OrderLine = { sku: string; label: string; qty: number; unit: string; alloc: [string, number][] };
 export type Order = { cust: string; city: string; vehicle: string; trans: string; blocked?: string; lines: OrderLine[] };
 
@@ -69,7 +71,7 @@ export type Lot = {
   status: LotStatus;
   damaged?: boolean;
   order?: string;
-  /** SFG and FG lots: the day its newest entry was made (mixed, or filled), "YYYY-MM-DD". */
+  /** SFG and FG lots: the day its newest entry was made (mixed, or filled), "YYYY-MM-DD". Empty-can lots: the day the lot first came in. */
   made?: string;
 };
 
@@ -127,6 +129,8 @@ export type FactoryData = {
   lorries?: Record<string, Lorry>;
   /** Empty boxes at this godown, by box SKU — null where the ERP does not count that box type. Absent from an older server. */
   emptyBoxes?: Record<string, number | null>;
+  /** Empty-box lots at this godown, by box SKU, oldest first. Absent from an older server. */
+  boxLots?: Record<string, BoxLot[]>;
   tasks: Task[];
   review: ReviewItem[];
   audit: AuditRow[];
@@ -157,6 +161,8 @@ export type Draft = {
   pm?: string | null;
   pmManual?: boolean;
   filled?: number | null;
+  /** A filling's empty boxes for packing: the box SKU the cans go into. The count and the lot are worked out (`fillBoxPlan`), never typed. Shown to the worker and the review; the ERP fill takes no boxes. */
+  fbox?: string | null;
   rej?: number;
   rejR?: string | null;
   box?: string;
@@ -228,7 +234,12 @@ export const CHECK_ITEMS: [string, string][] = [
 export const STEPS: Record<Proc, string[]> = {
   /* No "How much was made" step: the materials already match the sheet drum by drum, so what was made is what was poured. "output" stays a step key only so a draft from an older page still reads. */
   mixing: ["identify", "team", "materials", "review"],
-  filling: ["identify", "team", "sfg", "pack", "count", "review"],
+  /* Dec 2026: the base liquid, the product and the cans are chosen before the
+     job opens (or on "Is this correct?" for a given task), and empty cans and
+     boxes are taken oldest first, so the scan-the-liquid, can-size,
+     scan-the-cans and count steps went. "sfg", "pack" and "count" stay step
+     keys only so a draft from an older page still reads. */
+  filling: ["identify", "team", "fbox", "review"],
   packing: ["identify", "team", "fglot", "boxes", "review"],
   dispatch: ["order", "load", "checklist", "team", "review"],
 };

@@ -31,6 +31,10 @@ import {
   startsOwnFill,
   fillFromLot,
   fillStartQty,
+  fillableLots,
+  fifoCanLot,
+  fillBoxOptions,
+  fillBoxPlan,
   FILL_FROM_LOT_MAX,
   shortDay,
   skuPackLine,
@@ -57,7 +61,7 @@ import {
   type ScanPurpose,
   type ScanResult,
 } from "@/lib/factory/rules";
-import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, REJ, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team, type LtField, type LtLot } from "@/lib/factory/types";
+import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team, type LtField, type LtLot } from "@/lib/factory/types";
 import { clock12, clockText, dayLine, hhmm } from "@/lib/factory/time";
 import { distanceWords, judgeReach, nearestFirst, pinsOfGodowns, reachMatches } from "@/lib/factory/reach-rules";
 import type { RtGroup } from "@/lib/factory/types";
@@ -3075,7 +3079,15 @@ export class FactoryApp extends Component<Props, State> {
     const team = JSON.parse(JSON.stringify(t.team)) as Team;
     const d: Draft = { team, down: null, downR: null, downMin: null };
     if (t.proc === "mixing") Object.assign(d, { batches: t.batches ?? 1, rm: (db.sfg[t.item!]?.recipe ?? []).map((r) => ({ item: r[0], per: r[1], lot: null, qty: null })), out: null });
-    if (t.proc === "filling") Object.assign(d, { sku: t.item, sfg: null, pm: null, filled: null, rej: 0, rejR: null });
+    if (t.proc === "filling") {
+      /* Everything a filling asks is chosen before the job opens, or on "Is
+         this correct?": the tank the sheet names (or the one scanned), the
+         count given, and the oldest empty cans and boxes here — nothing on the
+         floor to scan for those. The machine-stop and damaged questions went
+         with the count step. */
+      const sheetLot = t.sfg && fillFromLot(this.state.me!, db, t.sfg)?.ok ? t.sfg : null;
+      Object.assign(d, { sku: t.item, sfg: sheetLot, pm: fifoCanLot(db, db.sku[t.item!]?.pm), filled: t.target ?? null, fbox: fillBoxOptions(db, t.item)[0] ?? null, rej: 0, rejR: null, down: false });
+    }
     if (t.proc === "packing") Object.assign(d, { box: t.item, fg: [], boxes: null });
     if (isLorryTask(t)) d.lorry = t.item;
     else if (t.proc === "dispatch") Object.assign(d, { loads: {}, checks: {}, photo: null, photoId: null });
@@ -3114,10 +3126,12 @@ export class FactoryApp extends Component<Props, State> {
     if (t.proc === "filling") {
       const k = db.sku[d.sku!], u = k.kind === "drum" ? "drums" : "cans";
       R("Base liquid · " + d.sfg, nf((d.filled ?? 0) * k.l) + " L");
-      R("Empty " + u + " · " + d.pm, nf(d.filled));
+      if (k.pm) R("Empty " + u + " · " + (d.pm ?? "—"), nf(d.filled));
       R("Filled", nf(d.filled) + " " + u);
-      R("Damaged", nf(d.rej) + (d.rej ? " · " + d.rejR : ""));
-      R("Good " + u, nf((d.filled ?? 0) - (d.rej ?? 0)));
+      /* Only a draft from an older page still carries damaged cans. */
+      if (d.rej) R("Damaged", nf(d.rej) + " · " + d.rejR);
+      const plan = fillBoxPlan(db, d.fbox, d.filled ?? 0);
+      if (plan) R("Empty boxes for packing" + (plan.lot ? " · " + plan.lot : ""), nf(plan.boxes));
       if (d.sku !== t.item) rv.warns.push(msg("Size changed from the task sheet (" + db.sku[t.item!].size + " → " + k.size + ").", "warn"));
       if (d.sfgManual || d.pmManual) rv.warns.push(msg("You picked a lot from photos. Your supervisor will check it.", "warn"));
     }
@@ -3146,7 +3160,9 @@ export class FactoryApp extends Component<Props, State> {
     if (d.down) R("Machine stopped", d.downMin + " " + T.minutes + " · " + d.downR);
     const tm = d.team;
     rv.team = (
-      [["Responsible", tm.owner], ["Operator", tm.op], ["Helpers", tm.helpers], ["Checked by", tm.ver]] as [string, string | string[] | null][]
+      (t.proc === "filling"
+        ? [["Refill", tm.owner], ["Machine operator", tm.op], ["Helper", tm.helpers], ...(tm.ver ? [["Checked by", tm.ver]] : [])]
+        : [["Responsible", tm.owner], ["Operator", tm.op], ["Helpers", tm.helpers], ["Checked by", tm.ver]]) as [string, string | string[] | null][]
     ).map(([l, v]) => ({ l, v: Array.isArray(v) ? (v.length ? v.map((x) => this.name(x)).join(", ") : "None") : v ? this.name(v) : "—" })).concat([{ l: "Saved by", v: this.state.me!.n }]);
     if (!tm.helpers.length) rv.warns.push(msg("No helper added. If someone helped you, add them in Team.", "info"));
     rv.key = "Tapping again is safe. This work is saved only once.";
@@ -3766,6 +3782,11 @@ export class FactoryApp extends Component<Props, State> {
     const typed = sc.typed ?? "", ready = !!typed.trim();
     const noCam = st.cam === "none" || st.cam === "denied";
     const lr = P === "lr";
+    /* A tank typed rather than scanned: the base liquid he can fill from here,
+       oldest first, narrowed as he types — he picks it instead of copying the
+       code letter by letter. In a job, only the base its product is made of. */
+    const base = P === "sfg" && st.flow?.d.sku ? db?.sku[st.flow.d.sku]?.sfg : undefined;
+    const tanks = (P === "fill" || P === "sfg") && db && st.me ? fillableLots(st.me, db, typed, base) : [];
     return (
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px", padding: "14px 16px 18px 16px" }}>
         {noCam && <div style={{ padding: "10px 12px", borderRadius: "12px", background: "rgba(255,231,168,0.12)", color: "#FFE7A8", fontSize: "14px", lineHeight: "20px" }}>{st.cam === "denied" ? T.camOffType : T.noCamType}</div>}
@@ -3787,6 +3808,16 @@ export class FactoryApp extends Component<Props, State> {
           hint=<div style={{ fontSize: "13px", lineHeight: "18px", color: "#9BA3B2" }}>{lr ? T.typeLrEg : T.typeEg}</div>
           button={(ready) => ({ style: { width: "100%", height: "56px", marginTop: "6px", border: "none", borderRadius: "14px", background: ready ? "#C6FF34" : "rgba(255,255,255,0.12)", color: ready ? "#0E1016" : "#9BA3B2", fontSize: "17px", fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", cursor: ready ? "pointer" : "default" }, content: <>{ic("enterKey", 20, ready ? "#0E1016" : "#9BA3B2")}{lr ? T.checkLr : T.checkCode}</> })}
         />
+        )}
+        {(P === "fill" || P === "sfg") && (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginTop: "6px" }}>
+              <span style={{ fontSize: "15px", fontWeight: 700 }}>Base liquid you can fill from</span>
+              <span style={{ fontSize: "13px", color: "#C2C8D2" }}>{tanks.length + (tanks.length === 1 ? " lot" : " lots")}</span>
+            </div>
+            {tanks.map((l) => this.lotPick(l, () => this.intake(l.code)))}
+            {!tanks.length && <div style={{ fontSize: "14px", lineHeight: "20px", color: "#C2C8D2" }}>{typed.trim() ? "No base liquid here matches " + typed.trim() + "." : "No base liquid here is ready to fill. Ask your supervisor."}</div>}
+          </>
         )}
         <button onClick={() => this.scanInstead()} style={{ width: "100%", height: "54px", border: "1.5px solid rgba(255,255,255,0.28)", background: "transparent", borderRadius: "14px", color: "#FFFFFF", fontSize: "16px", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", cursor: "pointer" }}>{ic(st.cam === "denied" ? "camOn" : "scanFrame", 22, "#FFFFFF")}{st.cam === "denied" ? T.camOn : T.scanInstead}</button>
         {labels.length > 0 && (
@@ -3968,21 +3999,24 @@ export class FactoryApp extends Component<Props, State> {
     const st = this.state, T = this.T(), f = st.flow!, t = f.task, d = f.d, db = this.db();
     if (st.lorry.on && isLorryTask(t)) return this.renderLorryOn();
     const steps = stepsOf(t);
-    const key = steps[f.step];
+    /* A draft saved on an older page can sit past the last step a job has now. */
+    const at = Math.min(f.step, steps.length - 1);
+    const key = steps[at];
     const li = this.li();
+    const stepTitle = (t.proc === "filling" && key === "identify" ? STEP_T.fillok : STEP_T[key])[li];
     const block = stepCheck(db, t, d, key);
     const back = () => {
-      if (f.step === 0) {
+      if (at === 0) {
         if (t.id.startsWith(NEW_LORRY)) return this.setState({ flow: null });
         this.setState({ flow: null, drafts: { ...st.drafts, [t.id]: f } });
         this.toast("Saved on this phone. Tap Continue to come back.");
-      } else this.setState({ flow: { ...f, step: f.step - 1 } });
+      } else this.setState({ flow: { ...f, step: at - 1 } });
     };
     const next = () => {
       if (block) return this.toast(block, "warn");
       if (key === "load" && t.id.startsWith(NEW_LORRY)) return this.toast("Scan a box or lot label first.", "warn");
       if (key === "review") return void this.submit();
-      const flow = { ...f, step: f.step + 1 };
+      const flow = { ...f, step: at + 1 };
       this.setState({ flow, drafts: { ...st.drafts, [t.id]: flow } });
     };
     const say: Record<string, string> = {
@@ -3990,7 +4024,8 @@ export class FactoryApp extends Component<Props, State> {
       team: STEP_T.team[li],
       materials: STEP_T.materials[li] + ". " + (d.rm ?? []).map((r) => db.rm[r.item]?.n + " " + nf(r.per * (d.batches ?? 1)) + " L").join(", "),
     };
-    const listen = () => this.speak(key === "review" ? this.readBack(f) : say[key] || STEP_T[key][li]);
+    if (t.proc === "filling") say.identify = stepTitle + " " + this.readBack(f);
+    const listen = () => this.speak(key === "review" ? this.readBack(f) : say[key] || stepTitle);
     const nextL = key === "review" ? T.submit : key === "identify" ? T.yes : T.next;
     return (
       <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "#F7F8FA" }}>
@@ -4004,18 +4039,19 @@ export class FactoryApp extends Component<Props, State> {
             <button onClick={listen} style={{ height: "44px", padding: "0 14px", borderRadius: "22px", border: "1px solid #DDD2FF", background: "#F1ECFF", color: "#5223E0", fontSize: "15px", fontWeight: 700, display: "flex", gap: "6px", alignItems: "center", cursor: "pointer", flex: "none" }}>{ic("speaker", 20)}{T.listen}</button>
           </div>
           <div style={{ display: "flex", gap: "5px", marginTop: "12px" }}>
-            {steps.map((k, i) => <span key={k} style={{ flex: 1, height: "6px", borderRadius: "3px", background: i < f.step ? "#1A1E28" : i === f.step ? "#6835FB" : "#DDE1E8" }} />)}
+            {steps.map((k, i) => <span key={k} style={{ flex: 1, height: "6px", borderRadius: "3px", background: i < at ? "#1A1E28" : i === at ? "#6835FB" : "#DDE1E8" }} />)}
           </div>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", marginTop: "10px" }}>
-            <span style={{ fontSize: "23px", lineHeight: "28px", fontWeight: 700 }}>{STEP_T[key][li]}</span>
-            <span style={{ fontSize: "13px", color: "#6B7385", whiteSpace: "nowrap" }}>{f.step + 1 + " / " + steps.length}</span>
+            <span style={{ fontSize: "23px", lineHeight: "28px", fontWeight: 700 }}>{stepTitle}</span>
+            <span style={{ fontSize: "13px", color: "#6B7385", whiteSpace: "nowrap" }}>{at + 1 + " / " + steps.length}</span>
           </div>
         </div>
         <div className="fx-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 16px 20px 16px", display: "flex", flexDirection: "column", gap: "12px" }}>
           {key === "identify" && this.stepIdentify(t, d)}
           {key === "team" && this.stepTeam(t, d)}
           {key === "review" && this.stepReview(f)}
-          {key !== "identify" && key !== "team" && key !== "review" && (key === "load" && isLorryTask(t) ? this.stepLorry(t) : this.stepForm(key, t, d))}
+          {key === "fbox" && this.stepFillBox(d)}
+          {key !== "identify" && key !== "team" && key !== "review" && key !== "fbox" && (key === "load" && isLorryTask(t) ? this.stepLorry(t) : this.stepForm(key, t, d))}
         </div>
         <div style={{ flex: "none", background: "#FFFFFF", borderTop: "1px solid #EDEFF3", padding: "10px 16px 16px 16px" }}>
           {block && <div style={{ fontSize: "14px", lineHeight: "20px", color: "#8A5C05", fontWeight: 600, marginBottom: "8px", textAlign: "center" }}>{block}</div>}
@@ -4034,6 +4070,7 @@ export class FactoryApp extends Component<Props, State> {
   }
 
   stepIdentify(t: Task, d?: Draft): ReactNode {
+    if (t.proc === "filling" && d) return this.stepFillConfirm(d);
     const T = this.T(), db = this.db();
     let chips: string[] = [], rows: { l: string; v: string; c: string }[] = [], rowsTitle = "";
     let own = false, mixLines: { item: string; per: number }[] = [];
@@ -4111,19 +4148,176 @@ export class FactoryApp extends Component<Props, State> {
     );
   }
 
+  /** Rows on a white card, label left and figure right — the review's own look. */
+  factRows(rows: { l: string; v: ReactNode; act?: { l: string; run: () => void } }[]): ReactNode {
+    return (
+      <div style={{ ...card, padding: "2px 16px" }}>
+        {rows.map((r, i) => (
+          <div key={r.l} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "12px 0", borderTop: i ? "1px solid #F3F4F7" : "none" }}>
+            <span style={{ flex: 1, fontSize: "15px", color: "#3D4453" }}>{r.l}</span>
+            <span style={{ fontSize: "17px", fontWeight: 700, textAlign: "right" }}>{r.v}</span>
+            {r.act && <button onClick={r.act.run} style={{ height: "40px", padding: "0 4px", border: "none", background: "transparent", color: "#5223E0", fontSize: "15px", fontWeight: 700, cursor: "pointer", flex: "none" }}>{r.act.l}</button>}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  /**
+   * "Is this correct?" for a filling: everything chosen, on one card, before
+   * the team is asked. A given task with no tank yet picks it here, oldest
+   * first; the cans can still change; the empty cans are the oldest lot here,
+   * shown and never scanned.
+   */
+  stepFillConfirm(d: Draft): ReactNode {
+    const db = this.db(), me = this.state.me!;
+    const k = d.sku ? db.sku[d.sku] : undefined;
+    if (!k) return null;
+    const unit = k.kind === "drum" ? "drums" : "cans";
+    const lot = d.sfg ? db.lots[d.sfg] : undefined;
+    const sf = db.sfg[k.sfg];
+    const most = lot ? Math.max(1, Math.min(FILL_FROM_LOT_MAX, Math.floor(lot.avail / k.l))) : FILL_FROM_LOT_MAX;
+    const setCans = (v: number) => this.setD((z) => { z.filled = Math.max(1, Math.min(most, Math.round(v))); });
+    const lots = lot ? [] : fillableLots(me, db, "", k.sfg);
+    const plan = fillBoxPlan(db, d.fbox, d.filled ?? 0);
+    return (
+      <>
+        <div style={{ fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}>Read it once. If anything is wrong, change it here or tap Back.</div>
+        <div style={{ ...card, padding: "14px", display: "flex", gap: "14px", alignItems: "center" }}>
+          <span style={artWell(72, 16)}>{art(k.kind, k.pm ? k.col : "#9BA3B2", k.tag, 56)}</span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: "block", fontSize: "19px", lineHeight: "24px", fontWeight: 700 }}>{k.n + " " + k.size}</span>
+            <span style={{ display: "block", fontSize: "14px", color: "#6B7385", marginTop: "2px" }}>{nf(d.filled) + " " + unit}</span>
+          </span>
+        </div>
+        {lot ? (
+          this.factRows([
+            { l: "Base liquid", v: sf?.n ?? lotName(db, lot) },
+            { l: "Lot code", v: <span style={{ ...mono, fontSize: "15px" }}>{lot.code}</span>, act: { l: "Change", run: () => this.openScan("sfg") } },
+            { l: "Base liquid used", v: nf((d.filled ?? 0) * k.l) + " of " + nf(lot.avail) + " L" },
+            { l: "Can size", v: k.size },
+          ])
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div style={{ fontSize: "15px", fontWeight: 700 }}>{"Pick the " + (sf?.short ?? "") + " base liquid"}</div>
+            {lots.map((l) => this.lotPick(l, () => this.setD((z) => { z.sfg = l.code; z.sfgManual = false; })))}
+            {!lots.length && <MsgBox m={msg("No " + (sf?.n ?? "base liquid") + " here is ready to fill. Ask your supervisor.", "warn")} />}
+            <button onClick={() => this.openScan("sfg")} style={btn("s", 54)}>{ic("scanFrame", 22)}Scan the tank label</button>
+          </div>
+        )}
+        {this.fieldEl({
+          l: unit === "drums" ? "Drums to fill" : "Cans to fill",
+          v: d.filled ?? null,
+          unit,
+          open: () => this.openKp({ l: "How many " + unit + "?", unit, v: d.filled, max: most, maxL: lot ? "This lot fills " + nf(most) + " " + unit + " at most." : undefined, set: setCans }),
+          step: true,
+          minus: () => setCans((d.filled ?? 1) - 1),
+          plus: () => setCans((d.filled ?? 0) + 1),
+        })}
+        {k.pm && this.factRows([
+          { l: "Empty " + unit, v: "Oldest first" },
+          { l: "From lot", v: d.pm ? <span style={{ ...mono, fontSize: "15px" }}>{d.pm}</span> : "None here" },
+        ])}
+        {plan && plan.boxes > 0 && this.factRows([{ l: "Boxes for packing", v: nf(plan.boxes) + (plan.boxes === 1 ? " box of " : " boxes of ") + plan.cpb }])}
+        {k.pm && <MsgBox m={msg("Empty " + unit + " have no label to scan. The app takes the oldest stock first.", "info")} />}
+      </>
+    );
+  }
+
+  /** One base-liquid lot to pick: name, code, where and when, and what is left. */
+  lotPick(l: Lot, pick: () => void): ReactNode {
+    const db = this.db(), sf = db.sfg[l.item];
+    return (
+      <button key={l.code} onClick={pick} style={{ display: "flex", alignItems: "center", gap: "12px", width: "100%", textAlign: "left", padding: "12px 14px", background: "#FFFFFF", border: "1px solid #DDE1E8", borderRadius: "16px", cursor: "pointer", color: "#1A1E28" }}>
+        <span style={{ width: "10px", height: "40px", borderRadius: "5px", background: sf?.col ?? "#2B5CBF", flex: "none" }} />
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontSize: "16px", fontWeight: 700 }}>{sf?.n ?? l.item}</span>
+          <span style={{ display: "block", ...mono, fontSize: "13px", color: "#3D4453", marginTop: "2px" }}>{l.code}</span>
+          {l.made && <span style={{ display: "block", fontSize: "13px", color: "#6B7385", marginTop: "2px" }}>{"Made " + shortDay(l.made)}</span>}
+        </span>
+        <span style={{ textAlign: "right", flex: "none" }}>
+          <span style={{ display: "block", fontSize: "18px", fontWeight: 700 }}>{nf(l.avail) + " L"}</span>
+          <span style={{ display: "block", fontSize: "12px", color: "#6B7385" }}>available</span>
+        </span>
+      </button>
+    );
+  }
+
+  /**
+   * A filling's empty boxes for packing: the box the cans go into, how many
+   * boxes that is (it follows the cans) and the oldest lot of that box here.
+   * Nothing is typed or scanned. The ERP fill takes no boxes — packing draws
+   * them, oldest first, which is why this lot is the one named.
+   */
+  stepFillBox(d: Draft): ReactNode {
+    const db = this.db();
+    const k = d.sku ? db.sku[d.sku] : undefined;
+    if (!k) return null;
+    const opts = fillBoxOptions(db, d.sku);
+    if (!opts.length) return <MsgBox m={msg(k.kind === "drum" ? "Drums are not boxed. Nothing to do here — tap Next." : "This product is sold loose. No boxes are needed — tap Next.", "info")} />;
+    const pick = d.fbox && opts.includes(d.fbox) ? d.fbox : opts[0];
+    const plan = fillBoxPlan(db, pick, d.filled ?? 0)!;
+    const b = db.box[pick];
+    return (
+      <>
+        <div style={{ ...card, padding: "14px", display: "flex", gap: "14px", alignItems: "center" }}>
+          <span style={artWell(64, 16)}>{art("box", k.col, b.cpb + "×" + k.tag, 48)}</span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>Box category</span>
+            <span style={{ display: "block", fontSize: "18px", lineHeight: "23px", fontWeight: 700 }}>{k.n + " " + k.size}</span>
+            <span style={{ display: "block", fontSize: "14px", color: "#3D4453", marginTop: "2px" }}>{"Box of " + b.cpb + " " + (k.kind === "drum" ? "drums" : "cans") + (b.type ? " · " + b.type : "")}</span>
+          </span>
+        </div>
+        {opts.length > 1 && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(" + Math.min(3, opts.length) + ",minmax(0,1fr))", gap: "8px" }}>
+            {opts.map((o) => (
+              <button key={o} onClick={() => this.setD((z) => { z.fbox = o; })} aria-pressed={o === pick} style={{ height: "54px", borderRadius: "14px", border: o === pick ? "3px solid #6835FB" : "1px solid #DDE1E8", background: o === pick ? "#F7F4FF" : "#FFFFFF", fontSize: "15px", fontWeight: 700, color: "#1A1E28", cursor: "pointer" }}>{db.box[o].cpb + " / box"}</button>
+            ))}
+          </div>
+        )}
+        <div style={{ ...card, padding: "14px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px" }}>
+            <span style={{ fontSize: "15px", fontWeight: 700 }}>Number of boxes</span>
+            <span style={{ fontSize: "13px", fontWeight: 600, color: "#1D7A45", background: "#E9F5EE", padding: "3px 10px", borderRadius: "12px" }}>Worked out</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "baseline", gap: "8px", marginTop: "8px" }}>
+            <span style={{ fontSize: "40px", lineHeight: "44px", fontWeight: 700 }}>{nf(plan.boxes)}</span>
+            <span style={{ fontSize: "16px", color: "#3D4453" }}>boxes</span>
+          </div>
+          <div style={{ fontSize: "14px", lineHeight: "20px", color: "#6B7385", marginTop: "4px" }}>{nf(d.filled) + " ÷ " + plan.cpb + " per box" + (plan.loose ? ", " + nf(plan.loose) + " left over" : "") + ". It changes when the cans change."}</div>
+        </div>
+        {this.factRows([
+          { l: "Box lot", v: plan.lot ? <span style={{ ...mono, fontSize: "15px" }}>{plan.lot}</span> : plan.have == null ? "Not counted" : "None here" },
+          { l: "Picked by", v: "Oldest first" },
+          ...(plan.lotLeft != null ? [{ l: "Boxes left in this lot", v: nf(plan.lotLeft) }] : []),
+        ])}
+        {plan.have != null && plan.need > plan.have
+          ? <MsgBox m={msg("Only " + nf(plan.have) + " empty boxes here; packing needs " + nf(plan.need) + ". Tell your supervisor.", "warn")} />
+          : <MsgBox m={msg("Empty boxes go first in, first out. Nothing to scan here.", "ok")} />}
+      </>
+    );
+  }
+
   stepTeam(t: Task, d: Draft): ReactNode {
     const T = this.T(), me = this.state.me!;
     const pick = (role: PeopleSheet["role"], multi: boolean) =>
       this.setState({ sheet: { type: "people", role, multi, sel: multi ? (d.team.helpers || []).slice() : [d.team[role as "owner"]].filter(Boolean) as string[], area: t.proc } });
-    const G: [PeopleSheet["role"], string, boolean, boolean][] = [["owner", "In charge", false, true], ["op", t.proc === "dispatch" ? "Lead loader" : "Machine operator", false, true], ["helpers", "Helpers", true, false], ["ver", "Checked by (optional)", false, false]];
+    /* A filling names who does what at the machine: the refill, the cap and inner, and the helpers — three roles, no "in charge". */
+    const fill = t.proc === "filling";
+    const G: [PeopleSheet["role"], string, boolean, boolean, string?][] = fill
+      ? [["owner", "Refill", false, true, "Who is doing the refill"], ["op", "Machine operator", false, true, "Who fixes the cap and the inner"], ["helpers", "Helper", true, false, "Add one or more"]]
+      : [["owner", "In charge", false, true], ["op", t.proc === "dispatch" ? "Lead loader" : "Machine operator", false, true], ["helpers", "Helpers", true, false], ["ver", "Checked by (optional)", false, false]];
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-        {G.map(([k, l, multi, req]) => {
+        {G.map(([k, l, multi, req, hint]) => {
           const ids = k === "helpers" ? d.team.helpers : ([d.team[k as "owner"]].filter(Boolean) as string[]);
           return (
             <button key={k} onClick={() => pick(k, multi)} style={{ background: "#FFFFFF", border: "1px solid " + (req && !ids.length ? "#F6CFCF" : "#DDE1E8"), borderRadius: "18px", padding: "14px", textAlign: "left", cursor: "pointer", display: "block", width: "100%" }}>
               <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453" }}>{l}</span>
+                <span>
+                  <span style={{ display: "block", fontSize: "14px", fontWeight: 700, color: "#3D4453" }}>{l}</span>
+                  {hint && <span style={{ display: "block", fontSize: "13px", color: "#6B7385", marginTop: "1px" }}>{hint}</span>}
+                </span>
                 <span style={{ fontSize: "15px", fontWeight: 700, color: "#5223E0" }}>{T.change}</span>
               </span>
               <span style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
@@ -4222,37 +4416,6 @@ export class FactoryApp extends Component<Props, State> {
       info.push(infoCard("Expected", nf(exp) + " L"), infoCard("Materials poured", nf(inp) + " L"), infoCard("Difference", d.out ? (dev >= 0 ? "+" : "") + dev.toFixed(1) + "%" : "—", over), infoCard("Allowed", "±" + sf.tol + "%"));
       if (over) msgs.push(msg("This is more or less than normal. You can send it. Your supervisor will check it.", "warn"));
       else if (d.out) msgs.push(msg("This is normal.", "ok"));
-      down = true;
-    }
-    if (key === "sfg") {
-      const k = db.sku[d.sku!];
-      const kept = !!d.fromLot && d.sfg === d.fromLot;
-      sub = kept ? "You scanned this tank to start the job." : t.sfg ? "Scan the tank you fill from. It should be " + t.sfg + "." : "Scan the " + (db.sfg[k.sfg]?.short ?? "") + " base tank you fill from.";
-      lots.push({ art: art("tank", db.sfg[k.sfg]?.col, db.sfg[k.sfg]?.short, 52), name: db.sfg[k.sfg]?.n ?? "", need: "Needed: about " + nf((t.target ?? 0) * k.l) + " L", lot: d.sfg ?? null, manual: d.sfgManual, scan: () => this.openScan("sfg"), done: !!d.sfg, ...(kept ? { swapL: "Scan a different tank" } : {}) });
-    }
-    if (key === "pack") {
-      const base = db.sku[t.item!].sfg;
-      const opts = Object.keys(db.sku).filter((k) => db.sku[k].sfg === base && db.sku[k].n === db.sku[t.item!].n);
-      tiles.push({
-        title: "Which size are you filling?", cols: Math.min(3, opts.length),
-        items: opts.map((k) => ({ l: db.sku[k].size, sub: k === t.item ? "On task sheet" : "Not on sheet", art: art(db.sku[k].kind, db.sku[k].col, db.sku[k].tag, 60), pick: () => this.setD((z) => { if (z.sku !== k) { z.sku = k; z.pm = null; } }), style: { padding: "10px 6px", borderRadius: "16px", border: d.sku === k ? "3px solid #6835FB" : "1px solid #DDE1E8", background: d.sku === k ? "#F7F4FF" : "#FFFFFF", cursor: "pointer" } })),
-      });
-      if (d.sku !== t.item) msgs.push(msg("Your work sheet says " + db.sku[t.item!].size + ". Change it only if your supervisor tells you.", "warn"));
-      const k = db.sku[d.sku!];
-      lots.push({ art: art(k.kind, "#9BA3B2", k.tag, 52), name: db.pm[k.pm] ?? "Empty " + k.kind + "s", need: "Needed: " + nf(t.target) + " pcs", lot: d.pm ?? null, manual: d.pmManual, scan: () => this.openScan("pm"), done: !!d.pm });
-    }
-    if (key === "count") {
-      const k = db.sku[d.sku!];
-      const unit = k.kind === "drum" ? "drums" : "cans";
-      const sfgL = db.lots[d.sfg!]?.avail ?? 0, pmN = db.lots[d.pm!]?.avail ?? 0;
-      fields.push(
-        { l: unit === "drums" ? "Drums filled" : "Cans filled", v: d.filled ?? null, unit, open: () => this.openKp({ l: "How many " + unit + " did you fill?", unit, v: d.filled, max: Math.min(pmN, Math.floor(sfgL / k.l)), maxL: "Not enough base liquid or empty " + unit + " for that many", quick: [{ l: "Target " + nf(t.target), v: t.target ?? 0 }], set: (v) => this.setD((z) => { z.filled = v; }) }), sub: "Count every " + unit.slice(0, -1) + " you filled — good and bad." },
-        { l: "Bad / damaged", v: d.rej ?? 0, unit, open: () => this.openKp({ l: "How many are bad?", unit, v: d.rej, max: d.filled || 0, maxL: "Cannot be more than filled", quick: [{ l: "None", v: 0 }], allowZero: true, set: (v) => this.setD((z) => { z.rej = v; if (!v) z.rejR = null; }) }), step: true, minus: () => this.setD((z) => { z.rej = Math.max(0, (z.rej || 0) - 1); if (!z.rej) z.rejR = null; }), plus: () => this.setD((z) => { z.rej = Math.min(z.filled || 0, (z.rej || 0) + 1); }), err: (d.rej ?? 0) > (d.filled ?? 0) ? "More than filled" : "" },
-      );
-      if ((d.rej ?? 0) > 0)
-        tiles.push({ title: "Why were they damaged?", cols: 2, items: REJ.map((r) => ({ l: r, art: null, pick: () => this.setD((z) => { z.rejR = r; }), style: { height: "54px", borderRadius: "14px", border: d.rejR === r ? "2px solid #B3261E" : "1px solid #DDE1E8", background: d.rejR === r ? "#FCECEC" : "#FFFFFF", color: d.rejR === r ? "#B3261E" : "#1A1E28", cursor: "pointer" } })) });
-      const good = Math.max(0, (d.filled || 0) - (d.rej || 0));
-      info.push(infoCard("Good " + unit, nf(good)), infoCard("Good %", d.filled ? ((good / d.filled) * 100).toFixed(1) + "%" : "—"), infoCard("Base liquid used", nf((d.filled || 0) * k.l) + " L"), infoCard("Empty " + unit + " used", nf(d.filled || 0)));
       down = true;
     }
     if (key === "fglot") {
@@ -5328,7 +5491,9 @@ export class FactoryApp extends Component<Props, State> {
 
     if (sh.type === "people") {
       const db = this.db();
-      const RL = { owner: "Who is in charge?", op: "Who ran the machine?", helpers: "Who helped? Choose all", ver: "Who checked the work?" };
+      const RL = sh.area === "filling"
+        ? { owner: "Who is doing the refill?", op: "Who fixes the cap and the inner?", helpers: "Who helped? Choose all", ver: "Who checked the work?" }
+        : { owner: "Who is in charge?", op: "Who ran the machine?", helpers: "Who helped? Choose all", ver: "Who checked the work?" };
       const pool = Object.keys(db.emp)
         .filter((k) => db.emp[k].area !== "head" || sh.role === "ver" || sh.role === "owner")
         .sort((a, b) => Number(worksIn(db.emp[b], sh.area)) - Number(worksIn(db.emp[a], sh.area)));
