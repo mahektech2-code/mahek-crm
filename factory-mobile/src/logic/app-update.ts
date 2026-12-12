@@ -1,3 +1,4 @@
+import { fetchFloor } from "./floor-sync";
 import { UPDATE_SNOOZE } from "./constants";
 import { call } from "../api";
 import { checkForUpdate, downloadAndInstall } from "../updater";
@@ -61,7 +62,7 @@ export async function refreshAll() {
   try {
     await flushQueue();
     const [r, newer] = await Promise.all([
-      get().me ? call("bootstrap").catch(() => null) : Promise.resolve(null),
+      get().me ? fetchFloor().catch(() => null) : Promise.resolve(null),
       checkUpdate(true),
     ]);
     if (r && r.ok) set({ db: r.data });

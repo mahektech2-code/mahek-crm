@@ -2822,6 +2822,13 @@
       "when": 1796725069000,
       "tag": "0410_factory_reached_transporter",
       "breakpoints": true
+    },
+    {
+      "idx": 404,
+      "version": "7",
+      "when": 1796811469000,
+      "tag": "0411_factory_push",
+      "breakpoints": true
     }
   ]
 }

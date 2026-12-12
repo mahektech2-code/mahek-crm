@@ -1,6 +1,9 @@
+import { ringNoMore } from "../native/push";
+import { forgetPerson } from "../db/rows";
+import { fetchFloor } from "./floor-sync";
 import type { FactoryData, Proc, SubmitResult } from "@/lib/factory/types";
 import type { Lang } from "@/lib/factory/i18n";
-import { type Flow, type Net, type QItem, type State, forget, load, save } from "../model";
+import { type Flow, type Net, type QItem, type State, load, save } from "../model";
 import type { Me } from "../types";
 import { NotReceived, call, dropSession } from "../api";
 import { deviceReport } from "../device";
@@ -50,7 +53,7 @@ export async function poll() {
   if (!st.me || st.net === "offline" || st.sending || st.busy) return;
   if (st.queue.some((x) => x.status === "pending")) return void flushQueue();
   try {
-    const r = await call("bootstrap");
+    const r = await fetchFloor();
     if (r.ok) {
       set((cur) => refreshed(cur, r.me, r.data));
       void reportDevice();
@@ -166,7 +169,7 @@ export async function tryOtp(q: string) {
     const r = await call("verifyCode", who.key, q);
     if (!r.ok) return set({ otp: "", otpErr: r.error || "Wrong code. Check the SMS and try again." });
     /* In, but with no PIN worth the name: choose one before anything else. */
-    set({ me: r.me, db: r.data, signStep: "newpin", newPin: "", newPin1: "", pinErr: "" });
+    set({ ...restore(r.me.key), me: r.me, db: r.data, signStep: "newpin", newPin: "", newPin1: "", pinErr: "" });
   } catch {
     set({ otpErr: "No network. Check the Wi-Fi and try again." });
   } finally {
@@ -197,10 +200,12 @@ export async function tryNewPin(q: string) {
 export async function signOut() {
   const me = get().me?.key;
   await flushQueue().catch(() => {});
+  await ringNoMore();
   try {
     await call("signOut");
   } catch {}
-  if (me) forget(me);
+  if (me) forgetPerson(me);
+  rt.floor = null;
   dropSession();
   set({ me: null, db: null, sheet: null, route: "home", signStep: "id", flow: null, result: null, queue: [], drafts: {}, started: {}, results: {} });
 }

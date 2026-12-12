@@ -56,6 +56,10 @@ export const rt = {
    * judges again with the same rule (lib/factory/reach-transporter.ts).
    */
   rtWatch: null as GeoWatch | null,
+  /** The floor exactly as the office last sent it, part by part, and the mark it gave each. */
+  floor: null as { parts: Record<string, unknown>; tags: Record<string, string> } | null,
+  /** This server has no `sync`: the whole floor, as before. */
+  noSync: false as boolean,
   /** The job queue is being sent; a second pass waits for the next one. */
   flushing: false as boolean,
 };

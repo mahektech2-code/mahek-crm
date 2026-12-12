@@ -1,5 +1,8 @@
 "use server";
 
+import { jobForPush, keepPushToken, lotPeople, reviewForPush, ringAfter } from "@/lib/factory/push";
+import { decisionRing, RING } from "@/lib/factory/push-words";
+import { floorSince, type FloorSync } from "@/lib/factory/floor-sync";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -273,6 +276,13 @@ export async function factoryBootstrap(): Promise<{ ok: true; me: Me; data: Fact
   return { ok: true, me: meOf(fc), data: await bootstrap(fc) };
 }
 
+/** The floor again, sending back only the parts whose mark the phone does not already hold (`lib/factory/floor-sync.ts`). */
+export async function factorySync(known?: unknown): Promise<({ ok: true; me: Me } & FloorSync) | Fail> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, error: "signedOut" };
+  return { ok: true, me: meOf(fc), ...floorSince(await bootstrap(fc), known) };
+}
+
 const draftSchema = z.object({
   key: z.string().regex(/^MOB-[\w-]{3,60}$/),
   taskId: z.string().min(1).max(40),
@@ -299,7 +309,14 @@ async function headDo(fn: (fc: FactoryCtx) => Promise<{ ok: boolean; error?: str
 }
 
 export async function factoryAssign(a: { proc: Proc; item: string; qty: number; due: string }): Promise<Done> {
-  return headDo((fc) => assignTask(fc, a));
+  return headDo(async (fc) => {
+    const r = await assignTask(fc, a);
+    if (r.ok) await ringAfter(fc, async () => {
+      const t = await jobForPush(r.data.id);
+      return t && { to: t.team, ring: RING.given(t.id, t.proc, t.item, t.due) };
+    });
+    return r;
+  });
 }
 /** A mixing worker starting a batch himself. Answers with the new job's id so the phone opens it. */
 export async function factoryStartBatch(a: { item: string; qty: number }): Promise<(Done & { ok: true; id: string }) | Fail> {
@@ -326,7 +343,16 @@ export async function factoryStartPack(a: { lot: string; item: string; qty: numb
   return { ok: true, id: r.data.id, data: await bootstrap(fc), msg: r.message ?? "" };
 }
 export async function factoryChangeTeam(taskId: string, role: keyof Team, sel: string[]): Promise<Done> {
-  return headDo((fc) => changeTeam(fc, taskId, role, sel));
+  return headDo(async (fc) => {
+    /* Read before the change: somebody already on the job is not told they are on it. */
+    const was = (await jobForPush(taskId))?.team ?? [];
+    const r = await changeTeam(fc, taskId, role, sel);
+    if (r.ok) await ringAfter(fc, async () => {
+      const t = await jobForPush(taskId);
+      return t && { to: sel.filter((x) => !was.includes(x)), ring: RING.added(t.id, t.proc, t.item) };
+    });
+    return r;
+  });
 }
 /** A job taken off the list — a worker's own, or any a supervisor runs — before anything of it was sent. */
 export async function factoryCancelTask(id: string, reason: string): Promise<Done> {
@@ -339,7 +365,15 @@ export async function factoryRequestCorrection(taskId: string, reason: string, l
   return headDo((fc) => requestCorrection(fc, taskId, reason, label, rej));
 }
 export async function factoryDecide(id: string, act: string, actIndex: number, reason: string, helpers?: string[]): Promise<Done> {
-  return headDo((fc) => decideReview(fc, id, act, actIndex, reason, helpers));
+  return headDo(async (fc) => {
+    const r = await decideReview(fc, id, act, actIndex, reason, helpers);
+    if (r.ok) await ringAfter(fc, async () => {
+      const it = await reviewForPush(id);
+      const ring = it && decisionRing(it, actIndex === 0, act, reason);
+      return ring ? { to: [it.by], ring } : null;
+    });
+    return r;
+  });
 }
 
 /** For the OTP screen's sentence, without sending anything. */
@@ -451,6 +485,11 @@ export async function factoryLorryBoard(key: string): Promise<LorryBoard | null>
 export async function factoryDeviceReport(report: FactoryDeviceReport): Promise<{ ok: boolean }> {
   const fc = await factoryContext();
   return fc ? recordDevice(fc, report) : { ok: false };
+}
+/** The address this phone rings on, or null when it may not (`lib/factory/push.ts`). */
+export async function factoryPushToken(deviceId: string, token: string | null): Promise<{ ok: boolean }> {
+  const fc = await factoryContext();
+  return fc ? keepPushToken(fc, deviceId, token) : { ok: false };
 }
 /** What the phone judges a lorry's scans against in shadow mode (`lib/factory/lorry-pack.ts`). */
 export async function factoryLorryPack(key: string): Promise<LoadingPack | null> {
@@ -609,7 +648,12 @@ export async function factoryQcKit(): Promise<QcKit> {
 export async function factoryQcDecide(input: QcInput): Promise<QcSave> {
   const fc = await factoryContext();
   if (!fc) return { ok: false, title: "Please sign in again", text: "The decision was not saved.", fix: "Sign in, then decide it again." };
-  return saveQcDecision(fc, input);
+  const r = await saveQcDecision(fc, input);
+  if (r.ok) await ringAfter(fc, async () => ({
+    to: await lotPeople(fc.godown.id, r.lot.lot),
+    ring: r.lot.status === "Approved" ? RING.approved(r.lot.lot, r.lot.product) : RING.rejected(r.lot.lot, r.lot.product, r.lot.note),
+  }));
+  return r;
 }
 
 /* ------------------------------------------------------------ lot testing */

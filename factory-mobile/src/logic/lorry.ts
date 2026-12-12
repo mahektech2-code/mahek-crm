@@ -1,3 +1,6 @@
+import { AppState } from "react-native";
+import { keepScans } from "../db/keep";
+import { readScans } from "../db/rows";
 import * as Speech from "expo-speech";
 import type { FactoryData, LorryBatch, LorryBatchResult, LorryBoard, LorryHalf, Task, Team } from "@/lib/factory/types";
 import { type LoadingPack, type LocalJudgement, applyLocal, bumpLorry, halfOf, judgeLorryScan, sayLocal, settle } from "@/lib/factory/lorry-judge";
@@ -203,6 +206,8 @@ export function missScan(m: Missed) {
   const here = get().scan?.purpose === "load" && get().flow?.task.item === m.key;
   if (here) fed("bad", m.code, m.title, m.text);
   else showToast((m.late ? "Not counted by the office: " : "Not counted: ") + m.code + " — " + m.title, "warn");
+  /* Sent with the app put away: it is on the list for when the loader looks, and a phone in a pocket does not speak. */
+  if (AppState.currentState === "background") return;
   buzz("bad");
   beep("bad");
   try {
@@ -436,11 +441,12 @@ export function lorryStickered(): boolean {
 /** The loading scans on this phone not yet with the office — every lorry, oldest first. */
 export function outbox(): LorryOut[] {
   const me = get().me?.key ?? "";
-  if (!rt.ob || rt.ob.me !== me) rt.ob = { me, items: me ? load<LorryOut[]>(me, "lorry.queue", []) : [] };
+  if (!rt.ob || rt.ob.me !== me) rt.ob = { me, items: me ? readScans(me) : [] };
   return rt.ob.items;
 }
 export function setOutbox(v: LorryOut[]) {
   const me = get().me?.key ?? "";
+  const was = outbox();
   rt.ob = { me, items: v };
-  if (me) save(me, "lorry.queue", v.length ? v : null);
+  if (me) keepScans(me, was, v);
 }

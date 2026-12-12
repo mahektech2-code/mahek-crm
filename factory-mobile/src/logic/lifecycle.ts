@@ -2,7 +2,9 @@ import { AppState, BackHandler } from "react-native";
 import * as Speech from "expo-speech";
 import { hhmm } from "@/lib/factory/time";
 import { warmBeeps } from "../beep";
-import { save, watchNet, type State } from "../model";
+import { watchNet } from "../model";
+import { sendInBackground } from "../native/background";
+import { listenForTaps, ringHere } from "../native/push";
 import { rt } from "../state/runtime";
 import { get, set, useStore } from "../state/store";
 import { checkUpdate, maybePrompt } from "./app-update";
@@ -14,27 +16,16 @@ import { rtStop } from "./reach";
 import { doScan } from "./scan";
 import { poll, setNet } from "./session";
 
-/** Whatever changed is on the phone's disk before the next thing happens. */
-function persist(cur: State, prev: State) {
-  const me = cur.me?.key ?? null;
-  if (!me) return;
-  if (prev.db !== cur.db && cur.db) save(me, "data", cur.db);
-  if (prev.me !== cur.me) save(null, "me", cur.me);
-  /* A sign-in swaps the person and their work in two steps: what the last person left in the store is never written under this one's name. */
-  if (prev.me?.key !== me) return;
-  if (prev.queue !== cur.queue) save(me, "queue", cur.queue);
-  if (prev.drafts !== cur.drafts) save(me, "drafts", cur.drafts);
-  if (prev.started !== cur.started) save(me, "started", cur.started);
-  if (prev.results !== cur.results) save(me, "results", cur.results);
-}
-
 /** Starts everything that runs while the app is open; the answer stops it. */
 export function start(): () => void {
-  const un = useStore.subscribe(persist);
   warmBeeps();
   /* The browser preview has no camera: a development build lets a test hand the scanner a code. Never in a release. */
   if (DEV && typeof window !== "undefined") (window as unknown as { __factoryScan?: (c: string) => void }).__factoryScan = (c) => void doScan(c);
-  rt.subs.push({ remove: un }, { remove: watchNet((n) => setNet(n)) });
+  rt.subs.push({ remove: watchNet((n) => setNet(n)) }, listenForTaps());
+  void sendInBackground();
+  /* Whoever signs in on this phone is who it rings for. */
+  rt.subs.push({ remove: useStore.subscribe((s, was) => { if (s.me?.key !== was.me?.key && s.me) void ringHere(); }) });
+  if (get().me) void ringHere();
   /* Back to the app after a call or a break: send what waited, fetch new work. */
   rt.subs.push(AppState.addEventListener("change", (a) => {
     if (a === "active") {
@@ -43,6 +34,7 @@ export function start(): () => void {
       void pumpOut();
       void poll();
       void checkUpdate();
+      void ringHere();
     }
   }));
   rt.subs.push(BackHandler.addEventListener("hardwareBackPress", onBack));

@@ -18165,8 +18165,16 @@ export const factoryDevices = pgTable(
     /** The phone's clock minus the server's at the report, in milliseconds. */
     clockSkewMs: integer("clock_skew_ms"),
     lang: text("lang"),
+    /** Expo's push address for this install, for whoever is signed in on it now (`lib/factory/push.ts`). */
+    pushToken: text("push_token"),
+    /** The ticket of the last message sent to it: its receipt is the only place a dead address is reported. */
+    pushTicket: text("push_ticket"),
   },
-  (t) => [index("factory_devices_user_idx").on(t.userId), index("factory_devices_seen_idx").on(t.lastSeenAt)],
+  (t) => [
+    index("factory_devices_user_idx").on(t.userId),
+    index("factory_devices_seen_idx").on(t.lastSeenAt),
+    index("factory_devices_push_idx").on(t.userId).where(sql`${t.pushToken} is not null`),
+  ],
 );
 
 /**

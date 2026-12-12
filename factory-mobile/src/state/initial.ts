@@ -1,16 +1,18 @@
 import { hhmm } from "@/lib/factory/time";
 import type { Lang } from "@/lib/factory/i18n";
-import type { FactoryData, Proc, SubmitResult } from "@/lib/factory/types";
-import { load, LORRY0, type Flow, type QItem, type State } from "../model";
+import type { Proc } from "@/lib/factory/types";
+import { readDrafts, readFloor, readJobs, readResults, readStarted } from "../db/rows";
+import { load, LORRY0, type State } from "../model";
 import type { Me } from "../types";
+import { rt } from "./runtime";
 
 /** What this phone remembers of a person's own work. */
 export function restore(me: string) {
   return {
-    queue: load<QItem[]>(me, "queue", []),
-    drafts: load<Record<string, Flow>>(me, "drafts", {}),
-    started: load<Record<string, 1>>(me, "started", {}),
-    results: load<Record<string, SubmitResult>>(me, "results", {}),
+    queue: readJobs(me),
+    drafts: readDrafts(me),
+    started: readStarted(me),
+    results: readResults(me),
     dept: load<Proc | null>(me, "dept", null),
   };
 }
@@ -21,7 +23,9 @@ export function restore(me: string) {
  */
 export function initialState(): State {
   const me = load<Me | null>(null, "me", null);
-  const data = me ? load<FactoryData | null>(me.key, "data", null) : null;
+  const floor = me ? readFloor(me.key) : null;
+  const data = floor?.data ?? null;
+  if (floor && data) rt.floor = { parts: { ...data }, tags: floor.tags };
   const lang = load<Lang | null>(null, "lang", null);
   const signed = me && data ? me : null;
   return {
