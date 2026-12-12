@@ -75,7 +75,8 @@
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": false
         }
-      ]
+      ],
+      "expo-background-task"
     ],
     "extra": {
       "site": "https://one.mahekindia.com",

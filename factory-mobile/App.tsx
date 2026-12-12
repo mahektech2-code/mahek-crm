@@ -1,5 +1,5 @@
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { FactoryApp } from "./src/factory-app";
+import { FactoryApp } from "./src/app";
 
 export default function App() {
   return (
