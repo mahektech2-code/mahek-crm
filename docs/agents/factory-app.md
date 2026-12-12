@@ -82,11 +82,10 @@ figure. The phone's key in `factory_requirement_sends` answers a resend from
 the first save. An item can be cancelled from the phone until it is on a PO.
 The screens are in the APK, so they reach the floor with a Factory release.
 
-**A FIELD STAYS IN VIEW WHEN THE KEYBOARD OPENS.** On the native app, every
-scrolling box offers `reveal` (`ScrollBox` in `web.tsx`), and an `Input` that
-gains focus scrolls itself into view, again once `keyboardDidShow` fires.
-Don't build a scrolling form that bypasses `Div`'s `overflowY: auto`, or its
-fields lose this.
+**A FIELD STAYS IN VIEW WHEN THE KEYBOARD OPENS.** On the phone app every
+`Scroller` (`src/ui`) keeps the focused `Field` in view, again once the
+keyboard has finished opening. A form scrolled by anything else loses this, so
+do not build one on a bare `ScrollView`.
 
 **A MIXING WORKER STARTS HIS OWN BATCH.** Work used to reach the floor only
 through a supervisor's Give a task, so a mixing worker with a recipe in the

@@ -5,8 +5,8 @@
  * verdict. A new kind of scan that sets a card, a band or a refusal sounds
  * right without anybody remembering to call a beep from it.
  *
- * Pure, so it has tests: factory-app.tsx imports React Native at module scope
- * and nothing in it can be exercised off a phone.
+ * Pure, so it has tests: the screens import React Native at module scope and
+ * cannot be exercised off a phone.
  * ------------------------------------------------------------------------- */
 
 export type Tone = "ok" | "warn" | "bad";
