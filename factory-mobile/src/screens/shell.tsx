@@ -120,7 +120,8 @@ const st = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   nav: { flexShrink: 0, height: 78, backgroundColor: C.white, borderTopWidth: 1, borderTopColor: C.line2, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 6, paddingBottom: 8 },
   tab: { flex: 1, height: 70, alignItems: "center", justifyContent: "center", gap: 4 },
-  tabIcon: { width: 48, height: 30, borderRadius: 15 },
+  /* Always a colour, the bar's own when not lit: Android drops the round corners of a background added later. */
+  tabIcon: { width: 48, height: 30, borderRadius: 15, backgroundColor: C.white },
   scan: { width: 58, height: 58, marginTop: -22, borderRadius: 29, backgroundColor: C.violet, ...shadow("rgba(104,53,251,0.35)", 6, 16) },
   badge: { position: "absolute", top: -4, right: -8, minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9 },
   toast: { position: "absolute", left: 16, right: 16, zIndex: 60, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16, ...shadow("rgba(26,30,40,0.25)", 8, 24) },

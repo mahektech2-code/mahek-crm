@@ -134,7 +134,8 @@ const TILE = { width: "23.5%", aspectRatio: 0.75 } as const;
 
 const st = StyleSheet.create({
   kinds: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 16, backgroundColor: C.line2 },
-  side: { flex: 1, height: 44, borderRadius: 12, justifyContent: "center" },
+  /* Always a colour: see `tabIcon` in shell.tsx. */
+  side: { flex: 1, height: 44, borderRadius: 12, justifyContent: "center", backgroundColor: C.line2 },
   sideOn: { backgroundColor: C.white, ...shadow("rgba(26,30,40,0.15)", 1, 3) },
   tray: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   photo: { ...TILE, borderRadius: 10, overflow: "hidden", backgroundColor: C.line2, borderWidth: 1, borderColor: "#E1E4EA" },

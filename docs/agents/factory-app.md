@@ -167,6 +167,12 @@ phone. The screens are `factory-mobile/src/screens/filling.tsx` now, and
 left half done by that version is opened again on "Is this correct?", with the
 tank and the count filled in for the worker to confirm (`fillingDefaults`).
 
+**A ROUNDED THING THAT LIGHTS UP ALWAYS HAS A BACKGROUND, LIT OR NOT.** On
+Android a `backgroundColor` added to a view that had none loses its
+`borderRadius`: the lit tab came out square, and the browser preview draws it
+round. Give the unlit one the colour behind it, not `transparent`. A look is
+only checked once it has been seen on Android.
+
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
 is boxed, and "Pack from this lot" opens New packing batch — the ERP's own
