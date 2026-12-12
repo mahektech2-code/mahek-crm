@@ -11,7 +11,7 @@
  * one is writing the state, and the phone's back button is `logic/back.ts`.
  * ------------------------------------------------------------------------- */
 import { useEffect, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { KeyboardAvoidingView, StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenStack, ScreenStackItem, type StackAnimationTypes } from "react-native-screens";
@@ -101,13 +101,19 @@ export function FactoryApp() {
   return (
     <View style={[st.fill, { backgroundColor: scan ? C.night : C.white }]}>
       <StatusBar style={scan ? "light" : "dark"} />
-      <Stack open={open} pad={{ paddingTop: ins.top, paddingBottom: ins.bottom }} />
-      {/* Over every screen, edge to edge. */}
-      <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-        {sheet && <Sheets />}
-        <UpdatePopup />
-        <Toast />
-      </View>
+      {/* Drawn edge to edge, the window no longer shrinks for the keyboard by itself, and a sheet's own OK button sat behind it. It measures the overlap, so a phone that does shrink is not padded twice. */}
+      <KeyboardAvoidingView behavior="padding" style={st.fill}>
+        {/* A box of its own: what is laid over the screens ignores the padding round it, and would stay behind the keyboard. */}
+        <View style={st.fill}>
+          <Stack open={open} pad={{ paddingTop: ins.top, paddingBottom: ins.bottom }} />
+          {/* Over every screen, edge to edge. */}
+          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+            {sheet && <Sheets />}
+            <UpdatePopup />
+            <Toast />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
     </View>
   );
 }

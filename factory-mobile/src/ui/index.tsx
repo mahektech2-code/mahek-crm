@@ -199,7 +199,7 @@ export function Notice({ t, tone = "info", style }: { t: string; tone?: Tone; st
 }
 
 /* ------------------------------------------------------------ scrolling, and the field being typed in
- * The window shrinks when the keyboard opens, but a scrolling box does not
+ * The app shrinks when the keyboard opens (`app.tsx`), but a scrolling box does not
  * move to the field being typed in. Each offers `reveal`, and a `Field` that
  * gains focus asks for itself once the keyboard is up. A form that scrolls in
  * anything but a `Scroller` loses this.
@@ -340,7 +340,8 @@ export const memoRow = memo;
 export const ui = StyleSheet.create({
   fill: { flex: 1, minHeight: 0 },
   across: { flexGrow: 0, flexShrink: 1 },
-  inSheet: { flexGrow: 1, flexShrink: 1, flexBasis: "auto" },
+  /* Never grows: Android would stretch the sheet to its limit round a single box. */
+  inSheet: { flexGrow: 0, flexShrink: 1, flexBasis: "auto" },
   shrink: { flexShrink: 1 },
   /** Holds the words in a row: takes what is left and lets them wrap. */
   grow: { flex: 1, minWidth: 0 },
