@@ -1,356 +1,469 @@
-import { Old } from "./legacy";
-import type { CSSProperties, ReactNode } from "react";
-import { DEPT_TINT, clampBatches, inDept, jobStatus, myDepts, nf, taskName, taskTarget, worksIn } from "@/lib/factory/rules";
-import { MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, type Proc } from "@/lib/factory/types";
+import type { ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
+import { clampBatches, DEPT_TINT, inDept, jobStatus, myDepts, nf, taskName, taskTarget, worksIn } from "@/lib/factory/rules";
 import { clock12 } from "@/lib/factory/time";
-import { Btn, Div, Input, Span } from "../web";
-import { MsgBox, btn, msg } from "../kit";
-import { PC } from "../logic/constants";
-import type { PeopleSheet, State } from "../model";
-import { art, ic } from "../art";
+import { MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, type FactoryData, type Proc, type Task } from "@/lib/factory/types";
+import type { ArtKind } from "../art";
 import { call } from "../api";
-import { defaultAsg, headCall } from "../logic/head";
-import { fillSheet, packSheet, recipeSheet } from "./make-sheets";
+import { PC } from "../logic/constants";
 import { floor, myDept, myTasks, nowText, personInitials, personName, pickDept, showToast, taskById, words } from "../logic/floor";
-import { get, set } from "../state/store";
+import { defaultAsg, headCall } from "../logic/head";
 import { openKp, setD, startTask } from "../logic/job";
-import { personAvatar } from "./legacy";
+import type { KpSheet, PeopleSheet, Sheet, State, TilesSheet } from "../model";
+import { get, set, useApp } from "../state/store";
+import { Bit, C, Field, Grid, IconTile, memoRow, Notice, Press, Row, Txt, ui } from "../ui";
+import { FillSheet, PackSheet, RecipeSheet } from "./make-sheets";
+import { PersonAvatar, wordFor } from "./shared";
+import { Ask, ChoiceTile, closeSheet, Line, Lines, SheetFrame, SheetStage, useSheet } from "./sheet-frame";
 
-/* ---------------------------------------------------------------- sheets */
-export function renderSheet(): ReactNode {
-  const st = get(), T = words(), sh = st.sheet!;
-  const close = () => set({ sheet: null });
-  let title = "", sub = "", body: ReactNode = null, acts: { l: string; run: () => void; style: CSSProperties }[] = [];
+/* ------------------------------------------------------------ a number */
 
-  if (sh.type === "kp") {
-    const v = sh.v;
-    const n = v === "" ? null : Number(v);
-    const err = n != null && sh.max != null && n > sh.max ? sh.maxL || "Maximum " + nf(sh.max) : "";
-    title = sh.l;
-    sub = sh.sub ?? "";
-    body = (
-      <Div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-        <Div style={{ display: "flex", alignItems: "center", gap: "10px", height: "80px", padding: "0 18px", borderRadius: "18px", border: "2px solid " + (err ? "#B3261E" : "#6835FB"), background: "#F7F4FF", cursor: "text" }}>
-          <Input key={sh.l} value={v} onChange={(e) => set({ sheet: { ...sh, v: sh.decimals ? String(e.target.value).replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").slice(0, 7) : String(e.target.value).replace(/[^\d]/g, "").slice(0, 6) } })} inputMode={sh.decimals ? "decimal" : "numeric"} autoFocus placeholder="0" aria-label={sh.l} style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: "40px", fontWeight: 700, color: "#1A1E28", textAlign: "right" }} />
-          <Span style={{ fontSize: "18px", color: "#6B7385", flex: "none" }}>{sh.unit}</Span>
-        </Div>
-        {err && <Div style={{ fontSize: "15px", lineHeight: "21px", fontWeight: 700, color: "#B3261E", textAlign: "center" }}>{err}</Div>}
-        {!!sh.quick?.length && (
-          <Div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }}>
-            {sh.quick.map((q) => <Btn key={q.l} onClick={() => set({ sheet: { ...sh, v: String(q.v) } })} style={{ height: "44px", padding: "0 16px", borderRadius: "22px", border: "1.5px solid #DDD2FF", background: "#F7F4FF", color: "#3D14A8", fontSize: "15px", fontWeight: 700, cursor: "pointer" }}>{q.l}</Btn>)}
-          </Div>
-        )}
-      </Div>
-    );
-    acts = [
-      { l: T.back, run: sh.back ?? close, style: { ...btn("s", 58), flex: 1 } },
-      { l: T.ok, run: () => { if (err) return; if (n == null || (n <= 0 && !sh.allowZero)) return showToast("Enter a number more than 0"); set({ sheet: null }); sh.set(n); }, style: { ...btn(err || n == null ? "off" : "p", 58), flex: 2 } },
-    ];
-  }
+/** What the pad holds: the number, and what is wrong with it. */
+function readKp(sh: KpSheet) {
+  const n = sh.v === "" ? null : Number(sh.v);
+  return { n, err: n != null && sh.max != null && n > sh.max ? sh.maxL || "Maximum " + nf(sh.max) : "" };
+}
+const openPad = (s: State) => (s.sheet?.type === "kp" ? s.sheet : null);
 
-  if (sh.type === "people") {
-    const db = floor();
-    const RL = { owner: "Who is in charge?", op: "Who ran the machine?", helpers: "Who helped? Choose all", ver: "Who checked the work?" };
-    const pool = Object.keys(db.emp)
-      .filter((k) => db.emp[k].area !== "head" || sh.role === "ver" || sh.role === "owner")
-      .sort((a, b) => Number(worksIn(db.emp[b], sh.area)) - Number(worksIn(db.emp[a], sh.area)));
-    title = RL[sh.role];
-    sub = sh.multi ? "Tap everyone who helped. Tap again to remove." : "Tap one person.";
-    body = (
-      <>
-        <Div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: "10px" }}>
-          {pool.map((k) => {
-            const on = sh.sel.indexOf(k) > -1;
-            return (
-              <Btn key={k} onClick={() => set({ sheet: { ...sh, sel: sh.multi ? (on ? sh.sel.filter((z) => z !== k) : sh.sel.concat([k])) : [k] } })} style={{ position: "relative", background: on ? "#F7F4FF" : "#FFFFFF", border: on ? "3px solid #6835FB" : "1px solid #DDE1E8", borderRadius: "16px", padding: "12px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", cursor: "pointer", minHeight: "116px" }}>
-                <Span style={personAvatar(k, 52)}>{personInitials(k)}</Span>
-                <Span style={{ fontSize: "15px", fontWeight: 700, lineHeight: "18px", textAlign: "center" }}>{db.emp[k].n.split(" ")[0]}</Span>
-                <Span style={{ fontSize: "11px", color: "#6B7385", lineHeight: "14px", textAlign: "center" }}>{db.emp[k].role.split(" · ")[0]}</Span>
-                {on && <Span style={{ position: "absolute", top: "8px", right: "8px", width: "24px", height: "24px", borderRadius: "50%", background: "#6835FB", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("check", 18, "#FFFFFF")}</Span>}
-              </Btn>
-            );
-          })}
-        </Div>
-        {Object.values(db.emp).some((e) => e.confirm) && <MsgBox m={msg("Some names are still being checked by HR.", "info")} />}
-      </>
-    );
-    acts = [
-      { l: T.back, run: close, style: { ...btn("s", 58), flex: 1 } },
-      {
-        l: T.ok,
-        run: () => {
-          const sel = sh.sel;
-          if (!sh.multi && !sel.length && sh.role !== "ver") return;
-          set({ sheet: null });
-          if (sh.onDone) return sh.onDone(sel);
-          setD((z) => { if (sh.role === "helpers") z.team.helpers = sel; else z.team[sh.role as "owner"] = sel[0] || null; });
-        },
-        style: { ...btn(sh.multi || sh.sel.length || sh.role === "ver" ? "p" : "off", 58), flex: 2 },
-      },
-    ];
-  }
+function typeNumber(text: string) {
+  const sh = openPad(get());
+  if (!sh) return;
+  const v = sh.decimals ? text.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").slice(0, 7) : text.replace(/[^\d]/g, "").slice(0, 6);
+  set({ sheet: { ...sh, v } });
+}
 
-  if (sh.type === "tiles") {
-    title = sh.title;
-    sub = sh.sub ?? "";
-    const empty = !sh.groups.some((g) => g.items.length);
-    body = (
-      <>
-        {sh.groups.map((g, gi) => (
-          <Div key={gi}>
-            {g.title && <Div style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453", marginBottom: "8px" }}>{g.title}</Div>}
-            <Div style={{ display: "grid", gridTemplateColumns: "repeat(" + (g.cols || 2) + ",minmax(0,1fr))", gap: "10px" }}>
-              {g.items.map((t) => (
-                <Btn key={t.v} onClick={() => sh.pick(t.v)} style={{ padding: "12px 8px", borderRadius: "16px", border: "1px solid #DDE1E8", background: "#FFFFFF", cursor: "pointer", textAlign: "center" }}>
-                  {t.art && <Span style={{ display: "flex", justifyContent: "center" }}>{t.art}</Span>}
-                  <Span style={{ display: "block", fontSize: "15px", fontWeight: 700, lineHeight: "20px" }}>{t.l}</Span>
-                  {t.sub && <Span style={{ display: "block", fontSize: "12px", color: "#6B7385", marginTop: "2px" }}>{t.sub}</Span>}
-                </Btn>
-              ))}
-            </Div>
-          </Div>
-        ))}
-        {empty && <MsgBox m={msg("Nothing is here. Ask the store team.", "warn")} />}
-      </>
-    );
-    acts = [{ l: T.back, run: close, style: btn("s", 56) }];
-  }
+function saveNumber() {
+  const sh = openPad(get());
+  if (!sh) return;
+  const { n, err } = readKp(sh);
+  if (err) return;
+  if (n == null || (n <= 0 && !sh.allowZero)) return showToast("Enter a number more than 0");
+  set({ sheet: null });
+  sh.set(n);
+}
 
-  if (sh.type === "reason") {
-    title = sh.title;
-    sub = sh.sub ?? "";
-    body = (
-      <Div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-        {sh.reasons.map((r) => <Btn key={r} onClick={() => set({ sheet: { ...sh, sel: r } })} style={{ minHeight: "58px", padding: "12px 16px", borderRadius: "14px", border: sh.sel === r ? "3px solid #6835FB" : "1px solid #DDE1E8", background: sh.sel === r ? "#F7F4FF" : "#FFFFFF", textAlign: "left", cursor: "pointer", fontSize: "15px", fontWeight: 700, lineHeight: "20px" }}>{r}</Btn>)}
-      </Div>
-    );
-    acts = [
-      { l: T.back, run: close, style: { ...btn("s", 58), flex: 1 } },
-      { l: st.busy ? T.sending : sh.okL || "Send", run: () => { if (sh.sel && !st.busy) sh.done(sh.sel); }, style: { ...btn(sh.sel && !st.busy ? (sh.danger ? "d" : "p") : "off", 58), flex: 2 } },
-    ];
-  }
-
-  if (sh.type === "dept") {
-    const me = st.me!, cur = myDept();
-    title = T.whichWork;
-    sub = T.whichWorkSub;
-    const row = (p: Proc | null) => {
-      const on = cur === p;
-      const n = myTasks().filter((t) => t.status !== "done" && inDept(me, p, t.proc)).length;
-      const tint = p ? DEPT_TINT[p] : ["#F1ECFF", "#3D14A8"];
-      return (
-        <Btn key={p ?? "all"} onClick={() => pickDept(p)} style={{ display: "flex", alignItems: "center", gap: "14px", minHeight: "76px", padding: "12px 14px", borderRadius: "18px", border: on ? "3px solid #6835FB" : "1px solid #DDE1E8", background: on ? "#F7F4FF" : "#FFFFFF", textAlign: "left", cursor: "pointer" }}>
-          <Span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "14px", background: tint[0], color: tint[1], display: "flex", alignItems: "center", justifyContent: "center" }}>{ic(p ? PC[p] : "list", 28)}</Span>
-          <Span style={{ flex: 1, minWidth: 0 }}>
-            <Span style={{ display: "block", fontSize: "18px", lineHeight: "23px", fontWeight: 700 }}>{p ? (T as Record<string, string>)[p] : T.allWork}</Span>
-            <Span style={{ display: "block", fontSize: "14px", color: n ? "#3D4453" : "#6B7385", marginTop: "2px" }}>{n ? n + " " + T.jobsOpen : T.noneOpen}</Span>
-          </Span>
-          {on && <Span style={{ width: "28px", height: "28px", flex: "none", borderRadius: "50%", background: "#6835FB", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("check", 18, "#FFFFFF")}</Span>}
-        </Btn>
-      );
-    };
-    body = (
-      <>
-        {row(null)}
-        {myDepts(me).map((p) => row(p))}
-      </>
-    );
-    acts = [{ l: T.back, run: close, style: btn("s", 56) }];
-  }
-
-  if (sh.type === "job") body = jobSheet(sh.id, (t, s, b, a) => { title = t; sub = s; acts = a; return b; });
-  if (sh.type === "assign") body = assignSheet((t, s, b, a) => { title = t; sub = s; acts = a; return b; });
-  if (sh.type === "fill") body = fillSheet(sh, (t, s, b, a) => { title = t; sub = s; acts = a; return b; });
-  if (sh.type === "pack") body = packSheet(sh, (t, s, b, a) => { title = t; sub = s; acts = a; return b; });
-  if (sh.type === "start") body = startSheet((t, s, b, a) => { title = t; sub = s; acts = a; return b; });
-  if (sh.type === "recipe") body = recipeSheet(sh, (t, s, b, a) => { title = t; sub = s; acts = a; return b; });
-
+/** The number itself. It listens for itself, so a digit draws this box and nothing else. */
+function KpNumber() {
+  const { v, l, unit, decimals, bad } = useApp((s) => {
+    const sh = openPad(s);
+    return { v: sh?.v ?? "", l: sh?.l, unit: sh?.unit, decimals: sh?.decimals, bad: !!sh && !!readKp(sh).err };
+  });
   return (
-    <Div onClick={close} style={{ position: "absolute", inset: 0, background: "rgba(14,16,22,0.5)", zIndex: 40, display: "flex", alignItems: "flex-end" }}>
-      <Div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title} style={{ width: "100%", maxHeight: "92%", background: "#FFFFFF", borderRadius: "26px 26px 0 0", display: "flex", flexDirection: "column", animation: "fx-up 200ms cubic-bezier(0.2,0,0.2,1)" }}>
-        <Div style={{ width: "44px", height: "5px", borderRadius: "3px", background: "#DDE1E8", margin: "10px auto 0 auto", flex: "none" }} />
-        <Div style={{ padding: "12px 20px 6px 20px", flex: "none" }}>
-          <Div style={{ fontSize: "21px", lineHeight: "27px", fontWeight: 700 }}>{title}</Div>
-          {sub && <Div style={{ fontSize: "15px", lineHeight: "21px", color: "#6B7385", marginTop: "4px" }}>{sub}</Div>}
-        </Div>
-        <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 20px 14px 20px", display: "flex", flexDirection: "column", gap: "12px" }}>{body}</Div>
-        {acts.length > 0 && (
-          <Div style={{ flex: "none", padding: "12px 20px 18px 20px", borderTop: "1px solid #EDEFF3", display: "flex", gap: "10px" }}>
-            {acts.map((a) => <Btn key={a.l} onClick={a.run} style={a.style}>{a.l}</Btn>)}
-          </Div>
+    <Row gap={10} style={[st.pad, bad && { borderColor: C.red }]}>
+      <Field kind={decimals ? "decimal" : "number"} value={v} onChange={typeNumber} autoFocus placeholder="0" label={l} style={st.padField} />
+      <Txt s={18} c={C.mute} style={{ flexShrink: 0 }}>{unit}</Txt>
+    </Row>
+  );
+}
+
+function KpError() {
+  const { err } = useApp((s) => {
+    const sh = openPad(s);
+    return { err: sh ? readKp(sh).err : "" };
+  });
+  return err ? <Txt s={15} lh={21} w={700} c={C.red} center>{err}</Txt> : null;
+}
+
+function NumberSheet() {
+  /* Everything but the digits; `ready` changes only when OK may or may not be pressed. */
+  const p = useApp((s) => {
+    const sh = openPad(s);
+    if (!sh) return null;
+    const { n, err } = readKp(sh);
+    return { l: sh.l, sub: sh.sub, quick: sh.quick, back: sh.back, ready: !err && n != null, lang: s.lang };
+  });
+  if (!p) return null;
+  const T = words();
+  return (
+    <SheetFrame title={p.l} sub={p.sub} acts={[{ l: T.back, run: p.back ?? closeSheet, flex: 1 }, { l: T.ok, run: saveNumber, kind: p.ready ? "p" : "off", flex: 2 }]}>
+      <View style={{ gap: 10 }}>
+        <KpNumber key={p.l} />
+        <KpError />
+        {!!p.quick?.length && (
+          <View style={st.quicks}>
+            {p.quick.map((q) => (
+              <Press key={q.l} touch="pick" onPress={() => typeQuick(q.v)} style={st.quick}>
+                <Txt s={15} w={700} c={C.violetDeep} center>{q.l}</Txt>
+              </Press>
+            ))}
+          </View>
         )}
-      </Div>
-    </Div>
+      </View>
+    </SheetFrame>
   );
 }
 
-export function jobSheet(id: string, out: (title: string, sub: string, body: ReactNode, acts: { l: string; run: () => void; style: CSSProperties }[]) => ReactNode): ReactNode {
-  const st = get(), T = words(), db = floor();
-  const t = taskById(id);
-  if (!t) return out("Job", "", <MsgBox m={msg("This job is not on today's list any more.", "warn")} />, [{ l: "Close", run: () => set({ sheet: null }), style: btn("s", 56) }]);
-  const js = jobStatus(t, nowText(), !!st.started[t.id]);
-  const tm = t.team;
-  const done = t.status === "done";
-  const pick = (role: PeopleSheet["role"], multi?: boolean) =>
-    done ? undefined : () =>
-      set({
-        sheet: {
-          type: "people", role, multi: !!multi, sel: multi ? tm.helpers.slice() : ([tm[role as "owner"]].filter(Boolean) as string[]), area: t.proc,
-          onDone: (sel) => void headCall(call("changeTeam", t.id, role, sel), () => set({ sheet: { type: "job", id: t.id } })),
-        },
-      });
-  const rows: { l: string; v: string; run?: () => void }[] = [{ l: "Target", v: taskTarget(db, t) }, { l: "Due", v: clock12(t.due) }];
-  if (done) rows.push({ l: "Output", v: nf(t.out?.good) + " " + t.out?.unit + (t.out?.rej ? " · " + t.out.rej + " rejected" : "") }, { l: "Lot", v: t.out?.lot || "—" });
-  rows.push({ l: "Responsible", v: personName(tm.owner), run: pick("owner") }, { l: t.proc === "dispatch" ? "Lead loader" : "Operator", v: personName(tm.op), run: pick("op") }, { l: "Helpers", v: tm.helpers.length ? tm.helpers.map((k) => personName(k)).join(", ") : "None", run: pick("helpers", true) });
-  const audit = db.audit.filter((a) => a.task === t.id);
-  const close = () => set({ sheet: null });
-  const askCorrection = () =>
-    set({
-      sheet: {
-        type: "reason", title: "What needs correcting?", sub: t.id + " · the saved record is not changed until this is approved.",
-        reasons: ["Output count was wrong", "Rejected count was wrong", "Wrong team recorded", "Wrong lot recorded"], okL: "Send for approval",
-        done: (rr) => {
-          if (rr === "Rejected count was wrong" && t.proc === "filling") {
-            const filled = (t.out?.good ?? 0) + (t.out?.rej ?? 0);
-            return openKp({ l: "How many are really bad?", unit: t.out?.unit ?? "cans", v: t.out?.rej ?? 0, max: filled, maxL: "Cannot be more than filled", allowZero: true, set: (v) => void headCall(call("requestCorrection", t.id, rr, taskName(db, t), v), close) });
-          }
-          void headCall(call("requestCorrection", t.id, rr, taskName(db, t), null), close);
-        },
-      },
-    });
-  const body = (
-    <>
-      <Div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-        {rows.map((r) => (
-          <Btn key={r.l} onClick={r.run ?? (() => {})} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", borderTop: "1px solid #EDEFF3", background: "transparent", cursor: r.run ? "pointer" : "default" }}>
-            <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>{r.l}</Span>
-            <Span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{r.v}</Span>
-            {r.run && <Span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</Span>}
-          </Btn>
-        ))}
-      </Div>
-      <MsgBox m={done ? msg("This job is saved in ERP. To change it, ask for a correction — the original stays in the history.", "info") : msg("You can change the team until the job is saved.", "info")} />
-      <Div>
-        <Div style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453", marginBottom: "6px" }}>History · cannot be changed</Div>
-        {!audit.length && <Div style={{ fontSize: "14px", color: "#6B7385", padding: "8px 0" }}>Nothing yet.</Div>}
-        {audit.map((a, i) => (
-          <Div key={i} style={{ display: "flex", gap: "10px", padding: "8px 0", borderTop: "1px solid #F3F4F7", fontSize: "14px", lineHeight: "20px" }}>
-            <Span style={{ color: "#6B7385", width: "64px", flex: "none" }}>{clock12(a.at)}</Span>
-            <Span style={{ flex: 1 }}><Span style={{ fontWeight: 700 }}>{a.who}</Span> · {a.t}</Span>
-          </Div>
-        ))}
-      </Div>
-    </>
+const typeQuick = (v: number) => set((s) => (s.sheet?.type === "kp" ? { sheet: { ...s.sheet, v: String(v) } } : null));
+
+/* ------------------------------------------------------------ people */
+
+const WHO = { owner: "Who is in charge?", op: "Who ran the machine?", helpers: "Who helped? Choose all", ver: "Who checked the work?" };
+
+const pickPerson = (k: string) =>
+  set((s) => {
+    const sh = s.sheet;
+    if (sh?.type !== "people") return null;
+    return { sheet: { ...sh, sel: !sh.multi ? [k] : sh.sel.includes(k) ? sh.sel.filter((z) => z !== k) : [...sh.sel, k] } };
+  });
+
+const PersonTile = memoRow(function PersonTile({ who, name, role, on }: { who: string; name: string; role: string; on: boolean }) {
+  return (
+    <Press touch="pick" selected={on} onPress={() => pickPerson(who)} style={[st.person, on && st.chosen]}>
+      <PersonAvatar who={who} ini={personInitials(who)} size={52} />
+      <Txt s={15} lh={18} w={700} center>{name}</Txt>
+      <Txt s={11} lh={14} c={C.mute} center>{role}</Txt>
+      {on && <IconTile icon="check" size={24} bg={C.violet} color={C.white} iconSize={18} style={st.personTick} />}
+    </Press>
   );
-  return out(taskName(db, t), (T as Record<string, string>)[t.proc] + " · " + t.id + " · " + js[0], body, done ? [{ l: "Close", run: close, style: { ...btn("s", 56), flex: 1 } }, { l: "Ask for correction", run: askCorrection, style: { ...btn("p", 56), flex: 2, fontSize: "16px" } }] : [{ l: "Close", run: close, style: btn("s", 56) }]);
+});
+
+/** Asked of a sheet that can be answered: one person, several, or nobody for the check. */
+const peopleReady = (sh: PeopleSheet) => sh.multi || sh.sel.length > 0 || sh.role === "ver";
+
+function savePeople() {
+  const sh = get().sheet;
+  if (sh?.type !== "people" || !peopleReady(sh)) return;
+  const sel = sh.sel;
+  set({ sheet: null });
+  if (sh.onDone) return sh.onDone(sel);
+  setD((z) => {
+    if (sh.role === "helpers") z.team.helpers = sel;
+    else z.team[sh.role] = sel[0] || null;
+  });
 }
 
-export function startSheet(out: (title: string, sub: string, body: ReactNode, acts: { l: string; run: () => void; style: CSSProperties }[]) => ReactNode): ReactNode {
-  const st = get(), T = words(), db = floor();
-  const a = st.asg && st.asg.proc === "mixing" ? st.asg : defaultAsg("mixing");
-  const bases = Object.keys(db.sfg).filter((k) => db.sfg[k].recipe.length);
-  const tile = (on: boolean): CSSProperties => ({ padding: "10px 6px", borderRadius: "14px", border: on ? "3px solid #6835FB" : "1px solid #DDE1E8", background: on ? "#F7F4FF" : "#FFFFFF", cursor: "pointer", textAlign: "center" });
-  const sf = db.sfg[a.item];
-  const start = async () => {
-    if (st.busy || !sf) return;
-    set({ busy: true });
-    try {
-      const r = await call("startBatch", { item: a.item, qty: a.qty });
-      if (!r.ok) return showToast(r.error);
-      set({ db: r.data, sheet: null }, () => startTask(r.id, { batches: a.qty }));
-    } catch {
-      showToast("No network. Try again when it is back.");
-    } finally {
-      set({ busy: false });
-    }
-  };
-  const body = (
-    <>
-      <Div>
-        <Div style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453", marginBottom: "8px" }}>Base</Div>
-        <Div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: "8px" }}>
-          {bases.map((k) => (
-            <Btn key={k} onClick={() => set({ asg: { ...a, item: k } })} style={tile(a.item === k)}>
-              <Span style={{ display: "flex", justifyContent: "center" }}>{art("tank", db.sfg[k].col, db.sfg[k].short, 48)}</Span>
-              <Span style={{ display: "block", fontSize: "15px", fontWeight: 700, lineHeight: "20px" }}>{db.sfg[k].short + " base"}</Span>
-            </Btn>
-          ))}
-        </Div>
-      </Div>
-      {!bases.length && <MsgBox m={msg("No base has a recipe in the ERP yet. Ask the office to add one in ERP → Recipes.", "warn")} />}
-      <Div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-        <Btn onClick={() => openKp({ l: "How many batches?", sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + " — 1.5 is one and a half.", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, decimals: true, set: (v) => set({ sheet: { type: "start" }, asg: { ...a, qty: clampBatches(v) } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
-          <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</Span>
-          <Span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " batches"}</Span>
-          <Span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</Span>
-        </Btn>
-      </Div>
-      {sf && <MsgBox m={msg(nf(a.qty) + " × " + nf(sf.batch) + " L of " + sf.n + ", from its batch sheet. You can change the recipe on the job\u2019s first step.", "info")} />}
-    </>
+function PeoplePicker() {
+  const sh = useSheet("people");
+  const { emp } = useApp((s) => ({ emp: s.db?.emp, lang: s.lang }));
+  if (!sh || !emp) return null;
+  const T = words();
+  const pool = Object.keys(emp)
+    .filter((k) => emp[k].area !== "head" || sh.role === "ver" || sh.role === "owner")
+    .sort((a, b) => Number(worksIn(emp[b], sh.area)) - Number(worksIn(emp[a], sh.area)));
+  return (
+    <SheetFrame
+      title={WHO[sh.role]}
+      sub={sh.multi ? "Tap everyone who helped. Tap again to remove." : "Tap one person."}
+      acts={[{ l: T.back, run: closeSheet, flex: 1 }, { l: T.ok, run: savePeople, kind: peopleReady(sh) ? "p" : "off", flex: 2 }]}
+    >
+      <Grid cols={3} gap={10}>
+        {pool.map((k) => <PersonTile key={k} who={k} name={emp[k].n.split(" ")[0]} role={emp[k].role.split(" · ")[0]} on={sh.sel.includes(k)} />)}
+      </Grid>
+      {Object.values(emp).some((e) => e.confirm) && <Notice t="Some names are still being checked by HR." />}
+    </SheetFrame>
   );
-  return out("Start a mixing batch", "You will be in charge of it. Change the team on the job.", body, [
-    { l: T.back, run: () => set({ sheet: null }), style: { ...btn("s", 58), flex: 1 } },
-    { l: st.busy ? T.sending : "Start batch", run: () => void start(), style: { ...btn(sf && !st.busy ? "p" : "off", 58), flex: 2 } },
-  ]);
 }
 
-export function assignSheet(out: (title: string, sub: string, body: ReactNode, acts: { l: string; run: () => void; style: CSSProperties }[]) => ReactNode): ReactNode {
-  const st = get(), T = words(), db = floor();
-  const a = st.asg ?? defaultAsg(myDepts(st.me!).find((p) => p !== "dispatch") ?? "mixing");
-  const patch = (p: Partial<NonNullable<State["asg"]>>) => set({ asg: { ...a, ...p } });
-  const PR = ([["mixing", "flask"], ["filling", "fill"], ["packing", "box"]] as [Proc, string][]).filter(([k]) => myDepts(st.me!).includes(k));
-  const items =
-    a.proc === "mixing" ? Object.keys(db.sfg).filter((k) => db.sfg[k].recipe.length).map((k) => ({ v: k, l: db.sfg[k].short + " base", art: art("tank", db.sfg[k].col, db.sfg[k].short, 48) }))
-    : a.proc === "filling" ? Object.keys(db.sku).map((k) => ({ v: k, l: db.sku[k].n.replace("Mahek ", "") + " " + db.sku[k].size, art: art(db.sku[k].kind, db.sku[k].col, db.sku[k].tag, 48) }))
-    : Object.keys(db.box).map((k) => ({ v: k, l: db.sku[db.box[k].sku].size + " × " + db.box[k].cpb, art: art("box", db.sku[db.box[k].sku].col, db.box[k].cpb + "×" + db.sku[db.box[k].sku].tag, 48) }));
-  const tile = (on: boolean, extra?: CSSProperties): CSSProperties => ({ padding: "10px 6px", borderRadius: "14px", border: on ? "3px solid #6835FB" : "1px solid #DDE1E8", background: on ? "#F7F4FF" : "#FFFFFF", cursor: "pointer", textAlign: "center", ...(extra ?? {}) });
-  const unit = a.proc === "mixing" ? "batches" : a.proc === "filling" ? (db.sku[a.item]?.kind === "drum" ? "drums" : "cans") : "boxes";
-  const tm = db.teams[a.proc];
-  const teamL = [tm.owner, tm.op, ...tm.helpers].filter(Boolean).map((k) => personName(k).split(" ")[0]).join(", ") || "Nobody set — change it on the job";
-  const g = (title: string, cols: number, its: { k: string; l: string; art?: ReactNode; on: boolean; pick: () => void; extra?: CSSProperties }[]) => (
-    <Div key={title}>
-      <Div style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453", marginBottom: "8px" }}>{title}</Div>
-      <Div style={{ display: "grid", gridTemplateColumns: "repeat(" + cols + ",minmax(0,1fr))", gap: "8px" }}>
-        {its.map((t) => (
-          <Btn key={t.k} onClick={t.pick} style={tile(t.on, t.extra)}>
-            {t.art && <Span style={{ display: "flex", justifyContent: "center" }}>{t.art}</Span>}
-            <Span style={{ display: "block", fontSize: "15px", fontWeight: 700, lineHeight: "20px" }}>{t.l}</Span>
-          </Btn>
+/* ------------------------------------------------------------ pick one, and pressing it is the answer */
+
+function Tile({ t, pick }: { t: TilesSheet["groups"][number]["items"][number]; pick: (v: string) => void }) {
+  return (
+    <Press touch="pick" onPress={() => pick(t.v)} style={st.tile}>
+      {!!t.art && <View style={{ alignItems: "center" }}>{t.art}</View>}
+      <Txt s={15} lh={20} w={700} center>{t.l}</Txt>
+      {!!t.sub && <Txt s={12} c={C.mute} center style={{ marginTop: 2 }}>{t.sub}</Txt>}
+    </Press>
+  );
+}
+
+function TilesPicker() {
+  const sh = useSheet("tiles");
+  if (!sh) return null;
+  return (
+    <SheetFrame title={sh.title} sub={sh.sub} acts={[{ l: words().back, run: closeSheet, h: 56 }]}>
+      {sh.groups.map((g, i) => (
+        <View key={i}>
+          {!!g.title && <Ask>{g.title}</Ask>}
+          <Grid cols={g.cols || 2} gap={10}>{g.items.map((t) => <Tile key={t.v} t={t} pick={sh.pick} />)}</Grid>
+        </View>
+      ))}
+      {!sh.groups.some((g) => g.items.length) && <Notice tone="warn" t="Nothing is here. Ask the store team." />}
+    </SheetFrame>
+  );
+}
+
+/* ------------------------------------------------------------ a reason */
+
+function ReasonPicker() {
+  const sh = useSheet("reason");
+  const { busy } = useApp((s) => ({ busy: s.busy, lang: s.lang }));
+  if (!sh) return null;
+  const T = words(), { sel } = sh;
+  return (
+    <SheetFrame
+      title={sh.title}
+      sub={sh.sub}
+      acts={[
+        { l: T.back, run: closeSheet, flex: 1 },
+        { l: busy ? T.sending : sh.okL || "Send", run: () => { if (sel && !busy) sh.done(sel); }, kind: !sel || busy ? "off" : sh.danger ? "d" : "p", flex: 2 },
+      ]}
+    >
+      <View style={{ gap: 8 }}>
+        {sh.reasons.map((r) => (
+          <Press key={r} touch="pick" selected={sel === r} onPress={() => set({ sheet: { ...sh, sel: r } })} style={[st.reason, sel === r && st.chosen]}>
+            <Txt s={15} lh={20} w={700}>{r}</Txt>
+          </Press>
         ))}
-      </Div>
-    </Div>
+      </View>
+    </SheetFrame>
   );
-  const body = (
-    <>
-      {g("Work", 3, PR.map(([k, icn]) => ({ k, l: (T as Record<string, string>)[k], art: ic(icn, 26), on: a.proc === k, pick: () => set({ asg: defaultAsg(k) }), extra: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } })))}
-      {g("Product", 2, items.map((it) => ({ k: it.v, l: it.l, art: it.art, on: a.item === it.v, pick: () => patch({ item: it.v }) })))}
-      {!items.length && <MsgBox m={msg("Nothing is set up for this work in the ERP yet.", "warn")} />}
-      {g("Due by", 4, ["12:00", "14:00", "16:00", "18:00"].map((d) => ({ k: d, l: clock12(d), on: a.due === d, pick: () => patch({ due: d }), extra: { height: "48px" } })))}
-      <Div style={{ background: "#F7F8FA", borderRadius: "16px", padding: "2px 14px" }}>
-        <Btn onClick={() => openKp({ l: "How many " + unit + "?", unit, v: a.qty, max: a.proc === "mixing" ? MIX_BATCH_MAX : 5000, decimals: a.proc === "mixing", ...(a.proc === "mixing" ? { sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + "." } : {}), set: (v) => set({ sheet: { type: "assign" }, asg: { ...get().asg!, qty: a.proc === "mixing" ? clampBatches(v) : v } }) })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", border: "none", background: "transparent", cursor: "pointer" }}>
-          <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>How many</Span>
-          <Span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{nf(a.qty) + " " + unit}</Span>
-          <Span style={{ color: "#9BA3B2", display: "flex" }}>{ic("chev", 24)}</Span>
-        </Btn>
-        <Div style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "12px 0", borderTop: "1px solid #EDEFF3" }}>
-          <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385", textAlign: "left" }}>Team</Span>
-          <Span style={{ fontSize: "16px", fontWeight: 700, textAlign: "right" }}>{teamL}</Span>
-        </Div>
-      </Div>
-      {a.proc === "mixing" && db.sfg[a.item] && <MsgBox m={msg("Uses the approved batch sheet for " + db.sfg[a.item].n + ". The formula cannot be changed here.", "info")} />}
-    </>
+}
+
+/* ------------------------------------------------------------ which department */
+
+function DeptRow({ p, on, open }: { p: Proc | null; on: boolean; open: number }) {
+  const T = words(), [bg, fg] = p ? DEPT_TINT[p] : [C.violetTint, C.violetDeep];
+  return (
+    <Press touch="pick" selected={on} onPress={() => pickDept(p)} style={[ui.row, st.dept, on && st.chosen]}>
+      <IconTile icon={p ? PC[p] : "list"} size={52} radius={14} bg={bg} color={fg} iconSize={28} />
+      <View style={ui.grow}>
+        <Txt s={18} lh={23} w={700}>{p ? wordFor(p) : T.allWork}</Txt>
+        <Txt s={14} c={open ? C.ink2 : C.mute} style={{ marginTop: 2 }}>{open ? open + " " + T.jobsOpen : T.noneOpen}</Txt>
+      </View>
+      {on && <IconTile icon="check" size={28} bg={C.violet} color={C.white} iconSize={18} />}
+    </Press>
   );
-  return out("Give a task", "It appears on the team’s phones straight away.", body, [
-    { l: T.back, run: () => set({ sheet: null }), style: { ...btn("s", 58), flex: 1 } },
-    {
-      l: st.busy ? T.sending : "Send task",
-      run: () => {
-        if (st.busy || !a.item) return;
-        void headCall(call("assign", a), () => set({ sheet: null, hf: "all" }));
-      },
-      style: { ...btn(a.item && !st.busy ? "p" : "off", 58), flex: 2 },
+}
+
+function DeptPicker() {
+  const { me } = useApp((s) => ({ me: s.me, db: s.db, dept: s.dept, queue: s.queue, lang: s.lang }));
+  if (!me) return null;
+  const T = words(), cur = myDept();
+  const left = myTasks().filter((t) => t.status !== "done");
+  return (
+    <SheetFrame title={T.whichWork} sub={T.whichWorkSub} acts={[{ l: T.back, run: closeSheet, h: 56 }]}>
+      {[null, ...myDepts(me)].map((p) => <DeptRow key={p ?? "all"} p={p} on={cur === p} open={left.filter((t) => inDept(me, p, t.proc)).length} />)}
+    </SheetFrame>
+  );
+}
+
+/* ------------------------------------------------------------ one job, for the head */
+
+/** Change who is on a job; the office has it at once, and the job's sheet comes back. */
+function changeTeam(t: Task, role: PeopleSheet["role"]) {
+  const multi = role === "helpers";
+  const sel = role === "helpers" ? t.team.helpers.slice() : [t.team[role]].filter((x): x is string => !!x);
+  set({
+    sheet: {
+      type: "people", role, multi, sel, area: t.proc,
+      onDone: (s) => void headCall(call("changeTeam", t.id, role, s), () => set({ sheet: { type: "job", id: t.id } })),
     },
-  ]);
+  });
 }
 
-export const Sheets = () => <Old draw={renderSheet} />;
+function askCorrection(t: Task) {
+  const send = (why: string, count: number | null) => void headCall(call("requestCorrection", t.id, why, taskName(floor(), t), count), closeSheet);
+  set({
+    sheet: {
+      type: "reason", title: "What needs correcting?", sub: t.id + " · the saved record is not changed until this is approved.",
+      reasons: ["Output count was wrong", "Rejected count was wrong", "Wrong team recorded", "Wrong lot recorded"], okL: "Send for approval",
+      done: (why) => {
+        if (why !== "Rejected count was wrong" || t.proc !== "filling") return send(why, null);
+        openKp({
+          l: "How many are really bad?", unit: t.out?.unit ?? "cans", v: t.out?.rej ?? 0,
+          max: (t.out?.good ?? 0) + (t.out?.rej ?? 0), maxL: "Cannot be more than filled", allowZero: true,
+          set: (v) => send(why, v),
+        });
+      },
+    },
+  });
+}
+
+/** What was done to a job, by whom and when. */
+function JobPast({ id, db }: { id: string; db: FactoryData }) {
+  const past = db.audit.filter((a) => a.task === id);
+  return (
+    <View>
+      <Txt s={14} w={700} c={C.ink2} style={{ marginBottom: 6 }}>History · cannot be changed</Txt>
+      {!past.length && <Txt s={14} c={C.mute} style={{ paddingVertical: 8 }}>Nothing yet.</Txt>}
+      {past.map((a, i) => (
+        <View key={i} style={st.past}>
+          <Txt s={14} lh={20} c={C.mute} style={st.pastAt}>{clock12(a.at)}</Txt>
+          <Txt s={14} lh={20} style={{ flex: 1 }}><Bit w={700}>{a.who}</Bit>{" · " + a.t}</Txt>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function JobSheet() {
+  const sh = useSheet("job");
+  const { db, started } = useApp((s) => ({ db: s.db, queue: s.queue, started: s.started, clock: s.clock, lang: s.lang }));
+  if (!sh || !db) return null;
+  const t = taskById(sh.id);
+  if (!t) {
+    return (
+      <SheetFrame title="Job" acts={[{ l: "Close", run: closeSheet, h: 56 }]}>
+        <Notice tone="warn" t="This job is not on today's list any more." />
+      </SheetFrame>
+    );
+  }
+  const tm = t.team, done = t.status === "done";
+  const change = (role: PeopleSheet["role"]) => (done ? undefined : () => changeTeam(t, role));
+  return (
+    <SheetFrame
+      title={taskName(db, t)}
+      sub={wordFor(t.proc) + " · " + t.id + " · " + jobStatus(t, nowText(), !!started[t.id])[0]}
+      acts={done ? [{ l: "Close", run: closeSheet, h: 56, flex: 1 }, { l: "Ask for correction", run: () => askCorrection(t), kind: "p", h: 56, s: 16, flex: 2 }] : [{ l: "Close", run: closeSheet, h: 56 }]}
+    >
+      <Lines>
+        <Line rule l="Target" v={taskTarget(db, t)} />
+        <Line rule l="Due" v={clock12(t.due)} />
+        {done && <Line rule l="Output" v={nf(t.out?.good) + " " + t.out?.unit + (t.out?.rej ? " · " + t.out.rej + " rejected" : "")} />}
+        {done && <Line rule l="Lot" v={t.out?.lot || "—"} />}
+        <Line rule l="Responsible" v={personName(tm.owner)} run={change("owner")} />
+        <Line rule l={t.proc === "dispatch" ? "Lead loader" : "Operator"} v={personName(tm.op)} run={change("op")} />
+        <Line rule l="Helpers" v={tm.helpers.length ? tm.helpers.map((k) => personName(k)).join(", ") : "None"} run={change("helpers")} />
+      </Lines>
+      <Notice t={done ? "This job is saved in ERP. To change it, ask for a correction — the original stays in the history." : "You can change the team until the job is saved."} />
+      <JobPast id={t.id} db={db} />
+    </SheetFrame>
+  );
+}
+
+/* ------------------------------------------------------------ starting a batch, and giving a task */
+
+type Asg = NonNullable<State["asg"]>;
+/** The batch being started, or the first base there is. */
+const startAsg = (): Asg => {
+  const a = get().asg;
+  return a?.proc === "mixing" ? a : defaultAsg("mixing");
+};
+/** The task being given, or the first work of theirs there is. */
+const giveAsg = (): Asg => get().asg ?? defaultAsg(myDepts(get().me!).find((p) => p !== "dispatch") ?? "mixing");
+
+const pickBase = (item: string) => set({ asg: { ...startAsg(), item } });
+const pickWork = (k: string) => set({ asg: defaultAsg(k as Proc) });
+const pickItem = (item: string) => set({ asg: { ...giveAsg(), item } });
+const pickDue = (due: string) => set({ asg: { ...giveAsg(), due } });
+
+const BATCH_RANGE = MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP;
+
+async function startBatch() {
+  const a = startAsg();
+  if (get().busy || !floor().sfg[a.item]) return;
+  set({ busy: true });
+  try {
+    const r = await call("startBatch", { item: a.item, qty: a.qty });
+    if (!r.ok) return showToast(r.error);
+    set({ db: r.data, sheet: null }, () => startTask(r.id, { batches: a.qty }));
+  } catch {
+    showToast("No network. Try again when it is back.");
+  } finally {
+    set({ busy: false });
+  }
+}
+
+const basesOf = (db: FactoryData) => Object.keys(db.sfg).filter((k) => db.sfg[k].recipe.length);
+
+function StartSheet() {
+  const { db, busy } = useApp((s) => ({ db: s.db, asg: s.asg, busy: s.busy, lang: s.lang }));
+  if (!db) return null;
+  const T = words(), a = startAsg(), sf = db.sfg[a.item], bases = basesOf(db);
+  const askQty = () =>
+    openKp({ l: "How many batches?", sub: BATCH_RANGE + " — 1.5 is one and a half.", unit: "batches", v: a.qty, max: MIX_BATCH_MAX, decimals: true, set: (v) => set({ sheet: { type: "start" }, asg: { ...a, qty: clampBatches(v) } }) });
+  return (
+    <SheetFrame
+      title="Start a mixing batch"
+      sub="You will be in charge of it. Change the team on the job."
+      acts={[{ l: T.back, run: closeSheet, flex: 1 }, { l: busy ? T.sending : "Start batch", run: () => void startBatch(), kind: sf && !busy ? "p" : "off", flex: 2 }]}
+    >
+      <View>
+        <Ask>Base</Ask>
+        <Grid cols={2} gap={8}>
+          {bases.map((k) => <ChoiceTile key={k} v={k} l={db.sfg[k].short + " base"} kind="tank" col={db.sfg[k].col} tag={db.sfg[k].short} on={a.item === k} onPick={pickBase} />)}
+        </Grid>
+      </View>
+      {!bases.length && <Notice tone="warn" t="No base has a recipe in the ERP yet. Ask the office to add one in ERP → Recipes." />}
+      <Lines><Line l="How many" v={nf(a.qty) + " batches"} run={askQty} /></Lines>
+      {sf && <Notice t={nf(a.qty) + " × " + nf(sf.batch) + " L of " + sf.n + ", from its batch sheet. You can change the recipe on the job’s first step."} />}
+    </SheetFrame>
+  );
+}
+
+type Item = { v: string; l: string; kind: ArtKind; col?: string; tag?: string };
+/** What a kind of work can make. */
+function itemsOf(proc: Proc, db: FactoryData): Item[] {
+  if (proc === "mixing") return basesOf(db).map((k) => ({ v: k, l: db.sfg[k].short + " base", kind: "tank", col: db.sfg[k].col, tag: db.sfg[k].short }));
+  if (proc === "filling") return Object.entries(db.sku).map(([v, k]) => ({ v, l: k.n.replace("Mahek ", "") + " " + k.size, kind: k.kind, col: k.col, tag: k.tag }));
+  return Object.entries(db.box).map(([v, b]) => ({ v, l: db.sku[b.sku].size + " × " + b.cpb, kind: "box", col: db.sku[b.sku].col, tag: b.cpb + "×" + db.sku[b.sku].tag }));
+}
+
+function Choices({ ask, cols, children }: { ask: string; cols: number; children: ReactNode[] }) {
+  return (
+    <View>
+      <Ask>{ask}</Ask>
+      <Grid cols={cols} gap={8}>{children}</Grid>
+    </View>
+  );
+}
+
+function sendTask() {
+  const a = giveAsg();
+  if (get().busy || !a.item) return;
+  void headCall(call("assign", a), () => set({ sheet: null, hf: "all" }));
+}
+
+const WORK: [Proc, string][] = [["mixing", "flask"], ["filling", "fill"], ["packing", "box"]];
+const DUE = ["12:00", "14:00", "16:00", "18:00"];
+
+function AssignSheet() {
+  const { me, db, busy } = useApp((s) => ({ me: s.me, db: s.db, asg: s.asg, busy: s.busy, lang: s.lang }));
+  if (!me || !db) return null;
+  const T = words(), a = giveAsg(), mixing = a.proc === "mixing", items = itemsOf(a.proc, db), tm = db.teams[a.proc];
+  const unit = mixing ? "batches" : a.proc === "filling" ? (db.sku[a.item]?.kind === "drum" ? "drums" : "cans") : "boxes";
+  const team = [tm.owner, tm.op, ...tm.helpers].filter(Boolean).map((k) => personName(k).split(" ")[0]).join(", ");
+  const askQty = () =>
+    openKp({
+      l: "How many " + unit + "?", unit, v: a.qty, max: mixing ? MIX_BATCH_MAX : 5000, decimals: mixing,
+      ...(mixing ? { sub: BATCH_RANGE + "." } : {}),
+      set: (v) => set({ sheet: { type: "assign" }, asg: { ...giveAsg(), qty: mixing ? clampBatches(v) : v } }),
+    });
+  return (
+    <SheetFrame
+      title="Give a task"
+      sub="It appears on the team’s phones straight away."
+      acts={[{ l: T.back, run: closeSheet, flex: 1 }, { l: busy ? T.sending : "Send task", run: sendTask, kind: a.item && !busy ? "p" : "off", flex: 2 }]}
+    >
+      <Choices ask="Work" cols={3}>{WORK.filter(([k]) => myDepts(me).includes(k)).map(([k, icon]) => <ChoiceTile key={k} v={k} l={wordFor(k)} icon={icon} on={a.proc === k} onPick={pickWork} />)}</Choices>
+      <Choices ask="Product" cols={2}>{items.map((x) => <ChoiceTile key={x.v} {...x} on={a.item === x.v} onPick={pickItem} />)}</Choices>
+      {!items.length && <Notice tone="warn" t="Nothing is set up for this work in the ERP yet." />}
+      <Choices ask="Due by" cols={4}>{DUE.map((d) => <ChoiceTile key={d} v={d} l={clock12(d)} h={48} on={a.due === d} onPick={pickDue} />)}</Choices>
+      <Lines>
+        <Line l="How many" v={nf(a.qty) + " " + unit} run={askQty} />
+        <Line rule l="Team" v={team || "Nobody set — change it on the job"} />
+      </Lines>
+      {mixing && db.sfg[a.item] && <Notice t={"Uses the approved batch sheet for " + db.sfg[a.item].n + ". The formula cannot be changed here."} />}
+    </SheetFrame>
+  );
+}
+
+/* ------------------------------------------------------------ whichever is open */
+
+const SHEETS: Record<Sheet["type"], () => ReactNode> = {
+  kp: NumberSheet, people: PeoplePicker, tiles: TilesPicker, reason: ReasonPicker, dept: DeptPicker,
+  job: JobSheet, assign: AssignSheet, start: StartSheet, fill: FillSheet, pack: PackSheet, recipe: RecipeSheet,
+};
+
+export function Sheets() {
+  const { type } = useApp((s) => ({ type: s.sheet?.type }));
+  if (!type) return null;
+  const Open = SHEETS[type];
+  return <SheetStage><Open /></SheetStage>;
+}
+
+const st = StyleSheet.create({
+  pad: { height: 80, paddingHorizontal: 18, borderRadius: 18, borderWidth: 2, borderColor: C.violet, backgroundColor: C.violetTint2 },
+  padField: { flex: 1, minWidth: 0, fontSize: 40, fontWeight: "700", textAlign: "right" },
+  quicks: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 },
+  quick: { height: 44, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1.5, borderColor: C.violetLine, backgroundColor: C.violetTint2, justifyContent: "center" },
+  /** The one picked out of several. */
+  chosen: { borderWidth: 3, borderColor: C.violet, backgroundColor: C.violetTint2 },
+  person: { minHeight: 116, paddingVertical: 12, paddingHorizontal: 4, gap: 6, alignItems: "center", borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  personTick: { position: "absolute", top: 8, right: 8 },
+  tile: { paddingVertical: 12, paddingHorizontal: 8, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  reason: { minHeight: 58, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.white, justifyContent: "center" },
+  dept: { gap: 14, minHeight: 76, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  past: { flexDirection: "row", gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: C.line3 },
+  pastAt: { width: 64, flexShrink: 0 },
+});
