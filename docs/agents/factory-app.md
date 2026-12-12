@@ -341,19 +341,54 @@ and the lorry shows "Loaded · waiting for the office" until the office
 verifies. `ensureDispatchTasks` still makes one-order jobs for APKs older than
 this; today's page does not list them (`isOrderLoad`).
 
-**THE ANDROID APP IS NATIVE, AND IT IS THE WEB APP'S SCREENS.** `factory-mobile/`
-is an Expo app — the APK on `/download/factory` — and it was first a Trusted
-Web Activity around `/factory`. Floor staff asked for an app rather than a
-website in one, so the screens moved onto the phone: `factory-mobile/src/
-factory-app.tsx` is `src/app/factory/_ui/factory-app.tsx` with its elements
-swapped for `web.tsx`'s and its browser parts for the phone's. `web.tsx` is
-the reason that is a port and not a redesign: `Div`, `Span`, `Btn` and
-`Input` take the design's own inline CSS and draw View, Text, Pressable and
-TextInput, doing what the web does and native does not — text style
-inherits, `display: flex` is a row, flex items shrink, a run of words is one
-paragraph, `display: grid` with N columns, `overflow: auto` scrolls. A screen
-changed on one side and not the other is a regression on the floor, so a
-change to either file is a change to both.
+**THE ANDROID APP IS AN APP OF ITS OWN (Dec 2026).** `factory-mobile/` — the
+APK on `/download/factory` — was first a Trusted Web Activity around
+`/factory`, then the web page's one 6,800-line class drawn through a CSS
+translator (`web.tsx`). Both are gone. It LOOKS the same on purpose: the floor
+knows these screens, so a redesign was never the point. What is underneath is
+its own: `src/logic/` (what happens, one file per subject, plain functions),
+`src/state/store.ts` (one zustand store; `useApp(selector)` so a screen redraws
+only for what it reads), `src/ui/` (the parts every screen is built from) and
+`src/screens/`. Screens are real native screens
+(`react-native-screens`), opened BY THE STATE in `src/app.tsx`: there is no
+router and no second idea of where the worker is, and Android's back button
+goes through `logic/back.ts`. Do not bring inline web CSS back in.
+
+**THE WEB PAGE AT `/factory` IS FROZEN.** It stays as the laptop fallback and
+what the server accepts still reaches it, but new screens and changes to
+screens are made in the phone app only. The old rule that a change to either
+was a change to both is over.
+
+**WHAT THE PHONE KEEPS IS IN ITS OWN DATABASE.** `src/db/rows.ts` (SQLite,
+`factory.db`): one row per job, scan, draft and part of the floor, by person.
+`keep` watches the store and writes only what changed, in one transaction, so
+half a save cannot exist. It is subscribed as the bundle loads
+(`db/keeping.ts`), not by a screen, because the background sender changes the
+queue with no screen drawn. Anything an older build kept as one JSON string is
+brought in once, on first opening. In the browser preview `db/open.web.ts`
+answers null and localStorage is used instead.
+
+**THE PHONE ASKS FOR WHAT CHANGED.** The `sync` op (`lib/factory/floor-sync.ts`)
+takes a fingerprint per part of the floor and answers with the parts that
+differ. A part is claimed as known only while the phone still holds exactly
+what the office sent: one it has altered by itself (a job marked done before it
+was sent) is asked for again. A server without the op answers `unknown-op` and
+the phone falls back to `bootstrap`, so the order of release does no harm.
+
+**WORK GOES WITH THE APP PUT AWAY.** `src/native/background.ts` is woken by
+Android about every fifteen minutes when there is a network and sends what is
+waiting. Every job carries its key, so one sent there and again from the screen
+is counted once. Nothing on that path may speak, buzz or beep. A phone whose
+battery manager kills background work sends on the next opening, as before.
+
+**THE PHONE RINGS FOR THREE THINGS** (`lib/factory/push-words.ts`): a job given
+to you, a quality verdict on a lot you mixed or will fill, and the supervisor's
+answer to something you sent. Never for your own press. `lib/factory/push.ts`
+sends after the answer has gone back and swallows its own failures, so a push
+can never fail the save it rides on. The address sits on the phone's row in
+`factory_devices` and belongs to whoever is signed in NOW, because phones are
+shared; signing out clears it. `erp.factory.push` turns it off. An APK built
+without Firebase works and does not ring (DEPLOY.md).
 
 **THE RULES ARE NOT COPIED.** The phone imports `lib/factory/rules`, `types`
 and `i18n` from `../src` through its Metro config, so a scan is judged by the
@@ -430,12 +465,6 @@ the camera. A phone with no camera, or one not allowed, opens straight in Type
 mode — once, so "Scan instead" is not bounced back (`camState`, `camAsked`).
 The typed text survives a refused code, so "Try again" is a fix, not a retype.
 A typed code is judged exactly as a scan (`submitTyped` → `doScan`).
-
-**IN A COLUMN NOTHING SHRINKS (`web.tsx`).** The web never squeezes a box below
-its content in a column (`min-height: auto`); native has no such floor, so the
-old blanket `flexShrink: 1` crushed buttons, inputs and cards whenever a screen
-or sheet ran short of height. Items shrink only inside a row, and a scrolling
-box is the one thing in a column that gives way.
 
 **LRs COME IN STACKS.** Upload LR opens on Many photos: up to `LR_BATCH_MAX`
 (20) from the camera or the gallery, uploaded three at a time, and stored in

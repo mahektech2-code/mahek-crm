@@ -30,6 +30,8 @@ import { lorryScanBatch } from "./scan-batch";
 import { factoryFindBadge, factoryFindPhone, factorySetPin, factorySignInPin } from "@/lib/actions/factory";
 import { lorryPack } from "./lorry-pack";
 import { recordDevice } from "./devices";
+import { jobForPush, keepPushToken, ringAfter } from "./push";
+import { RING } from "./push-words";
 import { listFactoryHandsets } from "@/lib/services/factory-handset-service";
 import { applyLocal, judgeLorryScan } from "./lorry-judge";
 import { cancelFromFloor, raiseFromFloor, requirementKit } from "./purchase";
@@ -990,6 +992,65 @@ describe("dispatch", () => {
 
     await lorryUnload(fc, key, box1);
     await lorryUnload(fc, key, box2);
+  });
+
+  test("a phone rings for whoever is on it now, for work given to them, and a dead address is dropped", async () => {
+    const real = globalThis.fetch;
+    const sent: { to: string; title: string; data: { open: unknown } }[] = [];
+    let dead: string | null = null;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (String(url).endsWith("getReceipts")) return Response.json({ data: Object.fromEntries(body.ids.map((i: string) => [i, i === dead ? { status: "error", details: { error: "DeviceNotRegistered" } } : { status: "ok" }])) });
+      sent.push(...body);
+      return Response.json({ data: body.map((m: { to: string }) => ({ status: "ok", id: "ticket-" + m.to })) });
+    }) as typeof fetch;
+    try {
+      const tok = (x: string) => "ExponentPushToken[" + x + "]";
+      const { fc: anil } = await as("anil");
+      const phone = "FD-ring-" + randomUUID().slice(0, 8);
+      assert.deepEqual(await keepPushToken(anil, "x", tok("a")), { ok: false }, "an id that is not one is not kept");
+      await keepPushToken(anil, phone, "not a token");
+      assert.equal((await q<{ t: string | null }>(sql`select push_token as t from factory_devices where id = ${phone}`))[0].t, null);
+      await keepPushToken(anil, phone, tok("a"));
+
+      /* The same app installed again: one address, one phone. */
+      const again = "FD-ring-" + randomUUID().slice(0, 8);
+      await keepPushToken(anil, again, tok("a"));
+      assert.deepEqual((await q<{ id: string }>(sql`select id from factory_devices where push_token = ${tok("a")}`)).map((r) => r.id), [again]);
+
+      const { fc: head, data } = await as("vijay");
+      const item = data.tasks.find((t) => t.proc === "mixing")!.item!;
+      const made = await assignTask(head, { proc: "mixing", item, qty: 1, due: "16:00" });
+      assert.ok(made.ok);
+      const job = (await jobForPush(made.data.id))!;
+      assert.ok(job.item && job.item !== job.id, "the job is named, not numbered");
+      const ringIt = () => ringAfter(head, async () => ({ to: [anil.user.id, head.user.id], ring: RING.given(job.id, job.proc, job.item, job.due) }));
+      await ringIt();
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].to, tok("a"));
+      assert.deepEqual(sent[0].data.open, { task: made.data.id });
+
+      /* The last message's receipt says the app was removed: the phone is dropped, not rung. */
+      dead = "ticket-" + tok("a");
+      await ringIt();
+      assert.equal(sent.length, 1);
+      assert.equal((await q<{ t: string | null }>(sql`select push_token as t from factory_devices where id = ${again}`))[0].t, null);
+
+      /* Signed out: the phone rings for nobody. And the setting turns it all off. */
+      dead = null;
+      await keepPushToken(anil, again, tok("b"));
+      await db.execute(sql`update app_settings set value = 'false'::jsonb where key = 'erp.factory.push'`);
+      invalidateConfig();
+      await ringIt();
+      assert.equal(sent.length, 1);
+      await db.execute(sql`update app_settings set value = 'true'::jsonb where key = 'erp.factory.push'`);
+      invalidateConfig();
+      await keepPushToken(anil, again, null);
+      await ringIt();
+      assert.equal(sent.length, 1);
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 
   test("a phone describes itself, the console lists it with whoever was on it last, and workers with no phone are listed too", async () => {
