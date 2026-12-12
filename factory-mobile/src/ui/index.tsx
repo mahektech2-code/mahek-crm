@@ -211,18 +211,24 @@ const puller = (p?: Pull) => (p ? <RefreshControl refreshing={p.on} onRefresh={p
 type Reveal = (field: TextInput | null) => void;
 const RevealCtx = createContext<Reveal | null>(null);
 
+type Inner = { getInnerViewRef?: () => unknown };
+
+/** Scroll `to` the field, a little below the top. Both kinds of scrolling box use this, so a field behaves the same in either. */
+function showField(field: TextInput | null, scroll: unknown, to: (y: number) => void) {
+  const node = (scroll as Inner | null | undefined)?.getInnerViewRef?.();
+  if (!field || !node) return;
+  try {
+    field.measureLayout(node as never, (_x: number, y: number) => to(Math.max(0, y - 96)), () => undefined);
+  } catch {
+    /* A field that cannot be measured stays where it is. */
+  }
+}
+
 export function Scroller({ children, style, inner, horizontal, sheet, pull }: { children?: ReactNode; style?: StyleProp<ViewStyle>; inner?: StyleProp<ViewStyle>; horizontal?: boolean; /** In a sheet: as tall as its content, up to the sheet's limit. */ sheet?: boolean; pull?: Pull }) {
   const ref = useRef<ScrollView>(null);
   const reveal = useCallback<Reveal>((field) => {
     const sv = ref.current;
-    if (!sv || !field || horizontal) return;
-    const node = (sv as unknown as { getInnerViewRef?: () => unknown }).getInnerViewRef?.();
-    if (!node) return;
-    try {
-      field.measureLayout(node as never, (_x: number, y: number) => sv.scrollTo({ y: Math.max(0, y - 96), animated: true }), () => undefined);
-    } catch {
-      /* A field that cannot be measured stays where it is. */
-    }
+    if (sv && !horizontal) showField(field, sv, (y) => sv.scrollTo({ y, animated: true }));
   }, [horizontal]);
   return (
     <RevealCtx.Provider value={reveal}>
@@ -297,24 +303,32 @@ export function Field({ value, onChange, onEnter, kind = "text", placeholder, ma
  * it shows through the item. Use it for a list that can pass about thirty.
  */
 export function LongList<T>({ items, id, row, gap = 0, head, foot, empty, style, inner, pull }: { items: readonly T[]; id: (x: T) => string; row: (x: T, i: number) => ReactNode; gap?: number; head?: ReactNode; foot?: ReactNode; empty?: ReactNode; style?: StyleProp<ViewStyle>; inner?: StyleProp<ViewStyle>; pull?: Pull }) {
+  const ref = useRef<FlatList<T>>(null);
+  const reveal = useCallback<Reveal>((field) => {
+    const list = ref.current;
+    if (list) showField(field, list.getNativeScrollRef(), (offset) => list.scrollToOffset({ offset, animated: true }));
+  }, []);
   return (
-    <FlatList
-      data={items as T[]}
-      keyExtractor={id}
-      renderItem={({ item, index }) => <>{row(item, index)}</>}
-      ItemSeparatorComponent={gap ? () => <View style={{ height: gap }} /> : undefined}
-      ListHeaderComponent={head ? <View style={{ paddingBottom: items.length ? gap : 0 }}>{head}</View> : null}
-      ListFooterComponent={foot ? <View style={{ paddingTop: gap }}>{foot}</View> : null}
-      ListEmptyComponent={empty ? <View style={{ paddingTop: gap }}>{empty}</View> : null}
-      style={[ui.fill, style]}
-      contentContainerStyle={inner}
-      keyboardShouldPersistTaps="handled"
-      initialNumToRender={10}
-      maxToRenderPerBatch={10}
-      windowSize={7}
-      removeClippedSubviews={Platform.OS === "android"}
-      refreshControl={puller(pull)}
-    />
+    <RevealCtx.Provider value={reveal}>
+      <FlatList
+        ref={ref}
+        data={items as T[]}
+        keyExtractor={id}
+        renderItem={({ item, index }) => <>{row(item, index)}</>}
+        ItemSeparatorComponent={gap ? () => <View style={{ height: gap }} /> : undefined}
+        ListHeaderComponent={head ? <View style={{ paddingBottom: items.length ? gap : 0 }}>{head}</View> : null}
+        ListFooterComponent={foot ? <View style={{ paddingTop: gap }}>{foot}</View> : null}
+        ListEmptyComponent={empty ? <View style={{ paddingTop: gap }}>{empty}</View> : null}
+        style={[ui.fill, style]}
+        contentContainerStyle={inner}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === "android"}
+        refreshControl={puller(pull)}
+      />
+    </RevealCtx.Provider>
   );
 }
 
