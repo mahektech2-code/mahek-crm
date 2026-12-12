@@ -1,192 +1,217 @@
-import { Old } from "./legacy";
-import type { CSSProperties, ReactNode } from "react";
-import { clock12 } from "@/lib/factory/time";
+import { StyleSheet, View } from "react-native";
 import { nf } from "@/lib/factory/rules";
-import { Btn, Div, Input, Span } from "../web";
-import { MISMATCH_REASONS, STAGE_WORD, UNIT_SHORT, UNIT_WORD } from "../logic/constants";
-import { Pill, btn, card, mono } from "../kit";
-import { get } from "../state/store";
+import { clock12 } from "@/lib/factory/time";
+import type { CheckItem, CountTask } from "@/lib/factory/types";
 import { ic } from "../art";
+import { MISMATCH_REASONS, STAGE_WORD, UNIT_SHORT, UNIT_WORD } from "../logic/constants";
 import { loadStock, pickStock, saveStock, saveStockReason, setStock, stockBack, stockQty } from "../logic/stock";
-import { words } from "../logic/floor";
+import type { StockEntry } from "../model";
+import { useApp } from "../state/store";
+import { Bit, Button, C, Card, Field, LongList, memoRow, Pill, Press, Row, Scroller, Txt, ui } from "../ui";
+import { AnswerCard, AnswerHead, Blank, Chip, Fact, Heading, page, PageTop, Problem } from "./page-parts";
 
-export function renderStock(): ReactNode {
-  const st = get(), T = words(), s = st.stock;
-  const fact = (l: string, v: string, tone?: string) => (
-    <Div key={l} style={{ display: "flex", justifyContent: "space-between", gap: "12px", padding: "10px 0", borderBottom: "1px solid #EDEFF3" }}>
-      <Span style={{ fontSize: "15px", color: "#6B7385" }}>{l}</Span>
-      <Span style={{ fontSize: "15px", fontWeight: 700, color: tone ?? "#1A1E28", textAlign: "right", flex: 1 }}>{v}</Span>
-    </Div>
-  );
-  const errBox = (e: { title: string; text: string; fix: string }) => (
-    <Div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
-      <Div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{e.title}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{e.text}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{e.fix}</Div>
-    </Div>
-  );
-  const round = { width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" } as CSSProperties;
-  const head = (
-    <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-      <Btn onClick={() => stockBack()} aria-label={T.back} style={round}>{ic("back", 22, "#5223E0")}</Btn>
-      <Span style={{ flex: 1 }}>
-        <Span style={{ display: "block", fontSize: "20px", fontWeight: 700 }}>Stock check</Span>
-        {!!s?.godown && <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{s.godown}</Span>}
-      </Span>
-      {!s?.pick && <Btn onClick={() => void loadStock()} aria-label="Refresh" style={round}>{ic("sync", 22, "#5223E0")}</Btn>}
-    </Div>
-  );
-  const wrap = (kids: ReactNode) => <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>{head}{kids}</Div>;
-  if (!s) return wrap(null);
-  const inputStyle: CSSProperties = { width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" };
-  const p = s.pick;
+/** As many of one kind as the list shows at once; the search finds the rest. */
+const LIMIT = 200;
 
-  /* ---- the answer: matched, or a mismatch and an optional reason */
-  if (p && s.saved) {
-    const sv = s.saved, u = UNIT_SHORT[sv.unit];
-    const ok = sv.matched;
-    const diff = sv.difference == null ? null : (sv.difference > 0 ? "+" : "") + nf(sv.difference) + " " + u;
-    return wrap(
-      <>
-        <Div style={{ ...card, padding: "16px", border: "2px solid " + (ok ? "#BFE3CC" : "#F6CFCF") }}>
-          <Div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "50%", background: ok ? "#E9F5EE" : "#FCECEC", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic(ok ? "check" : "alert", 28, ok ? "#1D7A45" : "#B3261E")}</Span>
-            <Span style={{ flex: 1 }}>
-              <Span style={{ display: "block", fontSize: "22px", fontWeight: 700, color: ok ? "#1D7A45" : "#B3261E" }}>{ok ? "Matches the book" : "Does not match the book"}</Span>
-              <Span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>{(sv.no ? sv.no + " · " : "") + sv.item}</Span>
-            </Span>
-          </Div>
-          {fact("You counted", nf(sv.qty) + " " + u)}
-          {sv.book != null && fact("The book says", nf(sv.book) + " " + u)}
-          {!ok && diff && fact("Difference", diff + (sv.difference! > 0 ? " more on the shelf" : " short on the shelf"), "#B3261E")}
-          {sv.kind === "count" && <Div style={{ marginTop: "10px", fontSize: "14px", lineHeight: "20px", color: "#3D4453" }}>{sv.message}</Div>}
-        </Div>
-        {!ok && (
-          <Div style={{ ...card, padding: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
-            <Span style={{ fontSize: "17px", fontWeight: 700 }}>Why might it differ? <Span style={{ fontWeight: 400, color: "#6B7385" }}>(optional)</Span></Span>
-            <Span style={{ fontSize: "14px", color: "#6B7385" }}>The office has been told either way. A reason helps them find it faster.</Span>
-            {s.reasonSaved ? (
-              <Div style={{ padding: "12px", borderRadius: "12px", background: "#E9F5EE", color: "#1D7A45", fontSize: "15px" }}>{"Reason saved: " + s.reason}</Div>
-            ) : (
-              <>
-                <Div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                  {MISMATCH_REASONS.map((r) => (
-                    <Btn key={r} onClick={() => setStock({ reason: r })} style={{ padding: "8px 12px", borderRadius: "16px", border: "1.5px solid " + (s.reason === r ? "#6835FB" : "#DDE1E8"), background: s.reason === r ? "#F1ECFF" : "#FFFFFF", fontSize: "14px", color: "#1A1E28", cursor: "pointer" }}>{r}</Btn>
-                  ))}
-                </Div>
-                <Input value={s.reason} onChange={(e) => setStock({ reason: String(e.target.value).slice(0, 300) })} maxLength={300} placeholder="Or say it in your words" aria-label="Why it might differ" style={inputStyle} />
-                <Btn onClick={() => void saveStockReason()} style={btn(!s.reason.trim() || s.reasonSaving ? "off" : "p", 54)}>{s.reasonSaving ? "Saving…" : "Save reason"}</Btn>
-              </>
-            )}
-          </Div>
-        )}
-        <Btn onClick={() => stockBack()} style={btn(ok || s.reasonSaved ? "p" : "s", 58)}>Check the next item</Btn>
-      </>,
-    );
-  }
+function Top({ s }: { s: StockEntry | null }) {
+  return <PageTop title="Stock check" sub={s?.godown} onBack={stockBack} onRefresh={s?.pick ? undefined : () => void loadStock()} />;
+}
 
-  /* ---- counting one item */
-  if (p) {
-    const name = p.kind === "count" ? p.task.item : p.item.name;
-    const unit = p.kind === "count" ? p.task.unit : p.item.unit;
-    const blocked = p.kind === "count" ? p.task.blocked : null;
-    return wrap(
-      <>
-        <Div style={{ ...card, padding: "16px" }}>
-          <Span style={{ display: "block", fontSize: "21px", lineHeight: "26px", fontWeight: 700 }}>{name}</Span>
-          {p.kind === "count" && <Span style={{ display: "block", ...mono, fontSize: "14px", fontWeight: 600, color: "#3D4453", marginTop: "2px" }}>{p.task.no + " · asked by the office"}</Span>}
-          {fact("Kind", p.kind === "count" ? STAGE_WORD.rm : STAGE_WORD[p.item.stage])}
-          {fact("Godown", p.kind === "count" ? p.task.godown : s.godown)}
-          {fact("Count in", UNIT_WORD[unit])}
-          {p.kind === "count" && fact("Why", p.task.reason)}
-          {p.kind === "count" && p.task.recount && fact("Recount", "Somebody else's count differed from the book", "#8A5C05")}
-        </Div>
-        {blocked ? errBox({ title: "Not yours to count", text: blocked, fix: "Leave it for somebody else." }) : (
-          <>
-            <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#6B7385" }}>Count every drum, can or box of it here. The book figure is shown only after you save.</Div>
-            <Btn onClick={() => stockQty()} style={{ ...card, padding: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", border: "2px solid " + (s.qty == null ? "#6835FB" : "#DDE1E8"), cursor: "pointer", textAlign: "left" }}>
-              <Span>
-                <Span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>What you counted</Span>
-                <Span style={{ display: "block", fontSize: "13px", color: "#9BA3B2", marginTop: "2px" }}>Zero if there is none</Span>
-              </Span>
-              <Span style={{ fontSize: s.qty == null ? "18px" : "30px", fontWeight: 700, color: s.qty == null ? "#6835FB" : "#1A1E28", textAlign: "right" }}>{s.qty == null ? "Tap to enter" : nf(s.qty) + " " + UNIT_SHORT[unit]}</Span>
-            </Btn>
-            <Div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <Span style={{ fontSize: "15px", color: "#6B7385" }}>Where (optional)</Span>
-              <Input value={s.bin} onChange={(e) => setStock({ bin: String(e.target.value).slice(0, 120) })} maxLength={120} placeholder="Bay, rack or bin" aria-label="Where" style={inputStyle} />
-            </Div>
-            {s.err && errBox(s.err)}
-            <Btn onClick={() => void saveStock()} style={btn(s.qty == null || s.saving ? "off" : "p", 60)}>{s.saving ? "Saving…" : "Save count"}</Btn>
-          </>
-        )}
-      </>,
-    );
-  }
+/* ---------------------------------------------------------------- the answer: matched, or a mismatch and an optional reason */
 
-  /* ---- the list */
-  const q = s.search.trim().toLowerCase();
-  const ofStage = s.items.filter((i) => i.stage === s.stage);
-  const shown = ofStage.filter((i) => !q || i.name.toLowerCase().includes(q));
-  const hereN = ofStage.filter((i) => i.here).length;
-  const doneN = ofStage.filter((i) => i.here && i.checkedToday).length;
-  const misN = s.items.filter((i) => i.checkedToday && !i.checkedToday.matched).length;
-  return wrap(
-    <>
-      {s.err && errBox(s.err)}
-      {s.err && <Btn onClick={() => void loadStock()} style={btn("s", 54)}>Try again</Btn>}
-      {misN > 0 && (
-        <Div style={{ padding: "12px 14px", borderRadius: "14px", background: "#FCECEC", display: "flex", alignItems: "center", gap: "10px" }}>
-          {ic("alert", 22, "#B3261E")}
-          <Span style={{ flex: 1, fontSize: "15px", color: "#B3261E", fontWeight: 600 }}>{misN + (misN === 1 ? " item does" : " items do") + " not match the book today. The office has been told."}</Span>
-        </Div>
-      )}
-      {s.office.length > 0 && (
+function Why({ s }: { s: StockEntry }) {
+  return (
+    <Card style={st.why}>
+      <Txt s={17} w={700}>Why might it differ? <Bit w={400} c={C.mute}>(optional)</Bit></Txt>
+      <Txt s={14} c={C.mute}>The office has been told either way. A reason helps them find it faster.</Txt>
+      {s.reasonSaved ? (
+        <View style={st.reasonSaved}>
+          <Txt s={15} c={C.green}>{"Reason saved: " + s.reason}</Txt>
+        </View>
+      ) : (
         <>
-          <Span style={{ fontSize: "18px", fontWeight: 700 }}>Asked by the office</Span>
-          {s.office.map((t) => (
-            <Btn key={t.id} onClick={() => pickStock({ kind: "count", task: t })} style={{ ...card, padding: "14px 16px", display: "flex", flexDirection: "column", alignItems: "stretch", gap: "6px", textAlign: "left", cursor: "pointer", border: "1px solid " + (t.overdue ? "#F6CFCF" : "#DDE1E8"), opacity: t.blocked ? 0.6 : 1 }}>
-              <Div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <Span style={{ fontSize: "17px", fontWeight: 700, flex: 1 }}>{t.item}</Span>
-                <Span style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{t.no}</Span>
-              </Div>
-              <Span style={{ fontSize: "14px", color: "#3D4453" }}>{t.godown + " · " + (t.overdue ? "overdue since " : "due ") + clock12(t.due)}</Span>
-              <Div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                <Pill l={t.kind} bg="#EDEFF3" fg="#3D4453" />
-                {t.recount && <Pill l="Recount" bg="#FDF6E7" fg="#8A5C05" />}
-                {t.overdue && <Pill l="Overdue" bg="#FCECEC" fg="#B3261E" />}
-              </Div>
-              {t.blocked && <Span style={{ fontSize: "13px", color: "#8A5C05" }}>{t.blocked}</Span>}
-            </Btn>
-          ))}
+          <View style={page.wrap}>
+            {MISMATCH_REASONS.map((r) => {
+              const on = s.reason === r;
+              return (
+                <Press key={r} onPress={() => setStock({ reason: r })} touch="pick" selected={on} style={[st.reason, { borderColor: on ? C.violet : C.line, backgroundColor: on ? C.violetTint : C.white }]}>
+                  <Txt s={14} center>{r}</Txt>
+                </Press>
+              );
+            })}
+          </View>
+          <Field value={s.reason} onChange={(v) => setStock({ reason: v.slice(0, 300) })} maxLength={300} placeholder="Or say it in your words" label="Why it might differ" style={page.line} />
+          <Button kind={!s.reason.trim() || s.reasonSaving ? "off" : "p"} h={54} label={s.reasonSaving ? "Saving…" : "Save reason"} onPress={() => void saveStockReason()} />
         </>
       )}
-      <Span style={{ fontSize: "18px", fontWeight: 700 }}>Check your stock</Span>
-      <Div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-        {s.stages.length > 1 && s.stages.map((k) => (
-          <Btn key={k} onClick={() => setStock({ stage: k })} style={{ padding: "10px 14px", borderRadius: "18px", border: "none", background: s.stage === k ? "#6835FB" : "#F1ECFF", color: s.stage === k ? "#FFFFFF" : "#5223E0", fontSize: "15px", fontWeight: 600, cursor: "pointer" }}>{STAGE_WORD[k]}</Btn>
-        ))}
-      </Div>
-      <Input value={s.search} onChange={(e) => setStock({ search: String(e.target.value).slice(0, 60) })} placeholder="Search by name" aria-label="Search" style={inputStyle} />
-      {hereN > 0 && <Span style={{ fontSize: "14px", color: "#6B7385" }}>{doneN + " of " + hereN + " on the book here checked today"}</Span>}
-      {s.loading && !s.items.length && <Div style={{ ...card, padding: "28px 20px", textAlign: "center", fontSize: "16px", color: "#6B7385" }}>Loading the stock…</Div>}
-      {!s.loading && !shown.length && <Div style={{ ...card, padding: "28px 20px", textAlign: "center", fontSize: "16px", color: "#6B7385" }}>{q ? "Nothing by that name." : s.stages.length ? "Nothing of this kind yet." : "Your department has no stock to check here."}</Div>}
-      {shown.slice(0, 200).map((i) => {
-        const c = i.checkedToday;
-        return (
-          <Btn key={i.stage + i.id} onClick={() => pickStock({ kind: "check", item: i })} style={{ ...card, minHeight: "64px", padding: "12px 14px", display: "flex", alignItems: "center", gap: "10px", textAlign: "left", cursor: "pointer", border: "1px solid " + (c && !c.matched ? "#F6CFCF" : "#DDE1E8") }}>
-            <Span style={{ flex: 1 }}>
-              <Span style={{ display: "block", fontSize: "16px", fontWeight: 600 }}>{i.name}</Span>
-              <Span style={{ display: "block", fontSize: "13px", color: c ? (c.matched ? "#1D7A45" : "#B3261E") : "#6B7385" }}>
-                {c ? (c.matched ? "Checked today · matched" : "Checked today · does not match") + " · " + c.by : "Count in " + UNIT_WORD[i.unit] + (i.here ? "" : " · none on the book here")}
-              </Span>
-            </Span>
-            {c ? ic(c.matched ? "check" : "alert", 22, c.matched ? "#1D7A45" : "#B3261E") : ic("chev", 22)}
-          </Btn>
-        );
-      })}
-      {shown.length > 200 && <Span style={{ fontSize: "14px", color: "#6B7385", textAlign: "center" }}>{"Showing 200 of " + shown.length + " — search to find the rest."}</Span>}
-    </>,
+    </Card>
   );
 }
 
-export const StockScreen = () => <Old draw={renderStock} />;
+function Answer({ s, sv }: { s: StockEntry; sv: NonNullable<StockEntry["saved"]> }) {
+  const u = " " + UNIT_SHORT[sv.unit], ok = sv.matched, diff = sv.difference;
+  return (
+    <Scroller inner={page.inner}>
+      <Top s={s} />
+      <AnswerCard ok={ok}>
+        <AnswerHead ok={ok} title={ok ? "Matches the book" : "Does not match the book"} sub={(sv.no ? sv.no + " · " : "") + sv.item} />
+        <Fact l="You counted" v={nf(sv.qty) + u} />
+        {sv.book != null && <Fact l="The book says" v={nf(sv.book) + u} />}
+        {!ok && diff != null && <Fact l="Difference" v={(diff > 0 ? "+" : "") + nf(diff) + u + (diff > 0 ? " more on the shelf" : " short on the shelf")} c={C.red} />}
+        {sv.kind === "count" && <Txt s={14} lh={20} c={C.ink2} style={st.message}>{sv.message}</Txt>}
+      </AnswerCard>
+      {!ok && <Why s={s} />}
+      <Button kind={ok || s.reasonSaved ? "p" : "s"} h={58} label="Check the next item" onPress={stockBack} />
+    </Scroller>
+  );
+}
+
+/* ---------------------------------------------------------------- counting one item */
+
+function Counting({ s, p }: { s: StockEntry; p: NonNullable<StockEntry["pick"]> }) {
+  const task = p.kind === "count" ? p.task : null;
+  const unit = p.kind === "count" ? p.task.unit : p.item.unit;
+  const none = s.qty == null;
+  return (
+    <Scroller inner={page.inner}>
+      <Top s={s} />
+      <Card style={st.card}>
+        <Txt s={21} lh={26} w={700}>{p.kind === "count" ? p.task.item : p.item.name}</Txt>
+        {task && <Txt s={14} w={600} c={C.ink2} mono style={st.under}>{task.no + " · asked by the office"}</Txt>}
+        <Fact l="Kind" v={p.kind === "count" ? STAGE_WORD.rm : STAGE_WORD[p.item.stage]} />
+        <Fact l="Godown" v={task ? task.godown : s.godown} />
+        <Fact l="Count in" v={UNIT_WORD[unit]} />
+        {task && <Fact l="Why" v={task.reason} />}
+        {task?.recount && <Fact l="Recount" v="Somebody else's count differed from the book" c={C.amber} />}
+      </Card>
+      {task?.blocked ? <Problem e={{ title: "Not yours to count", text: task.blocked, fix: "Leave it for somebody else." }} /> : (
+        <>
+          <Txt s={14} lh={20} c={C.mute}>Count every drum, can or box of it here. The book figure is shown only after you save.</Txt>
+          <Press onPress={stockQty} style={[ui.card, st.count, { borderColor: none ? C.violet : C.line }]}>
+            <View style={ui.shrink}>
+              <Txt s={15} c={C.mute}>What you counted</Txt>
+              <Txt s={13} c={C.faint} style={st.under}>Zero if there is none</Txt>
+            </View>
+            <Txt s={none ? 18 : 30} w={700} c={none ? C.violet : C.ink} style={st.figure}>{s.qty == null ? "Tap to enter" : nf(s.qty) + " " + UNIT_SHORT[unit]}</Txt>
+          </Press>
+          <View style={st.where}>
+            <Txt s={15} c={C.mute}>Where (optional)</Txt>
+            <Field value={s.bin} onChange={(v) => setStock({ bin: v.slice(0, 120) })} maxLength={120} placeholder="Bay, rack or bin" label="Where" style={page.line} />
+          </View>
+          {s.err && <Problem e={s.err} />}
+          <Button kind={none || s.saving ? "off" : "p"} label={s.saving ? "Saving…" : "Save count"} onPress={() => void saveStock()} />
+        </>
+      )}
+    </Scroller>
+  );
+}
+
+/* ---------------------------------------------------------------- the list */
+
+/** A count the office asked for. */
+function Asked({ t }: { t: CountTask }) {
+  /* Faded from outside: a Press keeps the opacity for the finger. */
+  return (
+    <View style={!!t.blocked && st.notYours}>
+      <Press onPress={() => pickStock({ kind: "count", task: t })} style={[ui.card, st.asked, t.overdue && { borderColor: C.redLine }]}>
+        <Row gap={8}>
+          <Txt s={17} w={700} style={ui.grow}>{t.item}</Txt>
+          <Txt s={13} c={C.mute} mono style={ui.shrink}>{t.no}</Txt>
+        </Row>
+        <Txt s={14} c={C.ink2}>{t.godown + " · " + (t.overdue ? "overdue since " : "due ") + clock12(t.due)}</Txt>
+        <View style={st.tags}>
+          <Pill l={t.kind} bg={C.line2} fg={C.ink2} />
+          {t.recount && <Pill l="Recount" bg={C.amberTint} fg={C.amber} />}
+          {t.overdue && <Pill l="Overdue" bg={C.redTint} fg={C.red} />}
+        </View>
+        {!!t.blocked && <Txt s={13} c={C.amber}>{t.blocked}</Txt>}
+      </Press>
+    </View>
+  );
+}
+
+/** One thing that may be checked, and how today's check of it went. */
+const ItemRow = memoRow(function ItemRow({ i }: { i: CheckItem }) {
+  const c = i.checkedToday;
+  const tone = c?.matched ? C.green : C.red;
+  const sub = c ? (c.matched ? "Checked today · matched" : "Checked today · does not match") + " · " + c.by : "Count in " + UNIT_WORD[i.unit] + (i.here ? "" : " · none on the book here");
+  return (
+    <Press onPress={() => pickStock({ kind: "check", item: i })} style={[ui.card, ui.row, st.item, c && !c.matched && { borderColor: C.redLine }]}>
+      <View style={ui.grow}>
+        <Txt s={16} w={600}>{i.name}</Txt>
+        <Txt s={13} c={c ? tone : C.mute}>{sub}</Txt>
+      </View>
+      {c ? ic(c.matched ? "check" : "alert", 22, tone) : ic("chev", 22, C.ink)}
+    </Press>
+  );
+});
+
+function StockList({ s }: { s: StockEntry }) {
+  const q = s.search.trim().toLowerCase();
+  const ofStage = s.items.filter((i) => i.stage === s.stage);
+  const shown = ofStage.filter((i) => !q || i.name.toLowerCase().includes(q));
+  const here = ofStage.filter((i) => i.here);
+  const wrong = s.items.filter((i) => i.checkedToday && !i.checkedToday.matched).length;
+  const head = (
+    <View style={st.head}>
+      <Top s={s} />
+      {s.err && <Problem e={s.err} />}
+      {s.err && <Button kind="s" h={54} label="Try again" onPress={() => void loadStock()} />}
+      {wrong > 0 && (
+        <Row gap={10} style={st.wrong}>
+          {ic("alert", 22, C.red)}
+          <Txt s={15} w={600} c={C.red} style={ui.grow}>{wrong + (wrong === 1 ? " item does" : " items do") + " not match the book today. The office has been told."}</Txt>
+        </Row>
+      )}
+      {s.office.length > 0 && <Heading>Asked by the office</Heading>}
+      {s.office.map((t) => <Asked key={t.id} t={t} />)}
+      <Heading>Check your stock</Heading>
+      <View style={page.wrap}>
+        {s.stages.length > 1 && s.stages.map((k) => <Chip key={k} l={STAGE_WORD[k]} on={s.stage === k} onPress={() => setStock({ stage: k })} />)}
+      </View>
+      <Field value={s.search} onChange={(v) => setStock({ search: v.slice(0, 60) })} placeholder="Search by name" label="Search" style={page.line} />
+      {here.length > 0 && <Txt s={14} c={C.mute}>{here.filter((i) => i.checkedToday).length + " of " + here.length + " on the book here checked today"}</Txt>}
+      {s.loading && !s.items.length && <Blank s={16} style={st.blank}>Loading the stock…</Blank>}
+      {!s.loading && !shown.length && <Blank s={16} style={st.blank}>{q ? "Nothing by that name." : s.stages.length ? "Nothing of this kind yet." : "Your department has no stock to check here."}</Blank>}
+    </View>
+  );
+  return (
+    <LongList
+      items={shown.slice(0, LIMIT)}
+      id={(i) => i.stage + i.id}
+      row={(i) => <ItemRow i={i} />}
+      gap={14}
+      inner={page.list}
+      head={head}
+      foot={shown.length > LIMIT ? <Txt s={14} c={C.mute} center>{"Showing " + LIMIT + " of " + shown.length + " — search to find the rest."}</Txt> : undefined}
+    />
+  );
+}
+
+/** Counting what is on the floor against the book, which is shown only after the count is saved. */
+export function StockScreen() {
+  const s = useApp((x) => x.stock);
+  if (!s) return <Scroller inner={page.inner}><Top s={null} /></Scroller>;
+  if (s.pick && s.saved) return <Answer s={s} sv={s.saved} />;
+  if (s.pick) return <Counting s={s} p={s.pick} />;
+  return <StockList s={s} />;
+}
+
+const st = StyleSheet.create({
+  head: { gap: 14 },
+  card: { padding: 16 },
+  under: { marginTop: 2 },
+  message: { marginTop: 10 },
+  why: { padding: 16, gap: 10 },
+  reasonSaved: { padding: 12, borderRadius: 12, backgroundColor: C.greenTint },
+  reason: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1.5 },
+  count: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderWidth: 2 },
+  figure: { textAlign: "right", flexShrink: 1 },
+  where: { gap: 6 },
+  wrong: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: C.redTint },
+  notYours: { opacity: 0.6 },
+  asked: { paddingVertical: 14, paddingHorizontal: 16, gap: 6 },
+  tags: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  item: { minHeight: 64, paddingVertical: 12, paddingHorizontal: 14, gap: 10 },
+  blank: { paddingVertical: 28, paddingHorizontal: 20 },
+});

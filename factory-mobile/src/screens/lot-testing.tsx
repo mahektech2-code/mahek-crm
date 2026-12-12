@@ -1,235 +1,255 @@
-import { Old } from "./legacy";
-import type { CSSProperties, ReactNode } from "react";
-import { Image } from "react-native";
-import type { LtField, LtLot } from "@/lib/factory/types";
-import { Btn, Div, Input, Span } from "../web";
-import type { LtEntry } from "../model";
-import { MsgBox, Pill, btn, card, mono, msg } from "../kit";
+import { Image, StyleSheet, View } from "react-native";
+import type { LtField, LtKit, LtLot } from "@/lib/factory/types";
 import { SITE, sessionHeaders } from "../api";
-import { decideLt, loadLt, ltBack, ltDirty, ltInputEl, ltPhoto, pickLt, saveLt, setLt } from "../logic/lot-testing";
-import { fieldEl } from "./job-form";
-import { get } from "../state/store";
 import { ic } from "../art";
 import { openKp } from "../logic/job";
-import { words } from "../logic/floor";
+import { decideLt, loadLt, ltBack, ltDirty, ltPhoto, pickLt, saveLt, setLt } from "../logic/lot-testing";
+import type { LtEntry } from "../model";
+import { useApp } from "../state/store";
+import { Bit, Button, C, Card, Field, LongList, memoRow, Notice, Pill, Press, Scroller, Txt } from "../ui";
+import { CountField } from "./job-form";
+import { AnswerCard, AnswerHead, Blank, Chip, Fact, Heading, HeadingRow, LotCard, page, PageTop, Problem, type Tag } from "./page-parts";
 
-/** A test photo on screen: the one just taken, from this phone, or one already on the test. */
-export function ltImg(k: string): ReactNode {
-  const s = get().lt!;
-  const uri = s.local[k] ?? (s.values[k] ? SITE + "/api/factory/photo/" + s.values[k] : null);
-  if (!uri) return null;
-  return <Image source={s.local[k] ? { uri } : { uri, headers: sessionHeaders() }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />;
+type Kit = Extract<LtKit, { ok: true }>;
+
+const TONE: Record<LtLot["bucket"], Tag> = {
+  toTest: { l: "To test", bg: C.amberTint, fg: C.amber },
+  toVerify: { l: "To verify", bg: "#E8F1FD", fg: "#1A5BB5" },
+  verified: { l: "Verified", bg: C.greenTint, fg: C.green },
+  failed: { l: "Not verified", bg: C.redTint, fg: C.red },
+};
+
+function Top({ picked }: { picked: boolean }) {
+  return <PageTop title="Lot testing" sub="Chemical lots that came in, tested before use" onBack={ltBack} onRefresh={picked ? undefined : () => void loadLt()} />;
 }
 
-export function renderLot(): ReactNode {
-  const st = get(), T = words(), s = st.lt;
-  const fact = (l: string, v: string, tone?: string) => (
-    <Div key={l} style={{ display: "flex", justifyContent: "space-between", gap: "12px", padding: "10px 0", borderBottom: "1px solid #EDEFF3" }}>
-      <Span style={{ fontSize: "15px", color: "#6B7385" }}>{l}</Span>
-      <Span style={{ fontSize: "15px", fontWeight: 700, color: tone ?? "#1A1E28", textAlign: "right", flex: 1 }}>{v}</Span>
-    </Div>
+/* ---------------------------------------------------------------- the answer */
+
+function nextFor(title: string, ok: boolean): string {
+  if (title === "Test saved" || title === "Evidence saved") return "It waits for the verifier now. It cannot be used until it is verified.";
+  return ok ? "The lot is released. It is on the purchase register now." : "The lot stays held. The office will see it under Failed.";
+}
+
+function Answer({ p, saved }: { p: LtLot; saved: NonNullable<LtEntry["saved"]> }) {
+  const ok = saved.tone === "ok";
+  return (
+    <Scroller inner={page.inner}>
+      <Top picked />
+      <AnswerCard ok={ok}>
+        <AnswerHead ok={ok} title={saved.title} sub={p.item + " · " + p.lot} />
+        <Txt s={15} lh={21} c={C.ink2} style={st.msg}>{saved.msg}</Txt>
+        <Txt s={14} lh={20} c={C.mute} style={st.then}>{nextFor(saved.title, ok)}</Txt>
+      </AnswerCard>
+      <Button h={58} label="Test the next lot" onPress={ltBack} />
+    </Scroller>
   );
-  const errBox = (e: { title: string; text: string; fix: string }) => (
-    <Div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
-      <Div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{e.title}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{e.text}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{e.fix}</Div>
-    </Div>
+}
+
+/* ---------------------------------------------------------------- one lot */
+
+/** A test photo: the one just taken, from this phone, or one already on the test. */
+function TestPhoto({ local, stored }: { local?: string; stored?: string }) {
+  const uri = local ?? SITE + "/api/factory/photo/" + stored;
+  return <Image source={local ? { uri } : { uri, headers: sessionHeaders() }} style={st.photo} resizeMode="cover" />;
+}
+
+function PhotoTile({ f, s, may }: { f: LtField; s: LtEntry; may: boolean }) {
+  const local = s.local[f.k], stored = s.values[f.k];
+  const has = !!(local || stored), busy = s.uploading === f.k;
+  const frame = has ? st.hasPhoto : [st.noPhoto, { borderColor: f.req ? "#B9A6FF" : C.grey }];
+  return (
+    <View style={st.tile}>
+      <Press onPress={() => may && void ltPhoto(f.k)} label={(has ? "Retake " : "Take ") + f.l} touch={may ? "tap" : "none"} style={[st.photoBox, frame]}>
+        {has ? <TestPhoto local={local} stored={stored} /> : (
+          <View style={st.take}>
+            {ic("camera", 28, C.violetInk)}
+            <Txt s={14} w={700} c={C.violetInk}>{may ? "Take photo" : "No photo"}</Txt>
+          </View>
+        )}
+        {busy && (
+          <View style={st.sending}>
+            <Txt s={12} w={700} c={C.white} center>Sending…</Txt>
+          </View>
+        )}
+      </Press>
+      <Txt s={14} w={700} c={C.ink2}>{f.l.replace(/ photo$/i, "")}{has && may && !busy ? <Bit w={600} c={C.violetInk}>{" · tap to retake"}</Bit> : null}</Txt>
+    </View>
   );
-  const round = { width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" } as CSSProperties;
-  const head = (
-    <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-      <Btn onClick={() => ltBack()} aria-label={T.back} style={round}>{ic("back", 22, "#5223E0")}</Btn>
-      <Span style={{ flex: 1 }}>
-        <Span style={{ display: "block", fontSize: "20px", fontWeight: 700 }}>Lot testing</Span>
-        <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>Chemical lots that came in, tested before use</Span>
-      </Span>
-      {!s?.pick && <Btn onClick={() => void loadLt()} aria-label="Refresh" style={round}>{ic("sync", 22, "#5223E0")}</Btn>}
-    </Div>
+}
+
+function Choice({ f, s, may }: { f: LtField; s: LtEntry; may: boolean }) {
+  return (
+    <Card style={st.choiceCard}>
+      <Txt s={16} w={700}>{f.l + (f.req ? "" : " (optional)")}</Txt>
+      <View style={st.options}>
+        {(f.opts ?? []).map((o) => {
+          const on = s.values[f.k] === o;
+          return (
+            <Press key={o} onPress={() => may && setLt({ values: { ...s.values, [f.k]: o }, err: null })} label={o} touch={may ? "pick" : "none"} selected={on} style={[page.choice, { borderColor: on ? C.violet : C.line, backgroundColor: on ? C.violetTint2 : C.white }]}>
+              <Txt s={16} w={700} c={on ? C.violetDeep : C.ink2}>{o}</Txt>
+            </Press>
+          );
+        })}
+      </View>
+    </Card>
   );
-  /* The page scrolls; the column inside it never shrinks its rows to fit. */
-  const wrap = (kids: ReactNode) => (
-    <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px" }}>
-      <Div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>{head}{kids}</Div>
-      {ltInputEl()}
-    </Div>
-  );
-  if (!s) return wrap(null);
-  const kit = s.kit;
-  const TONE: Record<LtLot["bucket"], { bg: string; fg: string; l: string }> = {
-    toTest: { bg: "#FDF6E7", fg: "#8A5C05", l: "To test" },
-    toVerify: { bg: "#E8F1FD", fg: "#1A5BB5", l: "To verify" },
-    verified: { bg: "#E9F5EE", fg: "#1D7A45", l: "Verified" },
-    failed: { bg: "#FCECEC", fg: "#B3261E", l: "Not verified" },
+}
+
+/** A reading, typed on the keypad. */
+function Reading({ f, s, may }: { f: LtField; s: LtEntry; may: boolean }) {
+  const v = s.values[f.k] ? Number(s.values[f.k]) : null;
+  const between = "Between " + f.min + " and " + f.max;
+  const open = () => {
+    if (!may) return;
+    openKp({ l: f.l, unit: "", v, decimals: true, max: f.max ?? null, ...(f.max != null ? { maxL: between + "." } : {}), set: (n) => setLt({ values: { ...s.values, [f.k]: String(n) }, err: null }) });
   };
-  const tags = (tests: string[]) => <Div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>{tests.map((t) => <Pill key={t} l={t} bg="#EDEFF3" fg="#3D4453" />)}</Div>;
-  const p = s.pick;
+  return <CountField f={{ l: f.l + (f.req ? "" : " (optional)"), v, unit: "", open, ...(f.min != null && f.max != null ? { sub: between } : {}) }} />;
+}
 
-  /* ---- the answer */
-  if (p && s.saved) {
-    const ok = s.saved.tone === "ok";
-    const next = s.saved.title === "Test saved" || s.saved.title === "Evidence saved" ? "It waits for the verifier now. It cannot be used until it is verified." : ok ? "The lot is released. It is on the purchase register now." : "The lot stays held. The office will see it under Failed.";
-    return wrap(
-      <>
-        <Div style={{ ...card, padding: "16px", border: "2px solid " + (ok ? "#BFE3CC" : "#F6CFCF") }}>
-          <Div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "50%", background: ok ? "#E9F5EE" : "#FCECEC", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic(ok ? "check" : "alert", 28, ok ? "#1D7A45" : "#B3261E")}</Span>
-            <Span style={{ flex: 1 }}>
-              <Span style={{ display: "block", fontSize: "22px", fontWeight: 700, color: ok ? "#1D7A45" : "#B3261E" }}>{s.saved.title}</Span>
-              <Span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>{p.item + " · " + p.lot}</Span>
-            </Span>
-          </Div>
-          <Div style={{ marginTop: "12px", fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}>{s.saved.msg}</Div>
-          <Div style={{ marginTop: "6px", fontSize: "14px", lineHeight: "20px", color: "#6B7385" }}>{next}</Div>
-        </Div>
-        <Btn onClick={() => ltBack()} style={btn("p", 58)}>Test the next lot</Btn>
-      </>,
-    );
-  }
+function LotFacts({ p }: { p: LtLot }) {
+  const now = TONE[p.bucket];
+  return (
+    <Card style={st.card}>
+      <Txt s={21} lh={26} w={700}>{p.item}</Txt>
+      <Txt s={14} w={600} c={C.ink2} mono style={st.code}>{p.lot}</Txt>
+      <Fact l="From" v={p.line} />
+      {!!p.qty && <Fact l="Quantity" v={p.qty} />}
+      <Fact l="Arrived" v={p.waiting ? p.waiting + " ago" : p.received.slice(0, 10)} c={p.late ? C.red : C.ink} />
+      <Fact l="Now" v={now.l} c={now.fg} />
+      {!!p.tester && <Fact l="Tested by" v={p.tester + (p.date ? " · " + p.date : "")} />}
+    </Card>
+  );
+}
 
-  /* ---- one lot */
-  if (p && kit) {
-    const tt = TONE[p.bucket];
-    const may = p.bucket === "toTest" ? kit.canRecord : p.bucket !== "verified" && kit.canEdit;
-    const dirty = ltDirty();
-    const need = p.fields.filter((f) => f.req && !s.values[f.k]);
-    const canSave = may && !s.saving && !s.uploading && (p.bucket === "toTest" ? !need.length : dirty);
-    const photos = p.fields.filter((f) => f.t === "photo");
-    const readings = p.fields.filter((f) => f.t !== "photo");
-    const choice = (k: string, o: string) => {
-      const on = s.values[k] === o;
-      return (
-        <Btn key={o} onClick={() => may && setLt({ values: { ...s.values, [k]: o }, err: null })} aria-label={o} aria-pressed={on} style={{ flex: 1, height: "48px", borderRadius: "12px", border: "2px solid " + (on ? "#6835FB" : "#DDE1E8"), background: on ? "#F7F4FF" : "#FFFFFF", color: on ? "#3D14A8" : "#3D4453", fontSize: "16px", fontWeight: 700, cursor: may ? "pointer" : "default", display: "flex", alignItems: "center", justifyContent: "center" }}>{o}</Btn>
-      );
-    };
-    const reading = (f: LtField) =>
-      f.t === "select" ? (
-        <Div key={f.k} style={{ ...card, padding: "12px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
-          <Span style={{ fontSize: "16px", fontWeight: 700 }}>{f.l + (f.req ? "" : " (optional)")}</Span>
-          <Div style={{ display: "flex", gap: "8px" }}>{(f.opts ?? []).map((o) => choice(f.k, o))}</Div>
-        </Div>
+/** "Not verified", asked once more before it is done. */
+function ConfirmFail({ p }: { p: LtLot }) {
+  return (
+    <Card style={st.confirm}>
+      <Txt s={16} lh={22} w={700}>{"Mark " + p.item + " (" + p.lot + ") not verified? It stays held and is not used."}</Txt>
+      <View style={st.two}>
+        <Button kind="s" h={52} label="Keep it" onPress={() => setLt({ confirmFail: false })} style={st.one} />
+        <Button kind="d" h={52} label="Not verified" onPress={() => void decideLt("unverify")} style={st.one} />
+      </View>
+    </Card>
+  );
+}
+
+function OneLot({ s, p, kit }: { s: LtEntry; p: LtLot; kit: Kit }) {
+  const toTest = p.bucket === "toTest", toVerify = p.bucket === "toVerify";
+  const may = toTest ? kit.canRecord : p.bucket !== "verified" && kit.canEdit;
+  const dirty = ltDirty();
+  const need = p.fields.filter((f) => f.req && !s.values[f.k]);
+  const canSave = may && !s.saving && !s.uploading && (toTest ? !need.length : dirty);
+  const photos = p.fields.filter((f) => f.t === "photo");
+  const readings = p.fields.filter((f) => f.t !== "photo");
+  const verifyBlock = !kit.canVerify ? kit.verifyWhy : dirty ? "Save the evidence first." : p.missing.length ? "Evidence missing: " + p.missing.join(", ") : "";
+  const saveWord = s.saving ? "Saving…" : s.uploading ? "Wait for the photo…" : toTest ? "Save test — send to the verifier" : dirty ? "Save evidence" : "Nothing changed";
+  return (
+    <Scroller inner={page.inner}>
+      <Top picked />
+      <LotFacts p={p} />
+      <HeadingRow title="Tests" right={p.tests.length + (p.tests.length === 1 ? " test" : " tests")} />
+      {p.tests.length ? (
+        <View style={st.tags}>{p.tests.map((t) => <Pill key={t} l={t} bg={C.line2} fg={C.ink2} />)}</View>
       ) : (
-        fieldEl({
-          l: f.l + (f.req ? "" : " (optional)"),
-          v: s.values[f.k] ? Number(s.values[f.k]) : null,
-          unit: "",
-          open: () => may && openKp({ l: f.l, unit: "", v: s.values[f.k] ? Number(s.values[f.k]) : null, decimals: true, max: f.max ?? null, ...(f.max != null ? { maxL: "Between " + f.min + " and " + f.max + "." } : {}), set: (v) => setLt({ values: { ...s.values, [f.k]: String(v) }, err: null }) }),
-          ...(f.min != null && f.max != null ? { sub: "Between " + f.min + " and " + f.max } : {}),
-        })
-      );
-    const tile = (f: LtField) => {
-      const has = !!(s.local[f.k] || s.values[f.k]);
-      const busy = s.uploading === f.k;
-      return (
-        <Div key={f.k} style={{ width: "48%", display: "flex", flexDirection: "column", gap: "6px" }}>
-          <Btn onClick={() => may && void ltPhoto(f.k)} aria-label={(has ? "Retake " : "Take ") + f.l} style={{ width: "100%", height: "140px", borderRadius: "14px", overflow: "hidden", padding: "0", border: has ? "1px solid #E1E4EA" : "1.5px dashed " + (f.req ? "#B9A6FF" : "#C2C8D2"), background: has ? "#EDEFF3" : "#FFFFFF", cursor: may ? "pointer" : "default", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
-            {has ? ltImg(f.k) : <Span style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}>{ic("camera", 28, "#5223E0")}<Span style={{ fontSize: "14px", fontWeight: 700, color: "#5223E0" }}>{may ? "Take photo" : "No photo"}</Span></Span>}
-            {busy && <Span style={{ position: "absolute", left: "0", right: "0", bottom: "0", padding: "4px 0", background: "rgba(26,30,40,0.6)", color: "#FFFFFF", fontSize: "12px", fontWeight: 700, textAlign: "center" }}>Sending…</Span>}
-          </Btn>
-          <Span style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453" }}>{f.l.replace(/ photo$/i, "")}{has && may && !busy ? <Span style={{ fontWeight: 600, color: "#5223E0" }}>{" · tap to retake"}</Span> : null}</Span>
-        </Div>
-      );
-    };
-    const inputStyle: CSSProperties = { width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" };
-    const verifyBlock = !kit.canVerify ? kit.verifyWhy : dirty ? "Save the evidence first." : p.missing.length ? "Evidence missing: " + p.missing.join(", ") : "";
-    return wrap(
-      <>
-        <Div style={{ ...card, padding: "16px" }}>
-          <Span style={{ display: "block", fontSize: "21px", lineHeight: "26px", fontWeight: 700 }}>{p.item}</Span>
-          <Span style={{ display: "block", ...mono, fontSize: "14px", fontWeight: 600, color: "#3D4453", marginTop: "2px" }}>{p.lot}</Span>
-          {fact("From", p.line)}
-          {!!p.qty && fact("Quantity", p.qty)}
-          {fact("Arrived", p.waiting ? p.waiting + " ago" : p.received.slice(0, 10), p.late ? "#B3261E" : undefined)}
-          {fact("Now", tt.l, tt.fg)}
-          {!!p.tester && fact("Tested by", p.tester + (p.date ? " · " + p.date : ""))}
-        </Div>
-        <Div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
-          <Span style={{ fontSize: "18px", fontWeight: 700 }}>Tests</Span>
-          <Span style={{ fontSize: "14px", color: "#6B7385" }}>{p.tests.length + (p.tests.length === 1 ? " test" : " tests")}</Span>
-        </Div>
-        {p.tests.length ? tags(p.tests) : <Div style={{ ...card, padding: "16px", fontSize: "15px", lineHeight: "21px", color: "#6B7385" }}>This item has no tests on its Testing list. The office sets them in ERP → Masters → Raw materials.</Div>}
-        {photos.length > 0 && <Span style={{ fontSize: "18px", fontWeight: 700 }}>Photos</Span>}
-        {photos.length > 0 && <Div style={{ display: "flex", flexWrap: "wrap", gap: "12px 4%" }}>{photos.map(tile)}</Div>}
-        {readings.length > 0 && <Span style={{ fontSize: "18px", fontWeight: 700 }}>Readings</Span>}
-        {readings.map(reading)}
-        {may && (
-          <Div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <Span style={{ fontSize: "15px", color: "#6B7385" }}>Remark (optional)</Span>
-            <Input value={s.remark} onChange={(e) => setLt({ remark: String(e.target.value).slice(0, 1000), err: null })} maxLength={1000} placeholder="Anything the verifier should know" aria-label="Remark" style={inputStyle} />
-          </Div>
-        )}
-        {!may && !!p.remark && p.bucket !== "toTest" && <Div style={{ ...card, padding: "12px 14px", fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}><Span style={{ color: "#6B7385" }}>Remark · </Span>{p.remark}</Div>}
-        {p.bucket === "toTest" && may && need.length > 0 && <MsgBox m={msg("Still to record: " + need.map((f) => f.l.replace(/ photo$/i, " photo")).join(", ") + ".", "info")} />}
-        {p.bucket === "toVerify" && p.missing.length > 0 && !dirty && <MsgBox m={msg("The verifier needs: " + p.missing.join(", ") + ".", "warn")} />}
-        {!may && p.bucket !== "verified" && <MsgBox m={msg(p.bucket === "toTest" ? "Recording a test needs Lot testing in the ERP with Access." : "Changing the evidence needs Edit on Lot testing in the ERP.", "info")} />}
-        {s.err && errBox(s.err)}
-        {may && <Btn onClick={() => void saveLt()} style={btn(canSave ? (p.bucket === "toTest" ? "p" : "s") : "off", p.bucket === "toTest" ? 60 : 54)}>{s.saving ? "Saving…" : s.uploading ? "Wait for the photo…" : p.bucket === "toTest" ? "Save test — send to the verifier" : dirty ? "Save evidence" : "Nothing changed"}</Btn>}
-        {(p.bucket === "toVerify" || p.bucket === "failed") && (
-          <Btn onClick={() => !verifyBlock && void decideLt("verify")} style={btn(!verifyBlock && !s.saving ? "p" : "off", 60)}>{s.saving ? "Saving…" : "Verify — release the lot"}</Btn>
-        )}
-        {p.bucket === "verified" && kit.canVerify && !s.confirmFail && <Btn onClick={() => setLt({ confirmFail: true })} style={btn("s", 54)}>Mark not verified</Btn>}
-        {p.bucket === "toVerify" && kit.canVerify && !s.confirmFail && <Btn onClick={() => setLt({ confirmFail: true })} style={btn("s", 54)}>Not verified</Btn>}
-        {s.confirmFail && (
-          <Div style={{ ...card, padding: "14px", display: "flex", flexDirection: "column", gap: "10px", border: "2px solid #F6CFCF" }}>
-            <Span style={{ fontSize: "16px", lineHeight: "22px", fontWeight: 700 }}>{"Mark " + p.item + " (" + p.lot + ") not verified? It stays held and is not used."}</Span>
-            <Div style={{ display: "flex", gap: "10px" }}>
-              <Btn onClick={() => setLt({ confirmFail: false })} style={{ ...btn("s", 52), flex: 1 }}>Keep it</Btn>
-              <Btn onClick={() => void decideLt("unverify")} style={{ ...btn("d", 52), flex: 1 }}>Not verified</Btn>
-            </Div>
-          </Div>
-        )}
-        {!kit.canVerify && p.bucket === "toVerify" && <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#6B7385", textAlign: "center" }}>{"Waiting for the verifier. " + kit.verifyWhy}</Div>}
-      </>,
-    );
-  }
-
-  /* ---- the list */
-  const row = (l: LtLot) => {
-    const tt = TONE[l.bucket];
-    return (
-      <Btn key={l.bucket + l.id} onClick={() => pickLt(l)} style={{ ...card, padding: "14px 16px", display: "flex", flexDirection: "column", alignItems: "stretch", gap: "6px", textAlign: "left", cursor: "pointer" }}>
-        <Div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <Span style={{ fontSize: "17px", fontWeight: 700, flex: 1 }}>{l.item}</Span>
-          <Span style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{l.lot}</Span>
-        </Div>
-        <Span style={{ fontSize: "14px", color: "#3D4453" }}>{l.line + (l.qty ? " · " + l.qty : "")}</Span>
-        <Div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-          <Pill l={tt.l} bg={tt.bg} fg={tt.fg} />
-          {l.waiting && <Pill l={"Waiting " + l.waiting} bg={l.late ? "#FCECEC" : "#EDEFF3"} fg={l.late ? "#B3261E" : "#3D4453"} />}
-          {l.bucket === "toVerify" && l.missing.length > 0 && <Pill l="Evidence missing" bg="#FDF6E7" fg="#8A5C05" />}
-          {l.tests.map((t) => <Pill key={t} l={t} bg="#F7F8FA" fg="#6B7385" />)}
-        </Div>
-      </Btn>
-    );
-  };
-  const lists = { toTest: kit?.toTest ?? [], toVerify: kit?.toVerify ?? [], decided: kit?.decided ?? [] };
-  const tab = (t: LtEntry["tab"], l: string) => {
-    const on = s.tab === t;
-    return <Btn key={t} onClick={() => setLt({ tab: t })} aria-pressed={on} style={{ padding: "10px 14px", borderRadius: "18px", border: "none", background: on ? "#6835FB" : "#F1ECFF", color: on ? "#FFFFFF" : "#5223E0", fontSize: "15px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}>{l}<Span style={{ padding: "0 6px", borderRadius: "10px", lineHeight: "20px", fontSize: "12px", background: on ? "rgba(255,255,255,0.25)" : "#FFFFFF" }}>{String(lists[t].length)}</Span></Btn>;
-  };
-  const EMPTY: Record<LtEntry["tab"], string> = {
-    toTest: "Nothing to test. Chemical lots come here as they are received.",
-    toVerify: "Nothing waiting for the verifier.",
-    decided: "No lot was decided in the last week.",
-  };
-  return wrap(
-    <>
-      {s.err && errBox(s.err)}
-      {s.err && <Btn onClick={() => void loadLt()} style={btn("s", 54)}>Try again</Btn>}
-      {s.loading && !kit && !s.err && <Div style={{ fontSize: "15px", color: "#6B7385" }}>Loading…</Div>}
-      {kit && (
-        <>
-          <Div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-            {tab("toTest", "To test")}
-            {tab("toVerify", "To verify")}
-            {tab("decided", "Done this week")}
-          </Div>
-          {s.tab !== "decided" && lists[s.tab].length > 0 && <Span style={{ fontSize: "13px", color: "#6B7385" }}>Every lot waiting, oldest first</Span>}
-          {lists[s.tab].length ? lists[s.tab].map(row) : <Div style={{ ...card, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>{EMPTY[s.tab]}</Div>}
-        </>
+        <Card style={st.card}>
+          <Txt s={15} lh={21} c={C.mute}>This item has no tests on its Testing list. The office sets them in ERP → Masters → Raw materials.</Txt>
+        </Card>
       )}
-    </>,
+      {photos.length > 0 && <Heading>Photos</Heading>}
+      {photos.length > 0 && <View style={st.photos}>{photos.map((f) => <PhotoTile key={f.k} f={f} s={s} may={may} />)}</View>}
+      {readings.length > 0 && <Heading>Readings</Heading>}
+      {readings.map((f) => (f.t === "select" ? <Choice key={f.k} f={f} s={s} may={may} /> : <Reading key={f.k} f={f} s={s} may={may} />))}
+      {may && (
+        <View style={st.remark}>
+          <Txt s={15} c={C.mute}>Remark (optional)</Txt>
+          <Field value={s.remark} onChange={(v) => setLt({ remark: v.slice(0, 1000), err: null })} maxLength={1000} placeholder="Anything the verifier should know" label="Remark" style={page.line} />
+        </View>
+      )}
+      {!may && !!p.remark && !toTest && (
+        <Card style={st.remarkCard}>
+          <Txt s={15} lh={21} c={C.ink2}><Bit c={C.mute}>Remark · </Bit>{p.remark}</Txt>
+        </Card>
+      )}
+      {toTest && may && need.length > 0 && <Notice t={"Still to record: " + need.map((f) => f.l.replace(/ photo$/i, " photo")).join(", ") + "."} />}
+      {toVerify && p.missing.length > 0 && !dirty && <Notice t={"The verifier needs: " + p.missing.join(", ") + "."} tone="warn" />}
+      {!may && p.bucket !== "verified" && <Notice t={toTest ? "Recording a test needs Lot testing in the ERP with Access." : "Changing the evidence needs Edit on Lot testing in the ERP."} />}
+      {s.err && <Problem e={s.err} />}
+      {may && <Button kind={canSave ? (toTest ? "p" : "s") : "off"} h={toTest ? 60 : 54} label={saveWord} onPress={() => void saveLt()} />}
+      {(toVerify || p.bucket === "failed") && <Button kind={!verifyBlock && !s.saving ? "p" : "off"} label={s.saving ? "Saving…" : "Verify — release the lot"} onPress={() => !verifyBlock && void decideLt("verify")} />}
+      {(toVerify || p.bucket === "verified") && kit.canVerify && !s.confirmFail && <Button kind="s" h={54} label={toVerify ? "Not verified" : "Mark not verified"} onPress={() => setLt({ confirmFail: true })} />}
+      {s.confirmFail && <ConfirmFail p={p} />}
+      {!kit.canVerify && toVerify && <Txt s={14} lh={20} c={C.mute} center>{"Waiting for the verifier. " + kit.verifyWhy}</Txt>}
+    </Scroller>
   );
 }
 
-export const LotTestingScreen = () => <Old draw={renderLot} />;
+/* ---------------------------------------------------------------- the list */
+
+const TABS: { t: LtEntry["tab"]; l: string; none: string }[] = [
+  { t: "toTest", l: "To test", none: "Nothing to test. Chemical lots come here as they are received." },
+  { t: "toVerify", l: "To verify", none: "Nothing waiting for the verifier." },
+  { t: "decided", l: "Done this week", none: "No lot was decided in the last week." },
+];
+
+function tagsOf(l: LtLot): Tag[] {
+  const tags = [TONE[l.bucket]];
+  if (l.waiting) tags.push({ l: "Waiting " + l.waiting, bg: l.late ? C.redTint : C.line2, fg: l.late ? C.red : C.ink2 });
+  if (l.bucket === "toVerify" && l.missing.length) tags.push({ l: "Evidence missing", bg: C.amberTint, fg: C.amber });
+  return tags.concat(l.tests.map((t) => ({ l: t, bg: C.bg, fg: C.mute })));
+}
+
+const LtRow = memoRow(function LtRow({ l }: { l: LtLot }) {
+  return <LotCard name={l.item} code={l.lot} line={l.line + (l.qty ? " · " + l.qty : "")} tags={tagsOf(l)} onPress={() => pickLt(l)} />;
+});
+
+function LotList({ s }: { s: LtEntry }) {
+  const kit = s.kit;
+  const lots = kit?.[s.tab] ?? [];
+  const head = (
+    <View style={st.head}>
+      <Top picked={!!s.pick} />
+      {s.err && <Problem e={s.err} />}
+      {s.err && <Button kind="s" h={54} label="Try again" onPress={() => void loadLt()} />}
+      {s.loading && !kit && !s.err && <Txt s={15} c={C.mute}>Loading…</Txt>}
+      {kit && <View style={page.wrap}>{TABS.map(({ t, l }) => <Chip key={t} l={l} on={s.tab === t} n={kit[t].length} onPress={() => setLt({ tab: t })} />)}</View>}
+      {s.tab !== "decided" && lots.length > 0 && <Txt s={13} c={C.mute}>Every lot waiting, oldest first</Txt>}
+      {kit && !lots.length && <Blank lh={21}>{TABS.find((x) => x.t === s.tab)!.none}</Blank>}
+    </View>
+  );
+  return <LongList items={lots} id={(l) => l.bucket + l.id} row={(l) => <LtRow l={l} />} gap={14} inner={page.list} head={head} />;
+}
+
+/** Chemical lots: tested, then verified, under the person's own ERP access. */
+export function LotTestingScreen() {
+  const s = useApp((x) => x.lt);
+  if (!s) return <Scroller inner={page.inner}><Top picked={false} /></Scroller>;
+  if (s.pick && s.saved) return <Answer p={s.pick} saved={s.saved} />;
+  if (s.pick && s.kit) return <OneLot s={s} p={s.pick} kit={s.kit} />;
+  return <LotList s={s} />;
+}
+
+const st = StyleSheet.create({
+  head: { gap: 14 },
+  card: { padding: 16 },
+  code: { marginTop: 2 },
+  msg: { marginTop: 12 },
+  then: { marginTop: 6 },
+  tags: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  /* Two to a row: 48% each, and what is left between them. */
+  photos: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12 },
+  tile: { width: "48%", gap: 6 },
+  photoBox: { width: "100%", height: 140, borderRadius: 14, overflow: "hidden", alignItems: "center", justifyContent: "center" },
+  hasPhoto: { borderWidth: 1, borderColor: "#E1E4EA", backgroundColor: C.line2 },
+  noPhoto: { borderWidth: 1.5, borderStyle: "dashed", backgroundColor: C.white },
+  photo: { width: "100%", height: "100%" },
+  take: { alignItems: "center", gap: 6 },
+  sending: { position: "absolute", left: 0, right: 0, bottom: 0, paddingVertical: 4, backgroundColor: "rgba(26,30,40,0.6)" },
+  choiceCard: { paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
+  options: { flexDirection: "row", gap: 8 },
+  remark: { gap: 6 },
+  remarkCard: { paddingVertical: 12, paddingHorizontal: 14 },
+  confirm: { padding: 14, gap: 10, borderWidth: 2, borderColor: C.redLine },
+  two: { flexDirection: "row", gap: 10 },
+  one: { flex: 1 },
+});

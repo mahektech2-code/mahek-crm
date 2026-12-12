@@ -1,144 +1,136 @@
-import { Old } from "./legacy";
-import type { CSSProperties, ReactNode } from "react";
-import type { QcLot } from "@/lib/factory/types";
+import { StyleSheet, View } from "react-native";
 import { nf } from "@/lib/factory/rules";
-import { Btn, Div, Input, Span } from "../web";
-import { Pill, btn, card, mono } from "../kit";
-import { get } from "../state/store";
-import { ic } from "../art";
+import type { QcLot } from "@/lib/factory/types";
 import { loadQc, pickQc, qcBack, saveQc, setQc } from "../logic/qc";
-import { words } from "../logic/floor";
+import type { QcEntry } from "../model";
+import { useApp } from "../state/store";
+import { Button, C, Card, Field, LongList, memoRow, Press, Scroller, Txt } from "../ui";
+import { AnswerCard, AnswerHead, Blank, Fact, Heading, HeadingRow, LotCard, page, PageTop, Problem } from "./page-parts";
 
-export function renderQc(): ReactNode {
-  const st = get(), T = words(), s = st.qc;
-  const fact = (l: string, v: string, tone?: string) => (
-    <Div key={l} style={{ display: "flex", justifyContent: "space-between", gap: "12px", padding: "10px 0", borderBottom: "1px solid #EDEFF3" }}>
-      <Span style={{ fontSize: "15px", color: "#6B7385" }}>{l}</Span>
-      <Span style={{ fontSize: "15px", fontWeight: 700, color: tone ?? "#1A1E28", textAlign: "right", flex: 1 }}>{v}</Span>
-    </Div>
-  );
-  const errBox = (e: { title: string; text: string; fix: string }) => (
-    <Div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
-      <Div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{e.title}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{e.text}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{e.fix}</Div>
-    </Div>
-  );
-  const round = { width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" } as CSSProperties;
-  const head = (
-    <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-      <Btn onClick={() => qcBack()} aria-label={T.back} style={round}>{ic("back", 22, "#5223E0")}</Btn>
-      <Span style={{ flex: 1 }}>
-        <Span style={{ display: "block", fontSize: "20px", fontWeight: 700 }}>Quality check</Span>
-        <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>Base liquid lots, tested before filling</Span>
-      </Span>
-      {!s?.pick && <Btn onClick={() => void loadQc()} aria-label="Refresh" style={round}>{ic("sync", 22, "#5223E0")}</Btn>}
-    </Div>
-  );
-  const wrap = (kids: ReactNode) => <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>{head}{kids}</Div>;
-  if (!s) return wrap(null);
-  const tone = (v: QcLot["status"]) => (v === "Approved" ? { bg: "#E9F5EE", fg: "#1D7A45" } : v === "Rejected" ? { bg: "#FCECEC", fg: "#B3261E" } : { bg: "#FDF6E7", fg: "#8A5C05" });
-  const word = (v: QcLot["status"]) => (v === "Pending" ? "Waiting for QC" : v);
-  const p = s.pick;
+type Result = "Pass" | "Fail";
 
-  /* ---- the answer */
-  if (p && s.saved) {
-    const sv = s.saved.lot, ok = sv.status === "Approved";
-    return wrap(
-      <>
-        <Div style={{ ...card, padding: "16px", border: "2px solid " + (ok ? "#BFE3CC" : "#F6CFCF") }}>
-          <Div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "50%", background: ok ? "#E9F5EE" : "#FCECEC", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic(ok ? "check" : "alert", 28, ok ? "#1D7A45" : "#B3261E")}</Span>
-            <Span style={{ flex: 1 }}>
-              <Span style={{ display: "block", fontSize: "22px", fontWeight: 700, color: ok ? "#1D7A45" : "#B3261E" }}>{ok ? "Approved" : "Rejected"}</Span>
-              <Span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>{sv.lot + " · " + sv.product}</Span>
-            </Span>
-          </Div>
-          {Object.entries(sv.tests).map(([t, r]) => fact(t, r, r === "Pass" ? "#1D7A45" : "#B3261E"))}
-          {!!sv.note && fact("Note", sv.note)}
-          <Div style={{ marginTop: "10px", fontSize: "14px", lineHeight: "20px", color: "#3D4453" }}>{ok ? "The filling team can use it now." : "It cannot be filled. The mixing team will see why."}</Div>
-        </Div>
-        <Btn onClick={() => qcBack()} style={btn("p", 58)}>Check the next lot</Btn>
-      </>,
-    );
-  }
+const TONE: Record<QcLot["status"], { bg: string; fg: string }> = {
+  Approved: { bg: C.greenTint, fg: C.green },
+  Rejected: { bg: C.redTint, fg: C.red },
+  Pending: { bg: C.amberTint, fg: C.amber },
+};
+const statusWord = (v: QcLot["status"]) => (v === "Pending" ? "Waiting for QC" : v);
 
-  /* ---- deciding one lot */
-  if (p) {
-    const tt = tone(p.status);
-    const answered = s.tests.filter((t) => s.results[t]).length;
-    const allPass = s.tests.every((t) => s.results[t] === "Pass");
-    const anyFail = s.tests.some((t) => s.results[t] === "Fail");
-    const canApprove = allPass && !s.saving && p.status !== "Approved";
-    const canReject = !!s.note.trim() && !s.saving && p.status !== "Rejected";
-    const inputStyle: CSSProperties = { width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" };
-    const choice = (t: string, r: "Pass" | "Fail") => {
-      const on = s.results[t] === r, good = r === "Pass";
-      return (
-        <Btn key={r} onClick={() => setQc({ results: { ...s.results, [t]: r }, err: null })} aria-label={t + " " + r} style={{ flex: 1, height: "48px", borderRadius: "12px", border: "2px solid " + (on ? (good ? "#1D7A45" : "#B3261E") : "#DDE1E8"), background: on ? (good ? "#E9F5EE" : "#FCECEC") : "#FFFFFF", color: on ? (good ? "#1D7A45" : "#B3261E") : "#3D4453", fontSize: "16px", fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>{r}</Btn>
-      );
-    };
-    return wrap(
-      <>
-        <Div style={{ ...card, padding: "16px" }}>
-          <Span style={{ display: "block", fontSize: "21px", lineHeight: "26px", fontWeight: 700 }}>{p.product}</Span>
-          <Span style={{ display: "block", ...mono, fontSize: "14px", fontWeight: 600, color: "#3D4453", marginTop: "2px" }}>{p.lot}</Span>
-          {fact("Made", p.made)}
-          {fact("In stock", nf(p.litres) + " L · " + p.godown)}
-          {fact("Now", word(p.status), tt.fg)}
-          {p.status !== "Pending" && !!p.by && fact("Decided by", p.by)}
-        </Div>
-        <Div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
-          <Span style={{ fontSize: "18px", fontWeight: 700 }}>Tests</Span>
-          <Span style={{ fontSize: "14px", color: "#6B7385" }}>{answered + " of " + s.tests.length + " answered"}</Span>
-        </Div>
-        {s.tests.length ? s.tests.map((t) => (
-          <Div key={t} style={{ ...card, padding: "12px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
-            <Span style={{ fontSize: "16px", fontWeight: 700 }}>{t}</Span>
-            <Div style={{ display: "flex", gap: "8px" }}>{choice(t, "Pass")}{choice(t, "Fail")}</Div>
-          </Div>
-        )) : <Div style={{ ...card, padding: "16px", fontSize: "15px", lineHeight: "21px", color: "#6B7385" }}>No tests are on the Testing list. The office sets them in ERP → Settings → Reference lists.</Div>}
-        <Div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-          <Span style={{ fontSize: "15px", color: "#6B7385" }}>{anyFail ? "Why it failed (needed to reject)" : "Note (optional — needed to reject)"}</Span>
-          <Input value={s.note} onChange={(e) => setQc({ note: String(e.target.value).slice(0, 500), err: null })} maxLength={500} placeholder={anyFail ? "What was wrong with it" : "Anything the next person should know"} aria-label="Note" style={inputStyle} />
-        </Div>
-        {s.err && errBox(s.err)}
-        {anyFail && <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#B3261E" }}>A lot that fails a test is rejected, not approved.</Div>}
-        <Btn onClick={() => void saveQc("Approved")} style={btn(canApprove ? "p" : "off", 60)}>{s.saving ? "Saving…" : p.status === "Approved" ? "Already approved" : allPass ? "Approve — it may be filled" : "Approve (every test must pass)"}</Btn>
-        <Btn onClick={() => void saveQc("Rejected")} style={btn(canReject ? "s" : "off", 54)}>{p.status === "Rejected" ? "Already rejected" : "Reject"}</Btn>
-      </>,
-    );
-  }
+function Top({ picked }: { picked: boolean }) {
+  return <PageTop title="Quality check" sub="Base liquid lots, tested before filling" onBack={qcBack} onRefresh={picked ? undefined : () => void loadQc()} />;
+}
 
-  /* ---- the list */
-  const row = (l: QcLot) => {
-    const tt = tone(l.status);
-    return (
-      <Btn key={l.lot} onClick={() => pickQc(l)} style={{ ...card, padding: "14px 16px", display: "flex", flexDirection: "column", alignItems: "stretch", gap: "6px", textAlign: "left", cursor: "pointer" }}>
-        <Div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <Span style={{ fontSize: "17px", fontWeight: 700, flex: 1 }}>{l.product}</Span>
-          <Span style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{l.lot}</Span>
-        </Div>
-        <Span style={{ fontSize: "14px", color: "#3D4453" }}>{"Made " + l.made + " · " + nf(l.litres) + " L · " + l.godown}</Span>
-        <Div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}><Pill l={word(l.status)} bg={tt.bg} fg={tt.fg} /></Div>
-      </Btn>
-    );
-  };
-  return wrap(
-    <>
-      {s.err && errBox(s.err)}
-      {s.err && <Btn onClick={() => void loadQc()} style={btn("s", 54)}>Try again</Btn>}
-      {s.loading && !s.waiting.length && !s.err && <Div style={{ fontSize: "15px", color: "#6B7385" }}>Loading…</Div>}
-      {!s.loading && !s.err && (
-        <>
-          <Span style={{ fontSize: "18px", fontWeight: 700 }}>{"Waiting for QC" + (s.waiting.length ? " · " + s.waiting.length : "")}</Span>
-          {s.waiting.length ? s.waiting.map(row) : <Div style={{ ...card, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>Nothing is waiting. Every base liquid in stock has been checked.</Div>}
-          {s.decided.length > 0 && <Span style={{ fontSize: "18px", fontWeight: 700 }}>Decided this week</Span>}
-          {s.decided.map(row)}
-        </>
-      )}
-    </>,
+/* ---------------------------------------------------------------- the answer */
+
+function Decided({ lot }: { lot: QcLot }) {
+  const ok = lot.status === "Approved";
+  return (
+    <Scroller inner={page.inner}>
+      <Top picked />
+      <AnswerCard ok={ok}>
+        <AnswerHead ok={ok} title={ok ? "Approved" : "Rejected"} sub={lot.lot + " · " + lot.product} />
+        {Object.entries(lot.tests).map(([test, r]) => <Fact key={test} l={test} v={r} c={r === "Pass" ? C.green : C.red} />)}
+        {!!lot.note && <Fact l="Note" v={lot.note} />}
+        <Txt s={14} lh={20} c={C.ink2} style={st.then}>{ok ? "The filling team can use it now." : "It cannot be filled. The mixing team will see why."}</Txt>
+      </AnswerCard>
+      <Button h={58} label="Check the next lot" onPress={qcBack} />
+    </Scroller>
   );
 }
 
-export const QcScreen = () => <Old draw={renderQc} />;
+/* ---------------------------------------------------------------- deciding one lot */
+
+function Answer({ test, r, on, onPress }: { test: string; r: Result; on: boolean; onPress: () => void }) {
+  const [edge, tint] = r === "Pass" ? [C.green, C.greenTint] : [C.red, C.redTint];
+  return (
+    <Press onPress={onPress} touch="pick" selected={on} label={test + " " + r} style={[page.choice, { borderColor: on ? edge : C.line, backgroundColor: on ? tint : C.white }]}>
+      <Txt s={16} w={700} c={on ? edge : C.ink2}>{r}</Txt>
+    </Press>
+  );
+}
+
+function Deciding({ s, p }: { s: QcEntry; p: QcLot }) {
+  const answered = s.tests.filter((t) => s.results[t]).length;
+  const allPass = s.tests.every((t) => s.results[t] === "Pass");
+  const anyFail = s.tests.some((t) => s.results[t] === "Fail");
+  const canApprove = allPass && !s.saving && p.status !== "Approved";
+  const canReject = !!s.note.trim() && !s.saving && p.status !== "Rejected";
+  const answer = (test: string, r: Result) => <Answer test={test} r={r} on={s.results[test] === r} onPress={() => setQc({ results: { ...s.results, [test]: r }, err: null })} />;
+  return (
+    <Scroller inner={page.inner}>
+      <Top picked />
+      <Card style={st.card}>
+        <Txt s={21} lh={26} w={700}>{p.product}</Txt>
+        <Txt s={14} w={600} c={C.ink2} mono style={st.code}>{p.lot}</Txt>
+        <Fact l="Made" v={p.made} />
+        <Fact l="In stock" v={nf(p.litres) + " L · " + p.godown} />
+        <Fact l="Now" v={statusWord(p.status)} c={TONE[p.status].fg} />
+        {p.status !== "Pending" && !!p.by && <Fact l="Decided by" v={p.by} />}
+      </Card>
+      <HeadingRow title="Tests" right={answered + " of " + s.tests.length + " answered"} />
+      {s.tests.map((test) => (
+        <Card key={test} style={st.test}>
+          <Txt s={16} w={700}>{test}</Txt>
+          <View style={st.two}>
+            {answer(test, "Pass")}
+            {answer(test, "Fail")}
+          </View>
+        </Card>
+      ))}
+      {!s.tests.length && (
+        <Card style={st.card}>
+          <Txt s={15} lh={21} c={C.mute}>No tests are on the Testing list. The office sets them in ERP → Settings → Reference lists.</Txt>
+        </Card>
+      )}
+      <View style={st.note}>
+        <Txt s={15} c={C.mute}>{anyFail ? "Why it failed (needed to reject)" : "Note (optional — needed to reject)"}</Txt>
+        <Field value={s.note} onChange={(v) => setQc({ note: v.slice(0, 500), err: null })} maxLength={500} placeholder={anyFail ? "What was wrong with it" : "Anything the next person should know"} label="Note" style={page.line} />
+      </View>
+      {s.err && <Problem e={s.err} />}
+      {anyFail && <Txt s={14} lh={20} c={C.red}>A lot that fails a test is rejected, not approved.</Txt>}
+      <Button kind={canApprove ? "p" : "off"} label={s.saving ? "Saving…" : p.status === "Approved" ? "Already approved" : allPass ? "Approve — it may be filled" : "Approve (every test must pass)"} onPress={() => void saveQc("Approved")} />
+      <Button kind={canReject ? "s" : "off"} h={54} label={p.status === "Rejected" ? "Already rejected" : "Reject"} onPress={() => void saveQc("Rejected")} />
+    </Scroller>
+  );
+}
+
+/* ---------------------------------------------------------------- the list */
+
+const QcRow = memoRow(function QcRow({ l }: { l: QcLot }) {
+  return <LotCard name={l.product} code={l.lot} line={"Made " + l.made + " · " + nf(l.litres) + " L · " + l.godown} tags={[{ l: statusWord(l.status), ...TONE[l.status] }]} onPress={() => pickQc(l)} />;
+});
+
+function Waiting({ s }: { s: QcEntry }) {
+  const ready = !s.loading && !s.err;
+  const rows: (QcLot | string)[] = ready ? [...s.waiting, ...(s.decided.length ? ["Decided this week", ...s.decided] : [])] : [];
+  const head = (
+    <View style={st.head}>
+      <Top picked={false} />
+      {s.err && <Problem e={s.err} />}
+      {s.err && <Button kind="s" h={54} label="Try again" onPress={() => void loadQc()} />}
+      {s.loading && !s.waiting.length && !s.err && <Txt s={15} c={C.mute}>Loading…</Txt>}
+      {ready && <Heading>{"Waiting for QC" + (s.waiting.length ? " · " + s.waiting.length : "")}</Heading>}
+      {ready && !s.waiting.length && <Blank lh={21}>Nothing is waiting. Every base liquid in stock has been checked.</Blank>}
+    </View>
+  );
+  return <LongList items={rows} id={(x) => (typeof x === "string" ? x : x.lot)} row={(x) => (typeof x === "string" ? <Heading>{x}</Heading> : <QcRow l={x} />)} gap={14} inner={page.list} head={head} />;
+}
+
+/** Base liquid lots: what waits for a test, and the one being decided. */
+export function QcScreen() {
+  const s = useApp((x) => x.qc);
+  if (!s) return <Scroller inner={page.inner}><Top picked={false} /></Scroller>;
+  if (s.pick && s.saved) return <Decided lot={s.saved.lot} />;
+  if (s.pick) return <Deciding s={s} p={s.pick} />;
+  return <Waiting s={s} />;
+}
+
+const st = StyleSheet.create({
+  head: { gap: 14 },
+  card: { padding: 16 },
+  code: { marginTop: 2 },
+  then: { marginTop: 10 },
+  test: { paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
+  two: { flexDirection: "row", gap: 8 },
+  note: { gap: 6 },
+});

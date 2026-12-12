@@ -12,7 +12,7 @@
  *     long name wraps instead of pushing its neighbour off the screen;
  *   - everything pressed is a `Press`, which answers the finger.
  * ------------------------------------------------------------------------- */
-import { createContext, memo, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, FlatList, Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
 import { ic } from "../art";
 import { feel } from "./feedback";
@@ -308,6 +308,8 @@ export function LongList<T>({ items, id, row, gap = 0, head, foot, empty, style,
     const list = ref.current;
     if (list) showField(field, list.getNativeScrollRef(), (offset) => list.scrollToOffset({ offset, animated: true }));
   }, []);
+  /* One component for as long as the gap is the same: a new one each time would draw every separator again. */
+  const Gap = useMemo(() => (gap ? () => <View style={{ height: gap }} /> : undefined), [gap]);
   return (
     <RevealCtx.Provider value={reveal}>
       <FlatList
@@ -315,7 +317,7 @@ export function LongList<T>({ items, id, row, gap = 0, head, foot, empty, style,
         data={items as T[]}
         keyExtractor={id}
         renderItem={({ item, index }) => <>{row(item, index)}</>}
-        ItemSeparatorComponent={gap ? () => <View style={{ height: gap }} /> : undefined}
+        ItemSeparatorComponent={Gap}
         ListHeaderComponent={head ? <View style={{ paddingBottom: items.length ? gap : 0 }}>{head}</View> : null}
         ListFooterComponent={foot ? <View style={{ paddingTop: gap }}>{foot}</View> : null}
         ListEmptyComponent={empty ? <View style={{ paddingTop: gap }}>{empty}</View> : null}

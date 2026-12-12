@@ -1,117 +1,126 @@
-import { Old } from "./legacy";
-import type { ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
 import { nf } from "@/lib/factory/rules";
-import { Btn, Div, Span } from "../web";
-import { btn, card, mono } from "../kit";
+import type { DrumEntry } from "../model";
 import { drumWeight, saveDrum } from "../logic/drum";
-import { get, set } from "../state/store";
-import { ic } from "../art";
-import { openScan } from "../logic/scan";
 import { words } from "../logic/floor";
+import { openScan } from "../logic/scan";
+import { set, useApp } from "../state/store";
+import { Button, C, Card, IconTile, Press, Scroller, Txt, ui } from "../ui";
+import { AnswerHead, Fact, page, PageTop, Problem } from "./page-parts";
 
-export function renderDrum(): ReactNode {
-  const st = get(), T = words(), d = st.drum;
-  const fact = (l: string, v: string, tone?: string) => (
-    <Div key={l} style={{ display: "flex", justifyContent: "space-between", gap: "12px", padding: "10px 0", borderBottom: "1px solid #EDEFF3" }}>
-      <Span style={{ fontSize: "15px", color: "#6B7385" }}>{l}</Span>
-      <Span style={{ fontSize: "15px", fontWeight: 700, color: tone ?? "#1A1E28", textAlign: "right" }}>{v}</Span>
-    </Div>
-  );
-  const scanBtn = (l: string) => (
-    <Btn onClick={() => openScan("drum")} style={{ background: "#6835FB", border: "none", borderRadius: "20px", padding: "18px 20px", color: "#FFFFFF", display: "flex", alignItems: "center", gap: "16px", textAlign: "left", cursor: "pointer", minHeight: "104px" }}>
-      <Span style={{ width: "68px", height: "68px", flex: "none", borderRadius: "18px", background: "rgba(255,255,255,0.14)", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("qr", 40, "#FFFFFF")}</Span>
-      <Span style={{ flex: 1 }}>
-        <Span style={{ display: "block", fontSize: "22px", lineHeight: "28px", fontWeight: 700 }}>{l}</Span>
-        <Span style={{ display: "block", fontSize: "15px", color: "#DDD2FF", marginTop: "4px" }}>Scan it while the label can still be read</Span>
-      </Span>
-    </Btn>
-  );
-  const head = (
-    <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-      <Btn onClick={() => set({ route: "more", drum: null })} aria-label={T.back} style={{ width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>{ic("back", 22, "#5223E0")}</Btn>
-      <Span style={{ fontSize: "20px", fontWeight: 700 }}>Empty drum entry</Span>
-    </Div>
-  );
-  if (!d) {
-    return (
-      <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
-        {head}
-        {scanBtn("Scan the empty drum")}
-        <Div style={{ ...card, padding: "14px", fontSize: "15px", lineHeight: "22px", color: "#3D4453" }}>
-          When a drum is completely empty: scan its GRN label, weigh the empty drum, enter the weight and save. The GRN, supplier, material and lot come from the label. If the label is torn, keep the drum aside and tell the Production Head.
-        </Div>
-      </Div>
-    );
-  }
-  const l = d.lot, sv = d.saved;
-  const ownTone = l.ownership === "returnable" ? "#2B5CBF" : l.ownership === "mahek" ? "#1D7A45" : "#8A5C05";
-  if (sv) {
-    const varTxt = sv.varianceKg == null ? "No declared weight on the GRN" : (sv.varianceKg > 0 ? "+" : "") + nf(sv.varianceKg) + " kg";
-    return (
-      <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
-        {head}
-        <Div style={{ ...card, padding: "16px" }}>
-          <Div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "50%", background: "#E9F5EE", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("check", 28, "#1D7A45")}</Span>
-            <Span style={{ flex: 1 }}>
-              <Span style={{ display: "block", fontSize: "22px", fontWeight: 700 }}>{sv.label + " saved"}</Span>
-              <Span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>{sv.statusLabel}</Span>
-            </Span>
-          </Div>
-          {fact("Material", sv.material)}
-          {fact("Lot", sv.lotNo + (sv.seq ? " · drum " + sv.seq + (sv.drums ? " of " + sv.drums : "") : ""))}
-          {fact("Supplier", sv.supplier)}
-          {fact("Empty weight", nf(sv.actualKg) + " kg")}
-          {fact("Against the GRN", varTxt)}
-          {sv.reviewReason && <Div style={{ marginTop: "10px", padding: "12px", borderRadius: "12px", background: "#FDF6E7", color: "#8A5C05", fontSize: "15px", lineHeight: "21px" }}>{"The Production Head will check it: " + sv.reviewReason + "."}</Div>}
-        </Div>
-        {scanBtn("Scan the next drum")}
-      </Div>
-    );
-  }
+const ofDrums = (n: number | null | undefined) => (n ? " of " + n : "");
+
+function ScanDrum({ label }: { label: string }) {
   return (
-    <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
-      {head}
-      <Div style={{ ...card, padding: "16px" }}>
-        <Span style={{ display: "block", fontSize: "21px", lineHeight: "26px", fontWeight: 700 }}>{l.material}</Span>
-        <Span style={{ display: "block", ...mono, fontSize: "14px", fontWeight: 600, color: "#3D4453", marginTop: "2px" }}>{l.lotNo}</Span>
-        {fact("Supplier", l.supplier)}
-        {fact("GRN", "PR " + l.pr)}
-        {fact("This drum", "Drum " + l.nextSeq + (l.drums ? " of " + l.drums : ""))}
-        {fact("Belongs to", l.ownershipLabel, ownTone)}
-        {fact("Declared empty weight", l.declaredKg == null ? "Not on the GRN" : nf(l.declaredKg) + " kg")}
-      </Div>
-      <Btn onClick={() => drumWeight()} style={{ ...card, padding: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", border: "2px solid " + (d.kg == null ? "#6835FB" : "#DDE1E8"), cursor: "pointer", textAlign: "left" }}>
-        <Span>
-          <Span style={{ display: "block", fontSize: "15px", color: "#6B7385" }}>Weight of the empty drum</Span>
-          <Span style={{ display: "block", fontSize: "13px", color: "#9BA3B2", marginTop: "2px" }}>{"Usually " + nf(d.limits.minKg) + "–" + nf(d.limits.maxKg) + " kg"}</Span>
-        </Span>
-        <Span style={{ fontSize: d.kg == null ? "18px" : "30px", fontWeight: 700, color: d.kg == null ? "#6835FB" : "#1A1E28", textAlign: "right" }}>{d.kg == null ? "Tap to enter" : nf(d.kg) + " kg"}</Span>
-      </Btn>
-      {d.ask && (
-        <Div style={{ padding: "14px", borderRadius: "14px", background: "#FDF6E7", border: "1px solid #F9E9C4" }}>
-          <Div style={{ fontSize: "16px", lineHeight: "23px", color: "#8A5C05", fontWeight: 600 }}>{d.ask}</Div>
-          <Div style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
-            <Btn onClick={() => set({ drum: null })} style={{ ...btn("s", 54), flex: 1 }}>No, same drum</Btn>
-            <Btn onClick={() => void saveDrum(true)} style={{ ...btn("p", 54), flex: 1 }}>Yes, a different drum</Btn>
-          </Div>
-        </Div>
-      )}
-      {d.err && (
-        <Div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
-          <Div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{d.err.title}</Div>
-          <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{d.err.text}</Div>
-          <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{d.err.fix}</Div>
-        </Div>
-      )}
-      {!d.ask && (
-        <Div style={{ display: "flex", gap: "10px" }}>
-          <Btn onClick={() => openScan("drum")} style={{ ...btn("s", 58), flex: 1 }}>{T.scanAgain}</Btn>
-          <Btn onClick={() => void saveDrum()} style={{ ...btn(d.kg == null || d.saving ? "off" : "p", 58), flex: 2 }}>{d.saving ? "Saving…" : "Save empty drum"}</Btn>
-        </Div>
-      )}
-    </Div>
+    <Press onPress={() => openScan("drum")} style={[ui.row, st.scan]}>
+      <IconTile icon="qr" size={68} radius={18} bg="rgba(255,255,255,0.14)" color={C.white} iconSize={40} />
+      <View style={ui.grow}>
+        <Txt s={22} lh={28} w={700} c={C.white}>{label}</Txt>
+        <Txt s={15} c={C.violetLine} style={st.scanSub}>Scan it while the label can still be read</Txt>
+      </View>
+    </Press>
   );
 }
 
-export const DrumScreen = () => <Old draw={renderDrum} />;
+/** Before the first scan: what to do, in the order it is done. */
+function Start() {
+  return (
+    <>
+      <ScanDrum label="Scan the empty drum" />
+      <Card style={st.how}>
+        <Txt s={15} lh={22} c={C.ink2}>When a drum is completely empty: scan its GRN label, weigh the empty drum, enter the weight and save. The GRN, supplier, material and lot come from the label. If the label is torn, keep the drum aside and tell the Production Head.</Txt>
+      </Card>
+    </>
+  );
+}
+
+function Saved({ sv }: { sv: NonNullable<DrumEntry["saved"]> }) {
+  const against = sv.varianceKg == null ? "No declared weight on the GRN" : (sv.varianceKg > 0 ? "+" : "") + nf(sv.varianceKg) + " kg";
+  return (
+    <>
+      <Card style={st.card}>
+        <AnswerHead ok plain title={sv.label + " saved"} sub={sv.statusLabel} />
+        <Fact l="Material" v={sv.material} />
+        <Fact l="Lot" v={sv.lotNo + (sv.seq ? " · drum " + sv.seq + ofDrums(sv.drums) : "")} />
+        <Fact l="Supplier" v={sv.supplier} />
+        <Fact l="Empty weight" v={nf(sv.actualKg) + " kg"} />
+        <Fact l="Against the GRN" v={against} />
+        {!!sv.reviewReason && (
+          <View style={st.review}>
+            <Txt s={15} lh={21} c={C.amber}>{"The Production Head will check it: " + sv.reviewReason + "."}</Txt>
+          </View>
+        )}
+      </Card>
+      <ScanDrum label="Scan the next drum" />
+    </>
+  );
+}
+
+/** The drum that was scanned, waiting for its weight. */
+function Weigh({ d }: { d: DrumEntry }) {
+  const l = d.lot, T = words(), none = d.kg == null;
+  const owner = l.ownership === "returnable" ? "#2B5CBF" : l.ownership === "mahek" ? C.green : C.amber;
+  return (
+    <>
+      <Card style={st.card}>
+        <Txt s={21} lh={26} w={700}>{l.material}</Txt>
+        <Txt s={14} w={600} c={C.ink2} mono style={st.lot}>{l.lotNo}</Txt>
+        <Fact l="Supplier" v={l.supplier} />
+        <Fact l="GRN" v={"PR " + l.pr} />
+        <Fact l="This drum" v={"Drum " + l.nextSeq + ofDrums(l.drums)} />
+        <Fact l="Belongs to" v={l.ownershipLabel} c={owner} />
+        <Fact l="Declared empty weight" v={l.declaredKg == null ? "Not on the GRN" : nf(l.declaredKg) + " kg"} />
+      </Card>
+      <Press onPress={drumWeight} style={[ui.card, st.weight, { borderColor: none ? C.violet : C.line }]}>
+        <View style={ui.shrink}>
+          <Txt s={15} c={C.mute}>Weight of the empty drum</Txt>
+          <Txt s={13} c={C.faint} style={st.lot}>{"Usually " + nf(d.limits.minKg) + "–" + nf(d.limits.maxKg) + " kg"}</Txt>
+        </View>
+        <Txt s={none ? 18 : 30} w={700} c={none ? C.violet : C.ink} style={st.figure}>{d.kg == null ? "Tap to enter" : nf(d.kg) + " kg"}</Txt>
+      </Press>
+      {!!d.ask && (
+        <View style={st.ask}>
+          <Txt s={16} lh={23} w={600} c={C.amber}>{d.ask}</Txt>
+          <View style={[st.two, st.answers]}>
+            <Button kind="s" h={54} label="No, same drum" onPress={() => set({ drum: null })} style={st.one} />
+            <Button h={54} label="Yes, a different drum" onPress={() => void saveDrum(true)} style={st.one} />
+          </View>
+        </View>
+      )}
+      {d.err && <Problem e={d.err} />}
+      {!d.ask && (
+        <View style={st.two}>
+          <Button kind="s" h={58} label={T.scanAgain} onPress={() => openScan("drum")} style={st.one} />
+          <Button kind={none || d.saving ? "off" : "p"} h={58} label={d.saving ? "Saving…" : "Save empty drum"} onPress={() => void saveDrum()} style={st.wide} />
+        </View>
+      )}
+    </>
+  );
+}
+
+/** An empty drum: scanned, weighed and handed to the office. */
+export function DrumScreen() {
+  const { d } = useApp((s) => ({ d: s.drum, lang: s.lang }));
+  return (
+    <Scroller inner={page.inner}>
+      <PageTop title="Empty drum entry" onBack={() => set({ route: "more", drum: null })} />
+      {!d ? <Start /> : d.saved ? <Saved sv={d.saved} /> : <Weigh d={d} />}
+    </Scroller>
+  );
+}
+
+const st = StyleSheet.create({
+  scan: { gap: 16, minHeight: 104, paddingVertical: 18, paddingHorizontal: 20, borderRadius: 20, backgroundColor: C.violet },
+  scanSub: { marginTop: 4 },
+  how: { padding: 14 },
+  card: { padding: 16 },
+  lot: { marginTop: 2 },
+  review: { marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: C.amberTint },
+  weight: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderWidth: 2 },
+  figure: { textAlign: "right", flexShrink: 1 },
+  ask: { padding: 14, borderRadius: 14, borderWidth: 1, borderColor: C.amberLine, backgroundColor: C.amberTint },
+  two: { flexDirection: "row", gap: 10 },
+  answers: { marginTop: 12 },
+  one: { flex: 1 },
+  wide: { flex: 2 },
+});

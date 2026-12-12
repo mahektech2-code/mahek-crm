@@ -1,66 +1,124 @@
-import { HISTORY_DAYS, type HistoryKind } from "@/lib/factory/types";
-import type { ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
 import { addDays } from "@/lib/business-date";
 import { clock12, clockText, dayLine, hhmm } from "@/lib/factory/time";
-import { Btn, Div, Span } from "../web";
-import { card } from "../kit";
-import { get, set } from "../state/store";
+import { HISTORY_DAYS, type HistoryItem, type HistoryKind } from "@/lib/factory/types";
 import { ic } from "../art";
-import { openHistory } from "../logic/history";
-import { Old, pageHead } from "./legacy";
 import { words } from "../logic/floor";
+import { openHistory } from "../logic/history";
+import { set, useApp } from "../state/store";
+import { C, Card, IconTile, LongList, memoRow, Press, Row, Txt, ui } from "../ui";
+import { Blank } from "./page-parts";
+import { PageHead } from "./shared";
 
-export function renderHistory(): ReactNode {
-  const st = get(), T = words(), h = st.hist;
-  const got = h?.got && h.got.ok ? h.got : null;
-  const today = got?.today ?? null;
-  const day = got?.day ?? h?.day ?? today;
-  const pendN = st.queue.filter((q) => q.status === "pending").length;
-  const ICON: Record<HistoryKind, string> = { in: "badge", job: "check", work: "list", load: "truck", stock: "chart", buy: "cart", problem: "alert" };
-  const items = got?.items ?? [];
-  const count = (k: HistoryKind) => items.filter((i) => i.kind === k).length;
-  const sums = ([["job", "job sent", "jobs sent"], ["load", "loaded or unloaded", "loaded or unloaded"], ["stock", "count", "counts"], ["buy", "requirement", "requirements"], ["problem", "problem reported", "problems reported"]] as const)
-    .map(([k, one, many]) => [count(k), one, many] as const).filter(([n]) => n > 0).map(([n, one, many]) => n + " " + (n === 1 ? one : many));
-  const oldest = today ? addDays(today, -HISTORY_DAYS) : null;
-  const canBack = !!day && !!oldest && day > oldest && !h?.loading;
-  const canFwd = !!day && !!today && day < today && !h?.loading;
-  const dayWords = (d: string) => (d === today ? T.today : today && d === addDays(today, -1) ? "Yesterday" : dayLine(new Date(d + "T12:00:00Z")));
-  const step = (n: number) => day && void openHistory(addDays(day, n));
-  const round = { width: "48px", height: "48px", borderRadius: "24px", border: "none", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" as const };
+const ICON: Record<HistoryKind, string> = { in: "badge", job: "check", work: "list", load: "truck", stock: "chart", buy: "cart", problem: "alert" };
+
+/** What is counted at the top of a day, one and many. */
+const COUNTED = [
+  ["job", "job sent", "jobs sent"],
+  ["load", "loaded or unloaded", "loaded or unloaded"],
+  ["stock", "count", "counts"],
+  ["buy", "requirement", "requirements"],
+  ["problem", "problem reported", "problems reported"],
+] as const;
+
+function daySums(items: HistoryItem[]): string {
+  return COUNTED.map(([kind, one, many]) => ({ n: items.filter((i) => i.kind === kind).length, one, many }))
+    .filter((x) => x.n > 0)
+    .map((x) => x.n + " " + (x.n === 1 ? x.one : x.many))
+    .join(" · ");
+}
+
+const longDay = (day: string) => dayLine(new Date(day + "T12:00:00Z"));
+
+/** One thing done, with when. */
+const Done = memoRow(function Done({ it, dim }: { it: HistoryItem; dim: boolean }) {
+  const bad = it.kind === "problem";
   return (
-    <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px 16px 24px 16px", display: "flex", flexDirection: "column", gap: "10px" }}>
-      {pageHead("My history", "Everything you did in the app", () => set({ route: "more", hist: null }))}
-      <Div style={{ ...card, padding: "8px", display: "flex", alignItems: "center", gap: "8px" }}>
-        <Btn onClick={() => canBack && step(-1)} aria-label="Day before" style={{ ...round, background: canBack ? "#F1ECFF" : "#F3F4F6", cursor: canBack ? "pointer" : "default" }}>{ic("back", 22, canBack ? "#5223E0" : "#C2C8D2")}</Btn>
-        <Span style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
-          <Span style={{ display: "block", fontSize: "19px", lineHeight: "24px", fontWeight: 700 }}>{day ? dayWords(day) : T.today}</Span>
-          {!!day && day !== today && <Span style={{ display: "block", fontSize: "13px", lineHeight: "18px", color: "#6B7385" }}>{dayLine(new Date(day + "T12:00:00Z"))}</Span>}
-        </Span>
-        <Btn onClick={() => canFwd && step(1)} aria-label="Next day" style={{ ...round, background: canFwd ? "#F1ECFF" : "#F3F4F6", cursor: canFwd ? "pointer" : "default" }}>{ic("chev", 22, canFwd ? "#5223E0" : "#C2C8D2")}</Btn>
-      </Div>
-      {!!day && !!today && day !== today && <Btn onClick={() => void openHistory(null)} style={{ alignSelf: "center", height: "40px", border: "none", background: "transparent", color: "#5223E0", fontSize: "15px", fontWeight: 700, cursor: "pointer" }}>Back to today</Btn>}
-      {day === today && pendN > 0 && (
-        <Btn onClick={() => set({ route: "sync" })} style={{ ...card, padding: "12px 14px", display: "flex", alignItems: "center", gap: "10px", background: "#FFF8E6", border: "1px solid #F3D9A4", textAlign: "left", cursor: "pointer", width: "100%" }}>
-          {ic("sync", 22, "#8A5A00")}
-          <Span style={{ flex: 1, fontSize: "15px", lineHeight: "21px", fontWeight: 600, color: "#6B4500" }}>{pendN + (pendN === 1 ? " job is" : " jobs are") + " still on this phone. They show here once sent."}</Span>
-        </Btn>
-      )}
-      {h?.err && <Div style={{ fontSize: "15px", lineHeight: "21px", fontWeight: 600, color: "#B3261E" }}>{h.err}</Div>}
-      {h?.loading && !items.length && <Div style={{ ...card, padding: "20px", fontSize: "15px", color: "#6B7385", textAlign: "center" }}>Loading…</Div>}
-      {got && !h?.loading && !items.length && <Div style={{ ...card, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>{day === today ? "Nothing yet today." : "You did nothing in the app on this day."}</Div>}
-      {!!sums.length && <Div style={{ fontSize: "15px", lineHeight: "21px", fontWeight: 600, color: "#3D14A8", padding: "2px 4px" }}>{sums.join(" · ")}</Div>}
-      {items.map((it, i) => (
-        <Div key={it.at + i} style={{ ...card, padding: "12px 14px", display: "flex", alignItems: "flex-start", gap: "12px", opacity: h?.loading ? 0.5 : 1 }}>
-          <Span style={{ width: "40px", height: "40px", borderRadius: "12px", background: it.kind === "problem" ? "#FCECEC" : "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>{ic(ICON[it.kind], 20, it.kind === "problem" ? "#B3261E" : "#5223E0")}</Span>
-          <Span style={{ flex: 1, minWidth: 0 }}>
-            <Span style={{ display: "block", fontSize: "13px", lineHeight: "18px", fontWeight: 700, color: "#6B7385" }}>{clock12(hhmm(new Date(it.at)))}</Span>
-            <Span style={{ display: "block", fontSize: "16px", lineHeight: "22px", color: "#1A1E28", marginTop: "2px" }}>{clockText(it.text)}</Span>
-          </Span>
-        </Div>
-      ))}
-      {got?.more && <Div style={{ fontSize: "13px", lineHeight: "18px", color: "#6B7385", textAlign: "center" }}>{"Showing the latest " + items.length + ". Earlier ones from this day are not shown."}</Div>}
-    </Div>
+    <Card style={[st.done, dim && st.dim]}>
+      <IconTile icon={ICON[it.kind]} size={40} radius={12} bg={bad ? C.redTint : C.violetTint} color={bad ? C.red : C.violetInk} iconSize={20} />
+      <View style={ui.grow}>
+        <Txt s={13} lh={18} w={700} c={C.mute}>{clock12(hhmm(new Date(it.at)))}</Txt>
+        <Txt s={16} lh={22} style={st.what}>{clockText(it.text)}</Txt>
+      </View>
+    </Card>
+  );
+});
+
+function DayStep({ icon, label, can, onPress }: { icon: string; label: string; can: boolean; onPress: () => void }) {
+  return (
+    <Press onPress={() => can && onPress()} label={label} touch={can ? "tap" : "none"}>
+      <IconTile icon={icon} size={48} bg={can ? C.violetTint : "#F3F4F6"} color={can ? C.violetInk : C.grey} iconSize={22} />
+    </Press>
   );
 }
 
-export const HistoryScreen = () => <Old draw={renderHistory} />;
+/** Somebody's own work, one day at a time, from the office's record of it. */
+export function HistoryScreen() {
+  const { h, pending } = useApp((s) => ({ h: s.hist, pending: s.queue.filter((q) => q.status === "pending").length, lang: s.lang }));
+  const T = words();
+  const got = h?.got && h.got.ok ? h.got : null;
+  const loading = !!h?.loading;
+  const items = got?.items ?? [];
+  /* The floor's own day, from the server: the phone's clock may be wrong. */
+  const today = got?.today ?? null;
+  const day = got?.day ?? h?.day ?? today;
+  const isToday = day === today;
+  const oldest = today ? addDays(today, -HISTORY_DAYS) : null;
+  const canBack = !!day && !!oldest && day > oldest && !loading;
+  const canNext = !!day && !!today && day < today && !loading;
+  const step = (n: number) => day && void openHistory(addDays(day, n));
+  const dayWords = (d: string) => (d === today ? T.today : today && d === addDays(today, -1) ? "Yesterday" : longDay(d));
+  const sums = daySums(items);
+
+  const head = (
+    <View style={st.head}>
+      <PageHead title="My history" sub="Everything you did in the app" onBack={() => set({ route: "more", hist: null })} />
+      <Card style={[ui.row, st.day]}>
+        <DayStep icon="back" label="Day before" can={canBack} onPress={() => step(-1)} />
+        <View style={ui.grow}>
+          <Txt s={19} lh={24} w={700} center>{day ? dayWords(day) : T.today}</Txt>
+          {!!day && !isToday && <Txt s={13} lh={18} c={C.mute} center>{longDay(day)}</Txt>}
+        </View>
+        <DayStep icon="chev" label="Next day" can={canNext} onPress={() => step(1)} />
+      </Card>
+      {!!day && !!today && !isToday && (
+        <Press onPress={() => void openHistory(null)} style={st.toToday}>
+          <Txt s={15} w={700} c={C.violetInk} center>Back to today</Txt>
+        </Press>
+      )}
+      {isToday && pending > 0 && (
+        <Press onPress={() => set({ route: "sync" })} style={[ui.row, ui.card, st.pending]}>
+          {ic("sync", 22, "#8A5A00")}
+          <Txt s={15} lh={21} w={600} c="#6B4500" style={ui.grow}>{pending + (pending === 1 ? " job is" : " jobs are") + " still on this phone. They show here once sent."}</Txt>
+        </Press>
+      )}
+      {!!h?.err && <Txt s={15} lh={21} w={600} c={C.red}>{h.err}</Txt>}
+      {loading && !items.length && <Blank>Loading…</Blank>}
+      {got && !loading && !items.length && <Blank lh={21}>{isToday ? "Nothing yet today." : "You did nothing in the app on this day."}</Blank>}
+      {!!sums && <Txt s={15} lh={21} w={600} c={C.violetDeep} style={st.sums}>{sums}</Txt>}
+    </View>
+  );
+  return (
+    <LongList
+      items={items.map((it, i) => ({ id: it.at + i, it }))}
+      id={(x) => x.id}
+      row={(x) => <Done it={x.it} dim={loading} />}
+      gap={10}
+      inner={st.page}
+      head={head}
+      foot={got?.more ? <Txt s={13} lh={18} c={C.mute} center>{"Showing the latest " + items.length + ". Earlier ones from this day are not shown."}</Txt> : undefined}
+    />
+  );
+}
+
+const st = StyleSheet.create({
+  page: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24 },
+  head: { gap: 10 },
+  day: { padding: 8, gap: 8 },
+  toToday: { alignSelf: "center", height: 40, justifyContent: "center" },
+  pending: { paddingVertical: 12, paddingHorizontal: 14, gap: 10, backgroundColor: "#FFF8E6", borderColor: "#F3D9A4" },
+  sums: { paddingVertical: 2, paddingHorizontal: 4 },
+  done: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  dim: { opacity: 0.5 },
+  what: { marginTop: 2 },
+});

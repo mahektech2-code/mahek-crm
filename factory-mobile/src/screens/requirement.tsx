@@ -1,409 +1,568 @@
-import type { CSSProperties, ReactNode } from "react";
-import type { ReqItem, ReqLine } from "@/lib/factory/types";
+import { Pressable, StyleSheet, View } from "react-native";
 import { nf } from "@/lib/factory/rules";
-import { Btn, Div, Input, Span } from "../web";
-import { MsgBox, Pill, btn, card, mono, msg } from "../kit";
-import type { ReqEntry } from "../model";
-import { addReqLine, askReqItem, cancelReqLine, loadReq, pickReqDay, reqBack, reqDay, reqDayWords, reqQuick, sendReq, setReq, startReq } from "../logic/requirement";
-import { get } from "../state/store";
+import type { ReqCard, ReqItem, ReqKit, ReqLine } from "@/lib/factory/types";
 import { ic } from "../art";
-import { Old, sectionLabel } from "./legacy";
-import { showToast, words } from "../logic/floor";
+import { showToast } from "../logic/floor";
+import { addReqLine, askReqItem, cancelReqLine, loadReq, pickReqDay, reqBack, reqDay, reqDayWords, reqQuick, sendReq, setReq, startReq } from "../logic/requirement";
+import type { ReqEntry } from "../model";
+import { get, useApp } from "../state/store";
+import { Bit, Button, C, Card, FadeIn, Field, IconTile, LongList, memoRow, Notice, Pill, Press, RiseIn, Row, Scroller, Txt, ui } from "../ui";
+import { Blank, Chip, page as shape, PageTop, Problem, RoundButton } from "./page-parts";
+import { SectionLabel } from "./shared";
 
-/** The sheet that adds one item: how much to buy. Nothing is counted first. */
-export function renderReqAsk(it: ReqItem): ReactNode {
-  const s = get().req!, a = s.ask!;
-  const round = { width: "40px", height: "40px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flex: "none" } as CSSProperties;
-  const bu = it.buyUnit === "Litre" ? "L" : it.buyUnit === "Kg" ? "kg" : "pcs";
-  const purpleBtn = (on: boolean, l: string, run: () => void) => <Btn onClick={() => on && run()} style={btn(on ? "p" : "off", 58)}>{l}</Btn>;
-  const q = reqQuick(it);
-  const n = Number(a.need) || 0;
-  const setNeed = (v: number) => setReq({ ask: { ...a, need: v > 0 ? String(Math.round(v * 1000) / 1000) : "" } });
-  const sq: CSSProperties = { width: "60px", height: "60px", flex: "none", borderRadius: "14px", border: "none", background: "#F1ECFF", color: "#5223E0", fontSize: "30px", fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" };
-  const body: ReactNode = (
-    <>
-      <Div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
-        <Div style={{ flex: 1, minWidth: 0 }}>
-          <Div style={{ fontSize: "21px", lineHeight: "27px", fontWeight: 700 }}>{it.name}</Div>
-          <Div style={{ fontSize: "13px", fontWeight: 600, color: "#6B7385", marginTop: "4px" }}>{it.how}</Div>
-        </Div>
-        <Btn onClick={() => setReq({ ask: null })} aria-label="Close" style={round}>{ic("x", 20, "#5223E0")}</Btn>
-      </Div>
-      {it.openReq && <MsgBox m={msg("Already asked for on " + it.openReq + ". Add it again only if the department needs more.", "info")} />}
-      <Div>
-        <Div style={{ fontSize: "15px", fontWeight: 700, marginBottom: "6px" }}>How much to buy?</Div>
-        <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-          <Btn onClick={() => setNeed(Math.max(0, n - q.step))} aria-label="Less" style={sq}>−</Btn>
-          <Div style={{ flex: 1, minWidth: 0, height: "60px", borderRadius: "14px", border: "2px solid #6835FB", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "0 10px" }}>
-            <Input value={a.need} onChange={(e) => setReq({ ask: { ...a, need: String(e.target.value).replace(it.buyUnit === "Pcs" ? /[^\d]/g : /[^\d.]/g, "").slice(0, 8) } })} inputMode={it.buyUnit === "Pcs" ? "numeric" : "decimal"} placeholder="0" aria-label={"How much " + it.name + " to buy"} style={{ width: "100%", minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: "28px", fontWeight: 700, color: "#1A1E28", textAlign: "center" }} />
-            <Span style={{ fontSize: "17px", fontWeight: 600, color: "#6B7385", flex: "none" }}>{bu}</Span>
-          </Div>
-          <Btn onClick={() => setNeed(n + q.step)} aria-label="More" style={sq}>＋</Btn>
-        </Div>
-      </Div>
-      <Div style={{ display: "flex", gap: "8px" }}>
-        {q.quick.map((v) => {
-          const on = n === v;
-          return <Btn key={v} onClick={() => setNeed(v)} style={{ flex: 1, padding: "10px 4px", borderRadius: "18px", border: "none", background: on ? "#6835FB" : "#F1ECFF", color: on ? "#FFFFFF" : "#5223E0", fontSize: "15px", fontWeight: 600, cursor: "pointer" }}>{nf(v) + " " + bu}</Btn>;
-        })}
-      </Div>
-      <Div style={{ fontSize: "13px", color: "#6B7385" }}>{q.hint}</Div>
-      {purpleBtn(n > 0, "Add to requirement", () => addReqLine())}
-    </>
+type Kit = Extract<ReqKit, { ok: true }>;
+type Step = { s: ReqEntry; kit: Kit };
+
+const YELLOW = "#F0B43C";
+const unitWord = (u: string) => (u === "Litre" ? "L" : u === "Kg" ? "kg" : "pcs");
+const qtyWord = (n: number, u: string) => nf(n) + " " + unitWord(u);
+const godownWord = (g: string) => (/godown/i.test(g) ? g : g + " godown");
+const deptWord = (kit: Kit, key: string | null | undefined) => kit.depts.find((d) => d.key === key)?.label ?? "";
+
+const PRIORITY: Record<ReqEntry["priority"], { l: string; bg: string; fg: string }> = {
+  Urgent: { l: "Urgent", bg: C.redTint, fg: C.red },
+  Medium: { l: "Medium", bg: C.line2, fg: C.ink2 },
+  "For Stock": { l: "For stock", bg: C.line2, fg: C.ink2 },
+};
+
+/** The colour of an item's stage: cancelled, received, being ordered, on its way, or in between. */
+function stageTone(l: ReqLine, steps: number) {
+  if (l.step < 0) return { bg: C.line2, fg: C.mute };
+  if (l.step >= steps) return { bg: C.greenTint, fg: C.green };
+  if (l.step <= 1) return { bg: C.amberTint, fg: C.amber };
+  return l.step >= 3 ? { bg: "#E8F1FD", fg: "#1A5BB5" } : { bg: C.violetTint, fg: C.violetDeep };
+}
+
+/** The steps as a line of bars: done, the one it is at, and still to come. */
+function Steps({ steps, at, done, h }: { steps: string[]; at: number; done: string; h: number }) {
+  return (
+    <View style={st.steps}>
+      {steps.map((x, i) => <View key={x} style={[st.step, { height: h, backgroundColor: at < 0 || i > at ? C.line2 : i < at ? done : YELLOW }]} />)}
+    </View>
+  );
+}
+
+function Search({ value, onChange, placeholder, label }: { value: string; onChange: (v: string) => void; placeholder: string; label: string }) {
+  return (
+    <Row gap={10} style={st.search}>
+      {ic("search", 18, C.faint)}
+      <Field value={value} onChange={(v) => onChange(v.slice(0, 60))} placeholder={placeholder} label={label} style={st.searchField} />
+    </Row>
+  );
+}
+
+/** The bar a step's one button stands on, under the part that scrolls. */
+const Foot = ({ kind, label, onPress }: { kind: "p" | "off"; label: string; onPress: () => void }) => (
+  <View style={st.foot}><Button kind={kind} h={58} label={label} onPress={onPress} /></View>
+);
+
+/* ---------------------------------------------------------------- the list */
+
+const ReqRow = memoRow(function ReqRow({ r, kit }: { r: ReqCard; kit: Kit }) {
+  const steps = kit.steps.length;
+  const live = r.lines.filter((l) => l.step >= 0);
+  const done = live.filter((l) => l.step >= steps).length;
+  const all = live.length > 0 && done === live.length;
+  return (
+    <Press onPress={() => setReq({ view: "detail", open: r.no, expand: null })} style={[ui.card, st.req]}>
+      <Row gap={8} style={st.apart}>
+        <Txt s={15} w={600} mono style={ui.shrink}>{r.no}</Txt>
+        <Row gap={6} style={ui.shrink}>
+          {kit.depts.length > 1 && <Pill l={deptWord(kit, r.dept)} bg={C.violetTint} fg={C.violetDeep} />}
+          <Pill {...PRIORITY[r.priority]} />
+        </Row>
+      </Row>
+      <View style={st.reqLines}>
+        {r.lines.slice(0, 3).map((l) => (
+          <Row key={l.id} gap={8}>
+            <Txt s={15} w={700} style={ui.grow}>{l.item}<Bit w={500} c={C.mute}>{" · " + qtyWord(l.qty, l.unit)}</Bit></Txt>
+            <Pill l={l.stage} {...stageTone(l, steps)} />
+          </Row>
+        ))}
+        {r.lines.length > 3 && <Txt s={13} w={700} c={C.violetInk}>{"+ " + (r.lines.length - 3) + " more"}</Txt>}
+      </View>
+      {r.state === "open" && <View style={st.reqSteps}><Steps steps={kit.steps} at={live.length ? Math.min(...live.map((l) => l.step)) : -1} done={C.violet} h={5} /></View>}
+      <View style={st.reqFoot}>
+        <Txt s={13} c={C.mute} style={ui.shrink}>{r.requiredBy ? "Needed by " + reqDayWords(r.requiredBy) : "Raised " + reqDayWords(r.date)}</Txt>
+        <Txt s={13} w={700} c={all ? C.green : C.ink2} style={ui.shrink}>{r.state === "cancelled" ? "Cancelled" : done + " of " + live.length + " received"}</Txt>
+      </View>
+    </Press>
+  );
+});
+
+const TABS: [ReqEntry["tab"], string][] = [["open", "Open"], ["received", "Received"], ["cancelled", "Cancelled"]];
+
+function ReqList({ s, kit }: Step) {
+  const f = s.find.trim().toLowerCase();
+  const mine = kit.reqs.filter((r) => r.state === s.tab && (!f || r.no.toLowerCase().includes(f) || r.lines.some((l) => l.item.toLowerCase().includes(f))));
+  const none = f ? "Nothing matches “" + s.find + "”." : s.tab === "open" ? "Nothing asked for yet. Tap Raise a requirement when the department needs something." : "None in the last 60 days.";
+  const head = (
+    <View style={st.head}>
+      <ListTop kit={kit} />
+      <Button h={58} icon="plus" label="Raise a requirement" onPress={startReq} />
+      <Search value={s.find} onChange={(find) => setReq({ find })} placeholder="Search by REQ number or item" label="Search requirements" />
+      <View style={shape.wrap}>
+        {TABS.map(([t, l]) => <Chip key={t} l={l} on={s.tab === t} n={kit.reqs.filter((r) => r.state === t).length} onPress={() => setReq({ tab: t })} />)}
+      </View>
+      {s.err && <Problem e={s.err} />}
+    </View>
   );
   return (
-    <Div onClick={() => setReq({ ask: null })} style={{ position: "absolute", inset: 0, background: "rgba(14,16,22,0.5)", zIndex: 40, display: "flex", alignItems: "flex-end" }}>
-      <Div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={it.name} style={{ width: "100%", maxHeight: "94%", overflowY: "auto", background: "#FFFFFF", borderRadius: "26px 26px 0 0", padding: "10px 20px 18px 20px", display: "flex", flexDirection: "column", gap: "14px", animation: "fx-up 200ms cubic-bezier(0.2,0,0.2,1)" }}>
-        <Div style={{ width: "44px", height: "5px", borderRadius: "3px", background: "#DDE1E8", alignSelf: "center", flex: "none" }} />
-        {body}
-      </Div>
-    </Div>
+    <LongList
+      items={mine}
+      id={(r) => r.no}
+      row={(r) => <ReqRow r={r} kit={kit} />}
+      gap={10}
+      inner={st.list}
+      head={head}
+      empty={s.loading ? undefined : <Blank lh={21}>{none}</Blank>}
+      foot={s.loading ? <Txt s={15} c={C.mute}>Loading…</Txt> : undefined}
+    />
   );
 }
 
-export function renderReq(): ReactNode {
-  const st = get(), T = words(), s = st.req;
-  const round = { width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flex: "none" } as CSSProperties;
-  const errBox = (e: { title: string; text: string; fix: string }) => (
-    <Div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
-      <Div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{e.title}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{e.text}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{e.fix}</Div>
-    </Div>
+function ListTop({ kit }: { kit: Kit | null }) {
+  const sub = kit ? kit.depts.map((d) => d.label).join(" · ") + " · " + kit.godown : undefined;
+  return <PageTop gap={12} title="Purchase requirements" sub={sub} onBack={reqBack} onRefresh={() => void loadReq()} />;
+}
+
+/** The list before it has come, or when it could not. */
+function NotYet({ s }: { s: ReqEntry | null }) {
+  return (
+    <Scroller inner={st.page}>
+      <ListTop kit={null} />
+      {s?.loading && <Txt s={15} c={C.mute}>Loading…</Txt>}
+      {s?.err && <Problem e={s.err} />}
+      {s?.err && <Button kind="s" h={52} label="Try again" onPress={() => void loadReq()} />}
+    </Scroller>
   );
-  const kit = s?.kit ?? null;
-  const deptLabel = (k: string | null) => kit?.depts.find((d) => d.key === k)?.label ?? "";
-  const view = s?.view ?? "list";
-  const titles: Record<ReqEntry["view"], [string, string]> = {
-    list: ["Purchase requirements", (kit?.depts.map((d) => d.label).join(" · ") ?? "") + (kit ? " · " + kit.godown : "")],
-    pick: ["New requirement", "Step 1 of 2 · What do you need?"],
-    send: ["New requirement", "Step 2 of 2 · Check and send"],
-    sent: ["", ""],
-    detail: [s?.open ?? "", deptLabel(kit?.reqs.find((x) => x.no === s?.open)?.dept ?? null)],
-  };
-  const head = (
-    <Div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-      <Btn onClick={() => reqBack()} aria-label={view === "pick" ? "Close" : T.back} style={round}>{ic(view === "pick" ? "x" : "back", 22, "#5223E0")}</Btn>
-      <Span style={{ flex: 1, minWidth: 0 }}>
-        <Span style={{ display: "block", fontSize: "20px", fontWeight: 700, ...(view === "detail" ? mono : {}) }}>{titles[view][0]}</Span>
-        {!!titles[view][1] && <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{titles[view][1]}</Span>}
-      </Span>
-      {view === "list" && <Btn onClick={() => void loadReq()} aria-label="Refresh" style={round}>{ic("sync", 22, "#5223E0")}</Btn>}
-    </Div>
+}
+
+/* ---------------------------------------------------------------- one requirement, item by item */
+
+function ReqFact({ l, v, tag, last }: { l: string; v?: string; tag?: { l: string; bg: string; fg: string }; last?: boolean }) {
+  return (
+    <Row gap={12} style={[st.fact, !last && st.ruled]}>
+      <Txt s={15} c={C.mute} style={ui.shrink}>{l}</Txt>
+      {tag ? <Pill {...tag} /> : <Txt s={15} w={700} style={st.right}>{v}</Txt>}
+    </Row>
   );
-  const wrap = (kids: ReactNode, foot?: ReactNode, overlay?: ReactNode, noHead?: boolean) => (
+}
+
+/** Every step an item goes through, down the side: done, now, and to come. */
+function StepList({ steps, at }: { steps: string[]; at: number }) {
+  return (
+    <View>
+      {steps.map((x, i) => {
+        const done = i < at || at >= steps.length, now = i === at;
+        return (
+          <View key={x} style={st.stepRow}>
+            <View style={st.rail}>
+              <View style={[st.dot, { backgroundColor: done ? C.green : now ? C.white : C.line }, now && st.dotNow]} />
+              {i < steps.length - 1 && <View style={[st.track, { backgroundColor: done ? C.green : C.line }]} />}
+            </View>
+            <Txt s={15} lh={20} w={done || now ? 700 : 500} c={done || now ? C.ink : C.faint} style={st.stepWords}>{x}</Txt>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function LineCard({ l, steps, open }: { l: ReqLine; steps: string[]; open: boolean }) {
+  const facts: [string, string][] = [];
+  if (l.po) facts.push(["Purchase order", l.po + (l.vendor ? " · " + l.vendor : "")]);
+  else if (l.vendor) facts.push(["Vendor", l.vendor]);
+  if (l.received != null) facts.push(["Received", qtyWord(l.received, l.unit) + " of " + qtyWord(l.qty, l.unit)]);
+  return (
+    <Card style={st.line}>
+      <View style={st.lineTop}>
+        <View style={ui.grow}>
+          <Txt s={17} w={700}>{l.item}</Txt>
+          <Txt s={14} c={C.mute} style={st.under}>{"Need " + qtyWord(l.qty, l.unit)}</Txt>
+        </View>
+        <Pill l={l.stage} {...stageTone(l, steps.length)} />
+      </View>
+      {l.step >= 0 && <Steps steps={steps} at={Math.min(l.step, steps.length)} done={C.green} h={6} />}
+      <Txt s={14} lh={20} c={C.ink2}>{l.next}</Txt>
+      {facts.length > 0 && (
+        <View style={st.lineFacts}>
+          {facts.map(([a, b], i) => (
+            <View key={a} style={[st.lineFact, i < facts.length - 1 && st.ruled]}>
+              <Txt s={14} c={C.mute} style={ui.shrink}>{a}</Txt>
+              <Txt s={14} w={700} style={st.right}>{b}</Txt>
+            </View>
+          ))}
+        </View>
+      )}
+      {l.step >= 0 && (
+        <Press onPress={() => setReq({ expand: open ? null : l.id })}>
+          <Txt s={14} w={700} c={C.violetInk}>{open ? "Hide the steps" : "Show every step"}</Txt>
+        </Press>
+      )}
+      {open && <StepList steps={steps} at={l.step} />}
+      {l.cancel?.ok && <Button kind="s" h={52} fg={C.red} label={"Cancel " + l.item + "…"} onPress={() => cancelReqLine(l)} style={st.cancel} />}
+      {l.cancel && !l.cancel.ok && <Txt s={13} c={C.mute} center>{l.cancel.why}</Txt>}
+    </Card>
+  );
+}
+
+function Detail({ s, kit }: Step) {
+  const r = kit.reqs.find((x) => x.no === s.open);
+  const live = r?.lines.filter((l) => l.step >= 0) ?? [];
+  const done = live.filter((l) => l.step >= kit.steps.length).length;
+  return (
+    <Scroller inner={st.page}>
+      <PageTop gap={12} title={s.open ?? ""} sub={deptWord(kit, r?.dept)} mono onBack={reqBack} />
+      {!r && <Card style={st.gone}><Txt c={C.mute}>That requirement is no longer on the list.</Txt></Card>}
+      {r && (
+        <>
+          <Card style={st.facts}>
+            <ReqFact l="Needed by" v={r.requiredBy ? reqDayWords(r.requiredBy) : "—"} />
+            <ReqFact l="How urgent" tag={PRIORITY[r.priority]} />
+            <ReqFact l="Raised" v={reqDayWords(r.date) + (r.by ? " · " + r.by : "")} />
+            <ReqFact l="Deliver to" v={godownWord(r.godown)} />
+            <ReqFact l="Progress" v={r.state === "cancelled" ? "Cancelled" : done + " of " + live.length + " received"} last={!r.remarks} />
+            {!!r.remarks && <Txt s={15} lh={21} c={C.ink2} style={st.fact}><Bit c={C.mute}>Note · </Bit>{r.remarks}</Txt>}
+          </Card>
+          <SectionLabel>{"Items · " + r.lines.length}</SectionLabel>
+          {r.lines.map((l) => <LineCard key={l.id} l={l} steps={kit.steps} open={s.expand === l.id} />)}
+        </>
+      )}
+    </Scroller>
+  );
+}
+
+/* ---------------------------------------------------------------- the answer */
+
+function Sent({ s, sv }: { s: ReqEntry; sv: NonNullable<ReqEntry["saved"]> }) {
+  return (
+    <Scroller inner={[st.page, st.sentPage]}>
+      <IconTile icon="check" size={80} bg={C.greenTint} color={C.green} iconSize={42} style={st.middle} />
+      <View>
+        <Txt s={26} lh={32} w={700} center>Requirement raised</Txt>
+        <Txt s={17} c={C.ink2} mono center style={st.sentNo}>{sv.no + " · " + PRIORITY[s.priority].l + " · by " + reqDayWords(s.requiredBy)}</Txt>
+      </View>
+      <Card style={st.sentItems}>
+        <Txt s={12} w={700} ls={0.72} c={C.mute} style={st.sentLabel}>Items</Txt>
+        {sv.lines.map((l, i) => (
+          <Row key={l.item} gap={8} style={[st.sentLine, i < sv.lines.length - 1 && st.ruled]}>
+            <Txt s={15} w={700} style={ui.shrink}>{l.item}</Txt>
+            <Txt s={15} c={C.ink2} style={ui.shrink}>{qtyWord(l.qty, l.unit)}</Txt>
+          </Row>
+        ))}
+      </Card>
+      <Card style={st.next}>
+        <Txt s={15} w={700} style={st.nextTitle}>What happens next</Txt>
+        {sv.next.map((x) => <Txt key={x} s={14} lh={21} c={C.ink2}>{x}</Txt>)}
+      </Card>
+      <Button h={58} label="Done" onPress={reqBack} />
+    </Scroller>
+  );
+}
+
+/* ---------------------------------------------------------------- step 2: when, how urgent, and send */
+
+/** One of several, side by side: a day with its date under it, or how urgent. */
+function Option({ l, sub, on, danger, onPress }: { l: string; sub?: string; on: boolean; danger?: boolean; onPress: () => void }) {
+  const [edge, bg, fg] = !on ? [C.line, C.white, C.ink2] : danger ? [C.red, C.redTint, C.red] : [C.violet, C.violetTint2, C.violetDeep];
+  return (
+    <Press onPress={onPress} touch="pick" selected={on} style={[st.option, { borderColor: edge, backgroundColor: bg }]}>
+      <Txt s={16} w={700} lh={19} c={fg}>{l}</Txt>
+      {sub != null && <Txt s={11} w={600} lh={19} c={C.mute}>{sub}</Txt>}
+    </Press>
+  );
+}
+
+const Label = ({ children }: { children: string }) => <Txt s={14} c={C.mute} style={st.label}>{children}</Txt>;
+const DAYS: [string, number][] = [["Tomorrow", 1], ["In 2 days", 2], ["In a week", 7]];
+const URGENCY = ["Urgent", "Medium", "For Stock"] as const;
+
+function Chosen({ s, items }: { s: ReqEntry; items: ReqItem[] }) {
+  return (
+    <Card style={st.table}>
+      <View style={[st.tableHead, st.ruled]}>
+        <Txt s={12} w={700} ls={0.6} c={C.mute} style={[ui.grow, st.upper]}>Item</Txt>
+        <Txt s={12} w={700} ls={0.6} c={C.mute} style={[st.need, st.upper]}>Need</Txt>
+      </View>
+      {s.lines.map((l, i) => {
+        const it = items.find((x) => x.id === l.itemId);
+        return (
+          <View key={l.itemId} style={[st.tableRow, i < s.lines.length - 1 && st.ruled]}>
+            <Txt s={15} w={700} style={ui.grow}>{it?.name ?? ""}</Txt>
+            <Txt s={15} w={700} style={st.need}>{qtyWord(l.need, it?.buyUnit ?? "")}</Txt>
+          </View>
+        );
+      })}
+    </Card>
+  );
+}
+
+function Send({ s, kit }: Step) {
+  const preset = DAYS.some(([, d]) => reqDay(d) === s.requiredBy);
+  return (
     <>
-      <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 16px 16px 16px", display: "flex", flexDirection: "column", gap: "10px" }}>{!noHead && head}{kids}</Div>
-      {foot && <Div style={{ flex: "none", background: "#FFFFFF", borderTop: "1px solid #EDEFF3", padding: "12px 16px 16px 16px" }}>{foot}</Div>}
-      {overlay}
+      <Scroller inner={st.page}>
+        <PageTop gap={12} title="New requirement" sub="Step 2 of 2 · Check and send" onBack={reqBack} />
+        <Chosen s={s} items={itemsOf(s, kit)} />
+        <View>
+          <Label>Needed by</Label>
+          <View style={st.options}>
+            {DAYS.map(([l, d]) => {
+              const day = reqDay(d);
+              return <Option key={l} l={l} sub={reqDayWords(day, true)} on={s.requiredBy === day} onPress={() => setReq({ requiredBy: day })} />;
+            })}
+            <Option l={preset ? "📅" : reqDayWords(s.requiredBy, true)} sub={preset ? "Pick" : "Picked"} on={!preset} onPress={pickReqDay} />
+          </View>
+        </View>
+        <View>
+          <Label>How urgent?</Label>
+          <View style={st.options}>
+            {URGENCY.map((p) => <Option key={p} l={PRIORITY[p].l} on={s.priority === p} danger={p === "Urgent"} onPress={() => setReq({ priority: p })} />)}
+          </View>
+        </View>
+        <View>
+          <Label>Deliver to</Label>
+          <Card style={st.deliver}>
+            <Txt w={700} style={ui.shrink}>{godownWord(kit.godown)}</Txt>
+            <Txt s={14} c={C.mute} style={ui.shrink}>where you work</Txt>
+          </Card>
+        </View>
+        <View>
+          <Label>Note for the office (optional)</Label>
+          <Field multiline value={s.remarks} onChange={(v) => setReq({ remarks: v.slice(0, 1000) })} placeholder="What it is for, or anything the buyer should know" label="Note for the office" style={st.note} />
+        </View>
+        {s.err && <Problem e={s.err} />}
+      </Scroller>
+      <Foot kind={s.saving ? "off" : "p"} label={s.saving ? "Sending…" : "Raise requirement"} onPress={() => void sendReq()} />
     </>
   );
-  if (!s) return wrap(null);
-  if (!kit) return wrap(<>{s.loading && <Div style={{ fontSize: "15px", color: "#6B7385" }}>Loading…</Div>}{s.err && errBox(s.err)}{s.err && <Btn onClick={() => void loadReq()} style={btn("s", 52)}>Try again</Btn>}</>);
+}
 
-  const unitW = (u: string) => (u === "Litre" ? "L" : u === "Kg" ? "kg" : "pcs");
-  const qtyW = (n: number, u: string) => nf(n) + " " + unitW(u);
-  const PRI: Record<string, { bg: string; fg: string; l: string }> = { Urgent: { bg: "#FCECEC", fg: "#B3261E", l: "Urgent" }, Medium: { bg: "#EDEFF3", fg: "#3D4453", l: "Medium" }, "For Stock": { bg: "#EDEFF3", fg: "#3D4453", l: "For stock" } };
-  const tag = (l: string, bg: string, fg: string) => <Pill key={l} l={l} bg={bg} fg={fg} />;
-  const stageTone = (l: ReqLine) =>
-    l.step < 0 ? { bg: "#EDEFF3", fg: "#6B7385" } : l.step >= kit.steps.length ? { bg: "#E9F5EE", fg: "#1D7A45" } : l.step <= 1 ? { bg: "#FDF6E7", fg: "#8A5C05" } : l.step >= 3 ? { bg: "#E8F1FD", fg: "#1A5BB5" } : { bg: "#F1ECFF", fg: "#3D14A8" };
-  const cardS = card;
+/* ---------------------------------------------------------------- step 1: pick the items and how much */
 
-  /* ---- the list */
-  if (view === "list") {
-    const f = s.find.trim().toLowerCase();
-    const mine = kit.reqs.filter((r) => r.state === s.tab && (!f || r.no.toLowerCase().includes(f) || r.lines.some((l) => l.item.toLowerCase().includes(f))));
-    const n = (t: ReqEntry["tab"]) => kit.reqs.filter((r) => r.state === t).length;
-    const tab = (t: ReqEntry["tab"], l: string) => {
-      const on = s.tab === t;
-      return <Btn key={t} onClick={() => setReq({ tab: t })} aria-pressed={on} style={{ padding: "10px 14px", borderRadius: "18px", border: "none", background: on ? "#6835FB" : "#F1ECFF", color: on ? "#FFFFFF" : "#5223E0", fontSize: "15px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}>{l}<Span style={{ padding: "0 6px", borderRadius: "10px", lineHeight: "20px", fontSize: "12px", background: on ? "rgba(255,255,255,0.25)" : "#FFFFFF" }}>{n(t)}</Span></Btn>;
-    };
-    const bar = (lines: ReqLine[]) => {
-      const live = lines.filter((l) => l.step >= 0);
-      const min = live.length ? Math.min(...live.map((l) => l.step)) : -1;
-      return (
-        <Div style={{ display: "flex", gap: "4px", marginTop: "12px" }}>
-          {kit.steps.map((x, i) => <Span key={x} style={{ flex: 1, height: "5px", borderRadius: "3px", background: min < 0 ? "#EDEFF3" : i < min ? "#6835FB" : i === min ? "#F0B43C" : "#EDEFF3" }} />)}
-        </Div>
-      );
-    };
-    return wrap(
-      <>
-        <Btn onClick={() => startReq()} style={{ ...btn("p", 58), flex: "none" }}>{ic("plus", 22, "#FFFFFF")}Raise a requirement</Btn>
-        <Div style={{ height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", background: "#FFFFFF", display: "flex", alignItems: "center", gap: "10px" }}>
-          {ic("search", 18, "#9BA3B2")}
-          <Input value={s.find} onChange={(e) => setReq({ find: String(e.target.value).slice(0, 60) })} placeholder="Search by REQ number or item" aria-label="Search requirements" style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: "17px", color: "#1A1E28" }} />
-        </Div>
-        <Div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>{tab("open", "Open")}{tab("received", "Received")}{tab("cancelled", "Cancelled")}</Div>
-        {s.err && errBox(s.err)}
-        {mine.length ? mine.map((r) => {
-          const pr = PRI[r.priority];
-          const shown = r.lines.slice(0, 3);
-          const done = r.lines.filter((l) => l.step >= kit.steps.length).length;
-          const live = r.lines.filter((l) => l.step >= 0).length;
-          return (
-            <Btn key={r.no} onClick={() => setReq({ view: "detail", open: r.no, expand: null })} style={{ ...cardS, padding: "14px", textAlign: "left", cursor: "pointer", display: "block", width: "100%" }}>
-              <Span style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <Span style={{ ...mono, fontSize: "15px", fontWeight: 600, color: "#1A1E28" }}>{r.no}</Span>
-                <Span style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                  {kit.depts.length > 1 && tag(deptLabel(r.dept), "#F1ECFF", "#3D14A8")}
-                  {tag(pr.l, pr.bg, pr.fg)}
-                </Span>
-              </Span>
-              <Span style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
-                {shown.map((l) => {
-                  const t = stageTone(l);
-                  return (
-                    <Span key={l.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <Span style={{ fontSize: "15px", fontWeight: 700, color: "#1A1E28", flex: 1, minWidth: 0 }}>{l.item}<Span style={{ fontWeight: 500, color: "#6B7385" }}>{" · " + qtyW(l.qty, l.unit)}</Span></Span>
-                      {tag(l.stage, t.bg, t.fg)}
-                    </Span>
-                  );
-                })}
-                {r.lines.length > 3 && <Span style={{ fontSize: "13px", fontWeight: 700, color: "#5223E0" }}>{"+ " + (r.lines.length - 3) + " more"}</Span>}
-              </Span>
-              {r.state === "open" && bar(r.lines)}
-              <Span style={{ display: "flex", justifyContent: "space-between", gap: "8px", marginTop: "10px", fontSize: "13px", color: "#6B7385" }}>
-                <Span>{(r.requiredBy ? "Needed by " + reqDayWords(r.requiredBy) : "Raised " + reqDayWords(r.date))}</Span>
-                <Span style={{ fontWeight: 700, color: done === live && live ? "#1D7A45" : "#3D4453" }}>{r.state === "cancelled" ? "Cancelled" : done + " of " + live + " received"}</Span>
-              </Span>
-            </Btn>
-          );
-        }) : !s.loading && <Div style={{ ...cardS, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>{f ? "Nothing matches “" + s.find + "”." : s.tab === "open" ? "Nothing asked for yet. Tap Raise a requirement when the department needs something." : "None in the last 60 days."}</Div>}
-        {s.loading && <Div style={{ fontSize: "15px", color: "#6B7385" }}>Loading…</Div>}
-      </>,
-    );
-  }
+const deptOf = (s: ReqEntry, kit: Kit) => kit.depts.find((d) => d.key === s.dept) ?? kit.depts[0];
+const itemsOf = (s: ReqEntry, kit: Kit): ReqItem[] => deptOf(s, kit)?.items ?? [];
 
-  /* ---- one requirement, item by item */
-  if (view === "detail") {
-    const r = kit.reqs.find((x) => x.no === s.open);
-    if (!r) return wrap(<Div style={{ ...cardS, padding: "20px", color: "#6B7385" }}>That requirement is no longer on the list.</Div>);
-    const pr = PRI[r.priority];
-    const where = /godown/i.test(r.godown) ? r.godown : r.godown + " godown";
-    const fact = (l: string, v: ReactNode, last?: boolean) => (
-      <Div key={l} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", padding: "11px 0", borderBottom: last ? "none" : "1px solid #EDEFF3" }}>
-        <Span style={{ fontSize: "15px", color: "#6B7385" }}>{l}</Span>
-        <Span style={{ fontSize: "15px", fontWeight: 700, textAlign: "right" }}>{v}</Span>
-      </Div>
-    );
-    const live = r.lines.filter((l) => l.step >= 0);
-    const done = live.filter((l) => l.step >= kit.steps.length).length;
-    return wrap(
-      <>
-        <Div style={{ ...cardS, padding: "2px 16px" }}>
-          {fact("Needed by", r.requiredBy ? reqDayWords(r.requiredBy) : "—")}
-          {fact("How urgent", tag(pr.l, pr.bg, pr.fg))}
-          {fact("Raised", reqDayWords(r.date) + (r.by ? " · " + r.by : ""))}
-          {fact("Deliver to", where)}
-          {fact("Progress", r.state === "cancelled" ? "Cancelled" : done + " of " + live.length + " received", !r.remarks)}
-          {!!r.remarks && <Div style={{ padding: "11px 0", fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}><Span style={{ color: "#6B7385" }}>Note · </Span>{r.remarks}</Div>}
-        </Div>
-        {sectionLabel("Items · " + r.lines.length)}
-        {r.lines.map((l) => {
-          const t = stageTone(l);
-          const open = s.expand === l.id;
-          const cur = Math.min(Math.max(l.step, 0), kit.steps.length);
-          const facts: [string, string][] = [];
-          if (l.po) facts.push(["Purchase order", l.po + (l.vendor ? " · " + l.vendor : "")]);
-          else if (l.vendor) facts.push(["Vendor", l.vendor]);
-          if (l.received != null) facts.push(["Received", qtyW(l.received, l.unit) + " of " + qtyW(l.qty, l.unit)]);
-          return (
-            <Div key={l.id} style={{ ...cardS, padding: "14px", display: "flex", flexDirection: "column", gap: "10px" }}>
-              <Div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
-                <Span style={{ flex: 1, minWidth: 0 }}>
-                  <Span style={{ display: "block", fontSize: "17px", fontWeight: 700 }}>{l.item}</Span>
-                  <Span style={{ display: "block", fontSize: "14px", color: "#6B7385", marginTop: "2px" }}>{"Need " + qtyW(l.qty, l.unit)}</Span>
-                </Span>
-                {tag(l.stage, t.bg, t.fg)}
-              </Div>
-              {l.step >= 0 && (
-                <Div style={{ display: "flex", gap: "4px" }}>
-                  {kit.steps.map((x, i) => <Span key={x} style={{ flex: 1, height: "6px", borderRadius: "3px", background: i < cur ? "#1D7A45" : i === cur ? "#F0B43C" : "#EDEFF3" }} />)}
-                </Div>
-              )}
-              <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#3D4453" }}>{l.next}</Div>
-              {!!facts.length && (
-                <Div style={{ borderTop: "1px solid #EDEFF3" }}>
-                  {facts.map(([a, b], i) => (
-                    <Div key={a} style={{ display: "flex", justifyContent: "space-between", gap: "12px", padding: "9px 0", borderBottom: i < facts.length - 1 ? "1px solid #EDEFF3" : "none", fontSize: "14px" }}>
-                      <Span style={{ color: "#6B7385" }}>{a}</Span><Span style={{ fontWeight: 700, textAlign: "right" }}>{b}</Span>
-                    </Div>
-                  ))}
-                </Div>
-              )}
-              {l.step >= 0 && (
-                <Btn onClick={() => setReq({ expand: open ? null : l.id })} style={{ background: "none", border: "none", padding: 0, color: "#5223E0", fontSize: "14px", fontWeight: 700, cursor: "pointer", textAlign: "left" }}>{open ? "Hide the steps" : "Show every step"}</Btn>
-              )}
-              {open && (
-                <Div style={{ display: "flex", flexDirection: "column" }}>
-                  {kit.steps.map((x, i) => {
-                    const isDone = i < l.step || l.step >= kit.steps.length, now = i === l.step;
-                    return (
-                      <Div key={x} style={{ display: "flex", gap: "12px", alignItems: "stretch" }}>
-                        <Div style={{ width: "22px", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                          <Span style={{ width: "14px", height: "14px", borderRadius: "50%", marginTop: "3px", flex: "none", background: isDone ? "#1D7A45" : now ? "#FFFFFF" : "#DDE1E8", border: now ? "3px solid #F0B43C" : "none", boxSizing: "border-box" }} />
-                          {i < kit.steps.length - 1 && <Span style={{ flex: 1, width: "2px", minHeight: "8px", margin: "2px 0", background: isDone ? "#1D7A45" : "#DDE1E8" }} />}
-                        </Div>
-                        <Span style={{ paddingBottom: "10px", fontSize: "15px", lineHeight: "20px", fontWeight: isDone || now ? 700 : 500, color: isDone || now ? "#1A1E28" : "#9BA3B2" }}>{x}</Span>
-                      </Div>
-                    );
-                  })}
-                </Div>
-              )}
-              {l.cancel && (l.cancel.ok ? (
-                <Btn onClick={() => cancelReqLine(l)} style={{ ...btn("s", 52), color: "#B3261E", border: "1.5px solid #F6CFCF" }}>{"Cancel " + l.item + "…"}</Btn>
-              ) : <Div style={{ fontSize: "13px", color: "#6B7385", textAlign: "center" }}>{l.cancel.why}</Div>)}
-            </Div>
-          );
-        })}
-      </>,
-    );
-  }
+/** Read when pressed, so a row need not be drawn again for what is on the others. */
+const takeOff = (id: string) => setReq({ lines: (get().req?.lines ?? []).filter((x) => x.itemId !== id) });
 
-  /* ---- the answer */
-  if (view === "sent" && s.saved) {
-    const sv = s.saved;
-    return wrap(
-      <Div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", gap: "14px", padding: "8px" }}>
-        <Span style={{ width: "80px", height: "80px", borderRadius: "50%", background: "#E9F5EE", display: "flex", alignItems: "center", justifyContent: "center", alignSelf: "center" }}>{ic("check", 42, "#1D7A45")}</Span>
-        <Div style={{ textAlign: "center" }}>
-          <Div style={{ fontSize: "26px", lineHeight: "32px", fontWeight: 700 }}>Requirement raised</Div>
-          <Div style={{ ...mono, fontSize: "17px", color: "#3D4453", marginTop: "4px" }}>{sv.no + " · " + PRI[s.priority].l + " · by " + reqDayWords(s.requiredBy)}</Div>
-        </Div>
-        <Div style={{ ...cardS, padding: "6px 16px" }}>
-          <Div style={{ fontSize: "12px", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#6B7385", padding: "8px 0 4px 0" }}>Items</Div>
-          {sv.lines.map((l, i) => (
-            <Div key={l.item} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "10px 0", borderBottom: i < sv.lines.length - 1 ? "1px solid #EDEFF3" : "none" }}>
-              <Span style={{ fontSize: "15px", fontWeight: 700 }}>{l.item}</Span>
-              <Span style={{ fontSize: "15px", color: "#3D4453" }}>{qtyW(l.qty, l.unit)}</Span>
-            </Div>
-          ))}
-        </Div>
-        <Div style={{ ...cardS, padding: "14px 16px" }}>
-          <Div style={{ fontSize: "15px", fontWeight: 700, marginBottom: "6px" }}>What happens next</Div>
-          {sv.next.map((x) => <Div key={x} style={{ fontSize: "14px", lineHeight: "21px", color: "#3D4453" }}>{x}</Div>)}
-        </Div>
-        <Btn onClick={() => reqBack()} style={btn("p", 58)}>Done</Btn>
-      </Div>,
-      undefined,
-      undefined,
-      true,
-    );
-  }
-
-  const dept = kit.depts.find((d) => d.key === s.dept) ?? kit.depts[0];
-  const itemOf = (id: string) => dept?.items.find((i) => i.id === id);
-  const what = s.dept === "filling" ? "cans and drums" : s.dept === "packing" ? "boxes and stationery" : "chemicals";
-
-  /* ---- step 2: when, how urgent, and send */
-  if (view === "send") {
-    const days: [string, number][] = [["Tomorrow", 1], ["In 2 days", 2], ["In a week", 7]];
-    const preset = days.some(([, d]) => reqDay(d) === s.requiredBy);
-    const seg = (on: boolean, danger?: boolean): CSSProperties => ({ flex: 1, minWidth: 0, height: "52px", borderRadius: "12px", border: "2px solid " + (on ? (danger ? "#B3261E" : "#6835FB") : "#DDE1E8"), background: on ? (danger ? "#FCECEC" : "#F7F4FF") : "#FFFFFF", color: on ? (danger ? "#B3261E" : "#3D14A8") : "#3D4453", fontSize: "16px", fontWeight: 700, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: "19px" });
-    const small = { fontSize: "11px", fontWeight: 600, color: "#6B7385" } as CSSProperties;
-    const lbl = (t: string) => <Div style={{ fontSize: "14px", color: "#6B7385", marginBottom: "6px" }}>{t}</Div>;
-    const where = /godown/i.test(kit.godown) ? kit.godown : kit.godown + " godown";
-    return wrap(
-      <>
-        <Div style={{ ...cardS, padding: "2px 14px" }}>
-          <Div style={{ display: "flex", padding: "10px 0", borderBottom: "1px solid #EDEFF3", fontSize: "12px", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: "#6B7385" }}>
-            <Span style={{ flex: 1 }}>Item</Span><Span style={{ width: "90px", textAlign: "right" }}>Need</Span>
-          </Div>
-          {s.lines.map((l, i) => {
-            const it = itemOf(l.itemId);
-            return (
-              <Div key={l.itemId} style={{ display: "flex", padding: "11px 0", borderBottom: i < s.lines.length - 1 ? "1px solid #EDEFF3" : "none", fontSize: "15px" }}>
-                <Span style={{ flex: 1, fontWeight: 700 }}>{it?.name ?? ""}</Span>
-                <Span style={{ width: "90px", textAlign: "right", fontWeight: 700 }}>{qtyW(l.need, it?.buyUnit ?? "")}</Span>
-              </Div>
-            );
-          })}
-        </Div>
-        <Div>{lbl("Needed by")}
-          <Div style={{ display: "flex", gap: "6px" }}>
-            {days.map(([l, d]) => {
-              const v = reqDay(d);
-              return <Btn key={l} onClick={() => setReq({ requiredBy: v })} style={seg(s.requiredBy === v)}>{l}<Span style={small}>{reqDayWords(v, true)}</Span></Btn>;
-            })}
-            <Btn onClick={() => pickReqDay()} style={seg(!preset)}>{preset ? "📅" : reqDayWords(s.requiredBy, true)}<Span style={small}>{preset ? "Pick" : "Picked"}</Span></Btn>
-          </Div>
-        </Div>
-        <Div>{lbl("How urgent?")}
-          <Div style={{ display: "flex", gap: "6px" }}>
-            {(["Urgent", "Medium", "For Stock"] as const).map((p) => <Btn key={p} onClick={() => setReq({ priority: p })} style={seg(s.priority === p, p === "Urgent")}>{PRI[p].l}</Btn>)}
-          </Div>
-        </Div>
-        <Div>{lbl("Deliver to")}
-          <Div style={{ ...cardS, borderRadius: "14px", padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><Span style={{ fontSize: "16px", fontWeight: 700 }}>{where}</Span><Span style={{ fontSize: "14px", color: "#6B7385" }}>where you work</Span></Div>
-        </Div>
-        <Div>{lbl("Note for the office (optional)")}
-          <Input multiline value={s.remarks} onChange={(e) => setReq({ remarks: String(e.target.value).slice(0, 1000) })} placeholder="What it is for, or anything the buyer should know" aria-label="Note for the office" style={{ width: "100%", minHeight: "84px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "12px", fontSize: "17px", lineHeight: "23px", color: "#1A1E28", background: "#FFFFFF" }} />
-        </Div>
-        {s.err && errBox(s.err)}
-      </>,
-      <Btn onClick={() => void sendReq()} style={btn(s.saving ? "off" : "p", 58)}>{s.saving ? "Sending…" : "Raise requirement"}</Btn>,
-    );
-  }
-
-  /* ---- step 1: pick the items and how much */
-  const q = s.q.trim().toLowerCase();
-  const items = (dept?.items ?? []).filter((i) => !q || i.name.toLowerCase().includes(q));
-  const chosen = new Set(s.lines.map((l) => l.itemId));
-  const row = (it: ReqItem) => {
-    const l = s.lines.find((x) => x.itemId === it.id);
-    return (
-      <Div key={it.id} style={{ ...cardS, padding: "12px 14px", display: "flex", alignItems: "center", gap: "12px", border: l ? "2px solid #6835FB" : cardS.border }}>
-        <Btn onClick={() => askReqItem(it)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
-          <Span style={{ display: "block", fontSize: "16px", fontWeight: 700, color: "#1A1E28" }}>{it.name}</Span>
-          {l ? (
-            <Span style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "6px" }}>
-              {tag("✓ Need " + qtyW(l.need, it.buyUnit), "#F1ECFF", "#3D14A8")}
-            </Span>
-          ) : (
-            <Span style={{ display: "block", fontSize: "13px", color: "#6B7385", marginTop: "2px" }}>
-              {it.how}
-              {it.openReq && <Span style={{ color: "#3D14A8", fontWeight: 700 }}>{" · already on " + it.openReq}</Span>}
-            </Span>
-          )}
-        </Btn>
-        {l ? (
-          <Btn onClick={() => setReq({ lines: s.lines.filter((x) => x.itemId !== it.id) })} style={{ background: "none", border: "none", color: "#B3261E", fontSize: "14px", fontWeight: 700, cursor: "pointer", flex: "none" }}>Remove</Btn>
+/** One thing the department buys: not on the requirement, or on it and how much. */
+const ItemRow = memoRow(function ItemRow({ it, need }: { it: ReqItem; need: number | null }) {
+  const on = need != null;
+  return (
+    <Card style={[ui.row, st.item, on && st.itemOn]}>
+      <Press onPress={() => askReqItem(it)} style={ui.grow}>
+        <Txt w={700}>{it.name}</Txt>
+        {on ? (
+          <View style={st.itemNeed}><Pill l={"✓ Need " + qtyWord(need, it.buyUnit)} bg={C.violetTint} fg={C.violetDeep} /></View>
         ) : (
-          <Btn onClick={() => askReqItem(it)} style={{ height: "40px", padding: "0 16px", borderRadius: "12px", border: "1.5px solid #DDE1E8", background: "#FFFFFF", color: "#5223E0", fontSize: "15px", fontWeight: 700, cursor: "pointer", flex: "none", display: "flex", alignItems: "center", gap: "4px" }}>{ic("plus", 16, "#5223E0")}Add</Btn>
+          <Txt s={13} c={C.mute} style={st.under}>{it.how}{it.openReq ? <Bit w={700} c={C.violetDeep}>{" · already on " + it.openReq}</Bit> : null}</Txt>
         )}
-      </Div>
-    );
-  };
-  const sec = (l: string) => sectionLabel(l);
-  const onList = items.filter((i) => chosen.has(i.id));
-  const recent = items.filter((i) => !chosen.has(i.id) && i.recent);
-  const rest = items.filter((i) => !chosen.has(i.id) && !i.recent);
-  const asking = s.ask ? itemOf(s.ask.itemId) : null;
-  const n = s.lines.length;
-  return wrap(
-    <>
-      <Div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+      </Press>
+      {on ? (
+        <Press onPress={() => takeOff(it.id)} style={st.remove}><Txt s={14} w={700} c={C.red}>Remove</Txt></Press>
+      ) : (
+        <Press onPress={() => askReqItem(it)} style={[ui.row, st.add]}>
+          {ic("plus", 16, C.violetInk)}
+          <Txt s={15} w={700} c={C.violetInk}>Add</Txt>
+        </Press>
+      )}
+    </Card>
+  );
+});
+
+function Pick({ s, kit }: Step) {
+  const dept = deptOf(s, kit), all = itemsOf(s, kit), n = s.lines.length;
+  const what = s.dept === "filling" ? "cans and drums" : s.dept === "packing" ? "boxes and stationery" : "chemicals";
+  const q = s.q.trim().toLowerCase();
+  const items = all.filter((i) => !q || i.name.toLowerCase().includes(q));
+  const need = new Map(s.lines.map((l) => [l.itemId, l.need]));
+  const onList = items.filter((i) => need.has(i.id));
+  const recent = items.filter((i) => !need.has(i.id) && i.recent);
+  const rest = items.filter((i) => !need.has(i.id) && !i.recent);
+  const part = (title: string, of: ReqItem[]): (string | ReqItem)[] => (of.length ? [title, ...of] : []);
+  const rows = [...part("On this requirement · " + onList.length, onList), ...part("Asked for recently", recent), ...part("All " + what, rest)];
+  const asking = s.ask ? all.find((i) => i.id === s.ask!.itemId) : null;
+  const head = (
+    <View style={st.head}>
+      <PageTop gap={12} title="New requirement" sub="Step 1 of 2 · What do you need?" close onBack={reqBack} />
+      <View style={[shape.wrap, st.depts]}>
         {kit.depts.map((d) => {
           const on = d.key === dept?.key;
-          return <Btn key={d.key} onClick={() => !on && (n ? showToast("Send or remove the items first — a requirement is for one department", "warn") : setReq({ dept: d.key }))} aria-pressed={on} style={{ padding: "10px 14px", borderRadius: "18px", border: "none", background: on ? "#6835FB" : "#F1ECFF", color: on ? "#FFFFFF" : "#5223E0", fontSize: "15px", fontWeight: 600, cursor: "pointer" }}>{d.label}</Btn>;
+          return <Chip key={d.key} l={d.label} on={on} onPress={() => !on && (n ? showToast("Send or remove the items first — a requirement is for one department", "warn") : setReq({ dept: d.key }))} />;
         })}
-      </Div>
-      <Div style={{ height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", background: "#FFFFFF", display: "flex", alignItems: "center", gap: "10px" }}>
-        {ic("search", 18, "#9BA3B2")}
-        <Input value={s.q} onChange={(e) => setReq({ q: String(e.target.value).slice(0, 60) })} placeholder={"Search " + what} aria-label={"Search " + what} style={{ flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", fontSize: "17px", color: "#1A1E28" }} />
-      </Div>
-      {!!onList.length && sec("On this requirement · " + onList.length)}
-      {onList.map(row)}
-      {!!recent.length && sec("Asked for recently")}
-      {recent.map(row)}
-      {!!rest.length && sec("All " + what)}
-      {rest.map(row)}
-      {!items.length && <Div style={{ ...cardS, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>{q ? "Nothing matches “" + s.q + "”." : "No " + what + " for " + (dept?.label ?? "this department") + ". The office adds them in ERP → Masters → Raw materials."}</Div>}
-    </>,
-    <Btn onClick={() => n && setReq({ view: "send", err: null })} style={btn(n ? "p" : "off", 58)}>{n ? "Next · " + n + " item" + (n > 1 ? "s" : "") : "Next · add an item first"}</Btn>,
-    asking ? renderReqAsk(asking) : null,
+      </View>
+      <Search value={s.q} onChange={(v) => setReq({ q: v })} placeholder={"Search " + what} label={"Search " + what} />
+      {!items.length && <Blank lh={21}>{q ? "Nothing matches “" + s.q + "”." : "No " + what + " for " + (dept?.label ?? "this department") + ". The office adds them in ERP → Masters → Raw materials."}</Blank>}
+    </View>
+  );
+  return (
+    <>
+      <LongList
+        items={rows}
+        id={(x) => (typeof x === "string" ? "part:" + x.split(" ·")[0] : x.id)}
+        row={(x) => (typeof x === "string" ? <SectionLabel>{x}</SectionLabel> : <ItemRow it={x} need={need.get(x.id) ?? null} />)}
+        gap={10}
+        inner={st.list}
+        head={head}
+      />
+      <Foot kind={n ? "p" : "off"} label={n ? "Next · " + n + " item" + (n > 1 ? "s" : "") : "Next · add an item first"} onPress={() => n && setReq({ view: "send", err: null })} />
+      {asking && s.ask && <AskHowMuch it={asking} typed={s.ask.need} />}
+    </>
   );
 }
 
-export const RequirementScreen = () => <Old draw={renderReq} />;
+function StepButton({ sign, label, onPress }: { sign: string; label: string; onPress: () => void }) {
+  return <Press onPress={onPress} label={label} style={[ui.middle, st.sign]}><Txt s={30} w={700} c={C.violetInk}>{sign}</Txt></Press>;
+}
+
+/**
+ * What the amount box holds while it is typed into. Cleaned a keystroke at a
+ * time, so the point is KEPT even where the amount is whole: a box that drops
+ * it turns 1 . 5 into 15. Pieces take nothing after it and "1." reads as 1.
+ */
+function cleanAmount(typed: string, whole: boolean): string {
+  const [head, ...after] = typed.replace(/[^\d.]/g, "").split(".");
+  if (!after.length) return head.slice(0, 8);
+  return (head + "." + (whole ? "" : after.join("").slice(0, 3))).slice(0, 8);
+}
+
+/** The sheet that adds one item: how much to buy. Nothing is counted first. */
+function AskHowMuch({ it, typed }: { it: ReqItem; typed: string }) {
+  const unit = unitWord(it.buyUnit), whole = it.buyUnit === "Pcs";
+  const { step, quick, hint } = reqQuick(it);
+  const n = Number(typed) || 0;
+  const type = (v: string) => setReq({ ask: { itemId: it.id, need: v } });
+  const setNeed = (v: number) => type(v > 0 ? String(Math.round(v * 1000) / 1000) : "");
+  const close = () => setReq({ ask: null });
+  return (
+    <View style={st.over}>
+      <FadeIn style={StyleSheet.absoluteFill}>
+        <Pressable onPress={close} accessibilityLabel="Close" style={st.dark} />
+      </FadeIn>
+      <RiseIn style={st.sheetBox}>
+        <Scroller sheet style={st.sheet} inner={st.sheetInner}>
+          <View style={st.handle} />
+          <View style={st.askTop}>
+            <View style={ui.grow}>
+              <Txt s={21} lh={27} w={700}>{it.name}</Txt>
+              <Txt s={13} w={600} c={C.mute} style={st.how}>{it.how}</Txt>
+            </View>
+            <RoundButton icon="x" label="Close" onPress={close} size={40} iconSize={20} />
+          </View>
+          {it.openReq && <Notice t={"Already asked for on " + it.openReq + ". Add it again only if the department needs more."} />}
+          <View>
+            <Txt s={15} w={700} style={st.label}>How much to buy?</Txt>
+            <Row gap={10}>
+              <StepButton sign="−" label="Less" onPress={() => setNeed(Math.max(0, n - step))} />
+              <Row gap={6} style={st.amount}>
+                <Field value={typed} onChange={(v) => type(cleanAmount(v, whole))} kind={whole ? "number" : "decimal"} placeholder="0" label={"How much " + it.name + " to buy"} style={st.amountField} />
+                <Txt s={17} w={600} c={C.mute} style={st.unit}>{unit}</Txt>
+              </Row>
+              <StepButton sign="＋" label="More" onPress={() => setNeed(n + step)} />
+            </Row>
+          </View>
+          <View style={st.quicks}>
+            {quick.map((v) => (
+              <Press key={v} onPress={() => setNeed(v)} touch="pick" selected={n === v} style={[st.quick, { backgroundColor: n === v ? C.violet : C.violetTint }]}>
+                <Txt s={15} w={600} c={n === v ? C.white : C.violetInk} center>{nf(v) + " " + unit}</Txt>
+              </Press>
+            ))}
+          </View>
+          <Txt s={13} c={C.mute}>{hint}</Txt>
+          <Button kind={n > 0 ? "p" : "off"} h={58} label="Add to requirement" onPress={() => n > 0 && addReqLine()} />
+        </Scroller>
+      </RiseIn>
+    </View>
+  );
+}
+
+/** What the department asks the office to buy: the list, one of them, and raising a new one. */
+export function RequirementScreen() {
+  const s = useApp((x) => x.req);
+  const kit = s?.kit;
+  if (!s || !kit) return <NotYet s={s} />;
+  if (s.view === "list") return <ReqList s={s} kit={kit} />;
+  if (s.view === "detail") return <Detail s={s} kit={kit} />;
+  if (s.view === "sent" && s.saved) return <Sent s={s} sv={s.saved} />;
+  if (s.view === "send") return <Send s={s} kit={kit} />;
+  return <Pick s={s} kit={kit} />;
+}
+
+const st = StyleSheet.create({
+  list: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16 },
+  page: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16, gap: 10 },
+  head: { gap: 10 },
+  foot: { flexShrink: 0, backgroundColor: C.white, borderTopWidth: 1, borderTopColor: C.line2, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 16 },
+  apart: { justifyContent: "space-between" },
+  ruled: { borderBottomWidth: 1, borderBottomColor: C.line2 },
+  right: { flexShrink: 1, textAlign: "right" },
+  under: { marginTop: 2 },
+  upper: { textTransform: "uppercase" },
+  label: { marginBottom: 6 },
+  search: { height: 48, minHeight: 48, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, paddingHorizontal: 12, backgroundColor: C.white },
+  searchField: { flex: 1, minWidth: 0, fontSize: 17 },
+  steps: { flexDirection: "row", gap: 4 },
+  step: { flex: 1, borderRadius: 3 },
+  /* the list */
+  req: { padding: 14 },
+  reqLines: { gap: 8, marginTop: 10 },
+  reqSteps: { marginTop: 12 },
+  reqFoot: { flexDirection: "row", justifyContent: "space-between", gap: 8, marginTop: 10 },
+  /* one requirement */
+  gone: { padding: 20 },
+  facts: { paddingVertical: 2, paddingHorizontal: 16 },
+  fact: { justifyContent: "space-between", paddingVertical: 11 },
+  line: { padding: 14, gap: 10 },
+  lineTop: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 },
+  lineFacts: { borderTopWidth: 1, borderTopColor: C.line2 },
+  lineFact: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 9 },
+  cancel: { borderColor: C.redLine },
+  stepRow: { flexDirection: "row", gap: 12 },
+  rail: { width: 22, alignItems: "center", flexShrink: 0 },
+  dot: { width: 14, height: 14, borderRadius: 7, marginTop: 3, flexShrink: 0 },
+  dotNow: { borderWidth: 3, borderColor: YELLOW },
+  track: { flex: 1, width: 2, minHeight: 8, marginVertical: 2 },
+  stepWords: { flexShrink: 1, paddingBottom: 10 },
+  /* sent */
+  sentPage: { gap: 14, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 24 },
+  middle: { alignSelf: "center" },
+  sentNo: { marginTop: 4 },
+  sentItems: { paddingVertical: 6, paddingHorizontal: 16 },
+  sentLabel: { textTransform: "uppercase", paddingTop: 8, paddingBottom: 4 },
+  sentLine: { justifyContent: "space-between", paddingVertical: 10 },
+  next: { paddingVertical: 14, paddingHorizontal: 16 },
+  nextTitle: { marginBottom: 6 },
+  /* check and send */
+  table: { paddingVertical: 2, paddingHorizontal: 14 },
+  tableHead: { flexDirection: "row", paddingVertical: 10 },
+  tableRow: { flexDirection: "row", paddingVertical: 11 },
+  need: { width: 90, textAlign: "right" },
+  options: { flexDirection: "row", gap: 6 },
+  option: { flex: 1, minWidth: 0, height: 52, borderRadius: 12, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  deliver: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14 },
+  note: { width: "100%", minHeight: 84, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, padding: 12, fontSize: 17, lineHeight: 23, backgroundColor: C.white },
+  /* pick the items */
+  depts: { justifyContent: "flex-end" },
+  item: { gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  itemOn: { borderWidth: 2, borderColor: C.violet },
+  itemNeed: { flexDirection: "row", marginTop: 6 },
+  remove: { flexShrink: 0 },
+  add: { flexShrink: 0, gap: 4, height: 40, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white },
+  /* how much */
+  over: { ...StyleSheet.absoluteFill, zIndex: 40, justifyContent: "flex-end" },
+  dark: { flex: 1, backgroundColor: "rgba(14,16,22,0.5)" },
+  sheetBox: { width: "100%", maxHeight: "94%" },
+  sheet: { backgroundColor: C.white, borderTopLeftRadius: 26, borderTopRightRadius: 26 },
+  sheetInner: { paddingTop: 10, paddingHorizontal: 20, paddingBottom: 18, gap: 14 },
+  handle: { width: 44, height: 5, borderRadius: 3, backgroundColor: C.line, alignSelf: "center", flexShrink: 0 },
+  askTop: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 },
+  how: { marginTop: 4 },
+  sign: { width: 60, height: 60, borderRadius: 14, backgroundColor: C.violetTint },
+  amount: { flex: 1, minWidth: 0, height: 60, borderRadius: 14, borderWidth: 2, borderColor: C.violet, backgroundColor: C.white, justifyContent: "center", paddingHorizontal: 10 },
+  amountField: { flexShrink: 1, width: "100%", minWidth: 0, fontSize: 28, fontWeight: "700", textAlign: "center" },
+  unit: { flexShrink: 0 },
+  quicks: { flexDirection: "row", gap: 8 },
+  quick: { flex: 1, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 18 },
+});

@@ -1,6 +1,5 @@
 import * as ImagePicker from "expo-image-picker";
 import type { LtLot } from "@/lib/factory/types";
-import type { ReactNode } from "react";
 import type { LtEntry } from "../model";
 import { NotReceived, call, uploadPhoto } from "../api";
 import { get, set } from "../state/store";
@@ -123,9 +122,4 @@ export async function ltPhoto(k: string) {
     set((st) => (st.lt ? { lt: { ...st.lt, uploading: null, local: Object.fromEntries(Object.entries(st.lt.local).filter(([x]) => x !== k)) } } : null));
     showToast(e instanceof NotReceived ? "No network. Take the photo again when it is back." : "The camera did not open. Try again.", "warn");
   }
-}
-
-/** The web page's hidden camera input; the phone opens its camera directly. */
-export function ltInputEl(): ReactNode {
-  return null;
 }

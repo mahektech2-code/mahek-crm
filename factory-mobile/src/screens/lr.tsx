@@ -1,77 +1,115 @@
-import { Old } from "./legacy";
-import { Image, Pressable, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { LR_PICK_MAX } from "@/lib/factory/types";
-import type { ReactNode } from "react";
-import { Btn, Div, Span } from "../web";
-import type { LrEntry } from "../model";
-import { MsgBox, btn, msg } from "../kit";
-import { PhotoPreview } from "../photo-preview";
-import { get, set } from "../state/store";
 import { ic } from "../art";
-import { lrSendTray, lrTrayCamera, lrTrayGallery, setLr } from "../logic/lr";
 import { words } from "../logic/floor";
+import { lrSendTray, lrTrayCamera, lrTrayGallery, setLr } from "../logic/lr";
+import type { LrEntry } from "../model";
+import { PhotoPreview } from "../photo-preview";
+import { set, useApp } from "../state/store";
+import { Button, C, IconTile, Notice, Press, Scroller, shadow, Txt, ui } from "../ui";
+import { page, PageTop, Problem } from "./page-parts";
 
-export function renderLrTray(l: LrEntry, errBox: ReactNode): ReactNode {
-  const n = l.tray.length;
-  const waiting = l.tray.filter((t) => t.state !== "up").length;
+type Photo = LrEntry["tray"][number];
+
+const home = () => set({ route: "more", lr: null });
+const copies = (kind: LrEntry["kind"], n: number) => (kind === "lr" ? (n === 1 ? "LR" : "LRs") : n === 1 ? "signed copy" : "signed copies");
+
+/** LR or signed copy. Not while the tray is going: the photos are sent as one kind. */
+function KindSwitch({ kind }: { kind: LrEntry["kind"] }) {
+  const side = (k: LrEntry["kind"], label: string) => {
+    const on = kind === k;
+    return (
+      <Press onPress={() => setLr((x) => (x.batchBusy ? x : { ...x, kind: k }))} touch="pick" selected={on} style={[st.side, on && st.sideOn]}>
+        <Txt s={15} w={700} c={on ? C.ink : C.mute} center>{label}</Txt>
+      </Press>
+    );
+  };
+  return (
+    <View style={st.kinds}>
+      {side("lr", "LR")}
+      {side("signed_copy", "Signed copy")}
+    </View>
+  );
+}
+
+const STATE: Partial<Record<Photo["state"], { color: string; icon: string }>> = {
+  up: { color: C.green, icon: "check" },
+  failed: { color: C.red, icon: "alert" },
+  uploading: { color: C.violetInk, icon: "sync" },
+};
+
+/** One photo in the tray, with how its upload is going. */
+function TrayPhoto({ t, at, locked }: { t: Photo; at: number; locked: boolean }) {
+  const now = STATE[t.state], failed = t.state === "failed";
+  return (
+    <Press onPress={() => !locked && setLr((x) => ({ ...x, preview: at }))} label={"Photo " + (at + 1) + ", open"} style={[st.photo, failed && st.photoFailed]}>
+      <Image source={{ uri: t.uri }} style={st.image} resizeMode="cover" />
+      {now && <View style={[ui.middle, st.state, { backgroundColor: now.color }]}>{ic(now.icon, 12, C.white)}</View>}
+    </Press>
+  );
+}
+
+function AddTile({ icon, label, onPress, off }: { icon: string; label: string; onPress: () => void; off: boolean }) {
+  /* Faded from outside: a Press keeps the opacity for the finger. */
+  return (
+    <View style={[st.addBox, off && st.addOff]}>
+      <Press onPress={onPress} disabled={off} label={label} style={[ui.middle, st.add]}>{ic(icon, 24, C.violetInk)}</Press>
+    </View>
+  );
+}
+
+/** A tray photo full screen: cropped, turned or taken out before it goes. */
+function Preview({ l, at }: { l: LrEntry; at: number }) {
+  return (
+    <PhotoPreview
+      uris={l.tray.map((t) => t.uri)}
+      at={at}
+      locked={l.batchBusy}
+      onAt={(i) => setLr((x) => ({ ...x, preview: i }))}
+      onReplace={(i, uri) => setLr((x) => ({ ...x, tray: x.tray.map((t, j) => (j === i ? { uri, fileId: null, state: "waiting" as const } : t)) }))}
+      onRemove={(i) =>
+        setLr((x) => {
+          const tray = x.tray.filter((_, j) => j !== i);
+          return { ...x, tray, preview: tray.length ? Math.min(i, tray.length - 1) : null };
+        })
+      }
+      onClose={() => setLr((x) => ({ ...x, preview: null }))}
+    />
+  );
+}
+
+function Tray({ l }: { l: LrEntry }) {
+  const n = l.tray.length, full = n >= LR_PICK_MAX, busy = l.batchBusy;
   const done = l.tray.filter((t) => t.state === "up").length;
-  const full = n >= LR_PICK_MAX;
-  const word = l.kind === "lr" ? (waiting === 1 ? "LR" : "LRs") : waiting === 1 ? "signed copy" : "signed copies";
-  const seg = (on: boolean, label: string, run: () => void) => (
-    <Btn onClick={run} style={{ flex: 1, height: "44px", borderRadius: "12px", border: "none", background: on ? "#FFFFFF" : "transparent", color: on ? "#1A1E28" : "#6B7385", fontSize: "15px", fontWeight: 700, boxShadow: on ? "0 1px 3px rgba(26,30,40,0.15)" : "none", cursor: "pointer" }}>{label}</Btn>
-  );
-  const addTile = (icn: string, label: string, run: () => void) => (
-    <Pressable key={label} onPress={run} disabled={full || l.batchBusy} accessibilityRole="button" accessibilityLabel={label} style={{ width: "23.5%", aspectRatio: 0.75, borderRadius: 10, borderWidth: 1.5, borderStyle: "dashed", borderColor: "#C2C8D2", backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center", opacity: full || l.batchBusy ? 0.4 : 1 }}>
-      {ic(icn, 24, "#5223E0")}
-    </Pressable>
-  );
+  const waiting = n - done;
   return (
     <>
-      <Div style={{ display: "flex", gap: "4px", padding: "4px", borderRadius: "16px", background: "#EDEFF3" }}>
-        {seg(l.kind === "lr", "LR", () => setLr((x) => (x.batchBusy ? x : { ...x, kind: "lr" })))}
-        {seg(l.kind === "signed_copy", "Signed copy", () => setLr((x) => (x.batchBusy ? x : { ...x, kind: "signed_copy" })))}
-      </Div>
-      <Span style={{ fontSize: "15px", fontWeight: 700, color: full ? "#8A5C05" : "#6B7385" }}>{n + " of " + LR_PICK_MAX}</Span>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {l.tray.map((t, i) => {
-          const tone = t.state === "up" ? "#1D7A45" : t.state === "failed" ? "#B3261E" : t.state === "uploading" ? "#5223E0" : null;
-          return (
-            <Pressable key={t.uri} onPress={() => !l.batchBusy && setLr((x) => ({ ...x, preview: i }))} accessibilityRole="button" accessibilityLabel={"Photo " + (i + 1) + ", open"} style={{ width: "23.5%", aspectRatio: 0.75, borderRadius: 10, overflow: "hidden", backgroundColor: "#EDEFF3", borderWidth: tone === "#B3261E" ? 2 : 1, borderColor: tone === "#B3261E" ? "#B3261E" : "#E1E4EA" }}>
-              <Image source={{ uri: t.uri }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
-              {tone && (
-                <View style={{ position: "absolute", right: 5, bottom: 5, width: 20, height: 20, borderRadius: 10, backgroundColor: tone, alignItems: "center", justifyContent: "center" }}>
-                  {ic(t.state === "up" ? "check" : t.state === "failed" ? "alert" : "sync", 12, "#FFFFFF")}
-                </View>
-              )}
-            </Pressable>
-          );
-        })}
-        {!full && addTile("camera", "Camera", () => void lrTrayCamera())}
-        {!full && addTile("photo", "Gallery", () => void lrTrayGallery())}
+      <KindSwitch kind={l.kind} />
+      <Txt s={15} w={700} c={full ? C.amber : C.mute}>{n + " of " + LR_PICK_MAX}</Txt>
+      <View style={st.tray}>
+        {l.tray.map((t, i) => <TrayPhoto key={t.uri} t={t} at={i} locked={busy} />)}
+        {!full && <AddTile icon="camera" label="Camera" onPress={() => void lrTrayCamera()} off={busy} />}
+        {!full && <AddTile icon="photo" label="Gallery" onPress={() => void lrTrayGallery()} off={busy} />}
       </View>
-      {l.batchMsg && <MsgBox m={msg(l.batchMsg, "ok")} />}
-      {l.tray.some((t) => t.state === "failed") && !l.batchBusy && <MsgBox m={msg("Photos marked red did not go. They are kept — press Send to try again.", "warn")} />}
-      {errBox}
-      <Div style={{ flex: 1 }} />
-      <Btn onClick={() => void lrSendTray()} style={btn(!n || l.batchBusy ? "off" : "p", 60)}>
-        {l.batchBusy ? "Sending " + done + " of " + n + "…" : n ? "Send " + waiting + " " + word : "Add photos"}
-      </Btn>
-      {l.preview != null && l.tray[l.preview] ? (
-        <PhotoPreview
-          uris={l.tray.map((t) => t.uri)}
-          at={l.preview}
-          locked={l.batchBusy}
-          onAt={(i) => setLr((x) => ({ ...x, preview: i }))}
-          onReplace={(i, uri) => setLr((x) => ({ ...x, tray: x.tray.map((t, j) => (j === i ? { uri, fileId: null, state: "waiting" as const } : t)) }))}
-          onRemove={(i) =>
-            setLr((x) => {
-              const tray = x.tray.filter((_, j) => j !== i);
-              return { ...x, tray, preview: tray.length ? Math.min(i, tray.length - 1) : null };
-            })
-          }
-          onClose={() => setLr((x) => ({ ...x, preview: null }))}
-        />
-      ) : null}
+      {!!l.batchMsg && <Notice t={l.batchMsg} tone="ok" />}
+      {l.tray.some((t) => t.state === "failed") && !busy && <Notice t="Photos marked red did not go. They are kept — press Send to try again." tone="warn" />}
+      {l.err && <Problem e={l.err} />}
+      <Button kind={!n || busy ? "off" : "p"} label={busy ? "Sending " + done + " of " + n + "…" : n ? "Send " + waiting + " " + copies(l.kind, waiting) : "Add photos"} onPress={() => void lrSendTray()} style={st.send} />
+      {l.preview != null && l.tray[l.preview] ? <Preview l={l} at={l.preview} /> : null}
+    </>
+  );
+}
+
+function Sent({ s }: { s: NonNullable<LrEntry["sent"]> }) {
+  return (
+    <>
+      <View style={st.sent}>
+        <IconTile icon="check" size={76} bg={C.greenTint} color={C.green} iconSize={40} />
+        <Txt s={21} w={700} center>{s.n + " " + copies(s.kind, s.n) + " sent"}</Txt>
+        <Txt s={15} c={C.mute} center>The office checks them</Txt>
+      </View>
+      <Button h={58} label="Upload more" onPress={() => setLr((x) => ({ ...x, sent: null, batchMsg: null, err: null }))} />
+      <Button kind="s" h={56} label={words().done} onPress={home} />
     </>
   );
 }
@@ -82,39 +120,31 @@ export function renderLrTray(l: LrEntry, errBox: ReactNode): ReactNode {
  * The office reads, de-duplicates and attaches every copy on the Documents
  * desk. A photo may be cropped, rotated or taken out before it goes.
  * ------------------------------------------------------------------------- */
-export function renderLr(): ReactNode {
-  const st = get(), T = words(), l = st.lr;
-  const home = () => set({ route: "more", lr: null });
-  const head = (
-    <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-      <Btn onClick={home} aria-label={T.back} style={{ width: "44px", height: "44px", borderRadius: "50%", border: "none", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>{ic("back", 22, "#5223E0")}</Btn>
-      <Span style={{ fontSize: "20px", fontWeight: 700 }}>Upload</Span>
-    </Div>
+export function LrScreen() {
+  const { l } = useApp((s) => ({ l: s.lr, lang: s.lang }));
+  return (
+    <Scroller inner={page.inner}>
+      <PageTop title="Upload" onBack={home} />
+      {l && (l.sent ? <Sent s={l.sent} /> : <Tray l={l} />)}
+    </Scroller>
   );
-  const page = (children: ReactNode) => <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>{head}{children}</Div>;
-  if (!l) return page(null);
-  const errBox = l.err && (
-    <Div style={{ padding: "14px", borderRadius: "14px", background: "#FCECEC" }}>
-      <Div style={{ fontSize: "17px", fontWeight: 700, color: "#B3261E" }}>{l.err.title}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}>{l.err.text}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "22px", color: "#1A1E28", marginTop: "6px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{l.err.fix}</Div>
-    </Div>
-  );
-  if (l.sent) {
-    const s = l.sent;
-    return page(
-      <>
-        <Div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", padding: "24px" }}>
-          <Span style={{ width: "76px", height: "76px", borderRadius: "50%", background: "#E9F5EE", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic("check", 40, "#1D7A45")}</Span>
-          <Span style={{ fontSize: "21px", fontWeight: 700, textAlign: "center" }}>{s.n + " " + (s.kind === "lr" ? (s.n === 1 ? "LR" : "LRs") : s.n === 1 ? "signed copy" : "signed copies") + " sent"}</Span>
-          <Span style={{ fontSize: "15px", color: "#6B7385", textAlign: "center" }}>The office checks them</Span>
-        </Div>
-        <Btn onClick={() => setLr((x) => ({ ...x, sent: null, batchMsg: null, err: null }))} style={btn("p", 58)}>Upload more</Btn>
-        <Btn onClick={home} style={btn("s", 56)}>{T.done}</Btn>
-      </>,
-    );
-  }
-  return page(renderLrTray(l, errBox));
 }
 
-export const LrScreen = () => <Old draw={renderLr} />;
+const TILE = { width: "23.5%", aspectRatio: 0.75 } as const;
+
+const st = StyleSheet.create({
+  kinds: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 16, backgroundColor: C.line2 },
+  side: { flex: 1, height: 44, borderRadius: 12, justifyContent: "center" },
+  sideOn: { backgroundColor: C.white, ...shadow("rgba(26,30,40,0.15)", 1, 3) },
+  tray: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  photo: { ...TILE, borderRadius: 10, overflow: "hidden", backgroundColor: C.line2, borderWidth: 1, borderColor: "#E1E4EA" },
+  photoFailed: { borderWidth: 2, borderColor: C.red },
+  image: { width: "100%", height: "100%" },
+  state: { position: "absolute", right: 5, bottom: 5, width: 20, height: 20, borderRadius: 10 },
+  addBox: TILE,
+  addOff: { opacity: 0.4 },
+  add: { flex: 1, borderRadius: 10, borderWidth: 1.5, borderStyle: "dashed", borderColor: C.grey, backgroundColor: C.white },
+  /* Set a little apart from what is above it, as a button that sends is. */
+  send: { marginTop: 14 },
+  sent: { alignItems: "center", gap: 14, padding: 24 },
+});
