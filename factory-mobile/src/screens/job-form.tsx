@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { addRmDrum, clampBatches, lotUnit, mixDeviation, nf, removeRmDrum, rmPlan, stepBatches } from "@/lib/factory/rules";
-import { CHECK_ITEMS, DOWN, type Draft, MIX_BATCH_MAX, REJ, type Task } from "@/lib/factory/types";
+import { CHECK_ITEMS, DOWN, type Draft, MIX_BATCH_MAX, type Task } from "@/lib/factory/types";
 import { art, ic } from "../art";
 import { type LotRow, ONE, type QField } from "../logic/constants";
 import { floor, words } from "../logic/floor";
@@ -33,8 +33,6 @@ function Facts({ items }: { items: Fact[] }) {
     </Grid>
   );
 }
-
-const BlockTitle = ({ children }: { children: string }) => <Txt s={15} w={700} c={C.ink2} style={{ marginBottom: 8 }}>{children}</Txt>;
 
 /** How far a count has got, as a bar. */
 function Progress({ l, v, done, color }: { l: string; v: string; done: number; color: string }) {
@@ -143,9 +141,6 @@ export function CountField({ f }: { f: QField }) {
     </Card>
   );
 }
-
-/** The old call shape, for a screen not yet moved over. */
-export const fieldEl = (f: QField): ReactNode => <CountField key={f.l} f={f} />;
 
 /** Did the machine stop, why, and for how long. */
 function StopCard({ d }: { d: Draft }) {
@@ -276,122 +271,6 @@ export const batchesField = (v: number | null, sub?: string): QField => ({
   plus: () => setD((z) => { z.batches = stepBatches(z.batches, 1); }),
   sub,
 });
-
-/* ================================================================ filling */
-
-function TankStep({ t, d }: Step) {
-  const db = floor(), k = db.sku[d.sku!], base = db.sfg[k.sfg];
-  const kept = !!d.fromLot && d.sfg === d.fromLot;
-  return (
-    <>
-      <Sub>{kept ? "You scanned this tank to start the job." : t.sfg ? "Scan the tank you fill from. It should be " + t.sfg + "." : "Scan the " + (base?.short ?? "") + " base tank you fill from."}</Sub>
-      <LotCard o={{
-        art: art("tank", base?.col, base?.short, 52),
-        name: base?.n ?? "",
-        need: "Needed: about " + nf((t.target ?? 0) * k.l) + " L",
-        lot: d.sfg ?? null,
-        manual: d.sfgManual,
-        scan: () => openScan("sfg"),
-        done: !!d.sfg,
-        ...(kept ? { swapL: "Scan a different tank" } : {}),
-      }} />
-    </>
-  );
-}
-
-function CansStep({ t, d }: Step) {
-  const db = floor(), sheet = db.sku[t.item!], k = db.sku[d.sku!];
-  const sizes = Object.keys(db.sku).filter((x) => db.sku[x].sfg === sheet.sfg && db.sku[x].n === sheet.n);
-  return (
-    <>
-      <View>
-        <BlockTitle>Which size are you filling?</BlockTitle>
-        <Grid cols={Math.min(3, sizes.length)} gap={8}>
-          {sizes.map((x) => {
-            const z = db.sku[x], on = d.sku === x;
-            return (
-              <Press key={x} touch="pick" selected={on} onPress={() => setD((q) => { if (q.sku !== x) { q.sku = x; q.pm = null; } })} style={[st.size, on ? st.sizeOn : st.plain]}>
-                <View style={st.centre}>{art(z.kind, z.col, z.tag, 60)}</View>
-                <Txt s={15} w={700} center style={{ marginTop: 4 }}>{z.size}</Txt>
-                <Txt s={12} c={C.mute} center>{x === t.item ? "On task sheet" : "Not on sheet"}</Txt>
-              </Press>
-            );
-          })}
-        </Grid>
-      </View>
-      <LotCard o={{
-        art: art(k.kind, C.faint, k.tag, 52),
-        name: db.pm[k.pm] ?? "Empty " + k.kind + "s",
-        need: "Needed: " + nf(t.target) + " pcs",
-        lot: d.pm ?? null,
-        manual: d.pmManual,
-        scan: () => openScan("pm"),
-        done: !!d.pm,
-      }} />
-      {d.sku !== t.item && <Notice tone="warn" t={"Your work sheet says " + sheet.size + ". Change it only if your supervisor tells you."} />}
-    </>
-  );
-}
-
-function CountStep({ t, d }: Step) {
-  const db = floor(), k = db.sku[d.sku!];
-  const unit = k.kind === "drum" ? "drums" : "cans";
-  const litres = db.lots[d.sfg!]?.avail ?? 0, empties = db.lots[d.pm!]?.avail ?? 0;
-  const good = Math.max(0, (d.filled || 0) - (d.rej || 0));
-  const filled: QField = {
-    l: unit === "drums" ? "Drums filled" : "Cans filled",
-    v: d.filled ?? null,
-    unit,
-    open: () => openKp({
-      l: "How many " + unit + " did you fill?", unit, v: d.filled,
-      max: Math.min(empties, Math.floor(litres / k.l)), maxL: "Not enough base liquid or empty " + unit + " for that many",
-      quick: [{ l: "Target " + nf(t.target), v: t.target ?? 0 }],
-      set: (v) => setD((z) => { z.filled = v; }),
-    }),
-    sub: "Count every " + unit.slice(0, -1) + " you filled — good and bad.",
-  };
-  const bad: QField = {
-    l: "Bad / damaged",
-    v: d.rej ?? 0,
-    unit,
-    open: () => openKp({
-      l: "How many are bad?", unit, v: d.rej, max: d.filled || 0, maxL: "Cannot be more than filled", quick: [{ l: "None", v: 0 }], allowZero: true,
-      set: (v) => setD((z) => { z.rej = v; if (!v) z.rejR = null; }),
-    }),
-    step: true,
-    minus: () => setD((z) => { z.rej = Math.max(0, (z.rej || 0) - 1); if (!z.rej) z.rejR = null; }),
-    plus: () => setD((z) => { z.rej = Math.min(z.filled || 0, (z.rej || 0) + 1); }),
-    err: (d.rej ?? 0) > (d.filled ?? 0) ? "More than filled" : "",
-  };
-  return (
-    <>
-      <Facts items={[
-        { l: "Good " + unit, v: nf(good) },
-        { l: "Good %", v: d.filled ? ((good / d.filled) * 100).toFixed(1) + "%" : "—" },
-        { l: "Base liquid used", v: nf((d.filled || 0) * k.l) + " L" },
-        { l: "Empty " + unit + " used", v: nf(d.filled || 0) },
-      ]} />
-      {(d.rej ?? 0) > 0 && (
-        <View>
-          <BlockTitle>Why were they damaged?</BlockTitle>
-          <Grid cols={2} gap={8}>
-            {REJ.map((r) => {
-              const on = d.rejR === r;
-              return (
-                <Press key={r} touch="pick" selected={on} onPress={() => setD((z) => { z.rejR = r; })} style={[st.reason, on ? st.bad : st.plain]}>
-                  <Txt s={15} w={700} c={on ? C.red : C.ink} center>{r}</Txt>
-                </Press>
-              );
-            })}
-          </Grid>
-        </View>
-      )}
-      <CountField f={filled} />
-      <CountField f={bad} />
-      <StopCard d={d} />
-    </>
-  );
-}
 
 /* ================================================================ packing */
 
@@ -579,9 +458,9 @@ function ChecksStep({ d }: Step) {
 
 /* ================================================================ which step */
 
-const STEPS: Record<string, (p: Step) => ReactNode> = { materials: MaterialsStep, output: OutputStep, sfg: TankStep, pack: CansStep, count: CountStep, fglot: PalletsStep, boxes: BoxesStep, order: OrderStep, load: LoadStep, checklist: ChecksStep };
+const STEPS: Record<string, (p: Step) => ReactNode> = { materials: MaterialsStep, output: OutputStep, fglot: PalletsStep, boxes: BoxesStep, order: OrderStep, load: LoadStep, checklist: ChecksStep };
 
-/** The form steps — materials, output, base liquid, can size, count, pallets, boxes, order, load, checks. */
+/** The form steps — materials, output, pallets, boxes, order, load, checks. */
 export function FormStep({ k, t, d }: Step & { k: string }) {
   const One = STEPS[k];
   return One ? <One t={t} d={d} /> : null;
@@ -590,7 +469,6 @@ export function FormStep({ k, t, d }: Step & { k: string }) {
 const st = StyleSheet.create({
   pad: { padding: 14 },
   one: { flex: 1 },
-  centre: { flexDirection: "row", justifyContent: "center" },
   between: { flexDirection: "row", justifyContent: "space-between" },
   fact: { backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 12 },
   track: { height: 12, borderRadius: 6, backgroundColor: C.line2, marginTop: 10, overflow: "hidden" },
@@ -619,9 +497,6 @@ const st = StyleSheet.create({
   why: { height: 78, borderRadius: 14, gap: 6, padding: 4 },
   minutes: { width: "100%", marginTop: 10, height: 60, borderRadius: 14, borderWidth: 1.5, backgroundColor: C.white, justifyContent: "space-between", paddingHorizontal: 16 },
 
-  size: { paddingVertical: 10, paddingHorizontal: 6, borderRadius: 16, justifyContent: "center" },
-  sizeOn: { borderWidth: 3, borderColor: C.violet, backgroundColor: C.violetTint2 },
-  reason: { height: 54, borderRadius: 14, justifyContent: "center" },
   line: { padding: 14, flexDirection: "row", gap: 12, alignItems: "center" },
 
   check: { gap: 14, width: "100%", minHeight: 64, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, borderWidth: 1, backgroundColor: C.white },

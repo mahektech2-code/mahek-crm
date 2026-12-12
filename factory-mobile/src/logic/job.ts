@@ -1,5 +1,5 @@
 import * as ImagePicker from "expo-image-picker";
-import { CANCEL_REASONS, downCheck, fillFromLot, fillStartQty, isLorryTask, lorryName, mixDeviation, mixMade, nf, packFromLot, packStartQty, recipeLines, recipeRm, stepsOf, taskName } from "@/lib/factory/rules";
+import { CANCEL_REASONS, downCheck, fifoCanLot, fillBoxOptions, fillBoxPlan, fillFromLot, fillStartQty, isLorryTask, lorryName, mixDeviation, mixMade, nf, packFromLot, packStartQty, recipeLines, recipeRm, stepsOf, taskName } from "@/lib/factory/rules";
 import { type Draft, type FactoryData, OFFLINE_HOURS, SUBMISSION_VERSION, type Task, type Team } from "@/lib/factory/types";
 import { APP_BUILD, call, uploadPhoto } from "../api";
 import { type Flow, type KpSheet, type QItem, type ReasonSheet, type Res, dropPhoto, keepPhoto, keptPhoto, mintKey, readNet } from "../model";
@@ -15,6 +15,26 @@ import { shrinkPhoto } from "../camera";
 import { taskArt } from "../screens/shared";
 
 /* ================================================================ a job */
+
+/**
+ * Everything a filling asks is chosen before the job opens, or on "Is this
+ * correct?": the tank the sheet names (or the one scanned), the count given,
+ * and the oldest empty cans and boxes here. Only what is still empty is filled
+ * in, so a job left half done by an older app, which had none of it, opens
+ * complete.
+ */
+function fillingDefaults(t: Task, d: Draft) {
+  const db = floor(), sku = d.sku ?? t.item ?? undefined;
+  d.sku = sku;
+  d.sfg ??= t.sfg && fillFromLot(get().me!, db, t.sfg)?.ok ? t.sfg : null;
+  d.pm ??= sku ? fifoCanLot(db, db.sku[sku]?.pm) : null;
+  d.filled ??= t.target ?? null;
+  d.fbox ??= fillBoxOptions(db, sku)[0] ?? null;
+  d.rej ??= 0;
+  d.rejR ??= null;
+  d.down ??= false;
+}
+
 export function startTask(id: string, preset?: Partial<Draft>) {
   const st = get();
   const t = taskById(id);
@@ -23,17 +43,23 @@ export function startTask(id: string, preset?: Partial<Draft>) {
   /* A job opened again with something newly chosen — Start pressed again
      with another count — keeps what was done and takes the new choice. */
   const saved = st.drafts[id];
-  const keep = saved && preset ? { ...saved, d: { ...saved.d, ...preset } } : saved;
+  let keep = saved && preset ? { ...saved, d: { ...saved.d, ...preset } } : saved;
+  if (keep && t.proc === "filling") {
+    const d = JSON.parse(JSON.stringify(keep.d)) as Draft;
+    fillingDefaults(t, d);
+    /* A tank or a count the worker has not seen is confirmed first, on "Is this correct?". An older app also had more steps than a filling has now. */
+    keep = { ...keep, d, step: keep.d.sfg && keep.d.filled ? Math.min(keep.step, stepsOf(t).length - 1) : 0 };
+  }
   if (keep) return set({ flow: { ...keep, task: { ...keep.task, ...t } } }, () => { if (stepsOf(t)[keep.step] === "load") void (isLorryTask(t) ? refreshLorry(t.item) : refreshBoard()); });
   const db = floor();
   const team = JSON.parse(JSON.stringify(t.team)) as Team;
   const d: Draft = { team, down: null, downR: null, downMin: null };
   if (t.proc === "mixing") Object.assign(d, { batches: t.batches ?? 1, rm: (db.sfg[t.item!]?.recipe ?? []).map((r) => ({ item: r[0], per: r[1], lot: null, qty: null })), out: null });
-  if (t.proc === "filling") Object.assign(d, { sku: t.item, sfg: null, pm: null, filled: null, rej: 0, rejR: null });
   if (t.proc === "packing") Object.assign(d, { box: t.item, fg: [], boxes: null });
   if (isLorryTask(t)) d.lorry = t.item;
   else if (t.proc === "dispatch") Object.assign(d, { loads: {}, checks: {}, photo: null, photoId: null });
   if (preset) Object.assign(d, preset);
+  if (t.proc === "filling") fillingDefaults(t, d);
   set({ flow: { task: t, step: 0, d, key: mintKey(t.id) }, started: { ...st.started, [id]: 1 } });
 }
 
@@ -68,10 +94,12 @@ export function reviewVM(f: Flow) {
   if (t.proc === "filling") {
     const k = db.sku[d.sku!], u = k.kind === "drum" ? "drums" : "cans";
     R("Base liquid · " + d.sfg, nf((d.filled ?? 0) * k.l) + " L");
-    R("Empty " + u + " · " + d.pm, nf(d.filled));
+    if (k.pm) R("Empty " + u + " · " + (d.pm ?? "—"), nf(d.filled));
     R("Filled", nf(d.filled) + " " + u);
-    R("Damaged", nf(d.rej) + (d.rej ? " · " + d.rejR : ""));
-    R("Good " + u, nf((d.filled ?? 0) - (d.rej ?? 0)));
+    /* Only a job from an older app still carries damaged cans. */
+    if (d.rej) R("Damaged", nf(d.rej) + " · " + d.rejR);
+    const plan = fillBoxPlan(db, d.fbox, d.filled ?? 0);
+    if (plan) R("Empty boxes for packing" + (plan.lot ? " · " + plan.lot : ""), nf(plan.boxes));
     if (d.sku !== t.item) rv.warns.push(msg("Size changed from the task sheet (" + db.sku[t.item!].size + " → " + k.size + ").", "warn"));
     if (d.sfgManual || d.pmManual) rv.warns.push(msg("You picked a lot from photos. Your supervisor will check it.", "warn"));
   }
@@ -100,7 +128,9 @@ export function reviewVM(f: Flow) {
   if (d.down) R("Machine stopped", d.downMin + " " + T.minutes + " · " + d.downR);
   const tm = d.team;
   rv.team = (
-    [["Responsible", tm.owner], ["Operator", tm.op], ["Helpers", tm.helpers], ["Checked by", tm.ver]] as [string, string | string[] | null][]
+    (t.proc === "filling"
+      ? [["Refill", tm.owner], ["Machine operator", tm.op], ["Helper", tm.helpers], ...(tm.ver ? [["Checked by", tm.ver]] : [])]
+      : [["Responsible", tm.owner], ["Operator", tm.op], ["Helpers", tm.helpers], ["Checked by", tm.ver]]) as [string, string | string[] | null][]
   ).map(([l, v]) => ({ l, v: Array.isArray(v) ? (v.length ? v.map((x) => personName(x)).join(", ") : "None") : v ? personName(v) : "—" })).concat([{ l: "Saved by", v: get().me!.n }]);
   if (!tm.helpers.length) rv.warns.push(msg("No helper added. If someone helped you, add them in Team.", "info"));
   rv.key = "Tapping again is safe. This work is saved only once.";

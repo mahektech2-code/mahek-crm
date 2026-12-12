@@ -8,7 +8,7 @@
  * ------------------------------------------------------------------------- */
 import type { ReactNode } from "react";
 import { StyleSheet, View, type TextStyle } from "react-native";
-import { type ScanResult, fillFromLot, isLorryTask, lotName, lotUnit, nf, packFromLot, shortDay, skuPackLine, taskName, taskTarget } from "@/lib/factory/rules";
+import { type ScanResult, fillableLots, fillFromLot, isLorryTask, lotName, lotUnit, nf, packFromLot, shortDay, skuPackLine, taskName, taskTarget } from "@/lib/factory/rules";
 import { art, ic } from "../art";
 import { CameraScanner, GunInput, ScanField } from "../camera";
 import { DEV } from "../logic/constants";
@@ -20,6 +20,7 @@ import type { BoxOk, Scan, State } from "../model";
 import { get, set, useApp } from "../state/store";
 import { ArtWell, Avatar, Bit, Button, C, Field, Grid, IconTile, Press, RiseIn, Row, ScanLine, Scroller, shadow, Txt, ui } from "../ui";
 import { AskOverride, Dropped, LorryAnswer, LorryStatus, MissedList, Over, PickLorry, ScanBand, ToDo } from "./lorry";
+import { LotPick } from "./filling";
 import { lotArt, taskArt, wordFor } from "./shared";
 
 const GLASS = "rgba(255,255,255,0.12)", GLASS_LINE = "rgba(255,255,255,0.28)", PALE_AMBER = "#FFE7A8";
@@ -225,6 +226,27 @@ function lookingFor(s: State): string {
   }
 }
 
+/**
+ * A tank typed rather than scanned: the base liquid he can fill from here,
+ * oldest first, narrowed as he types, to tap instead of copying the code. In
+ * a job, only the base its product is made of.
+ */
+function Tanks({ purpose, typed }: { purpose: string; typed: string }) {
+  const { db, me, sku } = useApp((s) => ({ db: s.db, me: s.me, sku: s.flow?.d.sku }));
+  if (!db || !me) return null;
+  const tanks = fillableLots(me, db, typed, purpose === "sfg" && sku ? db.sku[sku]?.sfg : undefined);
+  return (
+    <>
+      <Row style={{ justifyContent: "space-between", alignItems: "baseline", marginTop: 6 }}>
+        <Txt s={15} w={700} c={C.white} style={ui.shrink}>Base liquid you can fill from</Txt>
+        <Txt s={13} c={C.grey}>{tanks.length + (tanks.length === 1 ? " lot" : " lots")}</Txt>
+      </Row>
+      {tanks.map((l) => <LotPick key={l.code} lot={l} onPick={() => intake(l.code)} />)}
+      {!tanks.length && <Txt s={14} lh={20} c={C.grey}>{typed.trim() ? "No base liquid here matches " + typed.trim() + "." : "No base liquid here is ready to fill. Ask your supervisor."}</Txt>}
+    </>
+  );
+}
+
 /** Type mode: the camera is off, the box takes the whole screen and the keyboard opens on it. */
 function TypeMode() {
   const { purpose, what, typed, cam, card } = useApp((s) => ({
@@ -262,6 +284,7 @@ function TypeMode() {
           {under(!!typed.trim(), submitTypedBox)}
         </>
       )}
+      {(purpose === "fill" || purpose === "sfg") && <Tanks purpose={purpose} typed={typed} />}
       <GlassButton icon={denied ? "camOn" : "scanFrame"} size={22} label={denied ? T.camOn : T.scanInstead} onPress={() => scanInstead(true)} />
       {labels.length > 0 && (
         <>

@@ -158,6 +158,15 @@ still carries and posts them, and `normalizeDraft` keeps reading `sfg`, `pm`,
 `rej`. An ERP refusal on a filling now points Fix it at `identify`. A screen
 change, so it reaches the floor with a Factory APK release.
 
+**A STEP ADDED TO `STEPS` NEEDS A SCREEN IN THE PHONE APP IN THE SAME CHANGE.**
+The step list is shared; what draws it is not. The filling change above was
+made on the web page only, and Factory 2.7.0 (12 December 2026) shipped with a
+blank third step, no tank and no count, so no filling could be saved from a
+phone. The screens are `factory-mobile/src/screens/filling.tsx` now, and
+`src/steps.test.ts` there fails when a step has nothing to draw it. A filling
+left half done by that version is opened again on "Is this correct?", with the
+tank and the count filled in for the worker to confirm (`fillingDefaults`).
+
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
 is boxed, and "Pack from this lot" opens New packing batch — the ERP's own

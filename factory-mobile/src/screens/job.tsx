@@ -12,6 +12,7 @@ import { refreshLorry } from "../logic/lorry";
 import type { Flow, PeopleSheet } from "../model";
 import { get, set, useApp } from "../state/store";
 import { ArtWell, Button, C, Card, IconTile, Notice, Press, Row, Scroller, StepSlide, Txt, ui } from "../ui";
+import { FillBoxes, FillConfirm } from "./filling";
 import { batchesField, CountField, FormStep } from "./job-form";
 import { LorryStep, OnLorry } from "./lorry";
 import { PersonAvatar, taskArt, wordFor } from "./shared";
@@ -41,10 +42,14 @@ function goNext() {
   if (steps[f.step + 1] === "load") void (isLorryTask(t) ? refreshLorry(t.item) : refreshBoard());
 }
 
+/** A step's name. A filling's first step asks about everything chosen, not the product alone. */
+const stepName = (t: Task, key: string) => (t.proc === "filling" && key === "identify" ? STEP_T.fillok : STEP_T[key])[langIndex()];
+
 /** The step, read out: what the job is, what to pour, or everything about to be sent. */
 function readStep(f: Flow, key: string) {
-  const db = floor(), t = f.task, name = STEP_T[key][langIndex()];
+  const db = floor(), t = f.task, name = stepName(t, key);
   if (key === "review") return speak(readBack(f));
+  if (key === "identify" && t.proc === "filling") return speak(name + " " + readBack(f));
   if (key === "identify") return speak(taskName(db, t) + ". " + taskTarget(db, t));
   if (key === "materials") return speak(name + ". " + (f.d.rm ?? []).map((r) => db.rm[r.item]?.n + " " + nf(r.per * (f.d.batches ?? 1)) + " L").join(", "));
   speak(name);
@@ -63,7 +68,7 @@ export function JobScreen() {
       <JobHead f={f} k={key} />
       <StepSlide step={f.step}>
         <Scroller inner={st.body}>
-          {key === "identify" ? <Identify t={t} d={f.d} /> : key === "team" ? <Team t={t} d={f.d} /> : key === "review" ? <Review f={f} /> : key === "load" && isLorryTask(t) ? <LorryStep t={t} /> : <FormStep k={key} t={t} d={f.d} />}
+          {key === "identify" ? <Identify t={t} d={f.d} /> : key === "team" ? <Team t={t} d={f.d} /> : key === "review" ? <Review f={f} /> : key === "fbox" ? <FillBoxes d={f.d} /> : key === "load" && isLorryTask(t) ? <LorryStep t={t} /> : <FormStep k={key} t={t} d={f.d} />}
         </Scroller>
       </StepSlide>
       <JobFoot t={t} k={key} block={stepCheck(db, t, f.d, key)} sending={sending} />
@@ -93,7 +98,7 @@ function JobHead({ f, k }: { f: Flow; k: string }) {
         {steps.map((x, i) => <View key={x} style={[st.dot, { backgroundColor: i < f.step ? C.ink : i === f.step ? C.violet : C.line }]} />)}
       </View>
       <View style={st.title}>
-        <Txt s={23} lh={28} w={700} style={ui.shrink}>{STEP_T[k][langIndex()]}</Txt>
+        <Txt s={23} lh={28} w={700} style={ui.shrink}>{stepName(t, k)}</Txt>
         <Txt s={13} c={C.mute} lines={1} style={ui.shrink}>{f.step + 1 + " / " + steps.length}</Txt>
       </View>
     </View>
@@ -134,17 +139,6 @@ function needsOf(t: Task, d: Draft): { chips: string[]; title: string; rows: Nee
       rows: lines.map((r) => ({ l: db.rm[r.item]?.n ?? r.item, v: nf(r.per * n) + " L", c: db.rm[r.item]?.col ?? C.ink2 })),
     };
   }
-  if (t.proc === "filling") {
-    const k = db.sku[t.item!];
-    return {
-      chips: [nf(t.target) + " " + (k.kind === "drum" ? "drums" : "cans"), k.size, due],
-      title: "What you need",
-      rows: [
-        { l: "Base liquid", v: nf((t.target ?? 0) * k.l) + " L", c: db.sfg[k.sfg]?.col ?? "#2B5CBF" },
-        { l: db.pm[k.pm] ?? "Empty cans", v: nf(t.target), c: C.faint },
-      ],
-    };
-  }
   if (t.proc === "packing") {
     const b = db.box[t.item!], k = db.sku[b.sku];
     return {
@@ -167,7 +161,22 @@ function shortCode(t: Task): string {
 }
 
 function Identify({ t, d }: { t: Task; d: Draft }) {
-  const T = words(), db = floor(), me = get().me;
+  return t.proc === "filling" ? <><FillConfirm d={d} /><CancelJob t={t} /></> : <Product t={t} d={d} />;
+}
+
+/** A job started by mistake comes off the list here, by whoever may take it off. */
+function CancelJob({ t }: { t: Task }) {
+  const me = get().me;
+  if (!me || !mayCancelTask(me, t)) return null;
+  return (
+    <Press onPress={() => openCancel(t)} style={st.cancel}>
+      <Txt s={15} w={700} c={C.red} center>Cancel this job</Txt>
+    </Press>
+  );
+}
+
+function Product({ t, d }: { t: Task; d: Draft }) {
+  const T = words(), db = floor();
   const { chips, title, rows } = needsOf(t, d);
   const mixing = t.proc === "mixing", own = mixing && !!d.ownRecipe;
   return (
@@ -204,13 +213,9 @@ function Identify({ t, d }: { t: Task; d: Draft }) {
       )}
       {/* The count lives here: the step that asked it ("How much was made") went in Oct 2026, and with it the only way to change it once a job was open. */}
       {mixing && <CountField f={batchesField(d.batches ?? t.batches ?? 1, MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + ". The materials change with it.")} />}
-      {(t.proc === "filling" || t.proc === "packing") && !!d.fromLot && <Notice tone="ok" t={"Started by you from " + d.fromLot + "."} />}
+      {t.proc === "packing" && !!d.fromLot && <Notice tone="ok" t={"Started by you from " + d.fromLot + "."} />}
       <Txt s={19} w={700} center style={{ marginTop: 4 }}>{T.isRight}</Txt>
-      {me && mayCancelTask(me, t) && (
-        <Press onPress={() => openCancel(t)} style={st.cancel}>
-          <Txt s={15} w={700} c={C.red} center>Cancel this job</Txt>
-        </Press>
-      )}
+      <CancelJob t={t} />
     </>
   );
 }
@@ -231,7 +236,12 @@ type Role = PeopleSheet["role"];
 function Team({ t, d }: { t: Task; d: Draft }) {
   const T = words(), me = get().me;
   const idsOf = (role: Role) => (role === "helpers" ? d.team.helpers ?? [] : ([d.team[role as "owner"]].filter(Boolean) as string[]));
-  const roles: { role: Role; l: string; must?: boolean; none?: string }[] = [
+  /* A filling names who does what at the machine, three roles; the stored roles are the same ones. */
+  const roles: { role: Role; l: string; hint?: string; must?: boolean; none?: string }[] = t.proc === "filling" ? [
+    { role: "owner", l: "Refill", hint: "Who is doing the refill", must: true },
+    { role: "op", l: "Machine operator", hint: "Who fixes the cap and the inner", must: true },
+    { role: "helpers", l: "Helper", hint: "Add one or more", none: "No helpers — tap to add" },
+  ] : [
     { role: "owner", l: "In charge", must: true },
     { role: "op", l: t.proc === "dispatch" ? "Lead loader" : "Machine operator", must: true },
     { role: "helpers", l: "Helpers", none: "No helpers — tap to add" },
@@ -239,12 +249,15 @@ function Team({ t, d }: { t: Task; d: Draft }) {
   ];
   return (
     <>
-      {roles.map(({ role, l, must, none }) => {
+      {roles.map(({ role, l, hint, must, none }) => {
         const ids = idsOf(role);
         return (
           <Press key={role} onPress={() => set({ sheet: { type: "people", role, multi: role === "helpers", sel: ids.slice(), area: t.proc } })} style={[st.role, must && !ids.length && { borderColor: C.redLine }]}>
             <Row style={{ justifyContent: "space-between" }}>
-              <Txt s={14} w={700} c={C.ink2} style={ui.shrink}>{l}</Txt>
+              <View style={ui.shrink}>
+                <Txt s={14} w={700} c={C.ink2}>{l}</Txt>
+                {!!hint && <Txt s={13} c={C.mute} style={{ marginTop: 1 }}>{hint}</Txt>}
+              </View>
               <Txt s={15} w={700} c={C.violetInk} style={ui.shrink}>{T.change}</Txt>
             </Row>
             <View style={st.people}>

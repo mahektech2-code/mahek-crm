@@ -59,9 +59,6 @@ export function Lorries() {
   );
 }
 
-/** The old call shape, for a screen not yet moved over. */
-export const renderLorries = (): ReactNode => <Lorries />;
-
 /* ================================================================ the Load step */
 
 /** A tick once all of it is on, an empty circle until then. */

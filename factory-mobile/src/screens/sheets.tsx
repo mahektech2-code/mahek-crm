@@ -97,6 +97,7 @@ const typeQuick = (v: number) => set((s) => (s.sheet?.type === "kp" ? { sheet: {
 
 /* ------------------------------------------------------------ people */
 
+const WHO_FILLS = { owner: "Who is doing the refill?", op: "Who fixes the cap and the inner?", helpers: "Who helped? Choose all", ver: "Who checked the work?" };
 const WHO = { owner: "Who is in charge?", op: "Who ran the machine?", helpers: "Who helped? Choose all", ver: "Who checked the work?" };
 
 const pickPerson = (k: string) =>
@@ -142,7 +143,7 @@ function PeoplePicker() {
     .sort((a, b) => Number(worksIn(emp[b], sh.area)) - Number(worksIn(emp[a], sh.area)));
   return (
     <SheetFrame
-      title={WHO[sh.role]}
+      title={(sh.area === "filling" ? WHO_FILLS : WHO)[sh.role]}
       sub={sh.multi ? "Tap everyone who helped. Tap again to remove." : "Tap one person."}
       acts={[{ l: T.back, run: closeSheet, flex: 1 }, { l: T.ok, run: savePeople, kind: peopleReady(sh) ? "p" : "off", flex: 2 }]}
     >
