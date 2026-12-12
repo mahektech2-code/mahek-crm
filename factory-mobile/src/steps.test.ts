@@ -14,7 +14,7 @@ import { STEPS } from "@/lib/factory/types";
 test("every step of every job has a name and something that draws it", () => {
   const job = readFileSync(new URL("./screens/job.tsx", import.meta.url), "utf8");
   const form = readFileSync(new URL("./screens/job-form.tsx", import.meta.url), "utf8");
-  const table = /const STEPS[^=]*= \{([^}]*)\}/.exec(form)?.[1] ?? "";
+  const table = /^const STEPS.*= \{([^}]*)\};$/m.exec(form)?.[1] ?? "";
   assert.ok(table, "job-form.tsx still holds its table of steps");
   for (const [proc, steps] of Object.entries(STEPS))
     for (const s of steps) {
