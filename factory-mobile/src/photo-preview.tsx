@@ -6,9 +6,10 @@
  * expo-image-manipulator; the tray then holds that one instead.
  * ------------------------------------------------------------------------- */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, Modal, PanResponder, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { Image, Modal, PanResponder, Text, View, type LayoutChangeEvent } from "react-native";
 import * as ImageManipulator from "expo-image-manipulator";
 import { ic } from "./art";
+import { Press } from "./ui";
 
 type Box = { x: number; y: number; w: number; h: number };
 const FULL: Box = { x: 0, y: 0, w: 1, h: 1 };
@@ -49,9 +50,9 @@ export function PhotoPreview({
   };
 
   const tool = (icon: string, label: string, run: () => void, danger = false) => (
-    <Pressable onPress={run} disabled={busy || locked} accessibilityRole="button" accessibilityLabel={label} hitSlop={8} style={{ width: 64, height: 56, alignItems: "center", justifyContent: "center", opacity: busy || locked ? 0.4 : 1 }}>
-      {ic(icon, 26, danger ? "#FF9A8F" : "#E6E8EC")}
-    </Pressable>
+    <Press onPress={run} disabled={busy || locked} label={label} hitSlop={8} style={{ width: 64, height: 56, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ opacity: busy || locked ? 0.4 : 1 }}>{ic(icon, 26, danger ? "#FF9A8F" : "#E6E8EC")}</View>
+    </Press>
   );
 
   return (
@@ -69,20 +70,20 @@ export function PhotoPreview({
         ) : (
           <>
             <View style={{ paddingTop: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center" }}>
-              <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
+              <Press onPress={onClose} label="Close" hitSlop={8} style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
                 {ic("x", 24, "#FFFFFF")}
-              </Pressable>
+              </Press>
               <Text style={{ flex: 1, textAlign: "center", color: "#FFFFFF", fontSize: 16, fontWeight: "700" }}>{at + 1 + " of " + uris.length}</Text>
               <View style={{ width: 48 }} />
             </View>
             <View style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
-              <Pressable onPress={() => at > 0 && onAt(at - 1)} disabled={at === 0} accessibilityLabel="Previous" style={{ width: 44, height: 120, alignItems: "center", justifyContent: "center", opacity: at === 0 ? 0.2 : 1 }}>
-                {ic("back", 26, "#FFFFFF")}
-              </Pressable>
+              <Press touch="pick" onPress={() => at > 0 && onAt(at - 1)} disabled={at === 0} label="Previous" style={{ width: 44, height: 120, alignItems: "center", justifyContent: "center" }}>
+                <View style={{ opacity: at === 0 ? 0.2 : 1 }}>{ic("back", 26, "#FFFFFF")}</View>
+              </Press>
               <Image source={{ uri }} style={{ flex: 1, height: "92%" }} resizeMode="contain" />
-              <Pressable onPress={() => at < uris.length - 1 && onAt(at + 1)} disabled={at >= uris.length - 1} accessibilityLabel="Next" style={{ width: 44, height: 120, alignItems: "center", justifyContent: "center", opacity: at >= uris.length - 1 ? 0.2 : 1 }}>
-                {ic("chev", 26, "#FFFFFF")}
-              </Pressable>
+              <Press touch="pick" onPress={() => at < uris.length - 1 && onAt(at + 1)} disabled={at >= uris.length - 1} label="Next" style={{ width: 44, height: 120, alignItems: "center", justifyContent: "center" }}>
+                <View style={{ opacity: at >= uris.length - 1 ? 0.2 : 1 }}>{ic("chev", 26, "#FFFFFF")}</View>
+              </Press>
             </View>
             <View style={{ flexDirection: "row", justifyContent: "space-around", paddingTop: 6, paddingBottom: 30, borderTopWidth: 1, borderTopColor: "#22262D" }}>
               {tool("crop", "Crop", () => setCropping(true))}
@@ -174,13 +175,13 @@ function Cropper({ uri, onCancel, onDone }: { uri: string; onCancel: () => void;
   return (
     <>
       <View style={{ paddingTop: 44, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
-        <Pressable onPress={onCancel} accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 6 }}>
+        <Press onPress={onCancel} style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 6 }}>
           <Text style={{ color: "#FFFFFF", fontSize: 16 }}>Cancel</Text>
-        </Pressable>
+        </Press>
         <Text style={{ flex: 1, textAlign: "center", color: "#FFFFFF", fontSize: 16, fontWeight: "700" }}>Crop</Text>
-        <Pressable onPress={() => void save()} disabled={busy} accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 6, opacity: busy ? 0.5 : 1 }}>
-          <Text style={{ color: "#B9A6FF", fontSize: 16, fontWeight: "700" }}>{busy ? "Saving…" : "Save"}</Text>
-        </Pressable>
+        <Press onPress={() => void save()} disabled={busy} style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 6 }}>
+          <Text style={{ color: "#B9A6FF", fontSize: 16, fontWeight: "700", opacity: busy ? 0.5 : 1 }}>{busy ? "Saving…" : "Save"}</Text>
+        </Press>
       </View>
       <View style={{ flex: 1, margin: 16 }} onLayout={onLayout}>
         {fit ? (
@@ -199,9 +200,9 @@ function Cropper({ uri, onCancel, onDone }: { uri: string; onCancel: () => void;
         ) : null}
       </View>
       <View style={{ alignItems: "center", paddingBottom: 30 }}>
-        <Pressable onPress={() => setBox(FULL)} accessibilityRole="button" accessibilityLabel="Reset" style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 16 }}>
+        <Press onPress={() => setBox(FULL)} label="Reset" style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 16 }}>
           <Text style={{ color: "#E6E8EC", fontSize: 15, fontWeight: "600" }}>Reset</Text>
-        </Pressable>
+        </Press>
       </View>
     </>
   );

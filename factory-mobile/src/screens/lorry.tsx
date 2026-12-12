@@ -1,175 +1,226 @@
-import { Old } from "./legacy";
-import type { LorryHalf, Task } from "@/lib/factory/types";
 import type { ReactNode } from "react";
-import { hhmm } from "@/lib/factory/time";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { inDept, lorryLeft, lorryName, nf, taskName } from "@/lib/factory/rules";
-import { Btn, Div, Input, Span } from "../web";
-import type { Feed } from "../model";
-import { MsgBox, Pill, btn, card, mono, msg } from "../kit";
+import { hhmm } from "@/lib/factory/time";
+import type { Lorry, LorryBox, LorryHalf, LorryOverride, Task } from "@/lib/factory/types";
+import { ic } from "../art";
+import { floor, myDept, personName } from "../logic/floor";
 import { clearMissed, lorryAsk, lorryDecide, lorryStickered, lorryUnloadBox, openLorry, scansWaiting, setHalf, setLorry } from "../logic/lorry";
 import { clearRefusal, loadCount, openScan } from "../logic/scan";
-import { floor, myDept, personName } from "../logic/floor";
-import { get, set } from "../state/store";
-import { ic } from "../art";
+import type { Feed, Missed } from "../model";
+import { set, useApp } from "../state/store";
+import { Bit, Button, C, Card, Field, IconTile, memoRow, Notice, Pill, Press, RiseIn, Row, Scroller, Txt, ui } from "../ui";
+
+const NIGHT_55 = "rgba(14,16,22,0.55)";
+
+/* ================================================================ Home: which lorry */
+
+const LorryCard = memoRow(function LorryCard({ l, who }: { l: Lorry; who: string }) {
+  const late = !!l.late && !l.sent;
+  const sub = l.sent
+    ? "Loaded · waiting for the office"
+    : [l.items.length + " item" + (l.items.length > 1 ? "s" : ""), nf(lorryLeft(l)) + " to load", l.late ? l.late + " late" : "", l.name ? "" : "ask the office", who].filter(Boolean).join(" · ");
+  return (
+    <View style={l.sent && { opacity: 0.7 }}>
+      <Press onPress={() => openLorry(l.key)} style={[ui.row, st.lorry, late && { borderColor: C.redLine }]}>
+        <IconTile icon={l.sent ? "check" : "truck"} size={52} radius={14} bg={l.sent ? C.greenTint : C.violetTint} color={l.sent ? C.green : C.violet} iconSize={28} />
+        <View style={ui.grow}>
+          <Txt s={18} lh={23} w={700} c={l.name ? C.ink : C.amber}>{lorryName(l.name)}</Txt>
+          <Txt s={14} lh={19} c={late ? C.red : C.mute} style={{ marginTop: 2 }}>{sub}</Txt>
+        </View>
+        <Txt s={17} w={700} lines={1} style={ui.shrink}>{nf(l.loaded) + "/" + nf(l.target)}</Txt>
+        {ic("chev", 22, C.ink)}
+      </Press>
+    </View>
+  );
+});
+
+const byNeed = (a: Lorry, b: Lorry) =>
+  Number(!!a.sent) - Number(!!b.sent) || b.late - a.late || (a.due ?? "9999").localeCompare(b.due ?? "9999") || lorryName(a.name).localeCompare(lorryName(b.name));
 
 /** Home: the transports with goods to load. The only place a transport is chosen. */
-export function renderLorries(): ReactNode {
-  const db = floor(), me = get().me!;
-  if (!me.dispatch || !db.lorries || !inDept(me, myDept(), "dispatch")) return null;
-  const list = Object.values(db.lorries).sort((a, b) => Number(!!a.sent) - Number(!!b.sent) || b.late - a.late || (a.due ?? "9999").localeCompare(b.due ?? "9999") || lorryName(a.name).localeCompare(lorryName(b.name)));
+export function Lorries() {
+  const { me, lorries } = useApp((s) => ({ me: s.me, lorries: s.db?.lorries, emp: s.db?.emp, dept: s.dept }));
+  if (!me?.dispatch || !lorries || !inDept(me, myDept(), "dispatch")) return null;
+  const list = Object.values(lorries).sort(byNeed);
   return (
-    <Div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-      <Div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginTop: "4px" }}>
-        <Span style={{ fontSize: "20px", fontWeight: 700 }}>Transports to load</Span>
-        <Span style={{ fontSize: "14px", color: "#6B7385" }}>{String(list.filter((l) => !l.sent).length)}</Span>
-      </Div>
-      {!list.length && <Div style={{ background: "#FFFFFF", border: "1px solid #DDE1E8", borderRadius: "16px", padding: "22px 20px", textAlign: "center", fontSize: "16px", color: "#6B7385" }}>Nothing to load right now. Ready orders show here.</Div>}
-      {list.map((l) => {
-        const who = l.loader ? (l.loader === me.key ? "you are loading" : personName(l.loader) + " is loading") : "";
-        const sub = l.sent ? "Loaded · waiting for the office" : [l.items.length + " item" + (l.items.length > 1 ? "s" : ""), nf(lorryLeft(l)) + " to load", l.late ? l.late + " late" : "", l.name ? "" : "ask the office", who].filter(Boolean).join(" · ");
-        return (
-          <Btn key={l.key} onClick={() => openLorry(l.key)} style={{ display: "flex", alignItems: "center", gap: "12px", width: "100%", padding: "14px", background: "#FFFFFF", border: "1px solid " + (l.late && !l.sent ? "#F6CFCF" : "#DDE1E8"), borderRadius: "18px", textAlign: "left", cursor: "pointer", opacity: l.sent ? 0.7 : 1 }}>
-            <Span style={{ width: "52px", height: "52px", flex: "none", borderRadius: "14px", background: l.sent ? "#E9F5EE" : "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center" }}>{ic(l.sent ? "check" : "truck", 28, l.sent ? "#1D7A45" : "#6835FB")}</Span>
-            <Span style={{ flex: 1, minWidth: 0 }}>
-              <Span style={{ display: "block", fontSize: "18px", lineHeight: "23px", fontWeight: 700, color: l.name ? "#1A1E28" : "#8A5C05" }}>{lorryName(l.name)}</Span>
-              <Span style={{ display: "block", fontSize: "14px", lineHeight: "19px", color: l.late && !l.sent ? "#B3261E" : "#6B7385", marginTop: "2px" }}>{sub}</Span>
-            </Span>
-            <Span style={{ fontSize: "17px", fontWeight: 700, whiteSpace: "nowrap" }}>{nf(l.loaded) + "/" + nf(l.target)}</Span>
-            {ic("chev", 22)}
-          </Btn>
-        );
-      })}
-    </Div>
+    <View style={{ gap: 10 }}>
+      <View style={st.listTitle}>
+        <Txt s={20} w={700} style={ui.shrink}>Transports to load</Txt>
+        <Txt s={14} c={C.mute} style={ui.shrink}>{String(list.filter((l) => !l.sent).length)}</Txt>
+      </View>
+      {!list.length && (
+        <View style={st.noLorry}>
+          <Txt c={C.mute} center>Nothing to load right now. Ready orders show here.</Txt>
+        </View>
+      )}
+      {list.map((l) => <LorryCard key={l.key} l={l} who={!l.loader ? "" : l.loader === me.key ? "you are loading" : personName(l.loader) + " is loading"} />)}
+    </View>
+  );
+}
+
+/** The old call shape, for a screen not yet moved over. */
+export const renderLorries = (): ReactNode => <Lorries />;
+
+/* ================================================================ the Load step */
+
+/** A tick once all of it is on, an empty circle until then. */
+const OnMark = ({ done }: { done: boolean }) => <View style={[ui.middle, st.mark, done && { backgroundColor: C.greenTint }]}>{done && ic("check", 16, C.green)}</View>;
+
+/** One item, or one order's stickers: how much of it is on the lorry. */
+function LoadLine({ done, title, sub, subColor, count, style }: { done: boolean; title: string; sub: string; subColor: string; count: string; style?: StyleProp<ViewStyle> }) {
+  return (
+    <Row gap={10} style={[st.loadLine, style]}>
+      <OnMark done={done} />
+      <View style={ui.grow}>
+        <Txt s={16} lh={21} w={700}>{title}</Txt>
+        {!!sub && <Txt s={13} lh={18} c={subColor} style={{ marginTop: 2 }}>{sub}</Txt>}
+      </View>
+      <Txt s={16} w={700} lines={1} c={done ? C.green : C.ink} style={ui.shrink}>{count}</Txt>
+    </Row>
   );
 }
 
 /** The Load step of a lorry: one scan button, progress, and the items — every order's goods added up. */
-export function stepLorry(t: Task): ReactNode {
-  const st = get(), db = floor(), l = db.lorries?.[t.item!], b = st.lorry.board;
-  if (!l) return <MsgBox m={msg("Nothing left to load for this transport. The office may have sent it already.", "info")} />;
+export function LorryStep({ t }: { t: Task }) {
+  const key = t.item!;
+  const { l, board: b, me, missed, stickered } = useApp((s) => ({ l: s.db?.lorries?.[key], board: s.lorry.board, me: s.me?.key, missed: s.lorry.missedOpen && !s.scan, stickered: lorryStickered() }));
+  if (!l) return <Notice t="Nothing left to load for this transport. The office may have sent it already." />;
   const pct = Math.round((Math.min(l.loaded, l.target) / Math.max(1, l.target)) * 100);
-  const pending = (b?.overrides ?? []).filter((o) => o.status === "Pending").length;
+  const asked = (b?.overrides ?? []).filter((o) => o.status === "Pending").length;
   return (
-    <Div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-      <Btn onClick={() => openScan("load")} style={{ ...btn("p", 60), display: "flex", alignItems: "center", justifyContent: "center", gap: "10px" }}>{ic("qr", 26, "#FFFFFF")}{lorryStickered() ? "Scan box and sticker" : "Scan a box or lot label"}</Btn>
-      {renderLorryStatus(t.item!, false)}
-      {st.lorry.missedOpen && !st.scan && renderMissed(t.item!, true)}
-      {lorryStickered() && <MsgBox m={msg("Orders with QR dispatch stickers: scan each box and the dispatch sticker on it, either one first.", "info")} />}
-      <Div>
-        <Div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-          <Span style={{ fontSize: "16px", fontWeight: 700 }}>{nf(l.loaded) + " of " + nf(l.target) + " loaded"}</Span>
-          <Span style={{ fontSize: "14px", color: "#6B7385" }}>{l.items.length + " item" + (l.items.length > 1 ? "s" : "")}</Span>
-        </Div>
-        <Div style={{ height: "12px", borderRadius: "6px", background: "#EDEFF3", marginTop: "8px", overflow: "hidden" }}>
-          <Div style={{ height: "12px", width: pct + "%", borderRadius: "6px", background: l.loaded >= l.target ? "#1D7A45" : "#6835FB" }} />
-        </Div>
-      </Div>
-      <Div style={{ ...card, padding: "4px 14px" }}>
+    <>
+      <Press onPress={() => openScan("load")} style={[ui.button, st.scan]}>
+        {ic("qr", 26, C.white)}
+        <Txt s={18} w={700} c={C.white} style={ui.shrink}>{stickered ? "Scan box and sticker" : "Scan a box or lot label"}</Txt>
+      </Press>
+      <LorryStatus k={key} />
+      {missed && <MissedList k={key} />}
+      {stickered && <Notice t="Orders with QR dispatch stickers: scan each box and the dispatch sticker on it, either one first." />}
+      <View>
+        <View style={st.between}>
+          <Txt s={16} w={700} style={ui.shrink}>{nf(l.loaded) + " of " + nf(l.target) + " loaded"}</Txt>
+          <Txt s={14} c={C.mute} style={ui.shrink}>{l.items.length + " item" + (l.items.length > 1 ? "s" : "")}</Txt>
+        </View>
+        <View style={st.track}>
+          <View style={[st.fill, { width: `${pct}%`, backgroundColor: l.loaded >= l.target ? C.green : C.violet }]} />
+        </View>
+      </View>
+      <Card style={st.group}>
         {l.items.map((i, n) => {
           const done = i.loaded >= i.target;
-          const sub = [done ? "All on" : i.byLot ? "No box labels: scan the lot label" : i.late ? "Late" : i.orders > 1 ? i.orders + " orders" : "", i.notBilled && !done ? "not billed yet" : ""].filter(Boolean).join(" · ");
-          return (
-            <Div key={i.sku} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "12px 0", borderTop: n ? "1px solid #F3F4F7" : "none" }}>
-              <Span style={{ width: "28px", height: "28px", flex: "none", borderRadius: "50%", background: done ? "#E9F5EE" : "#F7F8FA", display: "flex", alignItems: "center", justifyContent: "center" }}>{done ? ic("check", 16, "#1D7A45") : null}</Span>
-              <Span style={{ flex: 1, minWidth: 0 }}>
-                <Span style={{ display: "block", fontSize: "16px", lineHeight: "21px", fontWeight: 700 }}>{i.label}</Span>
-                {!!sub && <Span style={{ display: "block", fontSize: "13px", lineHeight: "18px", marginTop: "2px", color: done ? "#1D7A45" : i.late ? "#B3261E" : "#6B7385" }}>{sub}</Span>}
-              </Span>
-              <Span style={{ fontSize: "16px", fontWeight: 700, whiteSpace: "nowrap", color: done ? "#1D7A45" : "#1A1E28" }}>{nf(Math.min(i.loaded, i.target)) + " / " + nf(i.target) + " " + i.unit}</Span>
-            </Div>
-          );
+          const state = done ? "All on" : i.byLot ? "No box labels: scan the lot label" : i.late ? "Late" : i.orders > 1 ? i.orders + " orders" : "";
+          return <LoadLine key={i.sku} style={!n && { borderTopWidth: 0 }} done={done} title={i.label} sub={[state, i.notBilled && !done ? "not billed yet" : ""].filter(Boolean).join(" · ")} subColor={done ? C.green : i.late ? C.red : C.mute} count={nf(Math.min(i.loaded, i.target)) + " / " + nf(i.target) + " " + i.unit} />;
         })}
-      </Div>
+      </Card>
       {!!b?.stickers?.length && (
-        <Div style={{ ...card, padding: "4px 14px" }}>
-          <Div style={{ fontSize: "15px", fontWeight: 700, padding: "12px 0 6px 0" }}>Dispatch stickers</Div>
+        <Card style={st.group}>
+          <GroupTitle>Dispatch stickers</GroupTitle>
           {b.stickers.map((x) => {
-            const done = x.loaded >= x.total;
-            const left = x.missing.length > 8 ? x.missing.slice(0, 8).join(", ") + " +" + (x.missing.length - 8) : x.missing.join(", ");
-            return (
-              <Div key={x.orderNo} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "11px 0", borderTop: "1px solid #F3F4F7" }}>
-                <Span style={{ width: "28px", height: "28px", flex: "none", borderRadius: "50%", background: done ? "#E9F5EE" : "#F7F8FA", display: "flex", alignItems: "center", justifyContent: "center" }}>{done ? ic("check", 16, "#1D7A45") : null}</Span>
-                <Span style={{ flex: 1, minWidth: 0 }}>
-                  <Span style={{ display: "block", fontSize: "16px", lineHeight: "21px", fontWeight: 700 }}>{"Order " + x.orderNo + (x.party ? " · " + x.party : "")}</Span>
-                  <Span style={{ display: "block", fontSize: "13px", lineHeight: "18px", marginTop: "2px", color: done ? "#1D7A45" : "#8A5C05" }}>{done ? "Every sticker is on" : "Still off: " + left}</Span>
-                </Span>
-                <Span style={{ fontSize: "16px", fontWeight: 700, whiteSpace: "nowrap", color: done ? "#1D7A45" : "#1A1E28" }}>{x.loaded + " / " + x.total}</Span>
-              </Div>
-            );
+            const done = x.loaded >= x.total, off = x.missing;
+            const left = off.length > 8 ? off.slice(0, 8).join(", ") + " +" + (off.length - 8) : off.join(", ");
+            return <LoadLine key={x.orderNo} style={{ paddingVertical: 11 }} done={done} title={"Order " + x.orderNo + (x.party ? " · " + x.party : "")} sub={done ? "Every sticker is on" : "Still off: " + left} subColor={done ? C.green : C.amber} count={x.loaded + " / " + x.total} />;
           })}
-        </Div>
+        </Card>
       )}
-      <Btn onClick={() => setLorry({ on: true })} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", minHeight: "56px", padding: "12px 14px", background: "#FFFFFF", border: "1px solid #DDE1E8", borderRadius: "16px", textAlign: "left", cursor: "pointer" }}>
-        <Span style={{ flex: 1, fontSize: "16px", fontWeight: 700 }}>{"On the lorry (" + (b?.boxes.length ?? 0) + ")"}</Span>
-        {pending > 0 && <Span style={{ fontSize: "13px", fontWeight: 700, color: "#8A5C05" }}>{pending + " override" + (pending > 1 ? "s" : "") + " waiting"}</Span>}
-        {ic("chev", 22)}
-      </Btn>
-      {!!l.loader && l.loader !== st.me!.key && <MsgBox m={msg(personName(l.loader) + " is loading this lorry too. Your scans add to the same job.", "info")} />}
-    </Div>
+      <Press onPress={() => setLorry({ on: true })} style={[ui.row, st.onLorry]}>
+        <Txt w={700} style={{ flex: 1 }}>{"On the lorry (" + (b?.boxes.length ?? 0) + ")"}</Txt>
+        {asked > 0 && <Txt s={13} w={700} c={C.amber} style={ui.shrink}>{asked + " override" + (asked > 1 ? "s" : "") + " waiting"}</Txt>}
+        {ic("chev", 22, C.ink)}
+      </Press>
+      {!!l.loader && l.loader !== me && <Notice t={personName(l.loader) + " is loading this lorry too. Your scans add to the same job."} />}
+    </>
+  );
+}
+
+const GroupTitle = ({ children }: { children: string }) => <Txt s={15} w={700} style={st.groupTitle}>{children}</Txt>;
+
+/* ================================================================ what is on the lorry */
+
+const BoxRow = memoRow(function BoxRow({ x }: { x: LorryBox }) {
+  return (
+    <Row gap={10} style={st.boxRow}>
+      <View style={ui.grow}>
+        <Txt s={14} w={600} mono>{x.id}</Txt>
+        <Txt s={13} c={C.mute}>{x.sku + " · lot " + x.lot + (x.sticker ? " · sticker " + x.sticker : "")}</Txt>
+      </View>
+      <Press onPress={() => void lorryUnloadBox(x.id)} style={st.takeOff}>
+        <Txt s={14} w={700} c={C.red} center>Take off</Txt>
+      </Press>
+    </Row>
+  );
+});
+
+const OVERRIDE_TONE: Record<string, string> = { Approved: C.green, Used: C.green, Declined: C.red };
+
+/** A box asked for in place of another: what became of it, and for somebody who may decide, the two answers. */
+function OverrideRow({ o, canDecide, note }: { o: LorryOverride; canDecide: boolean; note: string | null }) {
+  const pending = o.status === "Pending", can = canDecide && pending && !o.mine;
+  const line = (c: string, t: string) => <Txt s={13} lh={18} c={c} style={{ marginTop: 2 }}>{t}</Txt>;
+  return (
+    <View style={st.override}>
+      <Row gap={8}>
+        <Txt s={14} w={600} mono style={ui.grow}>{o.unit}</Txt>
+        <Txt s={13} w={700} c={OVERRIDE_TONE[o.status] ?? C.amber} style={ui.shrink}>{pending ? "Waiting" : o.status}</Txt>
+      </Row>
+      <Txt s={14} lh={20} c={C.ink2} style={{ marginTop: 2 }}>{o.scanned + " in place of " + o.ordered}</Txt>
+      {line(C.mute, "“" + o.reason + "” — " + (o.by ?? "—"))}
+      {o.status === "Approved" && line(C.green, "Approved" + (o.decidedBy ? " by " + o.decidedBy : "") + ". Scan the box again to put it on.")}
+      {o.status === "Declined" && line(C.red, "Declined" + (o.decidedBy ? " by " + o.decidedBy : "") + (o.note ? ": " + o.note : ""))}
+      {pending && o.mine && line(C.mute, "You asked for this one; somebody else decides it.")}
+      {can && note != null && <Field multiline value={note} onChange={(v) => setLorry({ decline: { id: o.id, note: v.slice(0, 300) } })} placeholder="Why it is declined" label="Why it is declined" style={[st.words, st.declineNote]} />}
+      {can && (
+        <View style={st.decide}>
+          <Button kind="s" h={46} label="Decline" onPress={() => void lorryDecide(o.id, false)} style={{ flex: 1 }} />
+          <Button h={46} label="Approve" onPress={() => void lorryDecide(o.id, true)} style={{ flex: 1 }} />
+        </View>
+      )}
+    </View>
   );
 }
 
 /** The boxes on the lorry, with Take off, and the overrides — opened from the Load step, not a step of its own. */
-export function renderLorryOn(): ReactNode {
-  const st = get(), f = st.flow!, b = st.lorry.board, dec = st.lorry.decline;
+export function OnLorry({ t }: { t: Task }) {
+  const { b, dec } = useApp((s) => ({ b: s.lorry.board, dec: s.lorry.decline }));
   const close = () => setLorry({ on: false, decline: null });
   return (
-    <Div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "#F7F8FA" }}>
-      <Div style={{ flex: "none", background: "#FFFFFF", borderBottom: "1px solid #EDEFF3", padding: "6px 12px 12px 12px", display: "flex", alignItems: "center", gap: "8px" }}>
-        <Btn onClick={close} aria-label="Back" style={{ width: "48px", height: "48px", borderRadius: "50%", border: "none", background: "#F7F8FA", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flex: "none" }}>{ic("back", 24)}</Btn>
-        <Span style={{ flex: 1, minWidth: 0 }}>
-          <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{"Loading · " + taskName(floor(), f.task)}</Span>
-          <Span style={{ display: "block", fontSize: "20px", lineHeight: "26px", fontWeight: 700 }}>On the lorry</Span>
-        </Span>
-      </Div>
-      <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 16px 20px 16px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        <Div style={{ ...card, padding: "4px 14px" }}>
-          <Div style={{ fontSize: "15px", fontWeight: 700, padding: "12px 0 6px 0" }}>{"Boxes (" + (b?.boxes.length ?? 0) + ")"}</Div>
-          {!b?.boxes.length && <Div style={{ fontSize: "15px", color: "#6B7385", padding: "6px 0 14px 0" }}>Nothing scanned on yet.</Div>}
-          {(b?.boxes ?? []).map((x) => (
-            <Div key={x.id} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 0", borderTop: "1px solid #F3F4F7" }}>
-              <Span style={{ flex: 1, minWidth: 0 }}>
-                <Span style={{ display: "block", ...mono, fontSize: "14px", fontWeight: 600 }}>{x.id}</Span>
-                <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{x.sku + " · lot " + x.lot + (x.sticker ? " · sticker " + x.sticker : "")}</Span>
-              </Span>
-              <Btn onClick={() => void lorryUnloadBox(x.id)} style={{ height: "40px", padding: "0 14px", borderRadius: "20px", border: "none", background: "#FCECEC", color: "#B3261E", fontSize: "14px", fontWeight: 700, cursor: "pointer", flex: "none" }}>Take off</Btn>
-            </Div>
-          ))}
-        </Div>
-        <Div style={{ ...card, padding: "4px 14px" }}>
-          <Div style={{ fontSize: "15px", fontWeight: 700, padding: "12px 0 6px 0" }}>Overrides</Div>
-          {!b?.overrides.length && <Div style={{ fontSize: "15px", color: "#6B7385", padding: "6px 0 14px 0" }}>None asked for.</Div>}
-          {(b?.overrides ?? []).map((o) => {
-            const can = !!b?.canDecide && o.status === "Pending" && !o.mine;
-            const tone = o.status === "Approved" || o.status === "Used" ? "#1D7A45" : o.status === "Declined" ? "#B3261E" : "#8A5C05";
-            return (
-              <Div key={o.id} style={{ padding: "10px 0", borderTop: "1px solid #F3F4F7" }}>
-                <Div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Span style={{ flex: 1, minWidth: 0, ...mono, fontSize: "14px", fontWeight: 600 }}>{o.unit}</Span>
-                  <Span style={{ fontSize: "13px", fontWeight: 700, color: tone }}>{o.status === "Pending" ? "Waiting" : o.status}</Span>
-                </Div>
-                <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#3D4453", marginTop: "2px" }}>{o.scanned + " in place of " + o.ordered}</Div>
-                <Div style={{ fontSize: "13px", lineHeight: "18px", color: "#6B7385", marginTop: "2px" }}>{"“" + o.reason + "” — " + (o.by ?? "—")}</Div>
-                {o.status === "Approved" && <Div style={{ fontSize: "13px", lineHeight: "18px", color: "#1D7A45", marginTop: "2px" }}>{"Approved" + (o.decidedBy ? " by " + o.decidedBy : "") + ". Scan the box again to put it on."}</Div>}
-                {o.status === "Declined" && <Div style={{ fontSize: "13px", lineHeight: "18px", color: "#B3261E", marginTop: "2px" }}>{"Declined" + (o.decidedBy ? " by " + o.decidedBy : "") + (o.note ? ": " + o.note : "")}</Div>}
-                {o.status === "Pending" && o.mine && <Div style={{ fontSize: "13px", lineHeight: "18px", color: "#6B7385", marginTop: "2px" }}>You asked for this one; somebody else decides it.</Div>}
-                {can && dec?.id === o.id && <Input multiline value={dec.note} onChange={(e) => setLorry({ decline: { id: o.id, note: String(e.target.value).slice(0, 300) } })} placeholder="Why it is declined" aria-label="Why it is declined" style={{ width: "100%", minHeight: "64px", boxSizing: "border-box", marginTop: "8px", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "10px 12px", fontSize: "16px", lineHeight: "22px", color: "#1A1E28", background: "#FFFFFF" }} />}
-                {can && (
-                  <Div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
-                    <Btn onClick={() => void lorryDecide(o.id, false)} style={{ ...btn("s", 46), flex: 1 }}>Decline</Btn>
-                    <Btn onClick={() => void lorryDecide(o.id, true)} style={{ ...btn("p", 46), flex: 1 }}>Approve</Btn>
-                  </Div>
-                )}
-              </Div>
-            );
-          })}
-        </Div>
-      </Div>
-      <Div style={{ flex: "none", background: "#FFFFFF", borderTop: "1px solid #EDEFF3", padding: "10px 16px 16px 16px" }}>
-        <Btn onClick={close} style={btn("s", 56)}>Back to loading</Btn>
-      </Div>
-    </Div>
+    <View style={st.page}>
+      <Row gap={8} style={st.head}>
+        <Press onPress={close} label="Back">
+          <IconTile icon="back" size={48} bg={C.bg} color={C.ink} iconSize={24} />
+        </Press>
+        <View style={ui.grow}>
+          <Txt s={13} c={C.mute}>{"Loading · " + taskName(floor(), t)}</Txt>
+          <Txt s={20} lh={26} w={700}>On the lorry</Txt>
+        </View>
+      </Row>
+      {/* A Scroller, not a LongList: the note for a decline sits under the boxes and has to come up over the keyboard. */}
+      <Scroller inner={st.body}>
+        <Card style={st.group}>
+          <GroupTitle>{"Boxes (" + (b?.boxes.length ?? 0) + ")"}</GroupTitle>
+          {!b?.boxes.length && <Txt s={15} c={C.mute} style={st.nothing}>Nothing scanned on yet.</Txt>}
+          {b?.boxes.map((x) => <BoxRow key={x.id} x={x} />)}
+        </Card>
+        <Card style={st.group}>
+          <GroupTitle>Overrides</GroupTitle>
+          {!b?.overrides.length && <Txt s={15} c={C.mute} style={st.nothing}>None asked for.</Txt>}
+          {b?.overrides.map((o) => <OverrideRow key={o.id} o={o} canDecide={!!b.canDecide} note={dec?.id === o.id ? dec.note : null} />)}
+        </Card>
+      </Scroller>
+      <View style={st.foot}>
+        <Button kind="s" h={56} label="Back to loading" onPress={close} />
+      </View>
+    </View>
   );
+}
+
+/* ================================================================ over the camera */
+
+/** The last thing a scan did: half a pair waiting for the other, or the band that says what went on. */
+export function ScanBand() {
+  const { half, feed } = useApp((s) => ({ half: s.lorry.half, feed: s.scan?.feed ?? null }));
+  if (half) return <HalfBand key={half.code} h={half} />;
+  return feed ? <FeedBand key={feed.at} fd={feed} /> : null;
 }
 
 /**
@@ -177,184 +228,267 @@ export function renderLorryOn(): ReactNode {
  * next, and a way to drop it — the wrong box picked up is put down, not
  * forced through.
  */
-export function renderHalf(h: LorryHalf): ReactNode {
-  const step = (on: boolean, done: boolean, label: string): ReactNode => (
-    <Span style={{ display: "flex", alignItems: "center", gap: "6px", padding: "5px 10px", borderRadius: "14px", fontSize: "14px", fontWeight: 700, background: done ? "rgba(255,255,255,0.22)" : on ? "#FFFFFF" : "rgba(255,255,255,0.10)", color: on && !done ? "#6835FB" : "#FFFFFF" }}>
-      {done ? ic("check", 15, "#FFFFFF") : null}
-      {label}
-    </Span>
-  );
+function HalfBand({ h }: { h: LorryHalf }) {
   const boxFirst = h.kind === "box";
+  const step = (read: boolean, l: string) => (
+    <Row gap={6} style={[st.half, { backgroundColor: read ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.10)" }]}>
+      {read && ic("check", 15, C.white)}
+      <Txt s={14} w={700} c={C.white} style={ui.shrink}>{l}</Txt>
+    </Row>
+  );
   return (
-    <Div key={h.code} style={{ flex: "none", margin: "0 12px 4px 12px", borderRadius: "18px", background: "#6835FB", color: "#FFFFFF", padding: "12px 14px 14px 16px", position: "relative", zIndex: 2, animation: "fx-up 160ms cubic-bezier(0.2,0,0.2,1)" }}>
-      <Div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-        {step(boxFirst, boxFirst, "Box")}
-        <Span style={{ opacity: 0.7 }}>{ic("chev", 16, "#FFFFFF")}</Span>
-        {step(!boxFirst, !boxFirst, "Dispatch sticker")}
-        <Span style={{ flex: 1 }} />
-        <Btn onClick={() => setHalf(null)} style={{ height: "36px", padding: "0 14px", borderRadius: "18px", border: "1.5px solid rgba(255,255,255,0.5)", background: "transparent", color: "#FFFFFF", fontSize: "14px", fontWeight: 700, cursor: "pointer" }}>Cancel</Btn>
-      </Div>
-      <Div style={{ fontSize: "21px", lineHeight: "27px", fontWeight: 800, marginTop: "10px" }}>{h.says}</Div>
-      <Div style={{ ...mono, fontSize: "14px", fontWeight: 600, marginTop: "2px", opacity: 0.85 }}>{(boxFirst ? "Box " : "Sticker ") + h.code}</Div>
-    </Div>
+    <RiseIn ms={160} style={[st.band, { backgroundColor: C.violet, paddingTop: 12, paddingRight: 14, paddingBottom: 14, paddingLeft: 16 }]}>
+      <Row gap={8}>
+        {step(boxFirst, "Box")}
+        <View style={{ opacity: 0.7 }}>{ic("chev", 16, C.white)}</View>
+        {step(!boxFirst, "Dispatch sticker")}
+        <View style={{ flex: 1 }} />
+        <Press onPress={() => setHalf(null)} style={st.cancelHalf}>
+          <Txt s={14} w={700} c={C.white} center>Cancel</Txt>
+        </Press>
+      </Row>
+      <Txt s={21} lh={27} w={800} c={C.white} style={{ marginTop: 10 }}>{h.says}</Txt>
+      <Txt s={14} w={600} c={C.white} mono style={{ marginTop: 2, opacity: 0.85 }}>{(boxFirst ? "Box " : "Sticker ") + h.code}</Txt>
+    </RiseIn>
   );
 }
 
 /** The last box that went on, as a band over the camera: green on, amber already on. It stays until the next scan replaces it. */
-export function renderFeed(fd: Feed): ReactNode {
-  const ok = fd.tone === "ok", bad = fd.tone === "bad", count = loadCount();
+function FeedBand({ fd }: { fd: Feed }) {
+  const count = useApp(loadCount);
+  const ok = fd.tone === "ok", bad = fd.tone === "bad";
   return (
-    <Div key={fd.at} style={{ flex: "none", margin: "0 12px 4px 12px", borderRadius: "18px", overflow: "hidden", background: ok ? "#1D7A45" : bad ? "#B3261E" : "#B77B08", color: "#FFFFFF", padding: "12px 16px", position: "relative", zIndex: 2, animation: "fx-up 160ms cubic-bezier(0.2,0,0.2,1)" }}>
-      <Div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-        <Span style={{ flex: 1, minWidth: 0, fontSize: "22px", lineHeight: "28px", fontWeight: 800 }}>{(ok ? "✓ " : bad ? "✕ " : "↺ ") + fd.title}</Span>
-        {!!count && <Span style={{ flex: "none", fontSize: "15px", fontWeight: 800, background: "rgba(255,255,255,0.18)", borderRadius: "12px", padding: "4px 10px" }}>{count}</Span>}
-      </Div>
-      <Div style={{ ...mono, fontSize: "14px", fontWeight: 600, marginTop: "2px", opacity: 0.9 }}>{fd.code}</Div>
-      <Div style={{ fontSize: "15px", lineHeight: "21px", marginTop: "4px" }}>{fd.text}</Div>
-    </Div>
+    <RiseIn ms={160} style={[st.band, st.feed, { backgroundColor: ok ? C.green : bad ? C.red : C.amberDot }]}>
+      <Row gap={10}>
+        <Txt s={22} lh={28} w={800} c={C.white} style={ui.grow}>{(ok ? "✓ " : bad ? "✕ " : "↺ ") + fd.title}</Txt>
+        {!!count && <Txt s={15} w={800} c={C.white} style={st.count}>{count}</Txt>}
+      </Row>
+      <Txt s={14} w={600} c={C.white} mono style={{ marginTop: 2, opacity: 0.9 }}>{fd.code}</Txt>
+      <Txt s={15} lh={21} c={C.white} style={{ marginTop: 4 }}>{fd.text}</Txt>
+    </RiseIn>
   );
 }
 
-/** Scans that came in behind a refusal: said, so nobody believes they were counted. */
-export function droppedNote(n: number): ReactNode {
-  return <Div style={{ marginTop: "10px", padding: "12px 14px", borderRadius: "12px", background: "#FCECEC", color: "#B3261E", fontSize: "15px", lineHeight: "22px", fontWeight: 700 }}>{n + (n === 1 ? " scan after this one was" : " scans after this one were") + " not counted. Scan " + (n === 1 ? "it" : "them") + " again."}</Div>;
-}
-
-/** The answer to a scan on the lorry, shown big over the camera. */
-export function renderLorryRes(): ReactNode {
-  const dropped = get().scan?.dropped ?? 0;
-  const r = get().lorry.res!;
-  const col = r.tone === "ok" ? "#1D7A45" : r.tone === "warn" ? "#B77B08" : "#B3261E";
-  const ov = r.override ?? [];
-  return (
-    <Div style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, background: "rgba(14,16,22,0.55)", display: "flex", flexDirection: "column", justifyContent: "flex-end", zIndex: 6 }}>
-      <Div style={{ width: "100%", background: "#FFFFFF", color: "#1A1E28", borderRadius: "26px 26px 0 0", overflow: "hidden" }}>
-        <Div style={{ background: col, color: "#FFFFFF", padding: "14px 18px", fontSize: "20px", lineHeight: "26px", fontWeight: 800 }}>{(r.tone === "ok" ? "✓ " : r.tone === "warn" ? "↺ " : "✕ ") + r.title}</Div>
-        <Div style={{ padding: "14px 18px 20px 18px" }}>
-          <Div style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{r.code}</Div>
-          <Div style={{ fontSize: "17px", lineHeight: "24px", marginTop: "6px" }}>{r.text}</Div>
-          {!!r.fix && <Div style={{ marginTop: "12px", padding: "12px 14px", borderRadius: "12px", background: "#F7F8FA", fontSize: "15px", lineHeight: "22px" }}><Span style={{ fontWeight: 700 }}>What to do: </Span>{r.fix}</Div>}
-          {!!dropped && droppedNote(dropped)}
-          <Div style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
-            {ov.length > 0 && <Btn onClick={() => setLorry({ ask: { code: r.code, items: ov, sku: ov.length === 1 ? ov[0].sku : null, reason: "", busy: false, err: "" } })} style={{ ...btn("s", 58), flex: 1 }}>Ask for an override</Btn>}
-            <Btn onClick={() => clearRefusal()} style={{ ...btn("p", 58), flex: 1 }}>{r.tone === "bad" ? "OK, scan next" : "Scan next"}</Btn>
-          </Div>
-        </Div>
-      </Div>
-    </Div>
-  );
-}
-
-/** Asking for an override: which item still short on this lorry the box goes in place of, and why. */
 /**
  * What is still on the phone and what was not counted, for one lorry. On the
  * camera it is one dark strip that never covers the viewfinder; tapping the
  * red half opens the list over it.
  */
-export function renderLorryStatus(key: string, dark: boolean): ReactNode {
-  const st = get(), left = scansWaiting(key), missed = st.lorry.missed.filter((m) => m.key === key);
-  if (!left && !missed.length) return null;
-  const offline = st.net === "offline";
+export function LorryStatus({ k, dark }: { k: string; dark?: boolean }) {
+  const { left, missed, offline } = useApp((s) => ({ left: scansWaiting(k), missed: s.lorry.missed.filter((m) => m.key === k).length, offline: s.net === "offline" }));
+  if (!left && !missed) return null;
+  const fg = dark ? C.grey : C.ink2;
   return (
-    <Div style={{ flex: "none", display: "flex", gap: "8px", margin: dark ? "0 12px 4px 12px" : 0, position: "relative", zIndex: 2 }}>
+    <View style={[st.status, dark && st.statusDark]}>
       {left > 0 && (
-        <Span style={{ flex: 1, display: "flex", alignItems: "center", gap: "6px", padding: "8px 12px", borderRadius: "14px", fontSize: "14px", fontWeight: 700, background: dark ? "rgba(255,255,255,0.10)" : "#F3F4F7", color: dark ? "#C2C8D2" : "#3D4453" }}>
-          {ic("sync", 16, dark ? "#C2C8D2" : "#3D4453")}
-          {left + (offline ? " saved on phone · no network" : " sending…")}
-        </Span>
+        <Row gap={6} style={[st.sending, { backgroundColor: dark ? "rgba(255,255,255,0.10)" : C.line3 }]}>
+          {ic("sync", 16, fg)}
+          <Txt s={14} w={700} c={fg} style={ui.shrink}>{left + (offline ? " saved on phone · no network" : " sending…")}</Txt>
+        </Row>
       )}
-      {missed.length > 0 && (
-        <Btn onClick={() => setLorry({ missedOpen: true })} style={{ flex: 1, height: "40px", padding: "0 12px", borderRadius: "14px", border: "none", background: "#B3261E", color: "#FFFFFF", fontSize: "14px", fontWeight: 800, cursor: "pointer" }}>
-          {missed.length + " not counted — see"}
-        </Btn>
+      {missed > 0 && (
+        <Press onPress={() => setLorry({ missedOpen: true })} style={st.missedButton}>
+          <Txt s={14} w={800} c={C.white} center>{missed + " not counted — see"}</Txt>
+        </Press>
       )}
-    </Div>
+    </View>
   );
 }
 
-/** The not-counted list: each label, why, and what to do — and one tap once they are set aside. */
-export function renderMissed(key: string, inline = false): ReactNode {
-  const missed = get().lorry.missed.filter((m) => m.key === key);
-  const close = () => setLorry({ missedOpen: false });
-  const body = (
-      <Div style={inline ? { ...card, padding: "16px", display: "flex", flexDirection: "column", gap: "10px" } : { width: "100%", maxHeight: "92%", overflowY: "auto", background: "#FFFFFF", color: "#1A1E28", borderRadius: "26px 26px 0 0", padding: "18px 18px 20px 18px", display: "flex", flexDirection: "column", gap: "10px" }}>
-        <Div style={{ fontSize: "20px", lineHeight: "26px", fontWeight: 800 }}>{missed.length + " not counted"}</Div>
-        <Div style={{ fontSize: "15px", lineHeight: "21px", color: "#3D4453" }}>These are NOT on the lorry's count. Take them off or keep them aside.</Div>
-        {missed.map((m) => (
-          <Div key={m.id} style={{ border: "1px solid #F6CFCF", background: "#FCECEC", borderRadius: "14px", padding: "12px 14px" }}>
-            <Div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-              <Span style={{ fontSize: "16px", fontWeight: 800, color: "#B3261E" }}>{m.title}</Span>
-              <Span style={{ fontSize: "12px", color: "#6B7385", whiteSpace: "nowrap" }}>{(m.late ? "office · " : "") + hhmm(new Date(m.at))}</Span>
-            </Div>
-            <Div style={{ ...mono, fontSize: "13px", color: "#3D4453", marginTop: "2px" }}>{m.code}</Div>
-            {!!m.text && <Div style={{ fontSize: "14px", lineHeight: "20px", marginTop: "4px" }}>{m.text}</Div>}
-            {!!m.fix && <Div style={{ fontSize: "14px", lineHeight: "20px", marginTop: "2px", fontWeight: 700 }}>{m.fix}</Div>}
-            {!!m.override?.length && (
-              <Btn onClick={() => setLorry({ missedOpen: false, ask: { code: m.code, items: m.override!, sku: m.override!.length === 1 ? m.override![0].sku : null, reason: "", busy: false, err: "" } })} style={{ ...btn("s", 44), marginTop: "8px" }}>Ask for an override</Btn>
-            )}
-          </Div>
-        ))}
-        <Div style={{ display: "flex", gap: "10px", marginTop: "4px" }}>
-          <Btn onClick={close} style={{ ...btn("s", 56), flex: 1 }}>Close</Btn>
-          <Btn onClick={() => clearMissed(key)} style={{ ...btn("p", 56), flex: 2 }}>All set aside</Btn>
-        </Div>
-      </Div>
-  );
-  if (inline) return body;
-  return <Div style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, background: "rgba(14,16,22,0.55)", display: "flex", flexDirection: "column", justifyContent: "flex-end", zIndex: 7 }}>{body}</Div>;
+/* ================================================================ cards that rise over the scanner */
+
+/** The dark over the whole screen, with a card at the foot of it. */
+export const Over = ({ z, children }: { z: number; children: ReactNode }) => <View style={[st.over, { zIndex: z }]}>{children}</View>;
+
+/** Scans that came in behind a refusal: said, so nobody believes they were counted. */
+export function Dropped({ n }: { n: number }) {
+  if (!n) return null;
+  return <Txt s={15} lh={22} w={700} c={C.red} style={st.dropped}>{n + (n === 1 ? " scan after this one was" : " scans after this one were") + " not counted. Scan " + (n === 1 ? "it" : "them") + " again."}</Txt>;
 }
 
-export function renderLorryAsk(): ReactNode {
-  const a = get().lorry.ask!;
+type Items = { sku: string; label: string }[];
+/** Opens the override question for a box, with its item already picked where there is only one. */
+const askFor = (code: string, items: Items) => setLorry({ missedOpen: false, ask: { code, items, sku: items.length === 1 ? items[0].sku : null, reason: "", busy: false, err: "" } });
+
+/** The answer to a scan on the lorry, shown big over the camera. */
+export function LorryAnswer() {
+  const { r, dropped } = useApp((s) => ({ r: s.lorry.res, dropped: s.scan?.dropped ?? 0 }));
+  if (!r) return null;
+  const items = r.override ?? [];
   return (
-    <Div style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, background: "rgba(14,16,22,0.55)", display: "flex", flexDirection: "column", justifyContent: "flex-end", zIndex: 7 }}>
-      <Div style={{ width: "100%", maxHeight: "92%", overflowY: "auto", background: "#FFFFFF", color: "#1A1E28", borderRadius: "26px 26px 0 0", padding: "18px 18px 20px 18px", display: "flex", flexDirection: "column", gap: "10px" }}>
-        <Div style={{ fontSize: "20px", lineHeight: "26px", fontWeight: 800 }}>Ask for an override</Div>
-        <Div style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{a.code}</Div>
-        <Div style={{ fontSize: "15px", fontWeight: 700 }}>In place of which item?</Div>
+    <Over z={6}>
+      <View style={st.answer}>
+        <View style={[st.answerTop, { backgroundColor: r.tone === "ok" ? C.green : r.tone === "warn" ? C.amberDot : C.red }]}>
+          <Txt s={20} lh={26} w={800} c={C.white}>{(r.tone === "ok" ? "✓ " : r.tone === "warn" ? "↺ " : "✕ ") + r.title}</Txt>
+        </View>
+        <View style={st.answerBody}>
+          <Txt s={13} c={C.mute} mono>{r.code}</Txt>
+          <Txt s={17} lh={24} style={{ marginTop: 6 }}>{r.text}</Txt>
+          {!!r.fix && <ToDo t={r.fix} />}
+          <Dropped n={dropped} />
+          <View style={st.answerActs}>
+            {items.length > 0 && <Button kind="s" h={58} label="Ask for an override" onPress={() => askFor(r.code, items)} style={{ flex: 1 }} />}
+            <Button h={58} label={r.tone === "bad" ? "OK, scan next" : "Scan next"} onPress={clearRefusal} style={{ flex: 1 }} />
+          </View>
+        </View>
+      </View>
+    </Over>
+  );
+}
+
+/** What puts a refused scan right. */
+export const ToDo = ({ t }: { t: string }) => <Txt s={15} lh={22} style={st.todo}><Bit w={700}>What to do: </Bit>{t}</Txt>;
+
+const MissedRow = memoRow(function MissedRow({ m }: { m: Missed }) {
+  return (
+    <View style={st.missed}>
+      <View style={st.between}>
+        <Txt w={800} c={C.red} style={ui.shrink}>{m.title}</Txt>
+        <Txt s={12} c={C.mute} lines={1} style={ui.shrink}>{(m.late ? "office · " : "") + hhmm(new Date(m.at))}</Txt>
+      </View>
+      <Txt s={13} c={C.ink2} mono style={{ marginTop: 2 }}>{m.code}</Txt>
+      {!!m.text && <Txt s={14} lh={20} style={{ marginTop: 4 }}>{m.text}</Txt>}
+      {!!m.fix && <Txt s={14} lh={20} w={700} style={{ marginTop: 2 }}>{m.fix}</Txt>}
+      {!!m.override?.length && <Button kind="s" h={44} label="Ask for an override" onPress={() => askFor(m.code, m.override!)} style={{ marginTop: 8 }} />}
+    </View>
+  );
+});
+
+/** The not-counted list: each label, why, and what to do — and one tap once they are set aside. On the Load step, or `over` the camera. */
+export function MissedList({ k, over }: { k: string; over?: boolean }) {
+  const all = useApp((s) => s.lorry.missed);
+  const missed = all.filter((m) => m.key === k);
+  const body = (
+    <>
+      <Txt s={20} lh={26} w={800}>{missed.length + " not counted"}</Txt>
+      <Txt s={15} lh={21} c={C.ink2}>{"These are NOT on the lorry's count. Take them off or keep them aside."}</Txt>
+      {missed.map((m) => <MissedRow key={m.id} m={m} />)}
+      <View style={st.missedActs}>
+        <Button kind="s" h={56} label="Close" onPress={() => setLorry({ missedOpen: false })} style={{ flex: 1 }} />
+        <Button h={56} label="All set aside" onPress={() => clearMissed(k)} style={{ flex: 2 }} />
+      </View>
+    </>
+  );
+  if (!over) return <Card style={st.missedCard}>{body}</Card>;
+  return <Over z={7}><Scroller sheet style={st.sheet} inner={st.sheetBody}>{body}</Scroller></Over>;
+}
+
+/** Asking for an override: which item still short on this lorry the box goes in place of, and why. */
+export function AskOverride() {
+  const a = useApp((s) => s.lorry.ask);
+  if (!a) return null;
+  return (
+    <Over z={7}>
+      <Scroller sheet style={st.sheet} inner={st.sheetBody}>
+        <Txt s={20} lh={26} w={800}>Ask for an override</Txt>
+        <Txt s={13} c={C.mute} mono>{a.code}</Txt>
+        <Txt s={15} w={700}>In place of which item?</Txt>
         {a.items.map((i) => (
-          <Btn key={i.sku} onClick={() => setLorry({ ask: { ...a, sku: i.sku, err: "" } })} style={{ display: "flex", alignItems: "center", width: "100%", minHeight: "52px", padding: "10px 12px", borderRadius: "14px", border: a.sku === i.sku ? "2px solid #6835FB" : "1px solid #DDE1E8", background: a.sku === i.sku ? "#F1ECFF" : "#FFFFFF", textAlign: "left", cursor: "pointer", fontSize: "16px", fontWeight: 600 }}>{i.label}</Btn>
+          <Press key={i.sku} touch="pick" selected={a.sku === i.sku} onPress={() => setLorry({ ask: { ...a, sku: i.sku, err: "" } })} style={[ui.row, st.item, a.sku === i.sku && st.itemOn]}>
+            <Txt w={600} style={ui.shrink}>{i.label}</Txt>
+          </Press>
         ))}
-        <Div style={{ fontSize: "15px", fontWeight: 700, marginTop: "4px" }}>Why must this box go?</Div>
-        <Input multiline value={a.reason} onChange={(e) => setLorry({ ask: { ...a, reason: String(e.target.value).slice(0, 500), err: "" } })} placeholder="Who agreed, and what the customer was told" aria-label="Why must this box go" style={{ width: "100%", minHeight: "84px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "12px", fontSize: "17px", lineHeight: "23px", color: "#1A1E28", background: "#FFFFFF" }} />
-        {!!a.err && <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#B3261E", fontWeight: 600 }}>{a.err}</Div>}
-        <Div style={{ display: "flex", gap: "10px", marginTop: "6px" }}>
-          <Btn onClick={() => setLorry({ ask: null })} style={{ ...btn("s", 58), flex: 1 }}>Cancel</Btn>
-          <Btn onClick={() => void lorryAsk()} style={{ ...btn(a.busy ? "off" : "p", 58), flex: 2 }}>{a.busy ? "Asking…" : "Request override"}</Btn>
-        </Div>
-      </Div>
-    </Div>
+        <Txt s={15} w={700} style={{ marginTop: 4 }}>Why must this box go?</Txt>
+        <Field multiline value={a.reason} onChange={(v) => setLorry({ ask: { ...a, reason: v.slice(0, 500), err: "" } })} placeholder="Who agreed, and what the customer was told" label="Why must this box go" style={[st.words, st.askWhy]} />
+        {!!a.err && <Txt s={14} lh={20} w={600} c={C.red}>{a.err}</Txt>}
+        <View style={st.askActs}>
+          <Button kind="s" h={58} label="Cancel" onPress={() => setLorry({ ask: null })} style={{ flex: 1 }} />
+          <Button kind={a.busy ? "off" : "p"} h={58} label={a.busy ? "Asking…" : "Request override"} onPress={() => void lorryAsk()} style={{ flex: 2 }} />
+        </View>
+      </Scroller>
+    </Over>
   );
 }
 
 /** A box scanned on Home that more than one lorry needs: the one time a transport is asked about again. */
-export function renderLorryPick(): ReactNode {
-  const p = get().lorry.pick!;
+export function PickLorry() {
+  const p = useApp((s) => s.lorry.pick);
+  if (!p) return null;
   const go = (key: string) => {
     setLorry({ pick: null });
     set({ scan: null });
     openLorry(key, p.code);
   };
   return (
-    <Div style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, background: "rgba(14,16,22,0.55)", display: "flex", flexDirection: "column", justifyContent: "flex-end", zIndex: 6 }}>
-      <Div style={{ width: "100%", background: "#FFFFFF", color: "#1A1E28", borderRadius: "26px 26px 0 0", padding: "18px 18px 20px 18px", display: "flex", flexDirection: "column", gap: "10px" }}>
-        <Span style={{ display: "flex" }}><Pill l="Found" bg="#E9F5EE" fg="#1D7A45" /></Span>
-        <Div style={{ fontSize: "20px", lineHeight: "25px", fontWeight: 700 }}>{p.name}</Div>
-        <Div style={{ ...mono, fontSize: "13px", color: "#6B7385" }}>{p.code}</Div>
-        <Div style={{ fontSize: "15px", fontWeight: 700, marginTop: "4px" }}>Load onto</Div>
+    <Over z={6}>
+      <View style={[st.sheetCard, st.sheetBody]}>
+        <Pill l="Found" bg={C.greenTint} fg={C.green} />
+        <Txt s={20} lh={25} w={700}>{p.name}</Txt>
+        <Txt s={13} c={C.mute} mono>{p.code}</Txt>
+        <Txt s={15} w={700} style={{ marginTop: 4 }}>Load onto</Txt>
         {p.lorries.map((l) => (
-          <Btn key={l.key} onClick={() => go(l.key)} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", minHeight: "56px", padding: "10px 12px", borderRadius: "14px", border: "1px solid #DDE1E8", background: "#FFFFFF", textAlign: "left", cursor: "pointer" }}>
-            <Span style={{ flex: 1, minWidth: 0 }}>
-              <Span style={{ display: "block", fontSize: "16px", fontWeight: 700 }}>{lorryName(l.name)}</Span>
-              <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{"needs " + nf(l.need) + " more of this"}</Span>
-            </Span>
-            <Span style={{ fontSize: "14px", fontWeight: 700, color: "#5223E0" }}>Load →</Span>
-          </Btn>
+          <Press key={l.key} onPress={() => go(l.key)} style={[ui.row, st.pick]}>
+            <View style={ui.grow}>
+              <Txt w={700}>{lorryName(l.name)}</Txt>
+              <Txt s={13} c={C.mute}>{"needs " + nf(l.need) + " more of this"}</Txt>
+            </View>
+            <Txt s={14} w={700} c={C.violetInk} style={ui.shrink}>Load →</Txt>
+          </Press>
         ))}
-        <Btn onClick={() => setLorry({ pick: null })} style={{ ...btn("s", 56), marginTop: "6px" }}>OK</Btn>
-      </Div>
-    </Div>
+        <Button kind="s" h={56} label="OK" onPress={() => setLorry({ pick: null })} style={{ marginTop: 6 }} />
+      </View>
+    </Over>
   );
 }
 
-export const Lorries = () => <Old draw={renderLorries} />;
+const st = StyleSheet.create({
+  between: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+
+  listTitle: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginTop: 4 },
+  noLorry: { backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: 16, paddingVertical: 22, paddingHorizontal: 20 },
+  lorry: { gap: 12, width: "100%", padding: 14, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: 18 },
+
+  scan: { height: 60, gap: 10, backgroundColor: C.violet },
+  track: { height: 12, borderRadius: 6, backgroundColor: C.line2, marginTop: 8, overflow: "hidden" },
+  fill: { height: 12, borderRadius: 6 },
+  group: { paddingVertical: 4, paddingHorizontal: 14 },
+  groupTitle: { paddingTop: 12, paddingBottom: 6 },
+  mark: { width: 28, height: 28, borderRadius: 14, backgroundColor: C.bg },
+  loadLine: { paddingVertical: 12, borderTopWidth: 1, borderTopColor: C.line3 },
+  onLorry: { gap: 10, width: "100%", minHeight: 56, paddingVertical: 12, paddingHorizontal: 14, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: 16 },
+
+  page: { flex: 1, minHeight: 0, backgroundColor: C.bg },
+  head: { flexShrink: 0, backgroundColor: C.white, borderBottomWidth: 1, borderBottomColor: C.line2, paddingTop: 6, paddingHorizontal: 12, paddingBottom: 12 },
+  body: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
+  foot: { flexShrink: 0, backgroundColor: C.white, borderTopWidth: 1, borderTopColor: C.line2, paddingTop: 10, paddingHorizontal: 16, paddingBottom: 16 },
+  nothing: { paddingTop: 6, paddingBottom: 14 },
+  boxRow: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.line3 },
+  takeOff: { flexShrink: 0, height: 40, paddingHorizontal: 14, justifyContent: "center", borderRadius: 20, backgroundColor: C.redTint },
+  override: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.line3 },
+  decide: { flexDirection: "row", gap: 8, marginTop: 8 },
+  words: { width: "100%", borderWidth: 1.5, borderColor: C.line, borderRadius: 12, backgroundColor: C.white },
+  declineNote: { minHeight: 64, marginTop: 8, paddingVertical: 10, paddingHorizontal: 12, lineHeight: 22 },
+
+  band: { flexShrink: 0, marginHorizontal: 12, marginBottom: 4, borderRadius: 18, zIndex: 2 },
+  half: { flexShrink: 1, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14 },
+  cancelHalf: { flexShrink: 1, height: 36, paddingHorizontal: 14, justifyContent: "center", borderRadius: 18, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)" },
+  feed: { overflow: "hidden", paddingVertical: 12, paddingHorizontal: 16 },
+  count: { flexShrink: 0, backgroundColor: "rgba(255,255,255,0.18)", borderRadius: 12, paddingVertical: 4, paddingHorizontal: 10 },
+
+  status: { flexShrink: 0, flexDirection: "row", gap: 8, zIndex: 2 },
+  statusDark: { marginHorizontal: 12, marginBottom: 4 },
+  sending: { flex: 1, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14 },
+  missedButton: { flex: 1, height: 40, paddingHorizontal: 12, justifyContent: "center", borderRadius: 14, backgroundColor: C.red },
+
+  over: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: NIGHT_55, justifyContent: "flex-end" },
+  sheetCard: { width: "100%", backgroundColor: C.white, borderTopLeftRadius: 26, borderTopRightRadius: 26 },
+  sheet: { width: "100%", maxHeight: "92%", backgroundColor: C.white, borderTopLeftRadius: 26, borderTopRightRadius: 26 },
+  sheetBody: { paddingTop: 18, paddingHorizontal: 18, paddingBottom: 20, gap: 10 },
+
+  answer: { width: "100%", backgroundColor: C.white, borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: "hidden" },
+  answerTop: { paddingVertical: 14, paddingHorizontal: 18 },
+  answerBody: { paddingTop: 14, paddingHorizontal: 18, paddingBottom: 20 },
+  answerActs: { flexDirection: "row", gap: 10, marginTop: 16 },
+  todo: { marginTop: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, backgroundColor: C.bg },
+  dropped: { marginTop: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, backgroundColor: C.redTint },
+
+  missed: { borderWidth: 1, borderColor: C.redLine, backgroundColor: C.redTint, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14 },
+  missedCard: { padding: 16, gap: 10 },
+  missedActs: { flexDirection: "row", gap: 10, marginTop: 4 },
+
+  item: { width: "100%", minHeight: 52, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  itemOn: { borderWidth: 2, borderColor: C.violet, backgroundColor: C.violetTint },
+  askWhy: { minHeight: 84, padding: 12, fontSize: 17, lineHeight: 23 },
+  askActs: { flexDirection: "row", gap: 10, marginTop: 6 },
+  pick: { gap: 10, width: "100%", minHeight: 56, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+});

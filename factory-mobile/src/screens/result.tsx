@@ -1,102 +1,145 @@
-import { Old } from "./legacy";
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect } from "react";
+import { StyleSheet, View } from "react-native";
 import { fillFromLot, packFromLot, stepsOf } from "@/lib/factory/rules";
-import { Btn, Div, Span } from "../web";
-import { btn, mono } from "../kit";
-import { floor, speak, words } from "../logic/floor";
-import { get, set } from "../state/store";
 import { ic, qr } from "../art";
+import { floor, speak, words } from "../logic/floor";
 import { openFill, openPack, submit } from "../logic/job";
+import type { Flow, Res } from "../model";
+import { get, set, useApp } from "../state/store";
+import { Button, C, feel, Press, Scroller, Spin, Txt, ui } from "../ui";
 
-/* ---------------------------------------------------------------- result */
-export function renderResult(): ReactNode {
-  const st = get(), T = words(), r = st.result!;
-  /* "failed" is amber, not red: it is never an error the worker is stuck
-     with — it is one thing to check, with a way to finish either way. */
-  const C2: Record<string, [string, string, string, string]> = { done: ["#E9F5EE", "#1D7A45", "check", T.completed], pending: ["#FDF6E7", "#8A5C05", "clock", T.pending], retry: ["#FDF6E7", "#8A5C05", "clock", T.pending], held: ["#FDF6E7", "#8A5C05", "people", "Sent to your supervisor"], failed: ["#FDF6E7", "#8A5C05", "alert", T.failed], sending: ["#F1ECFF", "#5223E0", "sync", T.sending] };
-  const c = C2[r.kind];
-  const next = () => set({ result: null, flow: null });
-  const home = { l: T.nextTask, run: next, style: btn("p", 60), icon: null as ReactNode };
-  let text = "", title = c[3], rows: { l: string; v: string }[] = [], label: { code: string; name: string; meta: string } | null = null;
-  type Act = { l: string; run: () => void; style: CSSProperties; icon: ReactNode };
-  let acts: Act[] = [];
-  if (r.kind === "sending") text = "Please wait. Do not close the app.";
-  if (r.kind === "done") {
-    text = r.msg + (r.replay ? " (It was already saved — nothing was sent twice.)" : "");
-    rows = r.rows.map((q) => ({ l: q[0], v: q[1] }));
-    label = r.label;
-    const fl = st.flow;
-    const again = fl && fl.task.proc === "filling" && fl.d.fromLot ? fl.d.fromLot : null;
-    const again2 = fl && fl.task.proc === "packing" && fl.d.fromLot ? fl.d.fromLot : null;
-    const more: Act[] = again && fillFromLot(st.me!, floor(), again)?.ok
-      ? [{ l: "Fill more from " + again, run: () => set({ result: null, flow: null }, () => openFill(again)), style: btn("s", 56), icon: null }]
-      : again2 && packFromLot(st.me!, floor(), again2)?.ok
-        ? [{ l: "Pack more from " + again2, run: () => set({ result: null, flow: null }, () => openPack(again2)), style: btn("s", 56), icon: null }]
-        : [];
-    acts = ([] as Act[]).concat([home], more, [{ l: T.listen, run: () => speak(T.completed + ". " + r.msg), style: { ...btn("s", 48), border: "none", color: "#5223E0" }, icon: ic("speaker", 20) }]);
+type Line = { l: string; v: string };
+type Act = { l: string; run: () => void; kind: "p" | "s" | "listen"; h: number; icon?: string };
+type Said = { text: string; title?: string; rows: Line[]; acts: Act[] };
+
+/**
+ * The badge at the top. "failed" is amber, not red: it is never an error the
+ * worker is stuck with — it is one thing to check, with a way to finish either way.
+ */
+function look(kind: Res["kind"]): { bg: string; fg: string; icon: string; title: string } {
+  const T = words(), amber = { bg: C.amberTint, fg: C.amber };
+  if (kind === "done") return { bg: C.greenTint, fg: C.green, icon: "check", title: T.completed };
+  if (kind === "sending") return { bg: C.violetTint, fg: C.violetInk, icon: "sync", title: T.sending };
+  if (kind === "held") return { ...amber, icon: "people", title: "Sent to your supervisor" };
+  if (kind === "failed") return { ...amber, icon: "alert", title: T.failed };
+  return { ...amber, icon: "clock", title: T.pending };
+}
+
+const close = () => set({ result: null, flow: null });
+
+/** More from the same tank or pallet, while there is still something in it. */
+function moreFrom(f: Flow | null): Act[] {
+  const me = get().me, lot = f?.d.fromLot;
+  if (!f || !me || !lot) return [];
+  if (f.task.proc === "filling" && fillFromLot(me, floor(), lot)?.ok) return [{ l: "Fill more from " + lot, run: () => set({ result: null, flow: null }, () => openFill(lot)), kind: "s", h: 56 }];
+  if (f.task.proc === "packing" && packFromLot(me, floor(), lot)?.ok) return [{ l: "Pack more from " + lot, run: () => set({ result: null, flow: null }, () => openPack(lot)), kind: "s", h: 56 }];
+  return [];
+}
+
+/** What the answer says, and what can be done about it. */
+function say(r: Res, f: Flow | null): Said {
+  const T = words();
+  const home: Act = { l: T.nextTask, run: close, kind: "p", h: 60 };
+  const listen = (words: string): Act => ({ l: T.listen, run: () => speak(words), kind: "listen", h: 48, icon: "speaker" });
+  switch (r.kind) {
+    case "sending":
+      return { text: "Please wait. Do not close the app.", rows: [], acts: [] };
+    case "done":
+      return {
+        text: r.msg + (r.replay ? " (It was already saved — nothing was sent twice.)" : ""),
+        rows: r.rows.map(([l, v]) => ({ l, v })),
+        acts: [home, ...moreFrom(f), listen(T.completed + ". " + r.msg)],
+      };
+    case "held":
+      return { text: r.text, title: r.title, rows: [{ l: "Job", v: r.task }, { l: "ID", v: r.key }], acts: [home, listen(r.title + ". " + r.text)] };
+    case "failed":
+      return {
+        text: r.text.replace("Nothing was saved.", "Nothing is lost.") + " Fix it now, or send it to your supervisor.",
+        title: r.title,
+        rows: [{ l: "What to do", v: r.fix }],
+        acts: [
+          r.step && f
+            ? { l: T.fixIt, run: () => set({ result: null, flow: { ...f, step: Math.max(0, stepsOf(f.task).indexOf(r.step!)) } }), kind: "p", h: 60 }
+            : f ? { l: T.retry, run: () => void submit(), kind: "p", h: 60, icon: "sync" } : home,
+          /* The way to finish without fixing anything: the work is received,
+             kept as it is, and the Production Head decides. */
+          ...(f ? [{ l: "Send to supervisor", run: () => void submit(true), kind: "s", h: 56, icon: "people" } as Act] : []),
+          listen(r.title + ". " + r.fix),
+        ],
+      };
+    default:
+      return {
+        text: "Saved on this phone only. It will send by itself when the network comes back.",
+        rows: [{ l: "Job", v: r.kind === "pending" ? r.task : f?.task.id ?? "—" }, { l: "ID", v: r.key }],
+        acts: [{ l: "See waiting jobs", run: () => set({ result: null, route: "sync" }), kind: "s", h: 56, icon: "sync" }, home],
+      };
   }
-  if (r.kind === "held") {
-    text = r.text;
-    title = r.title;
-    rows = [{ l: "Job", v: r.task }, { l: "ID", v: r.key }];
-    acts = [home, { l: T.listen, run: () => speak(r.title + ". " + r.text), style: { ...btn("s", 48), border: "none", color: "#5223E0" }, icon: ic("speaker", 20) }];
-  }
-  if (r.kind === "pending" || r.kind === "retry") {
-    text = "Saved on this phone only. It will send by itself when the network comes back.";
-    rows = [{ l: "Job", v: r.kind === "pending" ? r.task : st.flow?.task.id ?? "—" }, { l: "ID", v: r.key }];
-    acts = [{ l: "See waiting jobs", run: () => set({ result: null, route: "sync" }), style: btn("s", 56), icon: ic("sync", 22) }, home];
-  }
-  if (r.kind === "failed") {
-    text = r.text;
-    title = r.title;
-    text = r.text.replace("Nothing was saved.", "Nothing is lost.") + " Fix it now, or send it to your supervisor.";
-    rows = [{ l: "What to do", v: r.fix }];
-    const f = st.flow;
-    acts = [
-      r.step && f
-        ? { l: T.fixIt, run: () => set({ result: null, flow: { ...f, step: Math.max(0, stepsOf(f.task).indexOf(r.step!)) } }), style: btn("p", 60), icon: null }
-        : f
-          ? { l: T.retry, run: () => void submit(), style: btn("p", 60), icon: ic("sync", 22, "#FFFFFF") }
-          : home,
-      /* The way to finish without fixing anything: the work is received,
-         kept as it is, and the Production Head decides. */
-      ...(f ? [{ l: "Send to supervisor", run: () => void submit(true), style: btn("s", 56), icon: ic("people", 22) } as Act] : []),
-      { l: T.listen, run: () => speak(r.title + ". " + r.fix), style: { ...btn("s", 48), border: "none", color: "#5223E0" }, icon: ic("speaker", 20) },
-    ];
-  }
+}
+
+/** What became of a job that was sent. */
+export function ResultScreen() {
+  const { r, flow } = useApp((s) => ({ r: s.result, flow: s.flow, me: s.me, db: s.db, lang: s.lang }));
+  /* Felt once for each answer, not again when the screen draws again. */
+  const kind = r?.kind, key = r?.key;
+  useEffect(() => {
+    if (kind === "done") feel.done();
+    if (kind === "failed") feel.refused();
+  }, [kind, key]);
+  if (!r) return null;
+  const top = look(r.kind), said = say(r, flow);
+  const label = r.kind === "done" ? r.label : null;
   return (
-    <Div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "#FFFFFF" }}>
-      <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "28px 20px 12px 20px", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: "10px" }}>
-        <Span style={{ width: "112px", height: "112px", borderRadius: "50%", background: c[0], display: "flex", alignItems: "center", justifyContent: "center", flex: "none", animation: r.kind === "sending" ? "fx-spin 1.2s linear infinite" : "none" }}>{ic(c[2], 56, c[1])}</Span>
-        <Div style={{ fontSize: "28px", lineHeight: "34px", fontWeight: 700, color: c[1] }}>{title}</Div>
-        <Div style={{ fontSize: "17px", lineHeight: "25px", color: "#3D4453", maxWidth: "320px" }}>{text}</Div>
-        {rows.length > 0 && (
-          <Div style={{ width: "100%", background: "#F7F8FA", borderRadius: "18px", padding: "2px 16px", marginTop: "6px", textAlign: "left" }}>
-            {rows.map((q) => (
-              <Div key={q.l} style={{ display: "flex", alignItems: "baseline", gap: "10px", padding: "11px 0", borderTop: "1px solid #EDEFF3" }}>
-                <Span style={{ flex: 1, fontSize: "15px", color: "#3D4453" }}>{q.l}</Span>
-                <Span style={{ fontSize: "17px", fontWeight: 700, textAlign: "right" }}>{q.v}</Span>
-              </Div>
+    <View style={st.page}>
+      <Scroller inner={st.body}>
+        <Spin on={r.kind === "sending"} style={[ui.middle, st.badge, { backgroundColor: top.bg }]}>{ic(top.icon, 56, top.fg)}</Spin>
+        <Txt s={28} lh={34} w={700} c={top.fg} center>{said.title ?? top.title}</Txt>
+        <Txt s={17} lh={25} c={C.ink2} center style={{ maxWidth: 320 }}>{said.text}</Txt>
+        {said.rows.length > 0 && (
+          <View style={st.rows}>
+            {said.rows.map((q) => (
+              <View key={q.l} style={st.row}>
+                <Txt s={15} c={C.ink2} style={{ flex: 1 }}>{q.l}</Txt>
+                <Txt s={17} w={700} style={st.value}>{q.v}</Txt>
+              </View>
             ))}
-          </Div>
+          </View>
         )}
         {label && (
-          <Div style={{ width: "100%", border: "2px dashed #C2C8D2", borderRadius: "18px", padding: "14px", display: "flex", gap: "14px", alignItems: "center", textAlign: "left", marginTop: "4px" }}>
-            <Span style={{ padding: "6px", background: "#FFFFFF", border: "1px solid #DDE1E8", borderRadius: "8px", flex: "none" }}>{qr(label.code, 88)}</Span>
-            <Span style={{ flex: 1, minWidth: 0 }}>
-              <Span style={{ display: "block", fontSize: "11px", fontWeight: 700, letterSpacing: "0.06em", color: "#6B7385" }}>MAHEK ONE · LOT LABEL</Span>
-              <Span style={{ display: "block", ...mono, fontSize: "15px", fontWeight: 600, marginTop: "4px" }}>{label.code}</Span>
-              <Span style={{ display: "block", fontSize: "14px", marginTop: "2px" }}>{label.name}</Span>
-              <Span style={{ display: "block", fontSize: "13px", color: "#6B7385", marginTop: "2px" }}>{label.meta}</Span>
-            </Span>
-          </Div>
+          <View style={st.label}>
+            <View style={st.qr}>{qr(label.code, 88)}</View>
+            <View style={ui.grow}>
+              <Txt s={11} w={700} ls={0.66} c={C.mute}>MAHEK ONE · LOT LABEL</Txt>
+              <Txt s={15} w={600} mono style={{ marginTop: 4 }}>{label.code}</Txt>
+              <Txt s={14} style={{ marginTop: 2 }}>{label.name}</Txt>
+              <Txt s={13} c={C.mute} style={{ marginTop: 2 }}>{label.meta}</Txt>
+            </View>
+          </View>
         )}
-      </Div>
-      <Div style={{ flex: "none", padding: "12px 20px 18px 20px", display: "flex", flexDirection: "column", gap: "10px" }}>
-        {acts.map((a) => <Btn key={a.l} onClick={a.run} style={a.style}>{a.icon}{a.l}</Btn>)}
-      </Div>
-    </Div>
+      </Scroller>
+      <View style={st.foot}>
+        {said.acts.map((a) =>
+          a.kind === "listen" ? (
+            <Press key={a.l} onPress={a.run} style={[ui.button, { height: a.h, backgroundColor: C.white }]}>
+              {ic("speaker", 20, C.violetInk)}
+              <Txt s={18} w={700} c={C.violetInk} style={ui.shrink}>{a.l}</Txt>
+            </Press>
+          ) : (
+            <Button key={a.l} kind={a.kind} h={a.h} icon={a.icon} label={a.l} onPress={a.run} />
+          ),
+        )}
+      </View>
+    </View>
   );
 }
 
-export const ResultScreen = () => <Old draw={renderResult} />;
+const st = StyleSheet.create({
+  page: { flex: 1, minHeight: 0, backgroundColor: C.white },
+  body: { alignItems: "center", gap: 10, paddingTop: 28, paddingHorizontal: 20, paddingBottom: 12 },
+  badge: { width: 112, height: 112, borderRadius: 56 },
+  rows: { width: "100%", backgroundColor: C.bg, borderRadius: 18, paddingVertical: 2, paddingHorizontal: 16, marginTop: 6 },
+  row: { flexDirection: "row", alignItems: "baseline", gap: 10, paddingVertical: 11, borderTopWidth: 1, borderTopColor: C.line2 },
+  value: { flexShrink: 1, textAlign: "right" },
+  label: { width: "100%", flexDirection: "row", alignItems: "center", gap: 14, marginTop: 4, padding: 14, borderRadius: 18, borderWidth: 2, borderStyle: "dashed", borderColor: C.grey },
+  qr: { flexShrink: 0, padding: 6, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: 8 },
+  foot: { flexShrink: 0, gap: 10, paddingTop: 12, paddingHorizontal: 20, paddingBottom: 18 },
+});

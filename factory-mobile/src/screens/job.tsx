@@ -1,235 +1,334 @@
-import type { CSSProperties, ReactNode } from "react";
-import { type Draft, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, type Task } from "@/lib/factory/types";
+import { StyleSheet, View } from "react-native";
 import { STEP_T } from "@/lib/factory/i18n";
-import { batchLitres, clampBatches, isLorryTask, mayCancelTask, nf, recipeLines, stepBatches, stepCheck, stepsOf, taskName, taskTarget } from "@/lib/factory/rules";
+import { batchLitres, isLorryTask, mayCancelTask, nf, recipeLines, stepCheck, stepsOf, taskName, taskTarget } from "@/lib/factory/rules";
 import { clock12 } from "@/lib/factory/time";
-import { Btn, Div, Span } from "../web";
-import type { Flow, PeopleSheet } from "../model";
-import { MsgBox, artWell, btn, card, mono, msg } from "../kit";
-import { NEW_LORRY } from "../logic/constants";
-import { fieldEl, stepForm } from "./job-form";
-import { floor, langIndex, personInitials, personName, showToast, speak, words } from "../logic/floor";
-import { get, set } from "../state/store";
+import { type Draft, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, type Task } from "@/lib/factory/types";
 import { ic } from "../art";
-import { openCancel, openKp, openRecipe, openReport, readBack, reviewVM, setD, submit, useBatchSheet } from "../logic/job";
-import { Old, personAvatar } from "./legacy";
-import { taskArt } from "./shared";
 import { refreshBoard } from "../logic/boxes";
+import { NEW_LORRY } from "../logic/constants";
+import { floor, langIndex, personInitials, personName, showToast, speak, words } from "../logic/floor";
+import { openCancel, openRecipe, openReport, readBack, reviewVM, submit, useBatchSheet } from "../logic/job";
 import { refreshLorry } from "../logic/lorry";
-import { renderLorryOn, stepLorry } from "./lorry";
+import type { Flow, PeopleSheet } from "../model";
+import { get, set, useApp } from "../state/store";
+import { ArtWell, Button, C, Card, IconTile, Notice, Press, Row, Scroller, StepSlide, Txt, ui } from "../ui";
+import { batchesField, CountField, FormStep } from "./job-form";
+import { LorryStep, OnLorry } from "./lorry";
+import { PersonAvatar, taskArt, wordFor } from "./shared";
+
+/* ---------------------------------------------------------------- moving through a job */
+
+/** Back one step; off the first one, the job is kept on the phone and closed. */
+function goBack() {
+  const st = get(), f = st.flow;
+  if (!f) return;
+  if (f.step > 0) return set({ flow: { ...f, step: f.step - 1 } });
+  if (f.task.id.startsWith(NEW_LORRY)) return set({ flow: null });
+  set({ flow: null, drafts: { ...st.drafts, [f.task.id]: f } });
+  showToast("Saved on this phone. Tap Continue to come back.");
+}
+
+function goNext() {
+  const st = get(), f = st.flow;
+  if (!f) return;
+  const t = f.task, steps = stepsOf(t), key = steps[f.step];
+  const block = stepCheck(floor(), t, f.d, key);
+  if (block) return showToast(block, "warn");
+  if (key === "load" && t.id.startsWith(NEW_LORRY)) return showToast("Scan a box or lot label first.", "warn");
+  if (key === "review") return void submit();
+  const flow = { ...f, step: f.step + 1 };
+  set({ flow, drafts: { ...st.drafts, [t.id]: flow } });
+  if (steps[f.step + 1] === "load") void (isLorryTask(t) ? refreshLorry(t.item) : refreshBoard());
+}
+
+/** The step, read out: what the job is, what to pour, or everything about to be sent. */
+function readStep(f: Flow, key: string) {
+  const db = floor(), t = f.task, name = STEP_T[key][langIndex()];
+  if (key === "review") return speak(readBack(f));
+  if (key === "identify") return speak(taskName(db, t) + ". " + taskTarget(db, t));
+  if (key === "materials") return speak(name + ". " + (f.d.rm ?? []).map((r) => db.rm[r.item]?.n + " " + nf(r.per * (f.d.batches ?? 1)) + " L").join(", "));
+  speak(name);
+}
 
 /* ---------------------------------------------------------------- the job */
-export function renderFlow(): ReactNode {
-  const st = get(), T = words(), f = st.flow!, t = f.task, d = f.d, db = floor();
-  if (st.lorry.on && isLorryTask(t)) return renderLorryOn();
-  const steps = stepsOf(t);
-  const key = steps[f.step];
-  const li = langIndex();
-  const block = stepCheck(db, t, d, key);
-  const back = () => {
-    if (f.step === 0) {
-      if (t.id.startsWith(NEW_LORRY)) return set({ flow: null });
-      set({ flow: null, drafts: { ...st.drafts, [t.id]: f } });
-      showToast("Saved on this phone. Tap Continue to come back.");
-    } else set({ flow: { ...f, step: f.step - 1 } });
-  };
-  const next = () => {
-    if (block) return showToast(block, "warn");
-    if (key === "load" && t.id.startsWith(NEW_LORRY)) return showToast("Scan a box or lot label first.", "warn");
-    if (key === "review") return void submit();
-    const flow = { ...f, step: f.step + 1 };
-    set({ flow, drafts: { ...st.drafts, [t.id]: flow } });
-    if (steps[f.step + 1] === "load") void (isLorryTask(t) ? refreshLorry(t.item) : refreshBoard());
-  };
-  const say: Record<string, string> = {
-    identify: taskName(db, t) + ". " + taskTarget(db, t),
-    team: STEP_T.team[li],
-    materials: STEP_T.materials[li] + ". " + (d.rm ?? []).map((r) => db.rm[r.item]?.n + " " + nf(r.per * (d.batches ?? 1)) + " L").join(", "),
-  };
-  const listen = () => speak(key === "review" ? readBack(f) : say[key] || STEP_T[key][li]);
-  const nextL = key === "review" ? T.submit : key === "identify" ? T.yes : T.next;
+
+export function JobScreen() {
+  const { f, db, onLorry, sending } = useApp((s) => ({ f: s.flow, db: s.db, onLorry: s.lorry.on, sending: s.sending, me: s.me, lang: s.lang }));
+  if (!f || !db) return null;
+  const t = f.task;
+  if (onLorry && isLorryTask(t)) return <OnLorry t={t} />;
+  const key = stepsOf(t)[f.step];
   return (
-    <Div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "#F7F8FA" }}>
-      <Div style={{ flex: "none", background: "#FFFFFF", borderBottom: "1px solid #EDEFF3", padding: "6px 12px 12px 12px" }}>
-        <Div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <Btn onClick={back} aria-label={T.back} style={{ width: "48px", height: "48px", borderRadius: "50%", border: "none", background: "#F7F8FA", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flex: "none" }}>{ic("back", 24)}</Btn>
-          <Span style={{ flex: 1, minWidth: 0 }}>
-            <Span style={{ display: "block", fontSize: "13px", color: "#6B7385" }}>{(T as Record<string, string>)[t.proc] + " · " + (t.id.startsWith(NEW_LORRY) ? "Loading" : t.id)}</Span>
-            <Span style={{ display: "block", fontSize: "16px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{taskName(db, t)}</Span>
-          </Span>
-          <Btn onClick={listen} style={{ height: "44px", padding: "0 14px", borderRadius: "22px", border: "1px solid #DDD2FF", background: "#F1ECFF", color: "#5223E0", fontSize: "15px", fontWeight: 700, display: "flex", gap: "6px", alignItems: "center", cursor: "pointer", flex: "none" }}>{ic("speaker", 20)}{T.listen}</Btn>
-        </Div>
-        <Div style={{ display: "flex", gap: "5px", marginTop: "12px" }}>
-          {steps.map((k, i) => <Span key={k} style={{ flex: 1, height: "6px", borderRadius: "3px", background: i < f.step ? "#1A1E28" : i === f.step ? "#6835FB" : "#DDE1E8" }} />)}
-        </Div>
-        <Div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", marginTop: "10px" }}>
-          <Span style={{ fontSize: "23px", lineHeight: "28px", fontWeight: 700 }}>{STEP_T[key][li]}</Span>
-          <Span style={{ fontSize: "13px", color: "#6B7385", whiteSpace: "nowrap" }}>{f.step + 1 + " / " + steps.length}</Span>
-        </Div>
-      </Div>
-      <Div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 16px 20px 16px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        {key === "identify" && stepIdentify(t, d)}
-        {key === "team" && stepTeam(t, d)}
-        {key === "review" && stepReview(f)}
-        {key !== "identify" && key !== "team" && key !== "review" && (key === "load" && isLorryTask(t) ? stepLorry(t) : stepForm(key, t, d))}
-      </Div>
-      <Div style={{ flex: "none", background: "#FFFFFF", borderTop: "1px solid #EDEFF3", padding: "10px 16px 16px 16px" }}>
-        {block && <Div style={{ fontSize: "14px", lineHeight: "20px", color: "#8A5C05", fontWeight: 600, marginBottom: "8px", textAlign: "center" }}>{block}</Div>}
-        {key === "identify" ? (
-          /* Both answers to "is this the right product?" sit together — the "no" was hidden in the scroll. */
-          <Div style={{ display: "flex", gap: "10px" }}>
-            <Btn onClick={() => openReport(t)} style={{ ...btn("s", 62), flex: 1 }}>{T.wrong}</Btn>
-            <Btn onClick={next} style={{ ...btn(block ? "off" : "p", 62), flex: 2 }}>{nextL}</Btn>
-          </Div>
-        ) : (
-          <Btn onClick={next} style={btn(block ? "off" : "p", 62)}>{key === "review" && st.sending ? T.sending : nextL}</Btn>
-        )}
-      </Div>
-    </Div>
+    <View style={st.page}>
+      <JobHead f={f} k={key} />
+      <StepSlide step={f.step}>
+        <Scroller inner={st.body}>
+          {key === "identify" ? <Identify t={t} d={f.d} /> : key === "team" ? <Team t={t} d={f.d} /> : key === "review" ? <Review f={f} /> : key === "load" && isLorryTask(t) ? <LorryStep t={t} /> : <FormStep k={key} t={t} d={f.d} />}
+        </Scroller>
+      </StepSlide>
+      <JobFoot t={t} k={key} block={stepCheck(db, t, f.d, key)} sending={sending} />
+    </View>
   );
 }
 
-export function stepIdentify(t: Task, d?: Draft): ReactNode {
-  const T = words(), db = floor(), me = get().me;
-  let chips: string[] = [], rows: { l: string; v: string; c: string }[] = [], rowsTitle = "";
-  let own = false, mixLines: { item: string; per: number }[] = [];
-  const recipeBtn: CSSProperties = { flex: 1, height: "46px", borderRadius: "12px", border: "1.5px solid #D9CCFF", background: "#FFFFFF", color: "#3D14A8", fontSize: "15px", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", cursor: "pointer" };
+/** Which job this is, how far through it, and the step read aloud. */
+function JobHead({ f, k }: { f: Flow; k: string }) {
+  const T = words(), db = floor(), t = f.task, steps = stepsOf(t);
+  return (
+    <View style={st.head}>
+      <Row gap={8}>
+        <Press onPress={goBack} label={T.back}>
+          <IconTile icon="back" size={48} bg={C.bg} color={C.ink} iconSize={24} />
+        </Press>
+        <View style={ui.grow}>
+          <Txt s={13} c={C.mute}>{wordFor(t.proc) + " · " + (t.id.startsWith(NEW_LORRY) ? "Loading" : t.id)}</Txt>
+          <Txt s={16} w={700} lines={1}>{taskName(db, t)}</Txt>
+        </View>
+        <Press onPress={() => readStep(f, k)} style={[ui.row, st.listen]}>
+          {ic("speaker", 20, C.violetInk)}
+          <Txt s={15} w={700} c={C.violetInk} style={ui.shrink}>{T.listen}</Txt>
+        </Press>
+      </Row>
+      <View style={st.dots}>
+        {steps.map((x, i) => <View key={x} style={[st.dot, { backgroundColor: i < f.step ? C.ink : i === f.step ? C.violet : C.line }]} />)}
+      </View>
+      <View style={st.title}>
+        <Txt s={23} lh={28} w={700} style={ui.shrink}>{STEP_T[k][langIndex()]}</Txt>
+        <Txt s={13} c={C.mute} lines={1} style={ui.shrink}>{f.step + 1 + " / " + steps.length}</Txt>
+      </View>
+    </View>
+  );
+}
+
+/** The way on, and the one sentence that says what is still missing. */
+function JobFoot({ t, k, block, sending }: { t: Task; k: string; block: string; sending: boolean }) {
+  const T = words(), kind = block ? "off" : "p";
+  return (
+    <View style={st.foot}>
+      {!!block && <Txt s={14} lh={20} w={600} c={C.amber} center style={{ marginBottom: 8 }}>{block}</Txt>}
+      {k === "identify" ? (
+        /* Both answers to "is this the right product?" sit together — the "no" was hidden in the scroll. */
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          <Button kind="s" h={62} label={T.wrong} onPress={() => openReport(t)} style={{ flex: 1 }} />
+          <Button kind={kind} h={62} label={T.yes} onPress={goNext} style={{ flex: 2 }} />
+        </View>
+      ) : (
+        <Button kind={kind} h={62} label={k !== "review" ? T.next : sending ? T.sending : T.submit} onPress={goNext} />
+      )}
+    </View>
+  );
+}
+
+/* ---------------------------------------------------------------- is this the right product? */
+
+type Need = { l: string; v: string; c: string };
+
+/** What the job asks for, in chips, and what has to be at hand before it starts. */
+function needsOf(t: Task, d: Draft): { chips: string[]; title: string; rows: Need[] } {
+  const db = floor(), due = "Due " + clock12(t.due);
   if (t.proc === "mixing") {
-    const sf = db.sfg[t.item!];
-    const nb = d?.batches ?? t.batches ?? 1;
-    own = !!d?.ownRecipe;
-    mixLines = recipeLines(db, t, d);
-    chips = [nb + " × " + nf(own ? batchLitres(mixLines) : sf.batch) + " L", "Due " + clock12(t.due)];
-    rowsTitle = (own ? "Your recipe" : "Batch sheet") + " · for " + nb + " batch" + (nb > 1 ? "es" : "");
-    rows = mixLines.map((r) => ({ l: db.rm[r.item]?.n ?? r.item, v: nf(r.per * nb) + " L", c: db.rm[r.item]?.col ?? "#3D4453" }));
+    const n = d.batches ?? t.batches ?? 1, own = !!d.ownRecipe, lines = recipeLines(db, t, d);
+    return {
+      chips: [n + " × " + nf(own ? batchLitres(lines) : db.sfg[t.item!].batch) + " L", due],
+      title: (own ? "Your recipe" : "Batch sheet") + " · for " + n + " batch" + (n > 1 ? "es" : ""),
+      rows: lines.map((r) => ({ l: db.rm[r.item]?.n ?? r.item, v: nf(r.per * n) + " L", c: db.rm[r.item]?.col ?? C.ink2 })),
+    };
   }
   if (t.proc === "filling") {
     const k = db.sku[t.item!];
-    chips = [nf(t.target) + " " + (k.kind === "drum" ? "drums" : "cans"), k.size, "Due " + clock12(t.due)];
-    rowsTitle = "What you need";
-    rows = [{ l: "Base liquid", v: nf((t.target ?? 0) * k.l) + " L", c: db.sfg[k.sfg]?.col ?? "#2B5CBF" }, { l: db.pm[k.pm] ?? "Empty cans", v: nf(t.target), c: "#9BA3B2" }];
+    return {
+      chips: [nf(t.target) + " " + (k.kind === "drum" ? "drums" : "cans"), k.size, due],
+      title: "What you need",
+      rows: [
+        { l: "Base liquid", v: nf((t.target ?? 0) * k.l) + " L", c: db.sfg[k.sfg]?.col ?? "#2B5CBF" },
+        { l: db.pm[k.pm] ?? "Empty cans", v: nf(t.target), c: C.faint },
+      ],
+    };
   }
   if (t.proc === "packing") {
     const b = db.box[t.item!], k = db.sku[b.sku];
-    chips = [nf(t.target) + " boxes", b.cpb + " × " + k.size, "Due " + clock12(t.due)];
-    rowsTitle = "What you need";
-    rows = [{ l: "Filled cans", v: nf((t.target ?? 0) * b.cpb), c: k.col }, { l: "Box type", v: b.type, c: "#A88A55" }, { l: "One batch is", v: b.batch + " boxes", c: "#6835FB" }];
+    return {
+      chips: [nf(t.target) + " boxes", b.cpb + " × " + k.size, due],
+      title: "What you need",
+      rows: [
+        { l: "Filled cans", v: nf((t.target ?? 0) * b.cpb), c: k.col },
+        { l: "Box type", v: b.type, c: "#A88A55" },
+        { l: "One batch is", v: b.batch + " boxes", c: C.violet },
+      ],
+    };
   }
+  return { chips: [], title: "", rows: [] };
+}
+
+/** The short code under the picture: the base, the can, or the box and what is in it. */
+function shortCode(t: Task): string {
+  const db = floor(), b = db.box[t.item!];
+  return db.sfg[t.item!]?.short ?? db.sku[t.item!]?.tag ?? (b ? b.cpb + "×" + db.sku[b.sku]?.tag : "");
+}
+
+function Identify({ t, d }: { t: Task; d: Draft }) {
+  const T = words(), db = floor(), me = get().me;
+  const { chips, title, rows } = needsOf(t, d);
+  const mixing = t.proc === "mixing", own = mixing && !!d.ownRecipe;
   return (
-    <Div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-      <Div style={{ ...card, padding: "20px", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-        <Span style={artWell(168, 26)}>{taskArt(t, 140)}</Span>
-        <Div style={{ fontSize: "23px", lineHeight: "28px", fontWeight: 700, marginTop: "14px" }}>{taskName(db, t)}</Div>
-        <Div style={{ ...mono, fontSize: "14px", color: "#6B7385", marginTop: "4px" }}>{t.id + " · " + (db.sfg[t.item!]?.short ?? db.sku[t.item!]?.tag ?? (db.box[t.item!] ? db.box[t.item!].cpb + "×" + db.sku[db.box[t.item!].sku]?.tag : ""))}</Div>
-        <Div style={{ display: "flex", gap: "8px", marginTop: "14px", flexWrap: "wrap", justifyContent: "center" }}>
-          {chips.map((c) => <Span key={c} style={{ background: "#F1ECFF", color: "#3D14A8", borderRadius: "16px", padding: "6px 14px", fontSize: "15px", fontWeight: 700 }}>{c}</Span>)}
-          {own && <Span style={{ background: "#FDF6E7", color: "#8A5C05", borderRadius: "16px", padding: "6px 14px", fontSize: "15px", fontWeight: 700 }}>Own recipe</Span>}
-        </Div>
-      </Div>
+    <>
+      <Card style={st.product}>
+        <ArtWell w={168} r={26}>{taskArt(t, 140)}</ArtWell>
+        <Txt s={23} lh={28} w={700} center style={{ marginTop: 14 }}>{taskName(db, t)}</Txt>
+        <Txt s={14} c={C.mute} mono center style={{ marginTop: 4 }}>{t.id + " · " + shortCode(t)}</Txt>
+        <View style={st.chips}>
+          {chips.map((c) => <Txt key={c} s={15} w={700} c={C.violetDeep} center style={st.chip}>{c}</Txt>)}
+          {own && <Txt s={15} w={700} c={C.amber} center style={[st.chip, { backgroundColor: C.amberTint }]}>Own recipe</Txt>}
+        </View>
+      </Card>
       {rows.length > 0 && (
-        <Div style={{ ...card, padding: "4px 16px" }}>
-          <Div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 0 4px 0" }}>
-            <Span style={{ fontSize: "13px", fontWeight: 600, color: "#6B7385" }}>{rowsTitle}</Span>
-            {own && <Span style={{ fontSize: "12px", fontWeight: 700, color: "#8A5C05", background: "#FDF6E7", borderRadius: "8px", padding: "2px 8px" }}>changed</Span>}
-          </Div>
+        <Card style={st.needs}>
+          <Row gap={8} style={st.needsTitle}>
+            <Txt s={13} w={600} c={C.mute} style={ui.shrink}>{title}</Txt>
+            {own && <Txt s={12} w={700} c={C.amber} style={st.changed}>changed</Txt>}
+          </Row>
           {rows.map((r) => (
-            <Div key={r.l} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 0", borderTop: "1px solid #F3F4F7" }}>
-              <Span style={{ width: "12px", height: "12px", borderRadius: "3px", flex: "none", background: r.c }} />
-              <Span style={{ flex: 1, fontSize: "16px" }}>{r.l}</Span>
-              <Span style={{ fontSize: "17px", fontWeight: 700 }}>{r.v}</Span>
-            </Div>
+            <Row key={r.l} gap={10} style={st.need}>
+              <View style={[st.swatch, { backgroundColor: r.c }]} />
+              <Txt style={{ flex: 1 }}>{r.l}</Txt>
+              <Txt s={17} w={700} style={ui.shrink}>{r.v}</Txt>
+            </Row>
           ))}
-          {t.proc === "mixing" && d && (
-            <Div style={{ display: "flex", gap: "8px", padding: "4px 0 14px 0" }}>
-              <Btn onClick={() => openRecipe(mixLines)} style={recipeBtn}>{ic("pen", 18, "#3D14A8")}{own ? "Change" : "Use my own recipe"}</Btn>
-              {own && <Btn onClick={() => useBatchSheet(t)} style={recipeBtn}>{ic("sync", 18, "#3D14A8")}Batch sheet</Btn>}
-            </Div>
+          {mixing && (
+            <View style={st.recipes}>
+              <RecipeButton icon="pen" label={own ? "Change" : "Use my own recipe"} onPress={() => openRecipe(recipeLines(db, t, d))} />
+              {own && <RecipeButton icon="sync" label="Batch sheet" onPress={() => useBatchSheet(t)} />}
+            </View>
           )}
-        </Div>
+        </Card>
       )}
       {/* The count lives here: the step that asked it ("How much was made") went in Oct 2026, and with it the only way to change it once a job was open. */}
-      {t.proc === "mixing" && d && fieldEl({
-        l: "Number of batches",
-        v: d.batches ?? t.batches ?? 1,
-        unit: (d.batches ?? t.batches ?? 1) > 1 ? "batches" : "batch",
-        open: () => openKp({ l: "Number of batches", unit: "", v: d.batches ?? t.batches ?? 1, max: MIX_BATCH_MAX, decimals: true, set: (v) => setD((z) => { z.batches = clampBatches(v); }) }),
-        step: true,
-        minus: () => setD((z) => { z.batches = stepBatches(z.batches, -1); }),
-        plus: () => setD((z) => { z.batches = stepBatches(z.batches, 1); }),
-        sub: MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + ". The materials change with it.",
-      })}
-      {(t.proc === "filling" || t.proc === "packing") && d?.fromLot && <MsgBox m={msg("Started by you from " + d.fromLot + ".", "ok")} />}
-      <Div style={{ fontSize: "19px", fontWeight: 700, textAlign: "center", marginTop: "4px" }}>{T.isRight}</Div>
-      {d && me && mayCancelTask(me, t) && (
-        <Btn onClick={() => openCancel(t)} style={{ alignSelf: "center", height: "44px", padding: "0 16px", border: "none", background: "transparent", color: "#B3261E", fontSize: "15px", fontWeight: 700, cursor: "pointer" }}>Cancel this job</Btn>
+      {mixing && <CountField f={batchesField(d.batches ?? t.batches ?? 1, MIX_BATCH_MIN + " to " + MIX_BATCH_MAX + ", in steps of " + MIX_BATCH_STEP + ". The materials change with it.")} />}
+      {(t.proc === "filling" || t.proc === "packing") && !!d.fromLot && <Notice tone="ok" t={"Started by you from " + d.fromLot + "."} />}
+      <Txt s={19} w={700} center style={{ marginTop: 4 }}>{T.isRight}</Txt>
+      {me && mayCancelTask(me, t) && (
+        <Press onPress={() => openCancel(t)} style={st.cancel}>
+          <Txt s={15} w={700} c={C.red} center>Cancel this job</Txt>
+        </Press>
       )}
-    </Div>
+    </>
   );
 }
 
-export function stepTeam(t: Task, d: Draft): ReactNode {
-  const T = words(), me = get().me!;
-  const pick = (role: PeopleSheet["role"], multi: boolean) =>
-    set({ sheet: { type: "people", role, multi, sel: multi ? (d.team.helpers || []).slice() : [d.team[role as "owner"]].filter(Boolean) as string[], area: t.proc } });
-  const G: [PeopleSheet["role"], string, boolean, boolean][] = [["owner", "In charge", false, true], ["op", t.proc === "dispatch" ? "Lead loader" : "Machine operator", false, true], ["helpers", "Helpers", true, false], ["ver", "Checked by (optional)", false, false]];
+function RecipeButton({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
   return (
-    <Div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-      {G.map(([k, l, multi, req]) => {
-        const ids = k === "helpers" ? d.team.helpers : ([d.team[k as "owner"]].filter(Boolean) as string[]);
+    <Press onPress={onPress} style={[ui.middle, st.recipe]}>
+      {ic(icon, 18, C.violetDeep)}
+      <Txt s={15} w={700} c={C.violetDeep} style={ui.shrink}>{label}</Txt>
+    </Press>
+  );
+}
+
+/* ---------------------------------------------------------------- who is working */
+
+type Role = PeopleSheet["role"];
+
+function Team({ t, d }: { t: Task; d: Draft }) {
+  const T = words(), me = get().me;
+  const idsOf = (role: Role) => (role === "helpers" ? d.team.helpers ?? [] : ([d.team[role as "owner"]].filter(Boolean) as string[]));
+  const roles: { role: Role; l: string; must?: boolean; none?: string }[] = [
+    { role: "owner", l: "In charge", must: true },
+    { role: "op", l: t.proc === "dispatch" ? "Lead loader" : "Machine operator", must: true },
+    { role: "helpers", l: "Helpers", none: "No helpers — tap to add" },
+    { role: "ver", l: "Checked by (optional)", none: "Nobody — tap to add" },
+  ];
+  return (
+    <>
+      {roles.map(({ role, l, must, none }) => {
+        const ids = idsOf(role);
         return (
-          <Btn key={k} onClick={() => pick(k, multi)} style={{ background: "#FFFFFF", border: "1px solid " + (req && !ids.length ? "#F6CFCF" : "#DDE1E8"), borderRadius: "18px", padding: "14px", textAlign: "left", cursor: "pointer", display: "block", width: "100%" }}>
-            <Span style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <Span style={{ fontSize: "14px", fontWeight: 700, color: "#3D4453" }}>{l}</Span>
-              <Span style={{ fontSize: "15px", fontWeight: 700, color: "#5223E0" }}>{T.change}</Span>
-            </Span>
-            <Span style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
+          <Press key={role} onPress={() => set({ sheet: { type: "people", role, multi: role === "helpers", sel: ids.slice(), area: t.proc } })} style={[st.role, must && !ids.length && { borderColor: C.redLine }]}>
+            <Row style={{ justifyContent: "space-between" }}>
+              <Txt s={14} w={700} c={C.ink2} style={ui.shrink}>{l}</Txt>
+              <Txt s={15} w={700} c={C.violetInk} style={ui.shrink}>{T.change}</Txt>
+            </Row>
+            <View style={st.people}>
               {ids.map((p) => (
-                <Span key={p} style={{ display: "flex", alignItems: "center", gap: "8px", background: "#F7F8FA", borderRadius: "28px", padding: "4px 14px 4px 4px" }}>
-                  <Span style={personAvatar(p, 36)}>{personInitials(p)}</Span>
-                  <Span style={{ fontSize: "16px", fontWeight: 600 }}>{personName(p)}</Span>
-                </Span>
+                <Row key={p} gap={8} style={st.person}>
+                  <PersonAvatar who={p} ini={personInitials(p)} size={36} />
+                  <Txt w={600} style={ui.shrink}>{personName(p)}</Txt>
+                </Row>
               ))}
-              {!ids.length && <Span style={{ fontSize: "15px", fontWeight: 600, color: req ? "#B3261E" : "#6B7385", padding: "8px 0" }}>{req ? "Required — tap to choose" : k === "helpers" ? "No helpers — tap to add" : "Nobody — tap to add"}</Span>}
-            </Span>
-          </Btn>
+              {!ids.length && <Txt s={15} w={600} c={must ? C.red : C.mute} style={st.nobody}>{must ? "Required — tap to choose" : none}</Txt>}
+            </View>
+          </Press>
         );
       })}
-      <Div style={{ fontSize: "13px", lineHeight: "19px", color: "#6B7385", padding: "0 4px" }}>{"Saved by " + me.n + ". The work counts once for the whole team."}</Div>
-    </Div>
+      <Txt s={13} lh={19} c={C.mute} style={{ paddingHorizontal: 4 }}>{"Saved by " + (me?.n ?? "") + ". The work counts once for the whole team."}</Txt>
+    </>
   );
 }
 
-export function stepReview(f: Flow): ReactNode {
+/* ---------------------------------------------------------------- check and send */
+
+function Review({ f }: { f: Flow }) {
+  if (!get().me) return null;
   const rv = reviewVM(f);
   return (
-    <Div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-      <Div style={{ ...card, padding: "14px", display: "flex", gap: "14px", alignItems: "center" }}>
-        <Span style={artWell(84, 16)}>{rv.art}</Span>
-        <Span style={{ flex: 1, minWidth: 0 }}>
-          <Span style={{ display: "block", fontSize: "19px", lineHeight: "24px", fontWeight: 700 }}>{rv.name}</Span>
-          <Span style={{ display: "block", ...mono, fontSize: "13px", color: "#6B7385", marginTop: "2px" }}>{rv.code}</Span>
-        </Span>
-      </Div>
-      <Div style={{ ...card, padding: "2px 16px" }}>
+    <>
+      <Card style={st.what}>
+        <ArtWell w={84} r={16}>{rv.art}</ArtWell>
+        <View style={ui.grow}>
+          <Txt s={19} lh={24} w={700}>{rv.name}</Txt>
+          <Txt s={13} c={C.mute} mono style={{ marginTop: 2 }}>{rv.code}</Txt>
+        </View>
+      </Card>
+      <Card style={st.rows}>
         {rv.rows.map((r, i) => (
-          <Div key={i} style={{ display: "flex", alignItems: "baseline", gap: "10px", padding: "12px 0", borderTop: "1px solid #F3F4F7" }}>
-            <Span style={{ flex: 1, fontSize: "15px", color: "#3D4453" }}>{r.l}</Span>
-            <Span style={{ fontSize: "18px", fontWeight: 700, textAlign: "right" }}>{r.v}</Span>
-          </Div>
+          <View key={i} style={[st.row, { paddingVertical: 12 }]}>
+            <Txt s={15} c={C.ink2} style={{ flex: 1 }}>{r.l}</Txt>
+            <Txt s={18} w={700} style={st.value}>{r.v}</Txt>
+          </View>
         ))}
-      </Div>
-      <Div style={{ ...card, padding: "2px 16px" }}>
+      </Card>
+      <Card style={st.rows}>
         {rv.team.map((r) => (
-          <Div key={r.l} style={{ display: "flex", alignItems: "baseline", gap: "10px", padding: "11px 0", borderTop: "1px solid #F3F4F7" }}>
-            <Span style={{ flex: 1, fontSize: "14px", color: "#6B7385" }}>{r.l}</Span>
-            <Span style={{ fontSize: "16px", fontWeight: 600, textAlign: "right" }}>{r.v}</Span>
-          </Div>
+          <View key={r.l} style={[st.row, { paddingVertical: 11 }]}>
+            <Txt s={14} c={C.mute} style={{ flex: 1 }}>{r.l}</Txt>
+            <Txt w={600} style={st.value}>{r.v}</Txt>
+          </View>
         ))}
-      </Div>
-      {rv.warns.map((m, i) => <MsgBox key={i} m={m} />)}
-      <Div style={{ fontSize: "12px", lineHeight: "17px", color: "#9BA3B2", textAlign: "center" }}>{rv.key}</Div>
-    </Div>
+      </Card>
+      {rv.warns.map((m, i) => <Notice key={i} t={m.t} tone={m.tone} />)}
+      <Txt s={12} lh={17} c={C.faint} center>{rv.key}</Txt>
+    </>
   );
 }
 
-export const JobScreen = () => <Old draw={renderFlow} />;
+const st = StyleSheet.create({
+  page: { flex: 1, minHeight: 0, backgroundColor: C.bg },
+  body: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
+  head: { flexShrink: 0, backgroundColor: C.white, borderBottomWidth: 1, borderBottomColor: C.line2, paddingTop: 6, paddingHorizontal: 12, paddingBottom: 12 },
+  listen: { flexShrink: 0, height: 44, paddingHorizontal: 14, gap: 6, borderRadius: 22, borderWidth: 1, borderColor: C.violetLine, backgroundColor: C.violetTint },
+  dots: { flexDirection: "row", gap: 5, marginTop: 12 },
+  dot: { flex: 1, height: 6, borderRadius: 3 },
+  title: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8, marginTop: 10 },
+  foot: { flexShrink: 0, backgroundColor: C.white, borderTopWidth: 1, borderTopColor: C.line2, paddingTop: 10, paddingHorizontal: 16, paddingBottom: 16 },
+
+  product: { padding: 20, alignItems: "center" },
+  chips: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 14 },
+  chip: { flexShrink: 1, backgroundColor: C.violetTint, borderRadius: 16, paddingVertical: 6, paddingHorizontal: 14 },
+  needs: { paddingVertical: 4, paddingHorizontal: 16 },
+  needsTitle: { justifyContent: "space-between", paddingTop: 10, paddingBottom: 4 },
+  changed: { flexShrink: 1, backgroundColor: C.amberTint, borderRadius: 8, paddingVertical: 2, paddingHorizontal: 8 },
+  need: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.line3 },
+  swatch: { width: 12, height: 12, borderRadius: 3, flexShrink: 0 },
+  recipes: { flexDirection: "row", gap: 8, paddingTop: 4, paddingBottom: 14 },
+  recipe: { flex: 1, flexDirection: "row", gap: 6, height: 46, borderRadius: 12, borderWidth: 1.5, borderColor: "#D9CCFF", backgroundColor: C.white },
+  cancel: { alignSelf: "center", height: 44, paddingHorizontal: 16, justifyContent: "center" },
+
+  role: { width: "100%", backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: 18, padding: 14, justifyContent: "center" },
+  people: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
+  person: { flexShrink: 1, backgroundColor: C.bg, borderRadius: 28, paddingVertical: 4, paddingLeft: 4, paddingRight: 14 },
+  nobody: { flexShrink: 1, paddingVertical: 8 },
+
+  what: { padding: 14, flexDirection: "row", gap: 14, alignItems: "center" },
+  rows: { paddingVertical: 2, paddingHorizontal: 16 },
+  row: { flexDirection: "row", alignItems: "baseline", gap: 10, borderTopWidth: 1, borderTopColor: C.line3 },
+  value: { flexShrink: 1, textAlign: "right" },
+});
