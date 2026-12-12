@@ -3,7 +3,7 @@ import { CANCEL_REASONS, downCheck, fillFromLot, fillStartQty, isLorryTask, lorr
 import { type Draft, type FactoryData, OFFLINE_HOURS, SUBMISSION_VERSION, type Task, type Team } from "@/lib/factory/types";
 import { APP_BUILD, call, uploadPhoto } from "../api";
 import { type Flow, type KpSheet, type QItem, type ReasonSheet, type Res, dropPhoto, keepPhoto, keptPhoto, mintKey, readNet } from "../model";
-import { type Msg, msg } from "../kit";
+import { type Msg, msg } from "./msg";
 import { NEW_LORRY } from "./constants";
 import { floor, nowText, personName, showToast, taskById, words } from "./floor";
 import { get, set } from "../state/store";

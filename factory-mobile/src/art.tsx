@@ -7,7 +7,6 @@
 import type { ReactElement } from "react";
 import { Path, Svg, SvgXml } from "react-native-svg";
 import { encodeQr, qrSvgPath } from "@/lib/hrms/qr";
-import { useInherited } from "./web";
 
 export const IC: Record<string, string> = {
   qr:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2zM16 16h2v2h-2z"/>',
@@ -51,13 +50,12 @@ export const IC: Record<string, string> = {
 export type IconName = keyof typeof IC;
 
 function Icon({ n, s, c }: { n: string; s: number; c?: string }) {
-  const inh = useInherited();
-  const col = c || (inh.color as string) || "#1A1E28";
+  const col = c || "#1A1E28";
   const xml = '<svg viewBox="0 0 24 24" fill="none" stroke="' + col + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || "") + "</svg>";
   return <SvgXml xml={xml} width={s} height={s} />;
 }
 
-/** One line icon. `s` is the pixel size; `c` the stroke colour, else the text colour around it. */
+/** One line icon. `s` is the pixel size; `c` the stroke colour, else ink. */
 export function ic(n: string, s?: number, c?: string): ReactElement {
   return <Icon n={n} s={s || 22} c={c} />;
 }

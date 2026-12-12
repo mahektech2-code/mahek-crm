@@ -5,7 +5,6 @@ import { activeDept, isOrderLoad } from "@/lib/factory/rules";
 import { hhmm } from "@/lib/factory/time";
 import { LANG_SPEECH, LI } from "./constants";
 import { get, set } from "../state/store";
-import { initials } from "../kit";
 import { rt } from "../state/runtime";
 import { save } from "../model";
 
@@ -28,7 +27,7 @@ export function floor(): FactoryData {
 
 export function personInitials(key: string) {
   const e = get().db?.emp[key];
-  return e ? initials(e.n) : "?";
+  return e?.n ? e.n.split(" ").filter(Boolean).map((w) => w[0]).join("").slice(0, 2) : "?";
 }
 
 export function personName(key: string | null | undefined) {

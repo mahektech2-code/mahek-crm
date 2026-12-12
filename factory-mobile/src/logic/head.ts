@@ -2,7 +2,7 @@ import type { FactoryData, Proc } from "@/lib/factory/types";
 import type { State } from "../model";
 import { call } from "../api";
 import { floor, showToast, taskById } from "./floor";
-import { msg } from "../kit";
+import { msg } from "./msg";
 import { set } from "../state/store";
 
 /* ================================================================ the head */
