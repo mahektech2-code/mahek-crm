@@ -6379,8 +6379,17 @@ export const SETTINGS = [
     category: "erp",
     label: "Order tracking · Wati template",
     description:
-      "The name of the APPROVED Wati template order tracking messages go out as — the confirmation, invoice, dispatch and hold messages. It may use {{name}}, {{order_no}}, {{order_date}}, {{items}}, {{track_link}} and {{message}} (the whole message in one line). A template asking for anything else is not sent. Blank: every message waits under Logistics → Customer messages to be sent by hand.",
+      "The APPROVED Wati template for every order tracking message that has no template of its own below. Because the same template then carries the confirmation, invoice, dispatch and hold messages, its fixed words must fit all of them — in practice it says little beyond {{message}}. It may use {{name}}, {{order_no}}, {{order_date}}, {{items}}, {{track_link}} and {{message}} (the whole message in one line). A template asking for anything else is not sent. Blank: a message with no template of its own waits under Logistics → Customer messages to be sent by hand.",
     default: "",
+  },
+  {
+    key: "erp.tracking.watiTemplates",
+    type: "structured",
+    category: "erp",
+    label: "Order tracking · Wati template for each message",
+    description:
+      'An APPROVED Wati template per kind of message, used in place of the shared one above: {"confirmed": "order_confirmed_v1"}. Kinds: confirmed, invoice, dispatched, hold, resolved. A template that says "your order has been confirmed" must never carry a dispatch update, which is why each kind can have its own. Same variables as above. A kind left out uses the shared template, or waits to be sent by hand.',
+    default: { confirmed: "order_confirmed_v1" },
   },
   {
     key: "erp.tracking.notify",
@@ -8551,6 +8560,7 @@ export type Config = {
   "erp.logistics.signature": string;
   "erp.tracking.enabled": boolean;
   "erp.tracking.watiTemplate": string;
+  "erp.tracking.watiTemplates": Record<string, string>;
   "erp.tracking.notify": Record<string, boolean>;
   "erp.tracking.holdMessages": Record<string, string>;
   "erp.tracking.showInvoice": boolean;
