@@ -65,6 +65,22 @@ TeleCRM": the Order Hub's adoption rewrites it to `erp` before Accounts have
 decided, so the TO's `origin` is asked too. It is not a limit on ordering — Call
 → Order Received is unchanged.
 
+**WHO IS TOLD IS THE ADMIN CONSOLE'S DECISION, NOT THE CALL SITE'S (Dec 2026).**
+Every notification is an EVENT in `lib/notification-events/<area>.ts` and is
+sent only through `notifyEvent` (`lib/notify-event.ts`); `catalogue.test.ts`
+fails the build on `notifyUsers`, `notifyUser` or `insert(notifications)`
+anywhere else. The code fills SLOTS — the people the record names (the taker,
+the approvers, the customer's sales manager) — and Admin Console →
+Notifications → Who gets what switches slots off or ADDS people (platform
+admins, an app's holders at a level, a named person, somebody's org-chart
+manager). Added people must be active and hold the app the link opens; the
+actor is never among them. A slot marked `locked` (the person a decision is
+about) cannot be switched off. With no row in `notification_rules` an event
+tells exactly whom its code always told, so shipping this changed nobody's
+bell. Never rename an event or slot key: stored rules name them. A direct
+insert that lived inside a transaction is `notifyEvent(..., { tx })`, which
+writes the rows in the transaction and does not push, as before.
+
 **EACH APP'S BELL IS THAT APP'S, AND THE APP IS READ OFF THE LINK.** The bell
 used to be one list per person in every header, so the ERP's badge on a godown
 tablet counted CRM leads. A notification belongs to the app its `href` opens —

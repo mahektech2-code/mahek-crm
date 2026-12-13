@@ -20,7 +20,7 @@ A notification's app is **derived from its link**, never stored. `notificationAp
 
 ## Rules the code keeps
 
-- **Writers do nothing new.** Every `insert(notifications)` and `notifyUsers` call already names a link; that link decides the app. A new kind of notification needs no app field — give it the right `href`.
+- **Writers do nothing new.** Every notification already names a link; that link decides the app. A new kind of notification needs no app field — give it the right `href`.
 - `href` decides first; a row with no `href` and an `mbos_href` is `field`; anything else is general (`null`) and shows in every bell.
 - A prefix matches a whole path segment (`/crm` and `/crm/…`, `?…`, `#…`; never `/crmx`).
 - `notificationAppSql` refuses a route whose prefix or app id is not plain lower-case letters, slashes and hyphens, because it is spliced into SQL.
@@ -49,3 +49,25 @@ Take action now marks that one read, goes to its link, and holds the rest (`HOLD
 `notifyUsers` refuses, at compile time, an entry that names no destination. It takes `href`, `mbosHref`, or an explicit `general: true`. `reachesHandset(href, mbosHref)` decides the handset list and the push from the same two links: a handset link, or no link at all. `/notifications` is the handset link when no screen is more precise. A raw insert into `notifications` is held to the same rule by a test in `notification-apps.test.ts`, and it does not push.
 
 `mbos_devices.notification_permission` is what each phone answered, shown beside whether it holds a token on Admin Console → Handsets. A phone can allow notifications and still hold no token: see "Push notifications" in `DEPLOY.md`.
+
+## Who is told: the event catalogue
+
+Nothing writes a notification except `notifyEvent` (`src/lib/notify-event.ts`). `catalogue.test.ts` fails the build on a `notifyUsers`/`notifyUser` call or an `insert(notifications)` anywhere else. `notifyUsers` in `notify.ts` survives only as `notifyEvent`'s delivery step.
+
+| Piece | File | What it does |
+|---|---|---|
+| The catalogue | `src/lib/notification-events/<area>.ts` | One entry per kind of notification: `key`, `area`, `label`, `description`, `slots` |
+| Types | `src/lib/notification-events/types.ts` | `SlotDef` (`locked`, `off`), `ExtraAudience` (`admins`, `app`+level, `user`, `managerOf`) |
+| The rule, resolved | `src/lib/notification-events/rules.ts` | `effectiveRule` — pure; locked slots always on, unknown slots and audiences dropped |
+| The sender | `src/lib/notify-event.ts` | `notifyEvent(key, { message, to, actorId }, { tx? })` |
+| Stored rules | `notification_rules` | One row per changed event; no row means the catalogue's defaults |
+| The screen | `src/app/admin/notifications/rules-editor.tsx` | Admin Console → Notifications → Who gets what |
+| The writes | `src/lib/actions/notification-rules.ts` | Save, reset, preview — platform admins only, audited as `notification_rule.*` |
+
+To send a new kind of notification:
+
+1. Add an entry to the area's file. Its slots are the people the record names, one per group the code computes. Mark a slot `locked` only when it is the person the act is about.
+2. Call `notifyEvent("area.thing.happened", { message, to: { slot: ids }, actorId })`. A slot value is a user id (told `message`) or a full entry with its own wording. `message` is what people a rule adds receive, so write it for an onlooker. Slot names are type-checked against the catalogue.
+3. Inside a transaction, pass `{ tx }`: the rows are written in it and nothing is pushed.
+
+Never rename an event key or a slot key: stored rules refer to them. Rules are cached for 30 seconds per process; a save clears the cache in the process that saved it.
