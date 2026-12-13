@@ -41,6 +41,21 @@ hand, on the order's tab and on Logistics → Customer messages. `erp.tracking.n
 says which kinds go. Logistics' LR, stage, problem and delivered messages are its
 own and now carry the order's link.
 
+**EACH KIND OF MESSAGE MAY HAVE ITS OWN TEMPLATE.** `erp.tracking.watiTemplates`
+maps a kind (confirmed, invoice, dispatched, hold, resolved) to a Wati template;
+a kind left out falls back to the shared `erp.tracking.watiTemplate`, and
+`trackTemplateFor` is the one statement of it, used by the send and by
+Logistics' retry. The single template had to carry every kind, so its fixed
+words could say nothing — a template reading "your order has been confirmed"
+would have gone out as the dispatch update. The default names
+`order_confirmed_v1` (approved 12 December 2026: {{name}}, {{order_no}},
+{{order_date}}, {{items}}, {{track_link}}) for confirmations only. A value the
+order cannot fill sends the message by hand, never a "-" to the customer, and
+`itemsLine` prints pack sizes and cuts a long order with "and N more", because
+WhatsApp refuses a body over 1,024 characters. Retry
+still refuses a template that asks for more than {{message}}, because a stored
+message no longer has its facts.
+
 **A DELIVERY PARTY THAT IS NOT THE BILLING PARTY GETS ITS OWN LINK** —
 `delivery_token`, a view without the invoice. A third-party shop must never see
 its distributor's prices. Old consignment links, which went to both parties,

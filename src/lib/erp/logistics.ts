@@ -44,6 +44,7 @@ import {
 } from "./engines/logistics";
 import { erpAudit, erpId } from "./server";
 import { messageOrigin, skipReason, staffNumbers as readStaffNumbers, watiRoute } from "./customer-messaging";
+import { trackTemplateFor } from "./engines/order-tracking";
 import { today } from "./screens/common";
 import { confirmImpact } from "@/lib/impact/registry";
 import { transporterMergeKey, transporterRenameKey } from "./transporter-keys";
@@ -1881,7 +1882,7 @@ export async function retryMessage(ctx: ErpContext, messageId: string): Promise<
   if (!["to_send", "failed"].includes(m.status)) return err("That message is not waiting to be sent.", "conflict");
   const cfg = await getConfig();
   /* An order tracking message (0292) goes as order tracking's template, not the road's. */
-  const route = m.orderNo ? await watiRoute(cfg["erp.tracking.watiTemplate"], "order tracking") : await watiRoute(cfg["erp.logistics.watiTemplate"]);
+  const route = m.orderNo ? await watiRoute(trackTemplateFor(m.kind, cfg["erp.tracking.watiTemplates"], cfg["erp.tracking.watiTemplate"]), "order tracking") : await watiRoute(cfg["erp.logistics.watiTemplate"]);
   if (!route.ok) return err(route.why, "rule_violation");
   if (route.params.some((p) => p !== "message" && p !== "name" && p !== "party")) return err("This template needs the facts of the step; it can only be retried for templates that take {{message}}. Send it by hand.", "rule_violation");
   const phone = waNumber(m.phone);

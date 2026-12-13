@@ -20,6 +20,7 @@ import {
   sentenceFor,
   STEP_LABEL,
   trackMessage,
+  trackTemplateFor,
   trackWatiParams,
   type HoldInput,
   type HoldRecord,
@@ -399,7 +400,7 @@ async function sendTrackMessage(
   const people = await db.select().from(customers).where(inArray(customers.id, ids));
   const staff = await staffNumbers();
   const base = await messageOrigin();
-  const route = await watiRoute(cfg["erp.tracking.watiTemplate"], "order tracking");
+  const route = await watiRoute(trackTemplateFor(kind, cfg["erp.tracking.watiTemplates"], cfg["erp.tracking.watiTemplate"]), "order tracking");
   const products = productRows(o.lines.map((l) => l.product));
   for (const c of people) {
     const forDelivery = c.id !== o.billingId;
@@ -440,9 +441,16 @@ async function sendTrackMessage(
       out.toSend++;
       continue;
     }
+    /* "Track your order here: -" is worse than a message sent by hand. */
+    const empty = route.params.filter((p) => !params[p]?.trim());
+    if (empty.length) {
+      await db.insert(erpTransportMessages).values({ ...row, status: "to_send", why: `This order has nothing to put in the template's ${empty.join(", ")}.` });
+      out.toSend++;
+      continue;
+    }
     await db.insert(erpTransportMessages).values({ ...row, status: "to_send", why: "Sending through Wati…" });
     const { sendWatiTemplate } = await import("@/lib/wati");
-    const sent = await sendWatiTemplate({ templateName: route.name, phone: phone!, params: route.params.map((name) => ({ name, value: params[name] || "-" })), localMessageId: id, broadcastName: `order_${kind}_${today()}` });
+    const sent = await sendWatiTemplate({ templateName: route.name, phone: phone!, params: route.params.map((name) => ({ name, value: params[name] })), localMessageId: id, broadcastName: `order_${kind}_${today()}` });
     if (sent.ok) {
       await db.update(erpTransportMessages).set({ status: "sent", why: null, providerRef: sent.broadcastId, sentAt: new Date(), sentById: extra.userId }).where(eq(erpTransportMessages.id, id));
       out.sent++;

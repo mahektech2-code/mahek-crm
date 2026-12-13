@@ -7,10 +7,12 @@ import {
   deriveSteps,
   holdRefusal,
   isConfirmed,
+  itemsLine,
   productRows,
   sentenceFor,
   stepForStage,
   trackMessage,
+  trackTemplateFor,
   type LineFacts,
   type TransportFacts,
 } from "./order-tracking";
@@ -238,5 +240,36 @@ describe("the last mile: delivered to the door, or collected (0296)", () => {
     assert.deepEqual(v.unreported, []);
     const door = buildJourney(upTo([...journey, "out_for_delivery", "delivered"]), []);
     assert.deepEqual(door.unreported, [], "pickup is an alternative, never missing");
+  });
+});
+
+describe("which Wati template each message goes as", () => {
+  test("a kind with its own template uses it, never the shared one", () => {
+    assert.equal(trackTemplateFor("confirmed", { confirmed: "order_confirmed_v1" }, "order_update"), "order_confirmed_v1");
+  });
+  test("a confirmation template never carries another kind of message", () => {
+    assert.equal(trackTemplateFor("dispatched", { confirmed: "order_confirmed_v1" }, ""), "");
+    assert.equal(trackTemplateFor("hold", { confirmed: "order_confirmed_v1" }, null), "");
+  });
+  test("a kind left out falls back to the shared template", () => {
+    assert.equal(trackTemplateFor("invoice", { confirmed: "order_confirmed_v1" }, " order_update "), "order_update");
+  });
+  test("a blank entry is no entry", () => {
+    assert.equal(trackTemplateFor("confirmed", { confirmed: "  " }, "order_update"), "order_update");
+    assert.equal(trackTemplateFor("confirmed", null, undefined), "");
+  });
+});
+
+describe("the items a template prints", () => {
+  const row = (name: string, pack: string | null) => ({ name, pack, qty: 6, unit: "Cans", measure: null });
+  test("two sizes of one product can be told apart", () => {
+    assert.equal(itemsLine([row("Nano Thinner", "5 L can"), row("Nano Thinner", "20 L can")]), "Nano Thinner (5 L can) — 6 Cans; Nano Thinner (20 L can) — 6 Cans");
+    assert.equal(itemsLine([row("Wood Primer", null)]), "Wood Primer — 6 Cans");
+  });
+  test("a long order is cut to fit and says how many are left", () => {
+    const line = itemsLine(Array.from({ length: 40 }, (_, i) => row(`Product ${i + 1}`, "20 L can")));
+    const shown = line.split("; ").length - 1;
+    assert.ok(line.length < 520);
+    assert.ok(line.endsWith(`; and ${40 - shown} more`));
   });
 });
