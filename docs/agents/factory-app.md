@@ -401,6 +401,14 @@ waiting. Every job carries its key, so one sent there and again from the screen
 is counted once. Nothing on that path may speak, buzz or beep. A phone whose
 battery manager kills background work sends on the next opening, as before.
 
+**THE BEEP COMES BEFORE THE SCREEN.** A scan the phone judges itself is sounded
+in the same breath: after the scan is on the disk, before the counts are written
+and the screen redrawn. Nothing may be awaited between the verdict and
+`beep()`; players are rewound when they FINISH (`beep-pool.ts`), because a
+rewind awaited at the scan is answered only after the redraw. A label only the
+office can judge gives a soft "heard" tick at once and its verdict's own sound
+after. Never play the ok beep before the verdict: it promises the box was taken.
+
 **THE PHONE RINGS FOR THREE THINGS** (`lib/factory/push-words.ts`): a job given
 to you, a quality verdict on a lot you mixed or will fill, and the supervisor's
 answer to something you sent. Never for your own press. `lib/factory/push.ts`

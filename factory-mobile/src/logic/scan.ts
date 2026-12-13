@@ -199,13 +199,20 @@ export function scanMoment(): ScanMoment {
   return { open: !!st.scan, route: st.route, res: st.scan?.res, feed: st.scan?.feed, lorryRes: st.lorry.res, half: st.lorry.half };
 }
 
-/** Every scan, read and then SOUNDED: the beep comes with the answer, from what the answer changed. */
+/**
+ * Every scan, read and then SOUNDED: the beep comes with the answer, from what
+ * the answer changed. What the phone judges by itself is answered before
+ * `readScan` first waits, so it is sounded there and then, ahead of the redraw.
+ */
 export async function doScan(code: string, manual?: boolean) {
   const before = scanMoment();
+  const reading = readScan(code, manual);
+  const now = scanTone(before, scanMoment());
+  if (now) beep(now);
   try {
-    await readScan(code, manual);
+    await reading;
   } finally {
-    const tone = scanTone(before, scanMoment());
+    const tone = now ? null : scanTone(before, scanMoment());
     if (tone) beep(tone);
   }
 }
@@ -228,6 +235,7 @@ export async function readScan(code: string, manual?: boolean) {
   if (box && (sc.purpose === "load" || sc.purpose === "home")) return scanBoxLabel(box);
   if (sc.purpose === "load" && st.flow?.task.order && !lotGiven(floor(), st.flow.task.order, code)) return allocateLot(code, manual);
   if (sc.purpose === "drum") {
+    beep("heard");
     try {
       const r = await call("drumLookup", code);
       if (r.ok) {
@@ -242,6 +250,7 @@ export async function readScan(code: string, manual?: boolean) {
     return;
   }
   if (sc.purpose === "badge") {
+    beep("heard");
     try {
       const r = await call("findBadge", code);
       const res: ScanResult = r.ok

@@ -181,14 +181,15 @@ export function ScanField({ onCode, style, label, keyName, button }: { onCode: (
 /* A buzz says how the scan went without the loader looking at the phone. An
    APK built before VIBRATE was in its manifest cannot buzz at all, and asking
    would throw — so it is checked once and skipped where it is missing. */
-let mayBuzz: Promise<boolean> | null = null;
+let mayBuzz: boolean | null = null;
 const BUZZ = { ok: [0, 70], warn: [0, 70, 90, 70], bad: [0, 450, 120, 450] };
 
 export function buzz(kind: keyof typeof BUZZ) {
   if (Platform.OS === "web") return void (globalThis as { navigator?: { vibrate?: (p: number[]) => void } }).navigator?.vibrate?.(BUZZ[kind]);
   if (Platform.OS !== "android") return Vibration.vibrate(BUZZ[kind]);
-  mayBuzz ??= PermissionsAndroid.check("android.permission.VIBRATE" as Permission).catch(() => false);
-  void mayBuzz.then((yes) => {
+  if (mayBuzz !== null) return void (mayBuzz && Vibration.vibrate(BUZZ[kind]));
+  void PermissionsAndroid.check("android.permission.VIBRATE" as Permission).catch(() => false).then((yes) => {
+    mayBuzz = yes;
     if (yes) Vibration.vibrate(BUZZ[kind]);
   });
 }
