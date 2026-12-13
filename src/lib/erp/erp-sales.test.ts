@@ -470,7 +470,8 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     assert.deepEqual(again[0].stickers.map((x) => x.label.sticker!.id), printed[0].stickers.map((x) => x.label.sticker!.id), "printed again: the same ids");
     assert.equal(a.stickers, undefined, "there is no \"Stickers are on\" to press any more");
     assert.ok((await mod("orders").forms!.edit(ctx, { status: "Ready", delivery: "Shree Paints", qty: "7", rate: "400", transport: "0" }, [], line.id)).ok);
-    const b = await billIt(ctx, [line.id], { invoiceNo: `MMI/26-27/${tag}`, invoiceDate: TODAY });
+    /* The T keeps it from ever being a bill of the number series: a tag of six digits (1 in 17) made the next Tally number follow it. */
+    const b = await billIt(ctx, [line.id], { invoiceNo: `MMI/26-27/T${tag}`, invoiceDate: TODAY });
     assert.ok(b.ok, b.ok ? "" : b.error);
     assert.ok(await onStickers(), "billed with the check still pending — still on the tab until it leaves");
   });

@@ -529,6 +529,18 @@ update published with the APK's code stamped in, so set
 permission) needs a new version and a new APK: an update cannot carry native
 code, and published under the old version it would load on a binary without it.
 
+### Making the Factory app ring
+
+The same Firebase setup as MBOS below, for a second app. In the SAME Firebase
+project: Your apps → Add app → Android, package **`in.mahek.factory`**, download
+its `google-services.json`, and store the whole file as the repository secret
+**`FACTORY_GOOGLE_SERVICES_JSON`**. Then give Expo the Google service account key
+for the `mahek-factory` project (`npx eas-cli@latest credentials -p android`
+from `factory-mobile/`). It takes a new APK. Without it the app works and does
+not ring, and the workflow's log carries a warning.
+
+**Deploy the server before releasing an APK** that calls a new op.
+
 ## Push notifications
 
 **Until this is done, no handset can receive a push.** Every notification the

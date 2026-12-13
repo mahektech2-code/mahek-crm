@@ -3,7 +3,7 @@
     "name": "Mahek Factory",
     "slug": "mahek-factory",
     "owner": "dasabhinaba34",
-    "version": "2.5.0",
+    "version": "3.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -21,6 +21,7 @@
         "android.permission.CAMERA",
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.VIBRATE",
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION"
       ],
@@ -74,6 +75,13 @@
           "locationWhenInUsePermission": "The Factory app checks you are at the transporter's godown before bills are marked reached.",
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": false
+        }
+      ],
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "color": "#5223E0"
         }
       ]
     ],

@@ -74,6 +74,25 @@ jobs:
           node -e "const f='app.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(f,'utf8'));j.expo.version='${{ inputs.version }}';j.expo.android.versionCode=100+Number('${{ github.run_number }}');j.expo.extra.site='${{ inputs.site }}';fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')"
           node -p "const e=require('./app.json').expo; e.version+' (code '+e.android.versionCode+') → '+e.extra.site"
 
+      # Ringing needs Firebase on Android, exactly as MBOS does (see that
+      # workflow). The file is the Firebase project's own for the package
+      # in.mahek.factory. Missing, the app still builds and works: the phone
+      # just does not ring.
+      - name: Give the build Firebase, so the phone can ring
+        working-directory: factory-mobile
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.FACTORY_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::warning::FACTORY_GOOGLE_SERVICES_JSON is not set. This APK cannot ring for new work. See DEPLOY.md, 'Making the Factory app ring'."
+            exit 0
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
+          node -e "const j=JSON.parse(require('fs').readFileSync('google-services.json','utf8'));if(!j.client?.some(c=>c.client_info?.android_client_info?.package_name==='in.mahek.factory'))process.exit(1)" \
+            || { echo "::error::FACTORY_GOOGLE_SERVICES_JSON is not a Firebase file for in.mahek.factory."; exit 1; }
+          node -e "const f='app.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(f,'utf8'));j.expo.android.googleServicesFile='./google-services.json';fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')"
+          echo "Firebase configured for this build."
+
       - name: Prebuild the native project
         working-directory: factory-mobile
         env:

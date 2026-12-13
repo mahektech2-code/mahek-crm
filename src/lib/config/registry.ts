@@ -6244,6 +6244,15 @@ export const SETTINGS = [
     default: "Shift A · 06:00–14:00",
   },
   {
+    key: "erp.factory.push",
+    type: "boolean",
+    category: "erp",
+    label: "Factory app · ring the phone",
+    description:
+      "Send a notification to a worker's Factory phone when a job is given to them, when quality approves or rejects a lot they mixed or will fill, and when the supervisor decides something they sent. Off, nothing is lost: the job is still on their list and the answer is still in the app — the phone just does not ring.",
+    default: true,
+  },
+  {
     key: "erp.factory.reachRadiusM",
     type: "integer",
     category: "erp",
@@ -8527,6 +8536,7 @@ export type Config = {
   "erp.drums.factoryDepartments": string;
   "erp.drums.inUseFrom": string;
   "erp.factory.shift": string;
+  "erp.factory.push": boolean;
   "erp.factory.reachRadiusM": number;
   "erp.factory.reachAccuracyM": number;
   "erp.factory.pinAccuracyM": number;
