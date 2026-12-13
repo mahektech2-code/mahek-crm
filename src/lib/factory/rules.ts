@@ -257,8 +257,7 @@ export function downCheck(d: Draft): string {
 /** "" when the step is complete; otherwise the one sentence that says what is missing. */
 export function stepCheck(db: FactoryData, t: Task, d: Draft, key: string): string {
   const L = (code: string | null | undefined) => (code ? db.lots[code] : undefined);
-  if (key === "identify") return t.proc === "mixing" ? (mixBatchesProblem(d.batches ?? t.batches ?? 1) ?? "") : "";
-  if (key === "identify" && t.proc === "filling") return fillCheck(db, d);
+  if (key === "identify") return t.proc === "mixing" ? (mixBatchesProblem(d.batches ?? t.batches ?? 1) ?? "") : t.proc === "filling" ? fillCheck(db, d) : "";
   if (key === "team") return !d.team.owner ? (t.proc === "filling" ? "Choose who is doing the refill" : "Choose who is in charge") : !d.team.op ? "Choose the machine operator" : "";
   if (key === "fbox") return "";
   if (key === "materials") {
@@ -714,8 +713,10 @@ export function emptyPackHere(db: Pick<FactoryData, "lots" | "loc">, pm: string)
 
 /**
  * "Is this correct?" — a filling is complete once its base liquid, product and
- * cans are chosen and the stock holds them. Empty cans are not scanned: the
- * oldest lot here is taken (`fifoCanLot`), so a missing one means none here.
+ * count are chosen and the tank holds that much. The empty cans are NOT checked
+ * here: the ERP draws them across every lot (and drums across every godown),
+ * so a count against the one oldest lot (`fifoCanLot`) would refuse a filling
+ * the ERP accepts.
  */
 export function fillCheck(db: Pick<FactoryData, "lots" | "sku">, d: Draft): string {
   const k = d.sku ? db.sku[d.sku] : undefined;
@@ -726,11 +727,6 @@ export function fillCheck(db: Pick<FactoryData, "lots" | "sku">, d: Draft): stri
   if (!s) return "Choose the base liquid again";
   if (!d.filled) return "Enter how many " + unit + " you are filling";
   if (d.filled * k.l > s.avail + 1e-9) return "Not enough base liquid — only " + nf(s.avail) + " L";
-  if (k.pm) {
-    const p = d.pm ? db.lots[d.pm] : undefined;
-    if (!p) return "No empty " + unit + " of this size here";
-    if (d.filled > p.avail) return "Not enough empty " + unit + " — only " + nf(p.avail);
-  }
   return "";
 }
 

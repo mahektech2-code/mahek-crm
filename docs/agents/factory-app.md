@@ -159,6 +159,16 @@ still carries and posts them, and `normalizeDraft` keeps reading `sfg`, `pm`,
 `rej`. An ERP refusal on a filling now points Fix it at `identify`. A screen
 change, so it reaches the floor with a Factory APK release.
 
+**THE STEPS ARE SHARED, THE SCREENS ARE NOT (Dec 2026).** `STEPS` is read by
+the web page, the phone app and the server, but the first version of the four
+steps drew them on the web only. The 2.7.0 phones showed "Empty boxes for
+packing" with nothing on it and sent fillings with no tank, which the ERP
+refused; it was put right over the air. A step added to `STEPS` needs its
+phone screen in the same change. `fillCheck` runs on "Is this correct?" and
+asks for the product, the tank, the count and enough base liquid. It does NOT
+count the empty cans: the ERP draws them across every lot, so a count against
+the one oldest lot would refuse a filling the ERP accepts.
+
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
 is boxed, and "Pack from this lot" opens New packing batch — the ERP's own
