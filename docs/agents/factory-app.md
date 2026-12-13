@@ -166,6 +166,12 @@ phone. The screens are `factory-mobile/src/screens/filling.tsx` now, and
 `src/steps.test.ts` there fails when a step has nothing to draw it. A filling
 left half done by that version is opened again on "Is this correct?", with the
 tank and the count filled in for the worker to confirm (`fillingDefaults`).
+The 2.7.0 phones got the same steps over the air on 13 December 2026.
+
+**A FILLING WITH NO TANK STOPS ON "IS THIS CORRECT?".** `fillCheck` asks for
+the product, the tank, the count and enough base liquid. It does NOT count the
+empty cans: the ERP draws them across every lot (drums across every godown),
+so a count against the one oldest lot would refuse a filling the ERP accepts.
 
 **A ROUNDED THING THAT LIGHTS UP ALWAYS HAS A BACKGROUND, LIT OR NOT.** On
 Android a `backgroundColor` added to a view that had none loses its

@@ -410,9 +410,10 @@ describe("filling and packing", () => {
     const d: Draft = { ...base, sfg: t.sfg! };
     assert.equal(fillCheck(data, { ...d, filled: null }), "Enter how many cans you are filling");
     assert.match(fillCheck(data, { ...d, filled: 1e7 }), /^Not enough base liquid/);
-    assert.equal(fillCheck(data, { ...d, pm: null }), "No empty cans of this size here");
+    assert.equal(fillCheck(data, { ...d, pm: null }), "", "the empty cans are the ERP's to count: it draws them from every lot, not the oldest alone");
     assert.equal(fillCheck(data, d), "");
     assert.equal(stepCheck(data, t, d, "identify"), "", "the step's check is the same");
+    assert.equal(stepCheck(data, t, base, "identify"), "Choose the base liquid", "a job with no tank stops here, not at the office");
     assert.equal(stepCheck(data, t, { ...d, team: { ...d.team, owner: null } }, "team"), "Choose who is doing the refill");
 
     /* Boxes for packing: worked out from the cans, the box's lot oldest first. */
