@@ -8,7 +8,7 @@ import { requireCapability } from "../access-control";
 import { calendarDate } from "../business-date";
 import { convertIfNowQualified } from "./lead-conversion-service";
 import { money } from "../format";
-import { notifyUser } from "../notify";
+import { notifyEvent } from "../notify-event";
 import { recomputeBuyingCycle } from "../recompute";
 import { err, okVoid, type Result } from "../result";
 
@@ -208,8 +208,7 @@ async function tellTheAuthor(
   decidedBy: { id: string; name: string },
   reason: string | null,
 ): Promise<void> {
-  const authorId = order.userId;
-  if (!authorId || authorId === decidedBy.id) return;
+  const authorId = order.userId && order.userId !== decidedBy.id ? order.userId : null;
 
   const [customer] = await db
     .select({ name: customers.name })
@@ -220,16 +219,25 @@ async function tellTheAuthor(
   const href = `/crm/customers/${order.customerId}`;
   const mbosHref = order.source === "mbos" ? "/orders" : null;
 
-  await notifyUser(
+  const send =
     reason === null
-      ? {
-          userId: authorId,
-          title: `Your order for ${who} was approved`,
-          body: `${decidedBy.name} approved it — ${value}.`,
-          href,
-          mbosHref,
-        }
-      : {
+      ? notifyEvent("orders.order.approved", {
+          message: { title: `Order for ${who} approved`, body: `${decidedBy.name} approved it — ${value}.`, href },
+          to: {
+            taker: authorId && {
+              userId: authorId,
+              title: `Your order for ${who} was approved`,
+              body: `${decidedBy.name} approved it — ${value}.`,
+              href,
+              mbosHref,
+            },
+          },
+          actorId: decidedBy.id,
+        })
+      : notifyEvent("orders.order.declined", {
+          message: { title: `Order for ${who} declined`, body: `${decidedBy.name} declined it — ${value}. Reason given: ${reason}`, kind: "warn", href },
+          to: {
+            taker: authorId && {
           userId: authorId,
           title: `Your order for ${who} was declined`,
           /* The ring-back sentence goes BEFORE the reason so the reason can
@@ -240,8 +248,11 @@ async function tellTheAuthor(
           kind: "warn",
           href,
           mbosHref,
-        },
-  ).catch(() => {
+            },
+          },
+          actorId: decidedBy.id,
+        });
+  await send.catch(() => {
     /* A bell that could not be written must not undo an order decision that
        already stands in the ledger. */
   });
@@ -466,12 +477,13 @@ export async function holdOrderForAccounts(orderId: string, reasonCode: string, 
   const res = await holdOrder(ctx.user.id, no, "accounts", reasonCode, note.trim(), opts.customerText?.trim() || null, undefined, { nextUpdateOn: lookAgain });
   if (!res.ok) return res;
   await db.insert(auditLog).values({ id: id("aud"), actorId: ctx.user.id, actorRole: ctx.authorisedBy, actorApp: ctx.authorisedIn, action: "order.hold", entityType: "order", entityId: orderId, afterState: { reason: reasonCode, note } as never });
-  if (order.userId)
-    await notifyUser({ userId: order.userId, title: `Order ${no} is on hold with Accounts`, body: note.trim(), kind: "warn", general: true }).catch(() => undefined);
   /* The sales manager on the account is told too: it is their customer's order waiting. */
   const [c] = await db.select({ sm: customers.salesManagerId }).from(customers).where(eq(customers.id, order.customerId));
-  if (c?.sm && c.sm !== order.userId)
-    await notifyUser({ userId: c.sm, title: `Order ${no} is on hold with Accounts`, body: note.trim(), kind: "warn", general: true }).catch(() => undefined);
+  await notifyEvent("orders.order.on_hold", {
+    message: { title: `Order ${no} is on hold with Accounts`, body: note.trim(), kind: "warn", general: true },
+    to: { taker: order.userId, salesManager: c?.sm },
+    actorId: ctx.user.id,
+  }).catch(() => undefined);
   return okVoid(`Order ${no} is on hold`);
 }
 

@@ -142,6 +142,7 @@ import {
   type LeaveCalendar,
 } from "../engines/leave";
 import { notifyUsers } from "../notify";
+import { notifyEvent } from "../notify-event";
 import {
   cleanTaskAnswers,
   expandTaskForm,
@@ -2813,21 +2814,26 @@ async function handleOrderChangeRequest(principal: MbosPrincipal, item: SyncItem
     });
   });
 
-  /* Whoever can decide it is told — the Accounts desk's managers. A request
+  /* Whoever can decide it is told — the Accounts desk's managers who hold Order
+     changes, the same narrowing order approvals use (an Accounts admin always,
+     a manager with no module rows, or one ticked for the screen). A request
      nobody hears about is one the salesman ends up ringing about anyway. */
-  const deciders = await db
-    .selectDistinct({ id: users.id })
-    .from(users)
-    .innerJoin(appAccess, eq(appAccess.userId, users.id))
-    .where(and(eq(appAccess.app, "accounts"), inArray(appAccess.role, ["manager", "admin"]), eq(users.active, true)));
-  await notifyUsers(
-    deciders.map((d) => ({
-      userId: d.id,
+  const deciders = (await db.execute(sql`
+    select distinct u.id from users u join app_access a on a.user_id = u.id and a.app = 'accounts'
+     where u.active and a.role in ('manager', 'admin')
+       and (a.role = 'admin'
+            or not exists (select 1 from app_module_access m where m.user_id = u.id and m.app = 'accounts')
+            or exists (select 1 from app_module_access m where m.user_id = u.id and m.app = 'accounts' and m.module = 'accounts.order-changes'))
+  `)) as unknown as { id: string }[];
+  await notifyEvent("orders.change.requested", {
+    message: {
       title: `Change requested on ${order.orderNo ?? "an approved order"}`,
       body: `${principal.user.name} asks to change ${label}: ${p.note}`,
       href: "/accounts/order-changes",
-    })),
-  ).catch(() => {});
+    },
+    to: { deciders: deciders.map((d) => d.id) },
+    actorId: principal.user.id,
+  }).catch(() => {});
 
   return { kind: "accepted", value: { serverId: item.entityId } };
 }

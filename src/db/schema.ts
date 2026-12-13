@@ -4705,6 +4705,23 @@ export const notifications = pgTable(
   ],
 );
 
+/**
+ * Who is told about what, as the Admin Console decided it — one row per kind
+ * of notification somebody has changed. A kind with no row tells whom the
+ * catalogue in `lib/notification-events` says, which is whom it told before
+ * the console could change it.
+ */
+export const notificationRules = pgTable("notification_rules", {
+  /** The catalogue's event key. */
+  eventKey: text("event_key").primaryKey(),
+  /** Slot key → told. A slot not named keeps the catalogue's default. */
+  slots: jsonb("slots").$type<Record<string, boolean>>().notNull().default({}),
+  /** People added on top of the slots: `ExtraAudience[]`. */
+  extras: jsonb("extras").$type<unknown[]>().notNull().default([]),
+  updatedById: text("updated_by_id").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /* ------------------------------------------------- founder inbox marks */
 
 /**

@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { erpOrderIntakeLines, erpOrderIntakes, erpOrderReviews, erpOrders, orders, products, users } from "@/db/schema";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
+import type { EventKey, SlotOf } from "@/lib/notification-events";
 import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import { erpId, nextNumber } from "./server";
 import { erpLink } from "./registry";
@@ -59,10 +60,19 @@ async function holdersOf(power: string): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-async function tell(userIds: (string | null | undefined)[], title: string, body: string, href: string, kind: "info" | "warn" = "info") {
-  const ids = [...new Set(userIds.filter((x): x is string => !!x))];
-  if (!ids.length) return;
-  await notifyUsers(ids.map((userId) => ({ userId, title, body, href, kind }))).catch(() => undefined);
+/** One event, the record's people in one slot; who is told beyond them is the Admin Console's. */
+async function tell<K extends EventKey>(
+  key: K,
+  slot: SlotOf<K>,
+  userIds: (string | null | undefined)[],
+  title: string,
+  body: string,
+  href: string,
+  kind: "info" | "warn" = "info",
+  actorId?: string | null,
+) {
+  const ids = [...new Set(userIds.filter((x): x is string => !!x && x !== actorId))];
+  await notifyEvent(key, { message: { title, body, href, kind }, to: { [slot]: ids } as never, actorId }).catch(() => undefined);
 }
 
 async function writeLines(tx: Tx, intakeId: string, lines: IntakeLineInput[]) {
@@ -345,8 +355,8 @@ export async function tellSameOrder(matchId: string, byUserId: string): Promise<
       left join users u on u.id = ${byUserId}
      where i.id = ${matchId}
   `)) as unknown as { toNo: number; takenById: string | null; party: string; byName: string | null }[];
-  if (!m || !m.takenById || m.takenById === byUserId) return;
-  await tell([m.takenById], `Same order not punched again · TO-${m.toNo}`, `${m.byName ?? "Someone"} tried to punch the same order for ${m.party} and chose not to create it.`, "/crm/my-orders");
+  if (!m) return;
+  await tell("erp.to.duplicate", "taker", [m.takenById], `Same order not punched again · TO-${m.toNo}`, `${m.byName ?? "Someone"} tried to punch the same order for ${m.party} and chose not to create it.`, "/crm/my-orders", "info", byUserId);
 }
 
 /** After a TO is opened inside somebody else's transaction: the checkers are told. */
@@ -356,7 +366,7 @@ export async function tellNewIntake(toNo: number): Promise<void> {
     .from(erpOrderIntakes)
     .where(eq(erpOrderIntakes.toNo, toNo));
   if (!i) return;
-  await tell(await accountsApproverIds(), `New order to approve · TO-${toNo}`, `${i.name}${i.source ? ` · ${i.source}` : ""}. Approve it in Accounts › Order approvals; approving makes the order number.`, ACCOUNTS_APPROVALS_HREF);
+  await tell("orders.to.new", "approvers", await accountsApproverIds(), `New order to approve · TO-${toNo}`, `${i.name}${i.source ? ` · ${i.source}` : ""}. Approve it in Accounts › Order approvals; approving makes the order number.`, ACCOUNTS_APPROVALS_HREF);
 }
 
 export const ACCOUNTS_APPROVALS_HREF = "/accounts/approvals";
@@ -533,7 +543,7 @@ async function afterOrderMade(orderNo: number, intake: Intake) {
   if (intake.inboxId) {
     await db.execute(sql`update erp_order_inbox set status = 'Converted', order_no = ${orderNo}, decided_at = now() where id = ${intake.inboxId} and status = 'New'`).catch(() => undefined);
   }
-  await tell([intake.takenById], `Order ${orderNo} made from TO-${intake.toNo}`, "Both checks are done. It is with Accounts for approval, and it can no longer be changed.", erpLink("orders", { f: "", fl: `Order ${orderNo}` }));
+  await tell("erp.to.order_made", "taker", [intake.takenById], `Order ${orderNo} made from TO-${intake.toNo}`, "Both checks are done. It is with Accounts for approval, and it can no longer be changed.", erpLink("orders", { f: "", fl: `Order ${orderNo}` }));
 }
 
 /** Sends a TO back to whoever took it, with the reason; both checks start again after their edit. */
@@ -546,7 +556,7 @@ export async function sendBackIntake(userId: string, id: string, note: string): 
     .update(erpOrderIntakes)
     .set({ status: "correction", correctionNote: note.trim(), correctionById: userId, correctionAt: new Date(), backOfficeById: null, backOfficeAt: null, productionById: null, productionAt: null, updatedAt: new Date(), updatedById: userId })
     .where(and(eq(erpOrderIntakes.id, id), eq(erpOrderIntakes.status, "open")));
-  await tellTaker(got.intake, userId, `TO-${got.intake.toNo} sent back by Accounts`, `Correct it and send it again. ${note.trim()}`, "warn");
+  await tellTaker("orders.to.sent_back", got.intake, userId, `TO-${got.intake.toNo} sent back by Accounts`, `Correct it and send it again. ${note.trim()}`, "warn");
   return okVoid(`TO-${got.intake.toNo} sent back to whoever took it`);
 }
 
@@ -560,7 +570,7 @@ export async function holdIntake(userId: string, id: string, reason: string, not
     .update(erpOrderIntakes)
     .set({ status: "hold", holdReason: reason.trim(), holdNote: note?.trim() || null, heldById: userId, heldAt: new Date(), updatedAt: new Date(), updatedById: userId })
     .where(eq(erpOrderIntakes.id, id));
-  await tellTaker(got.intake, userId, `TO-${got.intake.toNo} is on hold with Accounts`, `${reason}${note ? ` - ${note}` : ""}`, "warn");
+  await tellTaker("orders.to.on_hold", got.intake, userId, `TO-${got.intake.toNo} is on hold with Accounts`, `${reason}${note ? ` - ${note}` : ""}`, "warn");
   return okVoid(`TO-${got.intake.toNo} is on hold`);
 }
 
@@ -600,7 +610,7 @@ export async function cancelIntake(userId: string, id: string, reason: string): 
     const { recomputeBuyingCycle } = await import("@/lib/recompute");
     await recomputeBuyingCycle(got.intake.billingCustomerId).catch(() => undefined);
   }
-  if (got.intake.takenById && got.intake.takenById !== userId) await tell([got.intake.takenById], `TO-${got.intake.toNo} cancelled`, reason.trim(), erpLink("orderHub"), "warn");
+  await tell("erp.to.cancelled", "taker", [got.intake.takenById], `TO-${got.intake.toNo} cancelled`, reason.trim(), erpLink("orderHub"), "warn", userId);
   return okVoid(`TO-${got.intake.toNo} cancelled`);
 }
 
@@ -613,10 +623,12 @@ function takerLinks(intake: Pick<Intake, "origin">): { href: string; mbosHref: s
   return { href: erpLink("orderHub"), mbosHref: null };
 }
 
-async function tellTaker(intake: Intake, byUserId: string, title: string, body: string, kind: "info" | "warn" = "info") {
-  if (!intake.takenById || intake.takenById === byUserId) return;
+type TakerEvent = "orders.to.sent_back" | "orders.to.on_hold" | "orders.to.approved" | "orders.to.declined";
+
+async function tellTaker(key: TakerEvent, intake: Intake, byUserId: string, title: string, body: string, kind: "info" | "warn" = "info") {
   const { href, mbosHref } = takerLinks(intake);
-  await notifyUsers([{ userId: intake.takenById, title, body, href, mbosHref, kind }]).catch(() => undefined);
+  const taker = intake.takenById && intake.takenById !== byUserId ? intake.takenById : null;
+  await notifyEvent(key, { message: { title, body, href, mbosHref, kind }, to: { taker }, actorId: byUserId }).catch(() => undefined);
 }
 
 /** A line as Accounts may leave it: product, cans, rate, discount. Parties and godown are not theirs to change. */
@@ -736,8 +748,8 @@ export async function approveIntake(userId: string, id: string, edited: Approval
     await recomputeBuyingCycle(intake.billingCustomerId).catch(() => undefined);
   }
   const [party] = await db.execute(sql`select name from customers where id = ${intake.billingCustomerId}`) as unknown as { name: string }[];
-  await tellTaker(intake, userId, `Order ${orderNo} approved · was TO-${intake.toNo}`, `${party?.name ?? "The customer"}: Accounts approved it. It is with the Production Head for the MRP check.`);
-  await tell(await holdersOf("productionCheck"), `New order for the MRP check · Order ${orderNo}`, `${party?.name ?? "A customer"} · approved by Accounts.`, erpLink("mrpCheck"));
+  await tellTaker("orders.to.approved", intake, userId, `Order ${orderNo} approved · was TO-${intake.toNo}`, `${party?.name ?? "The customer"}: Accounts approved it. It is with the Production Head for the MRP check.`);
+  await tell("erp.order.mrp_check", "checkers", await holdersOf("productionCheck"), `New order for the MRP check · Order ${orderNo}`, `${party?.name ?? "A customer"} · approved by Accounts.`, erpLink("mrpCheck"));
   return ok({ orderNo, toNo: intake.toNo }, `Order ${orderNo} approved · it is with the Production Head for the MRP check`);
 }
 
@@ -776,7 +788,7 @@ export async function declineIntake(userId: string, id: string, reason: string):
     const { recomputeBuyingCycle } = await import("@/lib/recompute");
     await recomputeBuyingCycle(intake.billingCustomerId).catch(() => undefined);
   }
-  await tellTaker(intake, userId, `TO-${intake.toNo} declined by Accounts`, `You will need to ring the customer back. Reason given: ${reason.trim()}`, "warn");
+  await tellTaker("orders.to.declined", intake, userId, `TO-${intake.toNo} declined by Accounts`, `You will need to ring the customer back. Reason given: ${reason.trim()}`, "warn");
   return okVoid(`TO-${intake.toNo} declined`);
 }
 

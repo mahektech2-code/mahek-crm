@@ -2829,6 +2829,13 @@
       "when": 1796811469000,
       "tag": "0411_factory_push",
       "breakpoints": true
+    },
+    {
+      "idx": 405,
+      "version": "7",
+      "when": 1796897869000,
+      "tag": "0412_notification_rules",
+      "breakpoints": true
     }
   ]
 }

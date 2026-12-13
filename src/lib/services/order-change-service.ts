@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { auditLog, orderChangeRequests, orders, type OrderLine } from "@/db/schema";
 import { requireCapability } from "../access-control";
 import { money } from "../format";
-import { notifyUser } from "../notify";
+import { notifyEvent } from "../notify-event";
 import { err, okVoid, type Result } from "../result";
 
 /* ---------------------------------------------------------------------------
@@ -169,8 +169,7 @@ export async function decideOrderChange(
   if (raced) return err("Somebody else decided that request a moment ago.", "conflict");
   if (moved) return err(`Order ${order.orderNo ?? ""} moved on while this was being decided, so it was not changed.`, "conflict");
 
-  await notifyUser({
-    userId: request.requestedById,
+  const changeMessage = {
     kind: decision === "accept" ? "info" : "warn",
     title:
       decision === "accept"
@@ -184,6 +183,10 @@ export async function decideOrderChange(
     /* The orders screen on the handset is where the request and its answer
        are drawn against the order itself. */
     mbosHref: "/orders",
+  } as const;
+  await notifyEvent(decision === "accept" ? "orders.change.accepted" : "orders.change.declined", {
+    message: changeMessage,
+    to: { requester: request.requestedById },
   }).catch(() => {});
 
   return okVoid(decision === "accept" ? "Change accepted — the order is updated" : "Change declined");
