@@ -10,7 +10,7 @@ import { db } from "@/db";
 import { auditLog, customers, users } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
 import { requireCapability } from "@/lib/access-control";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import { leadRow } from "@/lib/services/lead-service";
@@ -207,33 +207,43 @@ async function assignOne(
 
   /* The new owner is told, and the old one — a lead that leaves a book silently
      reads as a bug in the list. Never able to fail the assignment. */
-  if (target && target.id !== ctx.user.id) {
-    await notifyUser({
-      userId: target.id,
-      title: `A lead was assigned to you: ${lead.name}`,
-      body: `${ctx.user.name} put it on your calling desk.`,
-      kind: "info",
-      /* Where it will actually be for THEM: a person with no Calling desk is
-         sent to the record, and a handset-only person to no web route at all. */
-      ...(target.place === "desk"
-        ? { href: `/crm/leads/calling-desk/${lead.id}` }
-        : target.place === "crm"
-          ? { href: `/crm/leads/${lead.id}` }
-          : { mbosHref: "/notifications" }),
-    }).catch(() => {});
-  }
-  if (lead.ownerId && lead.ownerId !== ctx.user.id && lead.ownerId !== (target?.id ?? null)) {
-    await notifyUser({
-      userId: lead.ownerId,
-      title: `${lead.name} was moved`,
-      body: target
-        ? `${ctx.user.name} reassigned it to ${target.name}.`
-        : `${ctx.user.name} took it off your desk. It is unassigned for now.`,
+  await notifyEvent("leads.lead.assigned", {
+    message: {
+      title: `${lead.name} was assigned`,
+      body: target ? `${ctx.user.name} assigned it to ${target.name}.` : `${ctx.user.name} took it off its desk. It is unassigned for now.`,
       kind: "info",
       href: `/crm/leads/${lead.id}`,
-      mbosHref: "/notifications",
-    }).catch(() => {});
-  }
+    },
+    to: {
+      newOwner: target &&
+        target.id !== ctx.user.id && {
+          userId: target.id,
+          title: `A lead was assigned to you: ${lead.name}`,
+          body: `${ctx.user.name} put it on your calling desk.`,
+          kind: "info",
+          /* Where it will actually be for THEM: a person with no Calling desk is
+             sent to the record, and a handset-only person to no web route at all. */
+          ...(target.place === "desk"
+            ? { href: `/crm/leads/calling-desk/${lead.id}` }
+            : target.place === "crm"
+              ? { href: `/crm/leads/${lead.id}` }
+              : { mbosHref: "/notifications" }),
+        },
+      previousOwner: lead.ownerId &&
+        lead.ownerId !== ctx.user.id &&
+        lead.ownerId !== (target?.id ?? null) && {
+          userId: lead.ownerId,
+          title: `${lead.name} was moved`,
+          body: target
+            ? `${ctx.user.name} reassigned it to ${target.name}.`
+            : `${ctx.user.name} took it off your desk. It is unassigned for now.`,
+          kind: "info",
+          href: `/crm/leads/${lead.id}`,
+          mbosHref: "/notifications",
+        },
+    },
+    actorId: ctx.user.id,
+  }).catch(() => {});
 
   return { ok: true, changed: true, leadName: lead.name, notice };
 }

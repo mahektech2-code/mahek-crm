@@ -11,7 +11,7 @@ import { listUserApps } from "@/lib/access";
 import { getConfig, updateSettings } from "@/lib/config/store";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, ok, type Result } from "@/lib/result";
 import { createTask } from "@/lib/actions/tasks";
@@ -393,7 +393,11 @@ export async function undoSuggestion(id: string): Promise<Result> {
       await db.insert(auditLog).values({ id: newId("aud"), actorId: who.user.id, action: "task.deleted", entityType: "task", entityId: s.taskId, afterState: { title: t.title, assigneeId: t.assigneeId, reason: "meeting suggestion undone" } as never });
       await db.delete(tasks).where(eq(tasks.id, s.taskId));
       if (t.assigneeId !== who.user.id) {
-        await notifyUsers([{ userId: t.assigneeId, title: `${firstName(who.user.name)} took back a task`, body: t.title, href: "/tasks" }]);
+        await notifyEvent("tasks.task.taken_back", {
+          message: { title: `${firstName(who.user.name)} took back a task`, body: t.title, href: "/tasks" },
+          to: { assignee: t.assigneeId },
+          actorId: who.user.id,
+        });
       }
     }
   }

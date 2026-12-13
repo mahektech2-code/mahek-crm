@@ -17,7 +17,8 @@ import { CRM_EVENT, writeTimelineEvents } from "@/lib/timeline";
 import { getConfig } from "@/lib/config/store";
 import { err, ok, okVoid, type Result } from "@/lib/result";
 import { realignNotice, realignVerifierSeats } from "@/lib/services/lead-verifier";
-import { notifyUsers, type NotifyEntry } from "@/lib/notify";
+import type { NotifyEntry } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import type { AccountManagerChange } from "@/lib/actions/account-manager";
 
 /* ---------------------------------------------------------------------------
@@ -544,7 +545,8 @@ export async function applyAccountManagerChange(
      * accounts is told for the same reason in reverse — a book that shrinks
      * silently reads as a bug in the queue.
      */
-    const notes: NotifyEntry[] = [];
+    const gainers: NotifyEntry[] = [];
+    const losers: NotifyEntry[] = [];
     const plural = (n: number) => `${n} account${n === 1 ? "" : "s"}`;
     /*
      * Which reason to tell somebody about. A person can gain accounts through
@@ -564,7 +566,7 @@ export async function applyAccountManagerChange(
       .filter(Boolean)
       .join(" · ");
     for (const [userId, count] of gained) {
-      notes.push({
+      gainers.push({
         userId,
         title: "Accounts assigned to you",
         body: `${actor.name} moved ${plural(count)} to you — ${reasonSentence}${noteSentence ? `: ${noteSentence}` : ""}`,
@@ -576,7 +578,7 @@ export async function applyAccountManagerChange(
     }
     for (const [userId, count] of lost) {
       if (gained.has(userId)) continue; // net-unchanged: do not tell them twice
-      notes.push({
+      losers.push({
         userId,
         title: "Accounts moved from you",
         body: `${actor.name} moved ${plural(count)} to somebody else — ${reasonSentence}`,
@@ -586,7 +588,17 @@ export async function applyAccountManagerChange(
         mbosHref: "/customers",
       });
     }
-    if (notes.length) await notifyUsers(notes);
+    await notifyEvent("customers.account_manager.changed", {
+      message: {
+        title: "Accounts reassigned",
+        body: `${actor.name} reassigned accounts — ${reasonSentence}${noteSentence ? `: ${noteSentence}` : ""}`,
+        kind: "info",
+        href: "/crm/customers",
+        mbosHref: "/customers",
+      },
+      to: { gained: gainers, lost: losers },
+      actorId: actor.userId,
+    });
 
     try {
       revalidatePath("/crm/customers");

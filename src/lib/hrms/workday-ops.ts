@@ -11,7 +11,7 @@ import { closeFromBreak, endSession, openSession, phaseOf, startSession, type Wo
 import { approvedSpans, forgetLock, mirrorPatch, sessionsOf, settledToday } from "./services/workday";
 import { metresBetween, nowHM } from "./time";
 import { managerUserIdsOf, powerHolderUserIds, usersOfEmployees } from "./services/notify";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { hrmsLink } from "./registry";
 
 /* ---------------------------------------------------------------------------
@@ -194,9 +194,15 @@ async function raiseClaim(ctx: HrmsContext, row: HrmsAttendance, kind: "auto_bre
 
 /** Tell whoever manages this person (the org chart's manager, else HR). */
 async function tellManagers(ctx: HrmsContext, employeeId: string, msg: { title: string; body: string; href: string }) {
-  let ids = await managerUserIdsOf(employeeId);
-  if (!ids.length) ids = await powerHolderUserIds("editAtt");
-  await notifyUsers(ids.filter((id) => id !== ctx.user.id).map((userId) => ({ userId, ...msg, kind: "warn" })));
+  const notMe = (ids: string[]) => ids.filter((id) => id !== ctx.user.id);
+  const managers = await managerUserIdsOf(employeeId);
+  /* HR only stands in for a manager the chart does not name. */
+  const hr = managers.length ? [] : await powerHolderUserIds("editAtt");
+  await notifyEvent("hrms.workday.claim_raised", {
+    message: { ...msg, kind: "warn" },
+    to: { managers: notMe(managers), attendanceEditors: notMe(hr) },
+    actorId: ctx.user.id,
+  });
 }
 
 /** The claimant's own pending claim, corrected: what they were doing. The span is the clock's and stays. */
@@ -244,15 +250,16 @@ export async function decideClaim(ctx: HrmsContext, id: string, approve: boolean
   }
   await hrmsAudit(ctx, approve ? "hrms.workday.claimApprove" : "hrms.workday.claimDecline", "hrms_workday_claims", id, null, { note: note.trim() || null });
   const people = await usersOfEmployees([c.employeeId]);
-  await notifyUsers(
-    people.map((userId) => ({
-      userId,
+  await notifyEvent("hrms.workday.claim_decided", {
+    message: {
       title: approve ? "Counted as work" : "Kept as a break",
       body: `${hhmm(c.fromAt.getTime())}–${hhmm(c.toAt.getTime())} on ${c.date}${approve ? " now counts as work." : `: ${note.trim()}`} — ${first(ctx.employee?.name ?? ctx.user.name)}`,
       href: hrmsLink("attendance"),
       kind: approve ? "success" : "warn",
-    })),
-  );
+    },
+    to: { claimant: people },
+    actorId: ctx.user.id,
+  });
   return okVoid(approve ? "Counted as work" : "Kept as a break");
 }
 

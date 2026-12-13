@@ -5,7 +5,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, mbosLeadValidations } from "@/db/schema";
 import { assertCustomerInScope } from "@/lib/access-control";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { advanceLeadStage } from "@/lib/actions/leads";
@@ -157,13 +157,26 @@ export async function settleProspectRequest(
       })
       .where(eq(customers.id, customerId));
 
-    if (req.byId && req.byId !== ctx.user.id) {
-      await notifyUser({
-        userId: req.byId,
-        title: `${lead.name} is a Prospect`,
-        body: `${ctx.user.name} verified your request and confirmed ${lead.name} as a Prospect. It is with them for qualification now.`,
-        kind: "info",
-        href: `/crm/leads/calling-desk/${customerId}`,
+    {
+      const href = `/crm/leads/calling-desk/${customerId}`;
+      await notifyEvent("leads.prospect_request.verified", {
+        message: {
+          title: `${lead.name} is a Prospect`,
+          body: `${ctx.user.name} verified the request and confirmed ${lead.name} as a Prospect. It is with them for qualification now.`,
+          kind: "info",
+          href,
+        },
+        to: {
+          requester: req.byId &&
+            req.byId !== ctx.user.id && {
+              userId: req.byId,
+              title: `${lead.name} is a Prospect`,
+              body: `${ctx.user.name} verified your request and confirmed ${lead.name} as a Prospect. It is with them for qualification now.`,
+              kind: "info",
+              href,
+            },
+        },
+        actorId: ctx.user.id,
       });
     }
 

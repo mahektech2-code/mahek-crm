@@ -560,19 +560,24 @@ async function payMany(ctx: HrmsContext, list: HrmsSalary[], utr: string, paidOn
       .select({ id: users.id, employeeId: users.employeeId })
       .from(users)
       .where(and(inArray(users.employeeId, paid.map((s) => s.employeeId)), eq(users.active, true)));
-    await tell(
-      paid.flatMap((s) =>
-        accounts
-          .filter((u) => u.employeeId === s.employeeId)
-          .map((u) => ({
-            userId: u.id,
-            title: `Your ${monLabel(s.month)} payslip is ready`,
-            body: `${money(s.inHandPaise)} paid on ${fdLong(paidOn)} · UTR ${utr}`,
-            kind: "success",
-            href: hrmsLink("payroll", { open: s.id }),
-          })),
-      ),
-    );
+    /* Each person hears their own figure; anybody a rule adds hears only that salaries went out. */
+    await tell("hrms.salary.paid", {
+      message: { title: "Salaries paid", body: `${paid.length} ${paid.length === 1 ? "salary" : "salaries"} marked paid on ${fdLong(paidOn)} · UTR ${utr}`, kind: "success", href: hrmsLink("payroll") },
+      to: {
+        employee: paid.flatMap((s) =>
+          accounts
+            .filter((u) => u.employeeId === s.employeeId)
+            .map((u) => ({
+              userId: u.id,
+              title: `Your ${monLabel(s.month)} payslip is ready`,
+              body: `${money(s.inHandPaise)} paid on ${fdLong(paidOn)} · UTR ${utr}`,
+              kind: "success",
+              href: hrmsLink("payroll", { open: s.id }),
+            })),
+        ),
+      },
+      actorId: ctx.user.id,
+    });
   }
   return paid;
 }

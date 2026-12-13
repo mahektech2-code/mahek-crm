@@ -10,7 +10,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { auditLog, customers } from "@/db/schema";
 import { requireCapability } from "@/lib/access-control";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import { qualificationAccess } from "@/lib/lead-qualification-access";
 import { handBackAfterReview, settleQualificationState } from "@/lib/services/lead-qualification-flow-service";
@@ -351,33 +351,50 @@ export async function reviewLeadQualification(
        the moment their next action becomes "Request the sample", and a next
        action nobody is told about is a list nobody opens. */
     await handBackAfterReview(customerId, verdict, note, ctx.user.id);
-    if (salesman && salesman !== ctx.user.id) {
-      await notifyUser({
-        userId: salesman,
-        title: blockedNow
-          ? verdict === "incomplete"
-            ? `${row.name}: qualification marked incomplete`
-            : `${row.name}: a clarification is wanted`
-          : `${row.name}: qualification verified`,
-        body: blockedNow
-          ? `${note} — the lead is held at qualification until your sales manager looks again.`
-          : "Your sales manager has verified the qualification. You can request the sample.",
-        kind: blockedNow ? "warn" : "info",
-        /* The CHECKLIST rather than the record, which is the convention's
-           `/crm/customers/<id>` one rung less precise. The note is the point of
-           the bell and this is the screen that quotes it — landing him on the
-           record would make him find his own way to the thing he was just told
-           about. `/crm` because the two lead workspaces draw the same screen
-           and a notification has no workspace to ask. */
-        href: `/crm/leads/${customerId}/qualify`,
-        /*
-         * NO `mbosHref`, deliberately. The obvious guess is `/rejections`, and
-         * it would be wrong for the same reason a declined order carries none:
-         * that screen renders the handset's own OUTBOX — records refused before
-         * they were ever stored — and this lead synced perfectly well. A null
-         * falls through to `/notifications`, which carries the note in the body
-         * and is the honest default.
-         */
+    {
+      const title = blockedNow
+        ? verdict === "incomplete"
+          ? `${row.name}: qualification marked incomplete`
+          : `${row.name}: a clarification is wanted`
+        : `${row.name}: qualification verified`;
+      const kind = blockedNow ? "warn" : "info";
+      /* The CHECKLIST rather than the record, which is the convention's
+         `/crm/customers/<id>` one rung less precise. The note is the point of
+         the bell and this is the screen that quotes it — landing him on the
+         record would make him find his own way to the thing he was just told
+         about. `/crm` because the two lead workspaces draw the same screen
+         and a notification has no workspace to ask. */
+      const href = `/crm/leads/${customerId}/qualify`;
+      /*
+       * NO `mbosHref`, deliberately. The obvious guess is `/rejections`, and
+       * it would be wrong for the same reason a declined order carries none:
+       * that screen renders the handset's own OUTBOX — records refused before
+       * they were ever stored — and this lead synced perfectly well. A null
+       * falls through to `/notifications`, which carries the note in the body
+       * and is the honest default.
+       */
+      await notifyEvent("leads.qualification.reviewed", {
+        message: {
+          title,
+          body: blockedNow
+            ? `${note} — the lead is held at qualification until the sales manager looks again.`
+            : "The sales manager has verified the qualification. The sample can be requested.",
+          kind,
+          href,
+        },
+        to: {
+          salesman: salesman &&
+            salesman !== ctx.user.id && {
+              userId: salesman,
+              title,
+              body: blockedNow
+                ? `${note} — the lead is held at qualification until your sales manager looks again.`
+                : "Your sales manager has verified the qualification. You can request the sample.",
+              kind,
+              href,
+            },
+        },
+        actorId: ctx.user.id,
       });
     }
 

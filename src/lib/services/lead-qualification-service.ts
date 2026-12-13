@@ -10,7 +10,8 @@ import {
 import { getConfig } from "../config/store";
 import { calendarDate, nextWorkingDay, type BusinessDate } from "../business-date";
 import { MBOS_EVENT, writeTimelineEvent } from "../timeline";
-import { notifyUser } from "../notify";
+import type { EventKey, SlotOf } from "../notification-events";
+import { notifyEvent } from "../notify-event";
 import { fieldRouteFor } from "./lead-verifier";
 
 /* ---------------------------------------------------------------------------
@@ -57,29 +58,29 @@ export async function lineManagerFor(userId: string): Promise<string | null> {
 }
 
 /**
- * One person, told.
- *
- * Through `notifyUser`, which writes the row AND sends the push — this used to
- * do both by hand, and main has since made that one function with delivery
- * receipts behind it. A second copy would have gone on sending pushes nothing
- * tracked.
+ * One person, told — through the event catalogue, like every notification.
  *
  * `mbosHref` is separate from `href` on purpose: the bell in MahekOne and a tap
  * on a handset open different sets of screens, and `/sales/leads` is a page a
  * field salesman has no app to open.
+ *
+ * `own` is the person's own wording where it says "you"; `title`/`body` are
+ * what anybody a rule adds reads.
  */
-async function tell(
+async function tell<K extends EventKey>(
+  key: K,
+  slot: SlotOf<K>,
   userId: string,
   title: string,
   body: string,
   href?: string,
   mbosHref?: string,
+  own?: { title: string; body: string },
 ) {
-  await notifyUser({
-    userId,
-    title,
-    body,
-    ...(href ? { href, mbosHref: mbosHref ?? null } : { mbosHref: mbosHref ?? "/notifications" }),
+  const where = href ? { href, mbosHref: mbosHref ?? null } : { mbosHref: mbosHref ?? "/notifications" };
+  await notifyEvent(key, {
+    message: { title, body, ...where },
+    to: { [slot]: own ? { userId, ...own, ...where } : userId } as never,
   }).catch(() => {});
 }
 
@@ -149,6 +150,8 @@ export async function qualifyLead(
       .limit(1);
     if (salesman?.reportsToId) {
       await tell(
+        "leads.prospect.no_lead_manager",
+        "reportsTo",
         salesman.reportsToId,
         "A Prospect has no Lead Manager",
         fieldRoute.kind === "refuse"
@@ -191,11 +194,17 @@ export async function qualifyLead(
   const taskId = await raiseValidationTask(customerId, leadManagerId, customerName);
 
   await tell(
+    "leads.prospect.lead_manager_seated",
+    "leadManager",
     leadManagerId,
-    "You are running a new Prospect",
-    `${customerName} was qualified in the field and is yours to convert. There is a validation call on your list for the next working day.`,
+    "A new Prospect has a Lead Manager",
+    `${customerName} was qualified in the field and has a Lead Manager to convert it, with a validation call for the next working day.`,
     "/sales/leads",
     "/tasks",
+    {
+      title: "You are running a new Prospect",
+      body: `${customerName} was qualified in the field and is yours to convert. There is a validation call on your list for the next working day.`,
+    },
   );
 
   return { leadManagerId, taskId, assigned: true };

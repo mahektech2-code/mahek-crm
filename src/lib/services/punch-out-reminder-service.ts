@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { getConfig } from "../config/store";
 import { today } from "../recompute";
 import { remindersDue } from "../engines/punch-out-reminders";
-import { notifyUsers } from "../notify";
+import { notifyEvent } from "../notify-event";
 
 /**
  * Telling a salesman still punched in at the end of the day to punch out.
@@ -15,7 +15,7 @@ import { notifyUsers } from "../notify";
  * that reaches somebody who has put the phone in his pocket.
  *
  * IT IS AN ORDINARY NOTIFICATION. Every message the field gets from MahekOne is
- * a row in `notifications` plus a push, through `notifyUsers`, and this is no
+ * a row in `notifications` plus a push, through `notifyEvent`, and this is no
  * different: it is on the bell in the app whether or not the push arrives, and
  * the office can see it was sent.
  *
@@ -58,20 +58,28 @@ export async function sendPunchOutReminders(): Promise<{ recordsAffected: number
 
   if (!claimed.length) return { recordsAffected: 0, detail: `reminder ${due}: nobody still punched in` };
 
-  await notifyUsers(
-    claimed.map((r) => ({
-      userId: r.userId,
+  await notifyEvent("field.punch_out.reminder", {
+    message: {
       kind: due === 1 ? "info" : "warn",
-      title: due === 1 ? "Still punched in" : "You have not punched out yet",
-      body:
-        due === 1
-          ? "Done for the day? Punch out so your hours stop here. Tap to take the photo."
-          : "If you are done, punch out now. Otherwise the system closes your day tonight at 0 km. You can still photograph the meter tomorrow morning, before you ride, to get today’s km counted.",
-      /* Through Home's own punch-out, so the photo and the meter reading are
-         asked for exactly as they are from the button. */
+      title: "Still punched in",
+      body: `${claimed.length} ${claimed.length === 1 ? "person is" : "people are"} still punched in after the punch-out hour (reminder ${due}).`,
       mbosHref: "/home?punchOut=1",
-    })),
-  );
+    },
+    to: {
+      salesmen: claimed.map((r) => ({
+        userId: r.userId,
+        kind: due === 1 ? "info" : "warn",
+        title: due === 1 ? "Still punched in" : "You have not punched out yet",
+        body:
+          due === 1
+            ? "Done for the day? Punch out so your hours stop here. Tap to take the photo."
+            : "If you are done, punch out now. Otherwise the system closes your day tonight at 0 km. You can still photograph the meter tomorrow morning, before you ride, to get today’s km counted.",
+        /* Through Home's own punch-out, so the photo and the meter reading are
+           asked for exactly as they are from the button. */
+        mbosHref: "/home?punchOut=1",
+      })),
+    },
+  });
 
   return { recordsAffected: claimed.length, detail: `reminder ${due} sent to ${claimed.length}` };
 }

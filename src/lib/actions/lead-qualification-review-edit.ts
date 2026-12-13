@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
 import { auditLog } from "@/db/schema";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import { qualificationAccess } from "@/lib/lead-qualification-access";
 import { QUALIFICATION_ANSWER_KEYS } from "@/lib/engines/lead-gates";
@@ -212,13 +212,23 @@ export async function saveQualificationReviewEdits(
       });
 
       /* Told, after the write, and never able to fail it. Field NAMES only. */
-      if (before.ownerId && before.ownerId !== ctx.user.id) {
-        await notifyUser({
-          userId: before.ownerId,
-          title: `${before.name}: your sales manager changed ${changes.length} answer${changes.length === 1 ? "" : "s"}`,
-          body: `${changes.map((c) => c.label).join(", ")} — changed while reviewing the qualification.`,
-          kind: "info",
-          href: `/crm/leads/${customerId}/review`,
+      {
+        const body = `${changes.map((c) => c.label).join(", ")} — changed while reviewing the qualification.`;
+        const href = `/crm/leads/${customerId}/review`;
+        const answers = `${changes.length} answer${changes.length === 1 ? "" : "s"}`;
+        await notifyEvent("leads.qualification.answers_changed", {
+          message: { title: `${before.name}: the sales manager changed ${answers}`, body, kind: "info", href },
+          to: {
+            owner: before.ownerId &&
+              before.ownerId !== ctx.user.id && {
+                userId: before.ownerId,
+                title: `${before.name}: your sales manager changed ${answers}`,
+                body,
+                kind: "info",
+                href,
+              },
+          },
+          actorId: ctx.user.id,
         }).catch(() => {});
       }
     }

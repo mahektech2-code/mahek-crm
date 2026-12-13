@@ -7,7 +7,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { auditLog, customers } from "@/db/schema";
 import { requireCapability } from "@/lib/access-control";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import { today } from "@/lib/recompute";
 import { gateTo } from "@/lib/engines/lead-gates";
@@ -255,15 +255,16 @@ export async function returnProspectForCorrection(input: z.input<typeof returnSc
       });
     });
 
-    if (owner && owner !== ctx.user.id) {
-      await notifyUser({
-        userId: owner,
+    await notifyEvent("leads.prospect_review.returned", {
+      message: {
         title: `${lead.name}: returned for correction`,
         body: `${note} — correct it and send it back for review.`,
         kind: "warn",
         href: `/crm/leads/${customerId}/review`,
-      }).catch(() => {});
-    }
+      },
+      to: { owner: owner && owner !== ctx.user.id ? owner : null },
+      actorId: ctx.user.id,
+    }).catch(() => {});
     refresh(customerId);
     return ok(null, "Returned for correction with your reason. Every answer is kept.");
   } catch (e) {
@@ -329,15 +330,16 @@ export async function resubmitProspectForReview(customerId: string): Promise<Res
         afterState: { resubmitted: true },
       });
     });
-    if (verifier && verifier !== ctx.user.id) {
-      await notifyUser({
-        userId: verifier,
+    await notifyEvent("leads.prospect_review.resubmitted", {
+      message: {
         title: `${lead.name} is ready to review`,
         body: `${ctx.user.name} corrected and resubmitted ${lead.name}. Read every Suspect and Prospect answer, then confirm it or return it.`,
         kind: "info",
         href: `/crm/leads/${customerId}/review`,
-      }).catch(() => {});
-    }
+      },
+      to: { verifier: verifier && verifier !== ctx.user.id ? verifier : null },
+      actorId: ctx.user.id,
+    }).catch(() => {});
     refresh(customerId);
     return ok(null, "Sent back to the verifier for review.");
   } catch (e) {

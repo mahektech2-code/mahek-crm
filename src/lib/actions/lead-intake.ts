@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { auditLog, customerDistributors, customers, notifications, products, users } from "@/db/schema";
+import { auditLog, customerDistributors, customers, products, users } from "@/db/schema";
+import { notifyEvent } from "@/lib/notify-event";
 import { canFor, requireCapability } from "@/lib/access-control";
 import { canOpenModule } from "@/lib/access";
 import { approverFor, deskVerifierForCreator, orgModeOn, seatForNewLead } from "@/lib/services/lead-verifier";
@@ -708,43 +709,36 @@ export async function captureLead(
      * unable to fail it — a lead is never lost to a notification. Nobody is
      * told what they just did themselves.
      */
-    const told = new Set<string>();
-    for (const [userId, title, body] of [
-      [
-        v.ownerId,
-        `A lead was raised for you: ${v.name}`,
-        `${v.city}${v.contactPerson ? ` — ${v.contactPerson}` : ""}. Raised from ${v.source}.`,
-      ],
-      [
-        v.nextAction?.ownerId,
-        `Next action on ${v.name}`,
-        v.nextAction ? `${v.nextAction.action} — due ${v.nextAction.date}.` : "",
-      ],
-    ] as const) {
-      if (!userId || userId === ctx.user.id || told.has(userId)) continue;
-      told.add(userId);
-      await db
-        .insert(notifications)
-        .values({
-          id: gen("ntf"),
-          userId,
-          title,
-          body,
-          kind: "info",
-          /* A lead raised from the CRM is worked from the Calling Desk's own
-             record — the screen with Call 1/2/3 and the Prospect gate on it —
-             not the shared lead record `/sales/leads/[id]` answers to.
-             Sending a CRM-only telecaller there would land on a screen behind
-             an app grant they may not hold, or the wrong record entirely.
-             Every other caller of this function (sales' own intake, bulk
-             import, an enquiry conversion) sends no `workspace` and keeps
-             exactly the link it always got. */
-          href:
-            v.workspace === "crm"
-              ? `/crm/leads/calling-desk/${customerId}`
-              : `/sales/leads/${customerId}`,
-        })
-        .catch(() => {});
+    {
+      /* A lead raised from the CRM is worked from the Calling Desk's own
+         record — the screen with Call 1/2/3 and the Prospect gate on it —
+         not the shared lead record `/sales/leads/[id]` answers to.
+         Sending a CRM-only telecaller there would land on a screen behind
+         an app grant they may not hold, or the wrong record entirely.
+         Every other caller of this function (sales' own intake, bulk
+         import, an enquiry conversion) sends no `workspace` and keeps
+         exactly the link it always got. */
+      const href = v.workspace === "crm" ? `/crm/leads/calling-desk/${customerId}` : `/sales/leads/${customerId}`;
+      const where = `${v.city}${v.contactPerson ? ` — ${v.contactPerson}` : ""}. Raised from ${v.source}.`;
+      const notMe = (userId: string | null | undefined) => (userId && userId !== ctx.user.id ? userId : null);
+      const owner = notMe(v.ownerId);
+      const nextOwner = notMe(v.nextAction?.ownerId);
+      /* Somebody in both seats hears the first, as they always did. */
+      await notifyEvent("leads.lead.raised", {
+        message: { title: `A lead was raised: ${v.name}`, body: where, kind: "info", href },
+        to: {
+          owner: owner && { userId: owner, title: `A lead was raised for you: ${v.name}`, body: where, kind: "info", href },
+          nextActionOwner: nextOwner &&
+            v.nextAction && {
+              userId: nextOwner,
+              title: `Next action on ${v.name}`,
+              body: `${v.nextAction.action} — due ${v.nextAction.date}.`,
+              kind: "info",
+              href,
+            },
+        },
+        actorId: ctx.user.id,
+      }).catch(() => {});
     }
 
     if (v.fromEnquiry) {

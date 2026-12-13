@@ -11,6 +11,7 @@ import {
   mbosTasks,
   mbosVisits,
   orders,
+  users,
 } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { addDays, APP_TIMEZONE } from "@/lib/business-date";
@@ -28,7 +29,8 @@ import { recomputeAttendanceVerdicts } from "@/lib/services/attendance-verdict-s
 import { recomputeHomeTime } from "@/lib/services/home-time-service";
 import { recomputeSalesPerformance } from "@/lib/services/performance-service";
 import { isLeadDead } from "@/lib/services/lead-dead-service";
-import { notifyUsers } from "./notify";
+import { notifyEvent } from "./notify-event";
+import { lineManagerFor } from "./services/lead-qualification-service";
 import { tombstoneLeadFor } from "./services/lead-tombstone";
 import { collectPushReceipts, prunePushFailures } from "./mbos/push";
 
@@ -256,16 +258,37 @@ export async function escalateOverdueTasks(): Promise<Counted> {
 
   for (const t of due) {
     if (!t.assignedToUserId) continue;
-    await notifyUsers([
-      {
-        userId: t.assignedToUserId,
+    /* The salesman is told "your manager has been told", so the manager is
+       told. A lookup that fails costs the manager's bell, never the job. */
+    let managerId: string | null = null;
+    let assigneeName = "the salesman";
+    try {
+      managerId = await lineManagerFor(t.assignedToUserId);
+      const [u] = await db.select({ name: users.name }).from(users).where(eq(users.id, t.assignedToUserId)).limit(1);
+      if (u?.name) assigneeName = u.name;
+    } catch (err) {
+      console.error("[mbos-jobs] task overdue: manager lookup failed", err);
+    }
+    await notifyEvent("field.task.overdue", {
+      message: {
         title: "Task overdue",
-        body: `${t.title} is past its date and your manager has been told.`,
+        body: `${t.title} assigned to ${assigneeName} is past its date.`,
         kind: "warn",
-        // The handset's own task list. No web link: the Salesman App has no web screens.
-        mbosHref: "/tasks",
+        /* Whoever is told about SOMEBODY ELSE's task reads it on the Sales
+           Dashboard's task list, at a desk; the handset's /tasks is their own. */
+        href: "/sales/tasks",
       },
-    ]);
+      to: {
+        assignee: {
+          userId: t.assignedToUserId,
+          title: "Task overdue",
+          body: `${t.title} is past its date and your manager has been told.`,
+          kind: "warn",
+          mbosHref: "/tasks",
+        },
+        manager: managerId !== t.assignedToUserId ? managerId : null,
+      },
+    });
   }
 
   return { recordsAffected: due.length, detail: `${due.length} tasks escalated` };

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, customers, users } from "@/db/schema";
 import { canAny, hatsFor } from "@/lib/access-control";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { stampDate } from "@/lib/format";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
@@ -251,14 +251,27 @@ export async function settleQualificationState(
         actorId,
         opts.voided ? "qualification changed after it was verified" : "qualification complete",
       );
-      await notifyUser({
-        userId: manager,
-        title: `${lead.name}: qualification is ready for your review`,
-        body: opts.voided
-          ? "It was verified before and has changed since, so it needs your review again."
-          : "The Salesman has completed the qualification. Validate the GST number and review it; nothing goes to a sample until you verify it.",
-        kind: "info",
-        href: `/crm/leads/${lead.id}/qualify`,
+      await notifyEvent("leads.qualification.ready_for_review", {
+        message: {
+          title: `${lead.name}: qualification is ready for review`,
+          body: opts.voided
+            ? "It was verified before and has changed since, so it needs the Sales Manager's review again."
+            : "The Salesman has completed the qualification. Nothing goes to a sample until the Sales Manager verifies it.",
+          kind: "info",
+          href: `/crm/leads/${lead.id}/qualify`,
+        },
+        to: {
+          reviewer: {
+            userId: manager,
+            title: `${lead.name}: qualification is ready for your review`,
+            body: opts.voided
+              ? "It was verified before and has changed since, so it needs your review again."
+              : "The Salesman has completed the qualification. Validate the GST number and review it; nothing goes to a sample until you verify it.",
+            kind: "info",
+            href: `/crm/leads/${lead.id}/qualify`,
+          },
+        },
+        actorId,
       }).catch(() => {});
       return { handedTo: "manager" };
     }
@@ -356,12 +369,23 @@ export async function handBackAfterGstRefusal(
       actorId,
       "GST number refused",
     );
-    await notifyUser({
-      userId: owner,
-      title: `${lead.name}: the GST number was refused`,
-      body: `${note} — correct the number, and your Sales Manager will check it again.`,
-      kind: "warn",
-      href: `/crm/leads/${lead.id}/qualify`,
+    await notifyEvent("leads.gst.refused", {
+      message: {
+        title: `${lead.name}: the GST number was refused`,
+        body: `${note} — once the number is corrected, the Sales Manager checks it again.`,
+        kind: "warn",
+        href: `/crm/leads/${lead.id}/qualify`,
+      },
+      to: {
+        collector: {
+          userId: owner,
+          title: `${lead.name}: the GST number was refused`,
+          body: `${note} — correct the number, and your Sales Manager will check it again.`,
+          kind: "warn",
+          href: `/crm/leads/${lead.id}/qualify`,
+        },
+      },
+      actorId,
     }).catch(() => {});
   } catch {
     /* A courtesy on top of a refusal already standing on the record. */
@@ -489,15 +513,25 @@ export async function openQualificationAfterVerification(
 
   const verifier = await nameOf(lead.leadVerifiedById ?? actor.userId);
   const sentence = `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. Qualification is now ready for you.`;
-  if (telecaller && telecaller !== actor.userId) {
-    await notifyUser({
-      userId: telecaller,
-      title: `${lead.name}: qualification is ready for you`,
-      body: sentence,
+  await notifyEvent("leads.qualification.opened", {
+    message: {
+      title: `${lead.name}: qualification is open`,
+      body: `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. Qualification is now open.`,
       kind: "info",
       href: `/crm/leads/${lead.id}/qualify`,
-    }).catch(() => {});
-  }
+    },
+    to: {
+      qualifier: telecaller &&
+        telecaller !== actor.userId && {
+          userId: telecaller,
+          title: `${lead.name}: qualification is ready for you`,
+          body: sentence,
+          kind: "info",
+          href: `/crm/leads/${lead.id}/qualify`,
+        },
+    },
+    actorId: actor.userId,
+  }).catch(() => {});
 
   return {
     opened: true,

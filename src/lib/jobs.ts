@@ -83,7 +83,7 @@ import {
 } from "./services/place-tree-service";
 import { syncCustomerMasterSheet } from "./services/customer-master-sync-service";
 import { projectCustomerMaster } from "./services/customer-master-projection-service";
-import { notifyUsers } from "./notify";
+import { notifyEvent } from "./notify-event";
 import { markMissedRoutineTasks, writeRoutineTasks } from "./tasks/routine-service";
 import { syncAutomations } from "./tasks/automation-service";
 import { syncCovers } from "./tasks/cover-service";
@@ -1125,24 +1125,23 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
         const managers = await db
           .select({ id: users.id })
           .from(users)
-          .where(sql`${users.role} in ('manager','admin')`);
+          // Active managers only: one who has left cannot act on it.
+          .where(sql`${users.role} in ('manager','admin') and ${users.active} = true`);
 
         for (const c of breached) {
           await db
             .update(complaints)
             .set({ slaEscalatedAt: new Date() })
             .where(eq(complaints.id, c.id));
-          for (const m of managers) {
-            await notifyUsers([
-              {
-                userId: m.id,
-                title: "Complaint past its SLA",
-                body: "A complaint has passed its resolution deadline and needs attention.",
-                kind: "danger",
-                href: "/crm/complaints",
-              },
-            ]);
-          }
+          await notifyEvent("customers.complaint.overdue", {
+            message: {
+              title: "Complaint past its SLA",
+              body: "A complaint has passed its resolution deadline and needs attention.",
+              kind: "danger",
+              href: "/crm/complaints",
+            },
+            to: { managers: managers.map((m) => m.id) },
+          });
         }
       }
       return {

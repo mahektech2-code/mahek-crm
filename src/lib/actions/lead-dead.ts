@@ -1,11 +1,9 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { db } from "@/db";
-import { notifications } from "@/db/schema";
+import { notifyEvent } from "@/lib/notify-event";
 import { requireCapability } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
 import { getConfig } from "@/lib/config/store";
@@ -211,13 +209,16 @@ export async function requestDeadLeads(input: z.input<typeof bulkSchema>): Promi
     }
 
     if (requested > 0 && approver) {
-      await db.insert(notifications).values({
-        id: `ntf_${randomUUID().slice(0, 12)}`,
-        userId: approver.id,
-        title: `${requested} Dead ${requested === 1 ? "request" : "requests"} from ${ctx.user.name}`,
-        body: `${ctx.user.name} asked to mark ${requested} ${requested === 1 ? "lead" : "leads"} permanently Dead. Each is decided on its own; approving locks that lead for ever.`,
-        kind: "warn",
-        href: "/crm/leads/dead?tab=queue",
+      // The same event as a single request: one bell for the batch, not one per lead.
+      await notifyEvent("leads.dead.requested", {
+        message: {
+          title: `${requested} Dead ${requested === 1 ? "request" : "requests"} from ${ctx.user.name}`,
+          body: `${ctx.user.name} asked to mark ${requested} ${requested === 1 ? "lead" : "leads"} permanently Dead. Each is decided on its own; approving locks that lead for ever.`,
+          kind: "warn",
+          href: "/crm/leads/dead?tab=queue",
+        },
+        to: { approver: approver.id },
+        actorId: ctx.user.id,
       });
     }
     refresh();

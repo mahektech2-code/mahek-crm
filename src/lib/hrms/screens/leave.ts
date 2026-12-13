@@ -96,12 +96,16 @@ function span(r: { startDate: string; endDate: string }) {
 
 async function tellApprovers(ctx: HrmsContext, r: { reqNo: string; type: string; startDate: string; endDate: string; days: number; employeeId: string }, name: string) {
   /* Whoever decides anybody's leave, and the person's own managers on the org chart. */
-  const ids = [...new Set([...(await approverUserIds()), ...(await managerUserIdsOf(r.employeeId))])].filter((id) => id !== ctx.user.id);
-  await tell(ids.map((userId) => ({ userId, title: `Leave request ${r.reqNo}`, body: `${name} · ${r.type} · ${span(r)} · ${plural(r.days, "day")}`, href: hrmsLink("approvals") })));
+  const notMe = (ids: string[]) => ids.filter((id) => id !== ctx.user.id);
+  await tell("hrms.leave.requested", {
+    message: { title: `Leave request ${r.reqNo}`, body: `${name} · ${r.type} · ${span(r)} · ${plural(r.days, "day")}`, href: hrmsLink("approvals") },
+    to: { approvers: notMe(await approverUserIds()), managers: notMe(await managerUserIdsOf(r.employeeId)) },
+    actorId: ctx.user.id,
+  });
 }
 
 async function tellEmployee(ctx: HrmsContext, r: Req, body: string, kind: string) {
-  await tellEmployees(ctx.user.id, [r.employeeId], { title: `Leave ${r.reqNo}`, body, href: hrmsLink("leave"), kind });
+  await tellEmployees("hrms.leave.decided", "employee", ctx.user.id, [r.employeeId], { title: `Leave ${r.reqNo}`, body, href: hrmsLink("leave"), kind });
 }
 
 /* --------------------------------------------------------------- balances */

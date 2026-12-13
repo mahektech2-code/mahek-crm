@@ -257,7 +257,11 @@ const help: HrmsScreenModule = {
         .where(eq(hrmsHelp.id, id));
       await hrmsAudit(ctx, "hrms.help.approve", "hrms_help", id, { status: r.status }, { status: "Approved", remark });
       const to = await userIdsFor([r.employeeId]);
-      await tell(to.map((userId) => ({ userId, title: "Help request approved", body: `${r.type}${remark ? ` · ${remark}` : ""}`, href: hrmsLink("help", { open: id }) })));
+      await tell("hrms.help.decided", {
+        message: { title: "Help request approved", body: `${r.type}${remark ? ` · ${remark}` : ""}`, href: hrmsLink("help", { open: id }) },
+        to: { requester: to },
+        actorId: ctx.user.id,
+      });
       if (!ATTENDANCE_TYPES.includes(r.type)) return okVoid("Approved");
       if (correctsDay(ctx, r) && v.apply === "Yes") {
         const { correctDayFromHelp } = await import("./attendance");
@@ -280,7 +284,11 @@ const help: HrmsScreenModule = {
         .where(eq(hrmsHelp.id, id));
       await hrmsAudit(ctx, "hrms.help.decline", "hrms_help", id, { status: r.status }, { status: "Declined", remark });
       const to = await userIdsFor([r.employeeId]);
-      await tell(to.map((userId) => ({ userId, title: "Help request declined", body: `${r.type} · ${remark}`, href: hrmsLink("help", { open: id }) })));
+      await tell("hrms.help.decided", {
+        message: { title: "Help request declined", body: `${r.type} · ${remark}`, href: hrmsLink("help", { open: id }) },
+        to: { requester: to },
+        actorId: ctx.user.id,
+      });
       return okVoid("Declined");
     },
     async remark(ctx, id, v) {
@@ -340,8 +348,14 @@ const help: HrmsScreenModule = {
       await db.insert(hrmsHelp).values({ id, date: today(), employeeId: me.id, type, inTime, outTime, text: body, status: "Pending", createdById: ctx.user.id });
       await hrmsAudit(ctx, "hrms.help.raise", "hrms_help", id, null, { type });
       /* The resolvers and the person's own managers, who may approve it for their team. */
-      const to = [...new Set([...(await resolverUserIds()), ...(await managerUserIdsOf(me.id))])].filter((u) => u !== ctx.user.id);
-      await tell(to.map((userId) => ({ userId, title: `Help request from ${me.name}`, body: `${type} · ${body}`, kind: "warn", href: hrmsLink("help", { scope: "all", open: id }) })));
+      await tell("hrms.help.raised", {
+        message: { title: `Help request from ${me.name}`, body: `${type} · ${body}`, kind: "warn", href: hrmsLink("help", { scope: "all", open: id }) },
+        to: {
+          resolvers: (await resolverUserIds()).filter((u) => u !== ctx.user.id),
+          managers: (await managerUserIdsOf(me.id)).filter((u) => u !== ctx.user.id),
+        },
+        actorId: ctx.user.id,
+      });
       return okVoid("Help request sent");
     },
   },
@@ -481,7 +495,11 @@ const grievances: HrmsScreenModule = {
       await db.update(hrmsGrievances).set({ status: GRIEVANCE_ANSWERED, solution, solvedById: ctx.user.id, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsGrievances.id, id));
       await hrmsAudit(ctx, "hrms.grievance.solve", "hrms_grievances", id, { status: r.status }, { status: GRIEVANCE_ANSWERED, solution });
       const to = await userIdsFor([r.byEmployeeId]);
-      await tell(to.map((userId) => ({ userId, title: `Grievance #${r.no} solved`, body: solution, href: hrmsLink("grievances", { open: id }) })));
+      await tell("hrms.grievance.solved", {
+        message: { title: `Grievance #${r.no} solved`, body: solution, href: hrmsLink("grievances", { open: id }) },
+        to: { raiser: to },
+        actorId: ctx.user.id,
+      });
       const raiser = (await allPeople()).find((x) => x.id === r.byEmployeeId);
       return okVoid(`Solved · ${first(raiser?.name)} can give feedback`);
     },
@@ -508,9 +526,12 @@ const grievances: HrmsScreenModule = {
         .set({ status: GRIEVANCE_WITHDRAWN, solution: reason ? `Withdrawn: ${reason}` : "Withdrawn by the person who raised it", updatedAt: new Date(), updatedById: ctx.user.id })
         .where(eq(hrmsGrievances.id, id));
       await hrmsAudit(ctx, "hrms.grievance.withdraw", "hrms_grievances", id, { status: r.status }, { status: GRIEVANCE_WITHDRAWN, reason });
-      const to = new Set([...(await resolverUserIds()), ...(await userIdsFor([r.toEmployeeId]))]);
-      to.delete(ctx.user.id);
-      await tell([...to].map((userId) => ({ userId, title: `Grievance #${r.no} withdrawn`, body: reason ?? r.issue, href: hrmsLink("grievances", { open: id }) })));
+      const notMe = (ids: string[]) => ids.filter((u) => u !== ctx.user.id);
+      await tell("hrms.grievance.withdrawn", {
+        message: { title: `Grievance #${r.no} withdrawn`, body: reason ?? r.issue, href: hrmsLink("grievances", { open: id }) },
+        to: { resolvers: notMe(await resolverUserIds()), addressee: notMe(await userIdsFor([r.toEmployeeId])) },
+        actorId: ctx.user.id,
+      });
       return okVoid(`Grievance #${r.no} withdrawn`);
     },
     async delete(ctx, id, values) {
@@ -548,9 +569,12 @@ const grievances: HrmsScreenModule = {
       });
       if (!res.ok) return res;
       await hrmsAudit(ctx, "hrms.grievance.raise", "hrms_grievances", id, null, { no, to: to.label });
-      const recipients = new Set([...(await resolverUserIds()), ...(await userIdsFor([to.employeeId]))]);
-      recipients.delete(ctx.user.id);
-      await tell([...recipients].map((userId) => ({ userId, title: `Grievance #${no} from ${me.name}`, body: `To ${to.label} · ${issue}`, kind: "warn", href: hrmsLink("grievances", { open: id }) })));
+      const notMe = (ids: string[]) => ids.filter((u) => u !== ctx.user.id);
+      await tell("hrms.grievance.raised", {
+        message: { title: `Grievance #${no} from ${me.name}`, body: `To ${to.label} · ${issue}`, kind: "warn", href: hrmsLink("grievances", { open: id }) },
+        to: { resolvers: notMe(await resolverUserIds()), addressee: notMe(await userIdsFor([to.employeeId])) },
+        actorId: ctx.user.id,
+      });
       return res;
     },
     async edit(ctx, h, _lines, recordId) {

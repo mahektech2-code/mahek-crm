@@ -2,7 +2,7 @@ import "server-only";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { hireAiOutputs, hireApplications, hireDecisions, hireRejectionProposals, hireStageExecutions } from "@/db/schema";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { REJECTION_LABEL, stageByKey, type BlueprintDefinition } from "../blueprint-types";
 import { scopeWhere, seesScores, type HireContext } from "../access";
 import { GATE_POINT } from "../roles";
@@ -244,8 +244,11 @@ export async function rejectApplication(
       tx,
     );
   });
-  if (b.app.recruiterId && b.app.recruiterId !== ctx.user.id)
-    await notifyUsers([{ userId: b.app.recruiterId, title: `${b.candidate.fullName} — rejection confirmed`, body: `${ctx.user.name} confirmed the rejection: “${r.reasoning.trim()}”`, href: `/hire/c/${b.app.id}` }]).catch(() => undefined);
+  await notifyEvent("hire.rejection.confirmed", {
+    message: { title: `${b.candidate.fullName} — rejection confirmed`, body: `${ctx.user.name} confirmed the rejection: “${r.reasoning.trim()}”`, href: `/hire/c/${b.app.id}` },
+    to: { recruiter: b.app.recruiterId !== ctx.user.id && b.app.recruiterId },
+    actorId: ctx.user.id,
+  }).catch(() => undefined);
 }
 
 export async function latestGateDecision(applicationId: string) {

@@ -21,11 +21,11 @@ import {
   mbosSamples,
   mbosTasks,
   mbosVisits,
-  notifications,
   products,
   sampleFeedback,
   users,
 } from "@/db/schema";
+import { notifyEvent } from "../notify-event";
 import { orderCountsSql, orderDeliveredSql } from "../order-status";
 import { getConfig } from "../config/store";
 import { CRM_EVENT, MBOS_EVENT, writeTimelineEvent } from "../timeline";
@@ -1529,24 +1529,33 @@ export async function applyLeadStageMove(
        * never one per event, and never one to the person who did it — they are
        * looking at the screen that says so.
        */
-      const tell = new Set(
-        [lead.leadManagerId, set.salesAmId ?? null].filter(
-          (id): id is string => Boolean(id) && id !== actor.userId,
-        ),
+      const notMe = (id: string | null | undefined) => (id && id !== actor.userId ? id : null);
+      const href = `/crm/customers/${lead.id}`;
+      const onBook = `${lead.name} reached ${stageLabel(to)} and is on the book.`;
+      await notifyEvent(
+        "leads.lead.promoted",
+        {
+          message: { title: `${lead.name} is now a customer`, body: onBook, kind: "info", href },
+          to: {
+            leadManager: notMe(lead.leadManagerId) && {
+              userId: lead.leadManagerId!,
+              title: `${lead.name} is now a customer`,
+              body: `${onBook} The lead manager seat is released — the account is now the relationship owner's.`,
+              kind: "info",
+              href,
+            },
+            sales: notMe(set.salesAmId) && {
+              userId: set.salesAmId!,
+              title: `${lead.name} is now a customer`,
+              body: `${onBook} It is in your book from today.`,
+              kind: "info",
+              href,
+            },
+          },
+          actorId: actor.userId,
+        },
+        { tx },
       );
-      for (const userId of tell) {
-        await tx.insert(notifications).values({
-          id: `ntf_${randomUUID().slice(0, 12)}`,
-          userId,
-          title: `${lead.name} is now a customer`,
-          body:
-            userId === lead.leadManagerId
-              ? `${lead.name} reached ${stageLabel(to)} and is on the book. The lead manager seat is released — the account is now the relationship owner's.`
-              : `${lead.name} reached ${stageLabel(to)} and is on the book. It is in your book from today.`,
-          kind: "info",
-          href: `/crm/customers/${lead.id}`,
-        });
-      }
     }
 
     await tx.insert(auditLog).values({
@@ -1584,14 +1593,25 @@ export async function applyLeadStageMove(
           summary: routed?.fallbackNote ?? `Nobody could be named to verify this Prospect: ${unrouted}`,
         });
       }
-      if (routed && routed.managerId !== actor.userId) {
-        const { notifyUser } = await import("../notify");
-        await notifyUser({
-          userId: routed.managerId,
-          title: `${lead.name} is ready to verify`,
-          body: `${lead.name} was made a Prospect. Qualification opens when you verify it.`,
-          kind: "info",
-          href: `/crm/leads/${lead.id}/review`,
+      if (routed) {
+        const href = `/crm/leads/${lead.id}/review`;
+        await notifyEvent("leads.prospect.created", {
+          message: {
+            title: `${lead.name} is ready to verify`,
+            body: `${lead.name} was made a Prospect. Qualification opens when the Sales Manager verifies it.`,
+            kind: "info",
+            href,
+          },
+          to: {
+            verifier: routed.managerId !== actor.userId && {
+              userId: routed.managerId,
+              title: `${lead.name} is ready to verify`,
+              body: `${lead.name} was made a Prospect. Qualification opens when you verify it.`,
+              kind: "info",
+              href,
+            },
+          },
+          actorId: actor.userId,
         });
       }
     } catch {

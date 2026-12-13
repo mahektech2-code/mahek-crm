@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, taskCoverMoves, taskCovers, taskEvents, tasks, users } from "@/db/schema";
-import { notifyUsers, type NotifyEntry } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { today as todayIst } from "@/lib/recompute";
 import {
@@ -239,14 +239,19 @@ export async function startCover(id: string, actorId: string | null): Promise<{ 
   const perPerson = new Map<string, number>();
   for (const m of moves) perPerson.set(m.target.toId, (perPerson.get(m.target.toId) ?? 0) + 1);
   const span = spanWords(cover.startsOn, cover.endsOn);
-  const tell: NotifyEntry[] = [...perPerson].map(([userId, n]) => ({
-    userId,
-    title: `You're covering for ${first(away)}`,
-    body: `${n} of ${first(away)}'s tasks are with you, ${span}.${cover.note ? ` “${cover.note}”` : ""}`,
-    href: "/tasks",
-  }));
-  tell.push({ userId: cover.awayId, title: "Your tasks are covered", body: `${moves.length} tasks went to ${perPerson.size} ${perPerson.size === 1 ? "person" : "people"}, ${span}.`, href: `/tasks/team/covers/${id}` });
-  await notifyUsers(tell);
+  await notifyEvent("tasks.cover.started", {
+    message: { title: `${first(away)}'s cover started`, body: `${moves.length} tasks went to ${perPerson.size} ${perPerson.size === 1 ? "person" : "people"}, ${span}.`, href: `/tasks/team/covers/${id}` },
+    to: {
+      covering: [...perPerson].map(([userId, n]) => ({
+        userId,
+        title: `You're covering for ${first(away)}`,
+        body: `${n} of ${first(away)}'s tasks are with you, ${span}.${cover.note ? ` “${cover.note}”` : ""}`,
+        href: "/tasks",
+      })),
+      away: { userId: cover.awayId, title: "Your tasks are covered", body: `${moves.length} tasks went to ${perPerson.size} ${perPerson.size === 1 ? "person" : "people"}, ${span}.`, href: `/tasks/team/covers/${id}` },
+    },
+    actorId,
+  });
   await coverLog(
     id,
     actorId,
@@ -333,7 +338,11 @@ export async function endCover(
   const people = [...new Set((await liveMoves(id)).map((m) => m.toId))];
   if (!choice) {
     await coverLog(id, actorId, `Cover ended. What happens to the unfinished tasks is waiting for a decision.`, "task_cover.ended");
-    await notifyUsers([{ userId: cover.createdById, title: `Decide: ${first(away)}'s covered tasks`, body: "The cover ended. Send the unfinished tasks back, or let whoever has them keep them.", href: `/tasks/team/covers/${id}`, kind: "warning" }]);
+    await notifyEvent("tasks.cover.decision_needed", {
+      message: { title: `Decide: ${first(away)}'s covered tasks`, body: "The cover ended. Send the unfinished tasks back, or let whoever has them keep them.", href: `/tasks/team/covers/${id}`, kind: "warning" },
+      to: { setter: cover.createdById },
+      actorId,
+    });
     return { returned: 0, kept: 0, done: 0, waiting: true };
   }
   const r = await settleCover(id, actorId, choice);
@@ -343,10 +352,16 @@ export async function endCover(
     `Cover ${opts.cancelled ? "called off" : actorId ? "ended early" : "ended"}. ${r.returned} unfinished ${r.returned === 1 ? "task" : "tasks"} went back to ${first(away)}${r.kept ? `, ${r.kept} kept by the cover` : ""}; ${r.done} done stay with whoever did them.${opts.note ? ` “${opts.note}”` : ""}`,
     "task_cover.ended",
   );
-  await notifyUsers([
-    { userId: cover.awayId, title: "Welcome back — your cover ended", body: `${r.returned} ${r.returned === 1 ? "task came" : "tasks came"} back to you; ${r.done} were done while you were away.`, href: "/tasks" },
-    ...people.filter((p) => p !== cover.awayId).map((userId) => ({ userId, title: `${first(away)}'s cover ended`, body: choice === "back" ? `What you hadn't finished went back to ${first(away)}.` : "You keep what you have of theirs.", href: "/tasks" })),
-  ]);
+  await notifyEvent("tasks.cover.ended", {
+    message: { title: `${first(away)}'s cover ended`, body: `${r.returned} unfinished ${r.returned === 1 ? "task" : "tasks"} went back to ${first(away)}; ${r.done} were done during the cover.`, href: `/tasks/team/covers/${id}` },
+    to: {
+      away: { userId: cover.awayId, title: "Welcome back — your cover ended", body: `${r.returned} ${r.returned === 1 ? "task came" : "tasks came"} back to you; ${r.done} were done while you were away.`, href: "/tasks" },
+      covering: people
+        .filter((p) => p !== cover.awayId)
+        .map((userId) => ({ userId, title: `${first(away)}'s cover ended`, body: choice === "back" ? `What you hadn't finished went back to ${first(away)}.` : "You keep what you have of theirs.", href: "/tasks" })),
+    },
+    actorId,
+  });
   return { ...r, waiting: false };
 }
 
@@ -407,15 +422,18 @@ export async function syncCovers(today: string): Promise<{ started: number; ende
   if (late.length) {
     const byCover = new Map<string, Raw[]>();
     for (const r of late) byCover.set(str(r.cover_id), [...(byCover.get(str(r.cover_id)) ?? []), r]);
-    await notifyUsers(
-      [...byCover].map(([coverId, rs]) => ({
-        userId: str(rs[0].created_by_id),
-        title: `${rs.length} covered ${rs.length === 1 ? "task is" : "tasks are"} late`,
-        body: `${first(str(rs[0].away))}'s cover: ${rs.map((r) => `“${str(r.title)}” with ${first(str(r.cover_name))}`).slice(0, 3).join(", ")}${rs.length > 3 ? "…" : ""}`,
-        href: `/tasks/team/covers/${coverId}`,
-        kind: "warning",
-      })),
-    );
+    /* One event per cover: each is its own news, and its own link. */
+    for (const [coverId, rs] of byCover) {
+      await notifyEvent("tasks.cover.task_late", {
+        message: {
+          title: `${rs.length} covered ${rs.length === 1 ? "task is" : "tasks are"} late`,
+          body: `${first(str(rs[0].away))}'s cover: ${rs.map((r) => `“${str(r.title)}” with ${first(str(r.cover_name))}`).slice(0, 3).join(", ")}${rs.length > 3 ? "…" : ""}`,
+          href: `/tasks/team/covers/${coverId}`,
+          kind: "warning",
+        },
+        to: { setter: str(rs[0].created_by_id) },
+      });
+    }
     await db.update(taskCoverMoves).set({ lateToldAt: new Date() }).where(inArray(taskCoverMoves.id, late.map((r) => str(r.id))));
   }
   return { started, ended, followed, lateTold: late.length };

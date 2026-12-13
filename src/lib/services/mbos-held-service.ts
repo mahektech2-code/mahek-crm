@@ -15,7 +15,7 @@ import {
   splitBatch,
 } from "@/lib/mbos/hold-rules";
 import type { SyncItem, SyncResult } from "@/lib/mbos/types";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { money } from "@/lib/format";
 import { loadPrincipal, type MbosPrincipal } from "./mbos-service";
 
@@ -100,18 +100,26 @@ export async function ingestHoldingRefusals(
      with the office, and the office may ring him. */
   if (newlyHeld.length) {
     const first = newlyHeld[0];
-    await notifyUsers([
-      {
-        userId: principal.user.id,
-        title:
-          newlyHeld.length === 1
-            ? `Your ${label(first.item.entityType)} was sent to the office to check`
-            : `${newlyHeld.length} records were sent to the office to check`,
-        body: `${first.message} Nothing is lost — the office will correct it or call you.`,
-        kind: "warn",
-        mbosHref: "/notifications",
+    const title =
+      newlyHeld.length === 1
+        ? `A ${label(first.item.entityType)} was sent to the office to check`
+        : `${newlyHeld.length} records were sent to the office to check`;
+    await notifyEvent("field.sync.held", {
+      message: { title, body: `${first.message} The office corrects it or calls the salesman.`, kind: "warn", mbosHref: "/notifications" },
+      to: {
+        salesman: {
+          userId: principal.user.id,
+          title:
+            newlyHeld.length === 1
+              ? `Your ${label(first.item.entityType)} was sent to the office to check`
+              : `${newlyHeld.length} records were sent to the office to check`,
+          body: `${first.message} Nothing is lost — the office will correct it or call you.`,
+          kind: "warn",
+          mbosHref: "/notifications",
+        },
       },
-    ]).catch(() => {});
+      actorId: principal.user.id,
+    }).catch(() => {});
   }
 
   /* What landed is no longer failing: its count goes. */
@@ -352,15 +360,19 @@ export async function discardHeld(heldId: string, actorId: string, note: string)
     .where(and(eq(mbosHeldItems.heldBehind, row.entityId), eq(mbosHeldItems.status, "held")));
   for (const b of behind) gone += await discardHeld(b.id, actorId, `Discarded with ${row.entityId}: ${note}`);
   if (!row.heldBehind) {
-    await notifyUsers([
-      {
-        userId: row.userId,
-        title: `The office did not keep your ${label(row.entityType)}`,
-        body: note,
-        kind: "warn",
-        mbosHref: "/notifications",
+    await notifyEvent("field.held.discarded", {
+      message: { title: `The office did not keep a ${label(row.entityType)}`, body: note, kind: "warn", mbosHref: "/notifications" },
+      to: {
+        salesman: {
+          userId: row.userId,
+          title: `The office did not keep your ${label(row.entityType)}`,
+          body: note,
+          kind: "warn",
+          mbosHref: "/notifications",
+        },
       },
-    ]).catch(() => {});
+      actorId,
+    }).catch(() => {});
   }
   return gone;
 }

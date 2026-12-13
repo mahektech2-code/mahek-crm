@@ -10,10 +10,10 @@ import {
   employeeReporting,
   employees,
   leadDeadRequests,
-  notifications,
   users,
 } from "@/db/schema";
 import { getConfig } from "../config/store";
+import { notifyEvent } from "../notify-event";
 import { canOpen } from "../access";
 import type { Hat } from "../access-control";
 import { decideApprover, type ApproverDecision } from "../engines/dead-lead-approver";
@@ -251,14 +251,21 @@ export async function requestLeadDead(input: RequestDeadInput): Promise<Result<D
       });
 
       /* ONLY the assigned manager is told. */
-      if (!input.quiet) await tx.insert(notifications).values({
-        id: newId("ntf"),
-        userId: approver.approverUserId,
-        title: `Dead request: ${lead.name}`,
-        body: `${requesterEmp?.name ?? "A colleague"} asked to mark ${lead.name} permanently Dead (${reason.label})${acting ? `, acting on behalf of ${acting.ownerName}, who has left` : ""}. Approving locks the lead for ever.`,
-        kind: "warn",
-        href: "/crm/leads/dead?tab=queue",
-      });
+      if (!input.quiet)
+        await notifyEvent(
+          "leads.dead.requested",
+          {
+            message: {
+              title: `Dead request: ${lead.name}`,
+              body: `${requesterEmp?.name ?? "A colleague"} asked to mark ${lead.name} permanently Dead (${reason.label})${acting ? `, acting on behalf of ${acting.ownerName}, who has left` : ""}. Approving locks the lead for ever.`,
+              kind: "warn",
+              href: "/crm/leads/dead?tab=queue",
+            },
+            to: { approver: approver.approverUserId },
+            actorId: input.actorUserId,
+          },
+          { tx },
+        );
 
       await tx.insert(auditLog).values({
         id: newId("aud"),
@@ -419,16 +426,37 @@ export async function decideLeadDead(input: DecideDeadInput): Promise<Result<nul
           : `Dead request rejected${note ? `: ${note}` : ""}. The lead stays Lost.`,
       });
 
-      await tx.insert(notifications).values({
-        id: newId("ntf"),
-        userId: request.requestedById,
-        title: input.approve ? `${lead.name} is now Dead` : `Dead request rejected: ${lead.name}`,
-        body: input.approve
-          ? `Your request was approved. ${lead.name} is permanently Dead and read-only.`
-          : `Your request was rejected${note ? `: ${note}` : ""}. ${lead.name} is unchanged — you can ask again.`,
-        kind: input.approve ? "info" : "warn",
-        href: `/crm/leads/${request.customerId}`,
-      });
+      {
+        const title = input.approve ? `${lead.name} is now Dead` : `Dead request rejected: ${lead.name}`;
+        const kind = input.approve ? "info" : "warn";
+        const href = `/crm/leads/${request.customerId}`;
+        await notifyEvent(
+          input.approve ? "leads.dead.approved" : "leads.dead.rejected",
+          {
+            message: {
+              title,
+              body: input.approve
+                ? `The request was approved. ${lead.name} is permanently Dead and read-only.`
+                : `The request was rejected${note ? `: ${note}` : ""}. ${lead.name} is unchanged.`,
+              kind,
+              href,
+            },
+            to: {
+              requester: {
+                userId: request.requestedById,
+                title,
+                body: input.approve
+                  ? `Your request was approved. ${lead.name} is permanently Dead and read-only.`
+                  : `Your request was rejected${note ? `: ${note}` : ""}. ${lead.name} is unchanged — you can ask again.`,
+                kind,
+                href,
+              },
+            },
+            actorId: input.actorUserId,
+          },
+          { tx },
+        );
+      }
 
       return ok(null, input.approve ? "Approved — the lead is now permanently Dead." : "Rejected — the lead is unchanged.");
     });
@@ -514,14 +542,27 @@ export async function withdrawLeadDead(input: WithdrawDeadInput): Promise<Result
         summary: "Dead request withdrawn by the person who asked. The lead stays Lost.",
       });
 
-      await tx.insert(notifications).values({
-        id: newId("ntf"),
-        userId: request.approverId,
-        title: `Dead request withdrawn: ${lead?.name ?? "a lead"}`,
-        body: `The request to mark ${lead?.name ?? "a lead"} Dead was withdrawn, so there is nothing for you to decide.`,
-        kind: "info",
-        href: "/crm/leads/dead?tab=mine",
-      });
+      {
+        const title = `Dead request withdrawn: ${lead?.name ?? "a lead"}`;
+        const href = "/crm/leads/dead?tab=mine";
+        await notifyEvent(
+          "leads.dead.withdrawn",
+          {
+            message: { title, body: `The request to mark ${lead?.name ?? "a lead"} Dead was withdrawn. The lead stays Lost.`, kind: "info", href },
+            to: {
+              approver: {
+                userId: request.approverId,
+                title,
+                body: `The request to mark ${lead?.name ?? "a lead"} Dead was withdrawn, so there is nothing for you to decide.`,
+                kind: "info",
+                href,
+              },
+            },
+            actorId: input.actorUserId,
+          },
+          { tx },
+        );
+      }
 
       return ok(null, "Request withdrawn — the lead is unchanged.");
     });
