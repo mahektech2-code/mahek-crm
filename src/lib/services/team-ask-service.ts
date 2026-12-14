@@ -13,6 +13,7 @@ import { today } from "@/lib/recompute";
 import { aiAvailable, aiModels } from "@/lib/ai-model";
 import { managerScope } from "@/lib/services/sales-service";
 import { isPermanentRefusal } from "@/lib/voice-readiness";
+import { mcpAccessVersion } from "@/lib/mcp/app-context";
 import { TABLES, allowedTables, buildViews, connectorTables, type BuiltView, type TableSpec } from "@/lib/team-ask/catalog";
 import { CRM_MODULE_LABEL, CRM_TABLES } from "@/lib/team-ask/crm-catalog";
 import { resolveScope, scopedUserIds } from "@/lib/access-control";
@@ -305,7 +306,9 @@ async function contextFor(
   /** The AI connector's reading: `CONNECTOR_NEVER_TABLES` left out. */
   forConnector = false,
 ): Promise<AskContext> {
-  const cacheKey = forConnector ? `${user.id}:mcp` : user.id;
+  /* The connector's views are keyed by the person's access version, so a
+     changed grant is a cache miss on the very next question. */
+  const cacheKey = forConnector ? `${user.id}:mcp:${mcpAccessVersion() ?? "x"}` : user.id;
   const tables = forConnector ? connectorTables(TABLES) : TABLES;
   const cached = contexts.get(cacheKey);
   if (cached) return cached;
@@ -579,7 +582,7 @@ async function answerStream(
             /* THE SAME READ UNDER THE SAME VISIBILITY IS READ ONCE. The key
                carries the hash of the views, so it can only ever be served
                to somebody who would have got exactly these rows anyway. */
-            const cacheKey = `${ctx.visibility}|${normaliseSql(guard.sql)}`;
+            const cacheKey = `mcp:${mcpAccessVersion() ?? "x"}|${ctx.visibility}|${normaliseSql(guard.sql)}`;
             const hit = results.get(cacheKey);
             if (hit) return hit;
             try {
@@ -681,7 +684,7 @@ export async function askTeamStream(
  * `resolveScope()` puts in their book and the CRM screens they hold.
  */
 async function crmContextFor(user: { id: string; name: string }, ttlSeconds: number, forConnector = false): Promise<AskContext> {
-  const cacheKey = forConnector ? `crm:${user.id}:mcp` : `crm:${user.id}`;
+  const cacheKey = forConnector ? `crm:${user.id}:mcp:${mcpAccessVersion() ?? "x"}` : `crm:${user.id}`;
   const cached = contexts.get(cacheKey);
   if (cached) return cached;
 
@@ -818,7 +821,7 @@ export async function connectorRunSql(kind: "crm" | "sales", text: string): Prom
   if (!guard.ok) return { ok: false, error: guard.reason };
   const ctx = await connectorContext(kind);
   const config = await getConfig();
-  const cacheKey = `${ctx.visibility}|${normaliseSql(guard.sql)}`;
+  const cacheKey = `mcp:${mcpAccessVersion() ?? "x"}|${ctx.visibility}|${normaliseSql(guard.sql)}`;
   const hit = results.get(cacheKey);
   if (hit) return { ok: true, ...hit };
   const live = new Session(ctx, config["salesAsk.queryTimeoutSeconds"]);

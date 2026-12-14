@@ -1,6 +1,9 @@
 import "server-only";
 import type { Tool } from "../tool";
 import { customerOrders, customerStatementTool, findCustomers, getCustomerTool, orderStatus, outstandingTool } from "./customers";
+import { ERP_TOOLS } from "./erp";
+import { HRMS_TOOLS } from "./hrms";
+import { SALES_TOOLS } from "./sales";
 import { SQL_TOOLS } from "./sql";
 import { findProducts, myDay, myTasks, priceFor, reminders, searchDocsTool, stock, teamActivity, whoami } from "./work";
 import {
@@ -44,6 +47,9 @@ export const TOOLS: Tool[] = [
   priceFor,
   teamActivity,
   searchDocsTool,
+  ...HRMS_TOOLS,
+  ...ERP_TOOLS,
+  ...SALES_TOOLS,
   ...SQL_TOOLS,
   previewOrder,
   logCall,

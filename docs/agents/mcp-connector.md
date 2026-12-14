@@ -41,9 +41,41 @@ loopback host (Claude Code).
 - A refresh needs the previous access session to still exist — so every
   existing "end their sessions" path (deactivate, password change, Sign-ins
   screen) also ends their assistant connections. Keep it that way.
-- Who may connect: `mcp.enabled`, an active account, and the **`connector`
-  app** granted on the Access screen. Writes need the `write` scope chosen at
-  consent AND `mcp.writesEnabled`. All three are re-checked on every call.
+- **Who may connect is `refusal()` in `policy.ts`, and nothing else answers
+  it** — `mayConnect` at consent, `handleMcpPost` on every request, the
+  launcher card and `/connector` all call it. In order: `mcp.enabled`; not
+  blocked (`mcp_people.blocked_at`); holds at least one WEB app
+  (`webAppsHeld` — `field`, `factory` and `connector` do not count, so MBOS-
+  and factory-only people are out, owner's rule 2026-12-15, while somebody
+  with MBOS AND a web app gets only the web app's tools); and, while
+  `mcp.audience` is `granted`, the `connector` app itself. `everyone` drops
+  that last step.
+- **Access is read fresh on every request** (`accessSnapshot`: four indexed
+  reads — active + `access_version`, `app_access`, `app_module_access`,
+  `mcp_people`), never cached past it. That is the whole of "an access change
+  takes effect on the next call": an app removed, a screen narrowed, a level
+  changed, an account closed, a block. The `mcp.*` switches are read straight
+  from `app_settings` for the same reason, past `getConfig`'s 30 s cache.
+- **`users.access_version`** is moved by triggers (0415) on `app_access`,
+  `app_module_access`, `app_screen_access`, `mcp_people`, `employee_reporting`,
+  and `users` (role, active, password, employee link, `reports_to_id` — the
+  last also moves every manager up the chain, whose team just changed). It
+  exists for the caches further down: the SQL views and answers in
+  `team-ask-service.ts` key on it through `mcpAccessVersion()`, so a 300 s
+  view cannot outlive the access it was built for. A new table that changes
+  what somebody may see needs the trigger too.
+- **A tool names its screens** (`modules`, per app; `"app"` = any screen of
+  it). `toolAccess` lists a tool only if the person holds the app AND one of
+  those screens is open to them (`moduleAllowed`, the screens' own rule) —
+  a telecaller narrowed to Reminders loses Outstanding. The SQL tools need
+  the screen that shows the whole book (`crm.customers`,
+  `sales.activity-history`), since one query reaches all of it.
+  `mcp-tools.test.ts` fails a tool without `modules` or with an unknown key.
+- **Changes** need, in order: `mcp.writesEnabled`, the tool in
+  `mcp.writeTools`, the `write` scope chosen at consent, and the person —
+  their own rule in `mcp_people.writes` (allowed/denied) beats
+  `mcp.writesAudience` (nobody / managers-by-level-in-that-app / everyone).
+  A hidden tool called anyway is refused "Not available: <why>" and counted.
 - **Which app a tool runs in**: `mcpAppContext` (AsyncLocalStorage). It is the
   first branch of `requestAppId()` in `access-control.ts`, so the level used
   is the one the person holds in THAT tool's app. It is safe because
@@ -57,6 +89,21 @@ loopback host (Claude Code).
 - The same change twice within `mcp.duplicateWriteSeconds` is answered from
   the first (assistants retry).
 - The workday lock applies to writes exactly as in the app.
+- **Money-like writes confirm first** (`preview` on the tool: `raise_order`,
+  `record_payment_promise`). Without a valid `confirm_token` the call saves
+  NOTHING and returns the preview plus a token (`mcp_previews`, hashed, one
+  use, same grant + tool + args hash, `mcp.confirmMinutes`). Changed details
+  mean a new preview, never a save.
+- **Guardrails**: contact fields are masked in lists of `mcp.maskAboveRows`+
+  rows for `mcp.maskContactsFor` (associates by default; one record is never
+  masked); daily budgets per person in `mcp_daily` (`mcp.dailyRowBudget`,
+  `dailyWriteCap`, `dailyOrderCap`); `mcp.maxConcurrentCalls` process-wide and
+  one SQL question at a time per person.
+- **The hourly `ai-assistant-watch` job** clears `mcp_calls` past
+  `mcp.keepCallsDays`, spent codes and previews, and tells the platform
+  admins (`platform.ai_assistant.unusual`, once a day per person and kind,
+  plus `mcp.alert` in the audit) about five-times-usual reading, repeated
+  refusals, a sweep of customers, or many addresses. Thresholds: `unusual.ts`.
 
 ## Never sent out
 
@@ -91,12 +138,17 @@ read them. `mcp-tools.test.ts` greps the tools for these names.
 
 - Off by default: `mcp.enabled` and `mcp.writesEnabled` live under Admin
   Console → Settings → AI → Other assistants.
-- Grant the `connector` app per person (`npm run app:grant -- connector
-  <email>`). It has no web screens (`assistantOnly`: no launcher tile); its one
-  page is `/connector`, linked from the account menu, which shows the address
-  and lets a person end their own connections.
-- Admin Console → AI connector (`/admin/connector`): every connection, tool
-  usage and timings for the week, and Disconnect.
+- Who: `mcp.audience` — `granted` (default; give the `connector` app per
+  person, `npm run app:grant -- connector <email>`) or `everyone` on a web app.
+- The launcher shows an "AI assistant" card to anybody `refusal` lets in; it
+  opens `/connector`, which shows the address, what the assistant can read
+  and change for them RIGHT NOW (from `toolAccess`, with what is hidden and
+  why), today's use against the limits, what it did, and their connections.
+  Pressing Allow records consent (`mcp_people.consented_at`, `CONSENT_VERSION`).
+- Admin Console → AI connector (`/admin/connector`): who it is on for,
+  every connection, today's use per person, refusals, tool usage, Disconnect,
+  and per-person rules — Block (ends their connections too), Allow / Refuse
+  changes (`setConnectorRule`, audited as `mcp.rule`).
 - Prod needs `APP_URL` set to the public origin (it already is, for password
   resets) — the metadata and the address on `/connector` are built from it.
   Caddy already proxies every path, `/.well-known/*` included.

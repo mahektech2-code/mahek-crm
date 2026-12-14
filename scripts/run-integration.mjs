@@ -219,6 +219,7 @@ const files = [
   "src/lib/notification-apps.db.test.ts",
   // Who an event reaches: a slot switched off, people added, the access and active checks.
   "src/lib/notify-event.db.test.ts",
+  "src/lib/mcp/access-live.db.test.ts",
   // A field document tagged to named salesmen: who gets it, who loses it, and
   // the file past a megabyte that the old server-action upload refused.
   "src/lib/document-tagging.test.ts",

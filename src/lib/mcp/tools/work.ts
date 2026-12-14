@@ -30,6 +30,7 @@ export const whoami = defineTool({
   title: "Who am I in MahekOne",
   description: "The signed-in person's name, the apps they hold and their level in each, today's business date, and what this connection may do. Call first if unsure what the person can see.",
   apps: [],
+  modules: {},
   write: false,
   input: z.object({}),
   async run(_input, ctx) {
@@ -51,6 +52,7 @@ export const myDay = defineTool({
   description:
     "The person's CRM call list for today, in the order the CRM ranks it, each with why it is on the list, what they owe and when they last spoke; plus how far through the list they are. For a manager this is their team's list.",
   apps: ["crm"],
+  modules: { crm: ["crm.call-log"] },
   write: false,
   input: z.object({ limit: z.number().int().min(1).max(200).optional() }),
   async run({ limit }, ctx) {
@@ -87,6 +89,7 @@ export const reminders = defineTool({
   title: "Reminders",
   description: "The person's reminders (their team's, for a manager): due today, overdue, upcoming, completed or dismissed.",
   apps: ["crm"],
+  modules: { crm: ["crm.reminders", "crm.call-log"] },
   write: false,
   input: z.object({ view: z.enum(["due_today", "overdue", "upcoming", "completed", "dismissed"]).optional() }),
   async run({ view }, ctx) {
@@ -116,6 +119,7 @@ export const myTasks = defineTool({
   title: "My tasks",
   description: "The person's tasks from every app. Tabs: open, now, today, late, upcoming, doing, waiting, done, missed, all. Optional search words.",
   apps: ["tasks", "crm", "accounts", "sales", "erp", "hrms", "founder"],
+  modules: { tasks: ["tasks.my-work"], crm: ["crm.tasks"], accounts: "app", sales: "app", erp: "app", hrms: "app", founder: "app" },
   write: false,
   input: z.object({ tab: z.enum(TASK_TABS).optional(), search: z.string().trim().max(100).optional() }),
   async run({ tab, search }, ctx) {
@@ -136,6 +140,7 @@ export const findProducts = defineTool({
   title: "Find products",
   description: "Search Mahek's product catalogue by name, formulation, brand or alias. Pass customer_id to rank what that customer bought before first. Returns product ids for prices, stock and orders.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.call-log", "crm.my-orders", "crm.price-lists"], accounts: ["accounts.price-lists", "accounts.approvals", "accounts.order-changes"] },
   write: false,
   input: z.object({ query: z.string().trim().min(2).max(100), customer_id: entityId.optional() }),
   async run({ query, customer_id }) {
@@ -162,6 +167,7 @@ export const stock = defineTool({
   title: "Stock on hand",
   description: "How much of a product is available, by godown — an indication from the ERP's ledgers, not a reservation. Takes a product_id from find_products.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.call-log", "crm.my-orders"], accounts: ["accounts.approvals", "accounts.order-changes"] },
   write: false,
   input: z.object({ product_id: entityId }),
   async run({ product_id }) {
@@ -177,6 +183,7 @@ export const priceFor = defineTool({
   description:
     "What this customer pays for products today, from their price list — rate before and after GST, and the quantity slabs. Optionally pass cans per product to get the slab rate for that quantity.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.price-lists", "crm.call-log"], accounts: ["accounts.price-lists"] },
   write: false,
   input: z.object({
     customer_id: entityId,
@@ -203,6 +210,7 @@ export const teamActivity = defineTool({
   description:
     "Activity figures for today, yesterday (the previous working day), this week or this month — calls made and connected, orders and their value, promises, payments confirmed, reminders. The person's own, or their team's for a manager — the same figures as the CRM dashboard.",
   apps: ["crm"],
+  modules: { crm: ["crm.dashboard", "crm.eod", "crm.performance"] },
   write: false,
   input: z.object({ period: z.enum(["today", "yesterday", "week", "month"]).optional() }),
   async run({ period }, ctx) {
@@ -244,6 +252,7 @@ export const searchDocsTool = defineTool({
   title: "Search MahekOne's guides",
   description: "Search MahekOne's own documentation — how a screen works, what a rule means, how to do something in an app. Returns the best passages with links.",
   apps: ["docs"],
+  modules: { docs: "app" },
   write: false,
   input: z.object({ query: z.string().trim().min(2).max(200) }),
   async run({ query }) {

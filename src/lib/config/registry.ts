@@ -7266,6 +7266,119 @@ export const SETTINGS = [
       "Comma-separated web addresses an assistant may send people back to after they connect. localhost and 127.0.0.1 cover Claude Code on a computer. An address not listed cannot connect.",
     default: "claude.ai, claude.com, chatgpt.com, localhost, 127.0.0.1",
   },
+  {
+    key: "mcp.audience",
+    type: "text",
+    category: "voice",
+    label: "AI connector · who may connect",
+    description:
+      "everyone: anybody active who holds at least one web app (not the Salesman App or the factory app on their own). granted: only people given the AI connector app on the Access screen. Anybody blocked on the AI connector page is refused either way.",
+    default: "granted",
+    options: ["granted", "everyone"],
+  },
+  {
+    key: "mcp.writesAudience",
+    type: "text",
+    category: "voice",
+    label: "AI connector · who may make changes",
+    description:
+      "everyone: anybody who may connect. managers: people who are manager or admin in the app the change belongs to. nobody: read-only for all. A person allowed or refused changes on the AI connector page is answered that way whatever this says.",
+    default: "managers",
+    options: ["nobody", "managers", "everyone"],
+  },
+  {
+    key: "mcp.writeTools",
+    type: "text",
+    category: "voice",
+    label: "AI connector · changes it may make",
+    description:
+      "Comma-separated changes an assistant may make, by name: log_call, raise_order, add_reminder, record_payment_promise, raise_complaint, add_sales_note, add_contact, update_contact, create_task, update_task, complete_task, add_task_note. A change left out is not offered to anybody.",
+    default:
+      "log_call, raise_order, add_reminder, record_payment_promise, raise_complaint, add_sales_note, add_contact, update_contact, create_task, update_task, complete_task, add_task_note",
+  },
+  {
+    key: "mcp.maskContactsFor",
+    type: "text",
+    category: "voice",
+    label: "AI connector · hide phone numbers in lists for",
+    description:
+      "Phone numbers and email addresses in a list longer than the next setting are shown as 98•••••363 to these people — so a whole book cannot be copied out through an assistant. One customer's own record always shows them, as the screen does. associates: everybody below manager in the app the list belongs to.",
+    default: "associates",
+    options: ["nobody", "associates", "everyone"],
+  },
+  {
+    key: "mcp.maskAboveRows",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · a list is masked from this many rows",
+    description: "A list with this many rows or more has its phone numbers and email addresses hidden, for the people the setting above names.",
+    default: 5,
+    min: 1,
+    max: 1000,
+  },
+  {
+    key: "mcp.dailyRowBudget",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · rows a person may read a day",
+    description:
+      "All the rows an assistant may read for one person in a day, across every question. Past it, reads stop until tomorrow and the AI connector page shows who reached it. Normal use is a few hundred.",
+    default: 2000,
+    min: 50,
+    max: 100000,
+  },
+  {
+    key: "mcp.dailyWriteCap",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · changes a person may make a day",
+    description: "Calls logged, reminders, tasks, notes and contacts together, per person per day.",
+    default: 100,
+    min: 1,
+    max: 5000,
+  },
+  {
+    key: "mcp.dailyOrderCap",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · orders a person may raise a day",
+    description: "Orders raised through an assistant, per person per day. They still wait for Accounts' approval.",
+    default: 20,
+    min: 0,
+    max: 1000,
+  },
+  {
+    key: "mcp.maxConcurrentCalls",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · requests at once",
+    description:
+      "The most assistant requests the server works on at the same moment, for everybody together. More wait their turn or are told to try again — so a burst of assistants cannot slow the CRM for the people using it.",
+    default: 8,
+    min: 1,
+    max: 100,
+  },
+  {
+    key: "mcp.confirmMinutes",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · minutes to confirm an order",
+    description:
+      "An order or a payment promise is first shown back to the person; it is saved only if the assistant sends it again, unchanged, within this many minutes.",
+    default: 10,
+    min: 1,
+    max: 120,
+  },
+  {
+    key: "mcp.keepCallsDays",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · keep each request for days",
+    description: "How long the record of each request is kept. The day-by-day totals are kept for good.",
+    default: 90,
+    min: 7,
+    max: 730,
+  },
   /* ------------------------------------------- ask AI · conversations
    *
    * Every Ask AI drawer (CRM, Sales Dashboard, ERP, Admin Console) keeps its
@@ -8715,6 +8828,17 @@ export type Config = {
   "mcp.refreshTokenDays": number;
   "mcp.duplicateWriteSeconds": number;
   "mcp.redirectHosts": string;
+  "mcp.audience": string;
+  "mcp.writesAudience": string;
+  "mcp.writeTools": string;
+  "mcp.maskContactsFor": string;
+  "mcp.maskAboveRows": number;
+  "mcp.dailyRowBudget": number;
+  "mcp.dailyWriteCap": number;
+  "mcp.dailyOrderCap": number;
+  "mcp.maxConcurrentCalls": number;
+  "mcp.confirmMinutes": number;
+  "mcp.keepCallsDays": number;
   "askHistory.days": number;
   "docsAsk.enabled": boolean;
   "docsAsk.model": string;

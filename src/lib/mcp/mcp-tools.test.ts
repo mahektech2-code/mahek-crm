@@ -6,7 +6,9 @@ import { z } from "zod";
 import { CONNECTOR_NEVER_TABLES, TABLES, connectorTables } from "@/lib/team-ask/catalog";
 import { CRM_TABLES } from "@/lib/team-ask/crm-catalog";
 import type { Tool } from "./tool";
-import { visibleTools } from "./visibility";
+import { getModule } from "@/lib/modules";
+import { detectUnusual } from "./unusual";
+import { countRows, maskLists, maskPhone, refusal, shouldMask, visibleTools, webAppsHeld, type AccessSnapshot, type McpSettings } from "./policy";
 
 /* ---------------------------------------------------------------------------
  * The AI connector's standing rules, read from the source rather than by
@@ -81,28 +83,128 @@ test("every customer read checks scope before it reads", () => {
   }
 });
 
-const fake = (name: string, apps: Tool["apps"], write: boolean): Tool => ({
+test("every tool names the screens it mirrors, for every app it may run in, and every screen exists", () => {
+  for (const b of toolBlocks()) {
+    const name = /name: [`"]([^`"]+)[`"]/.exec(b.text)?.[1] ?? "?";
+    const apps = /apps: (\[[^\]]*\]|BOOK_APPS)/.exec(b.text)?.[1];
+    const mods = /modules: (\{[^\n]*\}),\n/.exec(b.text)?.[1];
+    assert.ok(apps, `${name}: apps`);
+    assert.ok(mods, `${name}: names no screens (modules)`);
+    if (apps === "[k.app]") continue;
+    const appList = apps === "BOOK_APPS" ? ["crm", "accounts"] : [...apps.matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+    for (const app of appList) {
+      assert.match(mods, new RegExp(`\\b${app}: `), `${name}: no screens named for ${app}`);
+    }
+    for (const key of mods.matchAll(/"([a-z]+\.[A-Za-z.-]+)"/g)) {
+      assert.ok(getModule(key[1]), `${name}: ${key[1]} is not a screen`);
+    }
+  }
+});
+
+const fake = (name: string, apps: Tool["apps"], write: boolean, modules: Tool["modules"] = {}): Tool => ({
   name,
   title: name,
   description: name,
   apps,
+  modules,
   write,
   input: z.object({}),
   run: async () => ({ summary: "" }),
 });
 
-test("a connection sees reads for the apps the person holds, and writes only when allowed twice over", () => {
-  const tools = [fake("whoami", [], false), fake("crm_read", ["crm"], false), fake("erp_read", ["erp"], false), fake("crm_write", ["crm"], true)];
-  const names = (held: Parameters<typeof visibleTools>[1], scopes: string, on: boolean) => visibleTools(tools, held, scopes, on).map((v) => v.tool.name);
-  assert.deepEqual(names(["crm"], "read write", true), ["whoami", "crm_read", "crm_write"]);
-  assert.deepEqual(names(["crm"], "read", true), ["whoami", "crm_read"], "the person did not allow changes");
-  assert.deepEqual(names(["crm"], "read write", false), ["whoami", "crm_read"], "changes are switched off");
-  assert.deepEqual(names(["erp"], "read write", true), ["whoami", "erp_read"]);
+const SETTINGS: McpSettings = {
+  enabled: true,
+  writesEnabled: true,
+  audience: "everyone",
+  writesAudience: "everyone",
+  writeTools: new Set(["crm_write"]),
+};
+
+function person(over: Partial<AccessSnapshot> = {}): AccessSnapshot {
+  return {
+    userId: "u1",
+    accessVersion: 1,
+    held: ["crm"],
+    levels: { crm: "associate" },
+    open: { crm: new Set(["crm.call-log", "crm.customers"]) },
+    blocked: false,
+    writes: "default",
+    ...over,
+  };
+}
+
+const TOOLS_FAKE = [
+  fake("whoami", [], false),
+  fake("crm_read", ["crm"], false, { crm: ["crm.customers"] }),
+  fake("crm_dues", ["crm"], false, { crm: ["crm.outstanding"] }),
+  fake("erp_read", ["erp"], false, { erp: "app" }),
+  fake("crm_write", ["crm"], true, { crm: ["crm.call-log"] }),
+  fake("crm_write_off", ["crm"], true, { crm: ["crm.call-log"] }),
+];
+const names = (s: AccessSnapshot, scopes = "read write", settings = SETTINGS) => visibleTools(TOOLS_FAKE, s, scopes, settings).map((v) => v.tool.name);
+
+test("a tool is offered only where the person may open one of its screens", () => {
+  assert.deepEqual(names(person()), ["whoami", "crm_read", "crm_write"]);
+  assert.deepEqual(names(person({ open: { crm: new Set(["crm.outstanding"]) } })), ["whoami", "crm_dues"], "narrowed to dues only");
+  assert.deepEqual(names(person({ held: ["crm", "erp"], levels: { crm: "associate", erp: "associate" }, open: { crm: new Set(), erp: new Set() } })), ["whoami", "erp_read"]);
 });
 
-test("a tool runs in the first of its apps the person holds", () => {
-  const t = fake("book", ["crm", "accounts"], false);
-  assert.equal(visibleTools([t], ["accounts", "crm"], "read", false)[0].app, "crm");
-  assert.equal(visibleTools([t], ["accounts"], "read", false)[0].app, "accounts");
-  assert.equal(visibleTools([t], ["hrms"], "read", false).length, 0);
+test("a change needs the org switch, this tool switched on, the audience, and the connection's own scope", () => {
+  assert.ok(!names(person(), "read").includes("crm_write"), "connected for reading only");
+  assert.ok(!names(person(), "read write", { ...SETTINGS, writesEnabled: false }).includes("crm_write"));
+  assert.ok(!names(person(), "read write", { ...SETTINGS, writeTools: new Set() }).includes("crm_write"));
+  assert.ok(!names(person(), "read write", { ...SETTINGS, writesAudience: "nobody" }).includes("crm_write"));
+  assert.ok(!names(person(), "read write", { ...SETTINGS, writesAudience: "managers" }).includes("crm_write"), "an associate under managers-only");
+  assert.ok(names(person({ levels: { crm: "manager" } }), "read write", { ...SETTINGS, writesAudience: "managers" }).includes("crm_write"));
+  assert.ok(names(person({ writes: "allowed" }), "read write", { ...SETTINGS, writesAudience: "nobody" }).includes("crm_write"), "allowed for this person alone");
+  assert.ok(!names(person({ writes: "denied", levels: { crm: "admin" } })).includes("crm_write"), "refused for this person alone");
+  assert.ok(!names(person({ writes: "allowed" }), "read write", { ...SETTINGS, writesEnabled: false }).includes("crm_write"), "the org switch beats a person's allowance");
+});
+
+test("who may connect: web apps only — never a Salesman App or factory account on its own", () => {
+  const on = { enabled: true, audience: "everyone" as const };
+  assert.equal(refusal(person(), on), null);
+  assert.match(refusal(person({ held: ["field"] }), on) ?? "", /not available/);
+  assert.match(refusal(person({ held: ["factory"] }), on) ?? "", /not available/);
+  assert.match(refusal(person({ held: ["field", "factory", "connector"] }), on) ?? "", /not available/);
+  assert.equal(refusal(person({ held: ["field", "sales"] }), on), null, "MBOS plus a web app is in");
+  assert.match(refusal(person({ blocked: true }), on) ?? "", /administrator/);
+  assert.match(refusal(person(), { enabled: false, audience: "everyone" }) ?? "", /switched off/);
+  assert.match(refusal(person(), { enabled: true, audience: "granted" }) ?? "", /Access screen/);
+  assert.equal(refusal(person({ held: ["crm", "connector"] }), { enabled: true, audience: "granted" }), null);
+  assert.deepEqual(webAppsHeld(["field", "factory", "connector", "crm"]), ["crm"]);
+});
+
+test("phone numbers and emails are hidden in long lists, at any depth, and one record is left alone", () => {
+  const list = [
+    { name: "A", phone: "9714944352", email: "a.b@shop.in", details: "Pune · +91 97149 44352" },
+    { name: "B", phone: "9804117363" },
+  ];
+  const out = maskLists({ customer: { phone: "9714944352" }, rows: list }, 2) as { customer: { phone: string }; rows: typeof list };
+  assert.equal(out.customer.phone, "9714944352", "a single record is as the screen shows it");
+  assert.equal(out.rows[0].phone, "97•••••352");
+  assert.equal(out.rows[0].email, "a•••@shop.in");
+  assert.ok(!out.rows[0].details!.includes("97149 44352"), out.rows[0].details);
+  assert.ok(out.rows[0].details!.startsWith("Pune"));
+  assert.equal((maskLists(list, 3) as typeof list)[0].phone, "9714944352", "below the threshold");
+  assert.equal(maskPhone("12"), "•••");
+  assert.equal(shouldMask("associate", "associates"), true);
+  assert.equal(shouldMask("manager", "associates"), false);
+  assert.equal(shouldMask("admin", "everyone"), true);
+  assert.equal(shouldMask("associate", "nobody"), false);
+});
+
+test("rows are the records inside lists, at any depth — not words", () => {
+  assert.equal(countRows({ rows: [{ a: 1 }, { a: 2 }], tags: ["x", "y"] }), 2);
+  assert.equal(countRows({ orders: [{ products: [{ p: 1 }, { p: 2 }] }] }), 3);
+  assert.equal(countRows({ summary: "x" }), 0);
+});
+
+test("unusual use: five times a usual day past a floor, repeated refusals, a sweep of customers, many places", () => {
+  const base = { userId: "u", person: "P", rowsToday: 0, rowsUsual: 0, refusedHour: 0, customersHour: 0, ipsDay: 1 };
+  assert.deepEqual(detectUnusual([base]), []);
+  assert.deepEqual(detectUnusual([{ ...base, rowsToday: 600, rowsUsual: 100 }]).map((u) => u.kind), ["volume"]);
+  assert.deepEqual(detectUnusual([{ ...base, rowsToday: 400, rowsUsual: 10 }]), [], "under the floor");
+  assert.deepEqual(detectUnusual([{ ...base, rowsToday: 900, rowsUsual: 300 }]), [], "three times is a busy day");
+  assert.deepEqual(detectUnusual([{ ...base, refusedHour: 12, customersHour: 45, ipsDay: 5 }]).map((u) => u.kind), ["probing", "sweep", "places"]);
 });

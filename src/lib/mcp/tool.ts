@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppId } from "@/lib/apps";
 import type { User } from "@/db/schema";
+import type { Level } from "./policy";
 
 /* ---------------------------------------------------------------------------
  * ONE AI-CONNECTOR TOOL.
@@ -23,6 +24,11 @@ export type ToolContext = {
   app: AppId | null;
   /** Every app the person holds. */
   held: readonly AppId[];
+  /** Their level in `app`. */
+  level: Level | undefined;
+  /** The screens they may open, per held app — for a tool that answers differently by screen. */
+  open: Partial<Record<AppId, ReadonlySet<string>>>;
+  grantId: string;
   maxRows: number;
   /** Today's business date, Asia/Kolkata. */
   today: string;
@@ -37,11 +43,26 @@ export type Tool<I = unknown> = {
   description: string;
   /** Candidate apps, in order of preference; the person must hold one. Empty = needs no app beyond the connector. */
   apps: readonly AppId[];
+  /**
+   * THE SCREENS IT MIRRORS, per app in `apps`: the person must be able to open
+   * at least one of them there, exactly as the page would demand. "app" means
+   * the app alone is enough — an always-open screen, or a tool that narrows
+   * itself by the person's screens (the SQL tools). `mcp-tools.test.ts` fails a
+   * tool that leaves an app out or names a screen that does not exist.
+   */
+  modules: Partial<Record<AppId, readonly string[] | "app">>;
   write: boolean;
   /** A write that changes or closes something already there, rather than adding. */
   destructive?: boolean;
   input: z.ZodType<I>;
   run(input: I, ctx: ToolContext): Promise<ToolResult>;
+  /**
+   * A money-like change: called first WITHOUT `confirm_token`, the server runs
+   * `preview` instead of `run`, saves nothing, and hands back a token bound to
+   * these exact arguments. Only the same arguments with that token, within
+   * `mcp.confirmMinutes`, are saved. The input must accept `confirm_token`.
+   */
+  preview?(input: I, ctx: ToolContext): Promise<ToolResult>;
 };
 
 export function defineTool<S extends z.ZodType>(t: Omit<Tool<z.infer<S>>, "input"> & { input: S }): Tool {
@@ -64,3 +85,10 @@ export function capped<T>(rows: readonly T[], max: number): { rows: T[]; truncat
 
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "A date as YYYY-MM-DD.");
 export const entityId = z.string().trim().min(1).max(80);
+
+/** The token a confirmed change carries back. */
+export const confirmToken = z
+  .string()
+  .max(100)
+  .optional()
+  .describe("Leave out the first time: you get a preview to show the person and this token. Send the same request again with it, once they agree.");

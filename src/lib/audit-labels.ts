@@ -398,6 +398,12 @@ const DESCRIBE: Record<string, Describer> = {
   "mcp.connect": (c) => ["connected", strong(str(c.a.client) ?? "an AI assistant"), "to their account"],
   "mcp.disconnect": (c) => ["ended an AI assistant's connection", str(c.a.reason) ? `(${str(c.a.reason)})` : ""],
   "mcp.change": (c) => ["made a change through", strong(str(c.a.client) ?? "an AI assistant"), "-", str(c.a.summary) ?? str(c.a.tool) ?? ""],
+  "mcp.rule": (c) => [
+    c.a.blocked === true ? "turned the AI assistant off for" : "set the AI assistant's rules for",
+    strong(str(c.a.person) ?? "a person"),
+    c.a.blocked === true ? "" : `(changes: ${str(c.a.writes) === "allowed" ? "allowed" : str(c.a.writes) === "denied" ? "refused" : "as the organisation says"})`,
+  ],
+  "mcp.alert": (c) => ["flagged unusual AI assistant use by", strong(str(c.a.person) ?? "a person"), "-", str(c.a.what) ?? ""],
   "locker.asset.created": () => ["added an asset to the Locker"],
   "locker.asset.edited": () => ["changed an asset in the Locker"],
   "locker.asset.checked": () => ["checked a Locker asset against its original document"],
