@@ -1,3 +1,4 @@
+import { calendarDate } from "@/lib/business-date";
 import { money } from "@/lib/format";
 import type { AppId } from "@/lib/apps";
 import type { OrderRow } from "@/lib/services/order-journey-service";
@@ -5,11 +6,18 @@ import type { OrderRow } from "@/lib/services/order-journey-service";
 /* The two apps whose shells read the customer book — `opensTheBook`'s answer. */
 export const BOOK_APPS: readonly AppId[] = ["crm", "accounts"];
 
-/** A stored date (string, Date or null) as YYYY-MM-DD, or null. */
+/**
+ * A stored date (string, Date or null) as YYYY-MM-DD in the business's own
+ * zone, or null. A plain date column stays as it is; an instant is read in
+ * India — sliced from its ISO form, a 1am call lands on the day before.
+ */
 export function plainDate(v: unknown): string | null {
   if (v == null) return null;
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return String(v).slice(0, 10);
+  if (v instanceof Date) return calendarDate(v);
+  const s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : calendarDate(d);
 }
 
 /** One order as the assistant reads it. */
