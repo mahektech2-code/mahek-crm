@@ -57,6 +57,21 @@ world. Status only moves forward (a late "delivered" never demotes "read"), and
 a reply from a number the book does not know is stored with a null customer
 rather than dropped, and listed on the founder's screen.
 
+**A TEMPLATE'S TICKS DO NOT CARRY OUR ID, WHATEVER THE SEND SAID.** Wati's
+`templateMessageSent`, `sentMessageDELIVERED` and `sentMessageREAD` for a
+template name only WhatsApp's id (`wamid…`) — and we keep Wati's broadcast id,
+not that one — so until December 2026 every tick for a reminder, an order
+confirmation or a logistics update was logged "no message" and dropped (65
+delivered and 45 read on 14 December alone). `linkedLocalId`
+(`lib/services/wati-message-link.ts`) links the first event for a WhatsApp id to
+the send it belongs to — same number, sent through the API in the last
+`LINK_WINDOW_MINUTES`, not yet linked, oldest first — and stores the pair in
+`wati_message_links`; every later tick is exact. The number comes from the
+event's `waId` or, failing that, from the `wamid` itself, which is base64 that
+opens with it (`numberFromWamid`). Outside the window nothing is guessed. It
+covers `wa_messages` and `erp_transport_messages`; a PO shared with a vendor
+(`eposh_`) is not linked yet.
+
 **A PHOTOGRAPH A CUSTOMER SENDS IS SHOWN WHERE THEY SENT IT.** A payment slip
 or a PDF statement arrived on the webhook with Wati's path to the file in
 `data`, and the path was dropped — the chat showed "[image]", and the thing the
