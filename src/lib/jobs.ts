@@ -178,6 +178,8 @@ export type JobName =
   | "accounts-sla"
   /** Feedback sent to GitHub: the pull request that fixed it, and whether it is in the serving build. Closes what is live. Hourly. */
   | "feedback-fixes"
+  /** Recorded errors: GitHub checked for every open fix, and every problem still moving advanced. Hourly. */
+  | "error-fixes"
   /** A price list whose successor has taken over, filed as superseded. Hourly and nightly. */
   | "price-lists-supersede"
   /** The Locker's renewal reminders: today's ladder rungs and card-expiry alerts, one digest per person. Nightly. */
@@ -251,6 +253,15 @@ async function identityCheckStep(dryRun?: boolean) {
   const { checkAccountIdentity, identityReportText } = await import("./services/account-identity-service");
   const r = await checkAccountIdentity({ dryRun });
   return { recordsAffected: r.repaired, detail: identityReportText(r) };
+}
+
+async function errorFixesStep() {
+  const { syncErrorFixes } = await import("./services/error-autofix-service");
+  const r = await syncErrorFixes();
+  return {
+    recordsAffected: r.advanced + r.live,
+    detail: `${r.checked} with GitHub checked, ${r.prsOpened} new fixes in review, ${r.live} went live, ${r.advanced} moved on${r.errors ? `, ${r.errors} GitHub errors` : ""}`,
+  };
 }
 
 async function feedbackFixesStep() {
@@ -1071,6 +1082,13 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
 
   // Feedback whose fix is merged and now in the serving build closes itself.
   results.push(await run("feedback-fixes", feedbackFixesStep, triggeredById));
+  // Recorded errors: a fix that went live, one that held, one that did not.
+  // Guarded: following errors must never cost the hourly the steps after it.
+  try {
+    results.push(await run("error-fixes", errorFixesStep, triggeredById));
+  } catch (e) {
+    console.error("Hourly: error fixes failed:", e instanceof Error ? e.message : e);
+  }
 
   // Website review: approvals past their seven days.
   results.push(await run("website-review-expiry", websiteReviewExpiryStep, triggeredById));
@@ -1643,6 +1661,8 @@ export async function runJob(
       return [await run("accounts-sla", accountsSlaStep, triggeredById)];
     case "feedback-fixes":
       return [await run("feedback-fixes", feedbackFixesStep, triggeredById)];
+    case "error-fixes":
+      return [await run("error-fixes", errorFixesStep, triggeredById)];
     case "price-lists-supersede":
       return [await run("price-lists-supersede", priceListsSupersedeStep, triggeredById)];
     case "locker-reminders":

@@ -1,6 +1,8 @@
 "use client";
 
+import * as React from "react";
 import { Button, Card } from "@/components/ui/primitives";
+import { reportClientError } from "@/components/shell/error-reporter";
 
 /**
  * A read failed. The message is ours and never the error's: a thrown query
@@ -9,6 +11,8 @@ import { Button, Card } from "@/components/ui/primitives";
  * server log for.
  */
 export default function ErrorScreen({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  /* A browser-side failure has no digest and no other record; a server one is already kept. */
+  React.useEffect(() => reportClientError(error, "boundary"), [error]);
   return (
     <div className="p-6">
       <Card className="px-6 py-10 text-center">

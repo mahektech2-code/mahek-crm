@@ -292,6 +292,46 @@ redirects and 404s are not faults, a repeat within 5 s and anything past 120
 a minute per process are skipped, and the insert gives up after 3 s so a sick
 database cannot hold the error page up. Admin Console → System → Server errors
 (`ADMIN.serverErrors(code)`, platform admins only) looks a code up — "999"
-also finds Next's "999@E12" form — and lists what keeps coming back. The
-nightly prunes past `errors.retentionDays` (30). A failure in the BROWSER
-shows no digest and is not recorded here.
+also finds Next's "999@E12" form. The nightly prunes past
+`errors.retentionDays` (30).
+
+**AN ERROR GOES TO A FIX BY ITSELF, AND A PERSON STILL MERGES (Dec 2026).**
+Every occurrence — server, and now BROWSER too (`/api/client-errors`, fed by
+`components/shell/error-reporter.tsx` in the root layout and by every
+`error.tsx`) — is grouped into a PROBLEM (`error_problems`) by a fingerprint
+that survives deploys: origin, route, error name, and the message with ids,
+times, numbers and quoted values taken out (`engines/error-autofix.ts`, which
+holds every rule and is tested). The digest cannot be the key: it hashes the
+stack, so it changes with every build. Each problem then moves through
+`nextStep()`:
+- read — by rule first (a stale tab, the database or droplet under strain,
+  an outside service, browser noise), otherwise by Claude via
+  `readStructured`, which also names a derived figure to rebuild if that is
+  what is wrong;
+- a code bug → a GitHub issue labelled `error`, then `ai-fix` so
+  `claude-fix.yml` writes the fix — only when the read is at least
+  `errorFix.confidenceFloor` sure, the route is not in
+  `errorFix.protectedPaths` (the Live map and MBOS location are there by the
+  owner's order) and today's `errorFix.dailyFixLimit` is not spent; otherwise
+  the issue waits for a developer;
+- stale data → the named figure rebuilt if `errorFix.autoRebuild`, else
+  administrators told (`platform.error.needs_admin`);
+- outside service or strain → administrators told, never Claude;
+- a stale tab or noise → kept, nothing done.
+The hourly `error-fixes` step (`syncErrorFixes`) follows each issue's PR
+(skipping ones that failed before), tells administrators a fix waits for
+review (`platform.error.fix_ready`), marks it LIVE when the merge commit is in
+the serving build, resolves it after `errorFix.quietHours` (48) with no
+occurrence that counts — a browser occurrence on a build from BEFORE the fix
+does not count — and REOPENS it if it comes back
+(`platform.error.came_back`), asking Claude again up to
+`errorFix.maxAttempts` with the failed PR named, then handing it to a
+developer. A new occurrence wakes its problem at once (30 s debounce).
+Issues carry `<!-- mahekone-error:ERR-n build=sha -->`; Deploy's
+`sourcemaps` job keeps each build's server source maps as an artifact (30
+days, never in the image) and `claude-fix.yml` resolves the issue's stack
+with `scripts/resolve-stack.ts` before Claude starts. Nothing ever merges by
+itself. Console: Server errors → Problems / Every occurrence / one problem
+(`ADMIN.errorProblem(id)`), with Ask Claude, Read again, Rebuild, Resolve,
+Mute and a kind a person can set that the read never overrules. Model reads
+are capped by `errorFix.dailyReadLimit`, counted from the audit rows.

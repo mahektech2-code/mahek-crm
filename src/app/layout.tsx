@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import "./fonts/fonts.css";
 import "./globals.css";
 import { StaffChrome } from "@/components/shell/staff-chrome";
+import { ErrorReporter } from "@/components/shell/error-reporter";
 
 export const metadata: Metadata = {
   title: "MahekOne - CRM",
@@ -23,6 +24,8 @@ export default function RootLayout({
         {children}
         {/* The bell and the stale-tab guard — never on a customer's or vendor's link. */}
         <StaffChrome />
+        {/* What breaks in the browser, sent back to Admin Console → Server errors. */}
+        <ErrorReporter />
       </body>
     </html>
   );

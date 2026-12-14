@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { reportClientError } from "@/components/shell/error-reporter";
 import { isStaleBuildError } from "@/lib/version-skew";
 
 /**
@@ -25,6 +26,8 @@ export default function RootError({
 }) {
   React.useEffect(() => {
     console.error("[root]", error);
+    /* A browser-side failure has no digest and no other record; a server one is already kept. */
+    reportClientError(error, "boundary");
   }, [error]);
 
   const stale = isStaleBuildError(error);

@@ -26,6 +26,14 @@
 # accepts. `CLAUDE_MODEL` is the one place the model is named, and a failed
 # run prints Claude's own messages, which is where the refusal is written.
 #
+# AND FOR A RECORDED ERROR. MahekOne also opens issues for errors it caught
+# (Admin Console → Server errors), marked `mahekone-error:ERR-<n> build=<sha>`.
+# For those the run first downloads that build's server source maps (kept by
+# Deploy's `sourcemaps` job) and resolves the production stack trace to real
+# files and lines — posted on the issue, and handed to Claude to read first.
+# The PR then says `Error: ERR-<n>` and MahekOne follows it to live, and
+# reopens the problem if the error comes back after the fix.
+#
 # CONCURRENCY IS ON THE JOB, NOT THE WORKFLOW. At the workflow level it was
 # applied before the job's `if`, so Claude's own "I'll analyze this" comment
 # started a run that was going to be skipped — and that run, queued in the
@@ -91,6 +99,40 @@ jobs:
 
       - run: npm ci
 
+      # A recorded error: resolve its minified stack against the source maps
+      # of the build it happened on. Best effort — without the maps (older
+      # than 30 days, a dev build, Deploy's sourcemaps job failed) the issue's
+      # own stack is all Claude gets, and the run carries on.
+      - name: Resolve the error's stack
+        id: stack
+        if: contains(github.event.issue.body, 'mahekone-error:')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          REPO: ${{ github.repository }}
+        run: |
+          printf '%s' "$ISSUE_BODY" > "$RUNNER_TEMP/issue.md"
+          build=$(grep -oE 'mahekone-error:ERR-[0-9]+ build=[0-9a-f]{7,64}' "$RUNNER_TEMP/issue.md" | head -1 | sed 's/.*build=//')
+          mkdir -p "$RUNNER_TEMP/maps"
+          if [ -n "$build" ]; then
+            url=$(gh api "repos/$REPO/actions/artifacts?name=server-sourcemaps-$build&per_page=1" -q '.artifacts[0] | select(.expired == false) | .archive_download_url' || true)
+            if [ -n "$url" ]; then
+              gh api "$url" > "$RUNNER_TEMP/maps.zip" \
+                && unzip -q -o "$RUNNER_TEMP/maps.zip" -d "$RUNNER_TEMP" \
+                && tar -xzf "$RUNNER_TEMP/server-sourcemaps.tgz" -C "$RUNNER_TEMP/maps" \
+                || echo "::warning::The source maps for $build could not be unpacked."
+            else
+              echo "::warning::No source maps are kept for build $build."
+            fi
+          fi
+          npx tsx scripts/resolve-stack.ts --maps "$RUNNER_TEMP/maps" --body "$RUNNER_TEMP/issue.md" --out "$RUNNER_TEMP/error-stack.md"
+          if grep -q 'src/' "$RUNNER_TEMP/error-stack.md"; then
+            gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/error-stack.md" || true
+          fi
+          echo "file=$RUNNER_TEMP/error-stack.md" >> "$GITHUB_OUTPUT"
+
       - uses: anthropics/claude-code-action@v1
         id: claude
         with:
@@ -102,7 +144,7 @@ jobs:
             --model ${{ env.CLAUDE_MODEL }}
             --max-turns 80
             --allowedTools "Edit,Write,Read,Glob,Grep,Bash(npm run test*),Bash(npx tsc*),Bash(npx eslint*),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(gh pr create*),Bash(gh pr view*)"
-            --append-system-prompt "This issue was opened by MahekOne from a staff feedback report. Follow AGENTS.md. Make the smallest change that fixes what the reporter saw and add a test. Run npm run test and npx tsc --noEmit (with NODE_OPTIONS=--max-old-space-size=7000). Then open a pull request against main whose body contains 'Fixes #<this issue number>' and the 'Feedback: FB-<n>' line from the issue. OPENING THE PULL REQUEST IS PART OF THE TASK: do not stop at a Create-a-PR link. Commit and push with the provided git scripts, then run gh pr create --base main --head <your branch> yourself, as ready for review, never --draft. Before opening it, npm run test, npx tsc --noEmit and npx eslint on the files you changed must all pass; the pull request should be ready to merge as it stands. If the report does not say enough, comment with your question instead of guessing. Never merge."
+            --append-system-prompt "This issue was opened by MahekOne, either from a staff feedback report (it carries a 'Feedback: FB-<n>' line) or from an error MahekOne recorded in production (it carries an 'Error: ERR-<n>' line). Follow AGENTS.md. For a report: make the smallest change that fixes what the reporter saw and add a test. For a recorded error: ${{ steps.stack.outputs.file && format('first read {0}, the production stack resolved to real files and lines; then ', steps.stack.outputs.file) || '' }}find the root cause and fix THAT, with a test that fails without the fix. Never make an error go away by catching and swallowing it, hiding the screen, or loosening a check; if the cause is bad data, an outside service or load rather than code, say so in a comment and change nothing. Never touch the Live map (/sales/live) or MBOS location tracking: if the fix needs them, comment instead. Run npm run test and npx tsc --noEmit (with NODE_OPTIONS=--max-old-space-size=7000). Then open a pull request against main whose body contains 'Fixes #<this issue number>' and the issue's 'Feedback: FB-<n>' or 'Error: ERR-<n>' line, and for an error says in one paragraph what the cause was. OPENING THE PULL REQUEST IS PART OF THE TASK: do not stop at a Create-a-PR link. Commit and push with the provided git scripts, then run gh pr create --base main --head <your branch> yourself, as ready for review, never --draft. Before opening it, npm run test, npx tsc --noEmit and npx eslint on the files you changed must all pass; the pull request should be ready to merge as it stands. If the report does not say enough, comment with your question instead of guessing. Never merge."
 
       # The action keeps Claude's messages in a file and logs only the verdict,
       # so a refusal reads as a bare "is_error: true". Print everything but the
@@ -134,5 +176,10 @@ jobs:
           if [ "$(git rev-list --count "origin/main..origin/$BRANCH")" = "0" ]; then echo "No commits on $BRANCH."; exit 0; fi
           if [ -n "$(gh pr list --head "$BRANCH" --state all --json number -q '.[0].number')" ]; then echo "Claude opened it."; exit 0; fi
           ref=$(printf '%s' "$ISSUE_BODY" | grep -oE 'mahekone-feedback:FB-[0-9]+' | head -1 | cut -d: -f2)
-          printf 'Fixes #%s\n\nFeedback: %s\n\nWritten by Claude from the feedback report. A person reviews and merges it.\n' "$ISSUE" "${ref:-unknown}" > /tmp/pr-body.md
+          err=$(printf '%s' "$ISSUE_BODY" | grep -oE 'mahekone-error:ERR-[0-9]+' | head -1 | cut -d: -f2)
+          if [ -n "$err" ]; then
+            printf 'Fixes #%s\n\nError: %s\n\nWritten by Claude from an error MahekOne recorded. A person reviews and merges it.\n' "$ISSUE" "$err" > /tmp/pr-body.md
+          else
+            printf 'Fixes #%s\n\nFeedback: %s\n\nWritten by Claude from the feedback report. A person reviews and merges it.\n' "$ISSUE" "${ref:-unknown}" > /tmp/pr-body.md
+          fi
           gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file /tmp/pr-body.md

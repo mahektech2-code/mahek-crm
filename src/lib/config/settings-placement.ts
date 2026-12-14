@@ -148,6 +148,9 @@ const RULES: Rule[] = [
   { test: /^releases\./, page: "platform", tab: "releases", group: "Ask to update" },
   { test: /^mbos\.update\./, page: "platform", tab: "releases", group: "Announcing a Salesman App release" },
   { test: /^errors\./, page: "platform", tab: "errors", group: "Keeping them" },
+  { test: /^errorFix\.(enabled|autoFix|autoRebuild|browserErrors)$/, page: "platform", tab: "errors", group: "What happens to an error" },
+  { test: /^errorFix\.(protectedPaths|confidenceFloor)$/, page: "platform", tab: "errors", group: "What Claude may touch" },
+  { test: /^errorFix\./, page: "platform", tab: "errors", group: "Limits" },
   { test: /^people\./, page: "platform", tab: "people", group: "People" },
   { test: /^maps\./, page: "platform", tab: "maps", group: "The Ola Maps key pool" },
 
