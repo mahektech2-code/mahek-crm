@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { users, sessions, type User } from "@/db/schema";
 import { hashPassword, verifyPassword } from "./password";
 import { factorySessionAllows } from "./factory-session-paths";
+import { mcpSessionAllows } from "./mcp/paths";
 
 export { hashPassword, verifyPassword };
 
@@ -99,7 +100,7 @@ export const getCurrentUser = cache(async function getCurrentUser(): Promise<Use
   if (!id) return null;
 
   const rows = await db
-    .select({ user: users, factoryOnly: sessions.factoryOnly })
+    .select({ user: users, factoryOnly: sessions.factoryOnly, mcpGrantId: sessions.mcpGrantId })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date())))
@@ -114,6 +115,13 @@ export const getCurrentUser = cache(async function getCurrentUser(): Promise<Use
     const { headers } = await import("next/headers");
     const path = (await headers()).get("x-mahek-path");
     if (!factorySessionAllows(path)) return null;
+  }
+  /* An AI connector's access token is good for `/api/mcp` and nothing else —
+     no page, no server action, no other API. See `lib/mcp/oauth-rules.ts`. */
+  if (rows[0].mcpGrantId) {
+    const { headers } = await import("next/headers");
+    const path = (await headers()).get("x-mahek-path");
+    if (!mcpSessionAllows(path)) return null;
   }
   return user;
 });

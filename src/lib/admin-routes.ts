@@ -86,6 +86,7 @@ export const ADMIN_TABS = {
     { slug: "studio", label: "Studio" },
     { slug: "locker", label: "Locker" },
     { slug: "meetings", label: "Meetings" },
+    { slug: "connector", label: "AI connector" },
     { slug: "access", label: "People & access" },
     { slug: "settings", label: "Settings & catalogue" },
     { slug: "signin", label: "Sign-ins" },
@@ -134,6 +135,7 @@ export const ADMIN = {
   sheets: (tab?: TabsOf<"sheets">) => withTab("/admin/sheets", tab),
   deletedLeads: "/admin/deleted-leads",
   integrations: "/admin/integrations",
+  connector: "/admin/connector",
   /** TallyPrime on the office PCs: are they answering, every read, and Read now. */
   tally: "/admin/tally",
   handsets: "/admin/handsets",
@@ -203,6 +205,7 @@ export const ADMIN_GROUPS: AdminNavGroup[] = [
       { href: ADMIN.settings, label: "Settings", icon: "sliders", match: ["/admin/settings"] },
       { href: ADMIN.changes, label: "Change history", icon: "history", platform: true },
       { href: ADMIN.integrations, label: "Integrations & keys", icon: "plug", platform: true },
+      { href: ADMIN.connector, label: "AI connector", icon: "plug", platform: true },
       { href: ADMIN.tally, label: "Tally", icon: "pulse", platform: true },
       { href: ADMIN.expensePolicy(), label: "Expense policy", icon: "wallet" },
     ],

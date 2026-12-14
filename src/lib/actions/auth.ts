@@ -14,6 +14,8 @@ import {
 } from "@/lib/auth";
 import { listUserApps, recordSignIn, recordSignOut } from "@/lib/access";
 import { webApps } from "@/lib/apps";
+import { cookies } from "next/headers";
+import { AFTER_SIGN_IN_COOKIE, safeAfterSignIn } from "@/lib/mcp/oauth-rules";
 import { randomUUID } from "node:crypto";
 import { auditLog } from "@/db/schema";
 import {
@@ -136,6 +138,13 @@ async function completeSignIn(
     .set({ lastLoginAt: new Date() })
     .where(eq(users.id, user.id));
   await audit(user, action, "user", user.id);
+
+  /* Arrived from Claude or ChatGPT to connect the AI connector: back to the
+     consent step, and only there (`safeAfterSignIn`). */
+  const jar = await cookies();
+  const resume = safeAfterSignIn(jar.get(AFTER_SIGN_IN_COOKIE)?.value);
+  if (jar.get(AFTER_SIGN_IN_COOKIE)) jar.delete(AFTER_SIGN_IN_COOKIE);
+  if (resume) redirect(resume);
 
   const apps = await listUserApps(user.id);
   if (!apps.length) {

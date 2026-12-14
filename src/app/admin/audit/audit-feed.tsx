@@ -25,6 +25,7 @@ const GROUP_TONE: Record<AuditGroup, Tone> = {
   studio: "brand",
   locker: "warn",
   meetings: "brand",
+  connector: "warn",
   access: "warn",
   settings: "warn",
   signin: "muted",

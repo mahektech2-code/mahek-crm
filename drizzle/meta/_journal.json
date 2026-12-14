@@ -2843,6 +2843,13 @@
       "when": 1796897929000,
       "tag": "0413_wati_message_links",
       "breakpoints": true
+    },
+    {
+      "idx": 407,
+      "version": "7",
+      "when": 1796897989000,
+      "tag": "0414_mcp_connector",
+      "breakpoints": true
     }
   ]
 }

@@ -973,6 +973,17 @@ export const APP_MODULES: AppModule[] = [
     note: "Signing in on the MBOS handset. There is no web screen behind it: granting the Salesman App gives a phone a way in and the browser nothing to show.",
   },
   {
+    /* The AI connector, like `field`, is a grant with no web screen: holding
+       it lets somebody connect Claude or ChatGPT to their own account. */
+    key: "connector.home",
+    app: "connector",
+    label: "Connect an assistant",
+    group: "App",
+    href: "",
+    exact: true,
+    note: "Connecting Claude or ChatGPT to this account. There is no web screen behind it: every tool still asks the app it belongs to, at the level held there.",
+  },
+  {
     key: "people.home",
     app: "people",
     label: "Attendance & People (retired)",

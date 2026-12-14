@@ -22,6 +22,7 @@ import {
   type Hat,
 } from "./capability-matrix";
 import { requireConsoleConfirmed } from "@/lib/console-confirm";
+import { mcpApp } from "@/lib/mcp/app-context";
 export * from "./capability-matrix";
 export { roleLabel, ROLE_LEVELS, type Role } from "./role-levels";
 import type { Role } from "./role-levels";
@@ -142,6 +143,9 @@ const APP_IDS: ReadonlySet<string> = new Set(appIdEnum.enumValues);
  * behind them, and they get the account's own role exactly as before.
  */
 export async function requestAppId(): Promise<string | null> {
+  /* An AI-connector tool names its own app (see lib/mcp/app-context.ts). */
+  const tool = mcpApp();
+  if (tool) return APP_IDS.has(tool) ? tool : null;
   try {
     const value = (await headers()).get(APP_HEADER);
     return value && APP_IDS.has(value) ? value : null;
