@@ -6236,6 +6236,17 @@ export const SETTINGS = [
     default: "mixing, qc",
   },
   {
+    key: "erp.production.sfgResidueLitres",
+    type: "decimal",
+    category: "erp",
+    label: "SFG left in a lot that is written off",
+    description:
+      "Litres. A filling that leaves an SFG lot with less than this, but more than nothing, writes the rest off to Item Lost Record at once: what is left at the bottom of a tank cannot fill a can. The factory phone also stops offering a lot under this. 0 turns it off.",
+    default: 1,
+    min: 0,
+    max: 20,
+  },
+  {
     key: "erp.factory.shift",
     type: "text",
     category: "erp",
@@ -8633,6 +8644,7 @@ export type Config = {
   "erp.drums.sameLotMinutes": number;
   "erp.drums.factoryDepartments": string;
   "erp.drums.inUseFrom": string;
+  "erp.production.sfgResidueLitres": number;
   "erp.factory.shift": string;
   "erp.factory.push": boolean;
   "erp.factory.reachRadiusM": number;

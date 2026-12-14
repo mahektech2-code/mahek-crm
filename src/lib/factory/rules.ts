@@ -739,11 +739,25 @@ export function fifoCanLot(db: Pick<FactoryData, "lots" | "loc">, pm: string | n
   return here[0]?.code ?? null;
 }
 
-/** Base-liquid lots a filling can start from here, oldest first, narrowed to those whose code holds `typed`. */
-export function fillableLots(me: DeptMe, db: Pick<FactoryData, "lots" | "sku" | "loc">, typed = "", base?: string): Lot[] {
+/** Lower case with no spaces, so a search matches however it was typed. */
+const squash = (x: string) => x.toLowerCase().replace(/\s+/g, "");
+
+/** Base-liquid lots a filling can start from here, oldest first, narrowed to those whose code holds `typed` and whose name or code holds `find`. */
+export function fillableLots(me: DeptMe, db: Pick<FactoryData, "lots" | "sku" | "loc" | "sfg">, typed = "", base?: string, find = ""): Lot[] {
   const want = typed.trim().toUpperCase();
+  const name = squash(find);
   return Object.values(db.lots)
-    .filter((l) => l.type === "sfg" && (!base || l.item === base) && (!want || l.code.toUpperCase().includes(want)) && fillFromLot(me, db, l.code)?.ok)
+    .filter(
+      (l) =>
+        l.type === "sfg" &&
+        (!base || l.item === base) &&
+        (!want || l.code.toUpperCase().includes(want)) &&
+        /* The search under the list: the base liquid's NAME, as the worker
+           says it ("m5x4", "epoxy thinner"), or its code — spaces and
+           capitals are nobody's to get right. */
+        (!name || squash(db.sfg[l.item]?.n ?? l.item).includes(name) || squash(l.code).includes(name)) &&
+        fillFromLot(me, db, l.code)?.ok,
+    )
     .sort((a, b) => (a.made ?? "9999").localeCompare(b.made ?? "9999") || a.code.localeCompare(b.code));
 }
 

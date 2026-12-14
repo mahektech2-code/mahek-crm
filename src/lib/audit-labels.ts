@@ -367,6 +367,8 @@ const strong = (s: string): Piece => ({ strong: s });
  */
 const DESCRIBE: Record<string, Describer> = {
   /* ---- Logistics, answering a loader's "send to supervisor" from a transporter's godown */
+  /* ---- the last of an SFG tank, too little to fill a can */
+  "erp.sfg.residue_written_off": () => ["wrote off the last of an SFG lot, too little to fill a can"],
   "erp.logistics.reachAsk.pin": () => ["moved a transporter godown's pin to where a loader stood"],
   "erp.logistics.reachAsk.dismiss": () => ["set aside a loader's ask to mark bills reached"],
   /* ---- the website's review workflow */

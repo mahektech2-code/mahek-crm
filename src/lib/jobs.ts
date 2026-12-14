@@ -164,6 +164,8 @@ export type JobName =
   | "taken-order-reparse"
   /** The ERP customer profile from the Sales Party sheet — fills blanks only. */
   | "erp-seed-profiles"
+  /** SFG lots left under `erp.production.sfgResidueLitres` written off to Item Lost Record — what fillings left before a filling did it itself. `--dry-run` first; idempotent, audited. */
+  | "sfg-residue-writeoff"
   /** Our own company ("Mahek Marketing India") cleared from parties' company names, where the seed copied it from the Sales Party sheet. `--dry-run` first; idempotent, audited. */
   | "erp-own-company-names"
   /** The Mahek Plus "My Products" tab's Can Use and boxes onto ERP packing. `--dry-run` to look first. */
@@ -1668,6 +1670,24 @@ export async function runJob(
             const { writeErpDigest } = await import("./erp/digest");
             const r = await writeErpDigest();
             return { recordsAffected: 1, detail: `${r.day} · written by ${r.servedBy}` };
+          },
+          triggeredById,
+        ),
+      ];
+    case "sfg-residue-writeoff":
+      return [
+        await run(
+          "sfg-residue-writeoff",
+          async () => {
+            const { writeOffSfgResidue } = await import("./erp/sfg-residue");
+            const r = await writeOffSfgResidue({ dryRun: options.dryRun, byId: triggeredById ?? null });
+            for (const l of r.lots) console.log(`${options.dryRun ? "would write off" : "wrote off"}: ${l.lot} ${l.product} at ${l.godown}, ${l.litres} L`);
+            for (const f of r.failed) console.log(`refused: ${f.lot} — ${f.why}`);
+            const litres = Math.round(r.lots.reduce((t, l) => t + l.litres, 0) * 1000) / 1000;
+            return {
+              recordsAffected: options.dryRun ? 0 : r.lots.length,
+              detail: `${options.dryRun ? "dry run: " : ""}${r.lots.length} SFG lots under ${r.residue} L ${options.dryRun ? "would be" : ""} written off, ${litres} L in all${r.failed.length ? ` · ${r.failed.length} refused` : ""}`.replace("  ", " "),
+            };
           },
           triggeredById,
         ),

@@ -394,6 +394,12 @@ describe("filling and packing", () => {
     const one = tanks[0];
     assert.ok(fillableLots(me, data, one.code.slice(-4).toLowerCase()).some((l) => l.code === one.code), "a few letters of the code find it, any case");
     assert.deepEqual(fillableLots(me, data, "NO-SUCH-TANK"), []);
+    /* The search under the list: the base liquid's name, however it is spaced or capitalised. */
+    const named = data.sfg[one.item].n;
+    const said = named.toLowerCase().replace(/\s+/g, "").slice(0, 4);
+    assert.ok(fillableLots(me, data, "", undefined, said).some((l) => l.code === one.code), "a few letters of the name find it");
+    assert.ok(fillableLots(me, data, "", undefined, said).every((l) => data.sfg[l.item].n.toLowerCase().replace(/\s+/g, "").includes(said) || l.code.toLowerCase().includes(said)));
+    assert.deepEqual(fillableLots(me, data, "", undefined, "no such liquid"), []);
     assert.ok(fillableLots(me, data, "", k.sfg).every((l) => l.item === k.sfg), "in a job, only the base its product is made of");
     assert.deepEqual(fillableLots({ head: false, area: "packing" }, data), [], "nothing for somebody who does not fill");
 
