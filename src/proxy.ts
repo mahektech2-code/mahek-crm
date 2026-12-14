@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { appFor } from "@/lib/app-routes";
 import { publicRouting } from "@/lib/public-links";
-import { MCP_PATH, bearerToken, looksLikeAccessToken } from "@/lib/mcp/paths";
+import { bearerToken, looksLikeAccessToken, mcpPathOf } from "@/lib/mcp/paths";
 
 /* ---------------------------------------------------------------------------
  * WHICH APP THIS REQUEST IS FOR, named once, at the edge of the request.
@@ -182,14 +182,14 @@ export function proxy(request: NextRequest) {
   }
 
   /*
-   * THE AI CONNECTOR CARRIES A BEARER TOKEN, NEVER A COOKIE. On `/api/mcp`
+   * THE AI CONNECTOR CARRIES A BEARER TOKEN, NEVER A COOKIE. On `/mcp` (and the old `/api/mcp`)
    * any cookie is dropped — a browser that is signed in must not be able to
    * drive the connector from another site — and an access token we issued
    * becomes the session cookie, exactly as the factory header does above, so
    * every action behind it resolves the person the ordinary way.
-   * `getCurrentUser` then refuses that session anywhere but `/api/mcp`.
+   * `getCurrentUser` then refuses that session anywhere but those two.
    */
-  if (request.nextUrl.pathname === MCP_PATH) {
+  if (mcpPathOf(request.nextUrl.pathname)) {
     headers.delete("cookie");
     const token = bearerToken(request.headers.get("authorization"));
     if (looksLikeAccessToken(token)) headers.set("cookie", SESSION_COOKIE_NAME + "=" + token);

@@ -2,6 +2,7 @@ import "server-only";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { mcpCalls, mcpClients, mcpDaily, mcpGrants, mcpPeople, users } from "@/db/schema";
+import { LEGACY_MCP_PATH } from "./paths";
 
 /* What the Admin Console and a person's own page show about AI connections. */
 
@@ -115,7 +116,12 @@ export async function activePeople(): Promise<{ id: string; name: string }[]> {
 }
 
 /** How many people hold a web app — "everyone" in numbers, for the console. */
-export async function reach(): Promise<{ consented: number }> {
-  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(mcpPeople).where(sql`${mcpPeople.consentedAt} is not null`);
-  return { consented: Number(r?.n ?? 0) };
+export async function reach(): Promise<{ consented: number; oldAddressWeek: number }> {
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000);
+  const [[r], [old]] = await Promise.all([
+    db.select({ n: sql<number>`count(*)::int` }).from(mcpPeople).where(sql`${mcpPeople.consentedAt} is not null`),
+    /* Calls still arriving at the connector's first address, /api/mcp — the alias can go once this stays at 0. */
+    db.select({ n: sql<number>`count(*)::int` }).from(mcpCalls).where(and(eq(mcpCalls.via, LEGACY_MCP_PATH), gt(mcpCalls.at, weekAgo))),
+  ]);
+  return { consented: Number(r?.n ?? 0), oldAddressWeek: Number(old?.n ?? 0) };
 }

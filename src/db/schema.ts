@@ -1133,7 +1133,7 @@ export const sessions = pgTable(
     factoryOnly: boolean("factory_only").notNull().default(false),
     /**
      * An AI connector's access token (Claude, ChatGPT — over MCP). Good for
-     * `/api/mcp` and nothing else: `getCurrentUser` answers nobody for it
+     * `/mcp` (and its old address `/api/mcp`) and nothing else: `getCurrentUser` answers nobody for it
      * anywhere else. Ending a person's sessions ends the connection too,
      * because a refresh needs this row to still exist. See `src/lib/mcp/`.
      */
@@ -1231,6 +1231,8 @@ export const mcpCalls = pgTable(
     /** Rows the answer carried — what the daily budget counts. */
     rows: integer("rows").notNull().default(0),
     ip: text("ip"),
+    /** The address the request came to — `/mcp`, or the old `/api/mcp` while anybody still uses it. */
+    via: text("via"),
     /** Refused by a guardrail (access, budget, block) rather than failed. */
     refused: boolean("refused").notNull().default(false),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),

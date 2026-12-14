@@ -1,11 +1,11 @@
 # The AI connector (MCP) — Claude and ChatGPT on somebody's account
 
-Read this before touching `src/lib/mcp/`, `src/app/api/mcp`, `src/app/api/oauth`,
+Read this before touching `src/lib/mcp/`, `src/app/mcp`, `src/app/api/mcp`, `src/app/api/oauth`,
 `src/app/oauth`, `/connector` or `/admin/connector`.
 
 ## What it is
 
-One remote MCP server inside the app at `/api/mcp`, speaking Streamable HTTP,
+One remote MCP server inside the app at `/mcp` (https://one.mahekindia.com/mcp), speaking Streamable HTTP,
 stateless, JSON replies (no SSE), one JSON-RPC message per POST. Claude (web,
 desktop, mobile), Claude Code and ChatGPT all connect to the same address.
 **No model runs on our server**: the person's own assistant does the thinking
@@ -13,7 +13,7 @@ and calls our tools, so the connector costs MahekOne no AI credit.
 
 MahekOne is its own OAuth 2.1 authorization server:
 
-- discovery: `/.well-known/oauth-protected-resource[/api/mcp]` and
+- discovery: `/.well-known/oauth-protected-resource[/mcp]` and
   `/.well-known/oauth-authorization-server` (also answers
   `openid-configuration`), rewritten in `next.config.ts` to
   `/api/oauth/metadata/*`
@@ -28,14 +28,36 @@ MahekOne is its own OAuth 2.1 authorization server:
 A redirect URI must be on a host in `mcp.redirectHosts`; http only for a
 loopback host (Claude Code).
 
+## Its address — `/mcp`, and the old `/api/mcp`
+
+The connector moved from `/api/mcp` to `/mcp` on 2026-12-15 (owner's call:
+a cleaner address to hand out). `MCP_PATH` in `paths.ts` is the one people
+are given — `/connector`, the metadata, the 401's `WWW-Authenticate`.
+`/api/mcp` (`LEGACY_MCP_PATH`) still answers, the same handler and the same
+tokens, so nobody connected before the move has to reconnect:
+
+- `mcpPathOf` / `MCP_PATHS` decide "is this the connector" everywhere — the
+  proxy's cookie-to-bearer swap, `mcpSessionAllows` in `getCurrentUser`.
+  Never compare a path to `MCP_PATH` alone again.
+- **Each address is its own OAuth resource.** A client checks that the
+  protected-resource metadata names the URL it connected to (RFC 9728), so
+  `/.well-known/oauth-protected-resource/api/mcp` says `/api/mcp` and `/…/mcp`
+  says `/mcp` — next.config.ts passes the suffix as `?for=`, and the 401 from
+  each address points at its own metadata. Tokens are not bound to a
+  resource, so either address takes either token.
+- Both route files write `dynamic` and `maxDuration` out: Next reads segment
+  settings from the file, not through a re-export.
+- `mcp_calls.via` records which address each call used. Remove `/api/mcp`
+  only when it has had no calls for a good while.
+
 ## The security model — every part of it is load-bearing
 
 - **An access token IS a `sessions` row** with `mcp_grant_id` set. `proxy.ts`
-  deletes every cookie on `/api/mcp` and turns `Authorization: Bearer mcpa_…`
+  deletes every cookie on the connector address and turns `Authorization: Bearer mcpa_…`
   into the session cookie, so everything downstream (`getCurrentUser`, scope,
   capabilities, audit) is the real thing. `getCurrentUser` refuses an MCP
   session on any other path (`mcpSessionAllows`), and a browser cookie can
-  never reach `/api/mcp`.
+  never reach it.
 - Tokens are stored only as sha256 hashes. Refresh tokens rotate; using an old
   one again (`prev_refresh_hash`) revokes the whole grant.
 - A refresh needs the previous access session to still exist — so every

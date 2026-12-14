@@ -40,7 +40,8 @@ export default async function ConnectorAdminPage() {
       title="AI connector"
       actions={
         <>
-          <BtnLink href={ADMIN.accessFor("connector")}>Who holds it</BtnLink>
+          {/* Only meaningful while the audience is "given the app": with "everyone" the grant decides nothing. */}
+          {settings.audience === "granted" ? <BtnLink href={ADMIN.accessFor("connector")}>Who holds it</BtnLink> : null}
           <BtnLink href={ADMIN.settingsFor("ai", "assistants")} kind="primary">
             Switches &amp; limits
           </BtnLink>
@@ -50,8 +51,12 @@ export default async function ConnectorAdminPage() {
         { label: "AI assistant", value: settings.enabled ? "On" : "Off", dot: settings.enabled ? "ok" : "muted", sub: who },
         { label: "Changes", value: settings.writesEnabled ? "On" : "Off", dot: settings.writesEnabled ? "ok" : "muted", sub: settings.writesEnabled ? changes : "read only for all" },
         { label: "Connections", value: String(rows.length), sub: `${people} ${people === 1 ? "person" : "people"}` },
-        { label: "Requests this week", value: String(total), sub: `${errors} refused or failed` },
-        { label: "Changes this week", value: String(changesWeek), sub: `${consent.consented} people have accepted the notice` },
+        {
+          label: "Requests this week",
+          value: String(total),
+          sub: `${errors} refused or failed${consent.oldAddressWeek ? ` · ${consent.oldAddressWeek} still on the old /api/mcp address` : ""}`,
+        },
+        { label: "Changes this week", value: String(changesWeek), sub: `${consent.consented} ${consent.consented === 1 ? "person has" : "people have"} accepted the notice` },
       ]}
     >
       <Card flush>

@@ -153,5 +153,6 @@ CREATE TABLE IF NOT EXISTS "mcp_previews" (
 
 ALTER TABLE "mcp_calls" ADD COLUMN IF NOT EXISTS "rows" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "mcp_calls" ADD COLUMN IF NOT EXISTS "ip" text;--> statement-breakpoint
+ALTER TABLE "mcp_calls" ADD COLUMN IF NOT EXISTS "via" text;--> statement-breakpoint
 ALTER TABLE "mcp_calls" ADD COLUMN IF NOT EXISTS "refused" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "mcp_calls_user_at_idx" ON "mcp_calls" USING btree ("user_id", "at" DESC);

@@ -15,6 +15,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, appModuleAccess, appSettings, mcpPeople, users } from "@/db/schema";
 import { accessSnapshot, mcpSettings } from "./access-snapshot";
+import { activePeople, connections, personRules, reach, recentCalls, toolUse, usageOn } from "./admin-service";
+import { connectorCard, connectorStatus } from "./status";
 import { refusal, toolAccess } from "./policy";
 import { TOOLS } from "./tools";
 
@@ -167,4 +169,29 @@ test("a manager's version moves when somebody joins or leaves their team", async
   const b1 = await version(boss.id);
   await db.update(users).set({ reportsToId: null }).where(eq(users.id, p.id));
   assert.ok((await version(boss.id)) > b1, "the old manager when they leave");
+});
+
+test("the console's and the page's reads run against the real schema", async () => {
+  /* Every one of these once failed only at runtime (a Date bound into raw SQL
+     the driver cannot send) — on an empty table as much as a full one. */
+  const p = await person("Reader");
+  await db.insert(appAccess).values({ id: id("aca"), userId: p.id, app: "crm", role: "associate" });
+  const [r, c, rules, people, use, conns, calls, tools] = await Promise.all([
+    reach(),
+    connectorCard(p.id),
+    personRules(),
+    activePeople(),
+    usageOn("2026-12-15"),
+    connections(),
+    recentCalls(),
+    toolUse(),
+  ]);
+  assert.equal(typeof r.consented, "number");
+  assert.equal(r.oldAddressWeek, 0);
+  assert.equal(c.show, true);
+  assert.ok(Array.isArray(rules) && Array.isArray(use) && Array.isArray(conns) && Array.isArray(calls) && Array.isArray(tools));
+  assert.ok(people.some((x) => x.id === p.id));
+  const status = await connectorStatus(p.id);
+  assert.equal(status.refused, null);
+  assert.ok(status.reads.some((t) => t.name === "outstanding"));
 });

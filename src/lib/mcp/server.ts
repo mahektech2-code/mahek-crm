@@ -9,6 +9,7 @@ import { today } from "@/lib/recompute";
 import { mcpAppContext } from "./app-context";
 import { json } from "./http";
 import { wwwAuthenticate } from "./metadata";
+import { mcpPathOf } from "./paths";
 import { principalFor, type McpPrincipal } from "./oauth-service";
 import { bearerToken } from "./paths";
 import { ToolError, type Tool, type ToolContext } from "./tool";
@@ -132,6 +133,8 @@ type Caller = {
   settings: McpSettings;
   config: Awaited<ReturnType<typeof mcpSettings>>["config"];
   ip: string | null;
+  /** The connector address used: `/mcp`, or the old `/api/mcp`. */
+  via: string | null;
 };
 
 /* At most `mcp.maxConcurrentCalls` tools at once in this process, and one SQL
@@ -201,6 +204,7 @@ async function callTool(caller: Caller, params: Record<string, unknown>) {
         result: write && ok ? ((extra.result ?? null) as object | null) : null,
         rows: extra.rows ?? 0,
         ip: caller.ip,
+        via: caller.via,
         refused: extra.refused ?? false,
       })
       .catch((e) => console.error("mcp call record failed:", e instanceof Error ? e.message : e));
@@ -374,7 +378,7 @@ export async function handleMcpPost(request: Request): Promise<Response> {
     return json(
       { jsonrpc: "2.0", id: null, error: { code: -32001, message: "Sign in to MahekOne to use this connector." } },
       401,
-      { "www-authenticate": await wwwAuthenticate(token ? "invalid_token" : undefined) },
+      { "www-authenticate": await wwwAuthenticate(token ? "invalid_token" : undefined, mcpPathOf(new URL(request.url).pathname) ?? undefined) },
     );
   }
 
@@ -401,6 +405,7 @@ export async function handleMcpPost(request: Request): Promise<Response> {
     settings,
     config,
     ip: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? request.headers.get("x-real-ip") ?? null,
+    via: mcpPathOf(new URL(request.url).pathname),
   };
   void touch(principal.grantId);
 

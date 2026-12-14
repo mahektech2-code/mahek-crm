@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  *
  * A browser request names its app on the URL and the proxy writes it as
  * `x-mahek-app`; `requestAppId()` reads it, and scope and capabilities follow
- * the level held IN that app. One `/api/mcp` request has no such URL, and
+ * the level held IN that app. One `/mcp` request has no such URL, and
  * different tools belong to different apps — the CRM's log a call, Accounts'
  * contact edit — so each tool runs inside this store, and `requestAppId()`
  * asks it first.
