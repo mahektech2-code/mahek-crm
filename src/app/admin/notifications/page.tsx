@@ -4,17 +4,22 @@ import { ADMIN } from "@/lib/admin-routes";
 import { AdminPage } from "../_shell/admin-page";
 import { requirePlatformAdmin } from "../_shell/context";
 import { BtnLink, Card, CardHead, DataTable, ListRow, Mono, Pill, TD, TH, Tabs } from "../_shell/kit";
-import { announcementRows, bellByApp, channels, notificationFigures, templateRows, type TemplateRow } from "./data";
+import { announcementRows, bellByApp, channels, notificationFigures, rulesData, templateRows, type TemplateRow } from "./data";
 import { PreviewButton } from "./preview-button";
+import { RulesEditor } from "./rules-editor";
 
 /**
- * NOTIFICATIONS & MESSAGING — the bell, the pushes that ride on it, WhatsApp,
- * and the announcements the office sends. Read-only: templates are edited on
- * the CRM's WhatsApp screen and linked to Wati in HQ, and an
- * announcement is sent from the Sales Dashboard or HRMS.
+ * NOTIFICATIONS & MESSAGING — who is told about what, the bell, the pushes
+ * that ride on it, WhatsApp, and the announcements the office sends.
+ *
+ * "Who gets what" is the one place a notification's recipients are decided
+ * (`lib/notification-events`, `lib/notify-event.ts`). The rest is read-only:
+ * templates are edited on the CRM's WhatsApp screen and linked to Wati in HQ,
+ * and an announcement is sent from the Sales Dashboard or HRMS.
  */
 
 const VIEWS = [
+  { slug: "rules", label: "Who gets what" },
   { slug: "templates", label: "Templates" },
   { slug: "sent", label: "Sent" },
   { slug: "channels", label: "Channels" },
@@ -35,14 +40,15 @@ const nf = new Intl.NumberFormat("en-IN");
 export default async function NotificationsPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   await requirePlatformAdmin();
   const asked = (await searchParams).view;
-  const view: View = (VIEWS.find((v) => v.slug === asked)?.slug ?? "templates") as View;
-  const [figures, templates, byApp, chans, sent, announcements] = await Promise.all([
+  const view: View = (VIEWS.find((v) => v.slug === asked)?.slug ?? "rules") as View;
+  const [figures, templates, byApp, chans, sent, announcements, rules] = await Promise.all([
     notificationFigures(),
     view === "templates" ? templateRows() : Promise.resolve([] as TemplateRow[]),
     view === "templates" ? bellByApp() : Promise.resolve([]),
     view === "templates" || view === "channels" ? channels() : Promise.resolve([]),
     view === "sent" ? notificationLog() : Promise.resolve([]),
     view === "announcements" ? announcementRows() : Promise.resolve([]),
+    view === "rules" ? rulesData() : Promise.resolve(null),
   ]);
 
   const channelsCard = (
@@ -85,7 +91,9 @@ export default async function NotificationsPage({ searchParams }: { searchParams
         { label: "WhatsApp failed · 30 d", value: nf.format(figures.waFailed30d), tone: figures.waFailed30d ? "danger" : undefined },
       ]}
     >
-      <Tabs items={VIEWS.map((v) => ({ ...v, href: v.slug === "templates" ? ADMIN.notifications : `${ADMIN.notifications}?view=${v.slug}` }))} active={view} />
+      <Tabs items={VIEWS.map((v) => ({ ...v, href: v.slug === "rules" ? ADMIN.notifications : `${ADMIN.notifications}?view=${v.slug}` }))} active={view} />
+
+      {view === "rules" && rules ? <RulesEditor {...rules} /> : null}
 
       {view === "templates" ? (
         <div className="grid items-start gap-[18px] lg:grid-cols-[minmax(0,1.5fr)_minmax(320px,1fr)]">

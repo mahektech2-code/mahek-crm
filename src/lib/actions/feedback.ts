@@ -39,7 +39,7 @@ import {
   type FeedbackVerdict,
 } from "@/lib/feedback-labels";
 import { err as fail, ok, type Result } from "@/lib/result";
-import { notifyUsers } from "../notify";
+import { notifyEvent } from "../notify-event";
 import { ADMIN } from "@/lib/admin-routes";
 
 /* ---------------------------------------------------------------------------
@@ -233,7 +233,7 @@ export async function submitFeedback(
   if (sameAs) {
     // The report gained a reporter — triage (and whoever holds it) hears that,
     // because "three people now" changes how urgent it is.
-    await notifyTriagers({
+    await notifyTriagers("platform.feedback.same_problem", {
       title: `${user.name} has the same problem`,
       body: `${feedbackRef(sameAs.number)} · ${sameAs.title}`,
       kind: "info",
@@ -252,7 +252,7 @@ export async function submitFeedback(
     } catch {
       /* outside a request — a test, a script */
     }
-    await notifyTriagers({
+    await notifyTriagers("platform.feedback.submitted", {
       title: `${KIND_SHORT[value.kind]} from ${user.name}`,
       body: files.attached
         ? `${ref} · ${title} · ${files.attached} screenshot${files.attached === 1 ? "" : "s"}`
@@ -345,17 +345,23 @@ export async function setFeedbackStatus(
       });
     });
 
-    await notifyReporters(row.id, actor.id, (ref) => ({
-      title:
-        status === "done"
-          ? `Done: ${row.title}`
-          : `Your feedback: ${STATUS_LABELS[status]}`,
-      body:
-        status === "done"
-          ? `${ref} · Can you check it is fixed for you?`
-          : `${ref} · ${row.title}`,
-      kind: status === "declined" ? "warn" : status === "done" ? "success" : "info",
-    }));
+    await notifyReporters(
+      "platform.feedback.status_changed",
+      row.id,
+      actor.id,
+      (ref) => ({
+        title:
+          status === "done"
+            ? `Done: ${row.title}`
+            : `Your feedback: ${STATUS_LABELS[status]}`,
+        body:
+          status === "done"
+            ? `${ref} · Can you check it is fixed for you?`
+            : `${ref} · ${row.title}`,
+        kind: status === "declined" ? "warn" : status === "done" ? "success" : "info",
+      }),
+      { title: `${feedbackRef(row.number)}: ${STATUS_LABELS[status]}`, body: row.title },
+    );
 
     refresh();
     return ok(null, `Marked ${STATUS_LABELS[status].toLowerCase()}.`);
@@ -384,15 +390,11 @@ export async function assignFeedback(
       .where(eq(feedback.id, row.id));
 
     if (assigneeId && assigneeId !== actor.id) {
-      await notifyUsers([
-        {
-          userId: assigneeId,
-          title: `${actor.name} handed you a report`,
-          body: `${feedbackRef(row.number)} · ${row.title}`,
-          kind: "info",
-          href: triageHref(row.id),
-        },
-      ]);
+      await notifyEvent("platform.feedback.assigned", {
+        message: { title: `${actor.name} handed on a report`, body: `${feedbackRef(row.number)} · ${row.title}`, kind: "info", href: triageHref(row.id) },
+        to: { holder: { userId: assigneeId, title: `${actor.name} handed you a report`, body: `${feedbackRef(row.number)} · ${row.title}`, kind: "info", href: triageHref(row.id) } },
+        actorId: actor.id,
+      });
     }
     refresh();
     return ok(null, assigneeId ? "Handed over." : "Nobody is holding it now.");
@@ -455,18 +457,22 @@ export async function mergeFeedback(
       });
     });
 
-    await notifyUsers(
-      (await reportersOf(into.id))
-        .filter((r) => r.userId === row.userId || r.rowId === id)
-        .map((r) => ({
-          userId: r.userId,
-          title: "Your report joined another one",
-          body: `${feedbackRef(row.number)} is the same problem as ${feedbackRef(into.number)} — every reply there reaches you.`,
-          kind: "info",
-          href: threadHref(r.rowId),
-          mbosHref: "/notifications",
-        })),
-    );
+    await notifyEvent("platform.feedback.merged", {
+      message: { title: "A report joined another one", body: `${feedbackRef(row.number)} is the same problem as ${feedbackRef(into.number)}.`, kind: "info", href: triageHref(into.id), mbosHref: "/notifications" },
+      to: {
+        reporters: (await reportersOf(into.id))
+          .filter((r) => r.userId === row.userId || r.rowId === id)
+          .map((r) => ({
+            userId: r.userId,
+            title: "Your report joined another one",
+            body: `${feedbackRef(row.number)} is the same problem as ${feedbackRef(into.number)} — every reply there reaches you.`,
+            kind: "info",
+            href: threadHref(r.rowId),
+            mbosHref: "/notifications",
+          })),
+      },
+      actorId: actor.id,
+    });
 
     refresh();
     return ok(null, `Merged into ${feedbackRef(into.number)}.`);
@@ -555,18 +561,14 @@ export async function replyToFeedback(input: {
   if (internal) {
     // A team note reaches whoever is holding the report, and nobody else.
     if (root.assigneeId && root.assigneeId !== user.id) {
-      await notifyUsers([
-        {
-          userId: root.assigneeId,
-          title: `Team note on ${ref}`,
-          body: `${user.name}: ${parsed.data.body.slice(0, 140)}`,
-          kind: "info",
-          href: triageHref(root.id),
-        },
-      ]);
+      await notifyEvent("platform.feedback.team_note", {
+        message: { title: `Team note on ${ref}`, body: `${user.name}: ${parsed.data.body.slice(0, 140)}`, kind: "info", href: triageHref(root.id) },
+        to: { holder: root.assigneeId },
+        actorId: user.id,
+      });
     }
   } else if (fromSubmitter) {
-    await notifyTriagers({
+    await notifyTriagers("platform.feedback.reporter_replied", {
       title: `${user.name} replied on ${ref}`,
       body: `${root.title}${files.attached ? ` · ${files.attached} screenshot${files.attached === 1 ? "" : "s"}` : ""}`,
       kind: "info",
@@ -574,11 +576,17 @@ export async function replyToFeedback(input: {
       onlyUserId: root.assigneeId,
     });
   } else {
-    await notifyReporters(root.id, user.id, (r) => ({
-      title: `${user.name} replied to your feedback`,
-      body: `${r} · ${parsed.data.body.slice(0, 140)}`,
-      kind: "info",
-    }));
+    await notifyReporters(
+      "platform.feedback.team_replied",
+      root.id,
+      user.id,
+      (r) => ({
+        title: `${user.name} replied to your feedback`,
+        body: `${r} · ${parsed.data.body.slice(0, 140)}`,
+        kind: "info",
+      }),
+      { title: `${user.name} replied on ${ref}`, body: parsed.data.body.slice(0, 140) },
+    );
   }
 
   refresh();
@@ -637,7 +645,7 @@ export async function answerFix(input: {
     });
   });
 
-  await notifyTriagers({
+  await notifyTriagers("platform.feedback.fix_checked", {
     title: still ? `Still happening: ${root.title}` : `Confirmed fixed: ${root.title}`,
     body: `${feedbackRef(root.number)} · ${user.name}${note ? ` — ${note.slice(0, 120)}` : ""}`,
     kind: still ? "warn" : "success",
@@ -718,30 +726,29 @@ export async function myFeedbackSummary(): Promise<
  * holding the report, when somebody is; `alsoUserId` adds one person to the
  * whole set. Nobody is told about something they did themselves.
  */
-async function notifyTriagers(note: {
-  title: string;
-  body: string;
-  kind: string;
-  href: string;
-  onlyUserId?: string | null;
-  alsoUserId?: string | null;
-}) {
+async function notifyTriagers(
+  key: "platform.feedback.submitted" | "platform.feedback.same_problem" | "platform.feedback.reporter_replied" | "platform.feedback.fix_checked",
+  note: {
+    title: string;
+    body: string;
+    kind: string;
+    href: string;
+    onlyUserId?: string | null;
+    alsoUserId?: string | null;
+  },
+) {
   const actor = await requireUser().catch(() => null);
-  const ids = note.onlyUserId
-    ? [note.onlyUserId]
-    : [...new Set([...(await triagerIds()), ...(note.alsoUserId ? [note.alsoUserId] : [])])];
-  const targets = ids.filter((id) => id !== actor?.id);
-  if (!targets.length) return;
-
-  await notifyUsers(
-    targets.map((userId) => ({
-      userId,
-      title: note.title,
-      body: note.body,
-      kind: note.kind,
-      href: note.href,
-    })),
-  );
+  const notMe = (ids: (string | null | undefined)[]) => ids.filter((id): id is string => !!id && id !== actor?.id);
+  /* Whoever holds the report is its own slot, so "only the holder" and "the
+     triagers, and the holder too" read the same on the console. */
+  await notifyEvent(key, {
+    message: { title: note.title, body: note.body, kind: note.kind, href: note.href },
+    to: {
+      triagers: note.onlyUserId ? [] : notMe(await triagerIds()),
+      holder: notMe([note.onlyUserId ?? note.alsoUserId]),
+    },
+    actorId: actor?.id,
+  });
 }
 
 /**
@@ -751,31 +758,39 @@ async function notifyTriagers(note: {
  * that has to reach them, so it goes to the handset's bell too.
  */
 async function notifyReporters(
+  key: "platform.feedback.status_changed" | "platform.feedback.team_replied",
   rootId: string,
   actorId: string,
   note: (ref: string) => { title: string; body: string; kind: string },
+  /** What anybody a rule adds reads: the same news, not addressed to a reporter. */
+  onlooker: { title: string; body: string },
 ) {
   const reporters = (await reportersOf(rootId)).filter((r) => r.userId !== actorId);
-  if (!reporters.length) return;
-  const numbers = await db
-    .select({ id: feedback.id, number: feedback.number })
-    .from(feedback)
-    .where(inArray(feedback.id, reporters.map((r) => r.rowId)));
+  const numbers = reporters.length
+    ? await db
+        .select({ id: feedback.id, number: feedback.number })
+        .from(feedback)
+        .where(inArray(feedback.id, reporters.map((r) => r.rowId)))
+    : [];
   const refOf = new Map(numbers.map((n) => [n.id, feedbackRef(n.number)]));
 
-  await notifyUsers(
-    reporters.map((r) => {
-      const n = note(refOf.get(r.rowId) ?? "");
-      return {
-        userId: r.userId,
-        title: n.title,
-        body: n.body,
-        kind: n.kind,
-        href: threadHref(r.rowId),
-        mbosHref: "/notifications",
-      };
-    }),
-  );
+  await notifyEvent(key, {
+    message: { ...onlooker, kind: note("").kind, href: triageHref(rootId), mbosHref: "/notifications" },
+    to: {
+      reporters: reporters.map((r) => {
+        const n = note(refOf.get(r.rowId) ?? "");
+        return {
+          userId: r.userId,
+          title: n.title,
+          body: n.body,
+          kind: n.kind,
+          href: threadHref(r.rowId),
+          mbosHref: "/notifications",
+        };
+      }),
+    },
+    actorId,
+  });
 }
 
 function refresh() {

@@ -2,6 +2,7 @@ import type { FactoryData, LoadBoard } from "@/lib/factory/types";
 import { myDepts, resolveScan } from "@/lib/factory/rules";
 import type { BoxOk } from "../model";
 import { NotReceived, call } from "../api";
+import { beep } from "../beep";
 import { fed, refreshSoon } from "./scan";
 import { floor, showToast } from "./floor";
 import { get, set } from "../state/store";
@@ -43,6 +44,7 @@ export async function scanBoxLabel(code: string) {
   const fail = (title: string, text: string, fix: string) => set({ scan: { ...sc, res: { ok: false, code, title, text, fix } } });
   try {
     if (sc.purpose === "home") {
+      beep("heard");
       const r = await call("boxInfo", code);
       if (!r.ok) return fail(r.title, r.text, r.fix);
       const ok: BoxOk = { ok: true, code, kind: "box", name: "Box label", text: r.line, facts: [] };
@@ -50,6 +52,7 @@ export async function scanBoxLabel(code: string) {
     }
     const order = get().flow?.task.order;
     if (!order) return fail("No order open", "Open the order you are loading first.", "Go back to your work and open the order.");
+    beep("heard");
     const r = await call("scanBox", order, code);
     if (r.board) applyBoard(r.board, r.ok ? r.data : null, r.ok && !!r.stale);
     if (!r.ok && r.repeat) return fed("warn", code, "Already loaded — not counted again", r.text);
@@ -73,6 +76,7 @@ export async function allocateLot(code: string, manual?: boolean) {
   if (!sc || !order) return;
   const fail = (title: string, text: string, fix: string) => set({ scan: { ...sc, res: { ok: false, code, title, text, fix } } });
   try {
+    beep("heard");
     const r = await call("scanBox", order, code);
     if (r.board) applyBoard(r.board, r.ok ? r.data : null);
     if (!r.ok) return fail(r.title, r.text, r.fix);

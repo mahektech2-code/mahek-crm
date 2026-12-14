@@ -12,7 +12,7 @@ import { orgDesignatedGate } from "@/lib/services/lead-verifier";
 import { NO_ANSWER_REASONS } from "@/lib/call-outcomes";
 import { addDays, nextWorkingDay, type BusinessDate } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type FieldError, type Result } from "@/lib/result";
 import { CRM_EVENT, MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
@@ -1111,16 +1111,20 @@ export async function requestProspect(
 
     /* A bell, after the write and never able to fail it. */
     let managerNotified = false;
-    if (managerId && managerId !== ctx.user.id) {
-      await notifyUser({
-        userId: managerId,
-        title: `${lead.name} is ready to verify`,
-        body: `${ctx.user.name} ${resubmitted ? "resubmitted" : "asked for"} ${lead.name} to be put forward as a Prospect after qualifying it by phone. It is not a Prospect until you verify it.`,
-        kind: "info",
-        href: `/crm/leads/${p.customerId}/review`,
-      }).then(() => {
-        managerNotified = true;
+    {
+      const href = `/crm/leads/${p.customerId}/review`;
+      const asked = `${ctx.user.name} ${resubmitted ? "resubmitted" : "asked for"} ${lead.name} to be put forward as a Prospect after qualifying it by phone.`;
+      const verifier = managerId && managerId !== ctx.user.id ? managerId : null;
+      // "Notified" means a bell was actually written: with the verifier's slot
+      // switched off on the console and nobody added, nobody was told.
+      const sent = await notifyEvent("leads.prospect_request.requested", {
+        message: { title: `${lead.name} is ready to verify`, body: `${asked} It is not a Prospect until the Sales Manager verifies it.`, kind: "info", href },
+        to: {
+          verifier: verifier && { userId: verifier, title: `${lead.name} is ready to verify`, body: `${asked} It is not a Prospect until you verify it.`, kind: "info", href },
+        },
+        actorId: ctx.user.id,
       });
+      managerNotified = Boolean(verifier) && sent.length > 0;
     }
 
     refresh(p.customerId);
@@ -1294,13 +1298,25 @@ export async function convertLeadToProspect(
 
     /* The manager is told, because verification is now theirs to do and the
        first they would otherwise know is a lead going overdue against their name. */
-    if (managerId !== ctx.user.id) {
-      await notifyUser({
-        userId: managerId,
-        title: `${lead.name} is ready to verify`,
-        body: `${ctx.user.name} created a Prospect from ${lead.name}. Qualification opens when you verify it.`,
-        kind: "info",
-        href: `/crm/leads/${p.customerId}/review`,
+    {
+      const href = `/crm/leads/${p.customerId}/review`;
+      await notifyEvent("leads.prospect.created", {
+        message: {
+          title: `${lead.name} is ready to verify`,
+          body: `${ctx.user.name} created a Prospect from ${lead.name}. Qualification opens when the Sales Manager verifies it.`,
+          kind: "info",
+          href,
+        },
+        to: {
+          verifier: managerId !== ctx.user.id && {
+            userId: managerId,
+            title: `${lead.name} is ready to verify`,
+            body: `${ctx.user.name} created a Prospect from ${lead.name}. Qualification opens when you verify it.`,
+            kind: "info",
+            href,
+          },
+        },
+        actorId: ctx.user.id,
       }).catch(() => {});
     }
 
@@ -1679,15 +1695,16 @@ export async function returnProspectRequest(
     });
 
     const to = req.byId ?? lead.ownerId;
-    if (to && to !== ctx.user.id) {
-      await notifyUser({
-        userId: to,
+    await notifyEvent("leads.prospect_request.returned", {
+      message: {
         title: `${lead.name}: returned by the Sales Manager`,
         body: `${p.note} — correct what is wrong and resubmit it, or close the lead.`,
         kind: "warn",
         href: `/crm/leads/calling-desk/${p.customerId}`,
-      });
-    }
+      },
+      to: { requester: to && to !== ctx.user.id ? to : null },
+      actorId: ctx.user.id,
+    });
 
     refresh(p.customerId);
     return ok(null, "Sent back to the desk. It is not a Prospect.");

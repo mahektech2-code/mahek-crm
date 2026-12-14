@@ -591,8 +591,12 @@ export async function issueAsset(ctx: HireContext, applicationId: string, key: s
   if (on > todayIst()) return { ok: false, error: "An issue date cannot be in the future.", code: "validation", fieldErrors: [{ field: "issuedOn", message: "In the future" }] };
   await writeAsset(ctx, b, key, { applicable: true, notApplicableReason: null, serial, issuedOn: on, issuedById: ctx.user.id, acknowledgedAt: null, ackMethod: null, ackFileId: null, problem: null, returnedOn: null }, "asset_issued", `Issued ${a.label}${serial ? ` · ${serial}` : ""} on ${on}`);
   if (b.app.employeeUserId && a.acknowledge) {
-    const { notifyUsers } = await import("@/lib/notify");
-    await notifyUsers([{ userId: b.app.employeeUserId, title: `Please confirm you received: ${a.label}`, body: "Open Training → Assets and tap I have it, or tell us what is wrong.", href: "/learn/assets" }]).catch(() => []);
+    const { notifyEvent } = await import("@/lib/notify-event");
+    await notifyEvent("hire.asset.issued", {
+      message: { title: `${a.label} issued to ${b.candidate.fullName}`, body: "Waiting for them to confirm it in Training → Assets.", href: "/learn/assets" },
+      to: { employee: { userId: b.app.employeeUserId, title: `Please confirm you received: ${a.label}`, body: "Open Training → Assets and tap I have it, or tell us what is wrong.", href: "/learn/assets" } },
+      actorId: ctx.user.id,
+    }).catch(() => []);
   }
   await settle(ctx, b);
   return ok(undefined, `${a.label} issued.`);
@@ -674,8 +678,12 @@ export async function acknowledgeMyAsset(userId: string, assetIssueId: string, p
     await hireTrail(actor, { applicationId: r.app.id, candidateId: r.app.candidateId, entityType: "asset", entityId: id, event: p ? "asset_problem" : "asset_acknowledged", summary: p ? `${r.a.label}: employee reported a problem · “${p}”` : `${r.a.label} acknowledged by the employee in the Training app` }, tx);
   });
   if (p && r.app.recruiterId) {
-    const { notifyUsers } = await import("@/lib/notify");
-    await notifyUsers([{ userId: r.app.recruiterId, title: `${r.name} reported a problem with ${r.a.label}`, body: p, href: `/hire/induction?app=${r.app.id}` }]).catch(() => []);
+    const { notifyEvent } = await import("@/lib/notify-event");
+    await notifyEvent("hire.asset.problem_reported", {
+      message: { title: `${r.name} reported a problem with ${r.a.label}`, body: p, href: `/hire/induction?app=${r.app.id}` },
+      to: { recruiter: r.app.recruiterId },
+      actorId: userId,
+    }).catch(() => []);
   }
   /* Their acknowledgement may close the stage; that is the system acting. */
   await refreshStageAsSystem(r.app.id, userId, r.name);

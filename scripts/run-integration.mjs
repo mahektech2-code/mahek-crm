@@ -217,6 +217,8 @@ const files = [
   "src/lib/feedback-fix-flow.test.ts",
   // The bell, one app at a time: the SQL and the browser agree on the app.
   "src/lib/notification-apps.db.test.ts",
+  // Who an event reaches: a slot switched off, people added, the access and active checks.
+  "src/lib/notify-event.db.test.ts",
   // A field document tagged to named salesmen: who gets it, who loses it, and
   // the file past a megabyte that the old server-action upload refused.
   "src/lib/document-tagging.test.ts",

@@ -157,8 +157,15 @@ export function lorryIntake(code: string) {
   void pumpOut();
 }
 
-/** The phone's answer, said: a band and a beep, a held half, or a refusal listed and spoken. */
+/**
+ * The phone's answer, said: a band and a beep, a held half, or a refusal listed
+ * and spoken. THE BEEP IS FIRST: the scan is already on the disk, and the
+ * counts below are another write and a redraw the loader need not wait for.
+ */
 export function sayScan(item: LorryOut, j: LocalJudgement | null, pack: LoadingPack | null) {
+  const s = sayLocal(j);
+  const tone = j?.result === "half" || s.tone === "ok" ? "ok" : s.tone === "bad" ? "bad" : "warn";
+  beep(tone);
   if (j) {
     rt.packHeld = j.held;
     rt.held = halfOf(j.held);
@@ -167,19 +174,15 @@ export function sayScan(item: LorryOut, j: LocalJudgement | null, pack: LoadingP
   if (j?.result === "accepted" && pack) bumpBoard(item.key, pack, j);
   if (j?.result === "half") {
     buzz("ok");
-    beep("ok");
     const sc = get().scan;
     if (sc) set({ scan: { ...sc, res: null, typed: sc.typed != null ? "" : sc.typed, feed: undefined } });
     return;
   }
-  const s = sayLocal(j);
   if (s.tone === "bad") {
     const short = j?.why === "mismatch" ? (get().lorry.board?.lorry?.items ?? []).filter((i) => i.loaded < i.target).map((i) => ({ sku: i.sku, label: i.label })) : null;
-    return missScan({ id: item.id, key: item.key, code: item.code, title: s.title, text: s.text, fix: s.fix, at: Date.now(), late: false, override: short?.length ? short : null });
+    return missScan({ id: item.id, key: item.key, code: item.code, title: s.title, text: s.text, fix: s.fix, at: Date.now(), late: false, override: short?.length ? short : null }, true);
   }
-  const tone = s.tone === "ok" ? "ok" : "warn";
   fed(tone, item.code, s.title, s.text);
-  beep(tone);
 }
 
 /** A box the phone put on: the lorry's counts move now, on the screen and in the floor data the steps read. */
@@ -195,8 +198,8 @@ export function bumpBoard(key: string, pack: LoadingPack, j: LocalJudgement) {
   });
 }
 
-/** A scan that was not counted: listed for the loader, spoken, and buzzed long — and the next scan is taken at once. */
-export function missScan(m: Missed) {
+/** A scan that was not counted: listed for the loader, spoken, and buzzed long — and the next scan is taken at once. `beeped`: the caller has sounded it already. */
+export function missScan(m: Missed, beeped = false) {
   const me = get().me?.key;
   set((st) => {
     const missed = [m, ...st.lorry.missed.filter((x) => x.id !== m.id)].slice(0, 100);
@@ -209,7 +212,7 @@ export function missScan(m: Missed) {
   /* Sent with the app put away: it is on the list for when the loader looks, and a phone in a pocket does not speak. */
   if (AppState.currentState === "background") return;
   buzz("bad");
-  beep("bad");
+  if (!beeped) beep("bad");
   try {
     void Speech.stop();
     Speech.speak((m.late ? "Office says: " : "") + m.title, { language: LANG_SPEECH[get().lang], rate: 0.95 });
@@ -342,6 +345,7 @@ export async function lorryScanOne(code: string) {
   if (!f || !isLorryTask(f.task) || st.lorry.busy) return;
   const key = f.task.item!;
   setLorry({ busy: true });
+  beep("heard");
   try {
     const r = await call("lorryScan", key, code, f.task.id.startsWith(NEW_LORRY) ? null : f.task.id, rt.held?.code ?? null);
     applyLorry(key, r.board, r.ok ? r.data : null);
@@ -370,6 +374,7 @@ export async function lorryFindCode(code: string) {
   const sc = get().scan;
   if (!sc) return;
   const fail = (title: string, text: string, fix: string) => set({ scan: { ...sc, res: { ok: false, code, title, text, fix } } });
+  beep("heard");
   try {
     const r = await call("lorryFind", code);
     if (!r.ok) return fail(r.title, r.text, r.fix);

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { hrmsNotifications, mbosDeletions, notifications } from "@/db/schema";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 
 /* ---------------------------------------------------------------------------
  * AN ANNOUNCEMENT — a message somebody in the office sends to one person, a
@@ -41,10 +41,18 @@ export type Announcement = {
   source: "hrms" | "sales";
 };
 
+/* Each screen's sending is its own event, so an admin can add people to one
+   without the other; a restore sends again under the event it was first sent as. */
+const EVENT = { hrms: "hrms.announcement.sent", sales: "sales.announcement.sent" } as const;
+
 export async function announce(a: Announcement): Promise<{ id: string; reached: number }> {
   const to = [...new Set(a.recipients)].filter((u) => u !== a.senderUserId);
   const title = a.title?.trim() || a.fromName;
-  const bellIds = await notifyUsers(to.map((userId) => ({ userId, title, body: a.text, general: true as const, href: a.href ?? null })));
+  const bellIds = await notifyEvent(EVENT[a.source], {
+    message: { title, body: a.text, general: true, href: a.href ?? null },
+    to: { audience: to },
+    actorId: a.senderUserId,
+  });
   const id = `hntf_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   await db.insert(hrmsNotifications).values({
     id,
@@ -109,9 +117,11 @@ export async function markAnnouncementSeen(bellIds: string[], userId: string): P
 export async function restoreAnnouncement(id: string, href: string | null): Promise<{ reached: number } | null> {
   const [n] = await db.select().from(hrmsNotifications).where(eq(hrmsNotifications.id, id));
   if (!n || !n.deletedAt) return null;
-  const bellIds = await notifyUsers(
-    n.recipientUserIds.map((userId) => ({ userId, title: n.title?.trim() || n.fromName, body: n.text, general: true as const, href })),
-  );
+  const bellIds = await notifyEvent(EVENT[n.source === "sales" ? "sales" : "hrms"], {
+    message: { title: n.title?.trim() || n.fromName, body: n.text, general: true, href },
+    to: { audience: n.recipientUserIds },
+    actorId: n.createdById,
+  });
   await db
     .update(hrmsNotifications)
     .set({ deletedAt: null, deletedById: null, bellIds, updatedAt: new Date() })

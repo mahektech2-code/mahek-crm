@@ -9,7 +9,7 @@ import { readStructured } from "@/lib/structured-read";
 import { stamp } from "@/lib/format";
 import { APPS } from "@/lib/apps";
 import { ADMIN } from "@/lib/admin-routes";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { KIND_SHORT, IMPACT_SHORT, feedbackRef } from "@/lib/feedback-labels";
 import {
   FIX_NEEDS,
@@ -411,18 +411,22 @@ async function closeAsLive(rootId: string, authorId: string) {
     .from(feedback)
     .where(or(eq(feedback.id, rootId), eq(feedback.duplicateOfId, rootId)));
   const seen = new Set<string>();
-  await notifyUsers(
-    reporters
-      .filter((r) => r.userId !== authorId && !seen.has(r.userId) && seen.add(r.userId))
-      .map((r) => ({
-        userId: r.userId,
-        title: `Fixed: ${row.title}`,
-        body: `${feedbackRef(r.number)} · The fix is live. Can you check it works for you?`,
-        kind: "success",
-        href: `/feedback?r=${r.id}`,
-        mbosHref: "/notifications",
-      })),
-  );
+  await notifyEvent("platform.feedback.fix_live", {
+    message: { title: `Fixed: ${row.title}`, body: "The fix is live; the people who reported it are asked to check it works.", kind: "success", href: `/feedback?r=${rootId}`, mbosHref: "/notifications" },
+    to: {
+      reporters: reporters
+        .filter((r) => r.userId !== authorId && !seen.has(r.userId) && seen.add(r.userId))
+        .map((r) => ({
+          userId: r.userId,
+          title: `Fixed: ${row.title}`,
+          body: `${feedbackRef(r.number)} · The fix is live. Can you check it works for you?`,
+          kind: "success",
+          href: `/feedback?r=${r.id}`,
+          mbosHref: "/notifications",
+        })),
+    },
+    actorId: authorId,
+  });
 }
 
 export type FixSyncResult = { checked: number; merged: number; closed: number; errors: number; asked: number };

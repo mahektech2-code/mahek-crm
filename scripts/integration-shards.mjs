@@ -71,6 +71,7 @@ export const WEIGHTS = {
   "src/lib/timeline-fold.test.ts": 1,
   "src/lib/feedback.test.ts": 3,
   "src/lib/notification-apps.db.test.ts": 2,
+  "src/lib/notify-event.db.test.ts": 3,
   "src/lib/document-tagging.test.ts": 4,
   "src/lib/activity-location.test.ts": 13,
   "src/lib/salesman-day.test.ts": 1,

@@ -75,6 +75,27 @@ export const PERSONAL_COLS =
 /** What a product COSTS, and its price: neither is on a Sales Dashboard screen. */
 export const PRODUCT_MONEY_COLS = /(cost|price)/i;
 
+/**
+ * WHAT THE AI CONNECTOR NEVER SENDS OUT, whatever the person holds.
+ *
+ * Ask AI answers inside MahekOne; the connector hands rows to the person's
+ * own Claude or ChatGPT, which is outside it. So pay, live location (the
+ * trail, where each activity was done, travel legs) and the handsets
+ * themselves stay home even for a manager whose modules would let Ask AI
+ * read them. `mcp-tools.test.ts` pins this list.
+ */
+export const CONNECTOR_NEVER_TABLES: ReadonlySet<string> = new Set([
+  "hrms_salaries",
+  "mbos_positions",
+  "mbos_activity_locations",
+  "mbos_travel_legs",
+  "mbos_devices",
+]);
+
+export function connectorTables(tables: readonly TableSpec[]): TableSpec[] {
+  return tables.filter((t) => !CONNECTOR_NEVER_TABLES.has(t.table));
+}
+
 /** A count over the whole book, on a row every reader may see. */
 export const COMPANY_COUNT_COLS = /^shops$/;
 

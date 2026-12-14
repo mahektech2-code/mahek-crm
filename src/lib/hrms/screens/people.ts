@@ -844,7 +844,7 @@ const employeesScreen: HrmsScreenModule = {
         .where(eq(employees.id, recordId));
       await hrmsAudit(ctx, "hrms.employee.editSelf", "employees", recordId, null, cols);
       if (sheetOwns) {
-        await tellPowerHolders(ctx.user.id, "hr", {
+        await tellPowerHolders("hrms.employee.self_edited", "hr", ctx.user.id, "hr", {
           title: `${e.name} changed their details`,
           body: "Update the employee sheet too, or the next pull puts the old details back.",
           kind: "warn",

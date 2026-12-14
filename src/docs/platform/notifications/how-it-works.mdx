@@ -13,6 +13,23 @@ At the foot of an app's list, **Unread in other apps** names what is waiting els
 Nothing is hidden: every notification is one tab away, and the line at the foot of the list says how many are waiting and where. What changed is what is *counted* and what *pops up* — a decision about another app's work no longer rings over the screen somebody is working in.
 </Callout>
 
+## Who is told
+
+Every kind of notification MahekOne sends — about 190 of them, from "Order declined" to "Below re-order level" — is listed on **Admin Console → Notifications → Who gets what**, grouped by app. Each one shows who it goes to, and a platform administrator can change that.
+
+There are two kinds of recipient, and the screen keeps them apart:
+
+- **People the record names.** "Who took the order", "the customer's sales manager", "holders of the Check invoices power". They are filled in from the order, lead or request each time it happens. These can be switched off, but not invented. A few are marked **Always**: the person a decision is about, such as the salesman whose order was declined. Those cannot be switched off.
+- **People added on top.** Platform admins, everyone holding an app at a level (for example Accounts managers and admins), one named person, or somebody's manager from the org chart (the manager of whoever took the order, or of whoever did it).
+
+Until somebody changes a notification it goes to exactly the people it was built to tell. **Reset to how it was built** puts it back. Every change is in the audit log under Settings.
+
+<Callout kind="why">
+Added people are told only while they are active **and** hold the app the notification opens. A bell entry that opens a screen somebody cannot reach is noise with a refusal at the end of it. Whoever did something is never told about it by an added rule — they know.
+</Callout>
+
+**Who does that add today?** names the people an added audience reaches right now. The record's own people cannot be previewed, because there is no record until it happens.
+
 ## Which app a notification belongs to
 
 A notification belongs to the app **its link opens**. "Order declined" links to the customer in the CRM, so it is the CRM's; "3 orders waiting for approval" links to Accounts' approval queue, so it is Accounts'.

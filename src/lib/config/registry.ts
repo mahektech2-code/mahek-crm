@@ -6379,8 +6379,17 @@ export const SETTINGS = [
     category: "erp",
     label: "Order tracking · Wati template",
     description:
-      "The name of the APPROVED Wati template order tracking messages go out as — the confirmation, invoice, dispatch and hold messages. It may use {{name}}, {{order_no}}, {{order_date}}, {{items}}, {{track_link}} and {{message}} (the whole message in one line). A template asking for anything else is not sent. Blank: every message waits under Logistics → Customer messages to be sent by hand.",
+      "The APPROVED Wati template for every order tracking message that has no template of its own below. Because the same template then carries the confirmation, invoice, dispatch and hold messages, its fixed words must fit all of them — in practice it says little beyond {{message}}. It may use {{name}}, {{order_no}}, {{order_date}}, {{items}}, {{track_link}} and {{message}} (the whole message in one line). A template asking for anything else is not sent. Blank: a message with no template of its own waits under Logistics → Customer messages to be sent by hand.",
     default: "",
+  },
+  {
+    key: "erp.tracking.watiTemplates",
+    type: "structured",
+    category: "erp",
+    label: "Order tracking · Wati template for each message",
+    description:
+      'An APPROVED Wati template per kind of message, used in place of the shared one above: {"confirmed": "order_confirmed_v1"}. Kinds: confirmed, invoice, dispatched, hold, resolved. A template that says "your order has been confirmed" must never carry a dispatch update, which is why each kind can have its own. Same variables as above. A kind left out uses the shared template, or waits to be sent by hand.',
+    default: { confirmed: "order_confirmed_v1" },
   },
   {
     key: "erp.tracking.notify",
@@ -7167,6 +7176,95 @@ export const SETTINGS = [
     description:
       "The OpenAI model that reads the question and writes the queries. A faster model answers sooner; a stronger one handles harder questions.",
     default: "gpt-5-mini",
+  },
+  /* ------------------------------------------- AI connector (MCP)
+   *
+   * MahekOne inside Claude or ChatGPT: a person connects their own assistant
+   * and it reads, and if allowed changes, what that person can in the app.
+   * No model runs here — the assistant is theirs — so these are switches and
+   * limits, not models. See src/lib/mcp/ and docs/agents/mcp-connector.md.
+   */
+  {
+    key: "mcp.enabled",
+    type: "boolean",
+    category: "voice",
+    label: "AI connector",
+    description:
+      "Let people who hold the AI connector app connect Claude or ChatGPT to their MahekOne account. Off refuses every connected assistant at once; connections come back when it is switched on again.",
+    default: false,
+  },
+  {
+    key: "mcp.writesEnabled",
+    type: "boolean",
+    category: "voice",
+    label: "AI connector · changes",
+    description:
+      "Let a connected assistant make changes — log a call, add a reminder, raise an order for approval — for people who allowed it when they connected. Off leaves it read-only for everybody.",
+    default: false,
+  },
+  {
+    key: "mcp.rateLimitPerMinute",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · calls per minute",
+    description:
+      "The most tool calls one connected assistant may make in a minute. Assistants ask in bursts; this keeps one person's long question from slowing the app for everybody.",
+    default: 30,
+    min: 1,
+    max: 600,
+  },
+  {
+    key: "mcp.maxRows",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · rows per answer",
+    description:
+      "The most rows one read returns to the assistant. More is sent to Anthropic or OpenAI and costs the server more; the assistant is told when a list was cut.",
+    default: 200,
+    min: 10,
+    max: 2000,
+  },
+  {
+    key: "mcp.accessTokenMinutes",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · access token minutes",
+    description:
+      "How long one access token lasts before the assistant must renew it. Shorter limits what a leaked token is worth.",
+    default: 60,
+    min: 5,
+    max: 1440,
+  },
+  {
+    key: "mcp.refreshTokenDays",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · stay connected days",
+    description:
+      "How long a connection lasts without being used before the person has to sign in again from the assistant.",
+    default: 30,
+    min: 1,
+    max: 365,
+  },
+  {
+    key: "mcp.duplicateWriteSeconds",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · duplicate change window",
+    description:
+      "The same change sent twice within this many seconds is saved once — assistants retry, and a call logged twice is wrong. 0 turns the check off.",
+    default: 60,
+    min: 0,
+    max: 3600,
+  },
+  {
+    key: "mcp.redirectHosts",
+    type: "text",
+    category: "voice",
+    label: "AI connector · allowed assistants",
+    description:
+      "Comma-separated web addresses an assistant may send people back to after they connect. localhost and 127.0.0.1 cover Claude Code on a computer. An address not listed cannot connect.",
+    default: "claude.ai, claude.com, chatgpt.com, localhost, 127.0.0.1",
   },
   /* ------------------------------------------- ask AI · conversations
    *
@@ -8551,6 +8649,7 @@ export type Config = {
   "erp.logistics.signature": string;
   "erp.tracking.enabled": boolean;
   "erp.tracking.watiTemplate": string;
+  "erp.tracking.watiTemplates": Record<string, string>;
   "erp.tracking.notify": Record<string, boolean>;
   "erp.tracking.holdMessages": Record<string, string>;
   "erp.tracking.showInvoice": boolean;
@@ -8608,6 +8707,14 @@ export type Config = {
   "salesAsk.contextCacheSeconds": number;
   "crmAsk.enabled": boolean;
   "crmAsk.model": string;
+  "mcp.enabled": boolean;
+  "mcp.writesEnabled": boolean;
+  "mcp.rateLimitPerMinute": number;
+  "mcp.maxRows": number;
+  "mcp.accessTokenMinutes": number;
+  "mcp.refreshTokenDays": number;
+  "mcp.duplicateWriteSeconds": number;
+  "mcp.redirectHosts": string;
   "askHistory.days": number;
   "docsAsk.enabled": boolean;
   "docsAsk.model": string;

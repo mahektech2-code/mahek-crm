@@ -9,6 +9,7 @@ import {
   deliveryRoute,
   flattenForTemplate,
   parseWatiEvent,
+  numberFromWamid,
   resolveWatiParams,
   replyMedia,
   replyText,
@@ -94,7 +95,7 @@ describe("reading Wati's webhooks", () => {
   test("status events are matched on our own message id", () => {
     assert.deepEqual(
       parseWatiEvent({ eventType: "sentMessageDELIVERED_v2", localMessageId: "wam_1", whatsappMessageId: "wamid.X" }),
-      { kind: "delivered", localMessageId: "wam_1", providerRef: "wamid.X" },
+      { kind: "delivered", localMessageId: "wam_1", providerRef: "wamid.X", waId: null },
     );
     assert.equal(parseWatiEvent({ eventType: "sentMessageREAD_v2", localMessageId: "wam_1" }).kind, "read");
     assert.equal(parseWatiEvent({ eventType: "templateMessageSent_v2_bsuid", localMessageId: "wam_1" }).kind, "sent");
@@ -103,10 +104,27 @@ describe("reading Wati's webhooks", () => {
   test("a free-text reply's events carry only WhatsApp's id, and are still read", () => {
     assert.deepEqual(
       parseWatiEvent({ eventType: "sentMessageREAD_v2", whatsappMessageId: "wamid.T1" }),
-      { kind: "read", localMessageId: null, providerRef: "wamid.T1" },
+      { kind: "read", localMessageId: null, providerRef: "wamid.T1", waId: null },
     );
     // Neither id: nothing to match it to.
     assert.equal(parseWatiEvent({ eventType: "sentMessageREAD_v2" }).kind, "ignored");
+  });
+
+  test("a template's ticks carry no id of ours, so the number is read from WhatsApp's id", () => {
+    // The shape production sends: templateMessageSent and the ticks after it
+    // name only WhatsApp's id, which opens with the recipient's number.
+    const wamid = "wamid.HBgMOTE5ODIwMDExMDAxFQIAERgSVEVTVElEMDAwMQ==";
+    assert.equal(numberFromWamid(wamid), "919820011001");
+    assert.deepEqual(parseWatiEvent({ eventType: "sentMessageDELIVERED", whatsappMessageId: wamid }), {
+      kind: "delivered",
+      localMessageId: null,
+      providerRef: wamid,
+      waId: "919820011001",
+    });
+    // Wati's own field wins where it is sent.
+    const e = parseWatiEvent({ eventType: "templateMessageSent", whatsappMessageId: wamid, waId: "+91 98200 11002" });
+    assert.equal((e as { waId: string }).waId, "919820011002");
+    for (const junk of [null, "", "wamid.", "wamid.!!!", "abc", "wamid.SGVsbG8="]) assert.equal(numberFromWamid(junk), null);
   });
 
   test("a failure carries Wati's code and words", () => {

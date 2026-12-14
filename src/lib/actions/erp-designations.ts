@@ -29,7 +29,7 @@ import {
 import { erpHeldBy, getErpDesignation } from "@/lib/services/erp-designation-service";
 import { writeErpPowers, writeModules } from "@/lib/services/access-writes";
 import { convertedGrants } from "@/lib/services/app-provisioning";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, fieldErr, ok, type Result } from "@/lib/result";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
@@ -222,14 +222,18 @@ export async function saveErpDesignation(input: DesignationInput): Promise<Resul
     await audit(me.id, "set-app-access", "user", userId, null, { detail: `ERP access moved with the ${name} designation` });
   }
   if (moving.length) {
-    await notifyUsers(
-      moving.map((userId) => ({
-        userId,
-        title: `Your ERP access changed — ${name}`,
-        body: `The ${name} designation was updated, and your ERP screens and powers moved with it.`,
-        href: "/erp/settings",
-      })),
-    );
+    await notifyEvent("platform.designation.changed", {
+      message: { title: `ERP designation updated — ${name}`, body: `The ${name} designation was updated, and the ERP screens and powers of ${moving.length} ${moving.length === 1 ? "person" : "people"} moved with it.`, href: "/erp/settings" },
+      to: {
+        holders: moving.map((userId) => ({
+          userId,
+          title: `Your ERP access changed — ${name}`,
+          body: `The ${name} designation was updated, and your ERP screens and powers moved with it.`,
+          href: "/erp/settings",
+        })),
+      },
+      actorId: me.id,
+    });
   }
   refresh();
 

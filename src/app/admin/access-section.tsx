@@ -2430,7 +2430,7 @@ function AccessStep({
                   {a.name}
                 </span>
                 {a.retiredInto ? <Pill tone="warn">Retired</Pill> : null}
-                {a.mobileOnly ? <Pill tone="muted">Handset</Pill> : null}
+                {a.mobileOnly ? <Pill tone="muted">Handset</Pill> : a.assistantOnly ? <Pill tone="muted">Claude / ChatGPT</Pill> : null}
                 {a.id === "admin" ? <Pill tone="warn">Platform</Pill> : null}
                 {on ? (
                   <select

@@ -141,6 +141,12 @@ export const AUDIT_GROUPS = [
     prefixes: ["meeting."],
   },
   {
+    slug: "connector",
+    label: "AI connector",
+    hint: "Assistants connected and disconnected, and every change one made",
+    prefixes: ["mcp."],
+  },
+  {
     slug: "access",
     label: "People & access",
     hint: "Accounts created, apps granted, passwords, refusals and signing in as somebody",
@@ -183,6 +189,7 @@ export const AUDIT_GROUPS = [
       "whatsapp.template_link",
       "job.",
       "sync.conflict.",
+      "notification_rule.",
     ],
   },
   {
@@ -387,6 +394,10 @@ const DESCRIBE: Record<string, Describer> = {
   "website.access.denied": () => ["was refused a website action"],
   /* ---- the Studio */
   /* ---- the Locker */
+  /* ---- the AI connector: Claude or ChatGPT acting on somebody's account */
+  "mcp.connect": (c) => ["connected", strong(str(c.a.client) ?? "an AI assistant"), "to their account"],
+  "mcp.disconnect": (c) => ["ended an AI assistant's connection", str(c.a.reason) ? `(${str(c.a.reason)})` : ""],
+  "mcp.change": (c) => ["made a change through", strong(str(c.a.client) ?? "an AI assistant"), "-", str(c.a.summary) ?? str(c.a.tool) ?? ""],
   "locker.asset.created": () => ["added an asset to the Locker"],
   "locker.asset.edited": () => ["changed an asset in the Locker"],
   "locker.asset.checked": () => ["checked a Locker asset against its original document"],
@@ -1166,6 +1177,8 @@ const DESCRIBE: Record<string, Describer> = {
   "job.run": (c) => ({ says: ["ran the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? ""))], changes: false }),
   "attachment.restore": () => ({ says: ["restored a removed file from the recycle bin"], changes: false }),
   "read_trial.expense_bills_started": () => ({ says: ["started the reading trial on the latest expense bills"], changes: false }),
+  "notification_rule.save": (c) => ({ says: ["changed who is told about", strong(str(c.a.label) ?? "a notification")], changes: false }),
+  "notification_rule.reset": (c) => ({ says: ["put back who is told about", strong(str(c.a.label) ?? "a notification"), "as it was built"], changes: false }),
   "job.rebuild": (c) => ({ says: ["rebuilt", strong(words(str(c.e.entityId) ?? "a derived figure"))], changes: false }),
   "job.dry_run": (c) => ({ says: ["tried the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? "")), "without saving anything"], changes: false }),
 

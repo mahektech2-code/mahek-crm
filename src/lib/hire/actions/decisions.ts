@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { hireApplications, hireDecisions, hireRejectionProposals } from "@/db/schema";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, ok, type Result } from "@/lib/result";
 import { REJECTION_LABEL, stageByKey } from "../blueprint-types";
 import { HireNotPermitted, requireHireCap, seesScores, type HireContext } from "../access";
@@ -131,8 +131,11 @@ export async function recordGateDecision(
 }
 
 async function notifyRecruiter(ctx: HireContext, userId: string | null, title: string, body: string, applicationId: string) {
-  if (!userId || userId === ctx.user.id) return;
-  await notifyUsers([{ userId, title, body, href: `/hire/c/${applicationId}` }]).catch(() => undefined);
+  await notifyEvent("hire.gate.decided", {
+    message: { title, body, href: `/hire/c/${applicationId}` },
+    to: { recruiter: userId !== ctx.user.id && userId },
+    actorId: ctx.user.id,
+  }).catch(() => undefined);
 }
 
 /* ------------------------------------------------------------- proposals */

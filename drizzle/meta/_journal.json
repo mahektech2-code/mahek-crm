@@ -2829,6 +2829,27 @@
       "when": 1796811469000,
       "tag": "0411_factory_push",
       "breakpoints": true
+    },
+    {
+      "idx": 405,
+      "version": "7",
+      "when": 1796897869000,
+      "tag": "0412_notification_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 406,
+      "version": "7",
+      "when": 1796897929000,
+      "tag": "0413_wati_message_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 407,
+      "version": "7",
+      "when": 1796897989000,
+      "tag": "0414_mcp_connector",
+      "breakpoints": true
     }
   ]
 }

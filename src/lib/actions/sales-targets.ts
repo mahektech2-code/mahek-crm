@@ -20,7 +20,7 @@ import { revisionsFor } from "@/lib/services/sales-target-service";
 import { recomputeSalesPerformance } from "@/lib/services/performance-service";
 import { today } from "@/lib/recompute";
 import { err, fieldErr, fromThrown, ok, okVoid, type Result } from "@/lib/result";
-import { notifyUsers } from "../notify";
+import { notifyEvent } from "../notify-event";
 
 /* ---------------------------------------------------------------------------
  * Setting somebody's target, publishing it, and changing it afterwards.
@@ -278,9 +278,12 @@ export async function saveSalesTarget(
     // is the thing this whole revision trail exists to prevent.
     if (existing?.status === "published" && changes.length) {
       await notify(
+        "sales.target.changed",
         data.userId,
         "Your target for this month has changed",
         `${changes.map((c) => c.label).join(", ")}. Reason: ${data.reason}.`,
+        (name) => ({ title: `${name}'s target for this month has changed`, body: `${changes.map((c) => c.label).join(", ")}. Reason: ${data.reason}.` }),
+        ctx.user.id,
       );
     }
 
@@ -446,9 +449,12 @@ export async function publishSalesTarget(
     });
 
     await notify(
+      "sales.target.published",
       target.userId,
       `Your target for ${target.period} is set`,
       "Open Performance to see what you are working towards this month.",
+      (name) => ({ title: `${name}'s target for ${target.period} is set`, body: "It is published on Performance." }),
+      ctx.user.id,
     );
 
     await refreshScore(target.userId, target.period);
@@ -508,20 +514,26 @@ export async function targetRevisionHistory(
 
 /* ----------------------------------------------------------------- notify */
 
-async function notify(userId: string, title: string, body: string) {
+/** The person measured hears it in their own words; anybody a rule adds, in an onlooker's. */
+async function notify(
+  key: "sales.target.changed" | "sales.target.published",
+  userId: string,
+  title: string,
+  body: string,
+  onlooker: (name: string) => { title: string; body: string },
+  actorId: string,
+) {
   const [person] = await db.select().from(users).where(eq(users.id, userId));
   if (!person) return;
-  await notifyUsers([
-    {
-      userId,
-      title,
-      body,
-      // Somewhere to go and read it. A bell saying a number changed with
-      // nothing behind it is worse than no bell.
-      href: "/crm/performance",
-      // A published target is the one thing on this list a field salesman is
-      // told about, and `/performance` is where his own figures are.
-      mbosHref: "/performance",
-    },
-  ]);
+  // Somewhere to go and read it. A bell saying a number changed with
+  // nothing behind it is worse than no bell.
+  const href = "/crm/performance";
+  // A published target is the one thing on this list a field salesman is
+  // told about, and `/performance` is where his own figures are.
+  const mbosHref = "/performance";
+  await notifyEvent(key, {
+    message: { ...onlooker(person.name), href, mbosHref },
+    to: { person: { userId, title, body, href, mbosHref } },
+    actorId,
+  });
 }

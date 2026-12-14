@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 import { levelLabel } from "./hat-labels";
 import { ROLE_LABEL, type HireRole } from "./hire/roles";
-import { APPS, webApps, type AppDefinition, type AppId } from "./apps";
+import { APPS, hasWebScreen, webApps, type AppDefinition, type AppId } from "./apps";
 import {
   WHATSAPP_MODULES,
   getModule,
@@ -471,7 +471,7 @@ export async function launcherRoles(userId: string): Promise<Partial<Record<AppI
 }
 
 export function lockedApps(ids: AppId[]): AppDefinition[] {
-  return APPS.filter((a) => !ids.includes(a.id) && !a.mobileOnly && !a.retiredInto);
+  return APPS.filter((a) => !ids.includes(a.id) && hasWebScreen(a) && !a.retiredInto);
 }
 
 /* ------------------------------------------------------- the sign-in log */

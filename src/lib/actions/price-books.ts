@@ -10,7 +10,7 @@ import { requirePriceDesk } from "@/lib/services/price-desk";
 import { getConfig } from "@/lib/config/store";
 import { addDays } from "@/lib/business-date";
 import { today } from "@/lib/recompute";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { exFromIncl, listInclFromEx } from "@/lib/engines/price-math";
 import {
   approvalRefusal,
@@ -691,14 +691,16 @@ export async function submitChange(changeId: string): Promise<Result> {
     });
     const desk = (await priceDeskPeople()).filter((p) => p.id !== ctx.user.id);
     const bookName = facts.baseList?.name ?? facts.draftList.name;
-    await notifyUsers(
-      desk.map((p) => ({
-        userId: p.id,
-        title: `Price change waiting: ${bookName}`,
-        body: `${ctx.user.name} has sent a change to ${bookName} for approval${needsSecond ? " — it needs two approvers" : ""}. Reason: ${facts.change.reason ?? ""}`.trim(),
-        href: linkFor(p.basePath, bookId, changeId),
-      })),
-    );
+    const waiting = {
+      title: `Price change waiting: ${bookName}`,
+      body: `${ctx.user.name} has sent a change to ${bookName} for approval${needsSecond ? " — it needs two approvers" : ""}. Reason: ${facts.change.reason ?? ""}`.trim(),
+    };
+    /* Each desk member's link opens in the app they hold the desk in. */
+    await notifyEvent("prices.change.submitted", {
+      message: { ...waiting, href: linkFor("/accounts/price-lists", bookId, changeId) },
+      to: { desk: desk.map((p) => ({ userId: p.id, ...waiting, href: linkFor(p.basePath, bookId, changeId) })) },
+      actorId: ctx.user.id,
+    });
     refresh(bookId);
     return okVoid(desk.length ? "Sent. The Price Desk has been told." : "Sent. Nobody else holds the Price Desk to approve it yet.");
   } catch (e) {
@@ -812,28 +814,41 @@ export async function approveChange(
         for (const s of shops) if (facts.shopIds.includes(s.customerId) && s.salesAmId) people.add(s.salesAmId);
       }
       people.delete(ctx.user.id);
-      await notifyUsers(
-        [...people].map((userId) => ({
-          userId,
-          title: goLive > day ? `New prices from ${longDate(goLive)}: ${bookName}` : `New prices live: ${bookName}`,
-          body: goLive > day
-            ? `${bookName} has a new revision approved by ${ctx.user.name}. Shops keep today's prices until ${longDate(goLive)}.`
-            : `${bookName} has new prices from today, approved by ${ctx.user.name}.`,
-          href: pathOf.has(userId) ? linkFor(pathOf.get(userId)!, facts.change.bookId) : `/crm/price-lists/books/${facts.change.bookId}`,
-        })),
-      );
+      const live = {
+        title: goLive > day ? `New prices from ${longDate(goLive)}: ${bookName}` : `New prices live: ${bookName}`,
+        body: goLive > day
+          ? `${bookName} has a new revision approved by ${ctx.user.name}. Shops keep today's prices until ${longDate(goLive)}.`
+          : `${bookName} has new prices from today, approved by ${ctx.user.name}.`,
+      };
+      const entry = (userId: string) => ({
+        userId,
+        ...live,
+        href: pathOf.has(userId) ? linkFor(pathOf.get(userId)!, facts.change.bookId) : `/crm/price-lists/books/${facts.change.bookId}`,
+      });
+      const maker = people.has(facts.change.makerId) ? [facts.change.makerId] : [];
+      await notifyEvent("prices.change.approved", {
+        message: { ...live, href: `/crm/price-lists/books/${facts.change.bookId}` },
+        to: {
+          maker: maker.map(entry),
+          salesManagers: [...people].filter((u) => u !== facts.change.makerId).map(entry),
+        },
+        actorId: ctx.user.id,
+      });
       if (goLive <= day) await supersedeEndedPriceLists(day);
     } else {
-      await notifyUsers(
-        desk
-          .filter((p) => p.id !== ctx.user.id && p.id !== facts.change.makerId)
-          .map((p) => ({
-            userId: p.id,
-            title: `Second approval needed: ${bookName}`,
-            body: `${ctx.user.name} approved a change to ${bookName}. It needs one more approver before it goes live.`,
-            href: linkFor(p.basePath, facts.change.bookId, changeId),
-          })),
-      );
+      const second = {
+        title: `Second approval needed: ${bookName}`,
+        body: `${ctx.user.name} approved a change to ${bookName}. It needs one more approver before it goes live.`,
+      };
+      await notifyEvent("prices.change.second_needed", {
+        message: { ...second, href: linkFor("/accounts/price-lists", facts.change.bookId, changeId) },
+        to: {
+          desk: desk
+            .filter((p) => p.id !== ctx.user.id && p.id !== facts.change.makerId)
+            .map((p) => ({ userId: p.id, ...second, href: linkFor(p.basePath, facts.change.bookId, changeId) })),
+        },
+        actorId: ctx.user.id,
+      });
     }
     refresh(facts.change.bookId);
     return ok(
@@ -871,9 +886,11 @@ export async function sendBackChange(changeId: string, reason: string): Promise<
     if (r) {
       const desk = await priceDeskPeople();
       const base = desk.find((p) => p.id === r.makerId)?.basePath ?? "/accounts/price-lists";
-      await notifyUsers([
-        { userId: r.makerId, title: "Price change sent back", body: `${ctx.user.name}: ${reason.trim()}`, kind: "warn", href: linkFor(base, r.bookId, changeId) },
-      ]);
+      await notifyEvent("prices.change.sent_back", {
+        message: { title: "Price change sent back", body: `${ctx.user.name}: ${reason.trim()}`, kind: "warn", href: linkFor(base, r.bookId, changeId) },
+        to: { maker: r.makerId },
+        actorId: ctx.user.id,
+      });
       refresh(r.bookId);
     }
     return okVoid("Sent back with your reason.");

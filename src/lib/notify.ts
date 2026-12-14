@@ -61,11 +61,8 @@ export type NotifyMessage = {
 
 export type NotifyEntry = { userId: string } & NotifyMessage;
 
-/** Writes the bell rows and pushes them; answers the ids written, in the order given. */
-export async function notifyUsers(entries: readonly NotifyEntry[]): Promise<string[]> {
-  if (!entries.length) return [];
-
-  const rows = entries.map((e) => ({
+const rowsOf = (entries: readonly NotifyEntry[]) =>
+  entries.map((e) => ({
     id: id("ntf"),
     userId: e.userId,
     title: e.title,
@@ -77,6 +74,16 @@ export async function notifyUsers(entries: readonly NotifyEntry[]): Promise<stri
     mbosHref: e.mbosHref ?? null,
   }));
 
+/**
+ * Writes the bell rows and pushes them; answers the ids written, in the order given.
+ *
+ * ONLY `notify-event.ts` calls this. Everything else names an EVENT, so the
+ * Admin Console decides who is told (`notify-event-guard.test.ts`).
+ */
+export async function notifyUsers(entries: readonly NotifyEntry[]): Promise<string[]> {
+  if (!entries.length) return [];
+
+  const rows = rowsOf(entries);
   await db.insert(notifications).values(rows);
 
   /* Deliberately not awaited for its result, and deliberately awaited for its
@@ -101,7 +108,16 @@ export async function notifyUsers(entries: readonly NotifyEntry[]): Promise<stri
   return rows.map((r) => r.id);
 }
 
-/** One person, which is most callers. */
-export async function notifyUser(entry: NotifyEntry): Promise<void> {
-  await notifyUsers([entry]);
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * The rows alone, inside the caller's transaction: they stand or fall with the
+ * write they are about. No push — a phone must never be told about a write that
+ * may yet roll back — which is what these callers always did.
+ */
+export async function writeNotificationsIn(tx: Tx, entries: readonly NotifyEntry[]): Promise<string[]> {
+  if (!entries.length) return [];
+  const rows = rowsOf(entries);
+  await tx.insert(notifications).values(rows);
+  return rows.map((r) => r.id);
 }

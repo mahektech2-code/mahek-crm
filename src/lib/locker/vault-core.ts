@@ -16,7 +16,7 @@ import {
   type User,
 } from "@/db/schema";
 import { moduleAllowed } from "@/lib/modules";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { verifyPassword } from "@/lib/password";
 import { err, ok, type Result } from "@/lib/result";
 import { lockerAccess } from "./access";
@@ -208,9 +208,13 @@ export async function requestReveal(actor: User, credentialId: string, field: st
       security: true,
     });
   });
-  await notifyUsers(
-    approvers.map((a) => ({ userId: a.id, title: "A restricted reveal needs your approval", body: `${actor.name} asked to reveal ${cred.title} · ${field}: “${reason.trim()}”. It lapses in ${s.approvalMinutes} minutes.`, kind: "warn", href: "/locker/approvals" })),
-  );
+  await notifyEvent("locker.reveal.requested", {
+    message: { title: "A restricted reveal is waiting for approval", body: `${actor.name} asked to reveal ${cred.title} · ${field}: “${reason.trim()}”. It lapses in ${s.approvalMinutes} minutes.`, kind: "warn", href: "/locker/approvals" },
+    to: {
+      approvers: approvers.map((a) => ({ userId: a.id, title: "A restricted reveal needs your approval", body: `${actor.name} asked to reveal ${cred.title} · ${field}: “${reason.trim()}”. It lapses in ${s.approvalMinutes} minutes.`, kind: "warn", href: "/locker/approvals" })),
+    },
+    actorId: actor.id,
+  });
   return ok({ requestId: id });
 }
 
@@ -244,15 +248,24 @@ export async function decideReveal(actor: User, requestId: string, approve: bool
       security: true,
     });
   });
-  await notifyUsers([
-    {
-      userId: req.userId,
-      title: approve ? "Your reveal was approved" : "Your reveal was declined",
-      body: approve ? `${actor.name} approved revealing ${cred?.title ?? "the login"}. Open it within ${s.approvalMinutes} minutes.` : `${actor.name} declined: “${note.trim()}”`,
+  await notifyEvent("locker.reveal.decided", {
+    message: {
+      title: approve ? "A restricted reveal was approved" : "A restricted reveal was declined",
+      body: approve ? `${actor.name} approved revealing ${cred?.title ?? "the login"}.` : `${actor.name} declined: “${note.trim()}”`,
       kind: approve ? "info" : "warn",
       href: `/locker/vault/${req.credentialId}`,
     },
-  ]);
+    to: {
+      requester: {
+        userId: req.userId,
+        title: approve ? "Your reveal was approved" : "Your reveal was declined",
+        body: approve ? `${actor.name} approved revealing ${cred?.title ?? "the login"}. Open it within ${s.approvalMinutes} minutes.` : `${actor.name} declined: “${note.trim()}”`,
+        kind: approve ? "info" : "warn",
+        href: `/locker/vault/${req.credentialId}`,
+      },
+    },
+    actorId: actor.id,
+  });
   return ok(undefined, approve ? "Approved" : "Declined");
 }
 
@@ -292,7 +305,11 @@ export async function performReveal(
 
   if ((await revealsLastHour(actor.id)) >= s.revealsPerHour) {
     const admins = await holdersOf("locker.access");
-    await notifyUsers(admins.map((a) => ({ userId: a.id, title: "Locker reveals paused for one person", body: `${actor.name} reached ${s.revealsPerHour} reveals in an hour and was paused.`, kind: "warn", href: "/locker/audit" })));
+    await notifyEvent("locker.reveal.paused", {
+      message: { title: "Locker reveals paused for one person", body: `${actor.name} reached ${s.revealsPerHour} reveals in an hour and was paused.`, kind: "warn", href: "/locker/audit" },
+      to: { accessHolders: admins.map((a) => a.id) },
+      actorId: actor.id,
+    });
     return err("Reveals are paused: you reached the hourly limit. The Locker admins have been told.", "rule_violation");
   }
 
@@ -387,14 +404,17 @@ export async function performReveal(
   }
 
   /* Who is told — after the commit, and never able to undo it. */
-  const tell = new Set<string>();
-  if (tier !== "standard" && cred.ownerId && cred.ownerId !== actor.id) tell.add(cred.ownerId);
-  if (tier === "restricted" || emergency) for (const h of [...(await holdersOf("locker.approvals")), ...(await holdersOf("locker.access"))]) if (h.id !== actor.id) tell.add(h.id);
-  if (outside) for (const h of await holdersOf("locker.access")) if (h.id !== actor.id) tell.add(h.id);
-  if (tell.size)
-    await notifyUsers(
-      [...tell].map((userId) => ({ userId, title: `${cred.title} was revealed`, body: `${actor.name} revealed ${input.field}${prev ? " (previous value)" : ""}${reason ? `: “${reason}”` : ""}${outside ? " · outside working hours" : ""}.`, kind: tier === "restricted" ? "warn" : "info", href: `/locker/vault/${cred.id}` })),
-    );
+  const notMe = (hs: { id: string }[]) => hs.map((h) => h.id).filter((u) => u !== actor.id);
+  const widely = tier === "restricted" || emergency;
+  await notifyEvent("locker.secret.revealed", {
+    message: { title: `${cred.title} was revealed`, body: `${actor.name} revealed ${input.field}${prev ? " (previous value)" : ""}${reason ? `: “${reason}”` : ""}${outside ? " · outside working hours" : ""}.`, kind: tier === "restricted" ? "warn" : "info", href: `/locker/vault/${cred.id}` },
+    to: {
+      owner: tier !== "standard" && cred.ownerId !== actor.id && cred.ownerId,
+      approvers: widely ? notMe(await holdersOf("locker.approvals")) : [],
+      accessHolders: widely || outside ? notMe(await holdersOf("locker.access")) : [],
+    },
+    actorId: actor.id,
+  });
 
   const stamp = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
   const code = await employeeCode(actor.id);
@@ -584,8 +604,12 @@ export async function updateCredential(actor: User, id: string, raw: CredentialI
   });
   /* A7: an admin's change to a login is never silent. */
   const others = (await holdersOf("locker.access")).filter((h) => h.id !== actor.id);
-  if (others.length && (before.tier !== i.tier || JSON.stringify(before.revealers) !== JSON.stringify(i.revealers)))
-    await notifyUsers(others.map((o) => ({ userId: o.id, title: `${i.title} changed`, body: `${actor.name} changed who can reveal it or its level.`, kind: "info", href: `/locker/vault/${id}` })));
+  if (before.tier !== i.tier || JSON.stringify(before.revealers) !== JSON.stringify(i.revealers))
+    await notifyEvent("locker.credential.changed", {
+      message: { title: `${i.title} changed`, body: `${actor.name} changed who can reveal it or its level.`, kind: "info", href: `/locker/vault/${id}` },
+      to: { accessHolders: others.map((o) => o.id) },
+      actorId: actor.id,
+    });
   return ok(undefined, "Saved");
 }
 
@@ -624,9 +648,12 @@ export async function startBreakglass(actor: User, scope: string[], reason: stri
     await tx.insert(lockerBreakglass).values({ id, startedById: actor.id, reason: reason.trim(), scope: ids, minutes: s.breakglassMinutes, state: "awaiting" });
     await lockerAuditTx(tx, { actorId: actor.id, actorName: actor.name, action: "locker.breakglass.started", entityType: "breakglass", entityId: id, summary: `Asked for emergency access · ${ids.length} items`, reason: reason.trim(), detail: { scope: ids }, security: true });
   });
-  const tell = new Map<string, string>();
-  for (const h of [...(await holdersOf("locker.approvals")), ...(await holdersOf("locker.access"))]) if (h.id !== actor.id) tell.set(h.id, h.name);
-  await notifyUsers([...tell.keys()].map((userId) => ({ userId, title: "EMERGENCY ACCESS requested in the Locker", body: `${actor.name}: “${reason.trim()}” · ${ids.length} items. A second person must approve.`, kind: "danger", href: "/locker/emergency" })));
+  const notMe = (hs: { id: string }[]) => hs.map((h) => h.id).filter((u) => u !== actor.id);
+  await notifyEvent("locker.breakglass.requested", {
+    message: { title: "EMERGENCY ACCESS requested in the Locker", body: `${actor.name}: “${reason.trim()}” · ${ids.length} items. A second person must approve.`, kind: "danger", href: "/locker/emergency" },
+    to: { approvers: notMe(await holdersOf("locker.approvals")), accessHolders: notMe(await holdersOf("locker.access")) },
+    actorId: actor.id,
+  });
   return ok({ id });
 }
 
@@ -645,12 +672,17 @@ export async function decideBreakglass(actor: User, id: string, approve: boolean
       .where(and(eq(lockerBreakglass.id, id), eq(lockerBreakglass.state, "awaiting")));
     await lockerAuditTx(tx, { actorId: actor.id, actorName: actor.name, action: approve ? "locker.breakglass.approved" : "locker.breakglass.declined", entityType: "breakglass", entityId: id, summary: `${approve ? "Approved" : "Declined"} emergency access`, approvedById: approve ? actor.id : null, security: true });
   });
-  const everyone = new Set<string>([bg.startedById]);
-  for (const h of [...(await holdersOf("locker.approvals")), ...(await holdersOf("locker.access")), ...(await holdersOf("locker.credentials"))]) everyone.add(h.id);
-  everyone.delete(actor.id);
-  await notifyUsers(
-    [...everyone].map((userId) => ({ userId, title: approve ? "EMERGENCY ACCESS IS ACTIVE in the Locker" : "Emergency access was declined", body: approve ? `Approved by ${actor.name} for ${bg.minutes} minutes · ${bg.scope.length} items. Every access is recorded.` : `${actor.name} declined it.`, kind: approve ? "danger" : "info", href: "/locker/emergency" })),
-  );
+  const notMe = (hs: { id: string }[]) => hs.map((h) => h.id).filter((u) => u !== actor.id);
+  await notifyEvent("locker.breakglass.decided", {
+    message: { title: approve ? "EMERGENCY ACCESS IS ACTIVE in the Locker" : "Emergency access was declined", body: approve ? `Approved by ${actor.name} for ${bg.minutes} minutes · ${bg.scope.length} items. Every access is recorded.` : `${actor.name} declined it.`, kind: approve ? "danger" : "info", href: "/locker/emergency" },
+    to: {
+      starter: bg.startedById !== actor.id && bg.startedById,
+      approvers: notMe(await holdersOf("locker.approvals")),
+      accessHolders: notMe(await holdersOf("locker.access")),
+      credentialHolders: notMe(await holdersOf("locker.credentials")),
+    },
+    actorId: actor.id,
+  });
   return ok(undefined);
 }
 

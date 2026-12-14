@@ -47,7 +47,6 @@ import {
   notifications,
   orders,
   orderChangeRequests,
-  appAccess,
   paymentReceipts,
   payments,
   products,
@@ -141,7 +140,8 @@ import {
   MAX_LEAVE_SPAN_DAYS,
   type LeaveCalendar,
 } from "../engines/leave";
-import { notifyUsers } from "../notify";
+import type { EventKey, SlotOf } from "../notification-events";
+import { notifyEvent } from "../notify-event";
 import {
   cleanTaskAnswers,
   expandTaskForm,
@@ -1405,9 +1405,11 @@ async function recordWorkAfterMove(principal: MbosPrincipal, item: SyncItem): Pr
 
   const Word = note.what[0].toUpperCase() + note.what.slice(1);
   const body = `${principal.user.name} sent a ${note.what} for ${note.customerName}, made before the shop moved out of his book. It is saved against the shop. Check it.`;
-  if (note.formerly.toUserId) {
-    await notifyUsers([
-      {
+  const managers = await managerIdsOf(principal.user.id).catch(() => [] as string[]);
+  await notifyEvent("field.work.after_reassignment", {
+    message: { title: `${Word} after a reassignment`, body, kind: "info", href: `/crm/customers/${note.customerId}`, mbosHref: "/notifications" },
+    to: {
+      newHolder: note.formerly.toUserId && {
         userId: note.formerly.toUserId,
         title: `${Word} on an account you were given`,
         body,
@@ -1415,9 +1417,17 @@ async function recordWorkAfterMove(principal: MbosPrincipal, item: SyncItem): Pr
         href: `/crm/customers/${note.customerId}`,
         mbosHref: "/notifications",
       },
-    ]).catch(() => {});
-  }
-  await notifyManagers(principal.user.id, `${Word} after a reassignment`, body);
+      manager: managers.map((userId) => ({
+        userId,
+        title: `${Word} after a reassignment`,
+        body,
+        kind: "info",
+        href: "/sales",
+        mbosHref: "/notifications",
+      })),
+    },
+    actorId: principal.user.id,
+  }).catch(() => {});
 }
 
 
@@ -2361,6 +2371,8 @@ async function handleVisit(principal: MbosPrincipal, item: SyncItem): Promise<Ha
         })
         .catch(() => undefined);
       await notifyManagers(
+        "field.visit.departure_disputed",
+        "manager",
         principal.user.id,
         `${principal.user.name} says he did not leave ${customer.name}`,
         `His phone said he walked away${dispute.metres != null ? ` (about ${Math.round(dispute.metres)} m)` : ""} without checking out. He said: ${dispute.reason.trim()}`,
@@ -2375,6 +2387,8 @@ async function handleVisit(principal: MbosPrincipal, item: SyncItem): Promise<Ha
     visitMoved = outcome.moved;
     if (outcome.why) {
       await notifyManagers(
+        "field.visit.suspect_not_applied",
+        "manager",
         principal.user.id,
         "A Suspect decision was not applied",
         `${principal.user.name} visited ${customer.name} and answered the Suspect question, but ${customer.name} was not moved: ${outcome.why} The visit itself is saved.`,
@@ -2416,9 +2430,13 @@ async function handleVisit(principal: MbosPrincipal, item: SyncItem): Promise<Ha
   }
 
   if (suspectAnswerMissing) {
-    await notifyManagers(principal.user.id, "A Suspect decision is missing", suspectAnswerMissing).catch(
-      () => {},
-    );
+    await notifyManagers(
+      "field.visit.suspect_missing",
+      "manager",
+      principal.user.id,
+      "A Suspect decision is missing",
+      suspectAnswerMissing,
+    ).catch(() => {});
   }
 
   if (!customer.thirdParty && isUndecidedSuspect(customer.leadStage)) {
@@ -2429,6 +2447,8 @@ async function handleVisit(principal: MbosPrincipal, item: SyncItem): Promise<Ha
       .where(eq(mbosVisits.customerId, customer.id));
     if (Number(after?.n ?? 0) > decideAt) {
       await notifyManagers(
+        "field.visit.suspect_revisited",
+        "manager",
         principal.user.id,
         "A Suspect is still being visited",
         `${principal.user.name} has now visited ${customer.name} ${after.n} times and it is still a Suspect. Worth a look — either the shop is worth the persistence or the beat is.`,
@@ -2813,21 +2833,26 @@ async function handleOrderChangeRequest(principal: MbosPrincipal, item: SyncItem
     });
   });
 
-  /* Whoever can decide it is told — the Accounts desk's managers. A request
+  /* Whoever can decide it is told — the Accounts desk's managers who hold Order
+     changes, the same narrowing order approvals use (an Accounts admin always,
+     a manager with no module rows, or one ticked for the screen). A request
      nobody hears about is one the salesman ends up ringing about anyway. */
-  const deciders = await db
-    .selectDistinct({ id: users.id })
-    .from(users)
-    .innerJoin(appAccess, eq(appAccess.userId, users.id))
-    .where(and(eq(appAccess.app, "accounts"), inArray(appAccess.role, ["manager", "admin"]), eq(users.active, true)));
-  await notifyUsers(
-    deciders.map((d) => ({
-      userId: d.id,
+  const deciders = (await db.execute(sql`
+    select distinct u.id from users u join app_access a on a.user_id = u.id and a.app = 'accounts'
+     where u.active and a.role in ('manager', 'admin')
+       and (a.role = 'admin'
+            or not exists (select 1 from app_module_access m where m.user_id = u.id and m.app = 'accounts')
+            or exists (select 1 from app_module_access m where m.user_id = u.id and m.app = 'accounts' and m.module = 'accounts.order-changes'))
+  `)) as unknown as { id: string }[];
+  await notifyEvent("orders.change.requested", {
+    message: {
       title: `Change requested on ${order.orderNo ?? "an approved order"}`,
       body: `${principal.user.name} asks to change ${label}: ${p.note}`,
       href: "/accounts/order-changes",
-    })),
-  ).catch(() => {});
+    },
+    to: { deciders: deciders.map((d) => d.id) },
+    actorId: principal.user.id,
+  }).catch(() => {});
 
   return { kind: "accepted", value: { serverId: item.entityId } };
 }
@@ -2939,6 +2964,8 @@ async function handleOrderProgress(
    */
   if (p.deliveryDiscrepancy?.trim()) {
     await notifyManagers(
+      "field.delivery.mismatch",
+      "manager",
       principal.user.id,
       "A delivery did not match the order",
       `${customer.name}: ${p.deliveryDiscrepancy.trim()}`,
@@ -3673,6 +3700,8 @@ async function handlePaymentUpdate(
       .limit(1);
 
     await notifyManagers(
+      "field.cheque.bounced",
+      "manager",
       principal.user.id,
       "A cheque has bounced",
       `${customer?.name ?? "A customer"}'s cheque for ${rupees(receipt.amount)} came back unpaid.${
@@ -3859,6 +3888,8 @@ async function handlePayment(principal: MbosPrincipal, item: SyncItem): Promise<
   // something they have to go looking for.
   if (p.amountPaise >= config["mbos.payments.managerNotifyThresholdPaise"]) {
     await notifyManagers(
+      "field.collection.large",
+      "manager",
       principal.user.id,
       "Field collection",
       `${principal.user.name} recorded ${rupees(p.amountPaise)} from ${customer.name} (receipt ${serverNumber}). It is reported, not confirmed.`,
@@ -4562,17 +4593,16 @@ async function afterSampleDispatched(
     })
     .onConflictDoNothing();
 
-  await db
-    .insert(notifications)
-    .values({
-      id: gen("ntf"),
-      userId: assignee,
+  await notifyEvent("leads.sample.in_transit", {
+    message: {
       title: "A sample is on its way",
       body: `${customerName} is expecting a sample${carrier ? ` (${carrier})` : ""}. If they have not confirmed it by ${due}, chase it.`,
       kind: "info",
       mbosHref: "/samples",
-    })
-    .catch(() => {});
+    },
+    to: { chaser: assignee },
+    actorId: principal.user.id,
+  }).catch(() => {});
 }
 
 /**
@@ -4654,17 +4684,24 @@ async function afterSampleReceived(
     })
     .onConflictDoNothing();
 
-  await db
-    .insert(notifications)
-    .values({
-      id: gen("ntf"),
-      userId: assignee,
+  await notifyEvent("leads.sample.received", {
+    message: {
       title: "A sample reached the customer",
-      body: `${customerName} has the sample. A review call is on your list for ${due}.`,
+      body: `${customerName} has the sample. A review call is due on ${due}.`,
       kind: "info",
       mbosHref: "/samples",
-    })
-    .catch(() => {});
+    },
+    to: {
+      reviewer: {
+        userId: assignee,
+        title: "A sample reached the customer",
+        body: `${customerName} has the sample. A review call is on your list for ${due}.`,
+        kind: "info",
+        mbosHref: "/samples",
+      },
+    },
+    actorId: principal.user.id,
+  }).catch(() => {});
 }
 
 /**
@@ -4786,24 +4823,10 @@ async function afterSampleVerdict(
       ? `${customerName} tried it and wants to test it again${reason ? `: ${reason}` : ""}. The sample is not settled either way yet.`
       : `${customerName} turned the sample down: ${reason ?? "no reason recorded"}.`;
 
-  const targets = [salesmanId, lead?.leadManagerId].filter(
-    (id, i, all): id is string => Boolean(id) && all.indexOf(id) === i,
-  );
-  if (targets.length) {
-    await db
-      .insert(notifications)
-      .values(
-        targets.map((userId) => ({
-          id: gen("ntf"),
-          userId,
-          title,
-          body,
-          kind: "info",
-          mbosHref: "/samples",
-        })),
-      )
-      .catch(() => {});
-  }
+  await notifyEvent("leads.sample.reviewed", {
+    message: { title, body, kind: "info", mbosHref: "/samples" },
+    to: { salesman: salesmanId, leadManager: lead?.leadManagerId },
+  }).catch(() => {});
 
   /*
    * §L — an approved sample OPENS negotiation, which is what unlocks the order
@@ -7217,22 +7240,19 @@ async function afterValidationVerdict(
         .where(eq(customers.id, customerId));
     }
 
-    if (salesmanId) {
-      await db
-        .insert(notifications)
-        .values({
-          id: gen("ntf"),
-          userId: salesmanId,
-          title:
-            verdict === "on_hold"
-              ? "A Prospect was put on hold"
-              : "A Prospect was not qualified",
-          body: `${customerName}: ${reason ?? "no reason recorded"}.`,
-          kind: "info",
-          mbosHref: `/lead?id=${encodeURIComponent(customerId)}`,
-        })
-        .catch(() => {});
-    }
+    await notifyEvent("leads.validation.not_qualified", {
+      message: {
+        title:
+          verdict === "on_hold"
+            ? "A Prospect was put on hold"
+            : "A Prospect was not qualified",
+        body: `${customerName}: ${reason ?? "no reason recorded"}.`,
+        kind: "info",
+        mbosHref: `/lead?id=${encodeURIComponent(customerId)}`,
+      },
+      to: { salesman: salesmanId },
+      actorId: principal.user.id,
+    }).catch(() => {});
   }
 }
 
@@ -8521,6 +8541,8 @@ async function handleHomePin(principal: MbosPrincipal, item: SyncItem): Promise<
   });
 
   await notifyManagers(
+    "field.home_pin.saved",
+    "manager",
     principal.user.id,
     `${principal.user.name} saved a home pin`,
     "Approve it on Home pins before his home time can be measured.",
@@ -8668,6 +8690,8 @@ async function handleLeave(principal: MbosPrincipal, item: SyncItem): Promise<Ha
         .where(eq(mbosLeaveRequests.id, item.entityId));
 
       await notifyManagers(
+        "field.leave.withdrawn",
+        "manager",
         principal.user.id,
         "A leave request was withdrawn",
         `${principal.user.name} withdrew the leave they had asked for. Nothing needs deciding.`,
@@ -8799,6 +8823,8 @@ async function handleLeave(principal: MbosPrincipal, item: SyncItem): Promise<Ha
     ? `${from}${halfDay ? " (half day)" : ""}`
     : `${from} to ${to}, ${days} days`;
   await notifyManagers(
+    "field.leave.requested",
+    "manager",
     principal.user.id,
     "Leave requested",
     `${principal.user.name} has asked for ${leaveType.replace(/_/g, " ")} leave — ${span}.${
@@ -8886,6 +8912,8 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
     .onConflictDoNothing({ target: mbosTours.id });
 
   await notifyManagers(
+    "field.tour.requested",
+    "manager",
     principal.user.id,
     "A tour was requested",
     `${principal.user.name} has asked to work ${p.cities.length ? p.cities.join(", ") : "away from the usual beat"} from ${p.startDate} to ${p.endDate}.${p.purpose ? ` ${p.purpose}` : ""}`,
@@ -8941,6 +8969,8 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
 
   const where = tour.cities.length ? tour.cities.join(" → ") : "his tour";
   await notifyManagers(
+    "field.tour.ended",
+    "manager",
     principal.user.id,
     "Back home from a tour",
     `${principal.user.name} is back home from ${where}. The tour ended on ${last}` +
@@ -9007,6 +9037,8 @@ async function handleTerritoryRequest(principal: MbosPrincipal, item: SyncItem):
 
   if (p.kind === "change") {
     await notifyManagers(
+      "field.territory.change_requested",
+      "manager",
       principal.user.id,
       "Asked for different cities",
       `${principal.user.name} has asked to work ${p.requestedPlaces.join(", ")}` +
@@ -9262,10 +9294,13 @@ async function adoptClashingDay(
       .catch(() => undefined);
 
     await notifyManagers(
+      "field.journey.answered",
+      "manager",
       principal.user.id,
       `${principal.user.name} agreed ${existing.planDate}`,
-      `${existing.city ?? "The day"} is agreed. He planned it on his phone as you proposed it, and picks the shops next.`,
+      `${existing.city ?? "The day"} is agreed. He planned it on his phone as it was proposed, and picks the shops next.`,
       "/sales/journeys",
+      `${existing.city ?? "The day"} is agreed. He planned it on his phone as you proposed it, and picks the shops next.`,
     );
   }
 
@@ -9390,6 +9425,8 @@ async function handlePlanDay(principal: MbosPrincipal, item: SyncItem): Promise<
      * this and the negotiation, and the manager still sees the whole calendar
      * rather than discovering the day from the visits that came off it. */
     await notifyManagers(
+      "field.journey.day_planned",
+      "manager",
       principal.user.id,
       `${principal.user.name} planned ${planDate}`,
       `He is working ${city} on ${planDate}, his own plan rather than a proposed one. He picks the shops next.`,
@@ -9458,6 +9495,8 @@ async function handlePlanDay(principal: MbosPrincipal, item: SyncItem): Promise<
   /* The manager is the other half of this conversation and has no reason to
    * be looking at the screen when the answer arrives. */
   await notifyManagers(
+    "field.journey.answered",
+    "manager",
     principal.user.id,
     p.answer === "agreed"
       ? `${principal.user.name} agreed ${plan.planDate}`
@@ -9615,6 +9654,8 @@ async function handlePlanStops(principal: MbosPrincipal, item: SyncItem): Promis
   });
 
   await notifyManagers(
+    "field.journey.shops_picked",
+    "manager",
     principal.user.id,
     `${principal.user.name} planned ${plan.planDate}`,
     `${allowed.length} ${allowed.length === 1 ? "shop" : "shops"} picked${plan.city ? ` in ${plan.city}` : ""}.`,
@@ -9627,15 +9668,25 @@ async function handlePlanStops(principal: MbosPrincipal, item: SyncItem): Promis
    * notification because the accept has no room for a sentence and inventing
    * one would change the shape of every other handler's answer. */
   if (refused.length) {
-    await notifyUsers([
-      {
-        userId: principal.user.id,
-        title: `${plan.planDate}: ${refused.length} ${refused.length === 1 ? "shop" : "shops"} left out`,
-        body: `${allowed.length} of ${allowed.length + refused.length} picked. The rest are not in your book any more — ask your manager if one of them should be.`,
+    const title = `${plan.planDate}: ${refused.length} ${refused.length === 1 ? "shop" : "shops"} left out`;
+    await notifyEvent("field.journey.shops_left_out", {
+      message: {
+        title: `${principal.user.name} · ${title}`,
+        body: `${allowed.length} of ${allowed.length + refused.length} picked. The rest are no longer in ${principal.user.name}'s book.`,
         kind: "warn",
         mbosHref: "/journey",
       },
-    ]).catch(() => {});
+      to: {
+        salesman: {
+          userId: principal.user.id,
+          title,
+          body: `${allowed.length} of ${allowed.length + refused.length} picked. The rest are not in your book any more — ask your manager if one of them should be.`,
+          kind: "warn",
+          mbosHref: "/journey",
+        },
+      },
+      actorId: principal.user.id,
+    }).catch(() => {});
   }
 
   return { kind: "accepted", value: { serverId: item.entityId } };
@@ -9719,6 +9770,8 @@ async function handleStopSkip(principal: MbosPrincipal, item: SyncItem): Promise
       .where(eq(customers.id, stop.customerId))
       .limit(1);
     await notifyManagers(
+      "field.journey.stop_skipped",
+      "manager",
       principal.user.id,
       `${principal.user.name} skipped a stop`,
       `${shop?.name ?? "A shop"} on ${stop.planDate}: ${verdict.reason}`,
@@ -10237,6 +10290,8 @@ async function handleCustomerCreate(
   await fileShopFromPin(item.entityId, p.gpsLat, p.gpsLng, item.location);
 
   await notifyManagers(
+    "field.account.opened",
+    "manager",
     principal.user.id,
     "A new account was opened in the field",
     /* Not "converted from a lead": this path opens a new shop at the counter
@@ -10381,19 +10436,28 @@ async function handleCustomerEdit(
 
   if (conflicted) {
     // Nothing is discarded silently: whoever made the edit that lost is told.
-    if (before?.updatedById && before.updatedById !== principal.user.id) {
-      await notifyUsers([
-        {
-          userId: before.updatedById,
-          title: "Your edit was overwritten",
-          body: `${principal.user.name} changed ${customer.name} from the field after you did. Both versions are kept — open the conflict log to compare.`,
-          /* `warn` is the kind the bell colours; `warning` drew as ordinary. */
-          kind: "warn",
-          href: `/crm/customers/${customer.id}`,
-          mbosHref: "/notifications",
-        },
-      ]);
-    }
+    await notifyEvent("field.customer_edit.overwritten", {
+      message: {
+        title: "An office edit was overwritten",
+        body: `${principal.user.name} changed ${customer.name} from the field after an edit in the office. Both versions are kept — open the conflict log to compare.`,
+        kind: "warn",
+        href: `/crm/customers/${customer.id}`,
+        mbosHref: "/notifications",
+      },
+      to: {
+        previousEditor: before?.updatedById &&
+          before.updatedById !== principal.user.id && {
+            userId: before.updatedById,
+            title: "Your edit was overwritten",
+            body: `${principal.user.name} changed ${customer.name} from the field after you did. Both versions are kept — open the conflict log to compare.`,
+            /* `warn` is the kind the bell colours; `warning` drew as ordinary. */
+            kind: "warn",
+            href: `/crm/customers/${customer.id}`,
+            mbosHref: "/notifications",
+          },
+      },
+      actorId: principal.user.id,
+    });
     return {
       kind: "conflict",
       serverVersion: JSON.parse(JSON.stringify(before)) as Record<string, unknown>,
@@ -10450,18 +10514,18 @@ export async function raiseRejectionTask(
     })
     .catch(() => {});
 
-  await notifyUsers([
-    {
-      userId: principal.user.id,
-      title: "An order was refused",
-      body: rejection.message,
-      kind: "warn",
-      mbosHref: "/rejections",
-    },
-  ]).catch(() => {});
+  await notifyEvent("field.order.refused", {
+    message: { title: "An order was refused", body: rejection.message, kind: "warn", mbosHref: "/rejections" },
+    to: { salesman: principal.user.id },
+    actorId: principal.user.id,
+  }).catch(() => {});
 }
 
-async function notifyManagers(actorId: string, title: string, body: string, href = "/sales") {
+/**
+ * Who hears about a salesman's act: the person he reports to, or — where the
+ * account names nobody — every active manager and admin.
+ */
+async function managerIdsOf(actorId: string): Promise<string[]> {
   const [actor] = await db.select().from(users).where(eq(users.id, actorId)).limit(1);
   const targets = await db
     .select({ id: users.id })
@@ -10471,23 +10535,32 @@ async function notifyManagers(actorId: string, title: string, body: string, href
         ? eq(users.id, actor.reportsToId)
         : and(inArray(users.role, ["manager", "admin"]), eq(users.active, true)),
     );
+  return targets.map((t) => t.id);
+}
 
-  if (!targets.length) return;
-  await db
-    .insert(notifications)
-    .values(
-      targets.map((t) => ({
-        id: gen("ntf"),
-        userId: t.id,
-        title,
-        body,
-        kind: "info",
-        href,
-        /* A manager working from the phone hears it there too. */
-        mbosHref: "/notifications",
-      })),
-    )
-    .catch(() => {});
+/**
+ * The salesman's manager, told — as the event `key`, in its `slot`.
+ *
+ * `ownBody` is the managers' own wording where it says "you"; `body` is what
+ * anybody a rule adds reads.
+ */
+async function notifyManagers<K extends EventKey>(
+  key: K,
+  slot: SlotOf<K>,
+  actorId: string,
+  title: string,
+  body: string,
+  href = "/sales",
+  ownBody?: string,
+) {
+  /* A manager working from the phone hears it there too. */
+  const where = { href, mbosHref: "/notifications" };
+  const ids = await managerIdsOf(actorId);
+  await notifyEvent(key, {
+    message: { title, body, kind: "info", ...where },
+    to: { [slot]: ownBody ? ids.map((userId) => ({ userId, title, body: ownBody, kind: "info", ...where })) : ids } as never,
+    actorId,
+  }).catch(() => {});
 }
 
 /* ═════════════════════════════════════════════════════════ number allocation */

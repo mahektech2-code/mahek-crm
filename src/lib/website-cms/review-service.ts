@@ -229,7 +229,7 @@ export async function assignWork(
       : kind === "media"
         ? "the media library"
         : `all of the website's ${KINDS[kind as KindKey].plural}`;
-    await runAfterCommit([() => notifyAssigned({ employeeId: employee.id, assignerName: user.name, what, note })]);
+    await runAfterCommit([() => notifyAssigned({ employeeId: employee.id, assignerName: user.name, what, note, actorId: user.id })]);
     return ok(assignmentView(made), `Assigned to ${employee.name}.`);
   } catch (e) {
     if (isUnique(e, "website_assignment_active_key")) {
@@ -397,7 +397,7 @@ async function closeRequest(
     const actorName = actorId ? ((await tx.select({ name: users.name }).from(users).where(eq(users.id, actorId)).limit(1))[0]?.name ?? null) : null;
     const submitterId = req.submitterId;
     const reason = patch.rejectReason ?? null;
-    after.push(() => notifyClosed({ how: to, requestId: req.id, submitterId, labels, actorName, reason }));
+    after.push(() => notifyClosed({ how: to, requestId: req.id, submitterId, labels, actorName, actorId, reason }));
   }
 }
 
@@ -591,7 +591,7 @@ export async function approveRequest(user: User, requestId: unknown): Promise<Re
       before: { status: req.status },
       after: { status: "approved", submitterId: req.submitterId, reviewerId: user.id, approvalExpiresAt: expires.toISOString(), items: items.length },
     });
-    after.push(() => notifyApproved({ requestId: req.id, submitterId: req.submitterId, reviewerName: user.name, labels: items.map((i) => labelOf(i.kind, i.proposedData, i.slug)), expiresAt: expires }));
+    after.push(() => notifyApproved({ requestId: req.id, submitterId: req.submitterId, reviewerName: user.name, labels: items.map((i) => labelOf(i.kind, i.proposedData, i.slug)), expiresAt: expires, actorId: user.id }));
     return ok({ approvalExpiresAt: expires.toISOString() }, `Permission to publish granted. It can be used for ${APPROVAL_VALID_DAYS} days, for exactly what you reviewed.`);
   });
   await runAfterCommit(after);

@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, taskRoutines } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, ok, type Result } from "@/lib/result";
 import { checklistFrom, TASK_APP_LABEL, type FieldProblem } from "@/lib/tasks/rules";
@@ -114,25 +114,20 @@ export async function saveRoutine(input: SaveRoutineInput): Promise<Result<{ id:
     id = newId("trt");
     await db.insert(taskRoutines).values({ id, ...values, createdById: user.id, startsOn: day });
     await audit(user.id, "task.routine.created", id, values);
+    const set = {
+      body: `${r.title} — ${scheduleWords({ ...r, frequency: r.frequency as RoutineFrequency })}`,
+      href: "/tasks/setup/routines",
+    };
+    const tellSet = (to: string[]) =>
+      notifyEvent("tasks.routine.set", {
+        message: { title: `${first(user.name)} set a routine`, ...set },
+        to: { assignee: to.map((userId) => ({ userId, title: `${first(user.name)} set you a routine`, ...set })) },
+        actorId: user.id,
+      });
     if (audience) {
-      const reach = (await resolveFor(user, r.app, audience)).filter((p) => p !== user.id);
-      await notifyUsers(
-        reach.map((userId) => ({
-          userId,
-          title: `${first(user.name)} set you a routine`,
-          body: `${r.title} — ${scheduleWords({ ...r, frequency: r.frequency as RoutineFrequency })}`,
-          href: "/tasks/setup/routines",
-        })),
-      );
+      await tellSet((await resolveFor(user, r.app, audience)).filter((p) => p !== user.id));
     } else if (r.assigneeId && r.assigneeId !== user.id) {
-      await notifyUsers([
-        {
-          userId: r.assigneeId,
-          title: `${first(user.name)} set you a routine`,
-          body: `${r.title} — ${scheduleWords({ ...r, frequency: r.frequency as RoutineFrequency })}`,
-          href: "/tasks/setup/routines",
-        },
-      ]);
+      await tellSet([r.assigneeId]);
     }
   }
   // Today's task, where today is one of its days — a routine set at ten in

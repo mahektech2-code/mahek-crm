@@ -253,20 +253,19 @@ async function tellRequisitioners(alerts: Candidate[]): Promise<void> {
      where not exists (select 1 from app_module_access m where m.user_id = s.user_id and m.app::text = 'erp')
         or exists (select 1 from app_module_access m where m.user_id = s.user_id and m.module = 'erp.requisitions')
   `);
-  const { notifyUsers } = await import("@/lib/notify");
+  const { notifyEvent } = await import("@/lib/notify-event");
   const { erpLink } = await import("./registry");
-  const entries = alerts.flatMap((a) =>
-    people
-      .filter((p) => p.godown === a.values.godown)
-      .map((p) => ({
-        userId: p.userId,
+  for (const a of alerts) {
+    await notifyEvent("erp.stock.below_level", {
+      message: {
         title: `Below re-order level: ${String(a.values.item)}`,
         body: `${a.explanation} Raise a requisition from the levels list.`,
-        kind: "warn" as const,
+        kind: "warn",
         href: erpLink(a.screen, { f: a.recordIds.join(","), fl: "Below minimum" }),
-      })),
-  );
-  await notifyUsers(entries);
+      },
+      to: { godownStaff: people.filter((p) => p.godown === a.values.godown).map((p) => p.userId) },
+    });
+  }
 }
 
 /** Open alerts a person may see: they hold the alert's screen, and its power where it has one. */
