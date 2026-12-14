@@ -33,6 +33,7 @@ import {
   fillFigures,
   fillRefusal,
   packBatchNo,
+  sfgResidue,
   sfgLotCode,
   sfgTotalUse,
   sfgYield,
@@ -63,6 +64,7 @@ import { erpLabelsHref, erpTraceHref } from "../trace-links";
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import { REGISTER_DEFAULT } from "../period";
+import { postWriteOff } from "./movement";
 
 /* ---------------------------------------------------------------------------
  * Production (spec §7–§9): semi-finished batches from raw-material lots, FG
@@ -1114,7 +1116,9 @@ async function saveFill(ctx: ErpContext, h: Record<string, string>): Promise<Res
   const date = text(h.date) ?? today();
   const fixed = int(h.fgFixed);
   const gname = await godownName(godownId);
+  const residueLitres = (await getConfig())["erp.production.sfgResidueLitres"];
   let lotCode = "";
+  let wroteOff: number | null = null;
   const res = await inTx(async (tx) => {
     await lockLot(tx, "sfg", sfgLot, godownId);
     const lot = (await sfgLots(tx, { rates: false })).find((l) => l.lotCode === sfgLot && l.godownId === godownId);
@@ -1159,9 +1163,30 @@ async function saveFill(ctx: ErpContext, h: Record<string, string>): Promise<Res
       })
       .returning();
     await syncFgEntry(tx, row);
-    return okVoid(`Filled ${nf(cans)} × ${nf(size)} L · lot ${lotCode} · ${nf(cans - adjusted)} cans in stock`);
+    /* The bottom of the tank: under the residue setting it fills no can, so it
+       goes to Item Lost Record now, under the lock this filling already holds,
+       rather than sitting on the floor's list as a lot nobody can use. */
+    const rest = sfgResidue(lot.stock - size * cans, residueLitres);
+    if (rest != null) {
+      const off = await postWriteOff(tx, {
+        type: "Semi Finished",
+        itemId: f.id,
+        item: f.name,
+        lot: sfgLot,
+        fromGodownId: godownId,
+        qty: rest,
+        ledgerStock: rest,
+        remark: `${nf(rest)} L left in the tank after filling ${lotCode} — too little to fill a can`,
+        byId: ctx.user.id,
+        day: date,
+      });
+      if (!off.ok) return refuse(off);
+      wroteOff = rest;
+    }
+    return okVoid(`Filled ${nf(cans)} × ${nf(size)} L · lot ${lotCode} · ${nf(cans - adjusted)} cans in stock${wroteOff ? ` · the last ${nf(wroteOff)} L of ${sfgLot} written off` : ""}`);
   });
   if (res.ok) await erpAudit(ctx, "erp.fg.create", "erp_fg_fill", lotCode, null, { fg: fgName, cans });
+  if (res.ok && wroteOff != null) await erpAudit(ctx, "erp.sfg.residue_written_off", "erp_sfg_lot", sfgLot, null, { litres: wroteOff, fill: lotCode });
   return res;
 }
 

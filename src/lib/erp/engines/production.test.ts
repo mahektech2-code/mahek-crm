@@ -7,6 +7,7 @@ import {
   fgReorderPercent,
   fillFigures,
   fillRefusal,
+  sfgResidue,
   packBatchNo,
   packCosting,
   rmReorderPercent,
@@ -98,4 +99,15 @@ test("a suggested level is cover days of average use, and says when recent use h
   assert.equal(s.max, 210);
   assert.match(s.swing ?? "", /well above/);
   assert.equal(suggestLevel({ used: 0, lookbackDays: 90, recentUsed: 0, recentDays: 30, minCover: 7, maxCover: 21, unit: "L" }), null);
+});
+
+test("the bottom of a tank: more than nothing, under the setting, is written off — to the millilitre", () => {
+  assert.equal(sfgResidue(0.5, 1), 0.5);
+  assert.equal(sfgResidue(0.999, 1), 0.999);
+  assert.equal(sfgResidue(1, 1), null, "a whole litre still fills a 1 L can");
+  assert.equal(sfgResidue(55, 1), null);
+  assert.equal(sfgResidue(0, 1), null, "an empty lot has nothing to write off");
+  assert.equal(sfgResidue(1e-12, 1), null, "a float's dust is empty, not a write-off");
+  assert.equal(sfgResidue(0.5, 0), null, "0 turns it off");
+  assert.equal(sfgResidue(95.5 - 95, 1), 0.5);
 });

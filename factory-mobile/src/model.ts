@@ -34,6 +34,8 @@ export type Scan = {
   res: ((ScanResult | BoxOk) & { manual?: boolean }) | null;
   torch: boolean;
   typed?: string | null;
+  /** The search under the list of base liquid to fill from: a name or a code. */
+  find?: string | null;
   camAsked?: boolean;
   /** Loading: the last box that went on. */
   feed?: Feed | null;

@@ -98,6 +98,19 @@ export function fillRefusal(p: { useLitres: number; sfgAvailable: number; cans: 
   return null;
 }
 
+/**
+ * What is left at the bottom of an SFG tank after a filling, to write off:
+ * more than nothing but less than `residue` litres cannot fill a can, and
+ * kept as stock it sat on the floor's list as a lot nobody could use. Null
+ * when there is nothing to write off — an empty lot, a lot still worth
+ * filling from, or the setting at 0. Rounded to the millilitre so the
+ * write-off leaves the lot at exactly zero rather than a float's dust.
+ */
+export function sfgResidue(left: number, residue: number): number | null {
+  const l = Math.round(left * 1000) / 1000;
+  return residue > 0 && l > 0 && l < residue ? l : null;
+}
+
 /* ============================================================== packing */
 
 export type PackLine = { id: string; cans: number };

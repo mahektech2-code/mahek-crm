@@ -54,6 +54,10 @@ npm run jobs -- erp-own-company-names --dry-run
                            # ("Mahek Marketing India", any spelling), copied
                            # from the Sales Party sheet — MBOS showed it as the
                            # shop's name. Without the flag it clears them
+npm run jobs -- sfg-residue-writeoff --dry-run
+                           # SFG lots left under erp.production.sfgResidueLitres (1 L) —
+                           # too little to fill a can. Without the flag they go
+                           # to Item Lost Record; a filling does it itself now
 npm run jobs -- erp-cycle-counts           # today's ABC cycle counts (Inventory
                            # Accuracy Control) — they also open hourly
 npm run jobs -- tally-sync                 # read TallyPrime on the office PCs

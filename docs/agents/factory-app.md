@@ -532,6 +532,17 @@ stays "HH:MM" on the 24-hour clock (`hhmm`, `nowHM`), because "is this job
 late" is a string comparison and "3 PM" < "10 AM" is not. Convert only where it
 is drawn, never before it is stored.
 
+**THE BOTTOM OF A TANK IS WRITTEN OFF, NOT OFFERED (Dec 2026).** A filling
+that leaves its SFG lot with more than nothing but less than
+`erp.production.sfgResidueLitres` (1 L) writes the rest off to Item Lost Record in the
+same transaction (`sfgResidue`, `saveFill`), so the ERP form and the floor
+both do it. `lotsFor` marks any SFG lot under it `used`, so the list to fill
+from never offers one, on any APK; `sfg-residue-writeoff` clears what fillings
+left before. The floor once listed dozens of 0.5 L lots nobody could fill from.
+The list to fill from has a search by the base liquid's NAME (or code), apart
+from the code box above it: the code box is for what is printed on a label,
+and "Check code" refuses a name.
+
 **A SCREEN CHANGE NEEDS A RELEASE; A RULE CHANGE DOES NOT.** The screens are
 in the APK now, so they reach the floor only through the Factory APK
 workflow (DEPLOY.md); what the server accepts and posts still changes with

@@ -232,17 +232,32 @@ function lookingFor(s: State): string {
  * a job, only the base its product is made of.
  */
 function Tanks({ purpose, typed }: { purpose: string; typed: string }) {
-  const { db, me, sku } = useApp((s) => ({ db: s.db, me: s.me, sku: s.flow?.d.sku }));
+  const { db, me, sku, find } = useApp((s) => ({ db: s.db, me: s.me, sku: s.flow?.d.sku, find: s.scan?.find ?? "" }));
   if (!db || !me) return null;
-  const tanks = fillableLots(me, db, typed, purpose === "sfg" && sku ? db.sku[sku]?.sfg : undefined);
+  const base = purpose === "sfg" && sku ? db.sku[sku]?.sfg : undefined;
+  const tanks = fillableLots(me, db, typed, base, find);
+  /* The search is offered where there is a list to search: a job's own base is a lot or two. */
+  const searchable = find.trim() !== "" || fillableLots(me, db, typed, base).length > 3;
+  const narrowed = [typed.trim(), find.trim()].filter(Boolean).join(" · ");
   return (
     <>
       <Row style={{ justifyContent: "space-between", alignItems: "baseline", marginTop: 6 }}>
         <Txt s={15} w={700} c={C.white} style={ui.shrink}>Base liquid you can fill from</Txt>
         <Txt s={13} c={C.grey}>{tanks.length + (tanks.length === 1 ? " lot" : " lots")}</Txt>
       </Row>
+      {searchable && (
+        <Row gap={10} style={st.search}>
+          {ic("search", 20, C.grey)}
+          <Field value={find} onChange={(v) => patch({ find: v.slice(0, 40) })} placeholder="Search by name, e.g. M5x4" label="Search base liquid by name" style={st.searchBox} />
+          {find !== "" && (
+            <Press onPress={() => patch({ find: "" })} label="Clear the search">
+              {ic("x", 18, C.grey)}
+            </Press>
+          )}
+        </Row>
+      )}
       {tanks.map((l) => <LotPick key={l.code} lot={l} onPick={() => intake(l.code)} />)}
-      {!tanks.length && <Txt s={14} lh={20} c={C.grey}>{typed.trim() ? "No base liquid here matches " + typed.trim() + "." : "No base liquid here is ready to fill. Ask your supervisor."}</Txt>}
+      {!tanks.length && <Txt s={14} lh={20} c={C.grey}>{narrowed ? "No base liquid here matches " + narrowed + "." : "No base liquid here is ready to fill. Ask your supervisor."}</Txt>}
     </>
   );
 }
@@ -484,6 +499,8 @@ const st = StyleSheet.create({
   camOff: { paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, backgroundColor: "rgba(255,231,168,0.12)" },
   box: typeBox,
   check: { height: 56, marginTop: 6, borderRadius: 14, backgroundColor: GLASS },
+  search: { height: 52, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1.5, borderColor: GLASS_LINE, backgroundColor: "rgba(255,255,255,0.06)" },
+  searchBox: { flex: 1, height: 52, color: C.white, fontSize: 17 },
 
   card: { width: "100%", backgroundColor: C.white, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingTop: 18, paddingHorizontal: 18, paddingBottom: 20 },
   found: { alignSelf: "flex-start", height: 24, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.greenTint },

@@ -148,7 +148,7 @@ async function dropTransferIn(tx: Tx, type: ItemType, id: string) {
  */
 export async function postWriteOff(
   tx: Tx,
-  w: { type: "Purchase" | "Semi Finished" | "Finish Goods" | "FG Packing"; itemId: string; item: string; lot: string; fromGodownId: string; qty: number; ledgerStock: number; remark: string; byId: string; day?: string },
+  w: { type: "Purchase" | "Semi Finished" | "Finish Goods" | "FG Packing"; itemId: string; item: string; lot: string; fromGodownId: string; qty: number; ledgerStock: number; remark: string; byId: string | null; day?: string },
 ): Promise<Result<string>> {
   const [lost] = await tx.select({ id: erpGodowns.id }).from(erpGodowns).where(eq(erpGodowns.reserved, true)).limit(1);
   if (!lost) return err("There is no Item Lost Record godown to write the stock off to.", "rule_violation");

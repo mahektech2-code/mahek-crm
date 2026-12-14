@@ -328,6 +328,8 @@ export async function lotsFor(
     rmsRead.then((l) => rmLevelAvailable(l)),
     read.open ?? openPackBatches(godown.id),
   ]);
+  /* A lot down to its last litre or so fills no can: shown as used up, so it leaves the list to fill from (`fillableLots`). A filling writes such a rest off (`sfgResidue`); this covers what was left before that. */
+  const residue = (await getConfig())["erp.production.sfgResidueLitres"];
   const sfgCodes = [...new Set(sfgs.map((l) => l.lotCode))];
   const fgCodes = [...new Set(fgs.map((l) => l.lotCode))];
   const [qc, sizes] = await Promise.all([
@@ -371,7 +373,7 @@ export async function lotsFor(
       loc: l.godown,
       /* Not filled until quality approves it — the ERP refuses the fill, so the
          phone says "do not use this yet" at the scan instead of at the end. */
-      status: l.stock <= 0 ? "used" : verdict === "Approved" ? "ok" : "hold",
+      status: l.stock <= 0 || (residue > 0 && l.stock < residue) ? "used" : verdict === "Approved" ? "ok" : "hold",
       made: l.latestDate,
     };
   }

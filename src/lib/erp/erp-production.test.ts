@@ -727,3 +727,32 @@ describe("a filling is edited from its row: its cans and its losses", () => {
     assert.match(fieldMsg(r), /already been packed or moved on/);
   });
 });
+
+describe("the bottom of a tank", () => {
+  /* A lot of its own, so the figures above are untouched: 10.5 L, approved. */
+  const LOT = `RES${tag}`.toUpperCase();
+  const fId = async () => (await db.select({ id: productFormulations.id }).from(productFormulations).where(eq(productFormulations.name, SFG)))[0].id;
+
+  test("a filling that leaves under a litre writes the rest off to Item Lost Record, and the lot is empty", async () => {
+    await db.insert(erpSfgEntries).values({ id: id("sfe"), sourceType: "sfg", sourceId: id("src"), entryDate: TODAY, formulationId: await fId(), lotCode: LOT, godownId: "erpg_bhiwandi", quantity: 10.5 });
+    await db.execute(sql`insert into erp_sfg_qc (lot_code, status) values (${LOT}, 'Approved')`);
+    const ctx = await as(admin);
+    const r = await mod("fgFill").forms!.new(ctx, { date: TODAY, godown: "Bhiwandi", sfg: SFG, sfgLot: LOT, fg: FG, size: "5", canUse: "Tin can 5L", cans: "2" }, []);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.match(r.message ?? "", /last 0\.5 L of .* written off/);
+    assert.equal((await sfgLots()).find((l) => l.lotCode === LOT)?.stock ?? 0, 0, "nothing left to offer the floor");
+    const [t] = (await db.execute(sql`
+      select t.quantity::float8 as qty, g.name as "to" from erp_transfers t join erp_godowns g on g.id = t.to_godown_id
+       where t.lot_no = ${LOT} and t.item_type = 'Semi Finished'`)) as unknown as { qty: number; to: string }[];
+    assert.deepEqual(t, { qty: 0.5, to: "Item Lost Record" });
+  });
+
+  test("a filling that leaves a litre or more writes nothing off", async () => {
+    const lot = `${LOT}B`;
+    await db.insert(erpSfgEntries).values({ id: id("sfe"), sourceType: "sfg", sourceId: id("src"), entryDate: TODAY, formulationId: await fId(), lotCode: lot, godownId: "erpg_bhiwandi", quantity: 11 });
+    await db.execute(sql`insert into erp_sfg_qc (lot_code, status) values (${lot}, 'Approved')`);
+    const r = await mod("fgFill").forms!.new(await as(admin), { date: TODAY, godown: "Bhiwandi", sfg: SFG, sfgLot: lot, fg: FG, size: "5", canUse: "Tin can 5L", cans: "2" }, []);
+    assert.ok(r.ok && !/written off/.test(r.message ?? ""), JSON.stringify(r));
+    assert.equal((await sfgLots()).find((l) => l.lotCode === lot)?.stock, 1);
+  });
+});
