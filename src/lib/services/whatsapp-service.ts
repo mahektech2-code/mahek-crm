@@ -1073,9 +1073,9 @@ export async function applyWatiEvent(event: WatiEvent): Promise<string> {
     return inserted.length ? `reply stored${match ? "" : " (no matching customer)"}` : "reply already stored";
   }
 
-  // Ours by id when we sent a template; by WhatsApp's id when it was a
+  // Ours by id when the event names it; by WhatsApp's id when it was a
   // free-text reply, whose events carry no id of ours.
-  const [message] = await db
+  let [message] = await db
     .select()
     .from(waMessages)
     .where(
@@ -1084,6 +1084,17 @@ export async function applyWatiEvent(event: WatiEvent): Promise<string> {
         : eq(waMessages.providerRef, event.providerRef as string),
     )
     .limit(1);
+  // A TEMPLATE's events carry WhatsApp's id and not ours either, although the
+  // send passed ours — so the first is linked to its send by number and time,
+  // and every later one is exact (`linkedLocalId`). CRM or ERP alike.
+  if (!message && !event.localMessageId) {
+    const { linkedLocalId } = await import("./wati-message-link");
+    const local = await linkedLocalId(event.providerRef, event.waId);
+    if (local) {
+      event = { ...event, localMessageId: local };
+      [message] = await db.select().from(waMessages).where(eq(waMessages.id, local)).limit(1);
+    }
+  }
   if (!message) {
     /* A logistics message to a customer (ERP → Logistics) carries its own id. */
     if (event.localMessageId?.startsWith("etmsg_")) {

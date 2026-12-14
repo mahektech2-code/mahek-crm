@@ -2836,6 +2836,13 @@
       "when": 1796897869000,
       "tag": "0412_notification_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 406,
+      "version": "7",
+      "when": 1796897929000,
+      "tag": "0413_wati_message_links",
+      "breakpoints": true
     }
   ]
 }

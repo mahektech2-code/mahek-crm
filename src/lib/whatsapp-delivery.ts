@@ -128,8 +128,8 @@ export function flattenForTemplate(value: string): string {
  * reply — at least one of the two is always present.
  */
 export type WatiEvent =
-  | { kind: "sent" | "delivered" | "read"; localMessageId: string | null; providerRef: string | null }
-  | { kind: "failed"; localMessageId: string | null; providerRef: string | null; reason: string }
+  | { kind: "sent" | "delivered" | "read"; localMessageId: string | null; providerRef: string | null; waId: string | null }
+  | { kind: "failed"; localMessageId: string | null; providerRef: string | null; waId: string | null; reason: string }
   | {
       kind: "reply";
       providerMessageId: string;
@@ -216,6 +216,27 @@ export function replyText(text: string, mediaType: string | null): string {
   return text;
 }
 
+const digitsOnly = (v: string | null): string | null => {
+  const d = (v ?? "").replace(/\D/g, "");
+  return d.length >= 10 ? d : null;
+};
+
+/**
+ * The number inside WhatsApp's message id. A `wamid.` is base64 of a small
+ * binary record that opens with the recipient's number as text
+ * ("wamid.HBgMOTE5…" decodes to 91…), so a status event that names no
+ * number still says whose message it was. Null when it does not decode to one.
+ */
+export function numberFromWamid(wamid: string | null | undefined): string | null {
+  if (!wamid?.startsWith("wamid.")) return null;
+  try {
+    const raw = atob(wamid.slice(6));
+    return raw.match(/\d{10,15}/)?.[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * One Wati webhook body, read into the only facts MahekOne acts on.
  *
@@ -251,17 +272,21 @@ export function parseWatiEvent(body: unknown): WatiEvent {
   // A free-text reply we sent comes back with WhatsApp's id and none of ours;
   // with neither there is nothing to match it to.
   if (!local && !ref) return { kind: "ignored", why: `${type || "unknown"} without a localMessageId` };
+  // Whose number the message went to — Wati's field, or failing that the
+  // number WhatsApp's own id carries. A template's ticks need it: they arrive
+  // without our id (see `linkedLocalId`).
+  const waId = digitsOnly(str(b.waId)) ?? numberFromWamid(ref);
 
   // A reply is also delivered as its own `message` event, which is the one
   // acted on; the "replied" status tick carries nothing that one does not.
   if (type.includes("replied")) return { kind: "ignored", why: "reply tick" };
   if (type.includes("failed")) {
     const detail = [str(b.failedCode), str(b.failedDetail)].filter(Boolean).join(" — ");
-    return { kind: "failed", localMessageId: local, providerRef: ref, reason: detail || "Wati reported the message failed." };
+    return { kind: "failed", localMessageId: local, providerRef: ref, waId, reason: detail || "Wati reported the message failed." };
   }
-  if (type.includes("read")) return { kind: "read", localMessageId: local, providerRef: ref };
-  if (type.includes("delivered")) return { kind: "delivered", localMessageId: local, providerRef: ref };
-  if (type.includes("sent")) return { kind: "sent", localMessageId: local, providerRef: ref };
+  if (type.includes("read")) return { kind: "read", localMessageId: local, providerRef: ref, waId };
+  if (type.includes("delivered")) return { kind: "delivered", localMessageId: local, providerRef: ref, waId };
+  if (type.includes("sent")) return { kind: "sent", localMessageId: local, providerRef: ref, waId };
   return { kind: "ignored", why: `unhandled event ${type}` };
 }
 

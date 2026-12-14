@@ -26,6 +26,7 @@ import {
   orders,
   paymentReceipts,
   customers,
+  erpTransportMessages,
   followUpAttempts,
   followUpStates,
   users,
@@ -171,7 +172,7 @@ before(async () => {
 beforeEach(async () => {
   await db.execute(sql`
     truncate table
-      whatsapp_service_events, wa_replies, wa_messages, wa_runs, wa_templates,
+      whatsapp_service_events, wa_replies, wa_messages, wa_runs, wa_templates, wati_message_links,
       follow_up_attempts, follow_up_states, payment_receipts, payments, bills,
       orders, audit_log, app_access, sessions, customers, users, app_settings
     restart identity cascade
@@ -393,6 +394,51 @@ test("delivered then read moves forward, and a late delivered does not undo read
   assert.equal(m.status, "read");
   assert.equal(m.providerRef, "wamid.A");
   assert.ok(m.readAt && m.deliveredAt);
+});
+
+/** WhatsApp's id for a message to this number, shaped as Wati sends it. */
+const wamidFor = (number: string, tail: string) =>
+  "wamid." + Buffer.from(`\x1c\x18\x0c${number}\x15\x02\x00\x11\x18\x12${tail}`, "latin1").toString("base64");
+
+test("a template's ticks name only WhatsApp's id, and still find the CRM and ERP messages they belong to", async () => {
+  await switchOn();
+  const r = await send();
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const mid = r.data.messageId;
+  // An order confirmation to the same shop a moment later.
+  await db.insert(erpTransportMessages).values({
+    id: "etmsg_t1",
+    customerId: shop.id,
+    transportIds: [],
+    orderNo: 501,
+    kind: "confirmed",
+    phone: "919820011001",
+    body: "Your order is confirmed",
+    status: "sent",
+    providerRef: "broadcast-test-1",
+    sentAt: new Date(),
+  });
+
+  const crm = wamidFor("919820011001", "AAA");
+  const erp = wamidFor("919820011001", "BBB");
+  // Wati reports them in the order it sent them: the first id is the CRM's.
+  assert.equal(await applyWatiEvent(parseWatiEvent({ eventType: "templateMessageSent", whatsappMessageId: crm })), "sent ignored at sent");
+  assert.equal(await applyWatiEvent(parseWatiEvent({ eventType: "templateMessageSent", whatsappMessageId: erp })), "logistics sent ignored at sent");
+  // The ticks come later and are exact.
+  assert.equal(await applyWatiEvent(parseWatiEvent({ eventType: "sentMessageREAD", whatsappMessageId: erp })), "logistics sent -> read");
+  assert.equal(await applyWatiEvent(parseWatiEvent({ eventType: "sentMessageDELIVERED", whatsappMessageId: crm })), "sent -> delivered");
+
+  const [m] = await db.select().from(waMessages).where(eq(waMessages.id, mid));
+  assert.equal(m.status, "delivered");
+  const [t] = await db.select().from(erpTransportMessages).where(eq(erpTransportMessages.id, "etmsg_t1"));
+  assert.equal(t.status, "read");
+  assert.ok(t.readAt && t.deliveredAt);
+
+  // A third id for the shop has no send left to belong to: dropped, not guessed.
+  assert.match(await applyWatiEvent(parseWatiEvent({ eventType: "templateMessageSent", whatsappMessageId: wamidFor("919820011001", "CCC") })), /^no message/);
+  // Nor does a broadcast sent from Wati's own screen to somebody else.
+  assert.match(await applyWatiEvent(parseWatiEvent({ eventType: "templateMessageSent", whatsappMessageId: wamidFor("919999900000", "DDD") })), /^no message/);
 });
 
 test("a failure reported later takes back the stamp the send put on the customer", async () => {

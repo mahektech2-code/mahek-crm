@@ -4295,6 +4295,27 @@ export const waMessages = pgTable(
   ],
 );
 
+/**
+ * WhatsApp's id for a template message we sent, and which of our messages it is.
+ *
+ * Wati's status events for a TEMPLATE carry WhatsApp's id (`wamid…`) and none
+ * of ours, although the send passes ours as `local_message_id` — so on
+ * production every delivered and read tick for a reminder, an order
+ * confirmation or a logistics update was dropped as "no message". The first
+ * event for a send is matched to it by number and time (`linkedLocalId`) and
+ * recorded here; every later tick for it is then exact. `local_message_id` is
+ * a `wa_messages` or `erp_transport_messages` id, hence no foreign key.
+ */
+export const watiMessageLinks = pgTable(
+  "wati_message_links",
+  {
+    whatsappMessageId: text("whatsapp_message_id").primaryKey(),
+    localMessageId: text("local_message_id").notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("wati_message_links_local_key").on(t.localMessageId)],
+);
+
 export const waReplies = pgTable(
   "wa_replies",
   {
