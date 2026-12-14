@@ -187,6 +187,11 @@ test("phone numbers and emails are hidden in long lists, at any depth, and one r
   assert.ok(!out.rows[0].details!.includes("97149 44352"), out.rows[0].details);
   assert.ok(out.rows[0].details!.startsWith("Pune"));
   assert.equal((maskLists(list, 3) as typeof list)[0].phone, "9714944352", "below the threshold");
+  /* Not phone numbers: dates, order numbers, codes and amounts pass untouched. */
+  const other = Array.from({ length: 3 }, () => ({ date: "2026-12-01", details: "SO-2026-00123 · 27AABCU9603R1ZX · ₹16,53,062 · LR 2026120155 · at 2026-12-01 09:58" }));
+  assert.deepEqual(maskLists(other, 2), other);
+  const said = maskLists([{ note: "Call 98195 24897 or 09804117363 today" }, { note: "x" }], 2) as { note: string }[];
+  assert.ok(!said[0].note.includes("24897") && !said[0].note.includes("117363"), said[0].note);
   assert.equal(maskPhone("12"), "•••");
   assert.equal(shouldMask("associate", "associates"), true);
   assert.equal(shouldMask("manager", "associates"), false);

@@ -236,17 +236,20 @@ export const teamOnLeave = defineTool({
   name: "team_on_leave",
   title: "Who on my team is on leave",
   description:
-    "For an HRMS manager or the HR team only: who in the people they look after is on leave (approved or waiting) today, or over the next seven days. Names and dates only — no reasons. A manager sees their team on the org chart; the HR team sees everybody.",
+    "For whoever has people under them in HRMS (a manager, a department head, the HR team): who in the people they look after is on leave (approved or waiting) today, or over the next seven days. Names and dates only — no reasons. A manager sees their team on the org chart; the HR team sees everybody.",
   apps: ["hrms"],
   modules: { hrms: ["hrms.leave"] },
   write: false,
   input: z.object({ when: z.enum(["today", "week"]).optional().describe("today, or the seven days from today (default).") }),
   async run({ when }, ctx) {
-    if (ctx.level !== "manager" && ctx.level !== "admin")
-      throw new ToolError("Who on a team is on leave is for HRMS managers and the HR team. You can ask for your own leave instead.");
+    /* HRMS's own rule decides, as on the leave calendar: the HR team and an
+       administrator see everybody; a manager, a department head or anybody
+       with people under them on the org chart sees that team — whatever
+       their level; everybody else has no team to show. */
     const hrms = await hrmsContext();
     const { scope } = scopeFor(hrms, {}, "approveLeave", "hr");
-    if (scope === "mine") throw new ToolError("Nobody reports to you on the org chart, so there is no team to show. HR can check your reporting line.");
+    if (scope === "mine")
+      throw new ToolError("Nobody reports to you on the org chart, so there is no team's leave to show. You can ask for your own leave instead; HR can check your reporting line.");
     const ids = visibleIds(hrms, scope);
     if (ids && hrms.employee) ids.delete(hrms.employee.id);
     if (ids && !ids.size) return { summary: "Nobody on your team.", data: { people: [] } };

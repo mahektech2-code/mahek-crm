@@ -140,7 +140,11 @@ export function visibleTools(tools: readonly Tool[], s: AccessSnapshot, scopes: 
 /* -------------------------------------------------------------- masking */
 
 const CONTACT_KEY = /(phone|mobile|whatsapp|email|contact_number|alternate)/i;
-const PHONE_IN_TEXT = /(\+?\d[\d\s-]{7,}\d)/g;
+/* An Indian mobile written inside text: +91 or 0 if given, then ten digits
+   starting 6-9, spaces or hyphens allowed between them — and not part of a
+   longer run. Any looser ("eight digits joined by hyphens") took dates,
+   order numbers and codes for phone numbers: "2026-12-01" became "20•••201". */
+const PHONE_IN_TEXT = /(?<![\w-])(?:\+?91[\s-]?|0)?[6-9]\d(?:[\s-]?\d){8}(?![\w-])/g;
 const EMAIL_IN_TEXT = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 
 export function maskPhone(v: string): string {
@@ -156,7 +160,7 @@ export function maskEmail(v: string): string {
 function maskValue(key: string, v: unknown): unknown {
   if (typeof v !== "string" || !v) return v;
   if (CONTACT_KEY.test(key)) return v.includes("@") ? maskEmail(v) : maskPhone(v);
-  return maskEmail(v.replace(PHONE_IN_TEXT, (m) => (m.replace(/\D/g, "").length >= 8 ? maskPhone(m) : m)));
+  return maskEmail(v.replace(PHONE_IN_TEXT, (m) => maskPhone(m)));
 }
 
 function maskRow(row: unknown): unknown {
