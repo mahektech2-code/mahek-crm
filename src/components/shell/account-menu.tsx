@@ -234,8 +234,8 @@ export function AccountMenu({
               role="menuitem"
               className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-body no-underline hover:bg-canvas hover:text-ink hover:no-underline"
             >
-              <Icon name="plug" size={16} className="flex-none text-muted" />
-              AI assistants
+              <Icon name="sparkle" size={16} className="flex-none text-muted" />
+              Connect Claude or ChatGPT
             </a>
 
             <form action={signOut}>
