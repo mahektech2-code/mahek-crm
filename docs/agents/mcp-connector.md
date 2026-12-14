@@ -138,8 +138,9 @@ read them. `mcp-tools.test.ts` greps the tools for these names.
 
 - Off by default: `mcp.enabled` and `mcp.writesEnabled` live under Admin
   Console → Settings → AI → Other assistants.
-- Who: `mcp.audience` — `granted` (default; give the `connector` app per
-  person, `npm run app:grant -- connector <email>`) or `everyone` on a web app.
+- Who: `mcp.audience` — `everyone` on a web app (the default, owner's call
+  2026-12-15) or `granted` (only people given the `connector` app,
+  `npm run app:grant -- connector <email>`).
 - The launcher shows an "AI assistant" card to anybody `refusal` lets in; it
   opens `/connector`, which shows the address, what the assistant can read
   and change for them RIGHT NOW (from `toolAccess`, with what is hidden and

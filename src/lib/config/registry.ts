@@ -7273,8 +7273,8 @@ export const SETTINGS = [
     label: "AI connector · who may connect",
     description:
       "everyone: anybody active who holds at least one web app (not the Salesman App or the factory app on their own). granted: only people given the AI connector app on the Access screen. Anybody blocked on the AI connector page is refused either way.",
-    default: "granted",
-    options: ["granted", "everyone"],
+    default: "everyone",
+    options: ["everyone", "granted"],
   },
   {
     key: "mcp.writesAudience",
