@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { APP_TIMEZONE } from "../business-date";
+import { placeNameSql } from "./place-filter-service";
 import { shopNameSql } from "./shop-name-sql";
 import { roadLegsForPairs } from "./ola-distance-service";
 import { splitTrailIntoTrips } from "../engines/trail-trips";
@@ -102,6 +103,28 @@ export type DayAct = {
   /** One line about it — the sample's product, the complaint's category, the task's title. */
   detail: string | null;
   status: string | null;
+  /** The lead itself, on a `lead` act — drawn as a card, the way a visit is. */
+  lead: DayLead | null;
+};
+
+/**
+ * A lead he raised or worked, as the record reads NOW — a shop he walked into
+ * and captured has no visit row, so this is all the day can say about it.
+ */
+export type DayLead = {
+  /** Raised that day, rather than one he already had and changed. */
+  isNew: boolean;
+  stage: string | null;
+  city: string | null;
+  contactPerson: string | null;
+  phone: string | null;
+  requirement: string | null;
+  monthlyLitres: number | null;
+  competitor: string | null;
+  notes: string | null;
+  nextFollowUpDate: string | null;
+  /** The shop front photographed at capture — `mbos_lead` attachments. */
+  photoIds: string[];
 };
 
 export type SalesmanDayDetail = {
@@ -251,13 +274,29 @@ async function actsOf(userId: string, day: string): Promise<DayAct[]> {
                                 case when s.quantity_cans is not null then s.quantity_cans || ' cans' end)
              when 'complaint' then concat_ws(' · ', replace(cm.category::text, '_', ' '), left(cm.description, 140))
              when 'task' then t.title
-             when 'lead' then replace(lc.lead_stage::text, '_', ' ')
            end as detail,
            case a.entity_type
              when 'sample' then s.state::text
              when 'complaint' then cm.status::text
              when 'task' then t.status::text
-           end as status
+           end as status,
+           case when a.entity_type = 'lead' and lc.id is not null then jsonb_build_object(
+             'isNew', (lc.created_at ${IST_DAY})::date = ${day}::date,
+             'stage', lc.lead_stage::text,
+             'city', ${placeNameSql("lc", "city", "city")},
+             'contactPerson', coalesce(lc.contact_person, case when lc.company_name is not null then lc.name end),
+             'phone', lc.phone,
+             'requirement', lc.lead_requirement,
+             'monthlyLitres', lc.lead_monthly_volume_litres,
+             'competitor', lc.lead_competitor,
+             'notes', lc.lead_notes,
+             'nextFollowUpDate', lc.lead_next_follow_up_date::text,
+             'photoIds', coalesce((
+               select jsonb_agg(f.id order by f.uploaded_at desc)
+                 from attachments f
+                where f.parent_type = 'mbos_lead' and f.parent_id = lc.id and f.status = 'available'
+             ), '[]'::jsonb)
+           ) end as lead
       from mbos_activity_locations a
       left join customers lc on a.entity_type in ('lead', 'customer') and lc.id = a.entity_id
       left join mbos_samples s on a.entity_type = 'sample' and s.id = a.entity_id

@@ -15,10 +15,12 @@ import {
   type TimelineItem,
 } from "@/lib/engines/salesman-day";
 import { money } from "@/lib/format";
+import { stageLabel } from "@/lib/lead-labels";
 import { activityLabel, locationReason } from "@/lib/mbos/activity-labels";
 import type { ActivityPoint, TrackPoint } from "@/lib/services/sales-service";
 import type {
   DayAct,
+  DayLead,
   DayOrder,
   DayPayment,
   SalesmanDayDetail,
@@ -1157,6 +1159,7 @@ function describe(
         };
       }
       const act = actsById.get(`${item.entityType}:${item.entityId}`);
+      if (act?.lead) return describeLead(item.at, act, act.lead);
       return {
         title: (
           <span>
@@ -1183,6 +1186,52 @@ function describe(
       };
     }
   }
+}
+
+/**
+ * A lead he raised or worked, as a card. Capturing a new shop records a LEAD and
+ * no visit, so as a bare line it read as a call with nothing in it, beside a
+ * customer's visit drawn in full.
+ */
+function describeLead(at: Date, act: DayAct, lead: DayLead): Described {
+  return {
+    title: (
+      <span>
+        <span className="text-muted">{lead.isNew ? "New lead" : "Lead updated"} · </span>
+        <CustomerName id={act.customerId} name={act.customerName} />
+      </span>
+    ),
+    time: clock(at),
+    icon: "spark",
+    tone: lead.isNew ? "visit" : "other",
+    card: true,
+    content: (
+      <div className="space-y-0.5">
+        <div className="text-muted">
+          {[lead.stage ? stageLabel(lead.stage as Parameters<typeof stageLabel>[0]) : null, lead.city].filter(Boolean).join(" · ")}
+        </div>
+        {lead.contactPerson || lead.phone ? <div>{[lead.contactPerson, lead.phone].filter(Boolean).join(" · ")}</div> : null}
+        {lead.requirement || lead.monthlyLitres != null ? (
+          <div className="font-medium text-ink">
+            {[lead.requirement, lead.monthlyLitres != null ? `${lead.monthlyLitres.toLocaleString("en-IN")} L a month` : null]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        ) : null}
+        {lead.competitor ? <div className="text-muted">Buys from: {lead.competitor}</div> : null}
+        {lead.notes ? <div className="line-clamp-3 whitespace-pre-line">“{lead.notes}”</div> : null}
+        {lead.nextFollowUpDate ? <div className="text-muted">Next follow-up {lead.nextFollowUpDate}</div> : null}
+        {act.lat == null && act.noFixReason ? <div className="text-muted">{locationReason(act.noFixReason)}</div> : null}
+        {lead.photoIds.length ? (
+          <div className="flex flex-wrap gap-x-3">
+            {lead.photoIds.map((id, i) => (
+              <FileLink key={id} id={id} label={i ? `Shop photo ${i + 1}` : "Shop photo"} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+    ),
+  };
 }
 
 function FileLink({ id, label: text }: { id: string; label: string }) {

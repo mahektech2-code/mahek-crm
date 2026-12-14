@@ -103,6 +103,9 @@ photos), order, payment and other act, filterable by kind.
 the map draws with, so the kilometres and stops on the page and on the line
 agree; `salesman-day-service.ts` is the server read, scoped through
 `lastKnownPositions`, and `salesman-day.test.ts` executes every query in it.
+A LEAD he captures is a card too (`DayLead`): a new shop records a lead and no
+visit, so as a bare line it read as a call with its details missing. It shows
+the lead as the record reads now, and the `mbos_lead` shop photo.
 `/sales/live?salesman=` redirects there, which is how the Live map's own
 "follow one man" mode retired.
 

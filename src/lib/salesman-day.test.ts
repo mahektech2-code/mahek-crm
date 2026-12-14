@@ -15,6 +15,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appAccess,
+  attachments,
   customers,
   mbosActivityLocations,
   mbosAttendanceDays,
@@ -230,6 +231,37 @@ describe("A salesman's day", () => {
     assert.equal(day.plan?.stops[1].customerName, "Sai Paint Depot", "a customer with no company name keeps its name");
     assert.equal(day.visits[0].customerName, "Patil Hardware");
     assert.equal(day.acts.find((a) => a.entityType === "sample")?.customerName, "Patil Hardware");
+  });
+
+  test("a lead he captured carries its details and shop photo, like a visit does", async () => {
+    const [fresh, old] = await db
+      .insert(customers)
+      .values([
+        { id: id("cus"), name: "Suresh Patil", companyName: "Patil Hardware", phone: "9822200014", city: "Nagpur", kind: "lead", ownerId: salesman.id, leadStage: "suspect", leadRequirement: "Thinner for a spray booth", leadMonthlyVolumeLitres: 200, leadNotes: "Asked for a price list", createdAt: at("11:00") },
+        { id: id("cus"), name: "Old Lead", phone: "9822200015", city: "Nagpur", kind: "lead", ownerId: salesman.id, leadStage: "prospect", createdAt: new Date("2026-09-01T10:00:00+05:30") },
+      ] as (typeof customers.$inferInsert)[])
+      .returning();
+    const photoId = id("att");
+    await db.insert(attachments).values([
+      { id: photoId, parentType: "mbos_lead", parentId: fresh.id, filename: "shop.jpg", storedRef: "pg:shop", contentType: "image/jpeg", sizeBytes: 10, status: "available", uploadedById: salesman.id },
+      { id: id("att"), parentType: "mbos_lead", parentId: fresh.id, filename: "gone.jpg", storedRef: "pg:gone", contentType: "image/jpeg", sizeBytes: 10, status: "uploading", uploadedById: salesman.id },
+    ]);
+    await db.insert(mbosActivityLocations).values([
+      { id: id("loc"), entityType: "lead", entityId: fresh.id, userId: salesman.id, lat: 21.17, lng: 79.09, capturedAt: at("11:05") },
+      { id: id("loc"), entityType: "lead", entityId: old.id, userId: salesman.id, lat: 21.17, lng: 79.09, capturedAt: at("12:05") },
+    ] as (typeof mbosActivityLocations.$inferInsert)[]);
+
+    const day = await salesmanDay(salesman.id, DAY);
+    const act = day!.acts.find((a) => a.entityId === fresh.id)!;
+    assert.equal(act.customerName, "Patil Hardware");
+    assert.equal(act.lead?.isNew, true);
+    assert.equal(act.lead?.stage, "suspect");
+    assert.equal(act.lead?.contactPerson, "Suresh Patil");
+    assert.equal(act.lead?.requirement, "Thinner for a spray booth");
+    assert.equal(act.lead?.monthlyLitres, 200);
+    assert.equal(act.lead?.notes, "Asked for a price list");
+    assert.deepEqual(act.lead?.photoIds, [photoId], "only a photo that finished uploading");
+    assert.equal(day!.acts.find((a) => a.entityId === old.id)!.lead?.isNew, false);
   });
 
   test("a salesman with nothing recorded still has a day; somebody unknown has none", async () => {
