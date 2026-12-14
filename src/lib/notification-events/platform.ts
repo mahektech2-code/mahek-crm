@@ -24,6 +24,14 @@ export const PLATFORM_EVENTS = [
     slots: [{ key: "colleague", label: "Who it was handed to" }],
   },
   {
+    key: "platform.ai_assistant.unusual",
+    area: "platform",
+    label: "Unusual AI assistant use",
+    description:
+      "Somebody's Claude or ChatGPT connection read far more than usual, was refused again and again, opened customer after customer, or came from many places. Told once a day per person and kind.",
+    slots: [{ key: "admins", label: "Platform admins" }],
+  },
+  {
     key: "platform.ola_key.exhausted",
     area: "platform",
     label: "Ola Maps key ran out",

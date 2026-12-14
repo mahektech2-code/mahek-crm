@@ -372,7 +372,7 @@ export const APPS: AppDefinition[] = [
   {
     id: "connector",
     /*
-     * MahekOne inside Claude or ChatGPT. The assistant connects to /api/mcp,
+     * MahekOne inside Claude or ChatGPT. The assistant connects to /mcp,
      * the person signs in and agrees on /oauth/consent, and from then on every
      * tool runs as them — their grants, their book, their level per app. The
      * grant is the owner's decision per person; `mcp.enabled` and

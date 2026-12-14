@@ -920,6 +920,13 @@ export const users = pgTable(
      */
     notEmployee: boolean("not_employee").notNull().default(false),
     active: boolean("active").notNull().default(true),
+    /**
+     * Moves whenever anything deciding what this person may see moves — apps,
+     * screens, level, active, password, reporting lines. Database triggers
+     * (0415) keep it; never written by hand. The AI connector reads it on
+     * every call and keys its caches by it.
+     */
+    accessVersion: integer("access_version").notNull().default(0),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     /**
      * How far from home this salesman must go before his day stops being
@@ -1126,7 +1133,7 @@ export const sessions = pgTable(
     factoryOnly: boolean("factory_only").notNull().default(false),
     /**
      * An AI connector's access token (Claude, ChatGPT — over MCP). Good for
-     * `/api/mcp` and nothing else: `getCurrentUser` answers nobody for it
+     * `/mcp` (and its old address `/api/mcp`) and nothing else: `getCurrentUser` answers nobody for it
      * anywhere else. Ending a person's sessions ends the connection too,
      * because a refresh needs this row to still exist. See `src/lib/mcp/`.
      */
@@ -1221,13 +1228,65 @@ export const mcpCalls = pgTable(
     argsHash: text("args_hash"),
     /** A write's answer, so a duplicate can be given the same one. Reads keep nothing. */
     result: jsonb("result"),
+    /** Rows the answer carried — what the daily budget counts. */
+    rows: integer("rows").notNull().default(0),
+    ip: text("ip"),
+    /** The address the request came to — `/mcp`, or the old `/api/mcp` while anybody still uses it. */
+    via: text("via"),
+    /** Refused by a guardrail (access, budget, block) rather than failed. */
+    refused: boolean("refused").notNull().default(false),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("mcp_calls_grant_at_idx").on(t.grantId, t.at.desc()),
+    index("mcp_calls_user_at_idx").on(t.userId, t.at.desc()),
     index("mcp_calls_at_idx").on(t.at),
   ],
 );
+
+/** The connector's opinion about one person; no row = the organisation's defaults. */
+export const mcpPeople = pgTable("mcp_people", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  blockedAt: timestamp("blocked_at", { withTimezone: true }),
+  blockedById: text("blocked_by_id").references(() => users.id),
+  blockedReason: text("blocked_reason"),
+  /** default | allowed | denied — changes for this person alone. */
+  writes: text("writes").notNull().default("default"),
+  consentedAt: timestamp("consented_at", { withTimezone: true }),
+  consentVersion: integer("consent_version"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A day's use per person — the budgets, and history after mcp_calls is swept. */
+export const mcpDaily = pgTable(
+  "mcp_daily",
+  {
+    day: date("day", { mode: "string" }).notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    calls: integer("calls").notNull().default(0),
+    rows: integer("rows").notNull().default(0),
+    writes: integer("writes").notNull().default(0),
+    orders: integer("orders").notNull().default(0),
+    refused: integer("refused").notNull().default(0),
+  },
+  (t) => [primaryKey({ name: "mcp_daily_pk", columns: [t.day, t.userId] })],
+);
+
+/** A money-like change shown to the person first; the change must bring this back. */
+export const mcpPreviews = pgTable("mcp_previews", {
+  tokenHash: text("token_hash").primaryKey(),
+  grantId: text("grant_id")
+    .notNull()
+    .references(() => mcpGrants.id, { onDelete: "cascade" }),
+  tool: text("tool").notNull(),
+  argsHash: text("args_hash").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+});
 
 /**
  * One wrong password. `account` is the user id where the name typed matched

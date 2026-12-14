@@ -5,7 +5,24 @@
  * ------------------------------------------------------------------------- */
 
 /** The path the access token is good for, and nothing else. */
-export const MCP_PATH = "/api/mcp";
+/** The address people give their assistant: https://<host>/mcp. */
+export const MCP_PATH = "/mcp";
+/**
+ * Where the connector first lived. Kept answering — the same server, the
+ * same tokens — so an assistant connected before the move keeps working
+ * without reconnecting. Each address is its own OAuth resource in the
+ * metadata (`resourcePathFor`), because a client checks that the resource
+ * it is told about is the address it connected to.
+ */
+export const LEGACY_MCP_PATH = "/api/mcp";
+export const MCP_PATHS: readonly string[] = [MCP_PATH, LEGACY_MCP_PATH];
+
+/** The connector address a request path is, or null. Query and fragment ignored. */
+export function mcpPathOf(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const bare = path.split("?")[0].split("#")[0];
+  return MCP_PATHS.includes(bare) ? bare : null;
+}
 
 /** Does this look like an access token we issue? The proxy believes nothing else. */
 export function looksLikeAccessToken(value: string | null | undefined): value is string {
@@ -25,7 +42,15 @@ export function bearerToken(header: string | null | undefined): string | null {
  * could not be read is not the endpoint: the safe direction.
  */
 export function mcpSessionAllows(path: string | null | undefined): boolean {
-  if (!path) return false;
-  const bare = path.split("?")[0].split("#")[0];
-  return bare === MCP_PATH;
+  return mcpPathOf(path) !== null;
+}
+
+/**
+ * The resource a metadata request is about, from the path after
+ * `/.well-known/oauth-protected-resource` ("mcp", "api/mcp", or nothing).
+ * Anything that is not a connector address answers for the current one.
+ */
+export function resourcePathFor(suffix: string | null | undefined): string {
+  const path = "/" + String(suffix ?? "").replace(/^\/+|\/+$/g, "");
+  return mcpPathOf(path) ?? MCP_PATH;
 }

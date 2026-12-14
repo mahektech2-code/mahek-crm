@@ -7,7 +7,10 @@ import {
   hashToken,
   hasScope,
   looksLikeAccessToken,
+  MCP_PATH,
+  mcpPathOf,
   mcpSessionAllows,
+  resourcePathFor,
   newToken,
   parseScopes,
   redirectAllowed,
@@ -61,10 +64,12 @@ test("scopes: write always brings read; anything else is reading", () => {
   assert.equal(hasScope("readwrite", "write"), false);
 });
 
-test("an AI connector session counts on /api/mcp and nowhere else", () => {
-  assert.equal(mcpSessionAllows("/api/mcp"), true);
-  assert.equal(mcpSessionAllows("/api/mcp?x=1"), true);
-  for (const p of ["/api/mcpx", "/api/mcp/other", "/crm", "/admin", "/api/crm/search", "/", "", null, undefined]) {
+test("an AI connector session counts on /mcp and the old /api/mcp, and nowhere else", () => {
+  assert.equal(MCP_PATH, "/mcp", "the address people are given");
+  for (const p of ["/mcp", "/mcp?x=1", "/mcp#a", "/api/mcp", "/api/mcp?x=1"]) assert.equal(mcpSessionAllows(p), true, p);
+  assert.equal(mcpPathOf("/mcp?x=1"), "/mcp");
+  assert.equal(mcpPathOf("/api/mcp"), "/api/mcp");
+  for (const p of ["/mcpx", "/mcp/", "/mcp/other", "/MCP", "/x/mcp", "/api/mcpx", "/api/mcp/other", "/crm", "/admin", "/api/crm/search", "/", "", null, undefined]) {
     assert.equal(mcpSessionAllows(p), false, String(p));
   }
 });
@@ -93,4 +98,11 @@ test("sign-in sends somebody back to the consent step and nowhere else", () => {
   for (const v of ["https://evil.example/", "//evil.example", "/oauth/consent", "/apps", "/oauth/consent?x=1\r\nSet-Cookie: a", "/oauth/consent?next=//evil", null, undefined, ""]) {
     assert.equal(safeAfterSignIn(v), null, String(v));
   }
+});
+
+test("each connector address is described as its own resource", () => {
+  assert.equal(resourcePathFor("mcp"), "/mcp");
+  assert.equal(resourcePathFor("api/mcp"), "/api/mcp");
+  assert.equal(resourcePathFor("/api/mcp/"), "/api/mcp");
+  for (const other of [null, undefined, "", "crm", "api/mcp/x", "../admin"]) assert.equal(resourcePathFor(other), "/mcp", String(other));
 });

@@ -116,7 +116,7 @@ export const getCurrentUser = cache(async function getCurrentUser(): Promise<Use
     const path = (await headers()).get("x-mahek-path");
     if (!factorySessionAllows(path)) return null;
   }
-  /* An AI connector's access token is good for `/api/mcp` and nothing else —
+  /* An AI connector's access token is good for `/mcp` (or the old `/api/mcp`) and nothing else —
      no page, no server action, no other API. See `lib/mcp/oauth-rules.ts`. */
   if (rows[0].mcpGrantId) {
     const { headers } = await import("next/headers");

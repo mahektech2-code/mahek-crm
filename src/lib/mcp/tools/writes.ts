@@ -9,7 +9,7 @@ import { saveCustomerSalesNote } from "@/lib/actions/customer-sales-notes";
 import { checkCallOrderDuplicateAction } from "@/lib/actions/order-duplicate";
 import { addTaskNote, closeTask, createTask, updateTask } from "@/lib/actions/tasks";
 import { shopRates } from "@/lib/services/price-list-service";
-import { ToolError, defineTool, entityId, isoDate, unwrap } from "../tool";
+import { ToolError, confirmToken, defineTool, entityId, isoDate, unwrap, type ToolContext, type ToolResult } from "../tool";
 import { inScope } from "./customers";
 import { outcomeFieldsFor } from "@/lib/call-outcomes";
 import { reasonFieldsFor, type ReasonField } from "@/lib/call-reasons";
@@ -59,6 +59,7 @@ export const logCall = defineTool({
     "An inbound call needs caller_role and call_reason. To take an ORDER use raise_order instead. If MahekOne asks for more detail it says which; ask the person and send it in reason_detail / outcome_detail.",
   ].join(" "),
   apps: ["crm"],
+  modules: { crm: ["crm.call-log"] },
   write: true,
   input: z.object({
     customer_id: entityId,
@@ -134,15 +135,8 @@ function quantities(lines: z.infer<typeof orderLines>): Record<string, number> {
   return q;
 }
 
-export const previewOrder = defineTool({
-  name: "preview_order",
-  title: "Price an order before raising it",
-  description:
-    "Price an order without saving it: each line at the customer's price-list rate for that quantity, GST, and the rounded total — and whether it looks like an order already punched. Show this to the person before raise_order.",
-  apps: ["crm"],
-  write: false,
-  input: orderInput,
-  async run(i, ctx) {
+/** The order priced exactly as the server will, without saving — preview_order, and raise_order's confirm step. */
+async function priceOrder(i: z.infer<typeof orderInput>, ctx: ToolContext): Promise<ToolResult> {
     const c = await inScope(i.customer_id);
     const billTo = i.billing_customer_id ? await inScope(i.billing_customer_id) : c;
     const cans = quantities(i.lines);
@@ -185,21 +179,35 @@ export const previewOrder = defineTool({
         note: "Approval is by Accounts; the order is saved as pending approval.",
       },
     };
-  },
+}
+
+export const previewOrder = defineTool({
+  name: "preview_order",
+  title: "Price an order before raising it",
+  description:
+    "Price an order without saving it: each line at the customer's price-list rate for that quantity, GST, and the rounded total — and whether it looks like an order already punched. Show this to the person before raise_order.",
+  apps: ["crm"],
+  modules: { crm: ["crm.call-log", "crm.my-orders"] },
+  write: false,
+  input: orderInput,
+  run: (i, ctx) => priceOrder(i, ctx),
 });
 
 export const raiseOrder = defineTool({
   name: "raise_order",
   title: "Raise an order for approval",
   description:
-    "Save an order for a customer, exactly as the CRM's call form does: it is logged as an order taken on a call (or received), priced from the price list on the server, and waits for Accounts' approval. Run preview_order first and get the person's agreement. If it may duplicate an order already punched, pass duplicate: \"same\" (log the call, make no new order) or duplicate_reason (why it is a different order).",
+    "Save an order for a customer, exactly as the CRM's call form does: it is logged as an order taken on a call (or received), priced from the price list on the server, and waits for Accounts' approval. The first call saves nothing: it returns the priced order and a confirm_token — show it to the person, and once they agree send the same request with the token. If it may duplicate an order already punched, pass duplicate: \"same\" (log the call, make no new order) or duplicate_reason (why it is a different order).",
   apps: ["crm"],
+  modules: { crm: ["crm.call-log", "crm.my-orders"] },
   write: true,
   input: orderInput.extend({
     notes: z.string().trim().max(2000).optional(),
     duplicate: z.literal("same").optional(),
     duplicate_reason: z.string().trim().min(3).max(300).optional(),
+    confirm_token: confirmToken,
   }),
+  preview: (i, ctx) => priceOrder(i, ctx),
   async run(i) {
     const c = await inScope(i.customer_id);
     if (i.billing_customer_id) await inScope(i.billing_customer_id);
@@ -251,6 +259,7 @@ export const addReminder = defineTool({
   title: "Add a reminder",
   description: "Set a call-back reminder on a customer for a day (today or later; it moves to a working day). The note says what to do.",
   apps: ["crm"],
+  modules: { crm: ["crm.reminders", "crm.call-log"] },
   write: true,
   input: z.object({ customer_id: entityId, due_date: isoDate, note: z.string().trim().min(1).max(1000) }),
   async run(i) {
@@ -265,12 +274,26 @@ export const recordPaymentPromise = defineTool({
   title: "Record a promise to pay",
   description: "Record that a customer promised to pay an amount by a date. It is chased from then on as the payment follow-up does. Amount in rupees.",
   apps: ["crm"],
+  modules: { crm: ["crm.outstanding", "crm.call-log", "crm.payments"] },
   write: true,
-  input: z.object({ customer_id: entityId, amount_rupees: z.number().positive().max(1e9), by: isoDate, note: z.string().trim().max(1000).optional() }),
+  input: z.object({
+    customer_id: entityId,
+    amount_rupees: z.number().positive().max(1e9),
+    by: isoDate,
+    note: z.string().trim().max(1000).optional(),
+    confirm_token: confirmToken,
+  }),
+  async preview(i) {
+    const c = await inScope(i.customer_id);
+    return {
+      summary: `${c.name} promises ${money(Math.round(i.amount_rupees * 100))} by ${i.by}${i.note ? ` (${i.note})` : ""}.`,
+      data: { customer: c.name, amount: money(Math.round(i.amount_rupees * 100)), by: i.by, note: i.note ?? null },
+    };
+  },
   async run(i) {
     const c = await inScope(i.customer_id);
     unwrap(await recordPromise({ customerId: c.id, amount: String(i.amount_rupees), promisedBy: i.by, note: i.note }));
-    return { summary: `${c.name} promised ₹${i.amount_rupees.toLocaleString("en-IN")} by ${i.by}.` };
+    return { summary: `${c.name} promised ${money(Math.round(i.amount_rupees * 100))} by ${i.by}.` };
   },
 });
 
@@ -279,6 +302,7 @@ export const raiseComplaint = defineTool({
   title: "Raise a complaint",
   description: "Open a complaint for a customer, with its category and what went wrong. Priority medium (normal), high (urgent) or critical.",
   apps: ["crm"],
+  modules: { crm: ["crm.complaints", "crm.call-log"] },
   write: true,
   input: z.object({
     customer_id: entityId,
@@ -301,6 +325,7 @@ export const addSalesNote = defineTool({
   description:
     "Note why a customer's buying fell or changed in a month (this month or last), as the monthly targets screen records it. Reasons: own_sales_down, market_low, stock_available, payment_pending, price_issue, competitor, no_requirement, seasonal, other (needs details).",
   apps: ["crm"],
+  modules: { crm: ["crm.targets", "crm.customers", "crm.call-log"] },
   write: true,
   input: z.object({
     customer_id: entityId,
@@ -330,6 +355,7 @@ export const addContact = defineTool({
   title: "Add a customer contact",
   description: "Add a person at a customer — name, role, phone. Customer details are edited from Accounts, so this needs the Accounts app.",
   apps: ["accounts"],
+  modules: { accounts: ["accounts.customers", "accounts.record"] },
   write: true,
   input: z.object({ customer_id: entityId, ...contactFields }),
   async run({ customer_id, ...fields }) {
@@ -344,6 +370,7 @@ export const updateContact = defineTool({
   title: "Change a customer contact",
   description: "Change a contact's name, role, phone, email or note — the contact id comes from get_customer. Needs the Accounts app.",
   apps: ["accounts"],
+  modules: { accounts: ["accounts.customers", "accounts.record"] },
   write: true,
   destructive: true,
   input: z.object({ contact_id: entityId, ...contactFields }),
@@ -360,6 +387,7 @@ export const createTaskTool = defineTool({
   title: "Create a task",
   description: "Give a task to the person themselves (no assignees) or to people in their team, with a due date and priority. Optionally about a customer.",
   apps: ["tasks", "crm", "accounts", "sales", "erp", "hrms", "founder"],
+  modules: { tasks: ["tasks.my-work"], crm: ["crm.tasks"], accounts: "app", sales: "app", erp: "app", hrms: "app", founder: "app" },
   write: true,
   input: z.object({
     title: z.string().trim().min(2).max(200),
@@ -396,6 +424,7 @@ export const updateTaskTool = defineTool({
   title: "Change a task",
   description: "Change one of the person's tasks: status (todo, doing, waiting), due date or time, priority, title or note. To finish one, use complete_task.",
   apps: ["tasks", "crm", "accounts", "sales", "erp", "hrms", "founder"],
+  modules: { tasks: ["tasks.my-work"], crm: ["crm.tasks"], accounts: "app", sales: "app", erp: "app", hrms: "app", founder: "app" },
   write: true,
   destructive: true,
   input: z.object({
@@ -418,6 +447,7 @@ export const completeTask = defineTool({
   title: "Mark a task done",
   description: "Close one of the person's tasks with a remark saying what was done. A task that needs proof (a photo or file) has to be closed in the app.",
   apps: ["tasks", "crm", "accounts", "sales", "erp", "hrms", "founder"],
+  modules: { tasks: ["tasks.my-work"], crm: ["crm.tasks"], accounts: "app", sales: "app", erp: "app", hrms: "app", founder: "app" },
   write: true,
   destructive: true,
   input: z.object({ task_id: entityId, remark: z.string().trim().min(2).max(1000) }),
@@ -432,6 +462,7 @@ export const addTaskNoteTool = defineTool({
   title: "Add a note to a task",
   description: "Add a note to a task; the person it is assigned to and the person who gave it are told.",
   apps: ["tasks", "crm", "accounts", "sales", "erp", "hrms", "founder"],
+  modules: { tasks: ["tasks.my-work"], crm: ["crm.tasks"], accounts: "app", sales: "app", erp: "app", hrms: "app", founder: "app" },
   write: true,
   input: z.object({ task_id: entityId, note: z.string().trim().min(1).max(2000) }),
   async run({ task_id, note }) {

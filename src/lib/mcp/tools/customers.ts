@@ -49,6 +49,7 @@ export const findCustomers = defineTool({
   description:
     "Search the person's own book (or their team's, for a manager) for customers and leads by name, contact person, company, GSTIN or phone (4+ digits). Returns up to 7 matches with the id other tools take. Use before any customer tool.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.customers", "crm.call-log", "crm.outstanding", "crm.dashboard"], accounts: ["accounts.customers", "accounts.record", "accounts.outstanding", "accounts.approvals"] },
   write: false,
   input: z.object({ query: z.string().trim().min(2).max(100).describe("A name, phone number or GSTIN.") }),
   async run({ query }, ctx) {
@@ -69,6 +70,7 @@ export const getCustomerTool = defineTool({
   description:
     "One customer's record: who looks after them, contacts, what they owe and how overdue, the follow-up stage, recent calls and other history, and their latest orders. Takes the id from find_customers.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.customers", "crm.call-log"], accounts: ["accounts.customers", "accounts.record"] },
   write: false,
   input: z.object({ customer_id: entityId }),
   async run({ customer_id }, ctx) {
@@ -138,6 +140,7 @@ export const customerStatementTool = defineTool({
   description:
     "A customer's account statement — bills, payments, opening and closing balance — for a financial year (\"26-27\"), a calendar year (\"2026\"), \"all\", or a from/to date range. Defaults to the current financial year.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.outstanding", "crm.bills", "crm.payments"], accounts: ["accounts.ledger", "accounts.record", "accounts.outstanding"] },
   write: false,
   input: z.object({
     customer_id: entityId,
@@ -184,6 +187,7 @@ export const outstandingTool = defineTool({
   description:
     "Customers in the person's book with money outstanding: what each owes, open bills and how overdue the oldest is. Sort by amount owed (default) or oldest dues first. Optional name filter.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.outstanding"], accounts: ["accounts.outstanding"] },
   write: false,
   input: z.object({
     query: z.string().trim().max(100).optional(),
@@ -214,6 +218,7 @@ export const customerOrders = defineTool({
   title: "A customer's orders",
   description: "A customer's recent orders, newest first, each with its products, value and where it is (pending approval, confirmed, dispatched…).",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.my-orders", "crm.customers", "crm.call-log"], accounts: ["accounts.approvals", "accounts.record", "accounts.customers"] },
   write: false,
   input: z.object({ customer_id: entityId, limit: z.number().int().min(1).max(50).optional() }),
   async run({ customer_id, limit }) {
@@ -228,6 +233,7 @@ export const orderStatus = defineTool({
   title: "Where an order is",
   description: "One order's status and journey — approved, held, sent back, dispatched — by the id customer_orders returns.",
   apps: BOOK_APPS,
+  modules: { crm: ["crm.my-orders", "crm.customers", "crm.call-log"], accounts: ["accounts.approvals", "accounts.record", "accounts.customers"] },
   write: false,
   input: z.object({ order_id: entityId }),
   async run({ order_id }) {

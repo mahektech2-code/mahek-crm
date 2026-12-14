@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { authorizeParams, checkAuthorize, issueCode, mayConnect } from "@/lib/mcp/oauth-service";
+import { authorizeParams, checkAuthorize, issueCode, mayConnect, recordConsent } from "@/lib/mcp/oauth-service";
 import { parseScopes } from "@/lib/mcp/oauth-rules";
 import { appOrigin } from "@/lib/password-reset";
 
@@ -50,6 +50,7 @@ export async function POST(request: Request) {
   const refused = await mayConnect(user.id);
   if (refused) return back(check.redirectUri, { error: "access_denied", error_description: refused, state: p.state });
 
+  await recordConsent(user.id);
   const code = await issueCode({
     clientId: check.client.id,
     userId: user.id,

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 /* ---------------------------------------------------------------------------
  * The connector's machine endpoints answer any origin: none of them reads a
- * cookie (the proxy drops cookies on /api/mcp, and the OAuth endpoints take
+ * cookie (the proxy drops cookies on /mcp and /api/mcp, and the OAuth endpoints take
  * none), so a browser-based client such as the MCP Inspector can reach them
  * without that letting another site act as somebody signed in here.
  * ------------------------------------------------------------------------- */
@@ -40,4 +40,13 @@ export async function readBody(request: Request): Promise<Record<string, string>
   } catch {
     return {};
   }
+}
+
+/**
+ * GET would open a server-to-client stream and DELETE would end a session;
+ * this stateless server offers neither — 405, as the Streamable HTTP
+ * transport allows. Shared by both connector addresses.
+ */
+export function mcpNotOffered(): Response {
+  return new Response(null, { status: 405, headers: { ...CORS_HEADERS, allow: "POST, OPTIONS" } });
 }

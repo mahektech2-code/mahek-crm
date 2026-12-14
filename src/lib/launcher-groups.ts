@@ -43,7 +43,7 @@ export const APP_ICON_PATH: Record<AppId, string> = {
   hire: "M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M3 21v-1a7 7 0 0 1 11-5.7 M19 14v6 M16 17h6",
   tasks: "M4 4h16v16H4z M8 12l3 3 5-6",
   meetings: "M8 3h8l4 4v14H4V3h4z M8 11h8 M8 15h8 M8 7h3",
-  connector: "M9 7V3 M15 7V3 M6 7h12v4a6 6 0 0 1-12 0z M12 17v4",
+  connector: "M10 3.5l1.6 4.4a3 3 0 0 0 1.8 1.8L17.8 11.3l-4.4 1.6a3 3 0 0 0-1.8 1.8L10 19.1l-1.6-4.4a3 3 0 0 0-1.8-1.8L2.2 11.3l4.4-1.6a3 3 0 0 0 1.8-1.8z M18.5 2.5v4 M16.5 4.5h4",
   founder: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   reports: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   locker: "M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2",

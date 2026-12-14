@@ -1,9 +1,10 @@
 import "server-only";
+import { accessSnapshot, mcpSettings } from "./access-snapshot";
+import { refusal } from "./policy";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, mcpAuthCodes, mcpClients, mcpGrants, sessions, users } from "@/db/schema";
-import { listUserApps } from "@/lib/access";
+import { auditLog, mcpAuthCodes, mcpClients, mcpGrants, mcpPeople, sessions, users } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import {
   ACCESS_PREFIX,
@@ -137,14 +138,10 @@ export async function checkAuthorize(p: AuthorizeParams): Promise<AuthorizeCheck
 
 /** Somebody may connect an assistant only while the connector is on and they hold it. */
 export async function mayConnect(userId: string): Promise<string | null> {
-  const config = await getConfig();
-  if (!config["mcp.enabled"]) return "The AI connector is switched off. An administrator can turn it on in Admin Console → Settings → AI assistants.";
-  const [user] = await db.select({ active: users.active }).from(users).where(eq(users.id, userId)).limit(1);
-  if (!user?.active) return "This account is not active.";
-  if (!(await listUserApps(userId)).includes("connector")) {
-    return "The AI connector is not on your account. Ask an administrator to give it to you on the Access screen.";
-  }
-  return null;
+  /* The same rule every tool call runs, read the same fresh way. */
+  const [snapshot, { settings }] = await Promise.all([accessSnapshot(userId), mcpSettings()]);
+  if (!snapshot) return "This account is not active.";
+  return refusal(snapshot, settings);
 }
 
 /** The person agreed: a five-minute, one-use code bound to this client, address and challenge. */
@@ -347,4 +344,16 @@ export async function listGrants(userId?: string) {
     .innerJoin(users, eq(users.id, mcpGrants.userId))
     .where(userId ? and(eq(mcpGrants.userId, userId), isNull(mcpGrants.revokedAt)) : isNull(mcpGrants.revokedAt))
     .orderBy(desc(mcpGrants.lastUsedAt));
+}
+
+/** The notice the consent page shows; raise it when the wording changes in substance. */
+export const CONSENT_VERSION = 1;
+
+/** They read the notice and pressed Allow — kept with when, for the console. */
+export async function recordConsent(userId: string): Promise<void> {
+  const now = new Date();
+  await db
+    .insert(mcpPeople)
+    .values({ userId, consentedAt: now, consentVersion: CONSENT_VERSION, updatedAt: now })
+    .onConflictDoUpdate({ target: mcpPeople.userId, set: { consentedAt: now, consentVersion: CONSENT_VERSION, updatedAt: now } });
 }

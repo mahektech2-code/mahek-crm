@@ -1,10 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-export { MCP_PATH, bearerToken, looksLikeAccessToken, mcpSessionAllows } from "./paths";
+export { LEGACY_MCP_PATH, MCP_PATH, MCP_PATHS, bearerToken, looksLikeAccessToken, mcpPathOf, mcpSessionAllows, resourcePathFor } from "./paths";
 
 /* ---------------------------------------------------------------------------
  * THE AI CONNECTOR'S OAUTH RULES, pure so every one of them is pinned by a test.
  *
- * MahekOne is its own authorization server for one resource, `/api/mcp`. A
+ * MahekOne is its own authorization server for one resource, `/mcp` (and its old address `/api/mcp`). A
  * person connects Claude or ChatGPT to it the way MCP clients expect: dynamic
  * client registration, the authorization-code flow with PKCE (S256 only), and
  * a rotating refresh token. Nothing in a token says what the person may do —

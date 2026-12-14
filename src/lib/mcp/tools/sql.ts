@@ -11,9 +11,12 @@ import { ToolError, defineTool } from "../tool";
  * book) and the Sales Dashboard's (a manager's field team).
  * ------------------------------------------------------------------------- */
 
+/* A question in SQL reaches the whole book at once, so it needs the screen that
+   shows the whole book: somebody narrowed to Reminders keeps their reminders,
+   not a query over every customer. */
 const KINDS = {
-  crm: { app: "crm", label: "CRM book", about: "customers, leads, calls, reminders, complaints, orders, bills and payments in the person's own book (their team's, for a manager)" },
-  sales: { app: "sales", label: "field team", about: "a sales manager's field team: visits, journeys, attendance, leave, orders taken in the field, targets" },
+  crm: { app: "crm", screens: ["crm.customers"], label: "CRM book", about: "customers, leads, calls, reminders, complaints, orders, bills and payments in the person's own book (their team's, for a manager)" },
+  sales: { app: "sales", screens: ["sales.activity-history"], label: "field team", about: "a sales manager's field team: visits, journeys, attendance, leave, orders taken in the field, targets" },
 } as const;
 
 /* Ask AI's serialiser cuts a long answer mid-JSON; the text then goes as it is. */
@@ -32,6 +35,7 @@ function pair(kind: keyof typeof KINDS) {
     title: `What the ${k.label} tables hold`,
     description: `The tables and columns this person may query about ${k.about}, how far their access reaches, and the rules for answering. Call before query_${kind === "crm" ? "crm" : "team"}.`,
     apps: [k.app],
+    modules: { [k.app]: k.screens },
     write: false,
     input: z.object({}),
     async run() {
@@ -44,6 +48,7 @@ function pair(kind: keyof typeof KINDS) {
     title: `Query the ${k.label}`,
     description: `Run ONE read-only PostgreSQL SELECT (or WITH … SELECT) over the tables describe_${kind === "crm" ? "crm" : "team"}_tables lists, already limited to what this person may see. At most 200 rows come back. For questions the other tools do not answer.`,
     apps: [k.app],
+    modules: { [k.app]: k.screens },
     write: false,
     input: z.object({
       purpose: z.string().trim().min(3).max(120).describe("What this query finds, in a few words."),

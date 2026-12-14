@@ -2,13 +2,16 @@ import "server-only";
 import { appOrigin } from "@/lib/password-reset";
 import { MCP_PATH } from "./paths";
 
+/* `path` is the connector address the client used — `/mcp`, or the old
+   `/api/mcp` for an assistant connected before the move (`resourcePathFor`). */
+
 /* The two discovery documents an MCP client reads before anything else. */
 
 /** RFC 9728: the resource, and who issues tokens for it. */
-export async function protectedResourceMetadata() {
+export async function protectedResourceMetadata(path: string = MCP_PATH) {
   const origin = await appOrigin();
   return {
-    resource: origin + MCP_PATH,
+    resource: origin + path,
     authorization_servers: [origin],
     scopes_supported: ["read", "write"],
     bearer_methods_supported: ["header"],
@@ -36,9 +39,9 @@ export async function authorizationServerMetadata() {
 }
 
 /** The 401 that starts a client's sign-in: it names where the metadata is. */
-export async function wwwAuthenticate(error?: "invalid_token" | "insufficient_scope"): Promise<string> {
+export async function wwwAuthenticate(error?: "invalid_token" | "insufficient_scope", path: string = MCP_PATH): Promise<string> {
   const origin = await appOrigin();
-  const parts = [`resource_metadata="${origin}/.well-known/oauth-protected-resource${MCP_PATH}"`];
+  const parts = [`resource_metadata="${origin}/.well-known/oauth-protected-resource${path}"`];
   if (error) parts.push(`error="${error}"`);
   return `Bearer ${parts.join(", ")}`;
 }

@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  *
  * A browser request names its app on the URL and the proxy writes it as
  * `x-mahek-app`; `requestAppId()` reads it, and scope and capabilities follow
- * the level held IN that app. One `/api/mcp` request has no such URL, and
+ * the level held IN that app. One `/mcp` request has no such URL, and
  * different tools belong to different apps — the CRM's log a call, Accounts'
  * contact edit — so each tool runs inside this store, and `requestAppId()`
  * asks it first.
@@ -16,8 +16,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * the MCP route sets it (`lib/mcp/server.ts`), and only on the server.
  * ------------------------------------------------------------------------- */
 
-export const mcpAppContext = new AsyncLocalStorage<{ app: string }>();
+export const mcpAppContext = new AsyncLocalStorage<{ app: string; accessVersion: number }>();
 
 export function mcpApp(): string | null {
   return mcpAppContext.getStore()?.app ?? null;
+}
+
+/**
+ * The person's access version on this call — what the connector's caches
+ * key themselves by, so a changed grant is never answered from an old one.
+ */
+export function mcpAccessVersion(): number | null {
+  return mcpAppContext.getStore()?.accessVersion ?? null;
 }

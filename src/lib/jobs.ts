@@ -182,6 +182,7 @@ export type JobName =
   | "locker-reminders"
   /** Bank statement PDFs past `bankStatements.pdfRetentionDays` are deleted; the lines read from them stay. */
   | "bank-statement-pdfs"
+  | "ai-assistant-watch"
   | "price-list-stale-reads"
   /** Price Desk · Today: the morning check over every live book, written for today. Nightly; idempotent. */
   | "price-books-morning"
@@ -981,6 +982,16 @@ async function priceOverridesSyncStep() {
   return { recordsAffected: r.changed + reminded, detail: bits.join(", ") };
 }
 
+/** The AI connector: the request log swept, and unusual use told to the platform admins. */
+async function connectorWatchStep() {
+  const { watchConnector } = await import("./mcp/watch");
+  const r = await watchConnector();
+  return {
+    recordsAffected: r.swept.calls + r.flagged,
+    detail: `${r.swept.calls} old request${r.swept.calls === 1 ? "" : "s"} cleared, ${r.flagged} unusual use${r.flagged === 1 ? "" : "s"} told`,
+  };
+}
+
 /** Price-list reads that died part-way become failed, so "Read again" is offered. */
 async function staleReadsStep() {
   const { failStaleReads } = await import("./services/price-list-parse-service");
@@ -1053,6 +1064,8 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   results.push(await run("bank-statement-pdfs", bankPdfStep, triggeredById));
   results.push(await run("price-list-stale-reads", staleReadsStep, triggeredById));
   results.push(await run("price-overrides-sync", priceOverridesSyncStep, triggeredById));
+  // The AI connector: its request log kept to its days, and unusual use told.
+  results.push(await run("ai-assistant-watch", connectorWatchStep, triggeredById));
 
   // The Top customers report has its own 10:00 IST cron line on the 1st. This
   // is the net under it: a droplet whose crontab predates that line still
@@ -1623,6 +1636,8 @@ export async function runJob(
       return [await run("price-overrides-sync", priceOverridesSyncStep, triggeredById)];
     case "bank-statement-pdfs":
       return [await run("bank-statement-pdfs", bankPdfStep, triggeredById)];
+    case "ai-assistant-watch":
+      return [await run("ai-assistant-watch", connectorWatchStep, triggeredById)];
     case "hrms-leave-credit":
       return [
         await run("hrms-leave-credit", async () => {
