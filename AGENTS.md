@@ -355,7 +355,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/complaints-and-dictation.md` | complaints, image picker, dictation/Sarvam/OpenAI |
 | `docs/agents/call-and-visit-assistants.md` | call form, call-intel, visit-intel |
 | `docs/agents/voice-and-lead-scan.md` | ask-voice, MBOS dictation, lead-scan, lead-voice |
-| `docs/agents/order-approval-and-bells.md` | pending_approval, order decisions, notification apps |
+| `docs/agents/order-approval-and-bells.md` | pending_approval, order decisions, notification apps, ANY new notification (notifyEvent, the event catalogue, Who gets what) |
 | `docs/agents/payments-and-collections.md` | payment_receipts, confirm/hold/reverse, allocation, follow-up stages |
 | `docs/agents/call-log-holds-and-time.md` | held-back customers, active_in_order_system, calendarDate, clock |
 | `docs/agents/account-seats-and-reassignment.md` | sales/back-office/sales-manager seats, amDecidedAt, handover |

@@ -30,7 +30,7 @@ import type { ImpactConfirmation } from "@/lib/impact/types";
 import { getConfig } from "@/lib/config/store";
 import { addDays } from "@/lib/business-date";
 import { today } from "@/lib/recompute";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { deriveRate, exFromIncl, inclFromEx, listInclFromEx, roundToRupee } from "@/lib/engines/price-math";
 import { money } from "@/lib/format";
 import { placeKey } from "@/lib/engines/price-resolution";
@@ -1764,17 +1764,20 @@ export async function requestSpecialPrice(input: {
     });
 
     const [product] = await db.execute<{ name: string }>(sql`select name from products where id = ${input.productId}`);
-    await notifyUsers(
-      (await decidersOfPrices())
-        .filter((d) => d.id !== ctx.user.id)
-        .map((d) => ({
-          userId: d.id,
-          title: "A special price has been asked for",
-          body: `${ctx.user.name} has asked for ${customer.name} to pay a different price for ${product?.name ?? "a product"}. Reason: ${input.reason.trim()}`,
-          kind: "info",
-          href: d.href,
-        })),
-    );
+    const asked = {
+      title: "A special price has been asked for",
+      body: `${ctx.user.name} has asked for ${customer.name} to pay a different price for ${product?.name ?? "a product"}. Reason: ${input.reason.trim()}`,
+      kind: "info",
+    };
+    await notifyEvent("prices.special.requested", {
+      message: { ...asked, href: "/crm/price-lists/requests" },
+      to: {
+        deciders: (await decidersOfPrices())
+          .filter((d) => d.id !== ctx.user.id)
+          .map((d) => ({ userId: d.id, ...asked, href: d.href })),
+      },
+      actorId: ctx.user.id,
+    });
 
     refresh(input.customerId);
     return ok({ id }, "Asked. Whoever decides prices has been told.");
@@ -1907,9 +1910,8 @@ export async function decidePriceRequest(
     /* The person who asked is told, with the reason in the message rather than
      * behind a link — they have to ring the shop back and say something. */
     if (row.requestedById !== ctx.user.id) {
-      await notifyUsers([
-        {
-          userId: row.requestedById,
+      await notifyEvent("prices.special.decided", {
+        message: {
           title: input.decision === "approved" ? "A special price was approved" : "A special price was refused",
           body:
             input.decision === "approved"
@@ -1918,7 +1920,9 @@ export async function decidePriceRequest(
           kind: input.decision === "approved" ? "info" : "warn",
           href: `/crm/customers/${row.customerId}`,
         },
-      ]);
+        to: { requester: row.requestedById },
+        actorId: ctx.user.id,
+      });
     }
 
     refresh(row.customerId);

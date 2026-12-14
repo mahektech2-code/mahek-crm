@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { requireCapability } from "@/lib/access-control";
 import { requirePriceDesk } from "@/lib/services/price-desk";
 import { audit } from "@/lib/services/price-write";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { money } from "@/lib/format";
 import { activeUserIds, founderHolders, shopPeople, watchLineFor, watchReport } from "@/lib/services/price-watch-service";
 import { aiSummariseWatch, type WatchSummary } from "@/lib/price-ai/watch-ai";
@@ -51,10 +51,8 @@ export async function askAboutLine(input: { lineId: string; orderDate: string; n
 
     const shop = line.customerId ? await shopPeople(line.customerId) : null;
     const taker = personOf(line);
-    const recipients = await activeUserIds([
-      ...(shop?.userIds ?? []),
-      ...(taker.key.startsWith("user:") ? [taker.key.slice(5)] : []),
-    ]);
+    const takerId = taker.key.startsWith("user:") ? taker.key.slice(5) : null;
+    const recipients = await activeUserIds([...(shop?.userIds ?? []), ...(takerId ? [takerId] : [])]);
     const others = recipients.filter((u) => u !== ctx.user.id);
     if (!others.length) {
       return err("Nobody with an account answers for this shop or took this line, so there is nobody to ask.", "validation");
@@ -74,15 +72,19 @@ export async function askAboutLine(input: { lineId: string; orderDate: string; n
         after: { customerId: line.customerId, productId: line.productId, billedExPaise: line.billedExPaise, listExPaise: line.listExPaise, told: others, note: note ?? null },
       });
     });
-    await notifyUsers(
-      others.map((userId) => ({
-        userId,
+    await notifyEvent("prices.watch.asked", {
+      message: {
         kind: "warn",
         title: `Billed below the book: ${line.customerName}`,
         body,
         href: line.customerId ? `/crm/customers/${line.customerId}` : "/accounts/price-lists/watch",
-      })),
-    );
+      },
+      to: {
+        shopPeople: others.filter((u) => u !== takerId),
+        taker: others.filter((u) => u === takerId),
+      },
+      actorId: ctx.user.id,
+    });
     return ok({ told: others.length }, others.length === 1 ? "Asked. One person has been told." : `Asked. ${others.length} people have been told.`);
   } catch (e) {
     return fromThrown(e);
@@ -123,9 +125,11 @@ export async function sendToFounder(input: {
         after: { from: parsed.data.from, to: parsed.data.to, groupKey: group?.key ?? null, told: founders, note: note ?? null },
       });
     });
-    await notifyUsers(
-      founders.map((userId) => ({ userId, kind: "warn", title, body: note ? `${body} ${ctx.user.name}: ${note}` : `${body} Sent by ${ctx.user.name}.`, href })),
-    );
+    await notifyEvent("prices.watch.sent_to_founder", {
+      message: { kind: "warn", title, body: note ? `${body} ${ctx.user.name}: ${note}` : `${body} Sent by ${ctx.user.name}.`, href },
+      to: { founders },
+      actorId: ctx.user.id,
+    });
     return ok({ told: founders.length }, "Sent to the founder.");
   } catch (e) {
     return fromThrown(e);

@@ -71,7 +71,8 @@ import { markDispatched, scanGateFor, scannedOnAllocation } from "../dispatch";
 import { dropLineStickers, releaseSticker } from "../dispatch-stickers";
 import { unitEvent } from "../units";
 import { erpDispatchHref, erpLabelsHref, erpTraceHref, orderTraceCode } from "../trace-links";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
+import type { EventKey, SlotOf } from "@/lib/notification-events";
 import {
   billingOf,
   dispatchOf,
@@ -666,10 +667,18 @@ async function holdersOf(power: string): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-async function tell(userIds: (string | null | undefined)[], title: string, body: string, href: string, kind: "info" | "warn" = "info") {
+/** One event, the record's people in one slot; who is told beyond them is the Admin Console's. */
+async function tell<K extends EventKey>(
+  key: K,
+  slot: SlotOf<K>,
+  userIds: (string | null | undefined)[],
+  title: string,
+  body: string,
+  href: string,
+  kind: "info" | "warn" = "info",
+) {
   const ids = [...new Set(userIds.filter((x): x is string => !!x))];
-  if (!ids.length) return;
-  await notifyUsers(ids.map((userId) => ({ userId, title, body, href, kind }))).catch(() => undefined);
+  await notifyEvent(key, { message: { title, body, href, kind }, to: { [slot]: ids } as never }).catch(() => undefined);
 }
 
 /**
@@ -710,7 +719,7 @@ async function reopenInvoiceCheck(ctx: ErpContext, orderNo: number, before: Invo
       .where(inArray(erpOrderDetails.orderId, billed.map((l) => l.o.id)));
     await addReview(tx, ctx, orderNo, "invoice", was === "Rejected" ? "submitted" : "reset", `Changed: ${changed.join(", ")}`, invoiceSnapshot(order) as unknown as Record<string, unknown>);
   });
-  await tell(await holdersOf("checkInvoices"), `Invoice to check again · order ${orderNo}`, `${billed[0].billing.name}: ${changed.join(", ")}.`, erpLink("invoiceCheck", {}));
+  await tell("erp.invoice.check_again", "checkers", await holdersOf("checkInvoices"), `Invoice to check again · order ${orderNo}`, `${billed[0].billing.name}: ${changed.join(", ")}.`, erpLink("invoiceCheck", {}));
 }
 
 /* ============================================================== forms */
@@ -1734,7 +1743,7 @@ async function tellReadyToBill(ids: string[]) {
   }
   if (!ready.length) return;
   const to = await holdersOf("requestBill");
-  for (const l of ready) await tell(to, `Ready to bill · order ${l.o.orderNo}`, `${l.billing.name}: the material is Ready. Request its bill from Accounts.`, erpLink("toBill", {}));
+  for (const l of ready) await tell("erp.order.ready_to_bill", "requesters", to, `Ready to bill · order ${l.o.orderNo}`, `${l.billing.name}: the material is Ready. Request its bill from Accounts.`, erpLink("toBill", {}));
 }
 
 /**
@@ -1889,7 +1898,7 @@ async function doCorrectOrder(ctx: ErpContext, id: string, values: Record<string
     await addReview(tx, ctx, no, "order", "correction", reason);
   });
   await erpAudit(ctx, "erp.order.correction", "erp_order", String(no), null, { reason });
-  await tell([live[0].o.createdById], `Order ${no} needs correcting`, `${live[0].billing.name}: ${reason}`, erpLink("verifyOrders", {}), "warn");
+  await tell("erp.order.needs_correcting", "creator", [live[0].o.createdById], `Order ${no} needs correcting`, `${live[0].billing.name}: ${reason}`, erpLink("verifyOrders", {}), "warn");
   return okVoid(`Order ${no} sent back for correction`);
 }
 
@@ -2014,7 +2023,7 @@ async function doInvoiceFile(ctx: ErpContext, id: string, values: Record<string,
   });
   if (!bound) return fieldErr("file", "That file could not be attached — upload it again.");
   await erpAudit(ctx, "erp.order.invoiceFile", "erp_order", String(no), had ? { file: had.id } : null, { file: fileId });
-  if (reopen) await tell(await holdersOf("checkInvoices"), `Invoice to check again · order ${no}`, `${billed[0].billing.name}: the invoice PDF was replaced.`, erpLink("invoiceCheck", {}));
+  if (reopen) await tell("erp.invoice.check_again", "checkers", await holdersOf("checkInvoices"), `Invoice to check again · order ${no}`, `${billed[0].billing.name}: the invoice PDF was replaced.`, erpLink("invoiceCheck", {}));
   await syncOrderTracking([no], { userId: ctx.user.id });
   return okVoid(`Invoice PDF ${had ? "replaced" : "added"} · order ${no}${reopen ? " · back with the invoice checker" : ""}`);
 }
@@ -2120,7 +2129,7 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
   await erpAudit(ctx, "erp.order.bill", "erp_order", live.map((l) => l.o.id).join(","), null, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos }, opts.requests?.app);
   await syncBookOrders(nos);
   const which = `order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`;
-  await tell(await holdersOf("checkInvoices"), `Invoice to check · ${which}`, `${party.name}: invoice ${inv.no}, ${plural(live.length)}${sharedWith(holders)}.`, erpLink("invoiceCheck", {}));
+  await tell("erp.invoice.to_check", "checkers", await holdersOf("checkInvoices"), `Invoice to check · ${which}`, `${party.name}: invoice ${inv.no}, ${plural(live.length)}${sharedWith(holders)}.`, erpLink("invoiceCheck", {}));
   return okVoid(`${nos.length === 1 ? "Order" : "Orders"} ${nos.join(", ")} billed · invoice ${inv.no}${sharedWith(holders)}`);
 }
 
@@ -2258,7 +2267,7 @@ async function recordTallyBill(user: ErpContext["user"], rows: { id: string }[],
 async function tellBilled(rows: { requestedById: string | null; orderNo: number }[], invoiceNo: string) {
   const asked = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
   const nos = rows.map((r) => r.orderNo);
-  await tell(asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${invoiceNo}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
+  await tell("erp.bill.billed", "requesters", asked, `Billed in Tally · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts confirmed invoice ${invoiceNo}. It goes to the invoice check next.`, erpLink("invoiceCheck", {}));
 }
 
 /** The requests are open and nobody else is making them — asked by Confirm, Check Tally and a person's answer alike. */
@@ -2358,6 +2367,7 @@ async function doRequestBill(ctx: ErpContext, ids: string[], values: Record<stri
     await erpAudit(ctx, "erp.order.requestBill", "erp_order_no", made.join(","), null, { note });
     const told = asked.filter((a) => made.includes(a.no));
     await tellAccountsBillers(
+      "erp.bill.requested",
       `Bill to make in Tally · ${told.length === 1 ? `order ${told[0].no}` : `${told.length} orders`}`,
       `${[...new Set(told.map((a) => a.party))].join(", ")}${note ? ` — “${note}”` : ""}`,
     );
@@ -2389,7 +2399,7 @@ async function doWithdrawBill(ctx: ErpContext, ids: string[]) {
   }
   if (!back.length) return err(`Not withdrawn: ${refused.join("; ")}.`, "rule_violation");
   await erpAudit(ctx, "erp.order.withdrawBill", "erp_order_no", back.join(","));
-  await tellAccountsBillers(`Bill request withdrawn · order${back.length === 1 ? "" : "s"} ${back.join(", ")}`, "The factory took it back; there is nothing to make in Tally for it.");
+  await tellAccountsBillers("erp.bill.withdrawn", `Bill request withdrawn · order${back.length === 1 ? "" : "s"} ${back.join(", ")}`, "The factory took it back; there is nothing to make in Tally for it.");
   const said = `Bill request withdrawn · order${back.length === 1 ? "" : "s"} ${back.join(", ")}`;
   return okVoid(refused.length ? `${said}. Not withdrawn: ${refused.join("; ")}.` : said);
 }
@@ -2403,8 +2413,8 @@ async function accountsBillers(): Promise<string[]> {
   return out;
 }
 
-async function tellAccountsBillers(title: string, body: string, kind: "info" | "warn" = "info") {
-  await tell(await accountsBillers().catch(() => []), title, body, "/accounts/tally-bills", kind);
+async function tellAccountsBillers(key: "erp.bill.requested" | "erp.bill.withdrawn" | "erp.bill.undone", title: string, body: string, kind: "info" | "warn" = "info") {
+  await tell(key, "billers", await accountsBillers().catch(() => []), title, body, "/accounts/tally-bills", kind);
 }
 
 /* ----------------------------------------- Accounts' side of the request */
@@ -2710,7 +2720,7 @@ export async function sendBackBills(user: ErpContext["user"], requestIds: string
   const nos = rows.map((r) => r.orderNo);
   await erpAudit(accountsCtx(user), "erp.order.sendBackBill", "erp_order_no", nos.join(","), null, { reason: why }, "accounts");
   const to = [...new Set(rows.map((r) => r.requestedById).filter((x): x is string => !!x))];
-  await tell(to, `Bill sent back · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts: “${why}”. Fix it and request the bill again.`, erpLink("toBill", {}), "warn");
+  await tell("erp.bill.sent_back", "requesters", to, `Bill sent back · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`, `Accounts: “${why}”. Fix it and request the bill again.`, erpLink("toBill", {}), "warn");
   return okVoid(`Sent back to the factory · order${nos.length === 1 ? "" : "s"} ${nos.join(", ")}`);
 }
 
@@ -2744,6 +2754,7 @@ async function doUnbill(ctx: ErpContext, ids: string[]) {
     .returning({ orderNo: erpBillRequests.orderNo, bill: erpBillRequests.tallyBillNo });
   if (reopened.length)
     await tellAccountsBillers(
+      "erp.bill.undone",
       `Billing undone · order${reopened.length === 1 ? "" : "s"} ${reopened.map((r) => r.orderNo).join(", ")}`,
       `The ERP took ${reopened.map((r) => r.bill ?? "the bill").join(", ")} back out of billing. Cancel it in Tally or confirm it again.`,
       "warn",
@@ -2831,6 +2842,8 @@ async function doRejectInvoice(ctx: ErpContext, id: string, values: Record<strin
   });
   await erpAudit(ctx, "erp.invoice.reject", "erp_order", String(got.no), null, { reason });
   await tell(
+    "erp.invoice.rejected",
+    "billers",
     got.billed.map((l) => l.billedById),
     `Invoice rejected · order ${got.no}`,
     `${got.billed[0].billing.name}, invoice ${got.billed[0].o.tallyBillNo ?? ""}: ${reason}`,

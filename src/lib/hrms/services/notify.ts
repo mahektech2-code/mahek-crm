@@ -2,7 +2,9 @@ import "server-only";
 import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, employeeReporting, hrmsUserPowers, users } from "@/db/schema";
-import { notifyUsers, type NotifyEntry, type NotifyMessage } from "@/lib/notify";
+import type { NotifyMessage } from "@/lib/notify";
+import { notifyEvent, type EventInput } from "@/lib/notify-event";
+import type { EventKey, SlotOf } from "@/lib/notification-events";
 import type { HrmsPower } from "../powers";
 
 /* ---------------------------------------------------------------------------
@@ -71,24 +73,39 @@ export async function hrmsUserIds(): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-/** A bell must never fail the write it announces: the record is saved, the bell is a courtesy. */
-export async function tell(entries: NotifyEntry[]): Promise<void> {
-  if (!entries.length) return;
+/**
+ * A bell must never fail the write it announces: the record is saved, the bell
+ * is a courtesy. It fires with an empty slot too — the Admin Console may have
+ * added people the record does not name.
+ */
+export async function tell<K extends EventKey>(key: K, input: EventInput<K>): Promise<void> {
   try {
-    await notifyUsers(entries);
+    await notifyEvent(key, input);
   } catch (e) {
     console.error("hrms: notification failed", e);
   }
 }
 
 /** Tell the accounts of some employees, never the person who did it. */
-export async function tellEmployees(actorUserId: string, employeeIds: (string | null | undefined)[], entry: NotifyMessage): Promise<void> {
+export async function tellEmployees<K extends EventKey>(
+  key: K,
+  slot: SlotOf<K>,
+  actorUserId: string,
+  employeeIds: (string | null | undefined)[],
+  entry: NotifyMessage,
+): Promise<void> {
   const to = (await usersOfEmployees(employeeIds)).filter((u) => u !== actorUserId);
-  await tell(to.map((userId) => ({ ...entry, userId })));
+  await tell(key, { message: entry, to: { [slot]: to } as never, actorId: actorUserId });
 }
 
 /** Tell everybody who holds a power, never the person who did it. */
-export async function tellPowerHolders(actorUserId: string, power: HrmsPower, entry: NotifyMessage): Promise<void> {
+export async function tellPowerHolders<K extends EventKey>(
+  key: K,
+  slot: SlotOf<K>,
+  actorUserId: string,
+  power: HrmsPower,
+  entry: NotifyMessage,
+): Promise<void> {
   const to = (await powerHolderUserIds(power)).filter((u) => u !== actorUserId);
-  await tell(to.map((userId) => ({ ...entry, userId })));
+  await tell(key, { message: entry, to: { [slot]: to } as never, actorId: actorUserId });
 }

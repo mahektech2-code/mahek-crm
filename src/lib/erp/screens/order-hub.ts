@@ -9,7 +9,7 @@ import type { ErpContext } from "../access";
 import { erpLink } from "../registry";
 import { erpAudit, text, type ScreenModule } from "../server";
 import type { ActionSpec, ColSpec, FieldSpec, ListRow, PromptSpec, RowField } from "../ui";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { newFormIn } from "../lazy-forms";
 import { cancelIntake, intakeById, releaseIntake } from "../order-hub";
 import {
@@ -595,15 +595,16 @@ export const mrpHoldScreen: ScreenModule = {
 };
 
 /** Who took the order, to be told what the MRP check did with it: the order's author, or the TO's taker. */
-async function tellTaker(orderNo: number, byUserId: string, title: string, body: string): Promise<void> {
+async function tellTaker(key: "erp.order.mrp_hold" | "erp.order.mrp_released", orderNo: number, byUserId: string, title: string, body: string): Promise<void> {
   const [t] = (await db.execute(sql`
     select coalesce(i.taken_by_id, o.created_by_id) as "userId", i.origin
       from erp_orders o left join erp_order_intakes i on i.id = o.intake_id
      where o.order_no = ${orderNo} order by o.created_at limit 1
   `)) as unknown as { userId: string | null; origin: string | null }[];
-  if (!t?.userId || t.userId === byUserId) return;
-  const where = t.origin === "mbos" ? { mbosHref: "/orders" } : { href: t.origin === "crm" ? "/crm/my-orders" : erpLink("orders", { fl: `Order ${orderNo}` }) };
-  await notifyUsers([{ userId: t.userId, title, body, kind: "info", ...where }]).catch(() => undefined);
+  if (!t) return;
+  const where = t?.origin === "mbos" ? { mbosHref: "/orders" } : { href: t.origin === "crm" ? "/crm/my-orders" : erpLink("orders", { fl: `Order ${orderNo}` }) };
+  const taker = t.userId && t.userId !== byUserId ? t.userId : null;
+  await notifyEvent(key, { message: { title, body, kind: "info", ...where }, to: { taker }, actorId: byUserId }).catch(() => undefined);
 }
 
 /**
@@ -646,7 +647,7 @@ export async function holdOrder(
   const { syncBookOrders } = await import("../book");
   await syncBookOrders([orderNo]);
   if (department === "production")
-    await tellTaker(orderNo, userId, `Order ${orderNo} on hold · MRP check`, `${productionReason(reason)}${note ? ` - ${note}` : ""}. It goes to Under Process once the Production Head releases it.`);
+    await tellTaker("erp.order.mrp_hold", orderNo, userId, `Order ${orderNo} on hold · MRP check`, `${productionReason(reason)}${note ? ` - ${note}` : ""}. It goes to Under Process once the Production Head releases it.`);
   return okVoid(`Order ${orderNo} is on hold · ${DEPARTMENT_LABEL[department]}`);
 }
 
@@ -678,7 +679,7 @@ export async function releaseOrderHold(userId: string, orderNo: number, departme
   const { syncBookOrders } = await import("../book");
   await syncBookOrders([orderNo]);
   if (department === "production") {
-    await tellTaker(orderNo, userId, `Order ${orderNo} released · Under Process`, `The Production Head released the hold${resolution ? `: ${resolution}` : ""}. It is in Under Process.`);
+    await tellTaker("erp.order.mrp_released", orderNo, userId, `Order ${orderNo} released · Under Process`, `The Production Head released the hold${resolution ? `: ${resolution}` : ""}. It is in Under Process.`);
     return okVoid(`Order ${orderNo} released and cleared · it is in Under Process`);
   }
   return okVoid(`Order ${orderNo} released · ${RELEASE_TO[department]}`);

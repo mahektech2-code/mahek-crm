@@ -3,7 +3,8 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, customers, leadDeadRequests, leadStageTransitions, notifications, users } from "@/db/schema";
+import { auditLog, customers, leadDeadRequests, leadStageTransitions, users } from "@/db/schema";
+import { notifyEvent } from "@/lib/notify-event";
 import { liftLeadTombstones } from "./lead-tombstone";
 import { DEAD_PENDING_REFUSAL, DEAD_REFUSAL } from "../lead-dead";
 import { getConfig } from "../config/store";
@@ -328,16 +329,20 @@ export async function reopenLostLead(
         }${acting ? ` · on behalf of ${acting.ownerName}, who has left` : ""}`,
       });
 
-      if (nextOwnerId !== input.actor.userId) {
-        await tx.insert(notifications).values({
-          id: `ntf_${randomUUID().slice(0, 12)}`,
-          userId: nextOwnerId,
-          title: `${row.name} was reopened`,
-          body: `${row.name} is back at ${stageLabel(target.stage)} (${reason.label}). Next: ${action}, ${input.nextAction.date}.`,
-          kind: "info",
-          href: `/crm/leads/${input.customerId}`,
-        });
-      }
+      await notifyEvent(
+        "leads.lead.reopened",
+        {
+          message: {
+            title: `${row.name} was reopened`,
+            body: `${row.name} is back at ${stageLabel(target.stage)} (${reason.label}). Next: ${action}, ${input.nextAction.date}.`,
+            kind: "info",
+            href: `/crm/leads/${input.customerId}`,
+          },
+          to: { nextActionOwner: nextOwnerId !== input.actor.userId ? nextOwnerId : null },
+          actorId: input.actor.userId,
+        },
+        { tx },
+      );
 
       await tx.insert(auditLog).values({
         id: `aud_${randomUUID().slice(0, 12)}`,

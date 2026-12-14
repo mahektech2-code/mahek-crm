@@ -4,7 +4,8 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, customers, notifications, studioWaConversations, studioWaEvents, studioWaMessages, studioWaStops, whatsappDndEvents } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
+import type { NotifyEntry } from "@/lib/notify";
 import { scopedToUsers } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
 import { whatsappServiceState } from "@/lib/services/whatsapp-switch-service";
@@ -263,7 +264,15 @@ async function optOut(tx: Tx, phone: string | null, m: NormalMessage): Promise<S
 async function tellAboutStop(stopped: Stopped | null) {
   if (!stopped) return;
   const entries = stopped.people.flatMap((p) => (p.seat ? [{ userId: p.seat, title: `${p.name} asked us to stop messaging`, body: `They replied "${stopped.word}", so they are now on WhatsApp DND.`, href: "/studio/inbox", kind: "warn" as const }] : []));
-  await notifyUsers(entries).catch((e) => console.error("[studio] stop notification failed:", e instanceof Error ? e.message : e));
+  await notifyEvent("studio.whatsapp.stopped", {
+    message: {
+      title: `${stopped.people.map((p) => p.name).join(", ")} asked us to stop messaging`,
+      body: `They replied "${stopped.word}", so they are now on WhatsApp DND.`,
+      href: "/studio/inbox",
+      kind: "warn",
+    },
+    to: { seat: entries },
+  }).catch((e) => console.error("[studio] stop notification failed:", e instanceof Error ? e.message : e));
 }
 
 /** Whether a number on no record asked us to stop, and nobody has lifted it. */
@@ -301,8 +310,8 @@ const replyFrom = (c: NormalConversation, m: NormalMessage): Reply => ({ convers
 async function tellAboutReply(reply: Reply) {
   try {
     const people = await holdersOf(db, reply.phone);
-    const told = new Map<string, { name: string; customerId: string | null }>();
-    for (const p of people) if (p.seat && !told.has(p.seat)) told.set(p.seat, { name: p.name, customerId: p.id });
+    const told = new Map<string, { name: string; customerId: string | null; slot: "seat" | "lastSender" }>();
+    for (const p of people) if (p.seat && !told.has(p.seat)) told.set(p.seat, { name: p.name, customerId: p.id, slot: "seat" });
     if (!people.length) {
       const [last] = await db
         .select({ by: studioWaMessages.sentById })
@@ -310,8 +319,9 @@ async function tellAboutReply(reply: Reply) {
         .where(and(eq(studioWaMessages.conversationId, reply.conversationId), eq(studioWaMessages.direction, "outbound"), sql`${studioWaMessages.sentById} is not null`))
         .orderBy(desc(studioWaMessages.at))
         .limit(1);
-      if (last?.by) told.set(last.by, { name: reply.contactName || reply.phone || "An unknown number", customerId: null });
+      if (last?.by) told.set(last.by, { name: reply.contactName || reply.phone || "An unknown number", customerId: null, slot: "lastSender" });
     }
+    const to: Record<"seat" | "lastSender", NotifyEntry[]> = { seat: [], lastSender: [] };
     for (const [userId, who] of told) {
       const href = (await canOpenModule(userId, "studio.inbox")) ? `/studio/inbox?c=${encodeURIComponent(reply.conversationId)}` : who.customerId ? `/crm/customers/${who.customerId}` : null;
       if (!href) continue;
@@ -321,8 +331,18 @@ async function tellAboutReply(reply: Reply) {
         .from(notifications)
         .where(and(eq(notifications.userId, userId), eq(notifications.href, href), eq(notifications.title, title), eq(notifications.read, false)))
         .limit(1);
-      if (!waiting) await notifyUsers([{ userId, title, body: reply.preview.slice(0, 200), href }]);
+      if (!waiting) to[who.slot].push({ userId, title, body: reply.preview.slice(0, 200), href });
     }
+    /* One event per reply, so anybody a rule adds hears it once, not once per account. */
+    if (to.seat.length || to.lastSender.length)
+      await notifyEvent("studio.whatsapp.replied", {
+        message: {
+          title: `${reply.contactName || reply.phone || "An unknown number"} replied on WhatsApp`,
+          body: reply.preview.slice(0, 200),
+          href: `/studio/inbox?c=${encodeURIComponent(reply.conversationId)}`,
+        },
+        to,
+      });
   } catch (e) {
     console.error("[studio] reply notification failed:", e instanceof Error ? e.message : e);
   }

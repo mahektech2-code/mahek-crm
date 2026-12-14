@@ -23,7 +23,8 @@ import {
 } from "@/db/schema";
 import { OUTCOMES_BY_TYPE, type InteractionTypeKey, type OutcomeKey } from "@/db/catalogue";
 import { resolveScope, assertCustomerInScope, assignedUserId, levelInApp } from "../access-control";
-import { notifyUsers, type NotifyEntry } from "../notify";
+import type { NotifyEntry, NotifyMessage } from "../notify";
+import { notifyEvent } from "../notify-event";
 import { ROUTE_LABEL, routeNextActions } from "../engines/next-action-routing";
 import { snapshotFor } from "./call-context-service";
 import { getConfig } from "../config/store";
@@ -1129,7 +1130,11 @@ export async function saveInteraction(
     uid && liveSeatUsers.has(uid) ? uid : null;
   /** Said to people after the commit, never inside it — a bell that could not
       be written must not undo a call that already happened. */
-  const toNotify: NotifyEntry[] = [];
+  const handedTo: NotifyEntry[] = [];
+  /** The opportunity's account owner, in their own words, and what anybody else added is told. */
+  // Cast, not annotated: it is filled inside the transaction's callback, which
+  // narrowing cannot see, and an annotated null would read as never below.
+  let opportunityNote = null as { owner: NotifyEntry | null; message: NotifyMessage } | null;
   /** What the record keeps of who the next actions were handed to. */
   const routingRecord: Array<{ action: string; to: string; note: string }> = [];
 
@@ -1493,7 +1498,7 @@ export async function saveInteraction(
               note: `${ROUTE_LABEL[g.routedTo]}, by ${shortDate(dueDate)}`,
             });
           }
-          toNotify.push({
+          handedTo.push({
             userId: g.assigneeId,
             title: "A call has handed you something to do",
             body: `${ctx.user.name} took a call from ${customer.name}${
@@ -1717,16 +1722,23 @@ export async function saveInteraction(
         updatedById: ctx.user.id,
       });
       produced.push("opportunity");
-      if (opportunityOwner !== ctx.user.id) {
-        toNotify.push({
-          userId: opportunityOwner,
-          title: "A call turned up an opportunity on your account",
-          body: `${customer.name} rang${
-            input.callReason ? ` about ${CALL_REASON_LABEL[input.callReason] ?? input.callReason}` : ""
-          } and may buy ${input.opportunity.product.trim()}. It is on your Opportunities list.`,
-          kind: "info",
-          href: "/crm/opportunities",
-        });
+      {
+        const rang = `${customer.name} rang${
+          input.callReason ? ` about ${CALL_REASON_LABEL[input.callReason] ?? input.callReason}` : ""
+        } and may buy ${input.opportunity.product.trim()}.`;
+        opportunityNote = {
+          owner:
+            opportunityOwner !== ctx.user.id
+              ? {
+                  userId: opportunityOwner,
+                  title: "A call turned up an opportunity on your account",
+                  body: `${rang} It is on your Opportunities list.`,
+                  kind: "info",
+                  href: "/crm/opportunities",
+                }
+              : null,
+          message: { title: "A call turned up an opportunity", body: rang, kind: "info", href: "/crm/opportunities" },
+        };
       }
     }
 
@@ -2090,14 +2102,34 @@ export async function saveInteraction(
    *
    * After the commit and never inside it: the call and the reminders are in the
    * ledger, and a bell that could not be written must not undo any of them.
-   * Nobody is told who took the call themselves — `toNotify` only ever holds
+   * Nobody is told who took the call themselves — the slots only ever hold
    * somebody else.
    */
-  if (toNotify.length) {
+  if (handedTo.length) {
     try {
-      await notifyUsers(toNotify);
+      await notifyEvent("customers.call.handed_on", {
+        message: {
+          title: "A call handed something on",
+          body: `${ctx.user.name} took a call from ${customer.name} and handed part of what it owes to somebody else.`,
+          kind: "info",
+          href: `/crm/customers/${customer.id}`,
+        },
+        to: { assignees: handedTo },
+        actorId: ctx.user.id,
+      });
     } catch {
       /* The reminder is on their list either way. */
+    }
+  }
+  if (opportunityNote) {
+    try {
+      await notifyEvent("customers.call.opportunity", {
+        message: opportunityNote.message,
+        to: { accountOwner: opportunityNote.owner },
+        actorId: ctx.user.id,
+      });
+    } catch {
+      /* The opportunity is on the list either way. */
     }
   }
 

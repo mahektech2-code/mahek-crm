@@ -9,7 +9,7 @@ import { requireUser } from "@/lib/auth";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
 import { listUserApps } from "@/lib/access";
-import { notifyUsers, type NotifyEntry } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, ok, type Result } from "@/lib/result";
 import { bindAttachments } from "@/lib/services/attachment-service";
@@ -196,14 +196,18 @@ export async function createTask(input: CreateTaskInput): Promise<Result<{ ids: 
   }
 
   const others = rows.filter((r) => r.assigneeId !== user.id);
-  await notifyUsers(
-    others.map((r) => ({
-      userId: r.assigneeId,
-      title: r.meantFor !== r.assigneeId ? `New task for ${first(names.get(r.meantFor) ?? "them")} — you're covering` : `New task from ${first(user.name)}`,
-      body: `${title}${r.proofRequired ? " — a screenshot is needed to close it" : ""}`,
-      href: taskHref(r),
-    })),
-  );
+  await notifyEvent("tasks.task.given", {
+    message: { title: `New task from ${first(user.name)}`, body: title, href: others.length === 1 ? taskHref(others[0]) : "/tasks/all" },
+    to: {
+      assignee: others.map((r) => ({
+        userId: r.assigneeId,
+        title: r.meantFor !== r.assigneeId ? `New task for ${first(names.get(r.meantFor) ?? "them")} — you're covering` : `New task from ${first(user.name)}`,
+        body: `${title}${r.proofRequired ? " — a screenshot is needed to close it" : ""}`,
+        href: taskHref(r),
+      })),
+    },
+    actorId: user.id,
+  });
   refresh();
   return ok({ ids: rows.map((r) => r.id) }, others.length === 0 ? "Task added" : others.length === 1 ? "Task given" : `Given to ${others.length} people`);
 }
@@ -283,7 +287,11 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<Result> 
 
   /* Asking for proof on somebody else's task changes what they must do. */
   if (patch.proofRequired === true && t.assigneeId !== user.id && !t.proofRequired) {
-    await notifyUsers([{ userId: t.assigneeId, title: `${first(user.name)} needs a screenshot to close a task`, body: t.title, href: taskHref(t) }]);
+    await notifyEvent("tasks.task.proof_asked", {
+      message: { title: `${first(user.name)} needs a screenshot to close a task`, body: t.title, href: taskHref(t) },
+      to: { assignee: t.assigneeId },
+      actorId: user.id,
+    });
   }
   refresh();
   return ok(undefined, "Saved");
@@ -314,8 +322,12 @@ export async function addTaskNote(id: string, body: string): Promise<Result> {
   if (!d) return err("That task is not there any more.", "not_found");
   if (!d.can.note) return err("You can't add notes to this task.", "not_permitted");
   await event(id, user.id, "note", text.slice(0, NOTE_MAX));
-  const tell = [...new Set([d.task.assigneeId, d.task.createdById])].filter((u) => u !== user.id);
-  await notifyUsers(tell.map((u) => ({ userId: u, title: `${first(user.name)} added a note`, body: `${d.task.title}: ${text.slice(0, 140)}`, href: taskHref(d.task) })));
+  const notMe = (u: string) => (u !== user.id ? u : null);
+  await notifyEvent("tasks.task.note_added", {
+    message: { title: `${first(user.name)} added a note`, body: `${d.task.title}: ${text.slice(0, 140)}`, href: taskHref(d.task) },
+    to: { assignee: notMe(d.task.assigneeId), giver: notMe(d.task.createdById) },
+    actorId: user.id,
+  });
   refresh();
   return ok(undefined, "Note added");
 }
@@ -384,10 +396,17 @@ export async function closeTask(id: string, input: CloseTaskInput): Promise<Resu
   }
   await audit(user.id, "task.closed", id, { remark, proofs: proofs.length });
 
-  const tell: NotifyEntry[] = [];
-  if (d.task.createdById !== user.id) tell.push({ userId: d.task.createdById, title: `${first(user.name)} closed a task you gave`, body: remark ? `${d.task.title} — “${remark.slice(0, 140)}”` : d.task.title, href: taskHref(d.task) });
-  if (d.task.assigneeId !== user.id && d.task.assigneeId !== d.task.createdById) tell.push({ userId: d.task.assigneeId, title: `${first(user.name)} closed your task`, body: d.task.title, href: taskHref(d.task) });
-  await notifyUsers(tell);
+  const closedBody = remark ? `${d.task.title} — “${remark.slice(0, 140)}”` : d.task.title;
+  await notifyEvent("tasks.task.closed", {
+    message: { title: `${first(user.name)} closed a task`, body: closedBody, href: taskHref(d.task) },
+    to: {
+      giver: d.task.createdById !== user.id && { userId: d.task.createdById, title: `${first(user.name)} closed a task you gave`, body: closedBody, href: taskHref(d.task) },
+      assignee:
+        d.task.assigneeId !== user.id &&
+        d.task.assigneeId !== d.task.createdById && { userId: d.task.assigneeId, title: `${first(user.name)} closed your task`, body: d.task.title, href: taskHref(d.task) },
+    },
+    actorId: user.id,
+  });
   refresh();
   return ok(undefined, "Closed");
 }
@@ -404,7 +423,11 @@ export async function reopenTask(id: string): Promise<Result> {
     .where(and(eq(tasks.id, id), eq(tasks.status, "done")));
   await event(id, user.id, "reopened", "Reopened it.");
   await audit(user.id, "task.reopened", id, {});
-  if (d.task.assigneeId !== user.id) await notifyUsers([{ userId: d.task.assigneeId, title: `${first(user.name)} reopened a task`, body: d.task.title, href: taskHref(d.task) }]);
+  await notifyEvent("tasks.task.reopened", {
+    message: { title: `${first(user.name)} reopened a task`, body: d.task.title, href: taskHref(d.task) },
+    to: { assignee: d.task.assigneeId !== user.id && d.task.assigneeId },
+    actorId: user.id,
+  });
   refresh();
   return ok(undefined, "Reopened");
 }
@@ -420,7 +443,11 @@ export async function deleteTask(id: string, confirmation?: ImpactConfirmation |
   await audit(user.id, "task.deleted", id, { title: d.task.title, assigneeId: d.task.assigneeId });
   await db.delete(tasks).where(eq(tasks.id, id));
   if (d.task.assigneeId !== user.id && d.task.status !== "done") {
-    await notifyUsers([{ userId: d.task.assigneeId, title: `${first(user.name)} took back a task`, body: d.task.title, href: taskHref(d.task) }]);
+    await notifyEvent("tasks.task.taken_back", {
+      message: { title: `${first(user.name)} took back a task`, body: d.task.title, href: taskHref(d.task) },
+      to: { assignee: d.task.assigneeId },
+      actorId: user.id,
+    });
   }
   refresh();
   return ok(undefined, "Deleted");
@@ -471,12 +498,14 @@ export async function transferTask(id: string, input: { toId: string; reason: st
     });
     await event(id, user.id, "moved", `Moved it from ${first(t.assigneeName)} to ${first(toName)}${reason ? `: ${reason}` : "."}`);
     await audit(user.id, "task.moved", id, { from: t.assigneeId, to: input.toId, reason });
-    await notifyUsers(
-      [
-        { userId: input.toId, title: `${first(user.name)} gave you a task`, body: `${t.title}${reason ? ` — ${reason}` : ""}`, href: taskHref(t) },
-        { userId: t.assigneeId, title: `${first(user.name)} moved your task to ${first(toName)}`, body: t.title, href: "/tasks/transfers" },
-      ].filter((n) => n.userId !== user.id),
-    );
+    await notifyEvent("tasks.task.moved", {
+      message: { title: `${first(user.name)} moved a task to ${first(toName)}`, body: `${t.title}${reason ? ` — ${reason}` : ""}`, href: taskHref(t) },
+      to: {
+        newAssignee: input.toId !== user.id && { userId: input.toId, title: `${first(user.name)} gave you a task`, body: `${t.title}${reason ? ` — ${reason}` : ""}`, href: taskHref(t) },
+        previousAssignee: t.assigneeId !== user.id && { userId: t.assigneeId, title: `${first(user.name)} moved your task to ${first(toName)}`, body: t.title, href: "/tasks/transfers" },
+      },
+      actorId: user.id,
+    });
     refresh();
     return ok({ route }, `Moved to ${first(toName)}`);
   }
@@ -488,9 +517,13 @@ export async function transferTask(id: string, input: { toId: string; reason: st
   }
   await event(id, user.id, "transfer_requested", `Asked ${first(toName)} to take it over: ${reason}`);
   await audit(user.id, "task.transfer.requested", id, { to: input.toId, reason });
-  await notifyUsers([
-    { userId: input.toId, title: `${first(user.name)} wants to hand you a task`, body: `${t.title} — “${reason}”. Review it, then accept or reject.`, href: `/tasks/transfers?task=${id}`, kind: "warn" },
-  ]);
+  await notifyEvent("tasks.transfer.requested", {
+    message: { title: `${first(user.name)} offered a task to ${first(toName)}`, body: `${t.title} — “${reason}”.`, href: `/tasks/transfers?task=${id}`, kind: "warn" },
+    to: {
+      recipient: { userId: input.toId, title: `${first(user.name)} wants to hand you a task`, body: `${t.title} — “${reason}”. Review it, then accept or reject.`, href: `/tasks/transfers?task=${id}`, kind: "warn" },
+    },
+    actorId: user.id,
+  });
   refresh();
   return ok({ route }, `Sent to ${first(toName)}. It stays yours until they accept.`);
 }
@@ -513,7 +546,13 @@ export async function decideTransfer(taskId: string, input: { accept: boolean; n
     if (!done.length) return err("That offer is not there any more.", "conflict");
     await event(taskId, user.id, "transfer_rejected", `Rejected it: ${note}`);
     await audit(user.id, "task.transfer.rejected", taskId, { note });
-    await notifyUsers([{ userId: tr.requestedById, title: `${first(user.name)} rejected your task`, body: `${t.title} — “${note}”. It stays with ${tr.requestedById === tr.fromId ? "you" : first(tr.fromName)}.`, href: taskHref(t), kind: "warn" }]);
+    await notifyEvent("tasks.transfer.rejected", {
+      message: { title: `${first(user.name)} rejected a task handed to them`, body: `${t.title} — “${note}”. It stays with ${first(tr.fromName)}.`, href: taskHref(t), kind: "warn" },
+      to: {
+        requester: { userId: tr.requestedById, title: `${first(user.name)} rejected your task`, body: `${t.title} — “${note}”. It stays with ${tr.requestedById === tr.fromId ? "you" : first(tr.fromName)}.`, href: taskHref(t), kind: "warn" },
+      },
+      actorId: user.id,
+    });
     refresh();
     return ok(undefined, `Rejected — it stays with ${first(tr.fromName)}`);
   }
@@ -548,9 +587,16 @@ export async function decideTransfer(taskId: string, input: { accept: boolean; n
   }
   await event(taskId, user.id, "transfer_accepted", `Accepted it from ${first(tr.fromName)}.`);
   await audit(user.id, "task.transfer.accepted", taskId, { from: tr.fromId });
-  const tell: NotifyEntry[] = [{ userId: tr.requestedById, title: `${first(user.name)} accepted your task`, body: t.title, href: "/tasks/transfers" }];
-  if (t.createdById !== tr.requestedById && t.createdById !== user.id) tell.push({ userId: t.createdById, title: `${first(user.name)} now holds a task you gave`, body: `${t.title} — handed over by ${first(tr.fromName)}`, href: taskHref(t) });
-  await notifyUsers(tell);
+  await notifyEvent("tasks.transfer.accepted", {
+    message: { title: `${first(user.name)} accepted a task`, body: `${t.title} — handed over by ${first(tr.fromName)}`, href: taskHref(t) },
+    to: {
+      requester: { userId: tr.requestedById, title: `${first(user.name)} accepted your task`, body: t.title, href: "/tasks/transfers" },
+      giver:
+        t.createdById !== tr.requestedById &&
+        t.createdById !== user.id && { userId: t.createdById, title: `${first(user.name)} now holds a task you gave`, body: `${t.title} — handed over by ${first(tr.fromName)}`, href: taskHref(t) },
+    },
+    actorId: user.id,
+  });
   refresh();
   return ok(undefined, "It is yours now");
 }
@@ -568,7 +614,11 @@ export async function withdrawTransfer(taskId: string): Promise<Result> {
   if (!done.length) return err("They answered a moment ago.", "conflict");
   await event(taskId, user.id, "transfer_withdrawn", `Withdrew the request to ${first(t.transfer.toName)}.`);
   await audit(user.id, "task.transfer.withdrawn", taskId, { to: t.transfer.toId });
-  await notifyUsers([{ userId: t.transfer.toId, title: `${first(user.name)} withdrew a task they offered you`, body: t.title, href: "/tasks/transfers" }]);
+  await notifyEvent("tasks.transfer.withdrawn", {
+    message: { title: `${first(user.name)} withdrew a task they offered to ${first(t.transfer.toName)}`, body: t.title, href: "/tasks/transfers" },
+    to: { recipient: { userId: t.transfer.toId, title: `${first(user.name)} withdrew a task they offered you`, body: t.title, href: "/tasks/transfers" } },
+    actorId: user.id,
+  });
   refresh();
   return ok(undefined, "Withdrawn");
 }
@@ -706,15 +756,20 @@ export async function nudgePerson(personId: string): Promise<Result> {
     .limit(50);
   if (!late.length) return err(manages ? "Nothing of theirs is late." : "Nothing you gave them is late.", manages ? undefined : "not_permitted");
   const oldest = late[0];
-  await notifyUsers([
-    {
-      userId: personId,
-      title: `${first(user.name)} nudged you: ${late.length} late task${late.length === 1 ? "" : "s"}`,
-      body: `Oldest: ${oldest.title}`,
-      kind: "warn",
-      href: late.length === 1 ? taskHref({ id: oldest.id, app: oldest.app }) : "/tasks/all",
+  const lateHref = late.length === 1 ? taskHref({ id: oldest.id, app: oldest.app }) : "/tasks/all";
+  await notifyEvent("tasks.task.nudged", {
+    message: { title: `${first(user.name)} nudged somebody about ${late.length} late task${late.length === 1 ? "" : "s"}`, body: `Oldest: ${oldest.title}`, kind: "warn", href: lateHref },
+    to: {
+      person: {
+        userId: personId,
+        title: `${first(user.name)} nudged you: ${late.length} late task${late.length === 1 ? "" : "s"}`,
+        body: `Oldest: ${oldest.title}`,
+        kind: "warn",
+        href: lateHref,
+      },
     },
-  ]);
+    actorId: user.id,
+  });
   await db.insert(auditLog).values({ id: newId("aud"), actorId: user.id, action: "task.nudged", entityType: "user", entityId: personId, afterState: { late: late.length } as never });
   return ok(undefined, "Nudged — they have been told.");
 }

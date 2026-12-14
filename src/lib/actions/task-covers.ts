@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { taskCoverPicks, taskCoverRules, taskCovers, users } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { listUserModules } from "@/lib/access";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, ok, okVoid, type Result } from "@/lib/result";
 import { TASK_APP_LABEL, APP_TASKS_PATH, type FieldProblem, type TaskApp } from "@/lib/tasks/rules";
@@ -271,7 +271,12 @@ export async function saveCover(input: CoverInputWire & { id?: string | null }):
   if (!existing) {
     await coverLog(id, user.id, `${first(user.name)} set up the cover${input.hrmsLeaveId ? " from the approved leave" : ""} — ${COVER_REASON_LABEL[input.reason as CoverReason].toLowerCase()}, ${spanWords(input.startsOn, input.endsOn)}.`, "task_cover.created");
     if (input.startsOn <= day) moved = (await startCover(id, user.id)).moved;
-    else await notifyUsers([{ userId: input.awayId, title: "Your work will be covered", body: `From ${spanWords(input.startsOn, input.endsOn)}, set up by ${first(user.name)}.`, href: `/tasks/team/covers/${id}` }]);
+    else
+      await notifyEvent("tasks.cover.scheduled", {
+        message: { title: `${first(awayName)}'s work will be covered`, body: `From ${spanWords(input.startsOn, input.endsOn)}, set up by ${first(user.name)}.`, href: `/tasks/team/covers/${id}` },
+        to: { away: { userId: input.awayId, title: "Your work will be covered", body: `From ${spanWords(input.startsOn, input.endsOn)}, set up by ${first(user.name)}.`, href: `/tasks/team/covers/${id}` } },
+        actorId: user.id,
+      });
   } else {
     await coverLog(id, user.id, `${first(user.name)} changed the cover — now ${spanWords(input.startsOn, input.endsOn)}.`, "task_cover.changed");
     if (existing.status === "active") {

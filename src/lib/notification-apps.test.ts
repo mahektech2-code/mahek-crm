@@ -75,6 +75,9 @@ test("every direct insert into notifications names where it goes", () => {
   const missing: string[] = [];
   for (const file of walk("src")) {
     if (file.endsWith(join("db", "seed.ts"))) continue;
+    /* The one writer left: its rows are built from typed entries by `rowsOf`, and
+       every other write goes through it (catalogue.test.ts holds that). */
+    if (file.endsWith(join("lib", "notify.ts"))) continue;
     const lines = readFileSync(file, "utf8").split("\n");
     lines.forEach((line, i) => {
       if (/\.insert\(notifications\)/.test(line + (lines[i + 1] ?? "")) && !/\.insert\(notifications\)/.test(lines[i - 1] ?? "")) {

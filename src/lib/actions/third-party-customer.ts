@@ -11,7 +11,7 @@ import { getConfig } from "@/lib/config/store";
 import { sourcesFor } from "@/lib/lead-source-scope";
 import { litresSchema } from "@/lib/decimal-schemas";
 import { today } from "@/lib/recompute";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { checkDistributors } from "@/lib/services/distributor-service";
 import { phoneAlreadyOnTheBook } from "@/lib/services/lead-intake-service";
@@ -214,17 +214,16 @@ export async function createThirdPartyCustomer(
     await reconcileContacts(customerId, ctx.user.id).catch(() => {});
     await placeShopsNow([customerId]).catch(() => {});
 
-    const told = [ownerId, parent?.salesAmId].filter((u): u is string => Boolean(u) && u !== ctx.user.id);
-    if (told.length) {
-      await notifyUsers(
-        [...new Set(told)].map((userId) => ({
-          userId,
-          title: `New third-party customer: ${v.name}`,
-          body: `${ctx.user.name} added ${v.name} (${v.city}) under ${parent?.name ?? "its parent customer"}.`,
-          href: `/crm/customers/${customerId}`,
-        })),
-      ).catch(() => {});
-    }
+    const notMe = (u: string | null | undefined) => (u && u !== ctx.user.id ? u : null);
+    await notifyEvent("customers.third_party.created", {
+      message: {
+        title: `New third-party customer: ${v.name}`,
+        body: `${ctx.user.name} added ${v.name} (${v.city}) under ${parent?.name ?? "its parent customer"}.`,
+        href: `/crm/customers/${customerId}`,
+      },
+      to: { owner: notMe(ownerId), parentSales: notMe(parent?.salesAmId) },
+      actorId: ctx.user.id,
+    }).catch(() => {});
 
     refresh(`/crm/third-parties/${v.parentId}`);
     return ok({ customerId, parentName: parent?.name ?? "" }, `${v.name} added under ${parent?.name ?? "its parent customer"}`);

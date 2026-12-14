@@ -15,7 +15,7 @@ import {
   type CountStatus,
   type CycleCandidate,
 } from "./engines/stock-check";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { erpLink } from "./registry";
 import { nextNumber, erpId } from "./server";
 import { rmLots, stockUnit, type Ex } from "./stock";
@@ -514,18 +514,18 @@ export async function notifyStockFlag(p: {
               or exists (select 1 from app_access a where a.user_id = u.id and a.app::text = 'erp' and a.role = 'admin')
               or exists (select 1 from erp_user_powers w where w.user_id = u.id and w.power = 'stockControl')
               or u.id = (select r.created_by_id from erp_requisitions r where r.id = ${p.requirementId}))`);
-    if (!rows.length) return;
     const fmt = (n: number) => String(Math.round(n * 1000) / 1000);
     const sign = p.difference > 0 ? `+${fmt(p.difference)}` : fmt(p.difference);
-    await notifyUsers(
-      rows.map((r) => ({
-        userId: r.id,
+    await notifyEvent("erp.stock.difference", {
+      message: {
         kind: "warn",
         title: `${p.confirmed ? "Stock difference confirmed" : "Stock difference"}: ${p.item} at ${p.godown}`,
         body: `${countLabel(p.countNo)} counted ${fmt(p.counted)} ${p.unit} against a book of ${fmt(p.book)} (${sign}). Any purchase carries on; recount, investigate or adjust it from Stock accuracy → Red flags.`,
         href: erpLink("stockFlags", { open: p.countId }),
-      })),
-    );
+      },
+      to: { controllers: rows.map((r) => r.id) },
+      actorId: p.byId,
+    });
   } catch (e) {
     console.error("stock flag notification", e);
   }

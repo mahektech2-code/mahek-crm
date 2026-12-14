@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { hireApplications, hireIncentivePlans, hireOffers, users, type HireOffer, type HireOfferComponent } from "@/db/schema";
 import { err, ok, type Result } from "@/lib/result";
 import { getConfig } from "@/lib/config/store";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { renderLetter, rupees, slabLines } from "@/app/hire/_onboard/letter";
 import type { HireContext } from "../access";
 import { incentiveApplies, isOnboardingFlow } from "../blueprint-types";
@@ -222,7 +222,11 @@ export async function saveOffer(ctx: HireContext, applicationId: string, input: 
     const d = basicDelta(proposed, v.data.basicPaise);
     await hireTrail(ctx, { applicationId, candidateId: b.candidate.id, entityType: "offer", entityId: offerId, event: "compensation_approval_requested", summary: `Approval asked for ${rupees(v.data.basicPaise)} — ${d ? `+${rupees(d.paise)} (+${d.percent}%)` : ""} over the ${rupees(proposed)} first proposed` });
     const tell = [b.app.hiringManagerId].filter((x): x is string => Boolean(x) && x !== ctx.user.id);
-    if (tell.length) await notifyUsers(tell.map((u) => ({ userId: u, title: `Approve ${b.candidate.fullName}’s offer`, body: `${b.blueprint.title} · ${rupees(v.data.basicPaise)} a month, ${d ? `+${d.percent}%` : ""} over the first proposal.`, href: `/hire/offers?app=${applicationId}` }))).catch(() => []);
+    await notifyEvent("hire.offer.approval_asked", {
+      message: { title: `Approve ${b.candidate.fullName}’s offer`, body: `${b.blueprint.title} · ${rupees(v.data.basicPaise)} a month, ${d ? `+${d.percent}%` : ""} over the first proposal.`, href: `/hire/offers?app=${applicationId}` },
+      to: { hiringManager: tell },
+      actorId: ctx.user.id,
+    }).catch(() => []);
   }
   return ok({ offerId }, approvalStatus === "pending" ? "Draft saved. It waits for approval before it can be issued." : "Draft saved.");
 }
@@ -241,8 +245,11 @@ export async function decideApproval(ctx: HireContext, applicationId: string, de
   const now = new Date();
   await db.update(hireOffers).set({ approvalStatus: decision, approvedById: ctx.user.id, approvedAt: now, approvalNote: n, updatedAt: now, updatedById: ctx.user.id }).where(and(eq(hireOffers.id, o.id), eq(hireOffers.approvalStatus, "pending")));
   await hireTrail(ctx, { applicationId, candidateId: b.candidate.id, entityType: "offer", entityId: o.id, event: `compensation_${decision}`, summary: `${decision === "approved" ? "Approved" : "Refused"} ${rupees(o.basicPaise)} a month · “${n}”`, after: { approvalStatus: decision } });
-  if (o.approvalRequestedById && o.approvalRequestedById !== ctx.user.id)
-    await notifyUsers([{ userId: o.approvalRequestedById, title: `${b.candidate.fullName}’s offer ${decision}`, body: `${rupees(o.basicPaise)} a month · ${n}`, href: `/hire/offers?app=${applicationId}` }]).catch(() => []);
+  await notifyEvent("hire.offer.approval_decided", {
+    message: { title: `${b.candidate.fullName}’s offer ${decision}`, body: `${rupees(o.basicPaise)} a month · ${n}`, href: `/hire/offers?app=${applicationId}` },
+    to: { requester: o.approvalRequestedById !== ctx.user.id && o.approvalRequestedById },
+    actorId: ctx.user.id,
+  }).catch(() => []);
   return ok(undefined, decision === "approved" ? "Approved. The offer can be issued." : "Refused. Revise the figure and it asks again.");
 }
 

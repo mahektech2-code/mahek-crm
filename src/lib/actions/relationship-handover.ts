@@ -15,7 +15,7 @@ import {
   handOverRelationship,
   handoverRefusal,
 } from "@/lib/services/handover-service";
-import { notifyUsers } from "../notify";
+import { notifyEvent } from "../notify-event";
 
 /* ---------------------------------------------------------------------------
  * §Q — handing the relationship over.
@@ -218,29 +218,37 @@ export async function handOverRelationships(raw: HandOverInput): Promise<Result>
     const plural = (n: number) => `${n} account${n === 1 ? "" : "s"}`;
     const why = `${input.reasonCode}${input.note?.trim() ? `: ${input.note.trim()}` : ""}`;
 
-    await notifyUsers([
-      {
-        userId: to.id,
-        title: `You now run ${plural(moving.length)}`,
-        body:
-          moving.length === 1
-            ? `${ctx.user.name} handed you ${moving[0].name} — ${why}`
-            : `${ctx.user.name} handed you ${plural(moving.length)} — ${why}`,
+    await notifyEvent("customers.relationship.handed_over", {
+      message: {
+        title: `${plural(moving.length)} handed over`,
+        body: `${ctx.user.name} handed ${moving.length === 1 ? moving[0].name : plural(moving.length)} to ${to.name} — ${why}`,
         href: "/crm/customers",
       },
-      /*
-       * And whoever held it before. A book that shrinks silently reads as a
-       * bug in the queue — the same reasoning as the reassignment
-       * notifications, one seat along. Nobody is told about an account that
-       * had no previous holder, because there is no loss to report.
-       */
-      ...[...lost.entries()].map(([userId, count]) => ({
-        userId,
-        title: `${plural(count)} moved to somebody else`,
-        body: `${ctx.user.name} handed ${plural(count)} you were running to ${to.name} — ${why}`,
-        href: "/crm/customers",
-      })),
-    ]);
+      to: {
+        newHolder: {
+          userId: to.id,
+          title: `You now run ${plural(moving.length)}`,
+          body:
+            moving.length === 1
+              ? `${ctx.user.name} handed you ${moving[0].name} — ${why}`
+              : `${ctx.user.name} handed you ${plural(moving.length)} — ${why}`,
+          href: "/crm/customers",
+        },
+        /*
+         * And whoever held it before. A book that shrinks silently reads as a
+         * bug in the queue — the same reasoning as the reassignment
+         * notifications, one seat along. Nobody is told about an account that
+         * had no previous holder, because there is no loss to report.
+         */
+        previousHolders: [...lost.entries()].map(([userId, count]) => ({
+          userId,
+          title: `${plural(count)} moved to somebody else`,
+          body: `${ctx.user.name} handed ${plural(count)} you were running to ${to.name} — ${why}`,
+          href: "/crm/customers",
+        })),
+      },
+      actorId: ctx.user.id,
+    });
 
     /*
      * Wrapped, like every other action here. Without it a throw lands in the

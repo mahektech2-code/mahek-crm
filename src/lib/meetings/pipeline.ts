@@ -6,7 +6,7 @@ import { attachments, auditLog, meetingActions, meetingFiles, meetingLines, meet
 import { getConfig } from "@/lib/config/store";
 import { fileStorage } from "@/lib/storage";
 import { loadStaffResolver } from "@/lib/services/person-identity-service";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { canFileUnder, TITLE_MAX } from "@/lib/tasks/rules";
 import { readMeeting, transcribe, type ReadOutput } from "./reader";
@@ -112,7 +112,11 @@ export async function runRead(meetingId: string, actorId: string): Promise<void>
     const shortened = cut || lines.length >= LINES_MAX;
     await meetingAudit(actorId, meetingId, "meeting.read", `Read by ${answer.model} — ${n} task${n === 1 ? "" : "s"} suggested${shortened ? " (the text was cut short)" : ""}`);
     if (n > 0 && actorId) {
-      await notifyUsers([{ userId: actorId, title: `${n} suggested task${n === 1 ? "" : "s"} from ${m.ref}`, body: "Waiting for you in Tasks › Suggested.", href: `/tasks/suggested?meeting=${meetingId}` }]).catch(() => {});
+      await notifyEvent("tasks.meeting.suggestions_ready", {
+        message: { title: `${n} suggested task${n === 1 ? "" : "s"} from ${m.ref}`, body: "Waiting in Tasks › Suggested.", href: `/tasks/suggested?meeting=${meetingId}` },
+        to: { reader: { userId: actorId, title: `${n} suggested task${n === 1 ? "" : "s"} from ${m.ref}`, body: "Waiting for you in Tasks › Suggested.", href: `/tasks/suggested?meeting=${meetingId}` } },
+        actorId,
+      }).catch(() => {});
     }
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);

@@ -17,7 +17,6 @@ import {
   leadVerificationCorrections,
   mbosLeadValidations,
   mbosTasks,
-  notifications,
   orders,
   users,
 } from "@/db/schema";
@@ -27,6 +26,7 @@ import {
   hatsFor,
 } from "@/lib/access-control";
 import { today } from "@/lib/recompute";
+import { notifyEvent } from "@/lib/notify-event";
 import { getConfig } from "@/lib/config/store";
 import { writeTimelineEvent, CRM_EVENT, MBOS_EVENT } from "@/lib/timeline";
 import { err, fromThrown, ok, type FieldError, type Result } from "@/lib/result";
@@ -1243,16 +1243,16 @@ export async function setLeadNextAction(
     /* The owner is told, and it is not a courtesy: work has arrived on their
        list without them asking for it, and the first they would otherwise know
        is a lead going overdue against their name. */
-    if (n.ownerId !== ctx.user.id) {
-      await db.insert(notifications).values({
-        id: gen("ntf"),
-        userId: n.ownerId,
+    await notifyEvent("leads.next_action.assigned", {
+      message: {
         title: `Next action on ${found.lead.name}`,
         body: `${n.action} — due ${n.date}.`,
         kind: "info",
         href: `/crm/customers/${customerId}`,
-      });
-    }
+      },
+      to: { owner: n.ownerId !== ctx.user.id ? n.ownerId : null },
+      actorId: ctx.user.id,
+    });
 
     refresh(customerId);
     return ok(null, "Next action set.");
@@ -1499,15 +1499,30 @@ export async function assignLeadManager(
         })
         .where(eq(customers.id, customerId));
 
-      if (chosen !== ctx.user.id) {
-        await tx.insert(notifications).values({
-          id: gen("ntf"),
-          userId: chosen!,
-          title: `${lead.name} is yours to verify`,
-          body: `You are the lead manager for ${lead.name}. The verification call is the first thing owed on it.`,
-          kind: "info",
-          href: `/crm/customers/${customerId}`,
-        });
+      {
+        const href = `/crm/customers/${customerId}`;
+        await notifyEvent(
+          "leads.lead_manager.assigned",
+          {
+            message: {
+              title: `${lead.name} has a lead manager`,
+              body: `${lead.name} has a new lead manager. The verification call is the first thing owed on it.`,
+              kind: "info",
+              href,
+            },
+            to: {
+              leadManager: chosen !== ctx.user.id && {
+                userId: chosen!,
+                title: `${lead.name} is yours to verify`,
+                body: `You are the lead manager for ${lead.name}. The verification call is the first thing owed on it.`,
+                kind: "info",
+                href,
+              },
+            },
+            actorId: ctx.user.id,
+          },
+          { tx },
+        );
       }
 
       await tx.insert(auditLog).values({
@@ -2220,19 +2235,30 @@ export async function recordLeadValidationCall(
      * who just pressed the button — they are looking at the screen that says so.
      */
     const tell = lead.ownerId ?? lead.salesAmId;
-    if (tell && tell !== ctx.user.id) {
-      try {
-        await db.insert(notifications).values({
-          id: gen("ntf"),
-          userId: tell,
-          title: `${lead.name} is closed — the verification call found no opportunity`,
-          body: `${lead.name} was rung to verify your visit and the shop did not stand the lead up, so it is closed as lost. ${c.followUpNote ?? ""}`.trim(),
+    try {
+      const title = `${lead.name} is closed — the verification call found no opportunity`;
+      const href = `/crm/customers/${customerId}`;
+      await notifyEvent("leads.verification.no_opportunity", {
+        message: {
+          title,
+          body: `${lead.name} was rung to verify the visit and the shop did not stand the lead up, so it is closed as lost. ${c.followUpNote ?? ""}`.trim(),
           kind: "warn",
-          href: `/crm/customers/${customerId}`,
-        });
-      } catch {
-        /* A courtesy on top of a closure already standing in the ledger. */
-      }
+          href,
+        },
+        to: {
+          salesman: tell &&
+            tell !== ctx.user.id && {
+              userId: tell,
+              title,
+              body: `${lead.name} was rung to verify your visit and the shop did not stand the lead up, so it is closed as lost. ${c.followUpNote ?? ""}`.trim(),
+              kind: "warn",
+              href,
+            },
+        },
+        actorId: ctx.user.id,
+      });
+    } catch {
+      /* A courtesy on top of a closure already standing in the ledger. */
     }
 
     return ok(null, "Recorded. The lead is closed as lost.");

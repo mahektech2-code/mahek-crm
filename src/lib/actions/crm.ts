@@ -122,7 +122,7 @@ import { err, fromThrown, ok, okVoid, type Result } from "@/lib/result";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
 import { initialsOf, parseRupees as parseRupeesStrict } from "@/lib/format";
-import { notifyUsers } from "../notify";
+import { notifyEvent } from "../notify-event";
 import { gstinChangeClear, reviewVoidPatch } from "../lead-review-void";
 import { leadRow } from "../services/lead-service";
 import { isReviewer, recordReviewVoid } from "../services/lead-qualification-flow-service";
@@ -1250,14 +1250,13 @@ export async function requestDeactivation(
       })
       .where(inArray(customers.id, customerIds));
 
+    // Active managers only: a manager who has left is not the one to decide.
     const managers = await db
       .select({ id: users.id })
       .from(users)
-      .where(inArray(users.role, ["manager", "admin"]));
-    for (const m of managers) {
-      await db.insert(notifications).values({
-        id: id("ntf"),
-        userId: m.id,
+      .where(and(inArray(users.role, ["manager", "admin"]), eq(users.active, true)));
+    await notifyEvent("customers.deactivation.requested", {
+      message: {
         title: "Deactivation requested",
         body: `${ctx.user.name} asked to deactivate ${customerIds.length} customer${customerIds.length === 1 ? "" : "s"}: ${reason.trim()}`,
         kind: "warn",
@@ -1266,8 +1265,10 @@ export async function requestDeactivation(
         // bell landing on a route that no longer exists is worse than one with
         // no href at all.
         href: "/crm/customers",
-      });
-    }
+      },
+      to: { managers: managers.map((m) => m.id) },
+      actorId: ctx.user.id,
+    });
 
     refreshAll();
     return okVoid("Deactivation requested - a manager decides");
@@ -1409,20 +1410,20 @@ export async function requestReactivation(
         ),
       );
 
+    // Active managers only: a manager who has left is not the one to decide.
     const managers = await db
       .select({ id: users.id })
       .from(users)
-      .where(inArray(users.role, ["manager", "admin"]));
-    for (const m of managers) {
-      await notifyUsers([
-        {
-          userId: m.id,
-          title: "Reactivation requested",
-          body: `${ctx.user.name} asked to bring back ${deactivated.length} customer${deactivated.length === 1 ? "" : "s"}: ${reason.trim()}`,
-          href: "/crm/status-requests",
-        },
-      ]);
-    }
+      .where(and(inArray(users.role, ["manager", "admin"]), eq(users.active, true)));
+    await notifyEvent("customers.reactivation.requested", {
+      message: {
+        title: "Reactivation requested",
+        body: `${ctx.user.name} asked to bring back ${deactivated.length} customer${deactivated.length === 1 ? "" : "s"}: ${reason.trim()}`,
+        href: "/crm/status-requests",
+      },
+      to: { managers: managers.map((m) => m.id) },
+      actorId: ctx.user.id,
+    });
 
     refreshAll();
     // Says how many were acted on rather than how many were selected: a bulk

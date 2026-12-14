@@ -1,0 +1,163 @@
+import type { NotificationEventDef } from "./types";
+
+/** Tasks, routines, covers and the tasks a meeting suggests. */
+export const TASK_EVENTS = [
+  {
+    key: "tasks.task.given",
+    area: "tasks",
+    label: "Task given",
+    description: "Somebody gave a new task to one or more people, or to somebody covering for them.",
+    slots: [{ key: "assignee", label: "Who holds the new task", locked: true }],
+  },
+  {
+    key: "tasks.task.proof_asked",
+    area: "tasks",
+    label: "Screenshot asked for to close a task",
+    description: "Whoever edited a task now asks for a screenshot before it can be closed.",
+    slots: [{ key: "assignee", label: "Who holds the task" }],
+  },
+  {
+    key: "tasks.task.note_added",
+    area: "tasks",
+    label: "Note added to a task",
+    description: "Somebody added a note to a task.",
+    slots: [
+      { key: "assignee", label: "Who holds the task" },
+      { key: "giver", label: "Who gave the task" },
+    ],
+  },
+  {
+    key: "tasks.task.closed",
+    area: "tasks",
+    label: "Task closed",
+    description: "Somebody closed a task as done.",
+    slots: [
+      { key: "giver", label: "Who gave the task" },
+      { key: "assignee", label: "Who held the task, when somebody else closed it" },
+    ],
+  },
+  {
+    key: "tasks.task.reopened",
+    area: "tasks",
+    label: "Task reopened",
+    description: "A task closed as done was reopened.",
+    slots: [{ key: "assignee", label: "Who holds the task" }],
+  },
+  {
+    key: "tasks.task.taken_back",
+    area: "tasks",
+    label: "Task taken back",
+    description: "A task was deleted by whoever gave it, or a meeting's suggested task was undone, before it was finished.",
+    slots: [{ key: "assignee", label: "Who held the task" }],
+  },
+  {
+    key: "tasks.task.moved",
+    area: "tasks",
+    label: "Task moved to somebody else",
+    description: "A manager moved a task straight from one person to another.",
+    slots: [
+      { key: "newAssignee", label: "Who it was given to", locked: true },
+      { key: "previousAssignee", label: "Who held it before" },
+    ],
+  },
+  {
+    key: "tasks.task.nudged",
+    area: "tasks",
+    label: "Nudged about late tasks",
+    description: "A manager, or whoever gave the tasks, nudged somebody about tasks past their due date.",
+    slots: [{ key: "person", label: "Who has the late tasks" }],
+  },
+  {
+    key: "tasks.transfer.requested",
+    area: "tasks",
+    label: "Task offered to somebody",
+    description: "Somebody asked another person to take over a task; it stays theirs until it is accepted.",
+    slots: [{ key: "recipient", label: "Who it was offered to", locked: true }],
+  },
+  {
+    key: "tasks.transfer.rejected",
+    area: "tasks",
+    label: "Task offer rejected",
+    description: "The person a task was offered to rejected it, with a reason.",
+    slots: [{ key: "requester", label: "Who offered it", locked: true }],
+  },
+  {
+    key: "tasks.transfer.accepted",
+    area: "tasks",
+    label: "Task offer accepted",
+    description: "The person a task was offered to accepted it and now holds it.",
+    slots: [
+      { key: "requester", label: "Who offered it" },
+      { key: "giver", label: "Who gave the task in the first place" },
+    ],
+  },
+  {
+    key: "tasks.transfer.withdrawn",
+    area: "tasks",
+    label: "Task offer withdrawn",
+    description: "Whoever offered a task took the offer back before it was answered.",
+    slots: [{ key: "recipient", label: "Who it was offered to" }],
+  },
+  {
+    key: "tasks.routine.set",
+    area: "tasks",
+    label: "Routine set",
+    description: "Somebody set up a new routine for a person or an audience.",
+    slots: [{ key: "assignee", label: "Who the routine is for" }],
+  },
+  {
+    key: "tasks.routine.grace_started",
+    area: "tasks",
+    label: "Routine task in grace time",
+    description: "A routine's task passed its due time and is in its grace time before it is marked missed.",
+    slots: [{ key: "assignee", label: "Who holds the task" }],
+  },
+  {
+    key: "tasks.cover.scheduled",
+    area: "tasks",
+    label: "Cover set up",
+    description: "Somebody set up a cover for a person's work that starts on a later day.",
+    slots: [{ key: "away", label: "Whose work will be covered" }],
+  },
+  {
+    key: "tasks.cover.started",
+    area: "tasks",
+    label: "Cover started",
+    description: "A cover started and the away person's open tasks moved to whoever covers them.",
+    slots: [
+      { key: "covering", label: "Who is covering" },
+      { key: "away", label: "Whose work is covered" },
+    ],
+  },
+  {
+    key: "tasks.cover.decision_needed",
+    area: "tasks",
+    label: "Covered tasks need a decision",
+    description: "A cover ended and what happens to its unfinished tasks was left for somebody to decide.",
+    slots: [{ key: "setter", label: "Who set up the cover" }],
+  },
+  {
+    key: "tasks.cover.ended",
+    area: "tasks",
+    label: "Cover ended",
+    description: "A cover ended or was called off and its unfinished tasks were settled.",
+    slots: [
+      { key: "away", label: "Whose work was covered" },
+      { key: "covering", label: "Who was covering" },
+    ],
+  },
+  {
+    key: "tasks.cover.task_late",
+    area: "tasks",
+    label: "Covered task late",
+    description: "A task moved under a cover went past its due date; told once per task.",
+    slots: [{ key: "setter", label: "Who set up the cover" }],
+  },
+  {
+    key: "tasks.meeting.suggestions_ready",
+    area: "tasks",
+    label: "Tasks suggested from a meeting",
+    description: "The AI read a meeting and suggested tasks waiting in Tasks › Suggested.",
+    slots: [{ key: "reader", label: "Who asked for the meeting to be read" }],
+  },
+] as const satisfies readonly NotificationEventDef[];

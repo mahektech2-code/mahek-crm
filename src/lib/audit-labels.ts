@@ -183,6 +183,7 @@ export const AUDIT_GROUPS = [
       "whatsapp.template_link",
       "job.",
       "sync.conflict.",
+      "notification_rule.",
     ],
   },
   {
@@ -1166,6 +1167,8 @@ const DESCRIBE: Record<string, Describer> = {
   "job.run": (c) => ({ says: ["ran the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? ""))], changes: false }),
   "attachment.restore": () => ({ says: ["restored a removed file from the recycle bin"], changes: false }),
   "read_trial.expense_bills_started": () => ({ says: ["started the reading trial on the latest expense bills"], changes: false }),
+  "notification_rule.save": (c) => ({ says: ["changed who is told about", strong(str(c.a.label) ?? "a notification")], changes: false }),
+  "notification_rule.reset": (c) => ({ says: ["put back who is told about", strong(str(c.a.label) ?? "a notification"), "as it was built"], changes: false }),
   "job.rebuild": (c) => ({ says: ["rebuilt", strong(words(str(c.e.entityId) ?? "a derived figure"))], changes: false }),
   "job.dry_run": (c) => ({ says: ["tried the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? "")), "without saving anything"], changes: false }),
 

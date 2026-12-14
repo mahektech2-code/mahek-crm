@@ -2,7 +2,8 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, mbosDevices, notifications, users } from "@/db/schema";
+import { auditLog, mbosDevices, users } from "@/db/schema";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, okVoid, type Result } from "@/lib/result";
 
 const gen = (prefix: string) => `${prefix}_${randomUUID().slice(0, 12)}`;
@@ -81,13 +82,23 @@ export async function releaseHandsetBinding(input: {
   /* The salesman finds out from the handset — it stops syncing on the next
      call — so he is told here as well, with the reason, rather than being
      left to discover it in a market with a phone that has stopped working. */
-  await db.insert(notifications).values({
-    id: gen("ntf"),
-    userId: row.userId,
-    kind: "neutral",
-    mbosHref: "/notifications",
-    title: "Your handset was released",
-    body: `${input.actor.name} released the phone you were signed in on — ${reason}. Sign in again on the handset you are using now.`,
+  await notifyEvent("field.handset.released", {
+    message: {
+      kind: "neutral",
+      mbosHref: "/notifications",
+      title: "Handset released",
+      body: `${input.actor.name} released the phone ${owner?.name ?? "a salesman"} was signed in on — ${reason}.`,
+    },
+    to: {
+      salesman: {
+        userId: row.userId,
+        kind: "neutral",
+        mbosHref: "/notifications",
+        title: "Your handset was released",
+        body: `${input.actor.name} released the phone you were signed in on — ${reason}. Sign in again on the handset you are using now.`,
+      },
+    },
+    actorId: input.actor.id,
   });
 
   return okVoid(`${owner?.name ?? "That salesman"} can sign in on a new handset now.`);

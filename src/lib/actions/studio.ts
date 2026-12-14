@@ -9,7 +9,7 @@ import { canOpenModule } from "@/lib/access";
 import { resolveScope } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
 import { getConfig } from "@/lib/config/store";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, ok, type Result } from "@/lib/result";
 import { fileStorage } from "@/lib/storage";
 import { languageSchema } from "@/lib/studio/domain/language";
@@ -479,9 +479,12 @@ async function publishRow(user: { id: string; name: string }, row: DesignRowT, v
     ...(target ? { previousVersion: target.version, revisionDraft: row.id } : {}),
   });
   const owner = target?.createdById ?? row.createdById;
-  if (owner !== user.id) {
-    await notifyUsers([{ userId: owner, title: target ? "A new version of your design is published" : "Your design is approved", body: `${draft.name}${target ? ` is now at version ${version}. Posters made from earlier versions are unchanged.` : " is now offered to everybody making posters in the Studio."}`, href: "/studio/designs", kind: "info" }]);
-  }
+  const published = `${draft.name}${target ? ` is now at version ${version}. Posters made from earlier versions are unchanged.` : " is now offered to everybody making posters in the Studio."}`;
+  await notifyEvent("studio.design.published", {
+    message: { title: target ? "A new version of a design is published" : "A design is approved", body: published, href: "/studio/designs", kind: "info" },
+    to: { designer: owner !== user.id && { userId: owner, title: target ? "A new version of your design is published" : "Your design is approved", body: published, href: "/studio/designs", kind: "info" } },
+    actorId: user.id,
+  });
   refresh("/studio");
   return ok(undefined, via === "approved" ? "Approved. It is now offered to everybody in the Studio." : target ? `Published as version ${version}. Posters made from earlier versions are unchanged.` : "Published. It is now offered to everybody in the Studio.");
 }
@@ -585,9 +588,12 @@ export async function archiveDesign(id: string): Promise<Result> {
     .returning({ id: studioDesigns.id });
   if (!done.length) return err("That design was already archived.", "conflict");
   await audit(user.id, "studio.design.archived", "studio_design", id, { name: row.name, version: row.version, byOwner: owner, byApprover: approver });
-  if (row.createdById !== user.id) {
-    await notifyUsers([{ userId: row.createdById, title: "Your design was archived", body: `${row.name} is no longer offered for new posters. Posters already made from it are unchanged.`, href: "/studio/designs", kind: "info" }]);
-  }
+  const archived = `${row.name} is no longer offered for new posters. Posters already made from it are unchanged.`;
+  await notifyEvent("studio.design.archived", {
+    message: { title: "A design was archived", body: archived, href: "/studio/designs", kind: "info" },
+    to: { designer: row.createdById !== user.id && { userId: row.createdById, title: "Your design was archived", body: archived, href: "/studio/designs", kind: "info" } },
+    actorId: user.id,
+  });
   refresh("/studio");
   return ok(undefined, "Archived. Posters already made from it are unchanged.");
 }
@@ -612,9 +618,13 @@ export async function restoreDesign(id: string): Promise<Result> {
     .returning({ id: studioDesigns.id });
   if (!done.length) return err("That design was already restored.", "conflict");
   await audit(user.id, "studio.design.restored", "studio_design", id, { name: row.name, version: row.version, byOwner: owner, byApprover: approver, archivedBy: row.archivedById });
-  if (row.createdById !== user.id) {
-    await notifyUsers([{ userId: row.createdById, title: "Your design is back in the library", body: `${row.name} is offered for new posters again.`, href: "/studio/designs", kind: "info" }]);
-  }
+  await notifyEvent("studio.design.restored", {
+    message: { title: "A design is back in the library", body: `${row.name} is offered for new posters again.`, href: "/studio/designs", kind: "info" },
+    to: {
+      designer: row.createdById !== user.id && { userId: row.createdById, title: "Your design is back in the library", body: `${row.name} is offered for new posters again.`, href: "/studio/designs", kind: "info" },
+    },
+    actorId: user.id,
+  });
   refresh("/studio");
   return ok(undefined, "Restored. It is offered for new posters again.");
 }
@@ -628,7 +638,11 @@ export async function sendDesignBack(id: string, note: string): Promise<Result> 
   const text = note.trim();
   if (!text) return err("Say what needs changing.", "validation", [{ field: "note", message: "Say what needs changing." }]);
   await audit(user.id, "studio.design.sent_back", "studio_design", id, { name: row.name, note: text });
-  await notifyUsers([{ userId: row.createdById, title: "Your design needs a change", body: `${row.name}: ${text}`, href: `/studio/designs/${id}`, kind: "warn" }]);
+  await notifyEvent("studio.design.sent_back", {
+    message: { title: "A design was sent back for a change", body: `${row.name}: ${text}`, href: `/studio/designs/${id}`, kind: "warn" },
+    to: { designer: { userId: row.createdById, title: "Your design needs a change", body: `${row.name}: ${text}`, href: `/studio/designs/${id}`, kind: "warn" } },
+    actorId: user.id,
+  });
   return ok(undefined, "Sent back with your note.");
 }
 

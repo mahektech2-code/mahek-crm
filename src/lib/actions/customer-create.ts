@@ -14,7 +14,7 @@ import { placeOptions } from "@/lib/services/place-write";
 import { canonicalState } from "@/lib/india-states";
 import { newCustomerSchema, type NewCustomerInput } from "@/lib/new-customer";
 import { resolveSeat, type ResolvedSeat } from "@/lib/services/seat-resolve";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { partyNameKey } from "@/lib/sheet-parse";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
 import { placeShopsNow } from "@/lib/services/place-tree-service";
@@ -256,21 +256,23 @@ export async function createDirectCustomer(
 
     /* --- tell the people it landed on ------------------------------------ */
 
-    const told = new Map<string, string>();
-    if (sales.userId) told.set(sales.userId, "is now in your book");
-    if (backOffice.userId && !told.has(backOffice.userId)) told.set(backOffice.userId, "has you on its back office");
-    if (salesManager.userId && !told.has(salesManager.userId)) told.set(salesManager.userId, "has you as its sales manager");
-    told.delete(ctx.user.id);
-    if (told.size) {
-      await notifyUsers(
-        [...told].map(([userId, what]) => ({
-          userId,
-          title: `New customer: ${v.name}`,
-          body: `${ctx.user.name} added ${v.name} (${v.city}, ${state}) — it ${what}.`,
-          href: `/crm/customers/${customerId}`,
-        })),
-      );
-    }
+    /* Each seat in its own words. Somebody in two seats hears the first —
+       the slots are in the order the seats were always checked. The one who
+       added it is never told. */
+    const href = `/crm/customers/${customerId}`;
+    const seat = (userId: string | null | undefined, what: string) =>
+      userId && userId !== ctx.user.id
+        ? { userId, title: `New customer: ${v.name}`, body: `${ctx.user.name} added ${v.name} (${v.city}, ${state}) — it ${what}.`, href }
+        : null;
+    await notifyEvent("customers.customer.created", {
+      message: { title: `New customer: ${v.name}`, body: `${ctx.user.name} added ${v.name} (${v.city}, ${state}).`, href },
+      to: {
+        sales: seat(sales.userId, "is now in your book"),
+        backOffice: seat(backOffice.userId, "has you on its back office"),
+        salesManager: seat(salesManager.userId, "has you as its sales manager"),
+      },
+      actorId: ctx.user.id,
+    });
 
     try {
       for (const path of ["/accounts/customers", "/crm/customers", "/crm/call-log", "/crm/payments"]) revalidatePath(path);
