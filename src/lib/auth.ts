@@ -11,7 +11,7 @@ import { mcpSessionAllows } from "./mcp/paths";
 
 export { hashPassword, verifyPassword };
 
-const SESSION_COOKIE = "mahekone_session";
+export const SESSION_COOKIE = "mahekone_session";
 const SESSION_DAYS = 30;
 
 /* -------------------------------------------------------------- sessions */

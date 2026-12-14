@@ -195,6 +195,8 @@ export type JobName =
   | "erp-digest"
   /** The stock-read cache's stamp table, kept short: ticks older than two days go. */
   | "erp-ledger-ticks"
+  /** Server errors past `errors.retentionDays`, removed — Admin Console → Server errors keeps the rest. */
+  | "server-errors-prune"
   | "erp-inbox"
   /** Dispatch-verified lines on no consignment, handed to Logistics — idempotent, runs hourly. */
   | "erp-dispatch-transports"
@@ -403,6 +405,17 @@ export async function runNightly(triggeredById?: string): Promise<JobResult[]> {
     await run("erp-ledger-ticks", async () => {
       const gone = (await db.execute(sql`delete from erp_ledger_ticks where at < now() - interval '2 days' returning id`)) as unknown as unknown[];
       return { recordsAffected: gone.length, detail: `${gone.length} old ticks removed` };
+    }, triggeredById),
+  );
+
+  /* Server errors kept for their codes to be looked up, for as long as the setting says. */
+  results.push(
+    await run("server-errors-prune", async () => {
+      const days = (await getConfig())["errors.retentionDays"];
+      const gone = (await db.execute(
+        sql`delete from server_errors where occurred_at < now() - make_interval(days => ${days}) returning id`,
+      )) as unknown as unknown[];
+      return { recordsAffected: gone.length, detail: `${gone.length} older than ${days} days removed` };
     }, triggeredById),
   );
 

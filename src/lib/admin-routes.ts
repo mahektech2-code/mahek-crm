@@ -143,6 +143,8 @@ export const ADMIN = {
   mbosControl: "/admin/mbos-control",
   factoryHandsets: "/admin/factory-handsets",
   jobs: "/admin/jobs",
+  /** Server errors kept by their code; with a code, the errors that carry it. */
+  serverErrors: (code?: string) => (code ? `/admin/errors?code=${encodeURIComponent(code)}` : "/admin/errors"),
   notifications: "/admin/notifications",
   audit: (tab?: TabsOf<"audit">) => withTab("/admin/audit", tab),
 } as const;
@@ -234,6 +236,7 @@ export const ADMIN_GROUPS: AdminNavGroup[] = [
     icon: "clock",
     items: [
       { href: ADMIN.jobs, label: "Jobs & schedules", icon: "clock", platform: true },
+      { href: ADMIN.serverErrors(), label: "Server errors", icon: "pulse", platform: true },
       { href: ADMIN.notifications, label: "Notifications", icon: "bell", platform: true },
       { href: ADMIN.storage, label: "Storage & files", icon: "db", platform: true },
       { href: ADMIN.audit(), label: "Audit log", icon: "eye", platform: true },

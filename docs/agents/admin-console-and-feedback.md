@@ -277,3 +277,21 @@ NOT renamed: it is a Postgres enum value held in every `app_access` grant,
 every `founder.*` module key, audit rows and settings, and nobody sees it.
 `app-routes.ts` maps `/hq` to it; tests that walk `src/app/<folder>` list the
 folder `hq`, not the id.
+
+**A CODE ON "THIS SCREEN COULD NOT BE DRAWN" CAN BE LOOKED UP (Dec 2026).**
+The root boundary shows only Next's digest, and the error it stands for went
+only to the app container's console — which every deploy replaces, so a code
+quoted from before the last deploy answered nothing (code 1510643428 on App
+releases, 2026-12-15, was lost exactly that way). `onRequestError` in
+`src/instrumentation.ts` now writes each one to `server_errors` through
+`lib/server-errors.ts`: the code, the path and route file, whose session it
+was, the build, and the error with its stack and cause. What is kept is
+decided in `engines/server-error-shape.ts` and tested there: a failed query's
+`params:` line is dropped (it can hold a phone number or a hash), Next's
+redirects and 404s are not faults, a repeat within 5 s and anything past 120
+a minute per process are skipped, and the insert gives up after 3 s so a sick
+database cannot hold the error page up. Admin Console → System → Server errors
+(`ADMIN.serverErrors(code)`, platform admins only) looks a code up — "999"
+also finds Next's "999@E12" form — and lists what keeps coming back. The
+nightly prunes past `errors.retentionDays` (30). A failure in the BROWSER
+shows no digest and is not recorded here.
