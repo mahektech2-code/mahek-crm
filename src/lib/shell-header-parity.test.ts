@@ -17,7 +17,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APPS, type AppId } from "./apps";
+import { APPS, hasWebScreen, type AppId } from "./apps";
 
 const ROOT = join(__dirname, "..", "..");
 
@@ -49,7 +49,7 @@ const SHELLS: Partial<Record<AppId, string[]>> = {
  * The Production Head's way to the launcher is the avatar menu.
  */
 const PHONE_FRAME: AppId[] = ["factory"];
-const webApps = APPS.filter((a) => a.built && !a.mobileOnly && !a.retiredInto && !PHONE_FRAME.includes(a.id));
+const webApps = APPS.filter((a) => a.built && hasWebScreen(a) && !a.retiredInto && !PHONE_FRAME.includes(a.id));
 
 describe("every app's header", () => {
   test("every web app names the shell that draws its header", () => {

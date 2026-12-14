@@ -850,6 +850,10 @@ export const MATRIX: Record<AppId, AppMatrix> = {
      by LEVEL: who may add a suggested task is the meeting's owner, a Meetings
      admin or a platform administrator (lib/meetings/rules.ts canDecide). */
   meetings: { associate: [], manager: [] },
+  /* The AI connector grants no capability of its own: every tool asks the
+     app it belongs to, at the level held THERE. Holding it only lets the
+     person connect an assistant (src/lib/mcp/). */
+  connector: { associate: [], manager: [] },
   /* The ERP's decisions are POWERS granted to named people (`lib/erp/powers.ts`),
      not capabilities of a level — the CEO who verifies a test is one person,
      not every ERP manager. Holding the app and its modules is what opens the

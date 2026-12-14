@@ -732,6 +732,12 @@ export const appIdEnum = pgEnum("app_id", [
   "locker",
   /** Meetings — notes and transcripts read by AI into summaries and suggested tasks. */
   "meetings",
+  /**
+   * The AI connector — MahekOne inside Claude or ChatGPT, over MCP. Granting it
+   * lets somebody connect an assistant to their own account; there is no web
+   * screen behind it. See `src/lib/mcp/` and docs/agents/mcp-connector.md.
+   */
+  "connector",
 ]);
 
 /* --------------------------------------------------------- §2 configuration */
@@ -1118,8 +1124,109 @@ export const sessions = pgTable(
      * else, and it is never password-confirmed. See 0379_factory_only_sessions.
      */
     factoryOnly: boolean("factory_only").notNull().default(false),
+    /**
+     * An AI connector's access token (Claude, ChatGPT — over MCP). Good for
+     * `/api/mcp` and nothing else: `getCurrentUser` answers nobody for it
+     * anywhere else. Ending a person's sessions ends the connection too,
+     * because a refresh needs this row to still exist. See `src/lib/mcp/`.
+     */
+    mcpGrantId: text("mcp_grant_id").references((): AnyPgColumn => mcpGrants.id, { onDelete: "cascade" }),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+/* ------------------------------------------------------------ AI connector */
+
+/**
+ * An assistant (Claude, ChatGPT, Claude Code) that registered itself with
+ * MahekOne's OAuth server. Registration is open, as MCP clients expect; it
+ * grants nothing — a person still signs in and agrees on the consent screen,
+ * and only redirect addresses on `mcp.redirectHosts` are accepted.
+ */
+export const mcpClients = pgTable("mcp_clients", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * One person's agreement that one assistant may act for them. The refresh
+ * token is stored hashed; the access token is a `sessions` row pointing back
+ * here. Revoking sets `revoked_at` and deletes those sessions.
+ */
+export const mcpGrants = pgTable(
+  "mcp_grants",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => mcpClients.id, { onDelete: "cascade" }),
+    /** "read", or "read write" — what the person ticked on the consent screen. */
+    scopes: text("scopes").notNull(),
+    refreshHash: text("refresh_hash").notNull(),
+    /** The refresh token before the last rotation: presenting it again is a replay, and ends the grant. */
+    prevRefreshHash: text("prev_refresh_hash"),
+    /** The live access token's session row. Gone means the person's sessions were ended. */
+    accessSessionId: text("access_session_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("mcp_grants_user_idx").on(t.userId),
+    uniqueIndex("mcp_grants_refresh_key").on(t.refreshHash),
+  ],
+);
+
+/** A one-use, five-minute authorization code, stored hashed. PKCE S256 only. */
+export const mcpAuthCodes = pgTable("mcp_auth_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  clientId: text("client_id")
+    .notNull()
+    .references(() => mcpClients.id, { onDelete: "cascade" }),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  scopes: text("scopes").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+});
+
+/**
+ * Every tool call through the connector: who, which tool, how long, whether it
+ * worked. Inputs are not kept — only a hash, so a repeated write inside
+ * `mcp.duplicateWriteSeconds` returns the first answer instead of saving twice.
+ */
+export const mcpCalls = pgTable(
+  "mcp_calls",
+  {
+    id: text("id").primaryKey(),
+    grantId: text("grant_id")
+      .notNull()
+      .references(() => mcpGrants.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tool: text("tool").notNull(),
+    write: boolean("write").notNull().default(false),
+    ok: boolean("ok").notNull(),
+    ms: integer("ms").notNull(),
+    error: text("error"),
+    argsHash: text("args_hash"),
+    /** A write's answer, so a duplicate can be given the same one. Reads keep nothing. */
+    result: jsonb("result"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("mcp_calls_grant_at_idx").on(t.grantId, t.at.desc()),
+    index("mcp_calls_at_idx").on(t.at),
+  ],
 );
 
 /**

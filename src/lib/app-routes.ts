@@ -44,6 +44,8 @@ export const APP_ROUTES: ReadonlyArray<readonly [string, string]> = [
      resolved for the Studio grant rather than guessed from a Referer. */
   ["/api/studio", "studio"],
   ["/locker", "locker"],
+  /* The AI connector's one page; its tools run in the apps they belong to. */
+  ["/connector", "connector"],
   /* The Locker's file uploads and exports: named by the path so scope is
      resolved for the Locker grant. */
   ["/api/locker", "locker"],

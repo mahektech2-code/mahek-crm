@@ -167,6 +167,7 @@ export const MODULE_SINCE: Readonly<Record<string, string>> = {
   "docs.app": "2026-10-10",
   "locker.dashboard": "2026-11-14",
   "locker.calendar": "2026-11-14",
+  "connector.home": "2026-12-15",
   "locker.risk": "2026-11-14",
   "locker.myassets": "2026-11-14",
   "locker.renewals": "2026-11-14",

@@ -595,3 +595,9 @@ shows "All n tabs ▾" beside it; opened, each tab has an Access tick. Rules
 - `access-screens-backfill` reconverts from the older tables, which cannot
   say a tab — so it carries a grant's tab rows over rather than widen it.
 - Designation previews (`erp_designation_modules`) are page-level and stay so.
+
+**`requestAppId()` has a first branch for the AI connector.** Inside a tool
+call `mcpAppContext` names the tool's app and is answered before the proxy's
+header, so scope and capabilities follow the level held in that app. It
+widens nothing: `requestHat` still needs a real grant. See
+`docs/agents/mcp-connector.md`.

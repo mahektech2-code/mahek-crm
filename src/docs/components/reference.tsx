@@ -1,7 +1,7 @@
 import * as React from "react";
 import { getTableColumns, getTableName, isTable, type Table } from "drizzle-orm";
 import * as schema from "@/db/schema";
-import { APPS, type AppId } from "@/lib/apps";
+import { APPS, hasWebScreen, type AppId } from "@/lib/apps";
 import { CAPABILITIES, can, type Capability } from "@/lib/capability-matrix";
 import { CAPABILITY_LABELS } from "@/lib/capability-labels";
 import { getModule } from "@/lib/modules";
@@ -120,7 +120,7 @@ const LEVELS = ["associate", "manager", "admin"] as const;
  * level carries it, straight off the matrix `requireCapability` checks.
  */
 export function CapabilityGrid({ names }: { names: string[] }) {
-  const apps = APPS.filter((a) => !a.retiredInto && !a.mobileOnly && a.id !== "docs");
+  const apps = APPS.filter((a) => !a.retiredInto && hasWebScreen(a) && a.id !== "docs");
   const bad = names.filter((n) => !(CAPABILITIES as readonly string[]).includes(n));
   const good = names.filter((n) => !bad.includes(n)) as Capability[];
   const relevant = apps.filter((a) => good.some((c) => LEVELS.some((role) => role !== "admin" && can({ app: a.id, role }, c))));
