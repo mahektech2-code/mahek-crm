@@ -5147,8 +5147,6 @@ export const feedbackFixes = pgTable(
     aiFixRequestedById: text("ai_fix_requested_by_id").references(() => users.id),
     prNumber: integer("pr_number"),
     prUrl: text("pr_url"),
-    /** When this pull request was first seen. */
-    prSeenAt: timestamp("pr_seen_at", { withTimezone: true }),
     prState: text("pr_state"),
     prMergedSha: text("pr_merged_sha"),
     prMergedAt: timestamp("pr_merged_at", { withTimezone: true }),
