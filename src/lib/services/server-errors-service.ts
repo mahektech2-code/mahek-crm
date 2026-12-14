@@ -2,6 +2,8 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { asDate } from "@/lib/business-date";
+import { browserOf } from "@/lib/error-fix-issue";
+import { shape as shapeProblem, type Problem } from "@/lib/services/error-autofix-service";
 
 /* ---------------------------------------------------------------------------
  * The reads behind Admin Console → Server errors: look a quoted code up, the
@@ -11,7 +13,10 @@ import { asDate } from "@/lib/business-date";
 
 export type ServerErrorRow = {
   id: number;
-  digest: string;
+  digest: string | null;
+  origin: "server" | "browser";
+  problemId: number | null;
+  browser: string | null;
   occurredAt: Date;
   method: string | null;
   path: string | null;
@@ -25,14 +30,6 @@ export type ServerErrorRow = {
   build: string | null;
 };
 
-export type FrequentServerError = {
-  digest: string;
-  routePath: string | null;
-  message: string | null;
-  times: number;
-  people: number;
-  lastAt: Date;
-};
 
 type Raw = Record<string, unknown>;
 const many = async (q: ReturnType<typeof sql>) => (await db.execute(q)) as unknown as Raw[];
@@ -48,18 +45,21 @@ export function normaliseCode(raw: string | undefined | null): string | null {
 }
 
 /** The newest errors, or every error carrying one code. At most 100. */
-export async function serverErrors(code: string | null): Promise<ServerErrorRow[]> {
+export async function serverErrors(code: string | null, problemId: number | null = null): Promise<ServerErrorRow[]> {
   const list = await many(sql`
-    select e.id, e.digest, e.occurred_at, e.method, e.path, e.route_path, e.route_type,
+    select e.id, e.digest, e.origin, e.problem_id, e.user_agent, e.occurred_at, e.method, e.path, e.route_path, e.route_type,
            u.name as user_name, e.name, e.message, e.stack, e.cause, e.build
       from server_errors e
       left join users u on u.id = e.user_id
-     ${code ? sql`where e.digest = ${code} or e.digest like ${`${code}@%`}` : sql``}
+     ${code ? sql`where e.digest = ${code} or e.digest like ${`${code}@%`}` : problemId ? sql`where e.problem_id = ${problemId}` : sql``}
      order by e.occurred_at desc
      limit 100`);
   return list.map((r) => ({
     id: Number(r.id),
-    digest: String(r.digest),
+    digest: str(r.digest),
+    origin: r.origin === "browser" ? "browser" : "server",
+    problemId: r.problem_id == null ? null : Number(r.problem_id),
+    browser: browserOf(str(r.user_agent)),
     occurredAt: asDate(r.occurred_at) ?? new Date(0),
     method: str(r.method),
     path: str(r.path),
@@ -74,24 +74,15 @@ export async function serverErrors(code: string | null): Promise<ServerErrorRow[
   }));
 }
 
-/** The errors that keep coming back this week, by code and screen. */
-export async function frequentServerErrors(): Promise<FrequentServerError[]> {
-  const list = await many(sql`
-    select e.digest, e.route_path, min(e.message) as message, count(*)::int as times,
-           count(distinct e.user_id)::int as people, max(e.occurred_at) as last_at
-      from server_errors e
-     where e.occurred_at > now() - interval '7 days'
-     group by e.digest, e.route_path
-     order by count(*) desc, max(e.occurred_at) desc
-     limit 10`);
-  return list.map((r) => ({
-    digest: String(r.digest),
-    routePath: str(r.route_path),
-    message: str(r.message),
-    times: Number(r.times),
-    people: Number(r.people),
-    lastAt: asDate(r.last_at) ?? new Date(0),
-  }));
+/** Every problem still in view: seen in the last 30 days, or not yet resolved. Newest first. */
+export async function problemList(): Promise<Problem[]> {
+  const rows = (await db.execute(sql`
+    select p.*, (select count(distinct e.user_id)::int from server_errors e where e.problem_id = p.id) as people
+      from error_problems p
+     where p.last_seen_at > now() - interval '30 days' or (p.resolved_at is null and p.muted_at is null)
+     order by p.last_seen_at desc
+     limit 300`)) as unknown as Record<string, unknown>[];
+  return rows.map(shapeProblem);
 }
 
 /** The figures above the screen. */

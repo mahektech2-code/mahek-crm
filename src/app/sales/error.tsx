@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { reportClientError } from "@/components/shell/error-reporter";
 
 /**
  * WHEN A SCREEN THROWS, SAY SO HERE RATHER THAN LOSING THE CONSOLE.
@@ -30,6 +31,8 @@ export default function Error({
 }) {
   React.useEffect(() => {
     console.error("[sales]", error);
+    /* A browser-side failure has no digest and no other record; a server one is already kept. */
+    reportClientError(error, "boundary");
   }, [error]);
 
   return (

@@ -5147,6 +5147,8 @@ export const feedbackFixes = pgTable(
     aiFixRequestedById: text("ai_fix_requested_by_id").references(() => users.id),
     prNumber: integer("pr_number"),
     prUrl: text("pr_url"),
+    /** When this pull request was first seen. */
+    prSeenAt: timestamp("pr_seen_at", { withTimezone: true }),
     prState: text("pr_state"),
     prMergedSha: text("pr_merged_sha"),
     prMergedAt: timestamp("pr_merged_at", { withTimezone: true }),
@@ -21067,8 +21069,15 @@ export const serverErrors = pgTable(
   "server_errors",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    digest: text("digest").notNull(),
+    /** The code a person was shown. A browser error has none. */
+    digest: text("digest"),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    /** server or browser. */
+    origin: text("origin").notNull().default("server"),
+    /** The fault it is one occurrence of — `fingerprintOf` in engines/error-autofix.ts. */
+    fingerprint: text("fingerprint"),
+    problemId: bigint("problem_id", { mode: "number" }),
+    userAgent: text("user_agent"),
     method: text("method"),
     path: text("path"),
     /** The route file, e.g. /admin/releases or /crm/customers/[id]. */
@@ -21084,5 +21093,81 @@ export const serverErrors = pgTable(
     /** The deployment (git sha) that raised it. */
     build: text("build"),
   },
-  (t) => [index("server_errors_digest_idx").on(t.digest), index("server_errors_occurred_idx").on(t.occurredAt)],
+  (t) => [
+    index("server_errors_digest_idx").on(t.digest),
+    index("server_errors_occurred_idx").on(t.occurredAt),
+    index("server_errors_problem_idx").on(t.problemId, t.occurredAt),
+  ],
+);
+
+/**
+ * ONE FAULT, however many times and to however many people it happened, and
+ * the road from its first sighting to its fix being live: read (by rule or by
+ * Claude), sent to GitHub, a fix written by Claude and merged by a person,
+ * live in the serving build, quiet long enough to call resolved — or back
+ * again. The rules are `engines/error-autofix.ts`; the writes
+ * `services/error-autofix-service.ts`. Admin Console → Server errors.
+ */
+export const errorProblems = pgTable(
+  "error_problems",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    fingerprint: text("fingerprint").notNull(),
+    origin: text("origin").notNull().default("server"),
+    title: text("title").notNull(),
+    routePath: text("route_path"),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    occurrences: integer("occurrences").notNull().default(0),
+    firstBuild: text("first_build"),
+    lastBuild: text("last_build"),
+    /** An ErrorKind. Null until read. */
+    kind: text("kind"),
+    /** A person chose the kind; the model never answers it again. */
+    kindById: text("kind_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** The model's reading (`errorReadSchema`). */
+    read: jsonb("read"),
+    readModel: text("read_model"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    /** Held while one process works on it, so two wakes do not both act. */
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    protected: boolean("protected").notNull().default(false),
+    issueNumber: integer("issue_number"),
+    issueUrl: text("issue_url"),
+    issueOpenedAt: timestamp("issue_opened_at", { withTimezone: true }),
+    aiFixRequestedAt: timestamp("ai_fix_requested_at", { withTimezone: true }),
+    /** How many times Claude has been asked. */
+    attempts: integer("attempts").notNull().default(0),
+    prNumber: integer("pr_number"),
+    prUrl: text("pr_url"),
+    /** When this pull request was first seen. */
+    prSeenAt: timestamp("pr_seen_at", { withTimezone: true }),
+    prState: text("pr_state"),
+    prMergedSha: text("pr_merged_sha"),
+    liveBuild: text("live_build"),
+    liveAt: timestamp("live_at", { withTimezone: true }),
+    /** The builds it was seen on before the fix — an old tab on one of them proves nothing. */
+    buildsBeforeFix: jsonb("builds_before_fix").notNull().default([]),
+    /** Pull requests whose fix went live and did not hold — never taken for the fix again. */
+    failedPrs: jsonb("failed_prs").notNull().default([]),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    regressedAt: timestamp("regressed_at", { withTimezone: true }),
+    rebuiltAt: timestamp("rebuilt_at", { withTimezone: true }),
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    mutedAt: timestamp("muted_at", { withTimezone: true }),
+    mutedById: text("muted_by_id").references(() => users.id, { onDelete: "set null" }),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    /** The last thing the road did or decided, in words, for the console. */
+    lastStep: text("last_step"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("error_problems_fingerprint_key").on(t.fingerprint),
+    index("error_problems_last_seen_idx").on(t.lastSeenAt),
+    check(
+      "error_problems_kind_check",
+      sql`${t.kind} is null or ${t.kind} in ('code_bug','stale_data','outside_service','server_strain','stale_tab','bad_input','noise')`,
+    ),
+    check("error_problems_pr_state_check", sql`${t.prState} is null or ${t.prState} in ('open','merged','closed')`),
+  ],
 );

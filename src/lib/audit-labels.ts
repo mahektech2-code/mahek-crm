@@ -190,6 +190,7 @@ export const AUDIT_GROUPS = [
       "job.",
       "sync.conflict.",
       "notification_rule.",
+      "error.",
     ],
   },
   {
@@ -1188,6 +1189,21 @@ const DESCRIBE: Record<string, Describer> = {
   "notification_rule.save": (c) => ({ says: ["changed who is told about", strong(str(c.a.label) ?? "a notification")], changes: false }),
   "notification_rule.reset": (c) => ({ says: ["put back who is told about", strong(str(c.a.label) ?? "a notification"), "as it was built"], changes: false }),
   "job.rebuild": (c) => ({ says: ["rebuilt", strong(words(str(c.e.entityId) ?? "a derived figure"))], changes: false }),
+  /* ---- recorded errors and their fixes (services/error-autofix-service.ts) */
+  "error.read_rule": (c) => ({ says: ["read an error by rule as", strong(words(str(c.a.kind) ?? "a kind"))], changes: false }),
+  "error.read_ai": (c) => ({ says: ["had AI read an error as", strong(words(str(c.a.kind) ?? "a kind"))], changes: false }),
+  "error.reread": () => ({ says: ["asked for an error to be read again"], changes: false }),
+  "error.kind_set": (c) => ({ says: ["marked an error as", strong(words(str(c.a.kind) ?? "a kind"))], changes: false }),
+  "error.fix_requested": (c) => ({
+    says: [c.a.regression ? "asked Claude again to fix an error that came back" : "asked Claude to write a fix for an error"],
+    changes: false,
+  }),
+  "error.fix_live": () => ({ says: ["saw a fix for an error go live"], changes: false }),
+  "error.resolved": () => ({ says: ["marked an error resolved"], changes: false }),
+  "error.regressed": () => ({ says: ["found an error back after its fix"], changes: false }),
+  "error.escalated": () => ({ says: ["treated an error as a code bug"], changes: false }),
+  "error.muted": () => ({ says: ["muted an error"], changes: false }),
+  "error.unmuted": () => ({ says: ["unmuted an error"], changes: false }),
   "job.dry_run": (c) => ({ says: ["tried the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? "")), "without saving anything"], changes: false }),
 
   /* ---- sign-ins */

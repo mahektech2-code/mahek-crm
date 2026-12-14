@@ -2531,6 +2531,125 @@ export const SETTINGS = [
     min: 1,
     max: 365,
   },
+  /* ------------------------------------------------- errors, and fixing them */
+  {
+    key: "errorFix.enabled",
+    type: "boolean",
+    category: "errors",
+    label: "Read and act on errors",
+    description:
+      "Every error MahekOne catches is grouped into problems. On: each problem is read — by rule, or by Claude — and acted on by its kind (a code bug to GitHub, a wrong cached figure rebuilt, an outside service or a strained server told to the administrators). Off: errors are still kept and listed, and nothing is done with them.",
+    default: true,
+  },
+  {
+    key: "errorFix.autoFix",
+    type: "boolean",
+    category: "errors",
+    label: "Ask Claude to write the fix",
+    description:
+      "A problem read as a code bug goes to GitHub with the label Claude's fix workflow starts on: Claude writes the fix and a test and opens a pull request. Nothing is ever merged automatically — a person reviews and merges. Off: the issue is opened for a developer, and Claude is asked only from the console.",
+    default: true,
+  },
+  {
+    key: "errorFix.autoRebuild",
+    type: "boolean",
+    category: "errors",
+    label: "Rebuild a wrong cached figure by itself",
+    description:
+      "When a problem is read as a derived figure gone wrong (outstanding, buying cycles, follow-up stages, slow payers, order holds), rebuild it from the records at once, as Data health's button does. Off: the administrators are told and press the button. A figure that goes wrong again after a rebuild is treated as a code bug.",
+    default: false,
+  },
+  {
+    key: "errorFix.minOccurrences",
+    type: "integer",
+    category: "errors",
+    label: "Read a problem after this many occurrences",
+    description:
+      "A problem nobody signed in has hit is read once it has happened this many times — one bot or one blip is not a fault. A problem a signed-in person hits is read at once.",
+    default: 2,
+    min: 1,
+    max: 50,
+  },
+  {
+    key: "errorFix.confidenceFloor",
+    type: "integer",
+    category: "errors",
+    label: "Claude writes the fix only above this certainty",
+    description:
+      "How sure the read must be (0–100) that a problem is a code bug before Claude is asked without a person. Below it the issue is opened for a developer, and a platform administrator can still ask Claude from the console.",
+    default: 50,
+    min: 0,
+    max: 100,
+  },
+  {
+    key: "errorFix.dailyReadLimit",
+    type: "integer",
+    category: "errors",
+    label: "AI reads a day",
+    description: "At most this many problems are read by a model in one day (India time). Problems a rule can read cost nothing and are not counted.",
+    default: 40,
+    min: 0,
+    max: 500,
+  },
+  {
+    key: "errorFix.dailyFixLimit",
+    type: "integer",
+    category: "errors",
+    label: "Fixes Claude is asked for a day",
+    description:
+      "At most this many times a day (India time) is Claude asked to write a fix, counting second attempts. Each is one run of the fix workflow on GitHub, paid from the Anthropic key there. Past it, issues are still opened and wait.",
+    default: 5,
+    min: 0,
+    max: 50,
+  },
+  {
+    key: "errorFix.maxAttempts",
+    type: "integer",
+    category: "errors",
+    label: "Attempts per problem",
+    description:
+      "How many times Claude may be asked to fix one problem. A fix that went live and the error came back is a failed attempt: the issue reopens with the new evidence and Claude is asked again, until this many — then it waits for a person.",
+    default: 2,
+    min: 1,
+    max: 5,
+  },
+  {
+    key: "errorFix.quietHours",
+    type: "integer",
+    category: "errors",
+    label: "Quiet hours before a fix counts",
+    description:
+      "After a fix goes live, the problem must not happen again for this many hours before it is called resolved and its GitHub issue closed.",
+    default: 48,
+    min: 1,
+    max: 720,
+  },
+  {
+    key: "errorFix.protectedPaths",
+    type: "text",
+    category: "errors",
+    label: "Never sent to Claude",
+    description:
+      "Comma-separated pieces of an address, a route file, a table or a message. A problem matching any of them is read and sent to GitHub for a developer, never to Claude. The Live map and the handset's location tracking are here by the owner's standing order.",
+    default: "/sales/live, live-map, mbos_positions, /api/mbos/positions, location-tracking, /mbos-control",
+  },
+  {
+    key: "errorFix.browserErrors",
+    type: "boolean",
+    category: "errors",
+    label: "Keep errors from browsers too",
+    description:
+      "Errors that happen in a browser — a screen that breaks after it loads, a button that throws — are sent back and kept beside the server's. They show no code to the person, so this is the only record of them.",
+    default: true,
+  },
+  {
+    key: "errorFix.model",
+    type: "text",
+    category: "errors",
+    label: "Reading errors · OpenAI model",
+    description: "The OpenAI model that reads a problem when Claude cannot answer. Claude is asked first (AI assistants → provider order).",
+    default: "gpt-5-mini",
+  },
   {
     key: "attachments.retentionDays",
     type: "integer",
@@ -8619,6 +8738,18 @@ export type Config = {
   "attachments.orphanCleanupHours": number;
   "attachments.retentionDays": number;
   "errors.retentionDays": number;
+  "errorFix.enabled": boolean;
+  "errorFix.autoFix": boolean;
+  "errorFix.autoRebuild": boolean;
+  "errorFix.minOccurrences": number;
+  "errorFix.confidenceFloor": number;
+  "errorFix.dailyReadLimit": number;
+  "errorFix.dailyFixLimit": number;
+  "errorFix.maxAttempts": number;
+  "errorFix.quietHours": number;
+  "errorFix.protectedPaths": string;
+  "errorFix.browserErrors": boolean;
+  "errorFix.model": string;
 
   "products.frequentCount": number;
   "products.frequentRanking": "orders" | "recency";

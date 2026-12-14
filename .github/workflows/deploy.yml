@@ -184,6 +184,47 @@ jobs:
           # deployment reads is not worth either.
           provenance: false
 
+  # THE SERVER'S SOURCE MAPS, KEPT FOR THE ERROR FIXER — never in the image.
+  #
+  # Builds the Dockerfile's `sourcemaps` target from the cache the build job
+  # just wrote (so the Next build is not repeated) and keeps the archive as an
+  # artifact named for the commit. The Claude fix workflow downloads the one
+  # for the build an error was recorded on and reads the real file and line
+  # out of a production stack trace. Never holds the deploy up, and a failure
+  # here only means an error's stack is read unresolved.
+  sourcemaps:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: ./.github/actions/swap
+      - id: node
+        uses: ./.github/actions/node-image
+      - name: Build the source-map archive
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: sourcemaps
+          push: false
+          outputs: type=local,dest=${{ runner.temp }}/sourcemaps
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            NODE_IMAGE=${{ steps.node.outputs.image }}
+          secrets: |
+            actions_key=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+          cache-from: type=gha
+          provenance: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-sourcemaps-${{ github.sha }}
+          path: ${{ runner.temp }}/sourcemaps/server-sourcemaps.tgz
+          retention-days: 30
+          if-no-files-found: error
+          # Already gzipped.
+          compression-level: 0
+
   deploy:
     needs: [test, build]
     runs-on: ubuntu-latest

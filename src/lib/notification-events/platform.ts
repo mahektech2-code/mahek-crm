@@ -127,4 +127,27 @@ export const PLATFORM_EVENTS = [
     description: "The update that fixes a report went live, and the reporters are asked to check it.",
     slots: [{ key: "reporters", label: "Everybody who reported it" }],
   },
+  {
+    key: "platform.error.needs_admin",
+    area: "platform",
+    label: "An error needs an administrator",
+    description:
+      "A recorded error is not a code bug an AI can fix: an outside service refused (a key, a credit balance, a quota), the server or database is under strain, or a cached figure needs rebuilding. Told once a day while it lasts.",
+    slots: [{ key: "admins", label: "Platform admins" }],
+  },
+  {
+    key: "platform.error.fix_ready",
+    area: "platform",
+    label: "Claude's fix for an error is ready",
+    description: "Claude wrote a fix for a recorded error and its pull request is waiting for a person to review and merge it.",
+    slots: [{ key: "admins", label: "Platform admins" }],
+  },
+  {
+    key: "platform.error.came_back",
+    area: "platform",
+    label: "An error came back after its fix",
+    description:
+      "A fix went live and the same error happened again on a build that carries it. Claude is asked again up to the attempts setting; past it, a person decides.",
+    slots: [{ key: "admins", label: "Platform admins" }],
+  },
 ] as const satisfies readonly NotificationEventDef[];

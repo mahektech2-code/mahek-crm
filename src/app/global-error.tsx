@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { reportClientError } from "@/components/shell/error-reporter";
 import { isStaleBuildError } from "@/lib/version-skew";
 
 /**
@@ -14,6 +15,8 @@ import { isStaleBuildError } from "@/lib/version-skew";
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
   React.useEffect(() => {
     console.error("[global]", error);
+    /* A browser-side failure has no digest and no other record; a server one is already kept. */
+    reportClientError(error, "boundary");
   }, [error]);
 
   const stale = isStaleBuildError(error);

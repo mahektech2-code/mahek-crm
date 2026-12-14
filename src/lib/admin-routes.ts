@@ -143,8 +143,12 @@ export const ADMIN = {
   mbosControl: "/admin/mbos-control",
   factoryHandsets: "/admin/factory-handsets",
   jobs: "/admin/jobs",
-  /** Server errors kept by their code; with a code, the errors that carry it. */
-  serverErrors: (code?: string) => (code ? `/admin/errors?code=${encodeURIComponent(code)}` : "/admin/errors"),
+  /** Errors: the problems they group into, and where each one's fix has got to. */
+  serverErrors: (code?: string) => (code ? `/admin/errors/occurrences?code=${encodeURIComponent(code)}` : "/admin/errors"),
+  /** Every occurrence, newest first; with a code, the ones that carry it. */
+  errorOccurrences: "/admin/errors/occurrences",
+  /** One problem: its read, its road to a fix, and its occurrences. */
+  errorProblem: (id: number) => `/admin/errors/problem/${id}`,
   notifications: "/admin/notifications",
   audit: (tab?: TabsOf<"audit">) => withTab("/admin/audit", tab),
 } as const;
