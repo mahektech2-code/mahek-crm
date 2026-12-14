@@ -63,6 +63,7 @@ test("every address the console builds has a page behind it", () => {
     ADMIN.health,
     ADMIN.releases,
     ADMIN.storage,
+    ADMIN.serverErrors(),
     ...ADMIN_TABS.roles.map((t) => ADMIN.roles(t.slug)),
     ...SECURITY_TABS.map((t) => t.href),
     ...HANDSET_TABS.map((t) => t.href),

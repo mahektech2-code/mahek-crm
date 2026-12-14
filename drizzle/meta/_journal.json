@@ -2857,6 +2857,13 @@
       "when": 1796898049000,
       "tag": "0415_mcp_guardrails",
       "breakpoints": true
+    },
+    {
+      "idx": 409,
+      "version": "7",
+      "when": 1796898109000,
+      "tag": "0416_server_errors",
+      "breakpoints": true
     }
   ]
 }

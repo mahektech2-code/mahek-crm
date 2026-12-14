@@ -61,6 +61,8 @@ export type SettingCategory =
   | "auth"
   /** The oldest handset build the office still accepts as current. */
   | "releases"
+  /** How long a server error is kept for its code to be looked up. */
+  | "errors"
   /* ---- MBOS, the field sales app. Same rule: no threshold is a constant. ---- */
   | "mbos-location"
   /**
@@ -2517,6 +2519,17 @@ export const SETTINGS = [
     default: 24,
     min: 1,
     max: 720,
+  },
+  {
+    key: "errors.retentionDays",
+    type: "integer",
+    category: "errors",
+    label: "Keep server errors for",
+    description:
+      "Days a server error is kept on Admin Console → Server errors, where the code a person quotes from \"This screen could not be drawn\" is looked up. Older ones are removed nightly.",
+    default: 30,
+    min: 1,
+    max: 365,
   },
   {
     key: "attachments.retentionDays",
@@ -8594,6 +8607,7 @@ export type Config = {
   "mbos.update.rolloutPct": number;
   "attachments.orphanCleanupHours": number;
   "attachments.retentionDays": number;
+  "errors.retentionDays": number;
 
   "products.frequentCount": number;
   "products.frequentRanking": "orders" | "recency";

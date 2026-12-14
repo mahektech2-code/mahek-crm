@@ -48,6 +48,7 @@ export const PAGE_TABS: Record<string, Array<{ slug: string; label: string }>> =
     { slug: "people", label: "People & names" },
     { slug: "maps", label: "Map keys" },
     { slug: "releases", label: "App releases" },
+    { slug: "errors", label: "Server errors" },
     { slug: "meetings", label: "Meetings" },
   ],
   // The CRM's own tabs, as `presentation.ts` declares them, less the four that
@@ -146,6 +147,7 @@ const RULES: Rule[] = [
   { test: /^attachments\./, page: "platform", tab: "attachments" },
   { test: /^releases\./, page: "platform", tab: "releases", group: "Ask to update" },
   { test: /^mbos\.update\./, page: "platform", tab: "releases", group: "Announcing a Salesman App release" },
+  { test: /^errors\./, page: "platform", tab: "errors", group: "Keeping them" },
   { test: /^people\./, page: "platform", tab: "people", group: "People" },
   { test: /^maps\./, page: "platform", tab: "maps", group: "The Ola Maps key pool" },
 

@@ -21052,3 +21052,37 @@ export const askConversations = pgTable(
   },
   (t) => [index("ask_conversations_user_app_idx").on(t.userId, t.app, t.updatedAt)],
 );
+
+/* ---------------------------------------------------------- server errors */
+
+/**
+ * Every server error a screen showed a code for — "Quote this when you report
+ * it" — kept so the code can be looked up after the container that raised it
+ * is gone. Written by `onRequestError` in `src/instrumentation.ts` through
+ * `lib/server-errors.ts`; what is kept (and what is scrubbed) is decided in
+ * `lib/engines/server-error-shape.ts`. Read on Admin Console → Server errors.
+ * Pruned nightly after `errors.retentionDays`.
+ */
+export const serverErrors = pgTable(
+  "server_errors",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    digest: text("digest").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    method: text("method"),
+    path: text("path"),
+    /** The route file, e.g. /admin/releases or /crm/customers/[id]. */
+    routePath: text("route_path"),
+    /** render, route, action or proxy. */
+    routeType: text("route_type"),
+    renderSource: text("render_source"),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    name: text("name"),
+    message: text("message"),
+    stack: text("stack"),
+    cause: text("cause"),
+    /** The deployment (git sha) that raised it. */
+    build: text("build"),
+  },
+  (t) => [index("server_errors_digest_idx").on(t.digest), index("server_errors_occurred_idx").on(t.occurredAt)],
+);
