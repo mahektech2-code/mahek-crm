@@ -519,6 +519,22 @@ export function AppFrame({
      scroll clear of it. */
   const barClearance = showsTabBar ? insets.bottom + TAB_BAR_GAP + TAB_BAR_HEIGHT + 16 : 0;
   const inner = [contentStyle, overlap ? { marginTop: -28 } : null];
+  /*
+   * THE GAP NEVER REACHED THE CARDS. `contentStyle` lays out the outer view,
+   * but since the arrival animation went in that view has ONE child — the
+   * `Appear` — and the cards are ITS children. So `gap: 12` spaced a single
+   * item and every card on Home sat flush against the next. Padding still
+   * works on the outer view; the rules that place children go here too.
+   */
+  const flat = (StyleSheet.flatten(contentStyle as object) ?? {}) as Record<string, unknown>;
+  const flow = {
+    alignSelf: 'stretch' as const,
+    ...Object.fromEntries(
+      ['gap', 'rowGap', 'columnGap', 'flexDirection', 'flexWrap', 'alignItems', 'justifyContent']
+        .filter((k) => flat[k] !== undefined)
+        .map((k) => [k, flat[k]]),
+    ),
+  };
 
   const body = scroll ? (
     <ScrollView
@@ -552,14 +568,14 @@ export function AppFrame({
           answered yet, so data reads as arriving rather than popping in. */}
       {header}
       <View style={inner}>
-        <Appear>{children}</Appear>
+        <Appear style={flow}>{children}</Appear>
       </View>
     </ScrollView>
   ) : (
     <View style={{ flex: 1 }}>
       {header}
       <View style={[{ flex: 1 }, ...inner, showsTabBar ? { paddingBottom: barClearance } : null]}>
-        <Appear style={{ flex: 1 }}>{children}</Appear>
+        <Appear style={[{ flex: 1 }, flow]}>{children}</Appear>
       </View>
     </View>
   );
