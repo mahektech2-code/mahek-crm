@@ -15,6 +15,7 @@ import { History, NextStep, Stepper, SumFact } from "./panels/parts";
 import { isFlowLayout } from "@/lib/erp/registry";
 import { orderLayout } from "./order-record-layout";
 import { billLayout } from "./bill-record-layout";
+import { packingLayout } from "./packing-record-layout";
 import { DialogBody, DialogTitle, DialogFooter, DialogHeader, ErpDialog, MoreMenu, TabBar, type DialogTab } from "./dialog";
 import "./panels/index";
 
@@ -153,6 +154,11 @@ export function RecordDialog({
      under the flow. Only where the screen sent the flow (purchase money held);
      without it the pop-up stays the plain grid it was. */
   const bill = laid && !order && screen.screen === "register" && !!flow?.steps?.length;
+  /* A packing batch is laid out the same way: the batch's identity down the
+     left, its cans, box and notes in cards, the Next step card on top. It sends
+     no flow of its own, so it is named by its screen rather than by the flow. */
+  const pack = laid && !order && !bill && screen.screen === "packBatches";
+  const cardLayout = order ? orderLayout : bill ? billLayout : packingLayout;
   const drawn = [panel, ...more.map((m) => m.node)];
   /* Nothing to say on the right — no flow, no card, no panel, no history: the
      facts take the whole width rather than leaving half the pop-up blank. */
@@ -188,9 +194,9 @@ export function RecordDialog({
     </div>
   ) : null;
   const orderBody = () => {
-    const { summary, other: otherFacts, cards } = (bill ? billLayout : orderLayout)(shown);
+    const { summary, other: otherFacts, cards } = cardLayout(shown);
     const strip = [
-      { title: bill ? "Bill summary" : "Order summary", facts: summary },
+      { title: bill ? "Bill summary" : pack ? "Batch summary" : "Order summary", facts: summary },
       { title: "Other details", facts: otherFacts },
     ].filter((s) => s.facts.length);
     /* The checker's tab opens for the invoice, so it comes first; elsewhere it follows the details. */
@@ -203,7 +209,7 @@ export function RecordDialog({
     );
     return (
       <div className="@container min-h-0 flex-1 overflow-y-auto">
-        <div className={cx("grid min-h-full grid-cols-1", bill ? "@3xl:grid-cols-[230px_minmax(0,1fr)]" : "@3xl:grid-cols-[210px_minmax(0,1fr)] @6xl:grid-cols-[210px_minmax(0,1fr)_430px]")}>
+        <div className={cx("grid min-h-full grid-cols-1", bill || pack ? "@3xl:grid-cols-[230px_minmax(0,1fr)]" : "@3xl:grid-cols-[210px_minmax(0,1fr)] @6xl:grid-cols-[210px_minmax(0,1fr)_430px]")}>
           <div className="grid content-start gap-4 border-divider bg-canvas px-5 py-4 max-@3xl:border-b @3xl:row-span-2 @3xl:border-r @6xl:row-span-1">
             {strip.map((s, n) => (
               <section key={s.title} aria-label={s.title} className={cx("grid gap-3", n > 0 && "border-t border-line pt-4")}>
@@ -252,7 +258,7 @@ export function RecordDialog({
      the action removes from the list (deleted, filtered out) closes on its
      own, because the list no longer holds a row to draw. */
   return (
-    <ErpDialog onClose={onClose} label={title} size={panel || more.length || laid ? "lg" : "md"} width={order ? 1480 : bill ? 1180 : undefined} tall={!order && (tabs.length > 1 || whole || laid)}>
+    <ErpDialog onClose={onClose} label={title} size={panel || more.length || laid ? "lg" : "md"} width={order ? 1480 : bill ? 1180 : pack ? 1100 : undefined} tall={!order && (tabs.length > 1 || whole || laid)}>
       <DialogHeader onClose={onClose} aside={status && !whole && !laid ? <StatusBadge value={status.v} /> : null}>
         <SectionLabel>
           {row.refParty ? (
@@ -300,7 +306,7 @@ export function RecordDialog({
         ) : null}
       </DialogHeader>
       {tabs.length > 1 ? <TabBar tabs={tabs} active={active} onChange={setTab} /> : null}
-      {order || bill ? (
+      {order || bill || pack ? (
         orderBody()
       ) : laid ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
