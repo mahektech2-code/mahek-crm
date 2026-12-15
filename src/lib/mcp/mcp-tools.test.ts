@@ -9,6 +9,7 @@ import type { Tool } from "./tool";
 import { getModule } from "@/lib/modules";
 import { defaultConfig } from "@/lib/config/registry";
 import { FOLLOW_UP_SETTINGS, HOLDING_SETTINGS, MIX_SETTINGS, REASON_SETTINGS, SCORE_SETTINGS, findRuleFiles, ruleLines, ruleSymbols, settingKeysIn, settingsUsed } from "./explain";
+import { LIST_TOOL, READ_TOOL, WRITE_TOOL, askedFor, catalogue, gatewayTools, wrongDoor } from "./gateway";
 import { detectUnusual } from "./unusual";
 import { countRows, maskLists, maskPhone, refusal, shouldMask, visibleTools, webAppsHeld, type AccessSnapshot, type McpSettings } from "./policy";
 
@@ -257,4 +258,41 @@ test("unusual use: five times a usual day past a floor, repeated refusals, a swe
   assert.deepEqual(detectUnusual([{ ...base, rowsToday: 400, rowsUsual: 10 }]), [], "under the floor");
   assert.deepEqual(detectUnusual([{ ...base, rowsToday: 900, rowsUsual: 300 }]), [], "three times is a busy day");
   assert.deepEqual(detectUnusual([{ ...base, refusedHour: 12, customersHour: 45, ipsDay: 5 }]).map((u) => u.kind), ["probing", "sweep", "places"]);
+});
+
+test("the three permanent tools keep the names and inputs already-connected assistants hold", () => {
+  const all = gatewayTools(true);
+  assert.deepEqual(
+    all.map((t) => [t.name, Object.keys(t.inputSchema.properties), t.annotations.readOnlyHint]),
+    [
+      ["mahekone_tools", ["names"], true],
+      ["run_lookup", ["tool", "arguments"], true],
+      ["run_change", ["tool", "arguments"], false],
+    ],
+    "changing one of these makes everybody refresh their assistant",
+  );
+  assert.deepEqual(gatewayTools(false).map((t) => t.name), [LIST_TOOL, READ_TOOL], "connected for reading only");
+  for (const t of all) assert.ok(!Object.values(source).some((text) => text.includes(`name: "${t.name}"`)), `${t.name} is also an ordinary tool`);
+});
+
+test("a call through a permanent tool is the named tool's call, and a change never runs through the read-only one", () => {
+  assert.deepEqual(askedFor({ name: "stock", arguments: { q: 1 } }), { kind: "run", name: "stock", args: { q: 1 }, expects: null });
+  assert.deepEqual(askedFor({ name: READ_TOOL, arguments: { tool: "stock", arguments: { q: 1 } } }), { kind: "run", name: "stock", args: { q: 1 }, expects: "read" });
+  assert.deepEqual(askedFor({ name: WRITE_TOOL, arguments: { tool: "log_call", arguments: '{"q":1}' } }), { kind: "run", name: "log_call", args: { q: 1 }, expects: "write" });
+  assert.deepEqual(askedFor({ name: READ_TOOL }), { kind: "run", name: "", args: {}, expects: "read" });
+  assert.deepEqual(askedFor({ name: LIST_TOOL, arguments: { names: ["stock", 4] } }), { kind: "list", names: ["stock"] });
+  const [read, write] = [fake("r", ["crm"], false), fake("w", ["crm"], true)];
+  assert.match(wrongDoor(write, "read") ?? "", /changes something/);
+  assert.match(wrongDoor(read, "write") ?? "", /only reads/);
+  for (const [t, e] of [[read, "read"], [write, "write"], [read, null], [write, null]] as const) assert.equal(wrongDoor(t, e), null);
+});
+
+test("the live list is only what this person may use, with a tool's fields when asked for it", () => {
+  const visible = visibleTools(TOOLS_FAKE, person(), "read write", SETTINGS);
+  const all = catalogue(visible, []).data as { tools: { name: string }[] };
+  assert.deepEqual(all.tools.map((t) => t.name), ["whoami", "crm_read", "crm_write"]);
+  const some = catalogue(visible, ["crm_write", "erp_read"]);
+  assert.match(some.summary, /Not open to this person: erp_read/);
+  const one = (some.data as { tools: { name: string; run_with: string; arguments: { type: string } }[] }).tools;
+  assert.deepEqual(one.map((t) => [t.name, t.run_with, t.arguments.type]), [["crm_write", WRITE_TOOL, "object"]]);
 });

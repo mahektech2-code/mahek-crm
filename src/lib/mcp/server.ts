@@ -7,6 +7,7 @@ import { auditLog, mcpCalls, mcpDaily, mcpGrants, mcpPreviews } from "@/db/schem
 import { getCurrentUser } from "@/lib/auth";
 import { today } from "@/lib/recompute";
 import { mcpAppContext } from "./app-context";
+import { LIST_TOOL, askedFor, catalogue, gatewayTools, schemaOf, wrongDoor } from "./gateway";
 import { json } from "./http";
 import { wwwAuthenticate } from "./metadata";
 import { mcpPathOf } from "./paths";
@@ -15,7 +16,7 @@ import { bearerToken } from "./paths";
 import { ToolError, type Tool, type ToolContext } from "./tool";
 import { TOOLS } from "./tools";
 import { accessSnapshot, mcpSettings } from "./access-snapshot";
-import { hashToken, newToken } from "./oauth-rules";
+import { hasScope, hashToken, newToken } from "./oauth-rules";
 import { countRows, maskLists, refusal, shouldMask, toolAccess, visibleTools, type AccessSnapshot, type McpSettings } from "./policy";
 
 /* ---------------------------------------------------------------------------
@@ -38,6 +39,7 @@ const INSTRUCTIONS = [
   "MahekOne is Mahek Marketing India's workspace: customers, calls, dues, orders, stock, tasks. Every tool runs as the signed-in person and sees only what they can see in the app.",
   "Start with `whoami` if you need to know who they are and what they hold. Find a customer with `find_customers` before asking for their details; tools take the ids it returns.",
   "When somebody asks WHY — why a customer is or isn't on the call list, how dues or a score were worked out — use explain_call, explain_outstanding or explain_score and give the app's own reason. Do not work a rule out yourself from raw figures or SQL when one of these answers it.",
+  "Your list of MahekOne's tools may be older than MahekOne. Before saying it cannot do something, call mahekone_tools for what it can do now, and run a tool you do not have through run_lookup or run_change.",
   "Never show an id to the person — use names. Ids are for passing between tools.",
   "Amounts are Indian rupees, already formatted unless a field ends in _paise (divide by 100). Dates are YYYY-MM-DD in India's day.",
   "If a read comes back narrowed to their own book or team, say so — never present it as the company's figure.",
@@ -69,12 +71,6 @@ type RpcMessage = { jsonrpc?: string; id?: RpcId; method?: string; params?: Reco
 
 const rpcResult = (id: RpcId, result: unknown) => json({ jsonrpc: "2.0", id, result });
 const rpcError = (id: RpcId, code: number, message: string, status = 200) => json({ jsonrpc: "2.0", id, error: { code, message } }, status);
-
-function schemaOf(tool: Tool): Record<string, unknown> {
-  const s = z.toJSONSchema(tool.input, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
-  delete s.$schema;
-  return s.type === "object" ? s : { type: "object", properties: {} };
-}
 
 function describeTool(tool: Tool) {
   return {
@@ -183,7 +179,10 @@ const ORDER_TOOLS: ReadonlySet<string> = new Set(["raise_order"]);
 
 async function callTool(caller: Caller, params: Record<string, unknown>) {
   const { principal, snapshot, settings, config } = caller;
-  const name = typeof params.name === "string" ? params.name : "";
+  /* A call through one of the three permanent tools becomes a call to the tool
+     it names, here, before anything is checked — see gateway.ts. */
+  const asked = askedFor(params);
+  const name = asked.kind === "list" ? LIST_TOOL : asked.name;
   const access = toolAccess(TOOLS, snapshot, principal.scopes, settings);
   const found = access.visible.find((v) => v.tool.name === name);
   const day = await today();
@@ -216,16 +215,25 @@ async function callTool(caller: Caller, params: Record<string, unknown>) {
     return toolReply(why, undefined, true);
   };
 
+  const tooFast = () => overLimit(principal.grantId, config["mcp.rateLimitPerMinute"]);
+  const slowDown = `Too many requests — MahekOne allows ${config["mcp.rateLimitPerMinute"]} a minute per connection. Wait a moment.`;
+
+  if (asked.kind === "list") {
+    if (tooFast()) return refuse(LIST_TOOL, false, slowDown);
+    const out = catalogue(access.visible, asked.names);
+    await record(LIST_TOOL, false, true, null, {});
+    return toolReply(out.summary, out.data);
+  }
   if (!found) {
     const hidden = access.hidden.find((h) => h.tool.name === name);
-    if (!hidden) return toolReply(`There is no tool called ${name}.`, undefined, true);
+    if (!hidden) return toolReply(`There is no tool called ${name || "that"}. ${LIST_TOOL} lists what there is now.`, undefined, true);
     /* Said in words, so the assistant stops trying: access may have changed since it listed the tools. */
     return refuse(name, hidden.tool.write, `Not available: ${hidden.why}. MahekOne answers by this person's access as it is right now.`);
   }
   const { tool, app } = found;
-  if (overLimit(principal.grantId, config["mcp.rateLimitPerMinute"])) {
-    return refuse(tool.name, tool.write, `Too many requests — MahekOne allows ${config["mcp.rateLimitPerMinute"]} a minute per connection. Wait a moment.`);
-  }
+  const wrong = wrongDoor(tool, asked.expects);
+  if (wrong) return toolReply(wrong, undefined, true);
+  if (tooFast()) return refuse(tool.name, tool.write, slowDown);
 
   /* The day's budgets. */
   const used = await dailyUse(principal.userId, day);
@@ -239,8 +247,9 @@ async function callTool(caller: Caller, params: Record<string, unknown>) {
     return refuse(tool.name, true, `This person has raised ${used.orders} orders through assistants today, which is MahekOne's daily limit. Raise further orders in the app.`);
   }
 
-  const parsed = tool.input.safeParse(params.arguments ?? {});
-  if (!parsed.success) return toolReply(sentence(parsed.error), undefined, true);
+  const parsed = tool.input.safeParse(asked.args);
+  /* With the fields it takes: the assistant may be working from an older copy of them. */
+  if (!parsed.success) return toolReply(sentence(parsed.error), { arguments: schemaOf(tool) }, true);
   const args = parsed.data as Record<string, unknown>;
   const { confirm_token: confirmTokenArg, ...bound } = args;
   const argsHash = tool.write ? hashArgs(tool.name, bound) : null;
@@ -299,7 +308,7 @@ async function callTool(caller: Caller, params: Record<string, unknown>) {
           await record(tool.name, false, true, null, { rows: 0 });
           const stale = typeof confirmTokenArg === "string" ? "That confirmation no longer matches (it expired, was used, or the details changed). " : "";
           return toolReply(
-            `${stale}NOT SAVED YET. Show the person this and ask them to agree: ${shown.summary} Then send the same request again with confirm_token.`,
+            `${stale}NOT SAVED YET. Show the person this and ask them to agree: ${shown.summary} Then send the same request again with confirm_token${asked.expects ? " inside arguments" : ""}.`,
             { preview: shown.data ?? null, confirm_token: token, expires_in_minutes: config["mcp.confirmMinutes"] },
           );
         }
@@ -424,7 +433,7 @@ export async function handleMcpPost(request: Request): Promise<Response> {
       return rpcResult(id, {});
     case "tools/list":
       return rpcResult(id, {
-        tools: visibleTools(TOOLS, snapshot, principal.scopes, settings).map((v) => describeTool(v.tool)),
+        tools: [...gatewayTools(hasScope(principal.scopes, "write")), ...visibleTools(TOOLS, snapshot, principal.scopes, settings).map((v) => describeTool(v.tool))],
       });
     case "tools/call":
       return rpcResult(id, await callTool(caller, msg.params ?? {}));
