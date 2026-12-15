@@ -488,6 +488,18 @@ export function TxnDrawerView({ d, accounts, approver, canWrite }: { d: TxnDetai
                 <div className="text-sm text-muted">Category</div>
                 <div className="font-semibold text-ink">{t.category ?? "—"}</div>
               </div>
+              {t.subcategory ? (
+                <div>
+                  <div className="text-sm text-muted">Subcategory</div>
+                  <div className="font-semibold text-ink">{t.subcategory}</div>
+                </div>
+              ) : null}
+              {t.department ? (
+                <div>
+                  <div className="text-sm text-muted">Department</div>
+                  <div className="font-semibold text-ink">{t.department}</div>
+                </div>
+              ) : null}
               <div>
                 <div className="text-sm text-muted">Paid from</div>
                 <div className="font-semibold text-ink">

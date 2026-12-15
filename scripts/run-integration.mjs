@@ -219,6 +219,13 @@ const files = [
   "src/lib/feedback-fix-flow.test.ts",
   // The bell, one app at a time: the SQL and the browser agree on the app.
   "src/lib/notification-apps.db.test.ts",
+  // Who an event reaches: a slot switched off, people added, the access and active checks.
+  "src/lib/notify-event.db.test.ts",
+  "src/lib/mcp/access-live.db.test.ts",
+  // The connector's "why" answers are the app's own: list place, dues, score.
+  "src/lib/mcp/explain.db.test.ts",
+  // The three permanent tools, through the real endpoint: same access, record and previews as the tool they name.
+  "src/lib/mcp/gateway.db.test.ts",
   // A field document tagged to named salesmen: who gets it, who loses it, and
   // the file past a megabyte that the old server-action upload refused.
   "src/lib/document-tagging.test.ts",
@@ -273,6 +280,8 @@ const files = [
   "src/lib/erp/erp-purchase-desks.integration.test.ts",
   // Lot testing on the factory phone: the ERP's queue, Record test, evidence, Verify — under the ERP's own access.
   "src/lib/factory/lot-test.integration.test.ts",
+  // Reached transporter from the factory phone: the department, the 500 m check, the pin, the retry, the desk's answer.
+  "src/lib/factory/reach.integration.test.ts",
   "src/lib/storage-fallback.test.ts",
   "src/lib/relationship-handover.test.ts",
   "src/lib/seat-mirrors.test.ts",
@@ -282,6 +291,9 @@ const files = [
   "src/lib/place-master.test.ts",
   "src/lib/place-tree-filters.test.ts",
   "src/lib/territory-requests.test.ts",
+  // Outstation tours: asked with nights, approved for an advance, ended early,
+  // proposed from the office — and back down on the bootstrap and the delta.
+  "src/lib/outstation-tours.test.ts",
   // Who a holiday reaches — company, state, city, named — on the right phones.
   "src/lib/holidays.test.ts",
   // Price lists: the engines are pure and the reader is pinned against the

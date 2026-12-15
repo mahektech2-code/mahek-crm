@@ -92,6 +92,24 @@ RUN --mount=type=secret,id=actions_key \
     fi \
     && node scripts/docs-index.mjs && npx next build
 
+# --------------------------------------------------------------- source maps
+# The server's source maps, for reading a production stack trace — and NOT in
+# the image. The build writes a .js.map beside every server chunk; shipping
+# them would add hundreds of megabytes to an image that has to fit a 500 MB
+# registry. Deploy builds this target in a job of its own (from the same
+# cache, so the build is not repeated) and keeps the archive as a workflow
+# artifact for 30 days; the Claude fix workflow downloads the one for the
+# build an error came from and turns `chunks/ssr/[root]__1a2b.js:1:48213`
+# into `src/lib/…ts:36`. Placed BEFORE the runner so a plain `docker build`
+# still produces the runner.
+FROM builder AS sourcemaps-pack
+RUN cd .next/server && find . -name '*.js.map' > /tmp/maps.txt \
+    && tar -czf /server-sourcemaps.tgz -T /tmp/maps.txt \
+    && echo "$(wc -l < /tmp/maps.txt) server source maps packed"
+
+FROM scratch AS sourcemaps
+COPY --from=sourcemaps-pack /server-sourcemaps.tgz /
+
 # ------------------------------------------------------------------- runtime
 FROM ${NODE_IMAGE} AS runner
 WORKDIR /app

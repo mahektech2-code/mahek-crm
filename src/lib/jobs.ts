@@ -83,7 +83,7 @@ import {
 } from "./services/place-tree-service";
 import { syncCustomerMasterSheet } from "./services/customer-master-sync-service";
 import { projectCustomerMaster } from "./services/customer-master-projection-service";
-import { notifyUsers } from "./notify";
+import { notifyEvent } from "./notify-event";
 import { markMissedRoutineTasks, writeRoutineTasks } from "./tasks/routine-service";
 import { syncAutomations } from "./tasks/automation-service";
 import { syncCovers } from "./tasks/cover-service";
@@ -164,6 +164,8 @@ export type JobName =
   | "taken-order-reparse"
   /** The ERP customer profile from the Sales Party sheet — fills blanks only. */
   | "erp-seed-profiles"
+  /** SFG lots left under `erp.production.sfgResidueLitres` written off to Item Lost Record — what fillings left before a filling did it itself. `--dry-run` first; idempotent, audited. */
+  | "sfg-residue-writeoff"
   /** Our own company ("Mahek Marketing India") cleared from parties' company names, where the seed copied it from the Sales Party sheet. `--dry-run` first; idempotent, audited. */
   | "erp-own-company-names"
   /** The Mahek Plus "My Products" tab's Can Use and boxes onto ERP packing. `--dry-run` to look first. */
@@ -176,12 +178,15 @@ export type JobName =
   | "accounts-sla"
   /** Feedback sent to GitHub: the pull request that fixed it, and whether it is in the serving build. Closes what is live. Hourly. */
   | "feedback-fixes"
+  /** Recorded errors: GitHub checked for every open fix, and every problem still moving advanced. Hourly. */
+  | "error-fixes"
   /** A price list whose successor has taken over, filed as superseded. Hourly and nightly. */
   | "price-lists-supersede"
   /** The Locker's renewal reminders: today's ladder rungs and card-expiry alerts, one digest per person. Nightly. */
   | "locker-reminders"
   /** Bank statement PDFs past `bankStatements.pdfRetentionDays` are deleted; the lines read from them stay. */
   | "bank-statement-pdfs"
+  | "ai-assistant-watch"
   | "price-list-stale-reads"
   /** Price Desk · Today: the morning check over every live book, written for today. Nightly; idempotent. */
   | "price-books-morning"
@@ -192,6 +197,8 @@ export type JobName =
   | "erp-digest"
   /** The stock-read cache's stamp table, kept short: ticks older than two days go. */
   | "erp-ledger-ticks"
+  /** Server errors past `errors.retentionDays`, removed — Admin Console → Server errors keeps the rest. */
+  | "server-errors-prune"
   | "erp-inbox"
   /** Dispatch-verified lines on no consignment, handed to Logistics — idempotent, runs hourly. */
   | "erp-dispatch-transports"
@@ -216,6 +223,8 @@ export type JobName =
   | "revert-sheet-paid"
   /** The old order sheet's "Lotcode Costing" onto ERP lines that left before lots were allocated. `--dry-run` first; idempotent. */
   | "sheet-lot-costing"
+  /** The order sheet's "Extra Expenses" (paid freight) onto ERP lines that have none, so they leave Bill to enter. `--dry-run` first; fills blanks only. */
+  | "sheet-extra-expenses"
   /** Leads sharing a live customer's name, to the Lead Trash. `--dry-run` first. */
   | "trash-lead-twins"
   /** One shop, one identity: finishes half-saved conversions, lists what a person must decide. Nightly; `--dry-run` writes nothing. */
@@ -244,6 +253,15 @@ async function identityCheckStep(dryRun?: boolean) {
   const { checkAccountIdentity, identityReportText } = await import("./services/account-identity-service");
   const r = await checkAccountIdentity({ dryRun });
   return { recordsAffected: r.repaired, detail: identityReportText(r) };
+}
+
+async function errorFixesStep() {
+  const { syncErrorFixes } = await import("./services/error-autofix-service");
+  const r = await syncErrorFixes();
+  return {
+    recordsAffected: r.advanced + r.live,
+    detail: `${r.checked} with GitHub checked, ${r.prsOpened} new fixes in review, ${r.live} went live, ${r.advanced} moved on${r.errors ? `, ${r.errors} GitHub errors` : ""}`,
+  };
 }
 
 async function feedbackFixesStep() {
@@ -398,6 +416,17 @@ export async function runNightly(triggeredById?: string): Promise<JobResult[]> {
     await run("erp-ledger-ticks", async () => {
       const gone = (await db.execute(sql`delete from erp_ledger_ticks where at < now() - interval '2 days' returning id`)) as unknown as unknown[];
       return { recordsAffected: gone.length, detail: `${gone.length} old ticks removed` };
+    }, triggeredById),
+  );
+
+  /* Server errors kept for their codes to be looked up, for as long as the setting says. */
+  results.push(
+    await run("server-errors-prune", async () => {
+      const days = (await getConfig())["errors.retentionDays"];
+      const gone = (await db.execute(
+        sql`delete from server_errors where occurred_at < now() - make_interval(days => ${days}) returning id`,
+      )) as unknown as unknown[];
+      return { recordsAffected: gone.length, detail: `${gone.length} older than ${days} days removed` };
     }, triggeredById),
   );
 
@@ -981,6 +1010,16 @@ async function priceOverridesSyncStep() {
   return { recordsAffected: r.changed + reminded, detail: bits.join(", ") };
 }
 
+/** The AI connector: the request log swept, and unusual use told to the platform admins. */
+async function connectorWatchStep() {
+  const { watchConnector } = await import("./mcp/watch");
+  const r = await watchConnector();
+  return {
+    recordsAffected: r.swept.calls + r.flagged,
+    detail: `${r.swept.calls} old request${r.swept.calls === 1 ? "" : "s"} cleared, ${r.flagged} unusual use${r.flagged === 1 ? "" : "s"} told`,
+  };
+}
+
 /** Price-list reads that died part-way become failed, so "Read again" is offered. */
 async function staleReadsStep() {
   const { failStaleReads } = await import("./services/price-list-parse-service");
@@ -1043,6 +1082,13 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
 
   // Feedback whose fix is merged and now in the serving build closes itself.
   results.push(await run("feedback-fixes", feedbackFixesStep, triggeredById));
+  // Recorded errors: a fix that went live, one that held, one that did not.
+  // Guarded: following errors must never cost the hourly the steps after it.
+  try {
+    results.push(await run("error-fixes", errorFixesStep, triggeredById));
+  } catch (e) {
+    console.error("Hourly: error fixes failed:", e instanceof Error ? e.message : e);
+  }
 
   // Website review: approvals past their seven days.
   results.push(await run("website-review-expiry", websiteReviewExpiryStep, triggeredById));
@@ -1053,6 +1099,8 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   results.push(await run("bank-statement-pdfs", bankPdfStep, triggeredById));
   results.push(await run("price-list-stale-reads", staleReadsStep, triggeredById));
   results.push(await run("price-overrides-sync", priceOverridesSyncStep, triggeredById));
+  // The AI connector: its request log kept to its days, and unusual use told.
+  results.push(await run("ai-assistant-watch", connectorWatchStep, triggeredById));
 
   // The Top customers report has its own 10:00 IST cron line on the 1st. This
   // is the net under it: a droplet whose crontab predates that line still
@@ -1125,24 +1173,23 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
         const managers = await db
           .select({ id: users.id })
           .from(users)
-          .where(sql`${users.role} in ('manager','admin')`);
+          // Active managers only: one who has left cannot act on it.
+          .where(sql`${users.role} in ('manager','admin') and ${users.active} = true`);
 
         for (const c of breached) {
           await db
             .update(complaints)
             .set({ slaEscalatedAt: new Date() })
             .where(eq(complaints.id, c.id));
-          for (const m of managers) {
-            await notifyUsers([
-              {
-                userId: m.id,
-                title: "Complaint past its SLA",
-                body: "A complaint has passed its resolution deadline and needs attention.",
-                kind: "danger",
-                href: "/crm/complaints",
-              },
-            ]);
-          }
+          await notifyEvent("customers.complaint.overdue", {
+            message: {
+              title: "Complaint past its SLA",
+              body: "A complaint has passed its resolution deadline and needs attention.",
+              kind: "danger",
+              href: "/crm/complaints",
+            },
+            to: { managers: managers.map((m) => m.id) },
+          });
         }
       }
       return {
@@ -1614,6 +1661,8 @@ export async function runJob(
       return [await run("accounts-sla", accountsSlaStep, triggeredById)];
     case "feedback-fixes":
       return [await run("feedback-fixes", feedbackFixesStep, triggeredById)];
+    case "error-fixes":
+      return [await run("error-fixes", errorFixesStep, triggeredById)];
     case "price-lists-supersede":
       return [await run("price-lists-supersede", priceListsSupersedeStep, triggeredById)];
     case "locker-reminders":
@@ -1624,6 +1673,8 @@ export async function runJob(
       return [await run("price-overrides-sync", priceOverridesSyncStep, triggeredById)];
     case "bank-statement-pdfs":
       return [await run("bank-statement-pdfs", bankPdfStep, triggeredById)];
+    case "ai-assistant-watch":
+      return [await run("ai-assistant-watch", connectorWatchStep, triggeredById)];
     case "hrms-leave-credit":
       return [
         await run("hrms-leave-credit", async () => {
@@ -1669,6 +1720,24 @@ export async function runJob(
             const { writeErpDigest } = await import("./erp/digest");
             const r = await writeErpDigest();
             return { recordsAffected: 1, detail: `${r.day} · written by ${r.servedBy}` };
+          },
+          triggeredById,
+        ),
+      ];
+    case "sfg-residue-writeoff":
+      return [
+        await run(
+          "sfg-residue-writeoff",
+          async () => {
+            const { writeOffSfgResidue } = await import("./erp/sfg-residue");
+            const r = await writeOffSfgResidue({ dryRun: options.dryRun, byId: triggeredById ?? null });
+            for (const l of r.lots) console.log(`${options.dryRun ? "would write off" : "wrote off"}: ${l.lot} ${l.product} at ${l.godown}, ${l.litres} L`);
+            for (const f of r.failed) console.log(`refused: ${f.lot} — ${f.why}`);
+            const litres = Math.round(r.lots.reduce((t, l) => t + l.litres, 0) * 1000) / 1000;
+            return {
+              recordsAffected: options.dryRun ? 0 : r.lots.length,
+              detail: `${options.dryRun ? "dry run: " : ""}${r.lots.length} SFG lots under ${r.residue} L ${options.dryRun ? "would be" : ""} written off, ${litres} L in all${r.failed.length ? ` · ${r.failed.length} refused` : ""}`.replace("  ", " "),
+            };
           },
           triggeredById,
         ),
@@ -1730,6 +1799,8 @@ export async function runJob(
       return [await runRevertSheetPaid(triggeredById, options)];
     case "sheet-lot-costing":
       return [await runSheetLotCosting(triggeredById, options)];
+    case "sheet-extra-expenses":
+      return [await runSheetExtraExpenses(triggeredById, options)];
     case "person-ids-backfill":
       return [
         await run(
@@ -2289,6 +2360,31 @@ async function runSheetLotCosting(triggeredById?: string, options: JobOptions = 
         months ? `By dispatch month: ${months}` : "",
         ...r.examples,
       ].filter(Boolean).join("\n");
+      return { recordsAffected: r.dryRun ? 0 : r.written, detail };
+    },
+    triggeredById,
+  );
+}
+
+/**
+ * The order sheet's "Extra Expenses" — how it recorded paid freight — onto the
+ * ERP lines that carry none. Fills blanks only; a dry run writes nothing.
+ */
+async function runSheetExtraExpenses(triggeredById?: string, options: JobOptions = {}): Promise<JobResult> {
+  return run(
+    "sheet-extra-expenses",
+    async () => {
+      const { backfillSheetExtraExpenses } = await import("./erp/sheet-extra-expenses");
+      const r = await backfillSheetExtraExpenses({ dryRun: options.dryRun });
+      const head = r.dryRun
+        ? `dry run — ${r.written} lines would get the sheet's extra expense (${money(r.writtenPaise)}).`
+        : `${r.written} lines given the sheet's extra expense (${money(r.writtenPaise)}).`;
+      const detail = [
+        head,
+        `${r.matched} matched the sheet of ${r.candidates} lines with none yet. ${r.onBill} already on a transport bill, ` +
+          `${r.differs} carry a different ERP figure, ${r.ambiguous} ambiguous — all left as they are.`,
+        ...r.examples,
+      ].join("\n");
       return { recordsAffected: r.dryRun ? 0 : r.written, detail };
     },
     triggeredById,

@@ -146,3 +146,39 @@ export async function announcementRows(limit = 50): Promise<AnnouncementRow[]> {
     at: new Date(a.at),
   }));
 }
+
+/* ------------------------------------------------------ who gets what */
+
+export type RulesData = {
+  rules: Record<string, import("@/lib/notification-events/rules").EffectiveRule>;
+  changed: Record<string, { by: string | null; at: string }>;
+  people: { id: string; name: string }[];
+  apps: { id: string; name: string }[];
+};
+
+/** Every event's rule as the sender applies it, who changed which, and the pickers' lists. */
+export async function rulesData(): Promise<RulesData> {
+  const { NOTIFICATION_EVENTS } = await import("@/lib/notification-events");
+  const { effectiveRule, RULE_APPS } = await import("@/lib/notification-events/rules");
+  const stored = await rows<{ key: string; slots: Record<string, boolean>; extras: unknown[]; by: string | null; at: string }>(sql`
+    select r.event_key as key, r.slots, r.extras, u.name as by,
+           to_char(r.updated_at at time zone ${APP_TIMEZONE}, 'DD Mon YYYY HH24:MI') as at
+      from notification_rules r left join users u on u.id = r.updated_by_id`);
+  const byKey = new Map(stored.map((r) => [r.key, r]));
+  const rules: RulesData["rules"] = {};
+  const changed: RulesData["changed"] = {};
+  for (const e of NOTIFICATION_EVENTS) {
+    const s = byKey.get(e.key);
+    rules[e.key] = effectiveRule(e, s ? { slots: s.slots, extras: s.extras as never } : null);
+    if (s) changed[e.key] = { by: s.by, at: s.at };
+  }
+  /* A named person who has since left still shows by name on the rule, so the list carries them too. */
+  const named = new Set(Object.values(rules).flatMap((r) => r.extras.flatMap((x) => (x.kind === "user" ? [x.userId] : []))));
+  const people = await rows<{ id: string; name: string; active: boolean }>(sql`select id, name, active from users order by name`);
+  return {
+    rules,
+    changed,
+    people: people.filter((p) => p.active || named.has(p.id)).map((p) => ({ id: p.id, name: p.active ? p.name : `${p.name} (left)` })),
+    apps: RULE_APPS,
+  };
+}

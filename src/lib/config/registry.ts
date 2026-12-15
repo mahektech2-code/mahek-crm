@@ -61,6 +61,8 @@ export type SettingCategory =
   | "auth"
   /** The oldest handset build the office still accepts as current. */
   | "releases"
+  /** How long a server error is kept for its code to be looked up. */
+  | "errors"
   /* ---- MBOS, the field sales app. Same rule: no threshold is a constant. ---- */
   | "mbos-location"
   /**
@@ -2536,6 +2538,136 @@ export const SETTINGS = [
     max: 720,
   },
   {
+    key: "errors.retentionDays",
+    type: "integer",
+    category: "errors",
+    label: "Keep server errors for",
+    description:
+      "Days a server error is kept on Admin Console → Server errors, where the code a person quotes from \"This screen could not be drawn\" is looked up. Older ones are removed nightly.",
+    default: 30,
+    min: 1,
+    max: 365,
+  },
+  /* ------------------------------------------------- errors, and fixing them */
+  {
+    key: "errorFix.enabled",
+    type: "boolean",
+    category: "errors",
+    label: "Read and act on errors",
+    description:
+      "Every error MahekOne catches is grouped into problems. On: each problem is read — by rule, or by Claude — and acted on by its kind (a code bug to GitHub, a wrong cached figure rebuilt, an outside service or a strained server told to the administrators). Off: errors are still kept and listed, and nothing is done with them.",
+    default: true,
+  },
+  {
+    key: "errorFix.autoFix",
+    type: "boolean",
+    category: "errors",
+    label: "Ask Claude to write the fix",
+    description:
+      "A problem read as a code bug goes to GitHub with the label Claude's fix workflow starts on: Claude writes the fix and a test and opens a pull request. Nothing is ever merged automatically — a person reviews and merges. Off: the issue is opened for a developer, and Claude is asked only from the console.",
+    default: true,
+  },
+  {
+    key: "errorFix.autoRebuild",
+    type: "boolean",
+    category: "errors",
+    label: "Rebuild a wrong cached figure by itself",
+    description:
+      "When a problem is read as a derived figure gone wrong (outstanding, buying cycles, follow-up stages, slow payers, order holds), rebuild it from the records at once, as Data health's button does. Off: the administrators are told and press the button. A figure that goes wrong again after a rebuild is treated as a code bug.",
+    default: false,
+  },
+  {
+    key: "errorFix.minOccurrences",
+    type: "integer",
+    category: "errors",
+    label: "Read a problem after this many occurrences",
+    description:
+      "A problem nobody signed in has hit is read once it has happened this many times — one bot or one blip is not a fault. A problem a signed-in person hits is read at once.",
+    default: 2,
+    min: 1,
+    max: 50,
+  },
+  {
+    key: "errorFix.confidenceFloor",
+    type: "integer",
+    category: "errors",
+    label: "Claude writes the fix only above this certainty",
+    description:
+      "How sure the read must be (0–100) that a problem is a code bug before Claude is asked without a person. Below it the issue is opened for a developer, and a platform administrator can still ask Claude from the console.",
+    default: 50,
+    min: 0,
+    max: 100,
+  },
+  {
+    key: "errorFix.dailyReadLimit",
+    type: "integer",
+    category: "errors",
+    label: "AI reads a day",
+    description: "At most this many problems are read by a model in one day (India time). Problems a rule can read cost nothing and are not counted.",
+    default: 40,
+    min: 0,
+    max: 500,
+  },
+  {
+    key: "errorFix.dailyFixLimit",
+    type: "integer",
+    category: "errors",
+    label: "Fixes Claude is asked for a day",
+    description:
+      "At most this many times a day (India time) is Claude asked to write a fix, counting second attempts. Each is one run of the fix workflow on GitHub, paid from the Anthropic key there. Past it, issues are still opened and wait.",
+    default: 5,
+    min: 0,
+    max: 50,
+  },
+  {
+    key: "errorFix.maxAttempts",
+    type: "integer",
+    category: "errors",
+    label: "Attempts per problem",
+    description:
+      "How many times Claude may be asked to fix one problem. A fix that went live and the error came back is a failed attempt: the issue reopens with the new evidence and Claude is asked again, until this many — then it waits for a person.",
+    default: 2,
+    min: 1,
+    max: 5,
+  },
+  {
+    key: "errorFix.quietHours",
+    type: "integer",
+    category: "errors",
+    label: "Quiet hours before a fix counts",
+    description:
+      "After a fix goes live, the problem must not happen again for this many hours before it is called resolved and its GitHub issue closed.",
+    default: 48,
+    min: 1,
+    max: 720,
+  },
+  {
+    key: "errorFix.protectedPaths",
+    type: "text",
+    category: "errors",
+    label: "Never sent to Claude",
+    description:
+      "Comma-separated pieces of an address, a route file, a table or a message. A problem matching any of them is read and sent to GitHub for a developer, never to Claude. The Live map and the handset's location tracking are here by the owner's standing order.",
+    default: "/sales/live, live-map, mbos_positions, /api/mbos/positions, location-tracking, /mbos-control",
+  },
+  {
+    key: "errorFix.browserErrors",
+    type: "boolean",
+    category: "errors",
+    label: "Keep errors from browsers too",
+    description:
+      "Errors that happen in a browser — a screen that breaks after it loads, a button that throws — are sent back and kept beside the server's. They show no code to the person, so this is the only record of them.",
+    default: true,
+  },
+  {
+    key: "errorFix.model",
+    type: "text",
+    category: "errors",
+    label: "Reading errors · OpenAI model",
+    description: "The OpenAI model that reads a problem when Claude cannot answer. Claude is asked first (AI assistants → provider order).",
+    default: "gpt-5-mini",
+  },
+  {
     key: "attachments.retentionDays",
     type: "integer",
     category: "attachments",
@@ -4064,6 +4196,17 @@ export const SETTINGS = [
     default: 500,
     min: 25,
     max: 20000,
+  },
+  {
+    key: "mbos.attendance.tourMaxDayHours",
+    type: "integer",
+    category: "mbos-attendance",
+    label: "Longest a day may stay open on an outstation tour",
+    description:
+      "Hours. On a day covered by an APPROVED outstation tour that has not ended, this replaces the recorder's ordinary deadline (Longest a handset may record without hearing from the app again): a salesman on the overnight bus from Wardha to Amravati is still working, and the ordinary deadline would stop his trail at the depot. It applies only on tour days, on the handset and on the server's positions route alike — every other day keeps the shorter deadline. Must be at least the ordinary one.",
+    default: 30,
+    min: 16,
+    max: 48,
   },
   {
     key: "mbos.attendance.fullDayHours",
@@ -6242,12 +6385,65 @@ export const SETTINGS = [
     default: "mixing, qc",
   },
   {
+    key: "erp.production.sfgResidueLitres",
+    type: "decimal",
+    category: "erp",
+    label: "SFG left in a lot that is written off",
+    description:
+      "Litres. A filling that leaves an SFG lot with less than this, but more than nothing, writes the rest off to Item Lost Record at once: what is left at the bottom of a tank cannot fill a can. The factory phone also stops offering a lot under this. 0 turns it off.",
+    default: 1,
+    min: 0,
+    max: 20,
+  },
+  {
     key: "erp.factory.shift",
     type: "text",
     category: "erp",
     label: "Factory app · shift line",
     description: "The shift the factory app names under each person's work place, e.g. \"Shift A · 06:00–14:00\".",
     default: "Shift A · 06:00–14:00",
+  },
+  {
+    key: "erp.factory.push",
+    type: "boolean",
+    category: "erp",
+    label: "Factory app · ring the phone",
+    description:
+      "Send a notification to a worker's Factory phone when a job is given to them, when quality approves or rejects a lot they mixed or will fill, and when the supervisor decides something they sent. Off, nothing is lost: the job is still on their list and the answer is still in the app — the phone just does not ring.",
+    default: true,
+  },
+  {
+    key: "erp.factory.reachRadiusM",
+    type: "integer",
+    category: "erp",
+    label: "Factory app · reached transporter radius",
+    description:
+      "Metres. A loader may mark bills reached at the transporter only when the phone is this close to one of that transporter's godown pins. The pin is the one set on Logistics → Transporters, or read off the first loader's phone standing at a godown that had none. Further away the phone refuses and offers to send it to the supervisor, who can move the pin.",
+    default: 500,
+    min: 50,
+    max: 5000,
+  },
+  {
+    key: "erp.factory.reachAccuracyM",
+    type: "integer",
+    category: "erp",
+    label: "Factory app · GPS needed to mark reached",
+    description:
+      "Metres. How sure the phone's position must be before it is compared with the godown's pin. A phone indoors often reads 100 m or worse at first and sharpens within seconds outside; the app waits for this and tells the loader to step outside if it does not come.",
+    default: 100,
+    min: 10,
+    max: 1000,
+  },
+  {
+    key: "erp.factory.pinAccuracyM",
+    type: "integer",
+    category: "erp",
+    label: "Factory app · GPS needed to set a godown's pin",
+    description:
+      "Metres. Stricter than the check above, because a pin read off a phone becomes the place every later loader is measured against. A godown pinned badly can always be moved on Logistics → Transporters.",
+    default: 50,
+    min: 5,
+    max: 500,
   },
   {
     key: "erp.dispatch.requireScan",
@@ -6343,8 +6539,17 @@ export const SETTINGS = [
     category: "erp",
     label: "Order tracking · Wati template",
     description:
-      "The name of the APPROVED Wati template order tracking messages go out as — the confirmation, invoice, dispatch and hold messages. It may use {{name}}, {{order_no}}, {{order_date}}, {{items}}, {{track_link}} and {{message}} (the whole message in one line). A template asking for anything else is not sent. Blank: every message waits under Logistics → Customer messages to be sent by hand.",
+      "The APPROVED Wati template for every order tracking message that has no template of its own below. Because the same template then carries the confirmation, invoice, dispatch and hold messages, its fixed words must fit all of them — in practice it says little beyond {{message}}. It may use {{name}}, {{order_no}}, {{order_date}}, {{items}}, {{track_link}} and {{message}} (the whole message in one line). A template asking for anything else is not sent. Blank: a message with no template of its own waits under Logistics → Customer messages to be sent by hand.",
     default: "",
+  },
+  {
+    key: "erp.tracking.watiTemplates",
+    type: "structured",
+    category: "erp",
+    label: "Order tracking · Wati template for each message",
+    description:
+      'An APPROVED Wati template per kind of message, used in place of the shared one above: {"confirmed": "order_confirmed_v1"}. Kinds: confirmed, invoice, dispatched, hold, resolved. A template that says "your order has been confirmed" must never carry a dispatch update, which is why each kind can have its own. Same variables as above. A kind left out uses the shared template, or waits to be sent by hand.',
+    default: { confirmed: "order_confirmed_v1" },
   },
   {
     key: "erp.tracking.notify",
@@ -7131,6 +7336,208 @@ export const SETTINGS = [
     description:
       "The OpenAI model that reads the question and writes the queries. A faster model answers sooner; a stronger one handles harder questions.",
     default: "gpt-5-mini",
+  },
+  /* ------------------------------------------- AI connector (MCP)
+   *
+   * MahekOne inside Claude or ChatGPT: a person connects their own assistant
+   * and it reads, and if allowed changes, what that person can in the app.
+   * No model runs here — the assistant is theirs — so these are switches and
+   * limits, not models. See src/lib/mcp/ and docs/agents/mcp-connector.md.
+   */
+  {
+    key: "mcp.enabled",
+    type: "boolean",
+    category: "voice",
+    label: "AI connector",
+    description:
+      "Let people who hold the AI connector app connect Claude or ChatGPT to their MahekOne account. Off refuses every connected assistant at once; connections come back when it is switched on again.",
+    default: false,
+  },
+  {
+    key: "mcp.writesEnabled",
+    type: "boolean",
+    category: "voice",
+    label: "AI connector · changes",
+    description:
+      "Let a connected assistant make changes — log a call, add a reminder, raise an order for approval — for people who allowed it when they connected. Off leaves it read-only for everybody.",
+    default: false,
+  },
+  {
+    key: "mcp.rateLimitPerMinute",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · calls per minute",
+    description:
+      "The most tool calls one connected assistant may make in a minute. Assistants ask in bursts; this keeps one person's long question from slowing the app for everybody.",
+    default: 30,
+    min: 1,
+    max: 600,
+  },
+  {
+    key: "mcp.maxRows",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · rows per answer",
+    description:
+      "The most rows one read returns to the assistant. More is sent to Anthropic or OpenAI and costs the server more; the assistant is told when a list was cut.",
+    default: 200,
+    min: 10,
+    max: 2000,
+  },
+  {
+    key: "mcp.accessTokenMinutes",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · access token minutes",
+    description:
+      "How long one access token lasts before the assistant must renew it. Shorter limits what a leaked token is worth.",
+    default: 60,
+    min: 5,
+    max: 1440,
+  },
+  {
+    key: "mcp.refreshTokenDays",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · stay connected days",
+    description:
+      "How long a connection lasts without being used before the person has to sign in again from the assistant.",
+    default: 30,
+    min: 1,
+    max: 365,
+  },
+  {
+    key: "mcp.duplicateWriteSeconds",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · duplicate change window",
+    description:
+      "The same change sent twice within this many seconds is saved once — assistants retry, and a call logged twice is wrong. 0 turns the check off.",
+    default: 60,
+    min: 0,
+    max: 3600,
+  },
+  {
+    key: "mcp.redirectHosts",
+    type: "text",
+    category: "voice",
+    label: "AI connector · allowed assistants",
+    description:
+      "Comma-separated web addresses an assistant may send people back to after they connect. localhost and 127.0.0.1 cover Claude Code on a computer. An address not listed cannot connect.",
+    default: "claude.ai, claude.com, chatgpt.com, localhost, 127.0.0.1",
+  },
+  {
+    key: "mcp.audience",
+    type: "text",
+    category: "voice",
+    label: "AI connector · who may connect",
+    description:
+      "everyone: anybody active who holds at least one web app (not the Salesman App or the factory app on their own). granted: only people given the AI connector app on the Access screen. Anybody blocked on the AI connector page is refused either way.",
+    default: "everyone",
+    options: ["everyone", "granted"],
+  },
+  {
+    key: "mcp.writesAudience",
+    type: "text",
+    category: "voice",
+    label: "AI connector · who may make changes",
+    description:
+      "everyone: anybody who may connect. managers: people who are manager or admin in the app the change belongs to. nobody: read-only for all. A person allowed or refused changes on the AI connector page is answered that way whatever this says.",
+    default: "managers",
+    options: ["nobody", "managers", "everyone"],
+  },
+  {
+    key: "mcp.writeTools",
+    type: "text",
+    category: "voice",
+    label: "AI connector · changes it may make",
+    description:
+      "Comma-separated changes an assistant may make, by name: log_call, raise_order, add_reminder, record_payment_promise, raise_complaint, add_sales_note, add_contact, update_contact, create_task, update_task, complete_task, add_task_note. A change left out is not offered to anybody.",
+    default:
+      "log_call, raise_order, add_reminder, record_payment_promise, raise_complaint, add_sales_note, add_contact, update_contact, create_task, update_task, complete_task, add_task_note",
+  },
+  {
+    key: "mcp.maskContactsFor",
+    type: "text",
+    category: "voice",
+    label: "AI connector · hide phone numbers in lists for",
+    description:
+      "Phone numbers and email addresses in a list longer than the next setting are shown as 98•••••363 to these people — so a whole book cannot be copied out through an assistant. One customer's own record always shows them, as the screen does. associates: everybody below manager in the app the list belongs to.",
+    default: "associates",
+    options: ["nobody", "associates", "everyone"],
+  },
+  {
+    key: "mcp.maskAboveRows",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · a list is masked from this many rows",
+    description: "A list with this many rows or more has its phone numbers and email addresses hidden, for the people the setting above names.",
+    default: 5,
+    min: 1,
+    max: 1000,
+  },
+  {
+    key: "mcp.dailyRowBudget",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · rows a person may read a day",
+    description:
+      "All the rows an assistant may read for one person in a day, across every question. Past it, reads stop until tomorrow and the AI connector page shows who reached it. Normal use is a few hundred.",
+    default: 2000,
+    min: 50,
+    max: 100000,
+  },
+  {
+    key: "mcp.dailyWriteCap",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · changes a person may make a day",
+    description: "Calls logged, reminders, tasks, notes and contacts together, per person per day.",
+    default: 100,
+    min: 1,
+    max: 5000,
+  },
+  {
+    key: "mcp.dailyOrderCap",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · orders a person may raise a day",
+    description: "Orders raised through an assistant, per person per day. They still wait for Accounts' approval.",
+    default: 20,
+    min: 0,
+    max: 1000,
+  },
+  {
+    key: "mcp.maxConcurrentCalls",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · requests at once",
+    description:
+      "The most assistant requests the server works on at the same moment, for everybody together. More wait their turn or are told to try again — so a burst of assistants cannot slow the CRM for the people using it.",
+    default: 8,
+    min: 1,
+    max: 100,
+  },
+  {
+    key: "mcp.confirmMinutes",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · minutes to confirm an order",
+    description:
+      "An order or a payment promise is first shown back to the person; it is saved only if the assistant sends it again, unchanged, within this many minutes.",
+    default: 10,
+    min: 1,
+    max: 120,
+  },
+  {
+    key: "mcp.keepCallsDays",
+    type: "integer",
+    category: "voice",
+    label: "AI connector · keep each request for days",
+    description: "How long the record of each request is kept. The day-by-day totals are kept for good.",
+    default: 90,
+    min: 7,
+    max: 730,
   },
   /* ------------------------------------------- ask AI · conversations
    *
@@ -7960,6 +8367,14 @@ export function checkConsistency(config: Config): string[] {
     );
   }
 
+  // A tour day is a LONGER day, never a shorter one: below the ordinary
+  // ceiling, approving a tour would cut a salesman's trail short.
+  if (config["mbos.attendance.tourMaxDayHours"] < config["mbos.location.serviceMaxDayHours"]) {
+    problems.push(
+      "The longest day on an outstation tour must be at least the ordinary recording deadline, or a tour would end his day sooner than an ordinary one.",
+    );
+  }
+
   // A score out of an unstated total. Every screen reads it as a percentage.
   const weights = config["mbos.health.componentWeights"];
   if (!weights || typeof weights !== "object") {
@@ -8341,6 +8756,19 @@ export type Config = {
   "mbos.update.rolloutPct": number;
   "attachments.orphanCleanupHours": number;
   "attachments.retentionDays": number;
+  "errors.retentionDays": number;
+  "errorFix.enabled": boolean;
+  "errorFix.autoFix": boolean;
+  "errorFix.autoRebuild": boolean;
+  "errorFix.minOccurrences": number;
+  "errorFix.confidenceFloor": number;
+  "errorFix.dailyReadLimit": number;
+  "errorFix.dailyFixLimit": number;
+  "errorFix.maxAttempts": number;
+  "errorFix.quietHours": number;
+  "errorFix.protectedPaths": string;
+  "errorFix.browserErrors": boolean;
+  "errorFix.model": string;
 
   "products.frequentCount": number;
   "products.frequentRanking": "orders" | "recency";
@@ -8493,7 +8921,12 @@ export type Config = {
   "erp.drums.sameLotMinutes": number;
   "erp.drums.factoryDepartments": string;
   "erp.drums.inUseFrom": string;
+  "erp.production.sfgResidueLitres": number;
   "erp.factory.shift": string;
+  "erp.factory.push": boolean;
+  "erp.factory.reachRadiusM": number;
+  "erp.factory.reachAccuracyM": number;
+  "erp.factory.pinAccuracyM": number;
   "erp.factory.dispatchDue": string;
   "erp.dispatch.requireScan": boolean;
   "erp.labels.dotsPerMm": number;
@@ -8505,6 +8938,7 @@ export type Config = {
   "erp.logistics.signature": string;
   "erp.tracking.enabled": boolean;
   "erp.tracking.watiTemplate": string;
+  "erp.tracking.watiTemplates": Record<string, string>;
   "erp.tracking.notify": Record<string, boolean>;
   "erp.tracking.holdMessages": Record<string, string>;
   "erp.tracking.showInvoice": boolean;
@@ -8562,6 +8996,25 @@ export type Config = {
   "salesAsk.contextCacheSeconds": number;
   "crmAsk.enabled": boolean;
   "crmAsk.model": string;
+  "mcp.enabled": boolean;
+  "mcp.writesEnabled": boolean;
+  "mcp.rateLimitPerMinute": number;
+  "mcp.maxRows": number;
+  "mcp.accessTokenMinutes": number;
+  "mcp.refreshTokenDays": number;
+  "mcp.duplicateWriteSeconds": number;
+  "mcp.redirectHosts": string;
+  "mcp.audience": string;
+  "mcp.writesAudience": string;
+  "mcp.writeTools": string;
+  "mcp.maskContactsFor": string;
+  "mcp.maskAboveRows": number;
+  "mcp.dailyRowBudget": number;
+  "mcp.dailyWriteCap": number;
+  "mcp.dailyOrderCap": number;
+  "mcp.maxConcurrentCalls": number;
+  "mcp.confirmMinutes": number;
+  "mcp.keepCallsDays": number;
   "askHistory.days": number;
   "docsAsk.enabled": boolean;
   "docsAsk.model": string;
@@ -8719,6 +9172,7 @@ export type Config = {
 
   "mbos.attendance.baseLocation": { lat: number; lng: number } | null;
   "mbos.attendance.geofenceRadiusM": number;
+  "mbos.attendance.tourMaxDayHours": number;
   "mbos.attendance.fullDayHours": number;
   "mbos.attendance.halfDayHours": number;
   "mbos.attendance.autoCheckOutHour": number;

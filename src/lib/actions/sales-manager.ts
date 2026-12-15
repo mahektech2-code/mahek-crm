@@ -17,7 +17,8 @@ import { requireCapability } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
 import { customerFilterClause, customerScopeClause } from "@/lib/queries";
 import { err, okVoid, fromThrown, type Result } from "@/lib/result";
-import { notifyUsers, type NotifyEntry } from "../notify";
+import type { NotifyEntry } from "../notify";
+import { notifyEvent } from "../notify-event";
 
 /* ---------------------------------------------------------------------------
  * Who the salesperson answers to.
@@ -405,12 +406,13 @@ export async function assignSalesManager(
      * a change can hand accounts to several people at once — so it is a single
      * row rather than a map.
      */
-    const notes: NotifyEntry[] = [];
+    const gainer: NotifyEntry[] = [];
+    const losers: NotifyEntry[] = [];
     const plural = (n: number) => `${n} account${n === 1 ? "" : "s"}`;
     const why = `${input.reasonCode}${input.note?.trim() ? `: ${input.note.trim()}` : ""}`;
 
     if (toUserId) {
-      notes.push({
+      gainer.push({
         userId: toUserId,
         title: "Accounts now report to you",
         body: `${ctx.user.name} made you the sales manager on ${plural(moving.length)} — ${why}`,
@@ -422,7 +424,7 @@ export async function assignSalesManager(
       // Net-unchanged: do not tell somebody twice about accounts that did not
       // actually leave them.
       if (userId === toUserId) continue;
-      notes.push({
+      losers.push({
         userId,
         title: "Accounts no longer report to you",
         body: `${ctx.user.name} moved ${plural(count)} to ${toName ?? "nobody"} — ${input.reasonCode}`,
@@ -430,7 +432,16 @@ export async function assignSalesManager(
         href: "/crm/customers",
       });
     }
-    if (notes.length) await notifyUsers(notes);
+    await notifyEvent("customers.sales_manager.changed", {
+      message: {
+        title: "Sales manager changed",
+        body: `${ctx.user.name} made ${toName ?? "nobody"} the sales manager on ${plural(moving.length)} — ${why}`,
+        kind: "info",
+        href: "/crm/customers",
+      },
+      to: { newManager: gainer, previousManagers: losers },
+      actorId: ctx.user.id,
+    });
 
     try {
       revalidatePath("/crm/customers");

@@ -4,11 +4,11 @@ import { useMemo, useState } from "react";
 import { Button, Card, checkboxClass, controlClass, cx } from "@/components/ui/primitives";
 import { Badge } from "../../_ui/badge";
 import { gridHeadClass, LinkButton, SubTitle } from "../../_ui/look";
-import { erpLogisticsAtTransport, erpLogisticsDeliveredBy, erpLogisticsDue, erpLogisticsPackages } from "@/lib/actions/erp-logistics";
+import { erpLogisticsAtTransport, erpLogisticsDeliveredBy, erpLogisticsDue, erpLogisticsPackages, erpLogisticsReachAsk } from "@/lib/actions/erp-logistics";
 import { addDays, MAHEK_VEHICLE, shortDay } from "@/lib/erp/engines/logistics";
-import type { Consignment } from "@/lib/erp/logistics";
+import type { Consignment, ReachRequest } from "@/lib/erp/logistics";
 import { BillRef, CallLink, DuePill, Empty, plural, sumLitres, sumPackages, useAct, useTicks, vehicleWords } from "./common";
-import { cleanWhole } from "@/lib/format";
+import { cleanWhole, stamp } from "@/lib/format";
 import { nf } from "@/lib/erp/ui";
 
 /**
@@ -18,7 +18,7 @@ import { nf } from "@/lib/erp/ui";
  * tomorrow, a day), confirm the box count, and mark it reached when the
  * transporter has it; it then waits for its LR on the LR desk.
  */
-export function ToTransport({ rows, today, canWrite }: { rows: Consignment[]; today: string; canWrite: boolean }) {
+export function ToTransport({ rows, asks = [], today, canWrite }: { rows: Consignment[]; asks?: ReachRequest[]; today: string; canWrite: boolean }) {
   const { run, pending } = useAct();
   const { ticked, toggle, setMany, clear } = useTicks();
   const [day, setDay] = useState(addDays(today, 2));
@@ -33,10 +33,11 @@ export function ToTransport({ rows, today, canWrite }: { rows: Consignment[]; to
   const due = (d: string) => run(() => erpLogisticsDue(sel, d), (r) => r.ok && clear());
   const reached = (ids: string[]) => run(() => erpLogisticsAtTransport(ids), (r) => r.ok && clear());
 
-  if (!rows.length) return <Card><Empty>Nothing is on its way to a transporter. A bill appears here the moment it is dispatch-verified.</Empty></Card>;
+  if (!rows.length && !asks.length) return <Card><Empty>Nothing is on its way to a transporter. A bill appears here the moment it is dispatch-verified.</Empty></Card>;
 
   return (
     <div className="space-y-5">
+      {asks.length ? <ReachAsks asks={asks} canWrite={canWrite} /> : null}
       {canWrite ? (
         <div className={cx("sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-card border px-4 py-2.5", sel.length ? "border-brand bg-brand-soft" : "border-line bg-surface")}>
           <span className="mr-2 text-sm font-medium text-ink">{sel.length ? `${plural(sel.length, "bill")} ticked` : "Tick bills to plan them"}</span>
@@ -149,5 +150,72 @@ export function BoxInput({ id, value }: { id: string; value: number | null }) {
       aria-label="Boxes"
       />
     </span>
+  );
+}
+
+const mapHref = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
+const metres = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+
+/**
+ * Loaders standing at a transporter's godown whose phone said "not there" —
+ * further than the radius from its pin, or a godown nobody had pinned. The
+ * desk looks at the two places on a map and decides: the loader was right and
+ * the pin moves (the bills are marked), the bills reached but the pin stays,
+ * or neither.
+ */
+function ReachAsks({ asks, canWrite }: { asks: ReachRequest[]; canWrite: boolean }) {
+  const { run, pending } = useAct();
+  const answer = (id: string, d: "pin_and_mark" | "mark" | "dismiss") => run(() => erpLogisticsReachAsk(id, d));
+  return (
+    <Card className="overflow-clip border-warn-line">
+      <div className="border-b border-divider bg-warn-soft px-4 py-2.5">
+        <SubTitle className="mb-0">Loaders asking from a transporter&apos;s godown</SubTitle>
+        <div className="text-meta text-muted">The factory app would not let them mark these reached: the phone was not within reach of the godown&apos;s pin. Check the two places, then decide.</div>
+      </div>
+      {asks.map((a) => {
+        const waiting = a.bills.filter((b) => b.waiting);
+        return (
+          <div key={a.id} className="flex flex-wrap items-start gap-4 border-b border-divider px-4 py-3 last:border-0">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="text-sm font-medium text-ink">
+                {a.transporter}
+                {a.godown ? <span className="text-muted"> · {a.godown}</span> : null}
+              </div>
+              <div className="text-meta text-body">
+                {a.by} · {stamp(a.at)} ·{" "}
+                {a.distanceM != null ? `${metres(a.distanceM)} from the pin` : "no pin to compare with"} · GPS ±{Math.round(a.accuracyM)} m
+              </div>
+              {a.note ? <div className="text-meta text-body">&ldquo;{a.note}&rdquo;</div> : null}
+              <div className="text-meta text-muted">
+                {waiting.length ? waiting.map((b) => `${b.billNo ?? `Order ${b.orderNo}`} · ${b.party}`).join(", ") : "Its bills have already moved on."}
+              </div>
+              <div className="flex gap-3 text-meta">
+                <a className="text-brand underline-offset-2 hover:underline" href={mapHref(a.lat, a.lng)} target="_blank" rel="noreferrer">Where the phone was</a>
+                {a.godownPin ? <a className="text-brand underline-offset-2 hover:underline" href={mapHref(a.godownPin.lat, a.godownPin.lng)} target="_blank" rel="noreferrer">Where the pin is</a> : null}
+              </div>
+            </div>
+            {canWrite ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={pending || !a.transporterId}
+                  title={a.transporterId ? "The loader is right: the pin moves to where the phone was, and the bills are marked reached" : "Not on Transporters yet, so there is no godown to pin — add it there first"}
+                  onClick={() => answer(a.id, "pin_and_mark")}
+                >
+                  Move pin here &amp; mark reached
+                </Button>
+                <Button size="sm" disabled={pending || !waiting.length} title={waiting.length ? "The bills reached; the pin stays where it is" : "Nothing left to mark"} onClick={() => answer(a.id, "mark")}>
+                  Mark reached only
+                </Button>
+                <Button size="sm" variant="ghost" disabled={pending} onClick={() => answer(a.id, "dismiss")}>
+                  Set aside
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </Card>
   );
 }

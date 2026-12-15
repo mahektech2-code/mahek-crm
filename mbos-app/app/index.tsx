@@ -373,6 +373,15 @@ export default function Login() {
               Mahek field sales · your manager makes your account · no sign-up
             </Text>
           </View>
+          {boot.repairedStorage ? (
+            /* He did not sign out: start-up found this phone's storage damaged
+               and started it fresh (state/boot.tsx). Without this line the
+               sign-in screen reads as the app having lost his account. */
+            <Text style={{ fontSize: 13, lineHeight: 18, color: '#FFFFFF', marginTop: 12 }}>
+              This phone’s storage was damaged, so MBOS started fresh. Sign in again and your day comes back from the
+              office. Anything not yet sent is being recovered.
+            </Text>
+          ) : null}
         </View>
 
         {/* One wrapper for both stages: it carries the refusal shake (see

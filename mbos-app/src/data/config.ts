@@ -101,6 +101,9 @@ const DEFAULTS: Record<string, unknown> = {
   'mbos.location.serviceWatchdogMinutes': 15,
   'mbos.location.serviceBufferCap': 50_000,
   'mbos.location.serviceMaxDayHours': 16,
+  /* On an approved tour the day may stay open this long instead — a night bus
+     boarded at ten is still the day he punched in on. `engines/tour.ts`. */
+  'mbos.attendance.tourMaxDayHours': 30,
   /*
    * HOW OFTEN THE RECORDER SENDS, which is a different number from how often
    * it takes — see the registry's own description. Six seconds rather than the

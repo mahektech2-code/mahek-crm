@@ -84,3 +84,49 @@ are labelled from their shops — `dayWhere` on the web, `whereOf` and the
 derived `shopCity` on the handset — and marked as read off the shops. That
 fallback is a LABEL and never written back: `city` is the chosen city and the
 handset hard-filters his own pick list by it.
+
+**OUTSTATION TOURS (Dec 2026).** A tour is several days away from his
+hometowns, slept away. `mbos_tours` still has no status — a tour is approved
+because its latest `mbos_approvals` row (type and subject `tour`) is
+`approved` or `partially_approved`, and `services/tour-service.ts` is the ONE
+reading of that (`tourStateSql`, `tourAdvanceSql`, `approvedTourDays`,
+`isOnApprovedTour`); nothing else spells the rule. An approved tour covers
+`start_date .. coalesce(ended_on, end_date)`, and on those days: (1) the
+working day may stay open to `mbos.attendance.tourMaxDayHours` (30) instead of
+`mbos.location.serviceMaxDayHours` — the positions route, the handset's
+recorder and its arrival all read it, so the overnight bus is still the day;
+(2) away from base is expected, so the handset skips the "not at base" sheet;
+(3) punch-out asks how the day ends — `night_halt` (with the town),
+`overnight` (the day stays open) or `home` — and that lands on
+`mbos_attendance_days.day_end`, `night_halt_city`, `tour_id` (0407). `home`
+before the end date is "Back home, tour over": the handset sends entity `tour`,
+`op: "update"`, `{ endedOn }`; the server sets `ended_on` on HIS OWN tour only,
+idempotently, and tells his manager. `estimated_cost_paise` is the advance
+ASKED; the advance APPROVED is the approval's `approved_amount_paise` (or the
+asked figure, approved without one), and the handset receives it as
+`advancePaise` — null until somebody approves. `nights` is `{date, city}[]`,
+the town he sleeps in the night of `date`; it travels as JSON text because the
+handset column is TEXT.
+
+**A TOUR IS PLANNED ON JOURNEYS, and it reaches the phone on the delta.**
+Propose days reads the SAVED plan for two or more consecutive days whose
+cities are all outside his hometowns (`lib/tour-runs.ts`, pure — the expense
+rule's own reading of a hometown; no hometown set, no detection) that no tour
+covers, and offers "Propose as a tour" with the policy's advance (nights × the
+lodging rule + days × the three meal rates, `tourPolicyRates`; typed by hand
+where no policy prices it). `proposeTour` (sales.ts, `sales.journeys`
+manager) writes the tour with `proposed_by_id` and an approval ALREADY
+`approved`, `requested_by` the SALESMAN — so his approvals channel carries the
+verdict — and `approver` the proposer. `myTours` used to be bootstrap-only, so
+a tour the office made never reached a signed-in phone; `myToursFor` is now
+the bootstrap's AND the delta's channel (tours changed since the cursor, or
+whose approval did). A tour he asks for is listed on the Team tab's Needs you
+with "Review tour" (`&tour=<approvalId>`, `tour-review.tsx`): his days against
+the plan, the nights, the shops he picked, the advance prefilled from the
+policy. Approve is `decideApproval` — `approved` with the amount, or
+`partially_approved` with a sentence where it is less than he asked — and Send
+back is a rejection with its reason. `decideApproval` accepts `sales.journeys`
+for a tour as well as `sales.expenses`. Days inside a tour carry a band and a
+"Night in X" line; the Team strip brackets them and Today says "On tour · day
+2 of 3". There is still no advance LEDGER: the approved figure is what was
+agreed, not a record of a GPay transfer.

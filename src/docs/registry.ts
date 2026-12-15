@@ -339,6 +339,15 @@ export const DOC_APPS: DocApp[] = [
         written: ALL,
       },
       {
+        slug: "third-parties",
+        title: "Third Parties",
+        summary: "Customers we deliver to that a parent customer bills: adding one, linking existing customers, and billing orders to the parent.",
+        group: "Customer records",
+        modules: ["crm.third-parties"],
+        screen: "/crm/third-parties",
+        written: ALL,
+      },
+      {
         slug: "complaints",
         title: "Complaints",
         summary: "Raising a complaint on a call, photographs, credit-note requests and the SLA.",

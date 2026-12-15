@@ -96,7 +96,7 @@ export function DeliveryRelations({
     <Card className="flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-5 py-3.5">
         <span className="text-lg leading-6 font-semibold text-ink">
-          {isShopSide ? "Distributors" : "Delivery addresses"}
+          {isShopSide ? "Parent customers" : "Third parties"}
         </span>
         <span className="flex items-center gap-3">
           {/* The recorded half is named in the count, because that is the half
@@ -108,7 +108,7 @@ export function DeliveryRelations({
           </span>
           {canEdit && isShopSide ? (
             <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
-              Add distributor
+              Add parent customer
             </Button>
           ) : null}
         </span>
@@ -118,7 +118,7 @@ export function DeliveryRelations({
         <p className="px-5 py-6 text-sm text-muted">
           {isShopSide
             ? isThirdParty
-              ? "Nobody is recorded as billing this shop. It was converted before distributors were recorded — name who bills it."
+              ? "Nobody is recorded as billing this shop. A third-party customer always has a parent customer — add the one who bills it."
               : "Nothing is delivered here on somebody else's bill."
             : "No goods on this account's bills have gone anywhere else."}
         </p>
@@ -143,7 +143,7 @@ export function DeliveryRelations({
                   {r.isPrimary ? (
                     <span className="ml-2">
                       <Badge tone="brand">
-                        {isShopSide ? "Usual" : "We are the usual distributor"}
+                        {isShopSide ? "Primary" : "We are its primary parent customer"}
                       </Badge>
                     </span>
                   ) : null}
@@ -194,7 +194,7 @@ export function DeliveryRelations({
                         disabled={busy !== null || (isShopSide && isThirdParty && onlyRecorded)}
                         title={
                           isShopSide && isThirdParty && onlyRecorded
-                            ? "A third-party customer has to have somebody billing it. Add another distributor first, or stop treating this account as a third-party customer."
+                            ? "A third-party customer has to have a parent customer billing it. Add another parent customer first, or use No longer third party."
                             : undefined
                         }
                         onClick={() => setRemoving(r)}
@@ -238,7 +238,7 @@ export function DeliveryRelations({
 
       <LinkDialog
         open={adding}
-        title={`Add a distributor for ${anchorName}`}
+        title={`Add a parent customer for ${anchorName}`}
         customerId={anchorId}
         exclude={relations.filter((r) => r.recorded).map((r) => r.customerId)}
         onClose={() => setAdding(false)}
@@ -406,7 +406,7 @@ function LinkDialog({
           checked={isPrimary}
           onChange={(e) => setIsPrimary(e.target.checked)}
         />
-        The distributor who serves this shop usually
+        The primary parent customer — the one who bills this shop usually
       </label>
       <p className="mt-1 text-[12px] text-muted">
         There is only ever one. Ticking it here takes it off whoever holds it

@@ -732,6 +732,12 @@ export const appIdEnum = pgEnum("app_id", [
   "locker",
   /** Meetings — notes and transcripts read by AI into summaries and suggested tasks. */
   "meetings",
+  /**
+   * The AI connector — MahekOne inside Claude or ChatGPT, over MCP. Granting it
+   * lets somebody connect an assistant to their own account; there is no web
+   * screen behind it. See `src/lib/mcp/` and docs/agents/mcp-connector.md.
+   */
+  "connector",
 ]);
 
 /* --------------------------------------------------------- §2 configuration */
@@ -914,6 +920,13 @@ export const users = pgTable(
      */
     notEmployee: boolean("not_employee").notNull().default(false),
     active: boolean("active").notNull().default(true),
+    /**
+     * Moves whenever anything deciding what this person may see moves — apps,
+     * screens, level, active, password, reporting lines. Database triggers
+     * (0415) keep it; never written by hand. The AI connector reads it on
+     * every call and keys its caches by it.
+     */
+    accessVersion: integer("access_version").notNull().default(0),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     /**
      * How far from home this salesman must go before his day stops being
@@ -1118,9 +1131,162 @@ export const sessions = pgTable(
      * else, and it is never password-confirmed. See 0379_factory_only_sessions.
      */
     factoryOnly: boolean("factory_only").notNull().default(false),
+    /**
+     * An AI connector's access token (Claude, ChatGPT — over MCP). Good for
+     * `/mcp` (and its old address `/api/mcp`) and nothing else: `getCurrentUser` answers nobody for it
+     * anywhere else. Ending a person's sessions ends the connection too,
+     * because a refresh needs this row to still exist. See `src/lib/mcp/`.
+     */
+    mcpGrantId: text("mcp_grant_id").references((): AnyPgColumn => mcpGrants.id, { onDelete: "cascade" }),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
+
+/* ------------------------------------------------------------ AI connector */
+
+/**
+ * An assistant (Claude, ChatGPT, Claude Code) that registered itself with
+ * MahekOne's OAuth server. Registration is open, as MCP clients expect; it
+ * grants nothing — a person still signs in and agrees on the consent screen,
+ * and only redirect addresses on `mcp.redirectHosts` are accepted.
+ */
+export const mcpClients = pgTable("mcp_clients", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * One person's agreement that one assistant may act for them. The refresh
+ * token is stored hashed; the access token is a `sessions` row pointing back
+ * here. Revoking sets `revoked_at` and deletes those sessions.
+ */
+export const mcpGrants = pgTable(
+  "mcp_grants",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => mcpClients.id, { onDelete: "cascade" }),
+    /** "read", or "read write" — what the person ticked on the consent screen. */
+    scopes: text("scopes").notNull(),
+    refreshHash: text("refresh_hash").notNull(),
+    /** The refresh token before the last rotation: presenting it again is a replay, and ends the grant. */
+    prevRefreshHash: text("prev_refresh_hash"),
+    /** The live access token's session row. Gone means the person's sessions were ended. */
+    accessSessionId: text("access_session_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("mcp_grants_user_idx").on(t.userId),
+    uniqueIndex("mcp_grants_refresh_key").on(t.refreshHash),
+  ],
+);
+
+/** A one-use, five-minute authorization code, stored hashed. PKCE S256 only. */
+export const mcpAuthCodes = pgTable("mcp_auth_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  clientId: text("client_id")
+    .notNull()
+    .references(() => mcpClients.id, { onDelete: "cascade" }),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  scopes: text("scopes").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+});
+
+/**
+ * Every tool call through the connector: who, which tool, how long, whether it
+ * worked. Inputs are not kept — only a hash, so a repeated write inside
+ * `mcp.duplicateWriteSeconds` returns the first answer instead of saving twice.
+ */
+export const mcpCalls = pgTable(
+  "mcp_calls",
+  {
+    id: text("id").primaryKey(),
+    grantId: text("grant_id")
+      .notNull()
+      .references(() => mcpGrants.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tool: text("tool").notNull(),
+    write: boolean("write").notNull().default(false),
+    ok: boolean("ok").notNull(),
+    ms: integer("ms").notNull(),
+    error: text("error"),
+    argsHash: text("args_hash"),
+    /** A write's answer, so a duplicate can be given the same one. Reads keep nothing. */
+    result: jsonb("result"),
+    /** Rows the answer carried — what the daily budget counts. */
+    rows: integer("rows").notNull().default(0),
+    ip: text("ip"),
+    /** The address the request came to — `/mcp`, or the old `/api/mcp` while anybody still uses it. */
+    via: text("via"),
+    /** Refused by a guardrail (access, budget, block) rather than failed. */
+    refused: boolean("refused").notNull().default(false),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("mcp_calls_grant_at_idx").on(t.grantId, t.at.desc()),
+    index("mcp_calls_user_at_idx").on(t.userId, t.at.desc()),
+    index("mcp_calls_at_idx").on(t.at),
+  ],
+);
+
+/** The connector's opinion about one person; no row = the organisation's defaults. */
+export const mcpPeople = pgTable("mcp_people", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  blockedAt: timestamp("blocked_at", { withTimezone: true }),
+  blockedById: text("blocked_by_id").references(() => users.id),
+  blockedReason: text("blocked_reason"),
+  /** default | allowed | denied — changes for this person alone. */
+  writes: text("writes").notNull().default("default"),
+  consentedAt: timestamp("consented_at", { withTimezone: true }),
+  consentVersion: integer("consent_version"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A day's use per person — the budgets, and history after mcp_calls is swept. */
+export const mcpDaily = pgTable(
+  "mcp_daily",
+  {
+    day: date("day", { mode: "string" }).notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    calls: integer("calls").notNull().default(0),
+    rows: integer("rows").notNull().default(0),
+    writes: integer("writes").notNull().default(0),
+    orders: integer("orders").notNull().default(0),
+    refused: integer("refused").notNull().default(0),
+  },
+  (t) => [primaryKey({ name: "mcp_daily_pk", columns: [t.day, t.userId] })],
+);
+
+/** A money-like change shown to the person first; the change must bring this back. */
+export const mcpPreviews = pgTable("mcp_previews", {
+  tokenHash: text("token_hash").primaryKey(),
+  grantId: text("grant_id")
+    .notNull()
+    .references(() => mcpGrants.id, { onDelete: "cascade" }),
+  tool: text("tool").notNull(),
+  argsHash: text("args_hash").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+});
 
 /**
  * One wrong password. `account` is the user id where the name typed matched
@@ -4295,6 +4461,27 @@ export const waMessages = pgTable(
   ],
 );
 
+/**
+ * WhatsApp's id for a template message we sent, and which of our messages it is.
+ *
+ * Wati's status events for a TEMPLATE carry WhatsApp's id (`wamid…`) and none
+ * of ours, although the send passes ours as `local_message_id` — so on
+ * production every delivered and read tick for a reminder, an order
+ * confirmation or a logistics update was dropped as "no message". The first
+ * event for a send is matched to it by number and time (`linkedLocalId`) and
+ * recorded here; every later tick for it is then exact. `local_message_id` is
+ * a `wa_messages` or `erp_transport_messages` id, hence no foreign key.
+ */
+export const watiMessageLinks = pgTable(
+  "wati_message_links",
+  {
+    whatsappMessageId: text("whatsapp_message_id").primaryKey(),
+    localMessageId: text("local_message_id").notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("wati_message_links_local_key").on(t.localMessageId)],
+);
+
 export const waReplies = pgTable(
   "wa_replies",
   {
@@ -4704,6 +4891,23 @@ export const notifications = pgTable(
     index("notifications_user_created_idx").on(t.userId, t.createdAt.desc()),
   ],
 );
+
+/**
+ * Who is told about what, as the Admin Console decided it — one row per kind
+ * of notification somebody has changed. A kind with no row tells whom the
+ * catalogue in `lib/notification-events` says, which is whom it told before
+ * the console could change it.
+ */
+export const notificationRules = pgTable("notification_rules", {
+  /** The catalogue's event key. */
+  eventKey: text("event_key").primaryKey(),
+  /** Slot key → told. A slot not named keeps the catalogue's default. */
+  slots: jsonb("slots").$type<Record<string, boolean>>().notNull().default({}),
+  /** People added on top of the slots: `ExtraAudience[]`. */
+  extras: jsonb("extras").$type<unknown[]>().notNull().default([]),
+  updatedById: text("updated_by_id").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /* ------------------------------------------------- founder inbox marks */
 
@@ -8770,6 +8974,16 @@ export const mbosAttendanceDays = pgTable(
     vehicleSeconds: integer("vehicle_seconds"),
     /** Derived: geofence crossings of the home circle the OS reported that day. */
     homeEvents: integer("home_events"),
+
+    /*
+     * HOW A DAY ON AN OUTSTATION TOUR ENDED, as he said at punch-out.
+     * `night_halt` (he sleeps in `nightHaltCity`), `overnight` (travelling,
+     * the day stays open) or `home` (back home — the tour is over). Null on a
+     * day that was not on a tour. See docs/agents/app-ids-and-journeys.md.
+     */
+    dayEnd: text("day_end"),
+    nightHaltCity: text("night_halt_city"),
+    tourId: text("tour_id").references(() => mbosTours.id, { onDelete: "set null" }),
   },
   (t) => [
     uniqueIndex("mbos_attendance_days_user_day_key").on(t.userId, t.day),
@@ -9419,9 +9633,20 @@ export const mbosTours = pgTable(
     /** The cities as typed, in order. A list, because a tour is a route. */
     cities: jsonb("cities").$type<string[]>().notNull().default([]),
     purpose: text("purpose"),
-    /** Paise. What it was expected to cost when it was asked for. */
+    /**
+     * Paise. The ADVANCE ASKED (or, on an office-proposed tour, offered). The
+     * advance APPROVED is the approval row's `approved_amount_paise`.
+     */
     estimatedCostPaise: bigint("estimated_cost_paise", { mode: "number" }),
     notes: text("notes"),
+    /** `{ date, city }[]` — the town he sleeps in the night of `date`. */
+    nights: jsonb("nights").$type<{ date: string; city: string }[]>().notNull().default([]),
+    /** The handset's travel mode id for the trip; null = not said. */
+    travelMode: text("travel_mode"),
+    /** Set when the OFFICE proposed the tour rather than the salesman asking. */
+    proposedById: text("proposed_by_id").references(() => users.id),
+    /** The last day actually on tour, when he came home before `end_date`. */
+    endedOn: date("ended_on"),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );
@@ -13153,6 +13378,33 @@ export const erpPurchases = pgTable(
 );
 
 /**
+ * 0407: THE NAME PRINTED ON A SUPPLIER'S INVOICE, where it is not the party's
+ * own — Shree Ganesh Chemical billing under Shree Aaiji Traders. One row per
+ * BILL (the party and its bill number, as `erp_purchases` carries them), not
+ * per lot: every lot on the bill reads the same row, so they cannot disagree,
+ * and a lot recorded onto the bill later shows it without anything copying it.
+ * The party itself (`erp_purchases.supplier_id`) is never touched. No row is
+ * no name, and the screens show nothing extra.
+ */
+export const erpPurchaseBillNames = pgTable(
+  "erp_purchase_bill_names",
+  {
+    id: text("id").primaryKey(),
+    supplierId: text("supplier_id")
+      .notNull()
+      .references(() => erpSuppliers.id),
+    /** As on the lots, trimmed. */
+    billNumber: text("bill_number").notNull(),
+    nameOnBill: text("name_on_bill").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdById: text("created_by_id").references(() => users.id),
+    updatedById: text("updated_by_id"),
+  },
+  (t) => [uniqueIndex("erp_purchase_bill_names_bill_key").on(t.supplierId, t.billNumber)],
+);
+
+/**
  * 0373: EVERY TIME A PURCHASED LOT'S DRUM LABELS WENT TO PAPER, reprints
  * included — one row per lot per print, written where the label page actually
  * printed (sent to the label printer, saved as a print file, or the print
@@ -14235,6 +14487,21 @@ export const erpTransports = pgTable(
     transportDueOn: date("transport_due_on"),
     /** When logistics confirmed the transporter has it. */
     atTransportAt: timestamp("at_transport_at", { withTimezone: true }),
+    /* ---- 0410: who marked it reached, from where, and whether a phone stood at the godown. ---- */
+    atTransportById: text("at_transport_by_id").references(() => users.id),
+    /** office (the Logistics desk) | factory (a loader at the godown, location checked) | request (the desk, on a loader's "send to supervisor"). Null before 0410. */
+    atTransportFrom: text("at_transport_from"),
+    /**
+     * The transporter godown the phone was checked against. NOT a foreign key:
+     * the transporter form rewrites its godown rows whole (`writeGodowns`), and
+     * `on delete set null` would clear this on every save of the form.
+     */
+    atTransportGodownId: text("at_transport_godown_id"),
+    /** Where the phone was, how sure it was, and how far from the godown's pin — the proof behind "Verified at godown". */
+    atTransportLat: doublePrecision("at_transport_lat"),
+    atTransportLng: doublePrecision("at_transport_lng"),
+    atTransportAccuracyM: doublePrecision("at_transport_accuracy_m"),
+    atTransportDistanceM: integer("at_transport_distance_m"),
     /** The uploaded LR this bill travels under; `lr_no` mirrors its number. */
     lrId: text("lr_id"),
     /** The day the transporter expects it to reach the party. */
@@ -14928,6 +15195,12 @@ export const erpTransporterGodowns = pgTable(
     /** Where the godown is, as a map pin: picked on the map, typed, or read off a device standing in it. Both or neither. */
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
+    /** 0410 — who put the pin there: office (the form) | factory (a loader standing at the godown). Null before it was asked. */
+    pinFrom: text("pin_from"),
+    pinById: text("pin_by_id").references(() => users.id),
+    pinAt: timestamp("pin_at", { withTimezone: true }),
+    /** The GPS accuracy, in metres, of a pin read off a phone standing in the godown. */
+    pinAccuracyM: doublePrecision("pin_accuracy_m"),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -15694,6 +15967,10 @@ export const erpMoneyTxns = pgTable(
     /** UTR, cheque number or slip — what a bank line is matched on. */
     reference: text("reference"),
     category: text("category"),
+    /** Narrower than the category, picked from the Masters list "Expense subcategory" (`Category=Subcategory`). Null: none chosen. */
+    subcategory: text("subcategory"),
+    /** The HRMS department the expense is for (`employees.department`). Null: not asked, which is every row before the Add expense form asked it. */
+    department: text("department"),
     payee: text("payee"),
     invoiceNo: text("invoice_no"),
     description: text("description"),
@@ -17869,7 +18146,7 @@ export const factoryStaff = pgTable(
   "factory_staff",
   {
     userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-    /** head | mixing | filling | packing | dispatch | qc | lots */
+    /** head | mixing | filling | packing | dispatch | qc | lots | reach */
     area: text("area").notNull(),
     /**
      * Every department they work in — `area` is the first of these, their
@@ -17893,8 +18170,8 @@ export const factoryStaff = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check("factory_staff_area_check", sql`${t.area} in ('head', 'mixing', 'filling', 'packing', 'dispatch', 'qc', 'lots')`),
-    check("factory_staff_areas_check", sql`${t.areas} <@ ARRAY['head','mixing','filling','packing','dispatch','qc','lots']::text[] AND cardinality(${t.areas}) > 0 AND ${t.area} = ANY(${t.areas})`),
+    check("factory_staff_area_check", sql`${t.area} in ('head', 'mixing', 'filling', 'packing', 'dispatch', 'qc', 'lots', 'reach')`),
+    check("factory_staff_areas_check", sql`${t.areas} <@ ARRAY['head','mixing','filling','packing','dispatch','qc','lots','reach']::text[] AND cardinality(${t.areas}) > 0 AND ${t.area} = ANY(${t.areas})`),
     check("factory_staff_lang_check", sql`${t.lang} in ('en', 'hi', 'mr')`),
   ],
 );
@@ -18092,8 +18369,16 @@ export const factoryDevices = pgTable(
     /** The phone's clock minus the server's at the report, in milliseconds. */
     clockSkewMs: integer("clock_skew_ms"),
     lang: text("lang"),
+    /** Expo's push address for this install, for whoever is signed in on it now (`lib/factory/push.ts`). */
+    pushToken: text("push_token"),
+    /** The ticket of the last message sent to it: its receipt is the only place a dead address is reported. */
+    pushTicket: text("push_ticket"),
   },
-  (t) => [index("factory_devices_user_idx").on(t.userId), index("factory_devices_seen_idx").on(t.lastSeenAt)],
+  (t) => [
+    index("factory_devices_user_idx").on(t.userId),
+    index("factory_devices_seen_idx").on(t.lastSeenAt),
+    index("factory_devices_push_idx").on(t.userId).where(sql`${t.pushToken} is not null`),
+  ],
 );
 
 /**
@@ -18156,6 +18441,46 @@ export const factoryScanEvents = pgTable(
  * problem reported before starting. Closed with a decision AND a reason, and
  * never deleted.
  */
+/**
+ * 0410 — "I am at the godown but the phone says I'm not": a loader's ask from
+ * the factory app's Reached transporter, with where the phone was. It waits on
+ * Logistics → To transporter, which moves the pin there and marks the bills, or
+ * marks them without moving it, or sets it aside. One open ask per transporter
+ * per person: asking again replaces the position and the bills.
+ */
+export const factoryReachRequests = pgTable(
+  "factory_reach_requests",
+  {
+    id: text("id").primaryKey(),
+    /** The transporter as the bills name it (lower-cased key), and its master row where one exists. */
+    transporterKey: text("transporter_key").notNull(),
+    transporterName: text("transporter_name").notNull(),
+    transporterId: text("transporter_id").references(() => erpTransporters.id, { onDelete: "set null" }),
+    /** The godown the loader says they are at — not a foreign key, for the reason on `atTransportGodownId`. Null: one with no row yet. */
+    godownId: text("godown_id"),
+    transportIds: text("transport_ids").array().notNull(),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    accuracyM: doublePrecision("accuracy_m").notNull(),
+    /** From the nearest pinned godown when there was one. */
+    distanceM: integer("distance_m"),
+    note: text("note"),
+    /** open | done | dismissed. */
+    status: text("status").notNull().default("open"),
+    byId: text("by_id").notNull().references(() => users.id),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** pin_and_mark | mark | dismiss. */
+    decision: text("decision"),
+  },
+  (t) => [
+    index("factory_reach_requests_open_idx").on(t.status, t.at),
+    uniqueIndex("factory_reach_requests_one_open_key").on(t.transporterKey, t.byId).where(sql`${t.status} = 'open'`),
+    check("factory_reach_requests_status_check", sql`${t.status} in ('open', 'done', 'dismissed')`),
+  ],
+);
+
 export const factoryReviews = pgTable(
   "factory_reviews",
   {
@@ -20738,4 +21063,121 @@ export const askConversations = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("ask_conversations_user_app_idx").on(t.userId, t.app, t.updatedAt)],
+);
+
+/* ---------------------------------------------------------- server errors */
+
+/**
+ * Every server error a screen showed a code for — "Quote this when you report
+ * it" — kept so the code can be looked up after the container that raised it
+ * is gone. Written by `onRequestError` in `src/instrumentation.ts` through
+ * `lib/server-errors.ts`; what is kept (and what is scrubbed) is decided in
+ * `lib/engines/server-error-shape.ts`. Read on Admin Console → Server errors.
+ * Pruned nightly after `errors.retentionDays`.
+ */
+export const serverErrors = pgTable(
+  "server_errors",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    /** The code a person was shown. A browser error has none. */
+    digest: text("digest"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    /** server or browser. */
+    origin: text("origin").notNull().default("server"),
+    /** The fault it is one occurrence of — `fingerprintOf` in engines/error-autofix.ts. */
+    fingerprint: text("fingerprint"),
+    problemId: bigint("problem_id", { mode: "number" }),
+    userAgent: text("user_agent"),
+    method: text("method"),
+    path: text("path"),
+    /** The route file, e.g. /admin/releases or /crm/customers/[id]. */
+    routePath: text("route_path"),
+    /** render, route, action or proxy. */
+    routeType: text("route_type"),
+    renderSource: text("render_source"),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    name: text("name"),
+    message: text("message"),
+    stack: text("stack"),
+    cause: text("cause"),
+    /** The deployment (git sha) that raised it. */
+    build: text("build"),
+  },
+  (t) => [
+    index("server_errors_digest_idx").on(t.digest),
+    index("server_errors_occurred_idx").on(t.occurredAt),
+    index("server_errors_problem_idx").on(t.problemId, t.occurredAt),
+  ],
+);
+
+/**
+ * ONE FAULT, however many times and to however many people it happened, and
+ * the road from its first sighting to its fix being live: read (by rule or by
+ * Claude), sent to GitHub, a fix written by Claude and merged by a person,
+ * live in the serving build, quiet long enough to call resolved — or back
+ * again. The rules are `engines/error-autofix.ts`; the writes
+ * `services/error-autofix-service.ts`. Admin Console → Server errors.
+ */
+export const errorProblems = pgTable(
+  "error_problems",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    fingerprint: text("fingerprint").notNull(),
+    origin: text("origin").notNull().default("server"),
+    title: text("title").notNull(),
+    routePath: text("route_path"),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    occurrences: integer("occurrences").notNull().default(0),
+    firstBuild: text("first_build"),
+    lastBuild: text("last_build"),
+    /** An ErrorKind. Null until read. */
+    kind: text("kind"),
+    /** A person chose the kind; the model never answers it again. */
+    kindById: text("kind_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** The model's reading (`errorReadSchema`). */
+    read: jsonb("read"),
+    readModel: text("read_model"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    /** Held while one process works on it, so two wakes do not both act. */
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    protected: boolean("protected").notNull().default(false),
+    issueNumber: integer("issue_number"),
+    issueUrl: text("issue_url"),
+    issueOpenedAt: timestamp("issue_opened_at", { withTimezone: true }),
+    aiFixRequestedAt: timestamp("ai_fix_requested_at", { withTimezone: true }),
+    /** How many times Claude has been asked. */
+    attempts: integer("attempts").notNull().default(0),
+    prNumber: integer("pr_number"),
+    prUrl: text("pr_url"),
+    /** When this pull request was first seen. */
+    prSeenAt: timestamp("pr_seen_at", { withTimezone: true }),
+    prState: text("pr_state"),
+    prMergedSha: text("pr_merged_sha"),
+    liveBuild: text("live_build"),
+    liveAt: timestamp("live_at", { withTimezone: true }),
+    /** The builds it was seen on before the fix — an old tab on one of them proves nothing. */
+    buildsBeforeFix: jsonb("builds_before_fix").notNull().default([]),
+    /** Pull requests whose fix went live and did not hold — never taken for the fix again. */
+    failedPrs: jsonb("failed_prs").notNull().default([]),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    regressedAt: timestamp("regressed_at", { withTimezone: true }),
+    rebuiltAt: timestamp("rebuilt_at", { withTimezone: true }),
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    mutedAt: timestamp("muted_at", { withTimezone: true }),
+    mutedById: text("muted_by_id").references(() => users.id, { onDelete: "set null" }),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    /** The last thing the road did or decided, in words, for the console. */
+    lastStep: text("last_step"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("error_problems_fingerprint_key").on(t.fingerprint),
+    index("error_problems_last_seen_idx").on(t.lastSeenAt),
+    check(
+      "error_problems_kind_check",
+      sql`${t.kind} is null or ${t.kind} in ('code_bug','stale_data','outside_service','server_strain','stale_tab','bad_input','noise')`,
+    ),
+    check("error_problems_pr_state_check", sql`${t.prState} is null or ${t.prState} in ('open','merged','closed')`),
+  ],
 );

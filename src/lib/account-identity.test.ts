@@ -89,13 +89,13 @@ test("B: a dry run lists the half-saved conversion and writes nothing", async ()
 });
 
 test("C: what needs a person is listed and left as it is", async () => {
-  const marked = await shop({ name: "Billed And Marked", kind: "customer", thirdParty: true });
+  const marked = await shop({ name: "Marked With Nobody Billing", kind: "customer", thirdParty: true });
   const won = await shop({ name: "Won Never Converted", leadStage: "won" });
   const lead = await shop({ name: "Lead Twin", leadStage: "suspect", phone: "+91 98200 11001" });
   const cust = await shop({ name: "Customer Twin", kind: "customer", phone: "9820011001" });
 
   const r = await checkAccountIdentity();
-  assert.deepEqual(r.directMarkedThirdParty.map((x) => x.id), [marked]);
+  assert.deepEqual(r.thirdPartyWithoutParent.map((x) => x.id), [marked]);
   assert.deepEqual(r.wonNeverConverted.map((x) => x.id), [won]);
   assert.equal(r.phoneTwins.length, 1);
   assert.equal(r.phoneTwins[0].lead.id, lead);
@@ -108,7 +108,7 @@ test("C: what needs a person is listed and left as it is", async () => {
 test("D: a third-party shop that kept its old stage is the design, not a finding", async () => {
   await shop({ name: "Third Party Shop", thirdParty: true, leadStage: "prospect" });
   const r = await checkAccountIdentity();
-  assert.equal(r.halfConverted.length + r.directMarkedThirdParty.length + r.wonNeverConverted.length + r.phoneTwins.length + r.sharedNumbers.length, 0);
+  assert.equal(r.halfConverted.length + r.thirdPartyWithoutParent.length + r.wonNeverConverted.length + r.phoneTwins.length + r.sharedNumbers.length, 0);
 });
 
 test("E: a number on many shops is reported once as a number, not as pairs", async () => {

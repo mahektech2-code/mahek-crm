@@ -20,7 +20,7 @@ import {
 } from "@/db/schema";
 import { err, ok, type Result } from "@/lib/result";
 import { calendarDate } from "@/lib/business-date";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { canStartAttempt, drawAttempt, moduleProblems, moduleStates, progress, score, seedFrom, trackProblems, type AttemptLite, type EventLite, type ModuleProgress } from "./engine";
 import { emptyModule, TRAINING_CATEGORIES, type ModuleDefinition, type TrackDefinition, type TrainingCategory } from "./types";
 
@@ -597,7 +597,13 @@ async function afterSubmit(a: TrainingAttempt, e: TrainingEnrollment, result: "p
   const [learner] = await db.select({ name: users.name }).from(users).where(eq(users.id, e.userId)).limit(1);
   const title = (await liveModules([a.moduleKey])).get(a.moduleKey)?.title ?? a.moduleKey;
   if (result === "failed" && e.trainerId)
-    await notifyUsers([{ userId: e.trainerId, title: `${learner?.name ?? "A learner"} needs retraining on ${title}`, body: `Scored ${percent}% against a pass mark of ${a.passMark}%. Review the module with them and sign it off to open the retake.`, href: `/hire/train/retakes?enrollment=${e.id}&module=${encodeURIComponent(a.moduleKey)}` }]).catch(() => []);
+    await notifyEvent("hire.training.failed", {
+      message: { title: `${learner?.name ?? "A learner"} needs retraining on ${title}`, body: `Scored ${percent}% against a pass mark of ${a.passMark}%. The trainer reviews the module with them and signs it off to open the retake.`, href: `/hire/train/retakes?enrollment=${e.id}&module=${encodeURIComponent(a.moduleKey)}` },
+      to: {
+        trainer: { userId: e.trainerId, title: `${learner?.name ?? "A learner"} needs retraining on ${title}`, body: `Scored ${percent}% against a pass mark of ${a.passMark}%. Review the module with them and sign it off to open the retake.`, href: `/hire/train/retakes?enrollment=${e.id}&module=${encodeURIComponent(a.moduleKey)}` },
+      },
+      actorId: e.userId,
+    }).catch(() => []);
   if (result !== "passed") return;
   const view = await enrollmentView(e.id, nowMs);
   if (!view || view.summary.passed < view.summary.required) return;
@@ -726,7 +732,14 @@ export async function signOffRetraining(actor: Actor, enrollmentId: string, modu
     : [];
   if (already.length) return err("Already signed off. The learner studies the module again and the retake opens.", "rule_violation");
   await db.insert(trainingEvents).values({ id: tid("tev"), enrollmentId, moduleKey, kind: "retraining_signed_off", note: n, actorId: actor.id, at: new Date(nowMs) });
-  await notifyUsers([{ userId: view.enrollment.userId, title: `${view.modules.find((m) => m.moduleKey === moduleKey)?.title ?? moduleKey}: retake opening`, body: `${actor.name} signed off your review. Read the module again and the retake opens.`, href: `/learn/${view.enrollment.id}/${encodeURIComponent(moduleKey)}` }]).catch(() => []);
+  const moduleTitle = view.modules.find((m) => m.moduleKey === moduleKey)?.title ?? moduleKey;
+  await notifyEvent("hire.training.retake_opening", {
+    message: { title: `${moduleTitle}: retake opening`, body: `${actor.name} signed off the learner's review. The retake opens once they read the module again.`, href: `/learn/${view.enrollment.id}/${encodeURIComponent(moduleKey)}` },
+    to: {
+      learner: { userId: view.enrollment.userId, title: `${moduleTitle}: retake opening`, body: `${actor.name} signed off your review. Read the module again and the retake opens.`, href: `/learn/${view.enrollment.id}/${encodeURIComponent(moduleKey)}` },
+    },
+    actorId: actor.id,
+  }).catch(() => []);
   return ok(undefined, "Signed off. The retake opens once they have studied the module again.");
 }
 

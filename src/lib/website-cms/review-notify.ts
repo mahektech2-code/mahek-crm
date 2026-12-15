@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, appModuleAccess, users } from "@/db/schema";
 import { stamp } from "@/lib/format";
-import { notifyUser, notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { REVIEW_MODULE_KEY } from "./kinds";
 
 /* ---------------------------------------------------------------------------
@@ -78,37 +78,42 @@ export async function reviewHolderIds(): Promise<string[]> {
 
 /* ------------------------------------------------------------- the messages */
 
-export async function notifyAssigned(input: { employeeId: string; assignerName: string; what: string; note: string | null }): Promise<void> {
-  await notifyUser({
-    userId: input.employeeId,
-    title: "You have been assigned website work",
-    body: `${input.assignerName} assigned you ${input.what}.${input.note ? ` ${input.note}` : ""} You can edit it, and submit it for verification when it is ready.`,
-    kind: "info",
-    href: "/website/my-work",
+export async function notifyAssigned(input: { employeeId: string; assignerName: string; what: string; note: string | null; actorId?: string | null }): Promise<void> {
+  await notifyEvent("website.work.assigned", {
+    message: { title: "Website work assigned", body: `${input.assignerName} assigned ${input.what}.${input.note ? ` ${input.note}` : ""}`, kind: "info", href: "/website/my-work" },
+    to: {
+      employee: {
+        userId: input.employeeId,
+        title: "You have been assigned website work",
+        body: `${input.assignerName} assigned you ${input.what}.${input.note ? ` ${input.note}` : ""} You can edit it, and submit it for verification when it is ready.`,
+        kind: "info",
+        href: "/website/my-work",
+      },
+    },
+    actorId: input.actorId,
   });
 }
 
 export async function notifySubmitted(input: { requestId: string; submitterId: string; submitterName: string; labels: readonly string[]; note: string | null }): Promise<void> {
   const reviewers = (await reviewHolderIds()).filter((id) => id !== input.submitterId);
-  if (reviewers.length === 0) return;
-  await notifyUsers(
-    reviewers.map((userId) => ({
-      userId,
+  await notifyEvent("website.review.submitted", {
+    message: {
       title: "Website changes waiting for review",
       body: `${input.submitterName} submitted ${summarise(input.labels)} for verification.${input.note ? ` Note: ${quote(input.note)}` : ""}`,
       kind: "info",
       href: `/website/review/${input.requestId}`,
-    })),
-  );
+    },
+    to: { reviewers },
+    actorId: input.submitterId,
+  });
 }
 
-export async function notifyApproved(input: { requestId: string; submitterId: string; reviewerName: string; labels: readonly string[]; expiresAt: Date }): Promise<void> {
-  await notifyUser({
-    userId: input.submitterId,
-    title: APPROVED_TITLE,
-    body: `${input.reviewerName} approved ${summarise(input.labels)}. Publish it by ${stamp(input.expiresAt)}; after that the approval lapses.`,
-    kind: "success",
-    href: `/website/my-work/${input.requestId}`,
+export async function notifyApproved(input: { requestId: string; submitterId: string; reviewerName: string; labels: readonly string[]; expiresAt: Date; actorId?: string | null }): Promise<void> {
+  const body = `${input.reviewerName} approved ${summarise(input.labels)}. Publish it by ${stamp(input.expiresAt)}; after that the approval lapses.`;
+  await notifyEvent("website.review.approved", {
+    message: { title: "Website changes approved for publishing", body, kind: "success", href: `/website/my-work/${input.requestId}` },
+    to: { submitter: { userId: input.submitterId, title: APPROVED_TITLE, body, kind: "success", href: `/website/my-work/${input.requestId}` } },
+    actorId: input.actorId,
   });
 }
 
@@ -122,6 +127,7 @@ export async function notifyClosed(input: {
   labels: readonly string[];
   /** The reviewer who rejected or revoked; null for the two that nobody decided. */
   actorName: string | null;
+  actorId?: string | null;
   reason: string | null;
 }): Promise<void> {
   const what = summarise(input.labels);
@@ -144,11 +150,18 @@ export async function notifyClosed(input: {
       body: `${what} changed after it was submitted, so the approval cannot be used and nothing was published. Submit it again.`,
     },
   };
-  await notifyUser({
-    userId: input.submitterId,
-    title: text[input.how].title,
-    body: text[input.how].body,
-    kind: "warn",
-    href: `/website/my-work/${input.requestId}`,
+  /* What anybody a rule adds reads: the same news, without the next step addressed to the submitter. */
+  const onlooker: Record<ClosedHow, string> = {
+    rejected: `${by} rejected ${what}${input.reason ? `: ${quote(input.reason)}` : "."}`,
+    revoked: `${by} took back the approval for ${what} before it was published. Nothing went live.`,
+    expired: `The approval for ${what} ran out after 7 days and nothing was published.`,
+    stale: `${what} changed after it was submitted, so the approval cannot be used and nothing was published.`,
+  };
+  const key = input.how === "rejected" ? "website.review.rejected" : input.how === "revoked" ? "website.review.revoked" : "website.review.lapsed";
+  const href = `/website/my-work/${input.requestId}`;
+  await notifyEvent(key, {
+    message: { title: text[input.how].title, body: onlooker[input.how], kind: "warn", href },
+    to: { submitter: { userId: input.submitterId, title: text[input.how].title, body: text[input.how].body, kind: "warn", href } },
+    actorId: input.actorId,
   });
 }

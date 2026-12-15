@@ -405,3 +405,36 @@ person.
   before the punch-out still has to go). Signing out clears the mirror with
   the native credentials. The JS calls are optional and a no-op on an APK
   without the module function, so the JS ships over the air first.
+
+## "Mahek MBOS could not open" repairs itself and tells the office (Dec 2026)
+
+The start-up failure screen (`mbos-app/src/state/boot.tsx`) used to be a dead
+end: its error went nowhere, because the crash log lives in the very
+`mbos.db` that failed and is sent by a sync that never starts. Now
+`engines/boot-failure.ts` decides what to do with the error:
+
+- a lock or a refused native call: retry twice, with a pause before each;
+- SQLite damage: move the store aside (`db/quarantine.ts`, never deleted) and
+  start fresh, so the salesman signs in again and bootstrap refills it;
+- a full disk: say so, with nothing to repair;
+- anything else: retry, then show the screen. It is never repaired by
+  starting fresh, because a broken migration would break the fresh store too
+  and the salesman would lose his session for nothing.
+
+Every failure is posted at once to `/api/mbos/errors` (kind `boot`) with a
+plain fetch, not `api.request`. With a lapsed token, `api.request` would mark
+the session lost in `kv` and reopen the store mid-repair. The errors route
+files `boot` rows in `error_problems` as well, as `origin: "browser"`,
+path `/mbos/start-up`, routeType `mbos-handset`. A moved-aside store is
+uploaded to `/api/mbos/salvage` at the end of each signed-in sync, and the
+phone keeps its copy until the server has it. Recover a store from the
+`mbos.salvage.received` audit row's ref.
+
+`openDb` now closes the native connection when the open or a migration
+throws. An open handle is what stops the file being moved, and what made a
+retry fight the previous attempt's lock.
+
+All of this is JavaScript, so an OTA reaches a phone stuck on the screen.
+`checkAutomatically: ON_LOAD` downloads the update natively before our JS
+runs, and the phone applies it on the next launch.
+

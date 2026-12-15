@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getConfig } from "@/lib/config/store";
-import { notifyUsers, type NotifyEntry } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { money } from "@/lib/format";
 import {
   escalationLevel,
@@ -237,7 +237,7 @@ export async function sweepAccountsSla(opts: { quick?: boolean; nowMs?: number }
      where resolved_at is null and admins_notified_at is null
     returning id, kind, record_id
   `);
-  const entries: NotifyEntry[] = [];
+  const sends: (() => Promise<unknown>)[] = [];
   const admins = fresh.length ? await adminIds() : [];
   const deskByKind = new Map<SlaKind, string[]>();
   for (const b of fresh) {
@@ -245,26 +245,29 @@ export async function sweepAccountsSla(opts: { quick?: boolean; nowMs?: number }
     if (!p) continue;
     const what = describe(p);
     const waited = hoursLabel(judge(p, nowMs, s.hours, s.calendar).waitedHours);
-    for (const id of admins) {
-      entries.push({
-        userId: id,
-        kind: "warn",
-        title: `Accounts missed the ${s.hours}-hour deadline`,
-        body: `${what} has waited ${waited} of working time without a decision.`,
-        href: FOUNDER_DEADLINES_HREF,
-      });
-    }
     if (!deskByKind.has(b.kind)) deskByKind.set(b.kind, await accountsIdsFor(b.kind));
-    for (const id of deskByKind.get(b.kind)!) {
-      if (admins.includes(id)) continue;
-      entries.push({
-        userId: id,
-        kind: "warn",
-        title: `Past the ${s.hours}-hour deadline — the admins have been told`,
-        body: `${what}. Decide it, or say why it is not done yet.`,
-        href: SLA_HREF[b.kind],
-      });
-    }
+    const adminMessage = {
+      kind: "warn",
+      title: `Accounts missed the ${s.hours}-hour deadline`,
+      body: `${what} has waited ${waited} of working time without a decision.`,
+      href: FOUNDER_DEADLINES_HREF,
+    } as const;
+    const desk = deskByKind.get(b.kind)!.filter((id) => !admins.includes(id));
+    sends.push(() =>
+      notifyEvent("orders.sla.missed", {
+        message: adminMessage,
+        to: {
+          admins,
+          desk: desk.map((userId) => ({
+            userId,
+            kind: "warn",
+            title: `Past the ${s.hours}-hour deadline — the admins have been told`,
+            body: `${what}. Decide it, or say why it is not done yet.`,
+            href: SLA_HREF[b.kind],
+          })),
+        },
+      }),
+    );
   }
 
   // Further notices: one per further block of working hours past the deadline.
@@ -294,19 +297,17 @@ export async function sweepAccountsSla(opts: { quick?: boolean; nowMs?: number }
       admins2 ??= await adminIds();
       const waited = hoursLabel(judge(p, nowMs, s.hours, s.calendar).waitedHours);
       const why = b.remark ? `Accounts' reason (${b.author ?? "accounts"}): “${b.remark}”` : "Accounts have given no reason yet.";
-      for (const id of admins2) {
-        entries.push({
-          userId: id,
-          kind: "danger",
-          title: `Still not decided — ${waited} of working time`,
-          body: `${describe(p)}. ${why}`,
-          href: FOUNDER_DEADLINES_HREF,
-        });
-      }
+      const to = admins2;
+      sends.push(() =>
+        notifyEvent("orders.sla.escalated", {
+          message: { kind: "danger", title: `Still not decided — ${waited} of working time`, body: `${describe(p)}. ${why}`, href: FOUNDER_DEADLINES_HREF },
+          to: { admins: to },
+        }),
+      );
     }
   }
 
-  if (entries.length) await notifyUsers(entries);
+  for (const send of sends) await send();
   return { opened, resolved: gone.length, notified: fresh.length, escalated };
 }
 

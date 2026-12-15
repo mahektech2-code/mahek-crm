@@ -25,7 +25,7 @@ import {
 import { daysStampedWith, ensureStandardSet, readPolicySet } from "@/lib/services/expense-policy-set-service";
 import { ensurePolicyRow } from "@/lib/services/expense-policy-service";
 import { repriceRecentExpenseDays, writeHometowns } from "@/lib/services/hometown-service";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err as fail, ok, okVoid, type Result } from "@/lib/result";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
@@ -465,15 +465,24 @@ export async function assignPolicySet(input: z.input<typeof assignSchema>): Prom
   );
   if (notify !== false) {
     try {
-      await notifyUsers(
-        moving.map((userId) => ({
-          userId,
-          title: "Your expense policy changed",
-          body: `You are now on ${targetName}. Open Expenses to see what it pays.`,
+      await notifyEvent("field.expense_policy.changed", {
+        message: {
+          title: "Expense policy changed",
+          body: `${moving.length} ${moving.length === 1 ? "person was" : "people were"} moved to ${targetName}.`,
           kind: "info",
           mbosHref: "/expenses",
-        })),
-      );
+        },
+        to: {
+          people: moving.map((userId) => ({
+            userId,
+            title: "Your expense policy changed",
+            body: `You are now on ${targetName}. Open Expenses to see what it pays.`,
+            kind: "info",
+            mbosHref: "/expenses",
+          })),
+        },
+        actorId: user.id,
+      });
     } catch {
       /* A bell that could not be written never undoes the assignment. */
     }

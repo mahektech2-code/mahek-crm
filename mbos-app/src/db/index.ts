@@ -12,6 +12,9 @@ import { runMigrations } from './migrate';
  * from wherever it actually is, not from wherever we assume it is.
  */
 
+/** The file's name, in expo-sqlite's default directory. `quarantine.ts` moves it. */
+export const DB_NAME = 'mbos.db';
+
 let db: SQLite.SQLiteDatabase | null = null;
 
 /**
@@ -39,8 +42,10 @@ export function openDb(): Promise<SQLite.SQLiteDatabase> {
   if (db) return Promise.resolve(db);
 
   if (!opening) {
+    let opened: SQLite.SQLiteDatabase | null = null;
     opening = (async () => {
-      const handle = await SQLite.openDatabaseAsync('mbos.db');
+      const handle = await SQLite.openDatabaseAsync(DB_NAME);
+      opened = handle;
       /*
        * WAIT FOR A LOCK RATHER THAN FAIL ON IT.
        *
@@ -58,10 +63,15 @@ export function openDb(): Promise<SQLite.SQLiteDatabase> {
       await migrate(handle);
       db = handle;
       return handle;
-    })().catch((e) => {
+    })().catch(async (e) => {
       /* A failed open must not poison every later attempt — the next caller
          gets a fresh try rather than this rejection forever. */
       opening = null;
+      /* And it lets go of the file. A migration that threw left the native
+         connection open, and an open connection is what stops a damaged file
+         being moved aside (`quarantine.ts`) or a retry getting its lock. */
+      const h = opened as SQLite.SQLiteDatabase | null;
+      if (h) await h.closeAsync().catch(() => {});
       throw e;
     });
   }

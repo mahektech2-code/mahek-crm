@@ -6,7 +6,7 @@
  * it is the ERP's answer, reshaped into what one phone screen needs.
  * ------------------------------------------------------------------------- */
 
-export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots";
+export type Area = "head" | "mixing" | "filling" | "packing" | "dispatch" | "qc" | "lots" | "reach";
 export type Proc = "mixing" | "filling" | "packing" | "dispatch";
 export const PROCS: Proc[] = ["mixing", "filling", "packing", "dispatch"];
 
@@ -55,6 +55,8 @@ export type FgSku = {
 };
 /** `empty`: empty boxes one box takes (the ERP's empty_boxes_required); absent from an older server, read as 1. */
 export type BoxSku = { sku: string; cpb: number; batch: number; type: string; empty?: number };
+/** One raw-material lot of a box type at the godown; `first` is the day it first came in, "YYYY-MM-DD" — the order the ERP draws empty boxes down in. */
+export type BoxLot = { code: string; avail: number; first: string };
 export type OrderLine = { sku: string; label: string; qty: number; unit: string; alloc: [string, number][] };
 export type Order = { cust: string; city: string; vehicle: string; trans: string; blocked?: string; lines: OrderLine[] };
 
@@ -69,7 +71,7 @@ export type Lot = {
   status: LotStatus;
   damaged?: boolean;
   order?: string;
-  /** SFG and FG lots: the day its newest entry was made (mixed, or filled), "YYYY-MM-DD". */
+  /** SFG and FG lots: the day its newest entry was made (mixed, or filled), "YYYY-MM-DD". Empty-can lots: the day the lot first came in. */
   made?: string;
 };
 
@@ -127,6 +129,8 @@ export type FactoryData = {
   lorries?: Record<string, Lorry>;
   /** Empty boxes at this godown, by box SKU — null where the ERP does not count that box type. Absent from an older server. */
   emptyBoxes?: Record<string, number | null>;
+  /** Empty-box lots at this godown, by box SKU, oldest first. Absent from an older server. */
+  boxLots?: Record<string, BoxLot[]>;
   tasks: Task[];
   review: ReviewItem[];
   audit: AuditRow[];
@@ -157,6 +161,8 @@ export type Draft = {
   pm?: string | null;
   pmManual?: boolean;
   filled?: number | null;
+  /** A filling's empty boxes for packing: the box SKU the cans go into. The count and the lot are worked out (`fillBoxPlan`), never typed. Shown to the worker and the review; the ERP fill takes no boxes. */
+  fbox?: string | null;
   rej?: number;
   rejR?: string | null;
   box?: string;
@@ -228,7 +234,12 @@ export const CHECK_ITEMS: [string, string][] = [
 export const STEPS: Record<Proc, string[]> = {
   /* No "How much was made" step: the materials already match the sheet drum by drum, so what was made is what was poured. "output" stays a step key only so a draft from an older page still reads. */
   mixing: ["identify", "team", "materials", "review"],
-  filling: ["identify", "team", "sfg", "pack", "count", "review"],
+  /* Dec 2026: the base liquid, the product and the cans are chosen before the
+     job opens (or on "Is this correct?" for a given task), and empty cans and
+     boxes are taken oldest first, so the scan-the-liquid, can-size,
+     scan-the-cans and count steps went. "sfg", "pack" and "count" stay step
+     keys only so a draft from an older page still reads. */
+  filling: ["identify", "team", "fbox", "review"],
   packing: ["identify", "team", "fglot", "boxes", "review"],
   dispatch: ["order", "load", "checklist", "team", "review"],
 };
@@ -773,3 +784,43 @@ export function historyKind(action: string): HistoryKind {
   if (a === "issue" || a === "downtime" || a === "held" || a === "correction.ask") return "problem";
   return "work";
 }
+
+/* ---------------------------------------------------------- reached transporter
+ *
+ * Logistics → To transporter on the phone: the bills that left this godown and
+ * are on their way to a transporter, by transporter, with each transporter's
+ * godown pins, so the phone can put the one the loader is standing at on top
+ * and check the 500 m itself before the server checks it again
+ * (`lib/factory/reach-rules.ts`, `lib/factory/reach-transporter.ts`).
+ */
+export type RtBill = { id: string; billNo: string | null; orderNo: number; party: string; city: string | null; boxes: number | null; litres: number | null; dueOn: string | null };
+export type RtGodown = { id: string; label: string; place: string | null; lat: number | null; lng: number | null };
+export type RtGroup = {
+  /** The transporter as the bills name it, lower-cased (`transporterKeyOf`). */
+  key: string;
+  name: string;
+  /** Null: typed on the bills but not on Logistics → Transporters, so it has no godowns to pin. */
+  transporterId: string | null;
+  phone: string | null;
+  godowns: RtGodown[];
+  bills: RtBill[];
+  /** This person's own open "send to supervisor" for it, if any. */
+  asked: { at: string } | null;
+};
+export type RtKit =
+  | { ok: true; radiusM: number; accuracyM: number; pinAccuracyM: number; groups: RtGroup[] }
+  | { ok: false; title: string; text: string; fix: string };
+export type RtFix = { lat: number; lng: number; accuracyM: number };
+export type RtMarkInput = {
+  /** The group's key. */
+  transporter: string;
+  ids: string[];
+  fix: RtFix;
+  /** Save this position as a godown's pin first: an existing godown with none, or a new one (`godownId` null) named `label`. */
+  pin?: { godownId: string | null; label?: string | null } | null;
+};
+export type RtMarkSave =
+  | { ok: true; msg: string; marked: number; already: number; by: string | null; godown: string | null; distanceM: number | null; pinned: boolean }
+  | { ok: false; title: string; text: string; fix: string; distanceM?: number | null; godown?: string | null; kind?: "outside" | "weak" | "noPin" | "other" };
+export type RtAskInput = { transporter: string; ids: string[]; fix: RtFix; godownId?: string | null; note?: string | null };
+export type RtAskSave = { ok: true; msg: string } | { ok: false; title: string; text: string; fix: string };

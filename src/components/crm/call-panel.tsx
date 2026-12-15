@@ -188,6 +188,12 @@ export type CallTarget = {
   lastOrderDate: string | null;
   lastOrderValue: number;
   creditTermDays: number;
+  /**
+   * WHO THE ORDER IS BILLED TO, offered only on a third-party customer: its
+   * recorded parent customers, primary first. Absent everywhere else, so every
+   * other call bills the customer being called exactly as before.
+   */
+  billTo?: Array<{ id: string; name: string; isPrimary: boolean }>;
   targetGap: number;
   openComplaint?: string | null;
   /**
@@ -644,6 +650,11 @@ function CallPanelForm({
   const [complaintImages, setComplaintImages] = React.useState<File[]>([]);
   const [requestCn, setRequestCn] = React.useState(false);
   const [orderDate, setOrderDate] = React.useState(today());
+  /* A third-party customer's order goes to its primary parent customer unless
+     somebody picks otherwise; "" bills the shop itself. */
+  const [billToId, setBillToId] = React.useState(
+    () => target?.billTo?.find((b) => b.isPrimary)?.id ?? target?.billTo?.[0]?.id ?? "",
+  );
   const [busy, setBusy] = React.useState(false);
   /* The duplicate check's answer, while the telecaller decides. Nothing is
      saved until they press one of its two buttons. */
@@ -1652,6 +1663,11 @@ function CallPanelForm({
           sameOrderAs: dupAnswer?.sameOrderAs,
           duplicateDecision: dupAnswer?.duplicateDecision,
           addFromOrderId,
+          /* Billed to a parent customer, delivered here — the two parties the
+             interaction service has always accepted. */
+          ...(target.billTo?.length && billToId && billToId !== target.customerId
+            ? { billingCustomerId: billToId, deliveryCustomerId: target.customerId }
+            : {}),
         }),
       );
       setDup(null);
@@ -3257,6 +3273,23 @@ function CallPanelForm({
 
                         {/* ====================================== 3 · order */}
                         <div data-call-step="order" className={step === "order" ? "block" : "hidden"}>
+                        {needsProducts && target.billTo?.length ? (
+                          <Field
+                            label="Bill to"
+                            hint="A third-party customer is billed through its parent customer; the goods come here."
+                            hintShown
+                          >
+                            <Select value={billToId} onChange={(e) => setBillToId(e.target.value)}>
+                              {target.billTo.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.name}
+                                  {b.isPrimary ? " (primary parent customer)" : ""}
+                                </option>
+                              ))}
+                              <option value={target.customerId}>{target.name} — bill this customer directly</option>
+                            </Select>
+                          </Field>
+                        ) : null}
                         {isOrderReceived ? (
                           <Field
                             label="Order date"

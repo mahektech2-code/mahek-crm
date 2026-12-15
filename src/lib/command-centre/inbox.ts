@@ -11,7 +11,7 @@ import { orderCountsSql } from "@/lib/order-status";
 import { creditedToSql } from "@/lib/sales-attribution";
 import { today } from "@/lib/recompute";
 import { workingDaysIn } from "@/lib/services/performance-service";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { crore, fmtDate, fmtDay, num, plural, waited } from "./format";
 import { stampIST } from "./provider";
 import type { InboxItem, InboxSeverity, SectionKey } from "./types";
@@ -515,12 +515,18 @@ export async function handOn(userId: string, fromName: string, item: InboxItem, 
     });
   // The colleague is told, with the item's own words — a hand-off nobody
   // receives is not a hand-off (lib/notify.ts).
-  await notifyUser({
-    userId: toUserId,
-    title: `${fromName} handed you: ${item.title}`,
-    body: `${item.why}${note ? `\n\nNote: ${note}` : ""}`,
-    kind: item.sev === "Urgent" ? "warn" : "info",
-    href: "/hq",
+  await notifyEvent("platform.hq_item.handed_on", {
+    message: { title: `${fromName} handed on: ${item.title}`, body: `${item.why}${note ? `\n\nNote: ${note}` : ""}`, kind: item.sev === "Urgent" ? "warn" : "info", href: "/hq" },
+    to: {
+      colleague: {
+        userId: toUserId,
+        title: `${fromName} handed you: ${item.title}`,
+        body: `${item.why}${note ? `\n\nNote: ${note}` : ""}`,
+        kind: item.sev === "Urgent" ? "warn" : "info",
+        href: "/hq",
+      },
+    },
+    actorId: userId,
   });
 }
 

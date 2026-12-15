@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, taskEvents } from "@/db/schema";
 import { APP_TIMEZONE } from "@/lib/business-date";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { MISSED_FROM, clock12, taskLink } from "./rules";
 import { routineDeadlineSql, routineGraceMinutes } from "./service";
 
@@ -70,13 +70,15 @@ export async function alertGraceTasks(userId: string): Promise<number> {
       return true;
     });
     if (!claimed) continue;
-    await notifyUser({
-      userId,
-      title: `Grace time: ${t.title}`,
-      body: `Past its due time. Do it by ${clockOf(at)} or it will be missed.`,
-      kind: "warn",
-      general: true,
-      href: taskLink({ id: t.id, app: t.app }, { tasks: apps.includes("tasks"), apps }),
+    await notifyEvent("tasks.routine.grace_started", {
+      message: {
+        title: `Grace time: ${t.title}`,
+        body: `Past its due time. Do it by ${clockOf(at)} or it will be missed.`,
+        kind: "warn",
+        general: true,
+        href: taskLink({ id: t.id, app: t.app }, { tasks: apps.includes("tasks"), apps }),
+      },
+      to: { assignee: userId },
     }).catch(() => undefined);
     sent++;
   }

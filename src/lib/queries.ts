@@ -1039,6 +1039,15 @@ export function resolveSort<T extends string>(
 export const DIRECT_CUSTOMER_SQL = sql`customers.kind = 'customer' and not customers.third_party`;
 
 /**
+ * WHO CARRIES A MONTHLY TARGET: every account we invoice — a direct customer
+ * AND a third-party customer (Dec 2026), which behaves like a direct one. Not
+ * a lead, and not the older third-party shops that are `kind = 'lead'` because
+ * we never billed them: their goods are billed to the parent, so the rupees
+ * already count to THAT account's month.
+ */
+export const TARGETABLE_CUSTOMER_SQL = sql`customers.kind = 'customer'`;
+
+/**
  * NOT A LEAD, in SQL — the rule the whole customer table is narrowed by.
  *
  * A lead is an account that has never ordered, and everything anybody does to

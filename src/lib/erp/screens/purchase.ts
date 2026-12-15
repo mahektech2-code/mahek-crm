@@ -15,6 +15,7 @@ import {
   erpPoCorrections,
   erpPoLines,
   erpPrCosts,
+  erpPurchaseBillNames,
   erpPurchaseOrders,
   erpPurchases,
   erpRawMaterials,
@@ -2288,6 +2289,71 @@ async function saveTest(
 
 /* ============================================================ register */
 
+/*
+ * NAME ON BILL (0407): the name printed on the supplier's invoice where it is
+ * not the party's own. Kept once per BILL — the party and its bill number —
+ * in `erp_purchase_bill_names`, so every lot on the bill shows the same name
+ * and a lot recorded onto the bill later shows it too. The party on the lot is
+ * never touched. A lot with no bill number has no bill, so no name.
+ */
+const BILL_NAME_LABEL = "Name on bill";
+const BILL_NAME_NEEDS_NUMBER = "Enter the bill number first: the name on bill belongs to one bill";
+const billNameKey = (supplierId: string, billNumber: string | null) => (billNumber?.trim() ? `${supplierId}|${billNumber.trim()}` : null);
+
+/** The names on bill of these parties' bills, by `billNameKey`. */
+async function billNamesOf(supplierIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(supplierIds)];
+  if (!ids.length) return new Map();
+  const rows = await db
+    .select({ s: erpPurchaseBillNames.supplierId, b: erpPurchaseBillNames.billNumber, n: erpPurchaseBillNames.nameOnBill })
+    .from(erpPurchaseBillNames)
+    .where(inArray(erpPurchaseBillNames.supplierId, ids));
+  return new Map(rows.map((r) => [`${r.s}|${r.b}`, r.n]));
+}
+
+/**
+ * The form's list: every name used on a bill before (this party's first, the
+ * most used first), then every active Purchase party — the same master the
+ * party pickers read — once each. A name in neither can still be typed in.
+ */
+async function knownBillNames(supplierId?: string): Promise<string[]> {
+  const [used, parties] = await Promise.all([
+    db
+      .select({
+        n: erpPurchaseBillNames.nameOnBill,
+        mine: sql<number>`(count(*) filter (where ${erpPurchaseBillNames.supplierId} = ${supplierId ?? ""}))::int`,
+        all: sql<number>`count(*)::int`,
+      })
+      .from(erpPurchaseBillNames)
+      .groupBy(erpPurchaseBillNames.nameOnBill),
+    db.select({ n: erpSuppliers.name }).from(erpSuppliers).where(eq(erpSuppliers.active, true)).orderBy(asc(erpSuppliers.name)),
+  ]);
+  const names = [...used.sort((a, b) => b.mine - a.mine || b.all - a.all || a.n.localeCompare(b.n)).map((r) => r.n), ...parties.map((p) => p.n.trim())];
+  const seen = new Set<string>();
+  return names.filter((n) => {
+    const k = n.toLowerCase();
+    if (!n || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+/** Sets (or, given null, removes) the name on one bill. Every lot of that bill reads it. */
+async function setBillName(tx: Tx, userId: string, supplierId: string, billNumber: string, name: string | null): Promise<void> {
+  const where = and(eq(erpPurchaseBillNames.supplierId, supplierId), eq(erpPurchaseBillNames.billNumber, billNumber));
+  if (!name) {
+    await tx.delete(erpPurchaseBillNames).where(where);
+    return;
+  }
+  await tx
+    .insert(erpPurchaseBillNames)
+    .values({ id: erpId("pbn"), supplierId, billNumber, nameOnBill: name, createdById: userId, updatedById: userId })
+    .onConflictDoUpdate({
+      target: [erpPurchaseBillNames.supplierId, erpPurchaseBillNames.billNumber],
+      set: { nameOnBill: name, updatedAt: new Date(), updatedById: userId },
+    });
+}
+
 type RegRow = {
   p: typeof erpPurchases.$inferSelect;
   supplier: string;
@@ -2333,6 +2399,9 @@ async function purchaseForm(ctx: ErpContext, id?: string): Promise<FormSpec | nu
     if (!editing) return null;
   }
   const rx = await receivable(ctx.powers.has("viewPurchaseMoney"), editing?.p.poId ? [editing.p.poId] : []);
+  const billNames = await knownBillNames(editing?.p.supplierId);
+  const billNameKeyOf = editing ? billNameKey(editing.p.supplierId, editing.p.billNumber) : null;
+  const billName = billNameKeyOf ? ((await billNamesOf([editing!.p.supplierId])).get(billNameKeyOf) ?? "") : "";
   const money = ctx.powers.has("viewPurchaseMoney");
   const partyCode: Record<string, string> = {};
   sups.forEach((s) => (partyCode[s.name] = s.partyCode ?? ""));
@@ -2381,6 +2450,7 @@ async function purchaseForm(ctx: ErpContext, id?: string): Promise<FormSpec | nu
       company: p.company,
       billNumber: p.billNumber ?? "",
       billDate: p.billDate ?? "",
+      billName,
       notes: p.notes ?? "",
       remark: p.remark ?? "",
       godown: editing.godown,
@@ -2408,6 +2478,15 @@ async function purchaseForm(ctx: ErpContext, id?: string): Promise<FormSpec | nu
     { k: "poLine", l: "PO item", t: "select", req: !editing || !!editing.p.poId, optsBy: { by: "po", map: rx.linesBy } },
     { k: "pending", l: "Against the PO", t: "derived", calc: "register.pending", when: { k: "poLine", notEmpty: true } },
     { k: "supplier", l: "Party", t: "derived", calc: "inward.supplier" },
+    /* The party stays the party: this is only the name its invoice is printed under, where that differs. */
+    {
+      k: "billName",
+      l: BILL_NAME_LABEL,
+      t: "select",
+      opts: billNames,
+      addNew: "name",
+      hint: "Only where the supplier's invoice prints a different name. Kept for the whole bill (this party and bill number): every lot on it shows the same name, and changing or clearing it here changes it for all of them. Needs the bill number.",
+    },
     { k: "item", l: "Raw item", t: "select", req: true, readOnly: true, opts: mats.map((m) => m.name), fillBy: { by: ["po", "poLine"], map: rx.itemOf } },
     { k: "lot", l: "Raw-material lot no", t: "derived", calc: "register.lot" },
     { k: "qty", l: "Quantity", t: "num", req: true, min: 0.001, sec: "Quantity", qtyUnit: { of: "unit" }, ...(id ? {} : { fillBy: { by: ["po", "poLine"], map: rx.qtyOf } }) },
@@ -2524,6 +2603,7 @@ const register: ScreenModule = {
     const wide = tooWide(Number(n), sc);
     const [rows, pairs, landings, prCosts] = await Promise.all([wide ? Promise.resolve([] as RegRow[]) : registerRows(where), refValues("shortLabel"), lotLandings(), db.select({ pr: erpPrCosts.prNumber }).from(erpPrCosts)]);
     const costed = new Set(prCosts.map((c) => c.pr));
+    const namesOnBill = await billNamesOf(rows.map((r) => r.p.supplierId));
     /* The GRN line each lot came from — its own, or its test's — so Void line is offered here as on the GRN tab. */
     const viaTest = rows.filter((r) => !r.p.inwardId && r.p.testId).map((r) => r.p.testId!);
     const testInward = new Map(
@@ -2787,6 +2867,10 @@ const register: ScreenModule = {
         });
         if (money && (p.status === "Purchase Verified" || p.status === ""))
           actions.push({ id: "reopen", l: "Back to pending", why: reopen ? "" : "Only an admin sets a verified purchase back to Pending" });
+        const nameKey = billNameKey(p.supplierId, p.billNumber);
+        /* The party's own name says nothing the heading does not: it is not drawn. */
+        const savedName = nameKey ? namesOnBill.get(nameKey) : undefined;
+        const nameOnBill = savedName && savedName.toLowerCase() !== r.supplier.trim().toLowerCase() ? savedName : undefined;
         const moneyFields = money
           ? [
               { l: "Litre rate", v: f.literRatePaise == null ? "—" : inr(f.literRatePaise), der: true },
@@ -2844,6 +2928,7 @@ const register: ScreenModule = {
           /* The supplier's invoice number once the bill is recorded; until then the PR. */
           ref: p.billNumber ? `Invoice ${p.billNumber}` : `PR-${p.prNumber}`,
           refParty: r.supplier,
+          ...(nameOnBill ? { titleLine: { l: BILL_NAME_LABEL, v: nameOnBill } } : {}),
           header: `Lot ${p.lotNo} · ${r.godown}`,
           fields: [
             { l: "Party code", v: r.partyCode ?? "—" },
@@ -2877,7 +2962,7 @@ const register: ScreenModule = {
       const f = await purchaseForm(ctx, id);
       if (!f) return null;
       /* Add More: a new lot on the same PR, header carried over. */
-      const keep = ["pr", "date", "godown", "company", "billNumber", "billDate"];
+      const keep = ["pr", "date", "godown", "company", "billNumber", "billDate", "billName"];
       const init: Record<string, string> = {};
       keep.forEach((k) => (init[k] = f.init?.[k] ?? ""));
       const base = await purchaseForm(ctx);
@@ -3155,6 +3240,12 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
   if (unit === "Kg" && (density == null || density <= 0)) return fieldErr("density", "A kilogram purchase needs a density to be turned into litres");
   const billDate = text(h.billDate);
   if (billDate && !validDay(billDate)) return fieldErr("billDate", DATE_REQUIRED);
+  /* Name on bill: only from a page that has the field, so an older page or another form never clears it. */
+  const namingBill = "billName" in h;
+  const billName = text(h.billName)?.replace(/\s+/g, " ") ?? null;
+  if (billName && billName.length > 120) return fieldErr("billName", "Keep the name on bill under 120 characters");
+  /* A new lot naming a bill it has no number for is refused; an edit is asked below, once the lot's own bill is known. */
+  if (!id && billName && !text(h.billNumber)) return fieldErr("billName", BILL_NAME_NEEDS_NUMBER);
   const common = {
     purchaseDate: text(h.date) ?? today(),
     quantity: qty,
@@ -3185,6 +3276,13 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
     const billNo = text(h.billNumber);
     const recording = !!billNo && billNo !== (before.billNumber ?? "").trim();
     if (!billDate && (recording || (billNo && before.billDate && "billDate" in h))) return fieldErr("billDate", DATE_REQUIRED);
+    /* Taking the bill number off a lot takes it off the bill, and the name it showed stays with the bill's
+       other lots: the pre-filled name is not a request to keep it here. A name TYPED with no number is. */
+    if (billName && !billNo) {
+      const oldKey = billNameKey(before.supplierId, before.billNumber);
+      const shown = oldKey ? (await billNamesOf([before.supplierId])).get(oldKey) : undefined;
+      if (shown !== billName) return fieldErr("billName", BILL_NAME_NEEDS_NUMBER);
+    }
     /* The PO line picked on the form; a lot from before POs may leave it blank. */
     let target: { poLineId: string; poId: string } | null = null;
     /* Blank keeps the PO line it is on (and is what an older page sends). */
@@ -3203,10 +3301,12 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
       await refreshCache(tx, id);
       await syncPurchaseEntry(tx, id);
       for (const poId of new Set([...touched, ...(before.source === "manual" && before.poId ? [before.poId] : [])])) await refreshPurchaseOrder(tx, poId);
-      const [after] = await tx.select({ lotNo: erpPurchases.lotNo }).from(erpPurchases).where(eq(erpPurchases.id, id));
+      const [after] = await tx.select({ lotNo: erpPurchases.lotNo, supplierId: erpPurchases.supplierId }).from(erpPurchases).where(eq(erpPurchases.id, id));
+      /* The name goes on the bill the lot is on AFTER the save — its party may have followed a new PO. */
+      if (namingBill && after && billNo) await setBillName(tx, ctx.user.id, after.supplierId, billNo, billName);
       return okVoid(after && after.lotNo !== before.lotNo ? `Purchase saved · lot is now ${after.lotNo}` : "Purchase saved");
     });
-    if (res.ok) await erpAudit(ctx, "erp.purchase.edit", "erp_purchase", id, before, { ...common, ...(target ? { moved: target } : {}) });
+    if (res.ok) await erpAudit(ctx, "erp.purchase.edit", "erp_purchase", id, before, { ...common, ...(namingBill ? { billName } : {}), ...(target ? { moved: target } : {}) });
     return res;
   }
   if (common.billNumber && !billDate) return fieldErr("billDate", DATE_REQUIRED);
@@ -3237,13 +3337,17 @@ async function savePurchase(ctx: ErpContext, h: Record<string, string>, id?: str
         source: "manual",
       });
       if (!result.ok) tx.rollback();
-      else await refreshPurchaseOrder(tx, po.po.id);
+      else {
+        await refreshPurchaseOrder(tx, po.po.id);
+        /* A new lot only ADDS a name: left blank, it leaves whatever the bill's other lots already carry. */
+        if (namingBill && billName && common.billNumber) await setBillName(tx, ctx.user.id, po.po.supplierId, common.billNumber, billName);
+      }
     })
     .catch((e: unknown) => (e instanceof Error && e.message === "Rollback" ? null : Promise.reject(e)));
   const r = result as Result<{ id: string; lotNo: string }> | null;
   if (!r) return err("Could not save the purchase.");
   if (!r.ok) return r;
-  await erpAudit(ctx, "erp.purchase.create", "erp_purchase", r.data.id, null, common);
+  await erpAudit(ctx, "erp.purchase.create", "erp_purchase", r.data.id, null, { ...common, ...(billName ? { billName } : {}) });
   return okVoid(`Purchase saved · lot ${r.data.lotNo}`);
 }
 

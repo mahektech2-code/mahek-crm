@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { ADMIN } from "@/lib/admin-routes";
 import {
   admit,
@@ -197,16 +197,16 @@ async function warnAdmins(): Promise<void> {
   if (said.length) return;
   const admins = (await db.execute<{ id: string }>(sql`
     select id from users where role = 'admin' and active = true`)) as unknown as Array<{ id: string }>;
-  if (!admins.length) return;
-  await notifyUsers(
-    admins.map((a) => ({
-      userId: a.id,
+  /* The kind is the once-a-month mark, so everybody told carries it — admins a rule adds included. */
+  await notifyEvent("platform.wati_quota.crossed", {
+    message: {
       kind,
       title: `WhatsApp: ${top}% of this month's Wati API calls used`,
       body: `${m.total.toLocaleString("en-IN")} of ${quota.toLocaleString("en-IN")} calls used. When the quota runs out, every WhatsApp send fails until the 1st, sign-in codes included. See Admin › Integrations for what is using it.`,
       href: `${ADMIN.integrations}?tab=messaging`,
-    })),
-  );
+    },
+    to: { admins: admins.map((a) => a.id) },
+  });
 }
 
 export type WatiMonth = {

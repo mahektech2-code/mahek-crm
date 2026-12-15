@@ -4,7 +4,7 @@ import { sendMail } from "@/lib/mailer";
 import { addDays, stamp } from "@/lib/format";
 import { db } from "@/db";
 import { hireApplications, hireStageExecutions } from "@/db/schema";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, ok, type Result } from "@/lib/result";
 import { isScored, stageByKey } from "../blueprint-types";
 import { scopeWhere, type HireContext } from "../access";
@@ -125,7 +125,11 @@ export async function bookInterview(
     after: { scheduledAt: start.toISOString(), conductedById: input.interviewerId },
   });
   if (input.interviewerId !== ctx.user.id)
-    await notifyUsers([{ userId: input.interviewerId, title: `Interview booked: ${b.candidate.fullName}`, body: `${stage.name} · ${b.blueprint.title} · ${when} IST`, href: `/hire/calendar`, kind: "info" }]);
+    await notifyEvent("hire.interview.booked", {
+      message: { title: `Interview booked: ${b.candidate.fullName}`, body: `${stage.name} · ${b.blueprint.title} · ${when} IST`, href: `/hire/calendar`, kind: "info" },
+      to: { interviewer: input.interviewerId },
+      actorId: ctx.user.id,
+    });
   return ok(undefined, `${stage.name} booked for ${when}.`);
 }
 
@@ -192,7 +196,11 @@ export async function cancelBooking(
   } else told = " The candidate has not been told yet.";
 
   if (exec.conductedById && exec.conductedById !== ctx.user.id)
-    await notifyUsers([{ userId: exec.conductedById, title: `Interview cancelled: ${b.candidate.fullName}`, body: `${stageName} · ${b.blueprint.title} · ${when} IST · ${reason}`, href: `/hire/calendar`, kind: "info" }]);
+    await notifyEvent("hire.interview.cancelled", {
+      message: { title: `Interview cancelled: ${b.candidate.fullName}`, body: `${stageName} · ${b.blueprint.title} · ${when} IST · ${reason}`, href: `/hire/calendar`, kind: "info" },
+      to: { interviewer: exec.conductedById },
+      actorId: ctx.user.id,
+    });
   return ok(undefined, `${stageName} on ${when} cancelled.${told}`);
 }
 
@@ -339,13 +347,17 @@ export async function cancelBookedInterviews(ctx: HireContext, b: AppBundle, tx:
 export async function tellInterviewersCancelled(ctx: HireContext, b: AppBundle, rows: CancelledInterview[]): Promise<void> {
   const told = [...new Set(rows.map((x) => x.conductedById).filter((u): u is string => !!u && u !== ctx.user.id))];
   if (!told.length) return;
-  await notifyUsers(
-    told.map((userId) => ({
-      userId,
-      title: `Interview cancelled: ${b.candidate.fullName}`,
-      body: `${b.blueprint.title} · the candidate was withdrawn, so the interview is off your calendar.`,
-      href: "/hire/calendar",
-      kind: "info" as const,
-    })),
-  );
+  await notifyEvent("hire.interview.cancelled", {
+    message: { title: `Interview cancelled: ${b.candidate.fullName}`, body: `${b.blueprint.title} · the candidate was withdrawn, so the interview is off.`, href: "/hire/calendar", kind: "info" },
+    to: {
+      interviewer: told.map((userId) => ({
+        userId,
+        title: `Interview cancelled: ${b.candidate.fullName}`,
+        body: `${b.blueprint.title} · the candidate was withdrawn, so the interview is off your calendar.`,
+        href: "/hire/calendar",
+        kind: "info" as const,
+      })),
+    },
+    actorId: ctx.user.id,
+  });
 }

@@ -7,7 +7,6 @@
 import type { ReactElement } from "react";
 import { Path, Svg, SvgXml } from "react-native-svg";
 import { encodeQr, qrSvgPath } from "@/lib/hrms/qr";
-import { useInherited } from "./web";
 
 export const IC: Record<string, string> = {
   qr:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2zM16 16h2v2h-2z"/>',
@@ -38,6 +37,7 @@ export const IC: Record<string, string> = {
   enterKey:'<path d="M19 6v5.5a2 2 0 0 1-2 2H6"/><path d="M9.5 10l-3.5 3.5 3.5 3.5"/>',
   keys:'<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   search:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  route:'<path d="M3 11l18-8-8 18-2-8z"/>',
   cart:'<path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9" cy="19.5" r="1.2"/><circle cx="18" cy="19.5" r="1.2"/>',
   pen:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', photo:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-11 10"/>', torch:'<path d="M9 9h6l-1 4v7.5h-4V13z"/><path d="M8.5 9h7M12 2.5v2.5M7 4.5l1.6 1.8M17 4.5l-1.6 1.8"/>',
@@ -50,13 +50,12 @@ export const IC: Record<string, string> = {
 export type IconName = keyof typeof IC;
 
 function Icon({ n, s, c }: { n: string; s: number; c?: string }) {
-  const inh = useInherited();
-  const col = c || (inh.color as string) || "#1A1E28";
+  const col = c || "#1A1E28";
   const xml = '<svg viewBox="0 0 24 24" fill="none" stroke="' + col + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || "") + "</svg>";
   return <SvgXml xml={xml} width={s} height={s} />;
 }
 
-/** One line icon. `s` is the pixel size; `c` the stroke colour, else the text colour around it. */
+/** One line icon. `s` is the pixel size; `c` the stroke colour, else ink. */
 export function ic(n: string, s?: number, c?: string): ReactElement {
   return <Icon n={n} s={s || 22} c={c} />;
 }

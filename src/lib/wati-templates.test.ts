@@ -173,7 +173,7 @@ describe("order templates", () => {
 
   test("leads, third-party shops and orders with nothing on them are refused", () => {
     refused("order_followup_due_passed", facts({ customer: { ...facts().customer, kind: "lead" } }), /lead/);
-    refused("order_followup_due_passed", facts({ customer: { ...facts().customer, thirdParty: true } }), /third-party/);
+    refused("order_followup_due_passed", facts({ customer: { ...facts().customer, kind: "lead", thirdParty: true } }), /third-party/);
     refused("order_followup_due_passed", facts({ lastOrder: null }), /no approved order/);
     refused("order_followup_due_passed", facts({ lastOrder: { ...facts().lastOrder!, products: [] } }), /names no products/);
     refused("customer_followup_gap", facts({ lastOrder: { ...facts().lastOrder!, valuePaise: 0 } }), /no value/);

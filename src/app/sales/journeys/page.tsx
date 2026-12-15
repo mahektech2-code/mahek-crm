@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { addDays } from "@/lib/business-date";
+import { addDays, APP_TIMEZONE } from "@/lib/business-date";
 import { today as businessToday } from "@/lib/recompute";
 import { getConfig } from "@/lib/config/store";
 import {
@@ -13,9 +13,14 @@ import {
 } from "@/lib/services/sales-service";
 import {
   calendarFacts,
+  hometownNames,
   journeyHistory,
   teamJourneySummary,
+  toursBetween,
+  tourPolicyRates,
+  tourReview,
 } from "@/lib/services/journey-service";
+import { awayRuns, policyAdvancePaise, runIsCovered, tourSpan } from "@/lib/tour-runs";
 import { monthGrid, monthParam } from "@/lib/journey-days";
 import { proposeCityOptions } from "@/lib/journey-city-options";
 import { workingTerritoriesFor } from "@/lib/services/territory-service";
@@ -27,6 +32,7 @@ import { SalesmanPicker } from "./salesman-picker";
 import { SalesmanTab } from "./salesman-tab";
 import { TeamTab } from "./team-tab";
 import { TodayTab } from "./today-tab";
+import { TourReviewPanel } from "./tour-review";
 import { VisitsTab } from "./visits-tab";
 
 export const metadata = { title: "Journeys & visits — Sales Dashboard — MahekOne" };
@@ -90,6 +96,8 @@ export default async function Page({
     day?: string;
     show?: string;
     in?: string;
+    /** An approval id: Review tour, drawn over the Team tab. */
+    tour?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -133,7 +141,7 @@ export default async function Page({
       </div>
 
       {shown === "team" ? (
-        <TeamSection now={now} />
+        <TeamSection now={now} review={params.tour ?? null} />
       ) : shown === "today" ? (
         <TodaySection now={now} />
       ) : tab === "visits" ? (
@@ -147,10 +155,41 @@ export default async function Page({
   );
 }
 
-async function TeamSection({ now }: { now: string }) {
+async function TeamSection({ now, review }: { now: string; review: string | null }) {
   const window = teamWindow(now);
-  const [team, summary] = await Promise.all([fieldTeam(), teamJourneySummary(window.from, window.to)]);
-  return <TeamTab team={team} summary={summary} today={now} />;
+  const [team, summary, opened] = await Promise.all([
+    fieldTeam(),
+    teamJourneySummary(window.from, window.to),
+    review ? tourReview(review) : Promise.resolve(null),
+  ]);
+  return (
+    <>
+      <TeamTab team={team} summary={summary} today={now} />
+      {opened && review ? (
+        <TourReviewPanel
+          key={review}
+          approvalId={review}
+          review={opened}
+          askedLabel={opened.tour.requestedAt ? askedAt(opened.tour.requestedAt) : null}
+          closeHref="/sales/journeys?tab=team"
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** "asked 10 Dec, 19:40" — spelled on the server, in the working zone. */
+function askedAt(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: APP_TIMEZONE,
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `asked ${get("day")} ${get("month")}, ${get("hour")}:${get("minute")}`;
 }
 
 async function TodaySection({ now }: { now: string }) {
@@ -302,12 +341,28 @@ async function ProposeSection({
   const to = addDays(from, horizon - 1);
   const selected = team.find((t) => t.id === selectedId)!;
 
-  const [plans, book, territories, officialCities] = await Promise.all([
+  const [plans, book, territories, officialCities, tours, hometowns] = await Promise.all([
     journeyPlansBetween(from, to, selected.id),
     fieldBook({ salesmanId: selected.id }),
     workingTerritoriesFor(selected.id),
     geoCityNamesFor(selected.id),
+    toursBetween(from, to, selected.id),
+    hometownNames(selected.id),
   ]);
+  /* OUTSTATION RUNS, read off the SAVED plan — two or more days in a row
+     outside his hometowns that no tour covers yet. A refused day is not a day
+     he is going. See lib/tour-runs.ts. */
+  const runs = awayRuns(
+    plans.filter((p) => p.dayState !== "refused").map((p) => ({ date: p.planDate, cities: p.cities })),
+    hometowns,
+  ).filter((r) => !runIsCovered(r, tours));
+  const priced = await Promise.all(
+    runs.map(async (r) => {
+      const rates = await tourPolicyRates(selected.id, r.from, r.route[0] ?? null);
+      const span = tourSpan(r.from, r.to);
+      return { ...r, dayCount: span.days, nightCount: span.nights, rates, advancePaise: policyAdvancePaise(span, rates) };
+    }),
+  );
   /* The towns he is allocated under "Where they work" come first, then the
    * cities his own book names. Free text is still accepted by the box, so a
    * town nobody has sold in yet can be proposed. */
@@ -330,6 +385,9 @@ async function ProposeSection({
         cities={cities}
         today={now}
         stay={stay}
+        tours={tours}
+        runs={priced}
+        hometown={hometowns[0] ?? null}
       />
     </>
   );

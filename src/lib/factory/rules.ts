@@ -257,8 +257,9 @@ export function downCheck(d: Draft): string {
 /** "" when the step is complete; otherwise the one sentence that says what is missing. */
 export function stepCheck(db: FactoryData, t: Task, d: Draft, key: string): string {
   const L = (code: string | null | undefined) => (code ? db.lots[code] : undefined);
-  if (key === "identify") return t.proc === "mixing" ? (mixBatchesProblem(d.batches ?? t.batches ?? 1) ?? "") : "";
-  if (key === "team") return !d.team.owner ? "Choose who is in charge" : !d.team.op ? "Choose the machine operator" : "";
+  if (key === "identify") return t.proc === "mixing" ? (mixBatchesProblem(d.batches ?? t.batches ?? 1) ?? "") : t.proc === "filling" ? fillCheck(db, d) : "";
+  if (key === "team") return !d.team.owner ? (t.proc === "filling" ? "Choose who is doing the refill" : "Choose who is in charge") : !d.team.op ? "Choose the machine operator" : "";
+  if (key === "fbox") return "";
   if (key === "materials") {
     for (const r of d.rm ?? []) {
       const nm = db.rm[r.item]?.n ?? r.item;
@@ -533,6 +534,7 @@ export function normalizeDraft(raw: unknown, v = 1): Draft {
   if (r.fromLot) d.fromLot = String(r.fromLot);
   if (r.pm !== undefined) { d.pm = str(r.pm); d.pmManual = !!r.pmManual; }
   if (r.filled !== undefined) d.filled = num(r.filled);
+  if (r.fbox !== undefined) d.fbox = str(r.fbox);
   if (r.rej !== undefined) d.rej = num(r.rej) ?? 0;
   if (r.rejR !== undefined) d.rejR = str(r.rejR);
   if (r.box !== undefined) d.box = String(r.box);
@@ -705,6 +707,101 @@ export function emptyPackHere(db: Pick<FactoryData, "lots" | "loc">, pm: string)
   if (!pm) return null;
   const here = Object.values(db.lots).find((l) => l.type === "pm" && l.item === pm && l.loc === db.loc);
   return here ? here.avail : 0;
+}
+
+/* ------------------------------------------------------------ the filling job */
+
+/**
+ * "Is this correct?" — a filling is complete once its base liquid, product and
+ * count are chosen and the tank holds that much. The empty cans are NOT checked
+ * here: the ERP draws them across every lot (and drums across every godown),
+ * so a count against the one oldest lot (`fifoCanLot`) would refuse a filling
+ * the ERP accepts.
+ */
+export function fillCheck(db: Pick<FactoryData, "lots" | "sku">, d: Draft): string {
+  const k = d.sku ? db.sku[d.sku] : undefined;
+  if (!k) return "Choose what you are filling";
+  const unit = k.kind === "drum" ? "drums" : "cans";
+  if (!d.sfg) return "Choose the base liquid";
+  const s = db.lots[d.sfg];
+  if (!s) return "Choose the base liquid again";
+  if (!d.filled) return "Enter how many " + unit + " you are filling";
+  if (d.filled * k.l > s.avail + 1e-9) return "Not enough base liquid — only " + nf(s.avail) + " L";
+  return "";
+}
+
+/** The oldest lot of these empty cans (or drums) at this godown with stock — the one the ERP draws first. */
+export function fifoCanLot(db: Pick<FactoryData, "lots" | "loc">, pm: string | null | undefined): string | null {
+  if (!pm) return null;
+  const here = Object.values(db.lots)
+    .filter((l) => l.type === "pm" && l.item === pm && l.loc === db.loc && l.status === "ok")
+    .sort((a, b) => (a.made ?? "9999").localeCompare(b.made ?? "9999") || a.code.localeCompare(b.code));
+  return here[0]?.code ?? null;
+}
+
+/** Lower case with no spaces, so a search matches however it was typed. */
+const squash = (x: string) => x.toLowerCase().replace(/\s+/g, "");
+
+/** Base-liquid lots a filling can start from here, oldest first, narrowed to those whose code holds `typed` and whose name or code holds `find`. */
+export function fillableLots(me: DeptMe, db: Pick<FactoryData, "lots" | "sku" | "loc" | "sfg">, typed = "", base?: string, find = ""): Lot[] {
+  const want = typed.trim().toUpperCase();
+  const name = squash(find);
+  return Object.values(db.lots)
+    .filter(
+      (l) =>
+        l.type === "sfg" &&
+        (!base || l.item === base) &&
+        (!want || l.code.toUpperCase().includes(want)) &&
+        /* The search under the list: the base liquid's NAME, as the worker
+           says it ("m5x4", "epoxy thinner"), or its code — spaces and
+           capitals are nobody's to get right. */
+        (!name || squash(db.sfg[l.item]?.n ?? l.item).includes(name) || squash(l.code).includes(name)) &&
+        fillFromLot(me, db, l.code)?.ok,
+    )
+    .sort((a, b) => (a.made ?? "9999").localeCompare(b.made ?? "9999") || a.code.localeCompare(b.code));
+}
+
+/** The box SKUs a filled product is packed in, most cans to a box first. */
+export function fillBoxOptions(db: Pick<FactoryData, "box">, sku: string | undefined): string[] {
+  if (!sku) return [];
+  return Object.keys(db.box)
+    .filter((k) => db.box[k].sku === sku)
+    .sort((a, b) => db.box[b].cpb - db.box[a].cpb || a.localeCompare(b));
+}
+
+export type FillBoxPlan = {
+  box: string;
+  cpb: number;
+  /** Full boxes the filled cans make — it follows the cans. */
+  boxes: number;
+  /** Cans left over, short of a full box. */
+  loose: number;
+  /** Empty boxes it takes (`empty` a box, 1 where the server is older). */
+  need: number;
+  /** Empty boxes here; null where the ERP does not count this box type. */
+  have: number | null;
+  /** The oldest lot of this box type here — the one packing will draw first. */
+  lot: string | null;
+  lotLeft: number | null;
+};
+
+/** What a filling's cans take in empty boxes, and which lot they come from — worked out, never typed. */
+export function fillBoxPlan(db: Pick<FactoryData, "box" | "emptyBoxes" | "boxLots">, box: string | null | undefined, cans: number): FillBoxPlan | null {
+  const b = box ? db.box[box] : undefined;
+  if (!b) return null;
+  const cpb = Math.max(1, b.cpb);
+  const boxes = Math.floor(Math.max(0, cans) / cpb);
+  const first = db.boxLots?.[box!]?.[0] ?? null;
+  return {
+    box: box!,
+    cpb,
+    boxes,
+    loose: Math.max(0, cans) - boxes * cpb,
+    need: boxes * (b.empty ?? 1),
+    have: db.emptyBoxes?.[box!] ?? null,
+    lot: first?.code ?? null,
+    lotLeft: first ? first.avail : null,
+  };
 }
 
 /* ------------------------------------------------------------ packing from a scanned lot */

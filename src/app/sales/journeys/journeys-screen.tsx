@@ -9,8 +9,13 @@ import { CityListInput } from "./city-list-input";
 import { addDays } from "@/lib/business-date";
 import { dayWhere } from "@/lib/journey-days";
 import { dayEdit, officeMayEdit, saveStopsLabel, type DayEdit } from "@/lib/journey-day-edit";
-import { answerRefusal, editJourneyDayStops, proposeJourneyDays } from "@/lib/actions/sales";
+import { answerRefusal, editJourneyDayStops, proposeJourneyDays, proposeTour } from "@/lib/actions/sales";
 import type { BookCustomer, JourneyPlan, Salesman } from "@/lib/services/sales-service";
+import type { TourRates, TourSummary } from "@/lib/services/journey-service";
+import { tourRangeLabel, tourRoute, tourSpan, type AwayRun } from "@/lib/tour-runs";
+import { money } from "@/lib/format";
+import { PaiseInput } from "@/components/ui/primitives";
+import { TourBand, TourTag } from "./tour-parts";
 import { HEALTH_BAND_LABELS } from "@/lib/engines/inactivity";
 
 /* The words are the shared ones — the same map the owner's report and the
@@ -55,6 +60,15 @@ import { plural } from "@/components/console/words";
 
 const HORIZONS = [7, 15, 30] as const;
 
+/** A run of away days no tour covers yet, priced by the expense policy. */
+export type PricedRun = AwayRun & {
+  dayCount: number;
+  nightCount: number;
+  rates: TourRates | null;
+  /** Nights of hotel and days of meals — null where the policy prices neither. */
+  advancePaise: number | null;
+};
+
 type DayRow = {
   date: string;
   plan: JourneyPlan | null;
@@ -73,6 +87,9 @@ export function JourneysScreen({
   cities,
   today,
   stay = "",
+  tours = [],
+  runs = [],
+  hometown = null,
 }: {
   selected: Salesman | null;
   from: string;
@@ -85,6 +102,12 @@ export function JourneysScreen({
   today: string;
   /** Appended to the links back into this view — `&in=team` keeps it in its modal. */
   stay?: string;
+  /** His tours touching the window — drawn as a band over their days. */
+  tours?: TourSummary[];
+  /** Runs of away days off the saved plan that no tour covers. */
+  runs?: PricedRun[];
+  /** His (first) hometown, for the sentence. */
+  hometown?: string | null;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -111,6 +134,11 @@ export function JourneysScreen({
   const [drafts, setDrafts] = React.useState<Record<string, string[]>>({});
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  /* "Keep as plain days" — for this view only; the run is offered again on
+     the next visit, because nothing about the days has changed. */
+  const [dismissed, setDismissed] = React.useState<string[]>([]);
+  /* An advance typed where the policy prices nothing, per run. */
+  const [typedAdvance, setTypedAdvance] = React.useState<Record<string, number | null>>({});
 
   const days: DayRow[] = React.useMemo(
     () =>
@@ -209,6 +237,34 @@ export function JourneysScreen({
       setBusy(false);
     }
   }
+
+  async function proposeAsTour(run: PricedRun) {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await proposeTour({
+        salesmanId: selected.id,
+        startDate: run.from,
+        endDate: run.to,
+        cities: run.route,
+        nights: run.nights,
+        travelMode: null,
+        advancePaise: run.advancePaise ?? typedAdvance[run.from] ?? null,
+      });
+      if (!result.ok) return setError(result.error);
+      toast.push(result.message ?? "Proposed as a tour.");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const liveTours = tours.filter((t) => t.state !== "rejected");
+  const tourOn = (date: string) => liveTours.find((t) => t.startDate <= date && t.endDate >= date) ?? null;
+  const shownRuns = runs.filter((r) => !dismissed.includes(r.from));
+  const tourDays = liveTours.reduce((n, t) => n + tourSpan(t.startDate, t.endDate).days, 0);
+  const tourNights = liveTours.reduce((n, t) => n + tourSpan(t.startDate, t.endDate).nights, 0);
 
   /** The exception: arranging a day from the office, shops and all. */
   async function pickFromOffice(
@@ -352,15 +408,30 @@ export function JourneysScreen({
                 sub: "he picks the shops",
               },
               { label: "Planned", value: planned.length, sub: "shops picked" },
+              ...(liveTours.length
+                ? [
+                    {
+                      label: "Outstation",
+                      value: plural(liveTours.length, "tour"),
+                      sub: `${plural(tourDays, "day")} · ${plural(tourNights, "night")}`,
+                      tone: "brand",
+                    },
+                  ]
+                : []),
             ].map((m) => (
               <span key={m.label} className="block">
-                <span className="block text-[11px] font-medium tracking-[0.04em] text-muted uppercase">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.04em] text-muted uppercase">
                   {m.label}
+                  {m.tone === "brand" ? <TourTag /> : null}
                 </span>
                 <span
                   className={
                     "block text-[22px] leading-7 font-semibold tabular-nums " +
-                    (m.tone === "warn" && m.value ? "text-warn-ink" : "text-ink")
+                    (m.tone === "warn" && m.value
+                      ? "text-warn-ink"
+                      : m.tone === "brand"
+                        ? "text-brand-hover"
+                        : "text-ink")
                   }
                 >
                   {m.value}
@@ -369,6 +440,72 @@ export function JourneysScreen({
               </span>
             ))}
           </div>
+
+          {shownRuns.map((run) => {
+            const advance = run.advancePaise ?? typedAdvance[run.from] ?? null;
+            return (
+              <section
+                key={run.from}
+                className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[6px] border border-line border-l-[3px] border-l-brand bg-surface px-4 py-3.5"
+              >
+                <span className="flex min-w-0 flex-1 items-start gap-3">
+                  <span className="mt-0.5 flex-none text-brand">
+                    <SalesIcon name="route" size={18} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-ink">
+                      {tourRangeLabel(run.from, run.to)} is an outstation tour: {tourRoute(run.route)}
+                      <TourTag />
+                    </span>
+                    <span className="mt-0.5 block text-[13px] text-pretty text-muted">
+                      {plural(run.dayCount, "day")} away from {hometown ?? "his hometown"}
+                      {hometown ? ", his hometown," : ""} so {plural(run.nightCount, "night")}. Read off the
+                      cities you proposed; nothing else to fill in.
+                    </span>
+                  </span>
+                </span>
+                <span className="flex-none text-right">
+                  <span className="block text-[12px] text-muted">Advance by policy</span>
+                  {run.advancePaise != null ? (
+                    <span
+                      className="block text-[18px] leading-6 font-semibold text-ink tabular-nums"
+                      title={
+                        run.rates
+                          ? `${plural(run.nightCount, "night")} × ${money(run.rates.hotelPerNightPaise ?? 0)} hotel + ${plural(run.dayCount, "day")} × ${money(run.rates.dailyPaise ?? 0)} meals`
+                          : undefined
+                      }
+                    >
+                      {money(run.advancePaise)}
+                    </span>
+                  ) : (
+                    <span className="mt-0.5 flex h-8.5 w-[130px] items-center rounded-control border border-line bg-surface px-2.5 focus-within:border-brand">
+                      <span className="mr-1 text-muted">₹</span>
+                      <PaiseInput
+                        paise={typedAdvance[run.from] ?? null}
+                        onPaise={(v) => setTypedAdvance((t) => ({ ...t, [run.from]: v }))}
+                        aria-label="Advance for this tour"
+                        placeholder="No policy — type it"
+                        className="min-w-0 flex-1 border-none bg-transparent text-sm text-ink outline-none"
+                      />
+                    </span>
+                  )}
+                </span>
+                <span className="flex flex-none gap-2">
+                  <Button disabled={busy} onClick={() => setDismissed((d) => [...d, run.from])}>
+                    Keep as plain days
+                  </Button>
+                  <Button
+                    tone="primary"
+                    disabled={busy}
+                    title={advance == null ? "Proposed with no advance — type one to pay it." : undefined}
+                    onClick={() => void proposeAsTour(run)}
+                  >
+                    Propose as a tour
+                  </Button>
+                </span>
+              </section>
+            );
+          })}
 
           <section className="overflow-hidden rounded-[6px] border border-line bg-surface">
             <header className="flex h-10 items-center justify-between border-b border-line px-4">
@@ -383,10 +520,15 @@ export function JourneysScreen({
             </header>
 
             <div className="divide-y divide-divider">
-              {days.map((d) => (
+              {days.map((d, i) => {
+                const tour = tourOn(d.date);
+                const opensBand = tour && (i === 0 || tourOn(days[i - 1].date)?.id !== tour.id);
+                return (
+                <React.Fragment key={d.date}>
+                {tour && opensBand ? <TourBand tour={tour} stay={stay} /> : null}
                 <DayLine
-                  key={d.date}
                   row={d}
+                  tourNight={tour ? nightLine(tour, d.date) : null}
                   cities={cities}
                   book={book}
                   busy={busy}
@@ -397,7 +539,9 @@ export function JourneysScreen({
                   editable={officeMayEdit(d.plan, today)}
                   onPickFromOffice={(add, remove) => pickFromOffice(d.date, d.cities, add, remove)}
                 />
-              ))}
+                </React.Fragment>
+                );
+              })}
             </div>
           </section>
         </>
@@ -494,6 +638,7 @@ function ShopChip({
 
 function DayLine({
   row,
+  tourNight = null,
   cities,
   book,
   busy,
@@ -503,6 +648,8 @@ function DayLine({
   onPickFromOffice,
 }: {
   row: DayRow;
+  /** On a tour day, where he sleeps: "Night in Amravati", "Back home tonight". */
+  tourNight?: string | null;
   cities: string[];
   book: BookCustomer[];
   busy: boolean;
@@ -585,7 +732,12 @@ function DayLine({
           : "neutral";
 
   return (
-    <div className={"px-4 py-2.5 " + (weekend ? "bg-canvas" : "")}>
+    <div
+      className={
+        "px-4 py-2.5 " +
+        (tourNight ? "border-l-[3px] border-l-brand bg-brand-soft/30" : weekend ? "bg-canvas" : "")
+      }
+    >
       <div className="flex items-center gap-3">
         <span className="w-[120px] flex-none">
           <span className="block text-sm font-medium text-ink">{shortDay(row.date)}</span>
@@ -627,7 +779,8 @@ function DayLine({
               }
               className="w-[330px] flex-none"
             />
-            <span className="min-w-0 flex-1 truncate text-[13px] text-muted">
+            <span className="min-w-0 flex-1 text-[13px] text-muted">
+              <span className="block truncate">
               {state === "refused" && row.plan?.refusalReason ? (
                 <>
                   <span className="text-warn-ink">“{row.plan.refusalReason}”</span>
@@ -644,6 +797,8 @@ function DayLine({
               ) : (
                 "Nothing proposed"
               )}
+              </span>
+              {tourNight ? <NightLine text={tourNight} /> : null}
             </span>
           </>
         )}
@@ -934,6 +1089,24 @@ function DayList({
 }
 
 /* ------------------------------------------------------------------ helpers */
+
+/** Where he sleeps the night of `date`, in the words the day row prints. */
+function nightLine(tour: TourSummary, date: string): string {
+  if (date >= tour.lastDay) return "Back home tonight";
+  const night = tour.nights.find((n) => n.date === date)?.city;
+  return night ? `Night in ${night}` : "Night away";
+}
+
+function NightLine({ text }: { text: string }) {
+  return (
+    <span className="mt-0.5 flex items-center gap-1 text-[12px] text-brand-hover">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+      </svg>
+      {text}
+    </span>
+  );
+}
 
 function go(
   router: ReturnType<typeof useRouter>,

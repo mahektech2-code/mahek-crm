@@ -461,7 +461,7 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
   const s = (k: string) => (c[k] === null || c[k] === undefined ? null : String(c[k]));
   const today = ctx.period.today;
   const cycleDays = Number(c.cycle_days ?? 0);
-  const eligible = s("status") !== "deactivated" && s("kind") === "customer" && !c.third_party;
+  const eligible = s("status") !== "deactivated" && s("kind") === "customer";
   const band = eligible ? bandFor({ lastOrderDate: s("last_order_date"), cycleDays }, today, config) : null;
   const expected =
     s("last_order_date") && cycleDays > 0
@@ -575,7 +575,7 @@ export const provider: SectionProvider = {
                to_char((c.created_at at time zone ${TZ})::date, 'YYYY-MM-DD') as created_on,
                coalesce(u.name, c.sales_person_name) as who
           from customers c left join users u on u.id = c.sales_am_id
-         where c.kind = 'customer' and c.status <> 'deactivated' and not c.third_party
+         where c.kind = 'customer' and c.status <> 'deactivated'
            and c.last_order_date is null
          order by c.created_at desc limit 8
       `);

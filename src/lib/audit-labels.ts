@@ -141,6 +141,12 @@ export const AUDIT_GROUPS = [
     prefixes: ["meeting."],
   },
   {
+    slug: "connector",
+    label: "AI connector",
+    hint: "Assistants connected and disconnected, and every change one made",
+    prefixes: ["mcp."],
+  },
+  {
     slug: "access",
     label: "People & access",
     hint: "Accounts created, apps granted, passwords, refusals and signing in as somebody",
@@ -183,6 +189,8 @@ export const AUDIT_GROUPS = [
       "whatsapp.template_link",
       "job.",
       "sync.conflict.",
+      "notification_rule.",
+      "error.",
     ],
   },
   {
@@ -359,6 +367,11 @@ const strong = (s: string): Piece => ({ strong: s });
  * not enough.
  */
 const DESCRIBE: Record<string, Describer> = {
+  /* ---- Logistics, answering a loader's "send to supervisor" from a transporter's godown */
+  /* ---- the last of an SFG tank, too little to fill a can */
+  "erp.sfg.residue_written_off": () => ["wrote off the last of an SFG lot, too little to fill a can"],
+  "erp.logistics.reachAsk.pin": () => ["moved a transporter godown's pin to where a loader stood"],
+  "erp.logistics.reachAsk.dismiss": () => ["set aside a loader's ask to mark bills reached"],
   /* ---- the website's review workflow */
   "website.assignment.assigned": () => ["assigned website content to an employee"],
   "website.assignment.revoked": () => ["took website content away from an employee"],
@@ -384,6 +397,16 @@ const DESCRIBE: Record<string, Describer> = {
   "website.access.denied": () => ["was refused a website action"],
   /* ---- the Studio */
   /* ---- the Locker */
+  /* ---- the AI connector: Claude or ChatGPT acting on somebody's account */
+  "mcp.connect": (c) => ["connected", strong(str(c.a.client) ?? "an AI assistant"), "to their account"],
+  "mcp.disconnect": (c) => ["ended an AI assistant's connection", str(c.a.reason) ? `(${str(c.a.reason)})` : ""],
+  "mcp.change": (c) => ["made a change through", strong(str(c.a.client) ?? "an AI assistant"), "-", str(c.a.summary) ?? str(c.a.tool) ?? ""],
+  "mcp.rule": (c) => [
+    c.a.blocked === true ? "turned the AI assistant off for" : "set the AI assistant's rules for",
+    strong(str(c.a.person) ?? "a person"),
+    c.a.blocked === true ? "" : `(changes: ${str(c.a.writes) === "allowed" ? "allowed" : str(c.a.writes) === "denied" ? "refused" : "as the organisation says"})`,
+  ],
+  "mcp.alert": (c) => ["flagged unusual AI assistant use by", strong(str(c.a.person) ?? "a person"), "-", str(c.a.what) ?? ""],
   "locker.asset.created": () => ["added an asset to the Locker"],
   "locker.asset.edited": () => ["changed an asset in the Locker"],
   "locker.asset.checked": () => ["checked a Locker asset against its original document"],
@@ -749,6 +772,7 @@ const DESCRIBE: Record<string, Describer> = {
   "pricelist.override.ended": () => ({ says: ["closed a shop's agreed prices once every special price on it had ended"], changes: false }),
   "pricelist.shop.ask": () => ({ says: ["asked AI about a shop's prices"], changes: false }),
   "mbos.remote.saved": (c) => ({ says: ["set", strong(str(c.a.key) ?? "an item"), "on salesmen's phones from MBOS control"], changes: false }),
+  "mbos.salvage.received": () => ({ says: ["sent a damaged phone store to the office for recovery"], changes: false }),
   "mbos.remote.switched": (c) => ({ says: [c.a.enabled === false ? "switched off" : "switched on", strong(str(c.a.key) ?? "an item"), "on salesmen's phones"], changes: false }),
   "mbos.remote.deleted": (c) => ({ says: ["removed", strong(str(c.a.key) ?? "an item"), "from salesmen's phones"], changes: false }),
   "mbos.approval.approved": (c) => ({ says: ["approved a field request", ...(num(c.a.approvedAmountPaise) ? ["for", strong(rupees(c.a.approvedAmountPaise)!)] : [])], changes: false }),
@@ -848,6 +872,18 @@ const DESCRIBE: Record<string, Describer> = {
   "customer.addDistributor": (c) => ["named", c.customer(c.a.distributorId, "a distributor"), "as a distributor of", c.subject()],
   "customer.updateDistributor": (c) => ["changed how", c.customer(c.a.distributorId, "a distributor"), "serves", c.subject()],
   "customer.removeDistributor": (c) => ["removed", c.customer(c.b.distributorId, "a distributor"), "as a distributor of", c.subject()],
+  "customer.thirdParty.create": (c) => ({
+    says: ["added", c.subject(), "as a third-party customer under", strong(str(c.a.parent) ?? "its parent customer")],
+    changes: false,
+  }),
+  "customer.thirdParty.link": (c) => ({
+    says: ["linked", c.subject(), "under", c.customer(c.a.parentId, "a parent customer"), "as a third-party customer"],
+    changes: false,
+  }),
+  "customer.thirdParty.fromLead": (c) => ({
+    says: ["moved the third-party lead", c.subject(), "to Third Parties under", c.customer(c.a.parentId, "a parent customer")],
+    changes: false,
+  }),
   "customer.convertedFromLead": (c) => ({ says: ["turned the lead", c.subject(), "into a customer"], changes: false }),
   "customer.bypassConvert": (c) => ({ says: ["converted the lead", c.subject(), "straight to a customer, skipping the funnel"], changes: false }),
   "queue.skip": (c) => ({ says: ["took", c.subject(), "off today's Call Log"], changes: false }),
@@ -950,6 +986,7 @@ const DESCRIBE: Record<string, Describer> = {
 
   /* ---- field */
   "mbos.journey.propose": (c) => ({ says: ["proposed a journey plan to", c.user(c.e.entityId, str(c.a.salesman) ?? "a salesman"), journeyDates(c)], changes: false }),
+  "mbos.tour.propose": (c) => ({ says: ["proposed an outstation tour for", strong(str(c.a.salesman) ?? "a salesman"), journeyDates(c)], changes: false }),
   "mbos.journey.answered": (c) => ({
     says: [c.a.answer === "refused" ? "refused the day proposed for" : "agreed the day proposed for", strong(str(c.a.planDate) ?? "a day")],
     note: str(c.a.reason),
@@ -1150,7 +1187,24 @@ const DESCRIBE: Record<string, Describer> = {
   "job.run": (c) => ({ says: ["ran the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? ""))], changes: false }),
   "attachment.restore": () => ({ says: ["restored a removed file from the recycle bin"], changes: false }),
   "read_trial.expense_bills_started": () => ({ says: ["started the reading trial on the latest expense bills"], changes: false }),
+  "notification_rule.save": (c) => ({ says: ["changed who is told about", strong(str(c.a.label) ?? "a notification")], changes: false }),
+  "notification_rule.reset": (c) => ({ says: ["put back who is told about", strong(str(c.a.label) ?? "a notification"), "as it was built"], changes: false }),
   "job.rebuild": (c) => ({ says: ["rebuilt", strong(words(str(c.e.entityId) ?? "a derived figure"))], changes: false }),
+  /* ---- recorded errors and their fixes (services/error-autofix-service.ts) */
+  "error.read_rule": (c) => ({ says: ["read an error by rule as", strong(words(str(c.a.kind) ?? "a kind"))], changes: false }),
+  "error.read_ai": (c) => ({ says: ["had AI read an error as", strong(words(str(c.a.kind) ?? "a kind"))], changes: false }),
+  "error.reread": () => ({ says: ["asked for an error to be read again"], changes: false }),
+  "error.kind_set": (c) => ({ says: ["marked an error as", strong(words(str(c.a.kind) ?? "a kind"))], changes: false }),
+  "error.fix_requested": (c) => ({
+    says: [c.a.regression ? "asked Claude again to fix an error that came back" : "asked Claude to write a fix for an error"],
+    changes: false,
+  }),
+  "error.fix_live": () => ({ says: ["saw a fix for an error go live"], changes: false }),
+  "error.resolved": () => ({ says: ["marked an error resolved"], changes: false }),
+  "error.regressed": () => ({ says: ["found an error back after its fix"], changes: false }),
+  "error.escalated": () => ({ says: ["treated an error as a code bug"], changes: false }),
+  "error.muted": () => ({ says: ["muted an error"], changes: false }),
+  "error.unmuted": () => ({ says: ["unmuted an error"], changes: false }),
   "job.dry_run": (c) => ({ says: ["tried the job", strong(words(str(c.a.job) ?? str(c.e.entityId) ?? "")), "without saving anything"], changes: false }),
 
   /* ---- sign-ins */

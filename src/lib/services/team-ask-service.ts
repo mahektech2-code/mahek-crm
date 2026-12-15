@@ -13,7 +13,8 @@ import { today } from "@/lib/recompute";
 import { aiAvailable, aiModels } from "@/lib/ai-model";
 import { managerScope } from "@/lib/services/sales-service";
 import { isPermanentRefusal } from "@/lib/voice-readiness";
-import { TABLES, allowedTables, buildViews, type BuiltView, type TableSpec } from "@/lib/team-ask/catalog";
+import { mcpAccessVersion } from "@/lib/mcp/app-context";
+import { TABLES, allowedTables, buildViews, connectorTables, type BuiltView, type TableSpec } from "@/lib/team-ask/catalog";
 import { CRM_MODULE_LABEL, CRM_TABLES } from "@/lib/team-ask/crm-catalog";
 import { resolveScope, scopedUserIds } from "@/lib/access-control";
 import { guardSql } from "@/lib/team-ask/sql-guard";
@@ -279,6 +280,8 @@ type AskContext = {
   day: string;
   /** Where a row of each link kind opens: a path prefix the id is appended to. */
   links: Partial<Record<AskLinkKind, string>>;
+  /** The same reading as the prompt states it, for the AI connector's `describe_*` tools. */
+  brief: { scopeLine: string; schema: string; missing: string[]; reach: AskReach };
 };
 
 const contexts = new TtlCache<AskContext>(500);
@@ -300,8 +303,14 @@ const answers = new TtlCache<{ text: string; queries: number; blocks: AskBlock[]
 async function contextFor(
   user: { id: string; name: string },
   ttlSeconds: number,
+  /** The AI connector's reading: `CONNECTOR_NEVER_TABLES` left out. */
+  forConnector = false,
 ): Promise<AskContext> {
-  const cached = contexts.get(user.id);
+  /* The connector's views are keyed by the person's access version, so a
+     changed grant is a cache miss on the very next question. */
+  const cacheKey = forConnector ? `${user.id}:mcp:${mcpAccessVersion() ?? "x"}` : user.id;
+  const tables = forConnector ? connectorTables(TABLES) : TABLES;
+  const cached = contexts.get(cacheKey);
   if (cached) return cached;
 
   const [apps, scope, day, { columns, enums }] = await Promise.all([
@@ -323,10 +332,11 @@ async function contextFor(
     own: Boolean(scope.own),
     modules,
     columns,
+    tables,
   });
 
-  const allowed = new Set(allowedTables(modules).map((t) => t.table));
-  const missing = TABLES.filter((t) => !allowed.has(t.table)).map(
+  const allowed = new Set(allowedTables(modules, tables).map((t) => t.table));
+  const missing = tables.filter((t) => !allowed.has(t.table)).map(
     (t) => `${t.table} — needs ${t.modules.map((m) => MODULE_LABEL[m] ?? m).join(" or ")}`,
   );
   const scopeLine = scope.national
@@ -352,8 +362,9 @@ async function contextFor(
     }),
     day,
     links: { person: "/sales/people/" },
+    brief: { scopeLine, schema: describe(views, enums), missing, reach: scope.national ? "national" : scope.own ? "own" : "team" },
   };
-  contexts.set(user.id, ctx, ttlSeconds * 1000);
+  contexts.set(cacheKey, ctx, ttlSeconds * 1000);
   return ctx;
 }
 
@@ -571,7 +582,7 @@ async function answerStream(
             /* THE SAME READ UNDER THE SAME VISIBILITY IS READ ONCE. The key
                carries the hash of the views, so it can only ever be served
                to somebody who would have got exactly these rows anyway. */
-            const cacheKey = `${ctx.visibility}|${normaliseSql(guard.sql)}`;
+            const cacheKey = `mcp:${mcpAccessVersion() ?? "x"}|${ctx.visibility}|${normaliseSql(guard.sql)}`;
             const hit = results.get(cacheKey);
             if (hit) return hit;
             try {
@@ -672,8 +683,8 @@ export async function askTeamStream(
  * What one CRM user may read: the CRM catalog, narrowed to the people
  * `resolveScope()` puts in their book and the CRM screens they hold.
  */
-async function crmContextFor(user: { id: string; name: string }, ttlSeconds: number): Promise<AskContext> {
-  const cacheKey = `crm:${user.id}`;
+async function crmContextFor(user: { id: string; name: string }, ttlSeconds: number, forConnector = false): Promise<AskContext> {
+  const cacheKey = forConnector ? `crm:${user.id}:mcp:${mcpAccessVersion() ?? "x"}` : `crm:${user.id}`;
   const cached = contexts.get(cacheKey);
   if (cached) return cached;
 
@@ -687,7 +698,7 @@ async function crmContextFor(user: { id: string; name: string }, ttlSeconds: num
     apps.includes("crm") ? (await listUserModules(user.id, "crm")).map((m) => m.key) : [],
   );
   const ids = scopedUserIds(scope.scope);
-  const tables: TableSpec[] = CRM_TABLES;
+  const tables: TableSpec[] = forConnector ? connectorTables(CRM_TABLES) : CRM_TABLES;
   const { statements, views } = buildViews({
     salesmanIds: ids,
     selfId: user.id,
@@ -725,6 +736,7 @@ async function crmContextFor(user: { id: string; name: string }, ttlSeconds: num
     }),
     day,
     links: { customer: "/crm/customers/" },
+    brief: { scopeLine, schema: describe(views, enums), missing, reach: ids === null ? "national" : ids.length <= 1 ? "own" : "team" },
   };
   contexts.set(cacheKey, ctx, ttlSeconds * 1000);
   return ctx;
@@ -770,5 +782,56 @@ export async function askCrmStream(
   } catch (e) {
     console.error("Ask the CRM failed:", e instanceof Error ? e.message : e);
     emit({ type: "error", message: failure(e, "Your access does not include asking the CRM.") });
+  }
+}
+
+/* ------------------------------------------------- the AI connector's door */
+
+/**
+ * The same tables, views and guard, for the AI connector's `query_crm` and
+ * `query_team` tools — the person's own assistant writes the SQL, so no model
+ * runs here. What they may read is built exactly as Ask AI builds it.
+ */
+async function connectorContext(kind: "crm" | "sales"): Promise<AskContext> {
+  const config = await getConfig();
+  if (kind === "sales") {
+    const scope = await requireCapability("team.report");
+    return contextFor(scope.user, config["salesAsk.contextCacheSeconds"], true);
+  }
+  const { user } = await resolveScope();
+  return crmContextFor(user, config["salesAsk.contextCacheSeconds"], true);
+}
+
+export async function connectorSqlBrief(kind: "crm" | "sales"): Promise<{ scope: string; tables: string; notReadable: string[]; rules: string[] }> {
+  const ctx = await connectorContext(kind);
+  return {
+    scope: ctx.brief.scopeLine,
+    tables: ctx.brief.schema,
+    notReadable: ctx.brief.missing,
+    rules: [
+      ...accessRules(ctx.brief.reach, kind),
+      "One read-only SELECT (or WITH … SELECT) per call, unqualified table names. Aggregate in SQL and LIMIT long lists.",
+      "Money columns are paise (divide by 100 for rupees), volumes are ml, *_bp are basis points. Times are IST.",
+    ],
+  };
+}
+
+export async function connectorRunSql(kind: "crm" | "sales", text: string): Promise<{ ok: true; rowCount: number; truncated: boolean; rows: string } | { ok: false; error: string }> {
+  const guard = guardSql(text);
+  if (!guard.ok) return { ok: false, error: guard.reason };
+  const ctx = await connectorContext(kind);
+  const config = await getConfig();
+  const cacheKey = `mcp:${mcpAccessVersion() ?? "x"}|${ctx.visibility}|${normaliseSql(guard.sql)}`;
+  const hit = results.get(cacheKey);
+  if (hit) return { ok: true, ...hit };
+  const live = new Session(ctx, config["salesAsk.queryTimeoutSeconds"]);
+  try {
+    const out = serialise(await live.run(guard.sql));
+    results.set(cacheKey, out, config["salesAsk.resultCacheSeconds"] * 1000);
+    return { ok: true, ...out };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    await live.close();
   }
 }

@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { appAccess, mbosUserTerritories, users } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
 import { canFor } from "@/lib/access-control";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 
 /* ---------------------------------------------------------------------------
  * WHO THE CALLING DESK'S LEADS CAN BE GIVEN TO, and who is told when one is
@@ -183,13 +183,14 @@ export async function notifyDeskAssigners(input: {
   byUserId: string;
 }): Promise<void> {
   const assigners = (await deskAssigners()).filter((p) => p.id !== input.byUserId);
-  await notifyUsers(
-    assigners.map((p) => ({
-      userId: p.id,
+  await notifyEvent("leads.lead.unassigned_enquiry", {
+    message: {
       title: `A lead is waiting to be assigned: ${input.leadName}`,
       body: "It was created from a website enquiry and has no owner, so it is not on any telecaller's calling desk yet.",
-      kind: "warn" as const,
+      kind: "warn",
       href: `/crm/leads/calling-desk/${input.customerId}`,
-    })),
-  );
+    },
+    to: { assigners: assigners.map((p) => p.id) },
+    actorId: input.byUserId,
+  });
 }

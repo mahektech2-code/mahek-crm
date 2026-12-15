@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getConfig } from "@/lib/config/store";
 import { nudgeHandsets } from "@/lib/mbos/nudge";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 
 /**
  * WORK STILL IN A POCKET, chased from this end.
@@ -75,15 +75,15 @@ export async function watchOutboxes(): Promise<{ recordsAffected: number; detail
       const records = `${o.unsent} record${o.unsent === 1 ? "" : "s"}`;
       const manager = await lineManagerFor(o.userId).catch(() => null);
       if (!manager || manager === o.userId) continue;
-      await notifyUsers([
-        {
-          userId: manager,
+      await notifyEvent("field.outbox.stuck", {
+        message: {
           title: `${o.name}'s phone is holding ${records}`,
           body: `The oldest was saved ${hours} hours ago and has not reached the office. Their phone has reminded them to open MBOS where there is signal.`,
           kind: "warn",
           href: "/sales/sync-health",
         },
-      ]).catch(() => []);
+        to: { manager },
+      }).catch(() => []);
     }
   }
 

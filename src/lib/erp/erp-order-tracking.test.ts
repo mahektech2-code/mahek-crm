@@ -35,6 +35,7 @@ import {
   productFormulations,
   products,
   users,
+  whatsappServiceEvents,
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { erpContext } from "@/lib/erp/access";
@@ -303,5 +304,49 @@ describe("customer order tracking", () => {
     assert.equal((await orderMessages(o.orderNo)).length, 0);
     const holds = await db.select().from(erpOrderHolds).where(eq(erpOrderHolds.orderNo, o.orderNo));
     assert.equal(holds.length, 0);
+  });
+
+  test("the confirmation goes through Wati as its own template, and a dispatch or hold never borrows it", async () => {
+    const realFetch = globalThis.fetch;
+    const realToken = process.env.WATI_API_TOKEN;
+    const sends: string[] = [];
+    process.env.WATI_API_TOKEN = "wati_test_token";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.startsWith("https://live-mt-server.wati.io/")) return realFetch(input, init);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("/messageTemplates/send")) {
+        sends.push(String(init?.body));
+        return json({ success: true, broadcast_id: "bc_1", recipients: [{ errors: [] }] });
+      }
+      return json({
+        templates: [{ name: "order_confirmed_v1", status: "approved", custom_params: ["name", "order_no", "order_date", "items", "track_link"].map((name) => ({ name })) }],
+        total: 1,
+      });
+    }) as typeof fetch;
+    try {
+      await db.insert(whatsappServiceEvents).values({ id: id("wse"), active: true, changedByName: "Founder" });
+      const o = await takeOrder(7);
+      assert.equal(sends.length, 0, "nothing goes before Accounts approve");
+      await clearGates(o.orderNo);
+      const t = await tokenOf(o.orderNo);
+      const [m] = await orderMessages(o.orderNo);
+      assert.equal(m.status, "sent", m.why ?? "");
+      assert.equal(sends.length, 1);
+      for (const part of ["order_confirmed_v1", "Shree Paints", String(o.orderNo), "ERPT Thinner (5 L can) — 7 Cans", `https://one.test/t/${t.token}`]) {
+        assert.ok(sends[0].includes(part), `the send carries ${part}`);
+      }
+
+      const ctx = await as(admin);
+      assert.ok((await mod("orders").actions!.hold(ctx, o.id, { reason: "Material shortage", customerText: "Your order is waiting for a material.", notify: "Yes" })).ok);
+      const hold = (await orderMessages(o.orderNo)).find((x) => x.kind === "hold");
+      assert.equal(hold?.status, "to_send", "a hold has no template of its own, so it waits to be sent by hand");
+      assert.equal(sends.length, 1);
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realToken === undefined) delete process.env.WATI_API_TOKEN;
+      else process.env.WATI_API_TOKEN = realToken;
+      await db.delete(whatsappServiceEvents);
+    }
   });
 });

@@ -45,7 +45,7 @@ import {
   type LinkableEmployee,
 } from "@/lib/services/access-service";
 import { ADMIN } from "@/lib/admin-routes";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { writeErpPowers as writeErpPowersIn, writeModules, type Tx } from "@/lib/services/access-writes";
 import { accessSnapshot, type AccessSnapshot } from "@/lib/services/access-snapshot";
 import { ConsoleNotConfirmedError } from "@/lib/console-confirm";
@@ -1238,15 +1238,19 @@ export async function setAccess(
       place.next !== undefined && wanted.has("factory") ? `factory place: ${factoryPlaceWord(place.next)}` : "",
     ].filter(Boolean);
     if (told.length) {
-      await notifyUsers([
-        {
-          userId,
-          title: "Your MahekOne access changed",
-          body: `Your account ${told.join(" · ")}. Changed by ${me.name}.`,
-          general: true,
-          href: "/apps",
+      await notifyEvent("platform.access.changed", {
+        message: { title: `${personName}'s MahekOne access changed`, body: `${personName} ${told.join(" · ")}. Changed by ${me.name}.`, general: true, href: "/apps" },
+        to: {
+          person: {
+            userId,
+            title: "Your MahekOne access changed",
+            body: `Your account ${told.join(" · ")}. Changed by ${me.name}.`,
+            general: true,
+            href: "/apps",
+          },
         },
-      ]);
+        actorId: me.id,
+      });
     }
   }
 

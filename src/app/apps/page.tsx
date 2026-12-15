@@ -18,6 +18,7 @@ import { APP_ICON_PATH, GROUP_TONE, groupApps, groupOf, roleTone } from "@/lib/l
 import type { AppId } from "@/lib/apps";
 import { enrollmentView, enrollmentsForUser } from "@/lib/training/service";
 import { nowMs } from "@/lib/format";
+import { connectorCard } from "@/lib/mcp/status";
 import "@/styles/v4-theme.css";
 
 export const metadata = { title: "Your apps - MahekOne" };
@@ -58,7 +59,13 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
   const user = await requireUser();
   const nextParam = (await searchParams).next;
   const next = typeof nextParam === "string" ? nextParam : null;
-  const [apps, ids, roles, enrolments] = await Promise.all([launcherApps(user), listUserApps(user.id), launcherRoles(user.id), enrollmentsForUser(user.id)]);
+  const [apps, ids, roles, enrolments, assistant] = await Promise.all([
+    launcherApps(user),
+    listUserApps(user.id),
+    launcherRoles(user.id),
+    enrollmentsForUser(user.id),
+    connectorCard(user.id),
+  ]);
   /* TRAINING IS NOT AN APP GRANT: somebody enrolled on a track is given the way in here. */
   const activeTraining = enrolments.find((e) => e.status === "active");
   const training = activeTraining ? await enrollmentView(activeTraining.id, nowMs()) : null;
@@ -218,6 +225,27 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
                 <div className="text-lg font-semibold text-ink">No apps on your account yet</div>
               </div>
             )}
+
+            {/* THE AI ASSISTANT: not an app with screens, so a card of its own
+                below the apps rather than a tile among them. Shown only to
+                somebody the connector would let in right now. */}
+            {assistant.show ? (
+              <section className="flex flex-col gap-3">
+                <h2 className="m-0 text-[18px] font-bold text-ink">AI assistant</h2>
+                <CardGrid min={260} fill>
+                  <Link
+                    href="/connector"
+                    className="flex min-h-[84px] items-center gap-3.5 rounded-[16px] border border-line bg-surface p-4 text-ink no-underline transition-[border-color,box-shadow] duration-100 hover:border-brand hover:no-underline hover:shadow-[0_6px_20px_rgba(61,20,168,0.10)]"
+                  >
+                    <AppGlyph id="connector" size="md" />
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="truncate text-[15px] font-bold tracking-[-0.01em]">Claude &amp; ChatGPT</span>
+                      <span className="truncate text-[13px] text-body">{assistant.line}</span>
+                    </span>
+                  </Link>
+                </CardGrid>
+              </section>
+            ) : null}
           </div>
         </div>
       </div>

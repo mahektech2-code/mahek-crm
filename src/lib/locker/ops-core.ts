@@ -24,7 +24,7 @@ import {
 } from "@/db/schema";
 import { widestRole } from "@/lib/capability-matrix";
 import { modulesForApp, moduleAllowed } from "@/lib/modules";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, ok, type Result } from "@/lib/result";
 import { writeModules } from "@/lib/services/access-writes";
 import { lockerAccess } from "./access";
@@ -343,10 +343,14 @@ export async function setLockerModules(actor: User, userId: string, modules: str
   });
   /* A8: a permission change is notified — to the person, and to another admin. */
   const others = (await holdersOf("locker.access")).filter((h) => h.id !== actor.id && h.id !== userId);
-  await notifyUsers([
-    ...(userId !== actor.id ? [{ userId, title: "Your Locker access changed", body: `${actor.name} changed what you can open in the Locker.`, kind: "info", href: "/locker" }] : []),
-    ...others.slice(0, 5).map((o) => ({ userId: o.id, title: "Locker access changed", body: `${actor.name} changed ${person.name}'s Locker access.`, kind: "info", href: "/locker/admin/access" })),
-  ]);
+  await notifyEvent("locker.access.changed", {
+    message: { title: "Locker access changed", body: `${actor.name} changed ${person.name}'s Locker access.`, kind: "info", href: "/locker/admin/access" },
+    to: {
+      person: userId !== actor.id && { userId, title: "Your Locker access changed", body: `${actor.name} changed what you can open in the Locker.`, kind: "info", href: "/locker" },
+      accessHolders: others.slice(0, 5).map((o) => o.id),
+    },
+    actorId: actor.id,
+  });
   return ok(undefined, "Saved");
 }
 
@@ -390,7 +394,11 @@ export async function decideReview(actor: User, itemId: string, decision: "keep"
 export async function remindReviewer(actor: User, userId: string, period: string): Promise<Result> {
   const refused = await need(actor, "locker.review", "Access review");
   if (refused) return err(refused, "not_permitted");
-  await notifyUsers([{ userId, title: `Locker access review ${period}`, body: `${actor.name} asked you to confirm the Locker access recorded against you.`, kind: "info", href: "/locker/review" }]);
+  await notifyEvent("locker.review.reminded", {
+    message: { title: `Locker access review ${period}`, body: `${actor.name} asked for the Locker access recorded against somebody to be confirmed.`, kind: "info", href: "/locker/review" },
+    to: { person: { userId, title: `Locker access review ${period}`, body: `${actor.name} asked you to confirm the Locker access recorded against you.`, kind: "info", href: "/locker/review" } },
+    actorId: actor.id,
+  });
   return ok(undefined, "Reminder sent");
 }
 
@@ -485,7 +493,11 @@ export async function saveSettings(actor: User, next: LockerSettings): Promise<R
     await lockerAuditTx(tx, { actorId: actor.id, actorName: actor.name, action: "locker.type.saved", entityType: "settings", entityId: "locker", summary: "Changed the Locker's security settings", detail: s as unknown as Record<string, unknown>, security: true });
   });
   const others = (await holdersOf("locker.access")).filter((h) => h.id !== actor.id);
-  await notifyUsers(others.map((o) => ({ userId: o.id, title: "Locker security settings changed", body: `${actor.name} changed how reveals work.`, kind: "warn", href: "/locker/admin/security" })));
+  await notifyEvent("locker.settings.changed", {
+    message: { title: "Locker security settings changed", body: `${actor.name} changed how reveals work.`, kind: "warn", href: "/locker/admin/security" },
+    to: { accessHolders: others.map((o) => o.id) },
+    actorId: actor.id,
+  });
   return ok(undefined, "Saved");
 }
 

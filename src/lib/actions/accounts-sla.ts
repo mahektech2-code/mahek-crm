@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { listUserApps, listUserModules } from "@/lib/access";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { err, fromThrown, okVoid, type Result } from "@/lib/result";
 import { requireActIn } from "@/lib/command-centre/access";
 import { remarkProblem, remindAtFor, type RemindChoice, type SlaKind } from "@/lib/engines/accounts-sla";
@@ -94,15 +94,11 @@ export async function nudgeAccounts(input: { breachId: string; body: string }): 
               or exists (select 1 from app_module_access m where m.user_id = u.id and m.app = 'accounts'
                            and m.module = ${SLA_MODULE[b.kind]}))
     `);
-    await notifyUsers(
-      desk.map((d) => ({
-        userId: d.id,
-        kind: "warn",
-        title: `${user.name} is asking about an overdue item`,
-        body,
-        href: SLA_HREF[b.kind],
-      })),
-    );
+    await notifyEvent("orders.sla.nudge", {
+      message: { kind: "warn", title: `${user.name} is asking about an overdue item`, body, href: SLA_HREF[b.kind] },
+      to: { desk: desk.map((d) => d.id) },
+      actorId: user.id,
+    });
     revalidatePath("/hq/accounts-deadlines");
     return okVoid(`Sent to ${desk.length} ${desk.length === 1 ? "person" : "people"} on the accounts desk.`);
   } catch (e) {

@@ -14,7 +14,7 @@ import { metresBetween, weekdayOf, hm } from "@/lib/hrms/time";
 import { bindHrmsFiles } from "@/lib/hrms/attachments";
 import { getConfig } from "@/lib/config/store";
 import { HELP } from "@/lib/hrms/values";
-import { tellPowerHolders } from "@/lib/hrms/services/notify";
+import { managerUserIdsOf, powerHolderUserIds, tell } from "@/lib/hrms/services/notify";
 import { hrmsLink } from "@/lib/hrms/registry";
 import { approvedSpans, forgetLock, mirrorPatch, offDayFor, sessionsOf, thresholdsFor } from "@/lib/hrms/services/workday";
 import { endSession, phaseOf } from "@/lib/hrms/engines/workday";
@@ -209,8 +209,15 @@ export async function hrmsRaiseLateHelp(text: string, kind: "late" | "away" = "l
   await db.insert(hrmsHelp).values({ id, date: today(), employeeId: me.id, type, inTime: now(), text: body, createdById: ctx.user.id });
   await hrmsAudit(ctx, "hrms.help.raise", "hrms_help", id, null, { type });
   /* Raised here or on the Help screen, the people who decide it are told —
-     this door used to write the request and tell nobody. */
-  await tellPowerHolders(ctx.user.id, "resolve", { title: `Help request from ${me.name}`, body: `${type} · ${body}`, kind: "warn", href: hrmsLink("help", { scope: "all", open: id }) });
+     this door used to write the request and tell nobody, and then told only
+     the resolvers while the Help screen also told the person's own managers,
+     who may approve it for their team. One event, one audience, either door. */
+  const notMe = (ids: string[]) => ids.filter((u) => u !== ctx.user.id);
+  await tell("hrms.help.raised", {
+    message: { title: `Help request from ${me.name}`, body: `${type} · ${body}`, kind: "warn", href: hrmsLink("help", { scope: "all", open: id }) },
+    to: { resolvers: notMe(await powerHolderUserIds("resolve")), managers: notMe(await managerUserIdsOf(me.id)) },
+    actorId: ctx.user.id,
+  });
   refresh();
   return okVoid(`Help request sent, ${first(me.name)}. The person who resolves help requests will decide and set your check-in time.`);
 }

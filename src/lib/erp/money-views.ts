@@ -13,6 +13,7 @@ import {
   candidatesFor,
   cashSources,
   customerChoices,
+  hrmsDepartments,
   moneyAccounts,
   partyOf,
   txnRows,
@@ -176,10 +177,12 @@ export const DEFAULT_CATEGORIES = ["Petrol", "Tea / food", "Transportation", "Fr
 
 /** Everything a Petty Cash dialog offers: the accounts and their balances, the lists, the next numbers. */
 export async function moneyKitData(day: string) {
-  const [accounts, bal, configured, emps, customers, customerCash, withdrawals, cfg, [nt], [na], open] = await Promise.all([
+  const [accounts, bal, configured, subcats, depts, emps, customers, customerCash, withdrawals, cfg, [nt], [na], open] = await Promise.all([
     moneyAccounts(),
     accountBalanceMap(),
     refValues("expenseCategory"),
+    refValues("expenseSubcategory"),
+    hrmsDepartments(),
     staffChoices(),
     customerChoices(),
     cashSources("customer"),
@@ -196,6 +199,9 @@ export async function moneyKitData(day: string) {
   return {
     accounts: accounts.filter((a) => a.active).map((a) => ({ id: a.id, name: a.name, kind: a.kind, last4: a.last4, balance: bal.get(a.id) ?? 0 })),
     categories: configured.length ? [...new Set([...configured, "Other"])] : DEFAULT_CATEGORIES,
+    /* The raw `Category=Subcategory` values; the dialog splits them with `subcategoriesFor`. */
+    subcategories: subcats,
+    departments: depts,
     employees: emps.map((e) => ({ id: e.id, name: e.name, dept: e.dept, open: openUsers.has(e.id) || openEmployees.has(e.employeeId ?? "") })),
     customers,
     customerCash,

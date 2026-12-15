@@ -55,9 +55,11 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appAccess,
+  mbosApprovals,
   mbosAttendanceDays,
   mbosDevices,
   mbosPositions,
+  mbosTours,
   users,
 } from "@/db/schema";
 import { invalidateConfig, seedConfig, updateSettings } from "@/lib/config/store";
@@ -475,6 +477,41 @@ describe("A batch the server cannot file is never acknowledged as stored", () =>
       (body.filed as string[]).slice().sort(),
       [fixIdOf(at(22)), fixIdOf(pastMidnight)].sort(),
       "the after-midnight fix was refused, or the one past the ceiling was filed",
+    );
+  });
+
+  test("on an approved outstation tour the open day runs to the tour's ceiling instead", async () => {
+    // The overnight bus between two towns is still the working day. With an
+    // approved tour covering yesterday, `mbos.attendance.tourMaxDayHours` (30)
+    // replaces the ordinary 16, so 02:00 today is his — and 16:00 is not.
+    await openDay();
+    const tourId = id("mbos_tour");
+    await db.insert(mbosTours).values({
+      id: tourId,
+      userId: salesman.id,
+      startDate: YESTERDAY,
+      endDate: YESTERDAY,
+      cities: ["Amravati"],
+    });
+    await db.insert(mbosApprovals).values({
+      id: id("mbos_approval"),
+      type: "tour",
+      requestedByUserId: salesman.id,
+      subjectType: "tour",
+      subjectId: tourId,
+      state: "approved",
+      decidedAt: new Date(),
+    });
+
+    const pastOrdinary = at(26);
+    const pastTour = at(40);
+    const answer = await post([{ at: at(22) }, { at: pastOrdinary }, { at: pastTour }]);
+    const body = (await answer.json()) as Record<string, unknown>;
+
+    assert.deepEqual(
+      (body.filed as string[]).slice().sort(),
+      [fixIdOf(at(22)), fixIdOf(pastOrdinary)].sort(),
+      "a tour day stopped at the ordinary ceiling, or ran past its own",
     );
   });
 

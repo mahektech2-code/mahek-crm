@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { priceListRates, priceListScopes, priceLists, priceOverrides, priceRequests } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { addDays } from "@/lib/business-date";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { AGREED_SCOPE_PRIORITY, type Resolution } from "@/lib/engines/price-resolution";
 import { inclFromEx } from "@/lib/engines/price-math";
@@ -377,11 +377,16 @@ export async function remindEndingOverrides(day: string): Promise<number> {
   const desk = await priceDeskPeople();
   for (const o of due) {
     const body = `The special price for ${o.customerName} on ${o.productName} ends on ${o.validTo}. Extend it, or let the shop go back to its book price.`;
-    const entries = desk.map((d) => ({ userId: d.id, title: "A special price is ending", body, kind: "warn" as const, href: `${d.basePath}/overrides` }));
-    if (o.requestedById && !desk.some((d) => d.id === o.requestedById)) {
-      entries.push({ userId: o.requestedById, title: "A special price you asked for is ending", body, kind: "warn" as const, href: `/crm/customers/${o.customerId}` });
-    }
-    await notifyUsers(entries);
+    await notifyEvent("prices.special.ending", {
+      message: { title: "A special price is ending", body, kind: "warn", href: `/crm/customers/${o.customerId}` },
+      to: {
+        desk: desk.map((d) => ({ userId: d.id, title: "A special price is ending", body, kind: "warn" as const, href: `${d.basePath}/overrides` })),
+        requester:
+          o.requestedById && !desk.some((d) => d.id === o.requestedById)
+            ? { userId: o.requestedById, title: "A special price you asked for is ending", body, kind: "warn" as const, href: `/crm/customers/${o.customerId}` }
+            : null,
+      },
+    });
     await db.update(priceOverrides).set({ remindedAt: new Date() }).where(eq(priceOverrides.id, o.id));
   }
   return due.length;

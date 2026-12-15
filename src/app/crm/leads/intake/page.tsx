@@ -10,6 +10,15 @@ import { Body } from "@/components/leads/pages/leads-intake";
 
 export const metadata = { title: "Capture a lead — CRM — MahekOne" };
 
-export default async function Page() {
-  return <Body workspace="crm" />;
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const one = (k: string) => {
+    const v = params[k];
+    return Array.isArray(v) ? v[0] : v;
+  };
+  return <Body workspace="crm" initial={{ type: one("type"), parent: one("parent") }} />;
 }

@@ -1,0 +1,25 @@
+Third Parties is a view over `customer_distributors`: the shop is `customer_id`, its parent customer is `distributor_customer_id`, and `is_primary` marks the usual one. A third-party customer is a `customers` row with `kind = 'customer'` and `third_party = true`. There is no table of its own and no migration.
+
+## Map of the code
+
+| Layer | File | What lives there |
+|---|---|---|
+| Module | `src/lib/modules.ts` | `crm.third-parties` |
+| Route guard | `src/app/crm/third-parties/layout.tsx` | `requireModule(…, "crm.third-parties")` |
+| Pages | `src/app/crm/third-parties/page.tsx` | Parents with counts, older third-party leads |
+| Screens | `src/components/third-parties/third-parties-screen.tsx`, `src/components/third-parties/parent-screen.tsx` | The list and one parent's page |
+| Dialogs | `src/components/third-parties/link-dialog.tsx`, `src/components/third-parties/older-leads-dialog.tsx` | Link existing customers; move older leads |
+| Rules (pure) | `src/lib/third-party-customer-rules.ts` | `linkRefusal`, `linkNote`, `parentRefusal`, `billedOnlyElsewhere` |
+| Reads | `src/lib/services/third-party-customer-service.ts` | `thirdPartyOverview`, `parentDetail`, `linkCandidates`, `olderThirdPartyLeads` |
+| Writes | `src/lib/actions/third-party-customer.ts` | `createThirdPartyCustomer`, `linkCustomersAsThirdParty`, `moveOlderThirdPartyLeads` |
+| Intake | `src/components/leads/intake/intake-form.tsx` | The Third Party branch, `ParentPicker`, the duplicate link |
+| Ordering | `src/components/crm/call-panel.tsx` | **Bill to** — `billingCustomerId` + `deliveryCustomerId` |
+
+## Writes
+
+- `createThirdPartyCustomer` (`lead.work`) inserts the customer and its primary link in one transaction, after the same source, owner, product and duplicate-mobile checks New lead makes.
+- `linkCustomersAsThirdParty` (`customer.classify`) re-checks `linkRefusal` on the server, marks each account and inserts one link; it never inserts a customer.
+- `moveOlderThirdPartyLeads` (`customer.classify`) turns a third-party lead into a third-party customer under the chosen parent.
+- Make primary, edit and remove are the existing `updateDistributor` and `removeDistributor`; removal goes through the `crm-distributor-link` impact report.
+
+Each write records an audit row: `customer.thirdParty.create`, `customer.thirdParty.link`, `customer.thirdParty.fromLead`.

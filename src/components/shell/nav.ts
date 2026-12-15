@@ -147,6 +147,7 @@ export const NAV: NavGroup[] = [
     icon: "people",
     items: [
       { href: at("/customers"), label: "Customers", icon: "people" },
+      { href: at("/third-parties"), label: "Third Parties", icon: "people" },
       {
         href: at("/complaints"),
         label: "Complaints",

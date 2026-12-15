@@ -17,7 +17,7 @@ import { File } from "expo-file-system";
 import { Platform } from "react-native";
 import { fitForUpload, photoBytes } from "./photo-fit";
 import type { LoadingPack } from "@/lib/factory/lorry-judge";
-import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, LtInput, LtKit, LtSave, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave } from "@/lib/factory/types";
+import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, LtInput, LtKit, LtSave, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave, RtAskInput, RtAskSave, RtKit, RtMarkInput, RtMarkSave } from "@/lib/factory/types";
 import type { BoxInfo, BoxScan, CountInput, DrumLookup, StockCheckInput, StockKit, StockSave, DrumSave, FactoryData, LoadBoard, LrBatchSave, LrFields, LrKit, LrReading, LrSave, Proc, Submission, SubmitResult, Team } from "@/lib/factory/types";
 import type { Me, Who } from "./types";
 import { kvGet, kvSet } from "./model";
@@ -40,6 +40,7 @@ type Ops = {
   setLang: (lang: string) => void;
   signOut: () => void;
   bootstrap: () => { ok: true; me: Me; data: FactoryData } | Fail;
+  sync: (known: Record<string, string>) => { ok: true; me?: Me; tags: Record<string, string>; parts: Partial<FactoryData> } | Fail;
   submit: (sub: Submission) => { result: SubmitResult; data: FactoryData | null };
   assign: (a: { proc: Proc; item: string; qty: number; due: string }) => Done;
   changeTeam: (taskId: string, role: keyof Team, sel: string[]) => Done;
@@ -55,6 +56,7 @@ type Ops = {
   lorryBoard: (key: string) => LorryBoard | null;
   lorryPack: (key: string) => LoadingPack | null;
   deviceReport: (report: FactoryDeviceReport) => { ok: boolean };
+  pushToken: (deviceId: string, token: string | null) => { ok: boolean };
   lorryScan: (key: string, code: string, taskId: string | null, half: string | null) => LorryScan;
   lorryScanBatch: (key: string, taskId: string | null, held: string | null, scans: LorryScanIn[], timings: { id: string; ms: number }[], opts?: LorryBatchOpts) => LorryBatch;
   lorryUnload: (key: string, unitId: string) => LorryScan;
@@ -73,6 +75,9 @@ type Ops = {
   checkReason: (kind: "check" | "count", id: string, reason: string) => { ok: boolean };
   qcKit: () => QcKit;
   qcDecide: (input: QcInput) => QcSave;
+  reachKit: () => RtKit;
+  reachMark: (input: RtMarkInput) => RtMarkSave;
+  reachAsk: (input: RtAskInput) => RtAskSave;
   startBatch: (a: { item: string; qty: number }) => ({ ok: true; id: string; data: FactoryData; msg: string }) | Fail;
   startFill: (a: { lot: string; item: string; qty: number }) => ({ ok: true; id: string; data: FactoryData; msg: string }) | Fail;
   startPack: (a: { lot: string; item: string; qty: number }) => ({ ok: true; id: string; data: FactoryData; msg: string }) | Fail;

@@ -4,12 +4,11 @@ import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { feedback, feedbackFixes, feedbackMessages, users } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
-import { readSecret } from "@/lib/secrets";
 import { readStructured } from "@/lib/structured-read";
 import { stamp } from "@/lib/format";
 import { APPS } from "@/lib/apps";
 import { ADMIN } from "@/lib/admin-routes";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { KIND_SHORT, IMPACT_SHORT, feedbackRef } from "@/lib/feedback-labels";
 import {
   FIX_NEEDS,
@@ -27,6 +26,7 @@ import {
 } from "@/lib/feedback-fix";
 import { getFeedback, type FeedbackRow } from "./feedback-service";
 import { triagerIds } from "./feedback-access";
+import { gh, githubConnected, linkedPr } from "./github-repo";
 
 /* ---------------------------------------------------------------------------
  * FIXING A REPORT, wired to the database, the model and GitHub.
@@ -102,49 +102,8 @@ async function upsertFix(feedbackId: string, set: Partial<typeof feedbackFixes.$
 
 /* ------------------------------------------------------------------ GitHub */
 
-type Gh = { ok: true; json: unknown } | { ok: false; status: number; error: string };
-
-/** Whether a token is set — the console offers GitHub steps only then. */
-export async function githubConnected(): Promise<boolean> {
-  return !!(await readSecret("github.token"));
-}
-
-async function gh(path: string, init?: { method?: string; body?: unknown }): Promise<Gh> {
-  const token = await readSecret("github.token");
-  if (!token) return { ok: false, status: 0, error: "GitHub is not connected — add a token on Admin Console → Integrations." };
-  const repo = (await getConfig())["feedbackFix.githubRepo"].trim();
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { ok: false, status: 0, error: "The GitHub repository setting is not owner/name." };
-  const url = path.startsWith("https://") ? path : `https://api.github.com/repos/${repo}${path}`;
-  try {
-    const res = await fetch(url, {
-      method: init?.method ?? "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "MahekOne-feedback",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: init?.body ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(20_000),
-      cache: "no-store",
-    });
-    const json = res.status === 204 ? null : await res.json().catch(() => null);
-    if (!res.ok) {
-      const msg = (json as { message?: string } | null)?.message ?? res.statusText;
-      const words =
-        res.status === 401
-          ? "GitHub refused the token — it may have expired. Set a new one on Admin Console → Integrations."
-          : res.status === 403 || res.status === 404
-            ? `GitHub would not let the token do that (${msg}). It needs Issues: read and write on the repository.`
-            : `GitHub answered ${res.status}: ${msg}`;
-      return { ok: false, status: res.status, error: words };
-    }
-    return { ok: true, json };
-  } catch (e) {
-    return { ok: false, status: 0, error: `GitHub could not be reached (${e instanceof Error ? e.message : "network"}).` };
-  }
-}
+/* The client is shared with the error loop: `github-repo.ts`. */
+export { githubConnected };
 
 /* --------------------------------------------------------------- 1. read it */
 
@@ -357,30 +316,6 @@ export async function autoRequestAiFix(rootId: string): Promise<boolean> {
 
 /* ------------------------------------------------------- 4. close the loop */
 
-type Pr = { number: number; html_url: string; state: string; merged_at: string | null; merge_commit_sha: string | null };
-
-/** The newest pull request that mentions the issue, from its timeline. */
-async function linkedPr(issueNumber: number): Promise<Pr | null | "error"> {
-  const res = await gh(`/issues/${issueNumber}/timeline?per_page=100`);
-  if (!res.ok) return "error";
-  const events = (Array.isArray(res.json) ? res.json : []) as {
-    event?: string;
-    source?: { issue?: { number: number; pull_request?: unknown } };
-  }[];
-  const numbers = events
-    .filter((e) => e.event === "cross-referenced" && e.source?.issue?.pull_request)
-    .map((e) => e.source!.issue!.number);
-  let best: Pr | null = null;
-  for (const n of [...new Set(numbers)].reverse()) {
-    const pr = await gh(`/pulls/${n}`);
-    if (!pr.ok) continue;
-    const p = pr.json as Pr;
-    if (p.merged_at) return p;
-    if (!best || (p.state === "open" && best.state !== "open")) best = p;
-  }
-  return best;
-}
-
 /**
  * Closes a report whose fix is live: a line of its conversation saying so,
  * status Done, and everybody who reported it told. Written by whoever sent it
@@ -411,18 +346,22 @@ async function closeAsLive(rootId: string, authorId: string) {
     .from(feedback)
     .where(or(eq(feedback.id, rootId), eq(feedback.duplicateOfId, rootId)));
   const seen = new Set<string>();
-  await notifyUsers(
-    reporters
-      .filter((r) => r.userId !== authorId && !seen.has(r.userId) && seen.add(r.userId))
-      .map((r) => ({
-        userId: r.userId,
-        title: `Fixed: ${row.title}`,
-        body: `${feedbackRef(r.number)} · The fix is live. Can you check it works for you?`,
-        kind: "success",
-        href: `/feedback?r=${r.id}`,
-        mbosHref: "/notifications",
-      })),
-  );
+  await notifyEvent("platform.feedback.fix_live", {
+    message: { title: `Fixed: ${row.title}`, body: "The fix is live; the people who reported it are asked to check it works.", kind: "success", href: `/feedback?r=${rootId}`, mbosHref: "/notifications" },
+    to: {
+      reporters: reporters
+        .filter((r) => r.userId !== authorId && !seen.has(r.userId) && seen.add(r.userId))
+        .map((r) => ({
+          userId: r.userId,
+          title: `Fixed: ${row.title}`,
+          body: `${feedbackRef(r.number)} · The fix is live. Can you check it works for you?`,
+          kind: "success",
+          href: `/feedback?r=${r.id}`,
+          mbosHref: "/notifications",
+        })),
+    },
+    actorId: authorId,
+  });
 }
 
 export type FixSyncResult = { checked: number; merged: number; closed: number; errors: number; asked: number };

@@ -12,7 +12,7 @@ import { canonicalState, isKnownState } from "@/lib/india-states";
 import { bypassSchema, funnelPosition, type BypassInput, type FunnelPosition } from "@/lib/lead-bypass";
 import { labelOf, salesTypeLabel, stageLabel, type LeadSalesType, type LeadStage } from "@/lib/lead-labels";
 import { gstinChangeClear } from "@/lib/lead-review-void";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/queries";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
 import { conversionColumns, recordConversion } from "@/lib/services/lead-conversion-service";
@@ -443,22 +443,25 @@ export async function bypassConvertLead(raw: BypassInput): Promise<Result<{ id: 
     await reconcileContacts(v.leadId, ctx.user.id);
     await placeShopsNow([v.leadId]);
 
-    const told = new Map<string, string>();
-    if (outcome.previousOwnerId) told.set(outcome.previousOwnerId, "was your lead");
-    if (sales.userId) told.set(sales.userId, "is now in your book");
-    if (backOffice.userId && !told.has(backOffice.userId)) told.set(backOffice.userId, "has you on its back office");
-    if (salesManager.userId && !told.has(salesManager.userId)) told.set(salesManager.userId, "has you as its sales manager");
-    told.delete(ctx.user.id);
-    if (told.size) {
-      await notifyUsers(
-        [...told].map(([userId, what]) => ({
-          userId,
-          title: `${v.name} is now a customer`,
-          body: `${ctx.user.name} converted it directly in Accounts (${reasonLabel}) — it ${what}.`,
-          href: `/crm/customers/${v.leadId}`,
-        })),
-      );
-    }
+    /* Each seat in its own words, and somebody in two hears the first: the
+       sales seat outranks the previous owner's line (an owner who keeps the
+       shop hears "is now in your book"), which outranks the other seats. The
+       slots are in that order. The one who converted it is never told. */
+    const href = `/crm/customers/${v.leadId}`;
+    const seat = (userId: string | null | undefined, what: string) =>
+      userId && userId !== ctx.user.id
+        ? { userId, title: `${v.name} is now a customer`, body: `${ctx.user.name} converted it directly in Accounts (${reasonLabel}) — it ${what}.`, href }
+        : null;
+    await notifyEvent("customers.lead.converted_in_accounts", {
+      message: { title: `${v.name} is now a customer`, body: `${ctx.user.name} converted it directly in Accounts (${reasonLabel}).`, href },
+      to: {
+        sales: seat(sales.userId, "is now in your book"),
+        previousOwner: seat(outcome.previousOwnerId, "was your lead"),
+        backOffice: seat(backOffice.userId, "has you on its back office"),
+        salesManager: seat(salesManager.userId, "has you as its sales manager"),
+      },
+      actorId: ctx.user.id,
+    });
 
     try {
       revalidatePath("/accounts", "layout");

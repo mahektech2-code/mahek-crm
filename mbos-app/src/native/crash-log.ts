@@ -26,7 +26,7 @@ const KEEP = 20;
 
 export type ClientError = {
   id: string;
-  kind: 'render' | 'fatal' | 'error';
+  kind: 'render' | 'fatal' | 'error' | 'boot';
   message: string;
   stack: string | null;
   screen: string | null;

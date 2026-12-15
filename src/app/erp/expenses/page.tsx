@@ -5,7 +5,7 @@ import { erpContext } from "@/lib/erp/access";
 import { erpLink, erpScreenBySlug } from "@/lib/erp/registry";
 import { screenModule } from "@/lib/erp/screens";
 import { newMenu } from "@/lib/erp/screens/money";
-import { moneyOverview, seesBalances } from "@/lib/erp/money";
+import { departmentOfUser, moneyOverview, seesBalances } from "@/lib/erp/money";
 import { advanceList, advanceView, filterOptions, moneyKitData, PERIODS, periodOf, statementView, TXN_VIEWS, txnDetail, txnView } from "@/lib/erp/money-views";
 import { today } from "@/lib/erp/screens/common";
 import { FLAG, inr, nf } from "@/lib/erp/ui";
@@ -157,7 +157,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
 
   /* The tabs, the current tab's switch, and "More". The registry's views
      (and so every grant) are unchanged; this only decides how they are drawn. */
-  const [overview, kitBase] = await Promise.all([moneyOverview(day), moneyKitData(day)]);
+  const [overview, kitBase, myDepartment] = await Promise.all([moneyOverview(day), moneyKitData(day), departmentOfUser(ctx.actor.id)]);
   const toApprove = overview.review.n + overview.pettyReview.n + overview.sentBack.n;
   const main: Tab[] = [];
   let segs: Tab[] = [];
@@ -176,7 +176,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
   if (inStatements) segs = views.filter((v) => STATEMENTS[v.key]).map((v) => ({ key: v.key, label: v.label, href: erpLink(v.key), active: v.key === view }));
 
   /* Without balances, the accounts reach the browser without them too. */
-  const kit: MoneyKit = { ...kitBase, accounts: seesBal ? kitBase.accounts : kitBase.accounts.map((a) => ({ ...a, balance: 0 })), today: day, me: ctx.actor.name, approver, seesBalances: seesBal };
+  const kit: MoneyKit = { ...kitBase, accounts: seesBal ? kitBase.accounts : kitBase.accounts.map((a) => ({ ...a, balance: 0 })), today: day, me: ctx.actor.name, myDepartment, approver, seesBalances: seesBal };
   const dlg = canWrite ? (one("dlg") ?? null) : null;
   const advId = one("adv") ?? null;
   const billsTarget = dlg === "bills" && advId ? await advanceView(advId) : null;

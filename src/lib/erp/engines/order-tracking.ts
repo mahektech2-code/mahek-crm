@@ -414,6 +414,18 @@ export function customerProductName(name: string): string {
 
 export type TrackMessageKind = "confirmed" | "invoice" | "dispatched" | "hold" | "resolved";
 
+/**
+ * The Wati template a kind of message goes out as. Each kind may name its own
+ * (`erp.tracking.watiTemplates`), because a template's fixed words are a claim
+ * — "your order has been confirmed" sent as a dispatch update is a false one.
+ * A kind not named there falls back to the one shared template, which is only
+ * safe when that template says nothing but {{message}}. Blank: by hand.
+ */
+export function trackTemplateFor(kind: string, perKind: Record<string, string> | null | undefined, shared: string | null | undefined): string {
+  const own = typeof perKind?.[kind] === "string" ? perKind[kind].trim() : "";
+  return own || (shared ?? "").trim();
+}
+
 export type TrackMessageFacts = {
   party: string;
   orderNo: number;
@@ -459,6 +471,25 @@ export function trackMessage(kind: TrackMessageKind, f: TrackMessageFacts): stri
   return lines.join("\n").replace(/\n{3,}/g, "\n\n");
 }
 
+/** WhatsApp refuses a body over 1,024 characters, fixed words included, so a long order is cut short here. */
+const MAX_ITEMS_CHARS = 500;
+
+/**
+ * The products in one line, with the pack size the hand-sent message carries —
+ * two sizes of one thinner read as the same line twice without it. What does
+ * not fit is counted, never dropped in silence: the tracking page lists it all.
+ */
+export function itemsLine(products: ProductRow[]): string {
+  const all = products.map((p) => `${p.name}${p.pack ? ` (${p.pack})` : ""} — ${p.qty} ${p.unit}`);
+  const kept: string[] = [];
+  for (const item of all) {
+    if (kept.length && [...kept, item].join("; ").length > MAX_ITEMS_CHARS) break;
+    kept.push(item);
+  }
+  const more = all.length - kept.length;
+  return kept.join("; ") + (more ? `; and ${more} more` : "");
+}
+
 /** The values a Wati template may ask for, by name. A template asking for anything else is sent by hand. */
 export function trackWatiParams(f: TrackMessageFacts, body: string): Record<string, string> {
   return {
@@ -466,7 +497,7 @@ export function trackWatiParams(f: TrackMessageFacts, body: string): Record<stri
     party: f.party,
     order_no: String(f.orderNo),
     order_date: longDay(f.orderDate),
-    items: f.products.map((p) => `${p.name} — ${p.qty} ${p.unit}`).join("; "),
+    items: itemsLine(f.products),
     track_link: f.trackUrl ?? "",
     message: body.replace(/\s*\n+\s*/g, " ").trim(),
   };

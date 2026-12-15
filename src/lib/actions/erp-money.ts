@@ -83,6 +83,7 @@ export async function erpMoneyExpense(x: M.ExpenseInput) {
       note: s(x.note),
       files: list(x.files),
       duplicateOverride: !!x.duplicateOverride,
+      ...(x.short ? { short: { subcategory: s(x.short.subcategory), department: s(x.short.department) } } : {}),
     }),
   );
 }

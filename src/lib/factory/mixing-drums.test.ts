@@ -80,7 +80,7 @@ test("the batch count is whole batches from 1 to MIX_BATCH_MAX, on the step and 
   assert.equal(stepCheck(db, mix, { ...draft([]), batches: 4 }, "identify"), "", "four batches go on");
   assert.equal(stepCheck(db, mix, { ...draft([]), batches: 1.5 }, "identify"), "", "one and a half goes on");
   assert.equal(stepCheck(db, mix, { ...draft([]), batches: 0 }, "identify"), "Choose 0.5 to " + MIX_BATCH_MAX + " batches, in steps of 0.25");
-  assert.equal(stepCheck(db, { proc: "filling" } as Task, draft([]), "identify"), "", "only mixing counts batches");
+  assert.equal(stepCheck(db, { proc: "packing" } as Task, draft([]), "identify"), "", "only mixing counts batches");
 });
 
 test("raising the count in the job raises what each material needs", () => {

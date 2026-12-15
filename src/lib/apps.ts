@@ -26,6 +26,7 @@ export const APP_IDS = [
   "studio",
   "locker",
   "meetings",
+  "connector",
 ] as const;
 
 export type AppId = (typeof APP_IDS)[number];
@@ -52,6 +53,12 @@ export type AppDefinition = {
    * to offer it, and `app_access` still needs the id.
    */
   mobileOnly?: boolean;
+  /**
+   * The AI connector: granting it lets somebody connect Claude or ChatGPT to
+   * their own account over MCP. Like `mobileOnly` there is no web screen
+   * behind it, so every web list leaves it out — see `hasWebScreen`.
+   */
+  assistantOnly?: boolean;
   /**
    * An app whose work another app now does. Its id stays, so a grant made
    * before the retirement still resolves, but nothing draws it — two tiles
@@ -362,7 +369,30 @@ export const APPS: AppDefinition[] = [
     tone: "neutral",
     built: true,
   },
+  {
+    id: "connector",
+    /*
+     * MahekOne inside Claude or ChatGPT. The assistant connects to /mcp,
+     * the person signs in and agrees on /oauth/consent, and from then on every
+     * tool runs as them — their grants, their book, their level per app. The
+     * grant is the owner's decision per person; `mcp.enabled` and
+     * `mcp.writesEnabled` switch it for everybody. src/lib/mcp/.
+     */
+    name: "AI connector",
+    initials: "AI",
+    description:
+      "Connect Claude or ChatGPT to this account, to ask about and update MahekOne from the assistant. There is no web screen for it.",
+    href: "/connector",
+    tone: "neutral",
+    built: true,
+    assistantOnly: true,
+  },
 ];
+
+/** False for an app with no browser screen — the handset's `field` and the AI connector. */
+export function hasWebScreen(a: Pick<AppDefinition, "mobileOnly" | "assistantOnly">): boolean {
+  return !a.mobileOnly && !a.assistantOnly;
+}
 
 export function getApp(id: string): AppDefinition | undefined {
   return APPS.find((a) => a.id === id);
@@ -376,7 +406,7 @@ export function getApp(id: string): AppDefinition | undefined {
  * others: the exclusion has to live in one place to be certain it is everywhere.
  */
 export function webApps(ids: readonly AppId[]): AppDefinition[] {
-  return APPS.filter((a) => ids.includes(a.id) && !a.mobileOnly && !a.retiredInto);
+  return APPS.filter((a) => ids.includes(a.id) && hasWebScreen(a) && !a.retiredInto);
 }
 
 /** "MAHEK CRM" for the CRM, "MAHEK OM" and so on for the rest. */

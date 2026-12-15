@@ -38,6 +38,9 @@ type Ops = {
   checkReason: typeof Actions.factoryCheckReason;
   qcKit: typeof Actions.factoryQcKit;
   qcDecide: typeof Actions.factoryQcDecide;
+  reachKit: typeof Actions.factoryReachKit;
+  reachMark: typeof Actions.factoryReachMark;
+  reachAsk: typeof Actions.factoryReachAsk;
   startBatch: typeof Actions.factoryStartBatch;
   startFill: typeof Actions.factoryStartFill;
   startPack: typeof Actions.factoryStartPack;

@@ -137,7 +137,9 @@ test("the capability is the step's own, exactly as the decision's is", () => {
 test("it tells the person it goes back to, with the note IN the message", () => {
   const body = bodyOf("sendBackForCorrection");
   assert.ok(
-    body.includes("notifications"),
+    /* Every notification is an event now: the send-back is one, and the catalogue
+       holds whom it reaches. */
+    body.includes('"leads.distributor.sent_back"'),
     "nobody is told. A decision nobody receives is not a decision, and a send-back nobody receives is a queue ageing for a reason living in one person's memory.",
   );
   assert.ok(

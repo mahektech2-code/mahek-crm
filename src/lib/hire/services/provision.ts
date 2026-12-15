@@ -6,7 +6,7 @@ import { appAccess, hireApplications, hireCandidates, hireDecisions, hireDocumen
 import { APP_IDS, NEVER_PROVISIONED, getApp, type AppId } from "@/lib/apps";
 import { initialsOf } from "@/lib/format";
 import { sendMail } from "@/lib/mailer";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import { hashPassword } from "@/lib/password";
 import { appOrigin, hashResetToken, newResetToken, RESET_TTL_MINUTES } from "@/lib/password-reset";
 import { err, ok, type Result } from "@/lib/result";
@@ -296,16 +296,16 @@ export async function provision(ctx: HireContext, applicationId: string, note: s
     }
   }
 
-  const tell = [b.app.hiringManagerId, b.app.recruiterId].filter((x): x is string => Boolean(x) && x !== ctx.user.id);
-  if (tell.length)
-    await notifyUsers(
-      [...new Set(tell)].map((u) => ({
-        userId: u,
-        title: `${b.candidate.fullName} is hired`,
-        body: `${b.blueprint.title} · their MahekOne account is ${created ? "created" : "linked"} with ${plan.apps.map((a) => a.name).join(", ")}.`,
-        href: `/hire/provision?app=${applicationId}`,
-      })),
-    ).catch(() => []);
+  const notMe = (x: string | null) => (x && x !== ctx.user.id ? x : null);
+  await notifyEvent("hire.candidate.hired", {
+    message: {
+      title: `${b.candidate.fullName} is hired`,
+      body: `${b.blueprint.title} · their MahekOne account is ${created ? "created" : "linked"} with ${plan.apps.map((a) => a.name).join(", ")}.`,
+      href: `/hire/provision?app=${applicationId}`,
+    },
+    to: { hiringManager: notMe(b.app.hiringManagerId), recruiter: notMe(b.app.recruiterId) },
+    actorId: ctx.user.id,
+  }).catch(() => []);
 
   return ok({ userId: userId!, created, granted, alreadyHeld, resetSent, emailUsed }, `${b.candidate.fullName} is hired. Their MahekOne account is ${created ? "created" : "linked"}.`);
 }

@@ -390,29 +390,49 @@ export function LeadsScreen({
    * button that does not work.
    *
    * And the box is resynced when `q` changes UNDER it — adjusted during render
-   * rather than in an effect, guarded on what we last pushed. The guard is the
-   * point: the one thing a search box must never do is overwrite characters
-   * somebody has typed since with a value we sent ourselves. What it fixes is
-   * the back button, and "Clear filters", which drops `q` without remounting.
+   * rather than in an effect. What that fixes is the back button, and "Clear
+   * filters", which drops `q` without remounting.
+   *
+   * THE GUARD IS EVERY SEARCH STILL IN FLIGHT, NOT THE LAST ONE SENT. On the
+   * real book a search takes two seconds to come back, so somebody who pauses
+   * mid-word has two of them travelling at once — "shree" and then "shree
+   * paints". Remembering only the last, the box met the late "shree" answer,
+   * took it for somebody else's change, and put "shree" back over what had
+   * been typed since; then, disagreeing with the URL, it sent "shree" again,
+   * and every answer that landed reloaded the list. Typed words vanishing and
+   * the table flickering were that one race. An answer to anything we sent
+   * settles it AND everything sent before it (navigations land in order), and
+   * only a value we never sent is somebody else's — which is what the back
+   * button is.
    */
   const urlQ = search.get("q") ?? "";
   const [typed, setTyped] = React.useState(urlQ);
   const [seenQ, setSeenQ] = React.useState(urlQ);
-  const [pushedQ, setPushedQ] = React.useState(urlQ);
+  const [inFlight, setInFlight] = React.useState<string[]>([]);
 
   if (seenQ !== urlQ) {
     setSeenQ(urlQ);
-    if (urlQ !== pushedQ) setTyped(urlQ);
+    const sent = inFlight.lastIndexOf(urlQ);
+    if (sent === -1) {
+      setTyped(urlQ);
+      setInFlight([]);
+    } else {
+      setInFlight(inFlight.slice(sent + 1));
+    }
   }
 
+  /* What the URL is about to say once everything we sent has landed. Typing
+     that is already on its way is not sent a second time. */
+  const headingTo = inFlight.length > 0 ? inFlight[inFlight.length - 1] : urlQ;
+
   React.useEffect(() => {
-    if (typed === urlQ) return;
+    if (typed === headingTo) return;
     const t = setTimeout(() => {
-      setPushedQ(typed);
+      setInFlight((f) => [...f, typed]);
       navigate({ q: typed || undefined });
     }, 350);
     return () => clearTimeout(t);
-  }, [typed, urlQ, navigate]);
+  }, [typed, headingTo, navigate]);
 
 
   /* The search is a filter, so it is cleared by the same button — the bar
@@ -420,9 +440,32 @@ export function LeadsScreen({
      term in the box is one people press twice and then stop trusting. */
   const clearFilters = () => {
     setTyped("");
-    setPushedQ("");
+    if (headingTo !== "") setInFlight((f) => [...f, ""]);
     navigate({ ...Object.fromEntries(FILTER_COLUMNS.map((c) => [c, undefined])), q: undefined });
   };
+
+  /* Is the list narrowed by anything the bar can undo? Decides whether an
+     empty answer is about the search or about the book. */
+  const narrowed =
+    Boolean(urlQ.trim()) || FILTER_COLUMNS.some((c) => (filters[c]?.length ?? 0) > 0);
+
+  /* ONE filter bar, drawn over the table AND over an empty answer — see the
+     empty branch below for why it must survive one. */
+  const filterBar = (
+    <LeadFilterBar
+      className="border-b border-line px-4 py-3"
+      columns={FILTER_COLUMNS}
+      filters={filters}
+      options={options}
+      places={places}
+      navigate={navigate}
+      onClear={clearFilters}
+      total={pageInfo.total}
+      listTotal={pageInfo.listTotal}
+      search={typed}
+      onSearch={setTyped}
+    />
+  );
 
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
   const [acting, setActing] = React.useState<Acting | null>(null);
@@ -803,14 +846,31 @@ export function LeadsScreen({
       ) : null}
 
       {leads.length === 0 ? (
-        <Empty
-          title={showArchived ? "Nothing archived" : emptyTitleFor(view)}
-          body={
-            showArchived
-              ? "Nobody has filed a lead away — archiving is a manager's own call, on top of what the nightly sweep already does for anything left untouched."
-              : emptyBodyFor(view)
-          }
-        />
+        /* THE SEARCH BOX SURVIVES AN EMPTY ANSWER. It was drawn only inside
+           the branch below, so a search that matched nothing — a typo, or a
+           word half-typed ("shree p") on its way to one that matches — took
+           the box away with the text in it, and the next keystrokes went
+           nowhere. The box is the one thing somebody needs to correct a search
+           that found nothing, and the sentence under it says it was the
+           search, not the book. */
+        <>
+          <div className="mb-3 rounded-[6px] border border-line bg-surface">{filterBar}</div>
+          {narrowed ? (
+            <Empty
+              title="No leads match"
+              body="Nothing in this view matches the search or the filters above. Check the spelling, or clear them to see the whole list."
+            />
+          ) : (
+            <Empty
+              title={showArchived ? "Nothing archived" : emptyTitleFor(view)}
+              body={
+                showArchived
+                  ? "Nobody has filed a lead away — archiving is a manager's own call, on top of what the nightly sweep already does for anything left untouched."
+                  : emptyBodyFor(view)
+              }
+            />
+          )}
+        </>
       ) : (
         <>
 
@@ -841,19 +901,7 @@ export function LeadsScreen({
             what is selected, then the rows, then the pager.
           */}
           <div className="rounded-[6px] border border-line bg-surface">
-          <LeadFilterBar
-            className="border-b border-line px-4 py-3"
-            columns={FILTER_COLUMNS}
-            filters={filters}
-            options={options}
-            places={places}
-            navigate={navigate}
-            onClear={clearFilters}
-            total={pageInfo.total}
-            listTotal={pageInfo.listTotal}
-            search={typed}
-            onSearch={setTyped}
-          />
+          {filterBar}
 
           {picked.size ? (
             <BulkBar

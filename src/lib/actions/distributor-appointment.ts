@@ -14,7 +14,6 @@ import {
   distributorProfiles,
   distributorSalesmen,
   mbosApprovals,
-  notifications,
 } from "@/db/schema";
 import {
   requireCapability,
@@ -24,6 +23,7 @@ import { approvalRouteReason, managementRouteReason } from "@/lib/engines/lead-g
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { writeTimelineEvent, MBOS_EVENT } from "@/lib/timeline";
 import { advanceLeadStage } from "@/lib/actions/leads";
+import { notifyEvent } from "@/lib/notify-event";
 import { litresSchema, percentSchema } from "../decimal-schemas";
 
 /* ---------------------------------------------------------------------------
@@ -695,18 +695,22 @@ export async function decideDistributorAppointment(
 
       /* The person who asked is told either way. A request that is simply
          answered somewhere else is a request they go on chasing. */
-      if (approval.requestedByUserId) {
-        await tx.insert(notifications).values({
-          id: id("notif"),
-          userId: approval.requestedByUserId,
-          title: approve ? "Distributor appointment approved" : "Distributor appointment refused",
-          body: approve
-            ? `${candidate.name} has been approved at step ${approval.stepIndex + 1}.`
-            : `${candidate.name}: ${note ?? "no reason recorded"}`,
-          kind: approve ? "success" : "warning",
-          href: `/sales/leads/${approval.subjectId}`,
-        });
-      }
+      await notifyEvent(
+        approve ? "leads.distributor.approved" : "leads.distributor.refused",
+        {
+          message: {
+            title: approve ? "Distributor appointment approved" : "Distributor appointment refused",
+            body: approve
+              ? `${candidate.name} has been approved at step ${approval.stepIndex + 1}.`
+              : `${candidate.name}: ${note ?? "no reason recorded"}`,
+            kind: approve ? "success" : "warning",
+            href: `/sales/leads/${approval.subjectId}`,
+          },
+          to: { requester: approval.requestedByUserId },
+          actorId: ctx.user.id,
+        },
+        { tx },
+      );
 
       await tx.insert(auditLog).values({
         id: id("aud"),
@@ -917,16 +921,20 @@ export async function sendBackForCorrection(
          `warning`: the bell colours `warn` and `danger`, and the several
          existing callers spelling it the long way are silently drawn as
          ordinary notifications. */
-      if (approval.requestedByUserId && approval.requestedByUserId !== ctx.user.id) {
-        await tx.insert(notifications).values({
-          id: id("notif"),
-          userId: approval.requestedByUserId,
-          title: "Distributor appointment sent back for correction",
-          body: `${candidate.name}: ${note}`,
-          kind: "warn",
-          href: `/sales/leads/${approval.subjectId}`,
-        });
-      }
+      await notifyEvent(
+        "leads.distributor.sent_back",
+        {
+          message: {
+            title: "Distributor appointment sent back for correction",
+            body: `${candidate.name}: ${note}`,
+            kind: "warn",
+            href: `/sales/leads/${approval.subjectId}`,
+          },
+          to: { requester: approval.requestedByUserId !== ctx.user.id ? approval.requestedByUserId : null },
+          actorId: ctx.user.id,
+        },
+        { tx },
+      );
 
       await tx.insert(auditLog).values({
         id: id("aud"),

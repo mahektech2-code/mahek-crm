@@ -58,6 +58,13 @@ export async function erpLogisticsAtTransport(transportIds: string[], packages?:
   return run((ctx) => L.markAtTransport(ctx, ids(transportIds), packages));
 }
 
+/** The desk's answer to a loader's "send to supervisor" from a transporter's godown. */
+export async function erpLogisticsReachAsk(requestId: string, decision: "pin_and_mark" | "mark" | "dismiss") {
+  if (typeof requestId !== "string" || !requestId) return err("Pick the ask to answer.", "rule_violation");
+  if (decision !== "pin_and_mark" && decision !== "mark" && decision !== "dismiss") return err("Choose what to do with it.", "rule_violation");
+  return run((ctx) => L.resolveReachRequest(ctx, requestId, decision));
+}
+
 export async function erpLogisticsPackages(transportId: string, packages: number | null) {
   return run((ctx) => L.setPackages(ctx, transportId, packages));
 }

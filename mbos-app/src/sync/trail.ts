@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { all, getKv, run, setKv } from '../db';
 import { getConfig } from '../data/config';
+import { maxDayHoursFor } from '../data/tour';
 import { getFix, fixOf, rememberFix } from '../native/location';
 import { shouldKeepFix } from '../engines/cadence';
 import { watchForLeftShop } from './left-shop';
@@ -1054,8 +1055,11 @@ async function trackingWindowSeconds(): Promise<number> {
     const rows = await all<DayRowForTracking>(
       'SELECT sessions, checkInAt, checkOutAt FROM attendance_days ORDER BY day DESC LIMIT 1',
     );
-    const hours = await getConfig<number>('mbos.location.serviceMaxDayHours', 16);
-    return trackingSecondsLeft({ openedAt: openSessionStart(rows), hours, now: Date.now() });
+    const openedAt = openSessionStart(rows);
+    /* The tour's ceiling where the session opened on a tour day — one rule,
+       `maxDayHoursFor`, shared with `currentRow` and the arrival. */
+    const hours = await maxDayHoursFor(openedAt);
+    return trackingSecondsLeft({ openedAt, hours, now: Date.now() });
   } catch {
     return 0;
   }

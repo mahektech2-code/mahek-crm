@@ -1523,7 +1523,14 @@ async function applyApprovals(rows: unknown[] | undefined): Promise<number> {
         [a.state, a.decisionNote ?? null, a.decidedAt ?? null, a.subjectId]);
     } else if (a.subjectType === 'tour') {
       const state = a.state === 'approved' ? 'Approved' : a.state === 'rejected' ? 'Rejected' : 'Pending';
-      await run('UPDATE tours SET state = ?, decisionNote = ? WHERE id = ?', [state, a.decisionNote ?? null, a.subjectId]);
+      /* The advance APPROVED rides on the approval — a part approval is its
+         amount, a plain yes is what he asked for. Null until it is a yes. */
+      await run(
+        `UPDATE tours SET state = ?, decisionNote = ?,
+                advancePaise = CASE WHEN ? = 'Approved' THEN COALESCE(?, estimatedCostPaise) ELSE NULL END
+          WHERE id = ?`,
+        [state, a.decisionNote ?? null, state, a.approvedAmountPaise ?? null, a.subjectId],
+      );
     }
   });
   return rows.length;
@@ -1897,8 +1904,38 @@ async function fillOwnHistory(pull: FullPull): Promise<number> {
   n += await fillGaps('leave_requests', pull.myLeaveRequests);
   n += await fillGaps('expenses', pull.myExpenses);
   n += await fillGaps('tours', pull.myTours);
+  n += await refreshTours(pull.myTours);
   n += await fillGaps('approvals', pull.myApprovals);
   return n;
+}
+
+/**
+ * A TOUR ALREADY ON THE PHONE STILL HEARS WHAT THE OFFICE CHANGED ABOUT IT.
+ *
+ * `fillGaps` never touches a row it holds, which is right for what he typed —
+ * but `endedOn` (he came home early, said from the office or another phone),
+ * the nights and the advance are the office's to move, and outstation mode
+ * reads all three. So those four columns are written over a tour that has
+ * nothing of his in the outbox (`syncState = 'synced'`), and only the ones
+ * the row actually carries: an older server sends none, and a missing column
+ * is not a null.
+ */
+async function refreshTours(rows: unknown[] | undefined): Promise<number> {
+  if (!rows?.length) return 0;
+  const known = await knownColumns('tours');
+  const FIELDS = ['endedOn', 'nights', 'advancePaise', 'travelMode'].filter((c) => known.has(c));
+  if (!FIELDS.length) return 0;
+  await eachRow('tours', rows, async (raw) => {
+    const r = raw as Row;
+    if (typeof r.id !== 'string') return;
+    const cols = FIELDS.filter((c) => c in r);
+    if (!cols.length) return;
+    await run(
+      `UPDATE tours SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND syncState = 'synced'`,
+      [...cols.map((c) => (c === 'nights' ? normalise(r[c] ?? []) : normalise(r[c]))), r.id],
+    );
+  });
+  return 0;
 }
 
 async function fillGaps(table: string, rows: unknown[] | undefined): Promise<number> {

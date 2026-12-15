@@ -48,6 +48,7 @@ export const PAGE_TABS: Record<string, Array<{ slug: string; label: string }>> =
     { slug: "people", label: "People & names" },
     { slug: "maps", label: "Map keys" },
     { slug: "releases", label: "App releases" },
+    { slug: "errors", label: "Server errors" },
     { slug: "meetings", label: "Meetings" },
   ],
   // The CRM's own tabs, as `presentation.ts` declares them, less the four that
@@ -146,6 +147,10 @@ const RULES: Rule[] = [
   { test: /^attachments\./, page: "platform", tab: "attachments" },
   { test: /^releases\./, page: "platform", tab: "releases", group: "Ask to update" },
   { test: /^mbos\.update\./, page: "platform", tab: "releases", group: "Announcing a Salesman App release" },
+  { test: /^errors\./, page: "platform", tab: "errors", group: "Keeping them" },
+  { test: /^errorFix\.(enabled|autoFix|autoRebuild|browserErrors)$/, page: "platform", tab: "errors", group: "What happens to an error" },
+  { test: /^errorFix\.(protectedPaths|confidenceFloor)$/, page: "platform", tab: "errors", group: "What Claude may touch" },
+  { test: /^errorFix\./, page: "platform", tab: "errors", group: "Limits" },
   { test: /^people\./, page: "platform", tab: "people", group: "People" },
   { test: /^maps\./, page: "platform", tab: "maps", group: "The Ola Maps key pool" },
 
@@ -266,6 +271,7 @@ const RULES: Rule[] = [
   { test: /^callIntel\./, page: "ai", tab: "call-assistant" },
   { test: /^docsAsk\./, page: "ai", tab: "assistants", group: "Ask the docs" },
   { test: /^crmAsk\./, page: "ai", tab: "assistants", group: "Ask the CRM" },
+  { test: /^mcp\./, page: "ai", tab: "assistants", group: "Claude and ChatGPT (AI connector)" },
   { test: /^askHistory\./, page: "ai", tab: "assistants", group: "Ask AI conversations" },
   { test: /^feedbackFix\./, page: "ai", tab: "assistants", group: "Fixing feedback" },
   { test: /^readTrial\./, page: "ai", tab: "assistants", group: "Reading trial: Sarvam beside OpenAI" },

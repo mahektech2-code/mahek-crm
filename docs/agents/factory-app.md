@@ -82,11 +82,10 @@ figure. The phone's key in `factory_requirement_sends` answers a resend from
 the first save. An item can be cancelled from the phone until it is on a PO.
 The screens are in the APK, so they reach the floor with a Factory release.
 
-**A FIELD STAYS IN VIEW WHEN THE KEYBOARD OPENS.** On the native app, every
-scrolling box offers `reveal` (`ScrollBox` in `web.tsx`), and an `Input` that
-gains focus scrolls itself into view, again once `keyboardDidShow` fires.
-Don't build a scrolling form that bypasses `Div`'s `overflowY: auto`, or its
-fields lose this.
+**A FIELD STAYS IN VIEW WHEN THE KEYBOARD OPENS.** On the phone app every
+`Scroller` (`src/ui`) keeps the focused `Field` in view, again once the
+keyboard has finished opening. A form scrolled by anything else loses this, so
+do not build one on a bare `ScrollView`.
 
 **A MIXING WORKER STARTS HIS OWN BATCH.** Work used to reach the floor only
 through a supervisor's Give a task, so a mixing worker with a recipe in the
@@ -133,6 +132,52 @@ plain Scan QR. A mixing worker scanning a tank still sees the lot and OK
 only; anybody ELSE who does not fill (a packer, a loader, a supervisor of
 another department) is now told "Not your work" — a bare OK read as broken.
 A screen change, so it reaches the floor with a Factory APK release.
+
+**A FILLING ASKS ONLY WHAT IT CANNOT WORK OUT (Dec 2026).** The job was
+six steps, three of them asking again what was already chosen: scan the base
+liquid, pick the can size and scan the empty-can stack, then count the cans.
+It is now four — `identify` ("Is this correct?"), `team`, `fbox`, `review`
+(`STEPS.filling`). The tank, product and cans are chosen on Start a filling;
+a given task, whose product and count the supervisor set, picks its tank on
+"Is this correct?" from the lots of that base here, oldest first, and the
+count can still change there. Typing a tank's code on the scanner lists the
+base liquid he can fill from (`fillableLots`: name, code, litres left,
+narrowed as he types) to tap instead of copying the code. EMPTY CANS HAVE NO
+LABEL: the job takes the oldest lot here (`fifoCanLot`, the pm lot's `made`
+is its `firstDate`, the order the ERP draws them down in) and the ERP's fill
+still checks the level, exactly as before. Who is working is three roles for
+a filling — Refill (`owner`), Machine operator, who fixes the cap and the
+inner (`op`), and Helper — with no "Checked by"; the stored roles did not
+change. `fbox`, "Empty boxes for packing", shows the box the cans go into, how
+many boxes that makes (it follows the cans) and the box type's oldest lot here
+(`FactoryData.boxLots`, from `emptyBoxStock`). Nothing there is typed and the
+ERP fill takes no boxes — packing draws them — so the step informs and the
+job keeps `packBox` and `emptyCanLot` on its `out`. The machine-stop and
+damaged-cans questions went with the count step; a draft from an older page
+still carries and posts them, and `normalizeDraft` keeps reading `sfg`, `pm`,
+`rej`. An ERP refusal on a filling now points Fix it at `identify`. A screen
+change, so it reaches the floor with a Factory APK release.
+
+**A STEP ADDED TO `STEPS` NEEDS A SCREEN IN THE PHONE APP IN THE SAME CHANGE.**
+The step list is shared; what draws it is not. The filling change above was
+made on the web page only, and Factory 2.7.0 (12 December 2026) shipped with a
+blank third step, no tank and no count, so no filling could be saved from a
+phone. The screens are `factory-mobile/src/screens/filling.tsx` now, and
+`src/steps.test.ts` there fails when a step has nothing to draw it. A filling
+left half done by that version is opened again on "Is this correct?", with the
+tank and the count filled in for the worker to confirm (`fillingDefaults`).
+The 2.7.0 phones got the same steps over the air on 13 December 2026.
+
+**A FILLING WITH NO TANK STOPS ON "IS THIS CORRECT?".** `fillCheck` asks for
+the product, the tank, the count and enough base liquid. It does NOT count the
+empty cans: the ERP draws them across every lot (drums across every godown),
+so a count against the one oldest lot would refuse a filling the ERP accepts.
+
+**A ROUNDED THING THAT LIGHTS UP ALWAYS HAS A BACKGROUND, LIT OR NOT.** On
+Android a `backgroundColor` added to a view that had none loses its
+`borderRadius`: the lit tab came out square, and the browser preview draws it
+round. Give the unlit one the colour behind it, not `transparent`. A look is
+only checked once it has been seen on Android.
 
 **A PACKING WORKER STARTS A PACKING FROM THE PALLET HE SCANS.** Scanning (or
 typing) an FG lot on Home shows when the cans were filled and how the product
@@ -316,19 +361,62 @@ and the lorry shows "Loaded · waiting for the office" until the office
 verifies. `ensureDispatchTasks` still makes one-order jobs for APKs older than
 this; today's page does not list them (`isOrderLoad`).
 
-**THE ANDROID APP IS NATIVE, AND IT IS THE WEB APP'S SCREENS.** `factory-mobile/`
-is an Expo app — the APK on `/download/factory` — and it was first a Trusted
-Web Activity around `/factory`. Floor staff asked for an app rather than a
-website in one, so the screens moved onto the phone: `factory-mobile/src/
-factory-app.tsx` is `src/app/factory/_ui/factory-app.tsx` with its elements
-swapped for `web.tsx`'s and its browser parts for the phone's. `web.tsx` is
-the reason that is a port and not a redesign: `Div`, `Span`, `Btn` and
-`Input` take the design's own inline CSS and draw View, Text, Pressable and
-TextInput, doing what the web does and native does not — text style
-inherits, `display: flex` is a row, flex items shrink, a run of words is one
-paragraph, `display: grid` with N columns, `overflow: auto` scrolls. A screen
-changed on one side and not the other is a regression on the floor, so a
-change to either file is a change to both.
+**THE ANDROID APP IS AN APP OF ITS OWN (Dec 2026).** `factory-mobile/` — the
+APK on `/download/factory` — was first a Trusted Web Activity around
+`/factory`, then the web page's one 6,800-line class drawn through a CSS
+translator (`web.tsx`). Both are gone. It LOOKS the same on purpose: the floor
+knows these screens, so a redesign was never the point. What is underneath is
+its own: `src/logic/` (what happens, one file per subject, plain functions),
+`src/state/store.ts` (one zustand store; `useApp(selector)` so a screen redraws
+only for what it reads), `src/ui/` (the parts every screen is built from) and
+`src/screens/`. Screens are real native screens
+(`react-native-screens`), opened BY THE STATE in `src/app.tsx`: there is no
+router and no second idea of where the worker is, and Android's back button
+goes through `logic/back.ts`. Do not bring inline web CSS back in.
+
+**THE WEB PAGE AT `/factory` IS FROZEN.** It stays as the laptop fallback and
+what the server accepts still reaches it, but new screens and changes to
+screens are made in the phone app only. The old rule that a change to either
+was a change to both is over.
+
+**WHAT THE PHONE KEEPS IS IN ITS OWN DATABASE.** `src/db/rows.ts` (SQLite,
+`factory.db`): one row per job, scan, draft and part of the floor, by person.
+`keep` watches the store and writes only what changed, in one transaction, so
+half a save cannot exist. It is subscribed as the bundle loads
+(`db/keeping.ts`), not by a screen, because the background sender changes the
+queue with no screen drawn. Anything an older build kept as one JSON string is
+brought in once, on first opening. In the browser preview `db/open.web.ts`
+answers null and localStorage is used instead.
+
+**THE PHONE ASKS FOR WHAT CHANGED.** The `sync` op (`lib/factory/floor-sync.ts`)
+takes a fingerprint per part of the floor and answers with the parts that
+differ. A part is claimed as known only while the phone still holds exactly
+what the office sent: one it has altered by itself (a job marked done before it
+was sent) is asked for again. A server without the op answers `unknown-op` and
+the phone falls back to `bootstrap`, so the order of release does no harm.
+
+**WORK GOES WITH THE APP PUT AWAY.** `src/native/background.ts` is woken by
+Android about every fifteen minutes when there is a network and sends what is
+waiting. Every job carries its key, so one sent there and again from the screen
+is counted once. Nothing on that path may speak, buzz or beep. A phone whose
+battery manager kills background work sends on the next opening, as before.
+
+**THE BEEP COMES BEFORE THE SCREEN.** A scan the phone judges itself is sounded
+in the same breath: after the scan is on the disk, before the counts are written
+and the screen redrawn. Nothing may be awaited between the verdict and
+`beep()`; players are rewound when they FINISH (`beep-pool.ts`), because a
+rewind awaited at the scan is answered only after the redraw. A label only the
+office can judge gives a soft "heard" tick at once and its verdict's own sound
+after. Never play the ok beep before the verdict: it promises the box was taken.
+
+**THE PHONE RINGS FOR THREE THINGS** (`lib/factory/push-words.ts`): a job given
+to you, a quality verdict on a lot you mixed or will fill, and the supervisor's
+answer to something you sent. Never for your own press. `lib/factory/push.ts`
+sends after the answer has gone back and swallows its own failures, so a push
+can never fail the save it rides on. The address sits on the phone's row in
+`factory_devices` and belongs to whoever is signed in NOW, because phones are
+shared; signing out clears it. `erp.factory.push` turns it off. An APK built
+without Firebase works and does not ring (DEPLOY.md).
 
 **THE RULES ARE NOT COPIED.** The phone imports `lib/factory/rules`, `types`
 and `i18n` from `../src` through its Metro config, so a scan is judged by the
@@ -406,12 +494,6 @@ mode — once, so "Scan instead" is not bounced back (`camState`, `camAsked`).
 The typed text survives a refused code, so "Try again" is a fix, not a retype.
 A typed code is judged exactly as a scan (`submitTyped` → `doScan`).
 
-**IN A COLUMN NOTHING SHRINKS (`web.tsx`).** The web never squeezes a box below
-its content in a column (`min-height: auto`); native has no such floor, so the
-old blanket `flexShrink: 1` crushed buttons, inputs and cards whenever a screen
-or sheet ran short of height. Items shrink only inside a row, and a scrolling
-box is the one thing in a column that gives way.
-
 **LRs COME IN STACKS.** Upload LR opens on Many photos: up to `LR_BATCH_MAX`
 (20) from the camera or the gallery, uploaded three at a time, and stored in
 one press by `saveLrPhotos` as photo-only LRs for the LR desk to match. A photo
@@ -450,6 +532,17 @@ stays "HH:MM" on the 24-hour clock (`hhmm`, `nowHM`), because "is this job
 late" is a string comparison and "3 PM" < "10 AM" is not. Convert only where it
 is drawn, never before it is stored.
 
+**THE BOTTOM OF A TANK IS WRITTEN OFF, NOT OFFERED (Dec 2026).** A filling
+that leaves its SFG lot with more than nothing but less than
+`erp.production.sfgResidueLitres` (1 L) writes the rest off to Item Lost Record in the
+same transaction (`sfgResidue`, `saveFill`), so the ERP form and the floor
+both do it. `lotsFor` marks any SFG lot under it `used`, so the list to fill
+from never offers one, on any APK; `sfg-residue-writeoff` clears what fillings
+left before. The floor once listed dozens of 0.5 L lots nobody could fill from.
+The list to fill from has a search by the base liquid's NAME (or code), apart
+from the code box above it: the code box is for what is printed on a label,
+and "Check code" refuses a name.
+
 **A SCREEN CHANGE NEEDS A RELEASE; A RULE CHANGE DOES NOT.** The screens are
 in the APK now, so they reach the floor only through the Factory APK
 workflow (DEPLOY.md); what the server accepts and posts still changes with
@@ -457,3 +550,38 @@ every deploy. Test the app with no device: `cd factory-mobile &&
 EXPO_PUBLIC_SITE=http://localhost:3000 npx expo start --web` runs the same
 code in a browser, where the scanner takes its no-camera path and offers the
 floor's real labels to tap.
+
+**REACHED TRANSPORTER IS MARKED FROM THE GODOWN, CHECKED BY LOCATION (Dec
+2026).** More → Reached transporter is Logistics → To transporter, step 2, on
+the phone: the bills that left THIS godown (an order naming no godown shows
+everywhere), by transporter, nearest first. A loader opens one, the phone
+watches its position (foreground only — `geo.ts` in each app; the APK carries
+`expo-location` and blocks background location), and `judgeReach` in
+`lib/factory/reach-rules.ts` (pure, on the phone's import allow-list) says
+inside / outside / no pin / GPS too vague. The server judges again with the
+same function and the settings as they are now (`reach-transporter.ts`), then
+moves the bills through the desk's own `markAtTransportWith`, which locks the
+rows first — two loaders, or a loader and the desk, mark a bill once; the
+second hears "already marked by …". It records who, `at_transport_from`
+(office | factory | request), the godown, the phone's position, accuracy and
+distance from the pin. Radius `erp.factory.reachRadiusM` (500), GPS needed to
+compare `erp.factory.reachAccuracyM` (100), GPS needed to SET a pin
+`erp.factory.pinAccuracyM` (50) — stricter, because a pin is what every later
+loader is measured against. A transporter with no pinned godown takes the
+loader's position as one (an unpinned godown row, or a new one named on the
+phone), `pin_from = 'factory'`; the transporter form keeps that author while
+the pin is sent back unmoved and makes it the office's once it is moved
+(`writeGodowns`). A godown made on the phone has no area, so the form asks for
+one the next time the transporter is edited, as for any godown saved without
+it. Further than the radius, nothing is marked: Send to supervisor writes a
+`factory_reach_requests` row (one open per transporter per person), shown on
+To transporter, where the desk moves the pin and marks, marks only, or sets
+it aside. NOT a foreign key: `at_transport_godown_id` and the request's
+`godown_id`, because `writeGodowns` deletes and re-inserts the rows and
+`set null` would clear them on every save. WHO: the **Reached transporter**
+department (`reach`, migration 0410 widened both `factory_staff` checks), ticked
+in Admin → Manage access → Factory, or the Production Head — not Dispatch by
+itself (Mahek's ask, Dec 2026). It needs the network, like Quality check: a
+reach is judged when it arrives, so it is not queued. The ops are
+`reachKit`, `reachMark` and `reachAsk`; the screens reach the floor with a
+Factory APK release (the native app also needs the new location permission).

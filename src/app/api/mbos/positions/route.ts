@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { mbosAttendanceDays, mbosDevices, mbosPhoneReadings, mbosPositions } from "@/db/schema";
 import { authenticate } from "@/lib/services/mbos-service";
 import { getConfig } from "@/lib/config/store";
+import { approvedTourDays } from "@/lib/services/tour-service";
 import { readDeviceState, readPhoneReading, type PhoneReadingInput } from "@/lib/mbos/device-state";
 
 /* ---------------------------------------------------------------------------
@@ -332,11 +333,23 @@ export async function POST(request: Request) {
    * ends, so the phone never records what the office would refuse.
    */
   const maxDayMs = Math.max(1, config["mbos.location.serviceMaxDayHours"]) * 3_600_000;
+  /* AND ON AN OUTSTATION TOUR THE CEILING IS THE TOUR'S. A day covered by an
+     approved tour that has not ended may stay open to
+     `mbos.attendance.tourMaxDayHours` — the overnight bus between two towns is
+     still the working day — and the handset's recorder keeps the same number
+     on the same days. Asked only for the days still open. */
+  const tourDayMs =
+    Math.max(config["mbos.location.serviceMaxDayHours"], config["mbos.attendance.tourMaxDayHours"]) * 3_600_000;
+  const openDays = sessions.filter((s) => !s.checkOutAt).map((s) => String(s.day));
+  const tourDays = openDays.length
+    ? await approvedTourDays(auth.principal.user.id, openDays)
+    : new Set<string>();
   const windows = sessions.map((s) => ({
     from: s.checkInAt!.getTime() - EDGE_GRACE_MS,
     to: s.checkOutAt
       ? s.checkOutAt.getTime() + EDGE_GRACE_MS
-      : openStretchStart(s.sessions, s.checkInAt!.getTime()) + maxDayMs,
+      : openStretchStart(s.sessions, s.checkInAt!.getTime()) +
+        (tourDays.has(String(s.day)) ? tourDayMs : maxDayMs),
   }));
 
   const inside = values.filter((v) => {

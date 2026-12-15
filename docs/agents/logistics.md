@@ -143,3 +143,14 @@ transporter's Bill date is untouched: it still counts the days waiting, orders
 To pay, and is searched, filtered and exported off screen
 (`ListSpec.offScreen`), as the trip is on Bill to enter. The add and edit
 forms show Bill date only.
+
+**STEP 2 HAS THREE DOORS AND ONE HANDLER (Dec 2026).** The desk's Reached
+transporter / All reached, a loader at the godown on the Factory app, and the
+desk answering a loader's "send to supervisor" all go through
+`markAtTransportWith`, which locks the bills (`for update`), reads their phase
+after the lock and moves each once. `erp_transports.at_transport_from` says
+which door (office | factory | request), with who, the godown and — for the
+two phone doors — where the phone was and how far from the pin; the event
+note says it in words. The desk's own button still answers "None of these is
+still on its way" when nothing moved; only the phone hears "already marked".
+See factory-app.md for the location rule and the pins.

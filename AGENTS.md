@@ -54,6 +54,10 @@ npm run jobs -- erp-own-company-names --dry-run
                            # ("Mahek Marketing India", any spelling), copied
                            # from the Sales Party sheet — MBOS showed it as the
                            # shop's name. Without the flag it clears them
+npm run jobs -- sfg-residue-writeoff --dry-run
+                           # SFG lots left under erp.production.sfgResidueLitres (1 L) —
+                           # too little to fill a can. Without the flag they go
+                           # to Item Lost Record; a filling does it itself now
 npm run jobs -- erp-cycle-counts           # today's ABC cycle counts (Inventory
                            # Accuracy Control) — they also open hourly
 npm run jobs -- tally-sync                 # read TallyPrime on the office PCs
@@ -355,7 +359,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/complaints-and-dictation.md` | complaints, image picker, dictation/Sarvam/OpenAI |
 | `docs/agents/call-and-visit-assistants.md` | call form, call-intel, visit-intel |
 | `docs/agents/voice-and-lead-scan.md` | ask-voice, MBOS dictation, lead-scan, lead-voice |
-| `docs/agents/order-approval-and-bells.md` | pending_approval, order decisions, notification apps |
+| `docs/agents/order-approval-and-bells.md` | pending_approval, order decisions, notification apps, ANY new notification (notifyEvent, the event catalogue, Who gets what) |
 | `docs/agents/payments-and-collections.md` | payment_receipts, confirm/hold/reverse, allocation, follow-up stages |
 | `docs/agents/call-log-holds-and-time.md` | held-back customers, active_in_order_system, calendarDate, clock |
 | `docs/agents/account-seats-and-reassignment.md` | sales/back-office/sales-manager seats, amDecidedAt, handover |
@@ -390,6 +394,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/website-cms.md` | website_content, review workflow |
 | `docs/agents/studio.md` | src/lib/studio |
 | `docs/agents/locker.md` | src/lib/locker |
+| `docs/agents/mcp-connector.md` | src/lib/mcp, /mcp (old: /api/mcp), /api/oauth, /oauth, /connector, the `connector` app |
 | `docs/agents/tally.md` | TallyPrime reads, creating the bill in Tally, tally_* tables, Tailscale to the office PCs |
 
 ## Branch names

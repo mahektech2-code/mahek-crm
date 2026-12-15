@@ -1,5 +1,8 @@
 "use server";
 
+import { jobForPush, keepPushToken, lotPeople, reviewForPush, ringAfter } from "@/lib/factory/push";
+import { decisionRing, RING } from "@/lib/factory/push-words";
+import { floorSince, type FloorSync } from "@/lib/factory/floor-sync";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -15,8 +18,10 @@ import { saveCheckReason, saveOfficeCount, saveStockCheck, stockKit } from "@/li
 import { qcKit, saveQcDecision } from "@/lib/factory/qc";
 import { cancelFromFloor, raiseFromFloor, requirementKit } from "@/lib/factory/purchase";
 import { decideLotTest, lotTestKit, saveLotTest } from "@/lib/factory/lot-test";
+import { askSupervisor, markReached, reachKit } from "@/lib/factory/reach-transporter";
 import { submitJob } from "@/lib/factory/post";
 import { assignTask, cancelTask, changeTeam, decideReview, reportProblem, requestCorrection, startFillFromLot, startMixingBatch, startPackFromLot } from "@/lib/factory/head";
+import type { RtAskInput, RtAskSave, RtKit, RtMarkInput, RtMarkSave } from "@/lib/factory/types";
 import type { FactoryDeviceReport, HistoryDay, LorryBatch, LorryBatchOpts, LorryBoard, LorryFind, LorryScan, LorryScanIn, QcInput, QcKit, QcSave, ReqInput, ReqKit, ReqSave, LtInput, LtKit, LtSave } from "@/lib/factory/types";
 import { lorryBoard, lorryDecide, lorryFind, lorryOverride, lorryScan, lorryUnload } from "@/lib/factory/lorry";
 import { lorryScanBatch } from "@/lib/factory/scan-batch";
@@ -85,6 +90,8 @@ export type Me = {
   reqs?: FactoryCtx["reqDepts"];
   /** Opens ERP → Purchase → Lot testing, so the phone offers Lot testing. Absent on an older server: not offered. */
   lots?: boolean;
+  /** Reached transporter on More: the Reached transporter department, or the Production Head. */
+  reach?: boolean;
 };
 export type Who = {
   key: string;
@@ -103,7 +110,7 @@ const NOT_FOUND = "notFound";
 const INACTIVE = "inactive";
 
 function meOf(fc: FactoryCtx): Me {
-  return { key: fc.user.id, n: fc.user.name, ini: initialsOf(fc.user.name), head: fc.head, area: fc.area, areas: fc.areas, lang: fc.lang, scope: fc.scope, scopes: fc.scopes, drums: fc.drums, dispatch: fc.dispatch, counts: true, qc: fc.qc, reqs: fc.reqDepts, lots: fc.lots };
+  return { key: fc.user.id, n: fc.user.name, ini: initialsOf(fc.user.name), head: fc.head, area: fc.area, areas: fc.areas, lang: fc.lang, scope: fc.scope, scopes: fc.scopes, drums: fc.drums, dispatch: fc.dispatch, counts: true, qc: fc.qc, reqs: fc.reqDepts, lots: fc.lots, reach: fc.reach };
 }
 
 async function whoFor(user: User, typed: string): Promise<{ ok: true; who: Who } | Fail> {
@@ -269,6 +276,13 @@ export async function factoryBootstrap(): Promise<{ ok: true; me: Me; data: Fact
   return { ok: true, me: meOf(fc), data: await bootstrap(fc) };
 }
 
+/** The floor again, sending back only the parts whose mark the phone does not already hold (`lib/factory/floor-sync.ts`). */
+export async function factorySync(known?: unknown): Promise<({ ok: true; me: Me } & FloorSync) | Fail> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, error: "signedOut" };
+  return { ok: true, me: meOf(fc), ...floorSince(await bootstrap(fc), known) };
+}
+
 const draftSchema = z.object({
   key: z.string().regex(/^MOB-[\w-]{3,60}$/),
   taskId: z.string().min(1).max(40),
@@ -295,7 +309,14 @@ async function headDo(fn: (fc: FactoryCtx) => Promise<{ ok: boolean; error?: str
 }
 
 export async function factoryAssign(a: { proc: Proc; item: string; qty: number; due: string }): Promise<Done> {
-  return headDo((fc) => assignTask(fc, a));
+  return headDo(async (fc) => {
+    const r = await assignTask(fc, a);
+    if (r.ok) await ringAfter(fc, async () => {
+      const t = await jobForPush(r.data.id);
+      return t && { to: t.team, ring: RING.given(t.id, t.proc, t.item, t.due) };
+    });
+    return r;
+  });
 }
 /** A mixing worker starting a batch himself. Answers with the new job's id so the phone opens it. */
 export async function factoryStartBatch(a: { item: string; qty: number }): Promise<(Done & { ok: true; id: string }) | Fail> {
@@ -322,7 +343,16 @@ export async function factoryStartPack(a: { lot: string; item: string; qty: numb
   return { ok: true, id: r.data.id, data: await bootstrap(fc), msg: r.message ?? "" };
 }
 export async function factoryChangeTeam(taskId: string, role: keyof Team, sel: string[]): Promise<Done> {
-  return headDo((fc) => changeTeam(fc, taskId, role, sel));
+  return headDo(async (fc) => {
+    /* Read before the change: somebody already on the job is not told they are on it. */
+    const was = (await jobForPush(taskId))?.team ?? [];
+    const r = await changeTeam(fc, taskId, role, sel);
+    if (r.ok) await ringAfter(fc, async () => {
+      const t = await jobForPush(taskId);
+      return t && { to: sel.filter((x) => !was.includes(x)), ring: RING.added(t.id, t.proc, t.item) };
+    });
+    return r;
+  });
 }
 /** A job taken off the list — a worker's own, or any a supervisor runs — before anything of it was sent. */
 export async function factoryCancelTask(id: string, reason: string): Promise<Done> {
@@ -335,7 +365,15 @@ export async function factoryRequestCorrection(taskId: string, reason: string, l
   return headDo((fc) => requestCorrection(fc, taskId, reason, label, rej));
 }
 export async function factoryDecide(id: string, act: string, actIndex: number, reason: string, helpers?: string[]): Promise<Done> {
-  return headDo((fc) => decideReview(fc, id, act, actIndex, reason, helpers));
+  return headDo(async (fc) => {
+    const r = await decideReview(fc, id, act, actIndex, reason, helpers);
+    if (r.ok) await ringAfter(fc, async () => {
+      const it = await reviewForPush(id);
+      const ring = it && decisionRing(it, actIndex === 0, act, reason);
+      return ring ? { to: [it.by], ring } : null;
+    });
+    return r;
+  });
 }
 
 /** For the OTP screen's sentence, without sending anything. */
@@ -447,6 +485,11 @@ export async function factoryLorryBoard(key: string): Promise<LorryBoard | null>
 export async function factoryDeviceReport(report: FactoryDeviceReport): Promise<{ ok: boolean }> {
   const fc = await factoryContext();
   return fc ? recordDevice(fc, report) : { ok: false };
+}
+/** The address this phone rings on, or null when it may not (`lib/factory/push.ts`). */
+export async function factoryPushToken(deviceId: string, token: string | null): Promise<{ ok: boolean }> {
+  const fc = await factoryContext();
+  return fc ? keepPushToken(fc, deviceId, token) : { ok: false };
 }
 /** What the phone judges a lorry's scans against in shadow mode (`lib/factory/lorry-pack.ts`). */
 export async function factoryLorryPack(key: string): Promise<LoadingPack | null> {
@@ -605,7 +648,12 @@ export async function factoryQcKit(): Promise<QcKit> {
 export async function factoryQcDecide(input: QcInput): Promise<QcSave> {
   const fc = await factoryContext();
   if (!fc) return { ok: false, title: "Please sign in again", text: "The decision was not saved.", fix: "Sign in, then decide it again." };
-  return saveQcDecision(fc, input);
+  const r = await saveQcDecision(fc, input);
+  if (r.ok) await ringAfter(fc, async () => ({
+    to: await lotPeople(fc.godown.id, r.lot.lot),
+    ring: r.lot.status === "Approved" ? RING.approved(r.lot.lot, r.lot.product) : RING.rejected(r.lot.lot, r.lot.product, r.lot.note),
+  }));
+  return r;
 }
 
 /* ------------------------------------------------------------ lot testing */
@@ -652,4 +700,27 @@ export async function factoryReqCancel(id: string, reason: string): Promise<{ ok
   const fc = await factoryContext();
   if (!fc) return { ok: false, error: "Please sign in again." };
   return cancelFromFloor(fc, String(id ?? ""), String(reason ?? ""));
+}
+
+/* ------------------------------------------------------ reached transporter */
+
+/** Logistics → To transporter on the phone: this godown's bills waiting at each transporter, with the godowns' pins. */
+export async function factoryReachKit(): Promise<RtKit> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "The bills could not be shown.", fix: "Sign in, then open Reached transporter again." };
+  return reachKit(fc);
+}
+
+/** Mark bills reached, the phone standing at the godown — checked against its pin, or saving the pin where it has none. */
+export async function factoryReachMark(input: RtMarkInput): Promise<RtMarkSave> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "Nothing was marked.", fix: "Sign in, then mark it again.", kind: "other" };
+  return markReached(fc, input);
+}
+
+/** "I am at the godown but the phone says I'm not" — to the Logistics desk, with where the phone is. */
+export async function factoryReachAsk(input: RtAskInput): Promise<RtAskSave> {
+  const fc = await factoryContext();
+  if (!fc) return { ok: false, title: "Please sign in again", text: "Nothing was sent.", fix: "Sign in, then send it again." };
+  return askSupervisor(fc, input);
 }

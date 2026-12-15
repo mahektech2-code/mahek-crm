@@ -1,4 +1,4 @@
-import { all, one, run } from '../db';
+import { all, one, run, tx } from '../db';
 import { enqueue } from '../sync/queue';
 import { stamp, updateAndQueue } from './write';
 import { getConfig } from './config';
@@ -6,8 +6,10 @@ import type { DayMayOpen } from './day-gate';
 import { withinGeofence } from '../engines/geo';
 import { deriveStatus } from '../engines/attendance';
 import type { Fix } from '../native/location';
+import { whereNow } from '../native/where';
 import { isoDate } from '../lib/format';
 import * as trail from '../sync/trail';
+import { activeTourOn, maxDayHoursFor } from './tour';
 
 /* Re-exported so the screens keep one import for the day's figures, while the
    formatting rule itself stays pure and tested in the engine. */
@@ -80,7 +82,21 @@ export type AttendanceDay = {
    * request was already with the manager.
    */
   regularizationId: string | null;
+  /** How a tour day ended — `night_halt`, `overnight`, `home` — null off tour. */
+  dayEnd?: string | null;
+  nightHaltCity?: string | null;
+  tourId?: string | null;
   syncState: string;
+};
+
+/**
+ * HOW A DAY ON TOUR ENDS, said at the punch-out. Rides on the attendance
+ * payload (`dayEnd`, `nightHaltCity`, `tourId`) and is kept on the row.
+ */
+export type DayEnd = {
+  dayEnd: 'night_halt' | 'overnight' | 'home';
+  nightHaltCity: string | null;
+  tourId: string;
 };
 
 /**
@@ -221,8 +237,10 @@ export async function currentRow(userId: string): Promise<AttendanceDay | null> 
   );
   const open = openSession(sessionsOf(newest));
   if (newest && open && newest.day !== today()) {
-    const hours = await getConfig<number>('mbos.location.serviceMaxDayHours', 16);
-    if (Date.now() - open.inAt < Math.max(1, hours) * 3_600_000) return newest;
+    /* On an approved tour the ceiling is `mbos.attendance.tourMaxDayHours`:
+       a night bus boarded on day 2 is still day 2's session at 7am on day 3. */
+    const hours = await maxDayHoursFor(open.inAt);
+    if (Date.now() - open.inAt < hours * 3_600_000) return newest;
   }
   return todayRow(userId);
 }
@@ -315,7 +333,10 @@ export async function checkIn(args: {
       return { id: existing.id, withinRadius, alreadyRunning: true };
     }
     sessions.push({ inAt: Date.now(), outAt: null, inSelfieId: args.selfieMediaId });
-    await run('UPDATE attendance_days SET sessions = ?, checkOutAt = NULL WHERE id = ?', [
+    /* Punching back in un-ends the day: a night halt said at six is not how
+       the day ended if he went back out at eight. */
+    const reopened = existing.dayEnd != null;
+    await run('UPDATE attendance_days SET sessions = ?, checkOutAt = NULL, dayEnd = NULL, nightHaltCity = NULL WHERE id = ?', [
       JSON.stringify(sessions),
       existing.id,
     ]);
@@ -337,6 +358,7 @@ export async function checkIn(args: {
         day,
         sessions,
         resumedAt: Date.now(),
+        ...(reopened ? { dayEnd: null, nightHaltCity: null } : {}),
         /* The afternoon's check-in is its own reading. A phone whose battery
            manager has since been turned back on is a phone that stopped being
            able to record at lunchtime, and the day should say so. */
@@ -356,20 +378,23 @@ export async function checkIn(args: {
   }
 
   const base = await stamp('att');
+  /* The tour this day is on, where one covers it — the office files the day
+     under it. */
+  const tour = await activeTourOn(day);
 
   const opened: Session[] = [{ inAt: Date.now(), outAt: null, inSelfieId: args.selfieMediaId }];
 
   await run(
     `INSERT INTO attendance_days (id, userId, day, checkInAt, checkInLat, checkInLng, checkInAccuracyM,
                                   checkInSelfieId, withinRadius, fieldVisitOverride, overrideReason,
-                                  status, sessions, clientCreatedAt, deviceId, syncState)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued')`,
+                                  status, sessions, tourId, clientCreatedAt, deviceId, syncState)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued')`,
     [
       base.id, args.userId, day, Date.now(),
       args.fix?.lat ?? null, args.fix?.lng ?? null, args.fix?.accuracyM ?? null,
       args.selfieMediaId, withinRadius === null ? null : withinRadius ? 1 : 0,
       withinRadius === false ? 1 : 0, args.overrideReason ?? null,
-      'Present', JSON.stringify(opened), base.clientCreatedAt, base.deviceId,
+      'Present', JSON.stringify(opened), tour?.id ?? null, base.clientCreatedAt, base.deviceId,
     ],
   );
 
@@ -401,6 +426,7 @@ export async function checkIn(args: {
          only with a reason, here or from `setOverrideReason` after. */
       regularisationRequested: args.overrideReason ? true : undefined,
       regularisationReason: args.overrideReason ?? undefined,
+      tourId: tour?.id ?? undefined,
       deviceId: base.deviceId,
     },
   });
@@ -456,6 +482,8 @@ export async function checkOut(
    * this function has two callers and one of them is a screen.
    */
   selfieMediaId: string,
+  /** On a tour day: how the day ends. Absent on every other day. */
+  end?: DayEnd,
 ): Promise<{ ok: boolean; workedMinutes: number; reason?: string }> {
   const row = await currentRow(userId);
   if (!row) return { ok: false, workedMinutes: 0, reason: 'The day has not been started yet.' };
@@ -487,16 +515,23 @@ export async function checkOut(
 
   const worked = workedMinutes(sessions, at);
 
+  /* The row and its outbox item commit together — a punch-out reaped between
+     the two drew as closed here and never reached the office. */
+  const where = await whereNow().catch(() => undefined);
+  await tx(async () => {
   await run(
     `UPDATE attendance_days
         SET sessions = ?, checkOutAt = ?, checkOutLat = ?, checkOutLng = ?,
-            checkOutSelfieId = ?, workedMinutes = ?, status = ?
+            checkOutSelfieId = ?, workedMinutes = ?, status = ?,
+            dayEnd = ?, nightHaltCity = ?, tourId = COALESCE(?, tourId)
       WHERE id = ?`,
     [
       JSON.stringify(sessions), at, fix?.lat ?? null, fix?.lng ?? null,
       /* The LAST out's photograph, mirroring `checkOutAt` beside it. The
          per-session ids are the record; this is what a screen reads. */
-      selfieMediaId, worked, verdict.status, row.id,
+      selfieMediaId, worked, verdict.status,
+      end?.dayEnd ?? null, end?.nightHaltCity ?? null, end?.tourId ?? null,
+      row.id,
     ],
   );
 
@@ -519,7 +554,11 @@ export async function checkOut(
          an hour's work. */
       workedMinutes: worked,
       status: verdict.status,
+      /* Only on a tour day; absent keeps an older server's schema happy. */
+      ...(end ? { dayEnd: end.dayEnd, nightHaltCity: end.nightHaltCity, tourId: end.tourId } : {}),
     },
+    where,
+  });
   });
 
   /* The day is closed. Stop, and send what is held — the last stretch of the

@@ -1,5 +1,6 @@
 import { type LeadWorkspace } from "@/lib/lead-workspace";
 import { requireUser } from "@/lib/auth";
+import { canFor } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
 import { canLead } from "@/lib/services/lead-console-service";
 import { nextActionOwners } from "@/lib/services/lead-intake-service";
@@ -33,12 +34,15 @@ import { IntakeForm } from "@/components/leads/intake/intake-form";
  */
 export async function Body({
   workspace,
+  initial,
 }: {
   workspace: LeadWorkspace;
+  /** `?type=third_party&parent=<id>` — opened from Customers › Third Parties. */
+  initial?: { type?: string; parent?: string };
 }) {
   const user = await requireUser();
 
-  const [allOwners, assignable, config, canWork, canPrioritise, distributors] = await Promise.all([
+  const [allOwners, assignable, config, canWork, canPrioritise, distributors, canClassify] = await Promise.all([
     nextActionOwners(),
     assignableAccounts(),
     getConfig(),
@@ -51,6 +55,7 @@ export async function Body({
      * enforces, read whole rather than capped. See `distributorOptions`.
      */
     distributorOptions(),
+    canFor(user, "customer.classify"),
   ]);
 
   /* Only people who can open a lead may own one; the action checks the same. */
@@ -80,6 +85,13 @@ export async function Body({
         canPrioritise={canPrioritise}
         distributors={distributors}
         productSearchEnabled={config["products.searchOnOrderForms"]}
+        initialType={initial?.type === "third_party" ? "third_party" : null}
+        initialParentId={
+          initial?.type === "third_party" && initial.parent && distributors.some((d) => d.id === initial.parent)
+            ? initial.parent
+            : ""
+        }
+        canClassify={canClassify}
       />
     </div>
   );

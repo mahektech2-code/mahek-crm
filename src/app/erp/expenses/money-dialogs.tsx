@@ -10,7 +10,6 @@ import {
   erpMoneyAdvance,
   erpMoneyBills,
   erpMoneyCustomerBills,
-  erpMoneyDuplicate,
   erpMoneyExpense,
   erpMoneyReceipt,
   erpMoneyTransfer,
@@ -49,6 +48,8 @@ import {
   type Upload,
 } from "./money-ui";
 import { shrinkImage } from "@/lib/shrink-image";
+import { subcategoriesFor } from "@/lib/erp/expense-subcategories";
+import { VoiceTextarea } from "@/components/ui/dictate";
 
 const PAY_MODES = ["NEFT", "RTGS", "IMPS", "UPI", "Cheque", "Cash", "Card"];
 
@@ -108,34 +109,26 @@ function NoteBox({ value, onChange }: { value: string; onChange: (v: string) => 
 
 export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => void }) {
   const { busy, errs, save } = useSave(onClose);
-  /* ONE page, in the order a person tells it: how much, to whom, for what,
-     from which account. The server checks every rule again on save. */
+  /* ONE page: amount, date, category and subcategory, to whom, for which
+     department, from which account, how, the bill photo and a note. No bill
+     number, purpose or UTR is asked here. The server checks every rule again on save. */
   const [date, setDate] = React.useState(kit.today);
   const [category, setCategory] = React.useState("");
+  const [subcategory, setSubcategory] = React.useState("");
+  /* Starts on the person's own HRMS department; the dropdown changes it. */
+  const [department, setDepartment] = React.useState(kit.myDepartment && kit.departments.includes(kit.myDepartment) ? kit.myDepartment : "");
   const [amount, setAmount] = React.useState<number | null>(null);
   const [payee, setPayee] = React.useState("");
-  const [invoiceNo, setInvoiceNo] = React.useState("");
-  const [description, setDescription] = React.useState("");
+  const subs = subcategoriesFor(kit.subcategories, category);
   const banks = kit.accounts.filter((a) => a.kind === "bank");
   const [paidFrom, setPaidFrom] = React.useState(banks[0]?.name ?? kit.accounts[0]?.name ?? "");
   const [mode, setMode] = React.useState("NEFT");
-  const [reference, setReference] = React.useState("");
   const [file, setFile] = React.useState<Upload>(null);
   const [note, setNote] = React.useState("");
-  const [dup, setDup] = React.useState<{ id: string; label: string; date: string; amountPaise: number } | null>(null);
-  const [different, setDifferent] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!invoiceNo.trim()) return;
-    const t = setTimeout(async () => setDup(await erpMoneyDuplicate({ invoiceNo, payee, amountPaise: amount ?? 0 })), 350);
-    return () => clearTimeout(t);
-  }, [invoiceNo, payee, amount]);
-  const dupNow = invoiceNo.trim() ? dup : null;
 
   const acc = accountByName(kit, paidFrom);
   const isCash = acc && acc.kind !== "bank";
   const e: Errors = { ...errs };
-  if (dupNow && !different) e.invoiceNo = `Already entered as ${dupNow.label} (${fd(dupNow.date)}, ${inr(dupNow.amountPaise)})`;
   const needsApproval = (amount ?? 0) > kit.approvalAbove;
 
   const submit = () =>
@@ -145,16 +138,17 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
         date,
         category,
         payee,
-        invoiceNo,
-        description,
+        invoiceNo: null,
+        description: null,
         amountPaise: amount,
         paidFrom,
         source: null,
         mode: isCash ? "Cash" : mode,
-        reference: isCash ? null : reference,
+        reference: null,
         note: note || null,
         files: file ? [file.id] : [],
-        duplicateOverride: different,
+        duplicateOverride: false,
+        short: { subcategory: subcategory || null, department: department || null },
       }),
     );
 
@@ -167,28 +161,38 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
             <MField label="Amount" req error={e.amount}>
               <MMoney autoFocus paise={amount} onPaise={setAmount} invalid={!!e.amount} />
             </MField>
-            <MField label="Paid to" error={e.payee}>
-              <MInput value={payee} onChange={(x) => setPayee(x.target.value)} />
-            </MField>
-            <MField label="Category" req error={e.category}>
-              <MSelect value={category} onChange={setCategory} options={kit.categories} placeholder="Choose…" invalid={!!e.category} />
-            </MField>
-            <MField label="For" req error={e.description}>
-              <MInput value={description} onChange={(x) => setDescription(x.target.value)} invalid={!!e.description} />
-            </MField>
-            <MField label="Bill number" req error={e.invoiceNo}>
-              <MInput value={invoiceNo} onChange={(x) => setInvoiceNo(x.target.value)} invalid={!!e.invoiceNo} />
-            </MField>
-            <MField label="Date paid" req error={e.date}>
+            <MField label="Date of expense" req error={e.date}>
               <MInput type="date" value={date} max={kit.today} onChange={(x) => setDate(x.target.value)} invalid={!!e.date} />
             </MField>
+            <MField label="Paid to" req error={e.payee}>
+              <MInput value={payee} onChange={(x) => setPayee(x.target.value)} invalid={!!e.payee} />
+            </MField>
+            <MField label="Expense category" req error={e.category}>
+              <MSelect
+                value={category}
+                onChange={(v) => {
+                  setCategory(v);
+                  setSubcategory("");
+                }}
+                options={kit.categories}
+                placeholder="Choose…"
+                invalid={!!e.category}
+              />
+            </MField>
+            {/* Required only where the category has a list; until somebody adds one in Masters it says so instead. */}
+            <MField label="Subcategory" req={subs.length > 0} error={e.subcategory}>
+              <MSelect
+                value={subcategory}
+                onChange={setSubcategory}
+                options={subs}
+                placeholder={!category ? "Choose the category first" : subs.length ? "Choose…" : "None listed yet"}
+                invalid={!!e.subcategory}
+              />
+            </MField>
+            <MField label="Department" req={kit.departments.length > 0} error={e.department}>
+              <MSelect value={department} onChange={setDepartment} options={kit.departments} placeholder={kit.departments.length ? "Choose…" : "None in HRMS yet"} invalid={!!e.department} />
+            </MField>
           </div>
-          {dupNow ? (
-            <label className="flex cursor-pointer items-center gap-2 text-sm text-danger">
-              <input type="checkbox" className={checkboxClass} checked={different} onChange={(x) => setDifferent(x.target.checked)} />
-              This is a different bill — save it anyway
-            </label>
-          ) : null}
           <MField label="Paid from" req>
             <PaidFromCards choices={accountChoices(kit.accounts, amount ?? 0, "out", undefined, kit.seesBalances)} value={paidFrom} onChange={setPaidFrom} error={e.paidFrom} />
           </MField>
@@ -197,23 +201,23 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
               <MField label="Mode" req error={e.mode}>
                 <MSelect value={mode} onChange={setMode} options={PAY_MODES.filter((m) => m !== "Cash")} />
               </MField>
-              <MField label="UTR / cheque no." error={e.reference} className="col-span-2">
-                <MInput value={reference} onChange={(x) => setReference(x.target.value)} />
-              </MField>
             </div>
           ) : null}
           <div className="grid grid-cols-2 gap-4">
-            <MField label="Bill photo">
+            <MField label="Bill / receipt photo">
               <FileBox value={file} onChange={setFile} empty="Add photo" />
             </MField>
-            <NoteBox value={note} onChange={setNote} />
           </div>
+          {/* Below the photo, always open, with the microphone — the same box the CRM's notes use. */}
+          <MField label="Note">
+            <VoiceTextarea value={note} rows={3} onChange={(x) => setNote(x.target.value)} onDictate={setNote} />
+          </MField>
           {e._ ? <Note tone="danger">{e._}</Note> : null}
         </div>
       </div>
       <MoneyFoot left={needsApproval ? "Needs approval" : ""}>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={busy || (!!dupNow && !different)} onClick={submit}>
+        <Button variant="primary" disabled={busy} onClick={submit}>
           {busy ? "Saving…" : "Save expense"}
         </Button>
       </MoneyFoot>

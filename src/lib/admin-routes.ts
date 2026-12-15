@@ -86,6 +86,7 @@ export const ADMIN_TABS = {
     { slug: "studio", label: "Studio" },
     { slug: "locker", label: "Locker" },
     { slug: "meetings", label: "Meetings" },
+    { slug: "connector", label: "AI connector" },
     { slug: "access", label: "People & access" },
     { slug: "settings", label: "Settings & catalogue" },
     { slug: "signin", label: "Sign-ins" },
@@ -134,6 +135,7 @@ export const ADMIN = {
   sheets: (tab?: TabsOf<"sheets">) => withTab("/admin/sheets", tab),
   deletedLeads: "/admin/deleted-leads",
   integrations: "/admin/integrations",
+  connector: "/admin/connector",
   /** TallyPrime on the office PCs: are they answering, every read, and Read now. */
   tally: "/admin/tally",
   handsets: "/admin/handsets",
@@ -141,6 +143,12 @@ export const ADMIN = {
   mbosControl: "/admin/mbos-control",
   factoryHandsets: "/admin/factory-handsets",
   jobs: "/admin/jobs",
+  /** Errors: the problems they group into, and where each one's fix has got to. */
+  serverErrors: (code?: string) => (code ? `/admin/errors/occurrences?code=${encodeURIComponent(code)}` : "/admin/errors"),
+  /** Every occurrence, newest first; with a code, the ones that carry it. */
+  errorOccurrences: "/admin/errors/occurrences",
+  /** One problem: its read, its road to a fix, and its occurrences. */
+  errorProblem: (id: number) => `/admin/errors/problem/${id}`,
   notifications: "/admin/notifications",
   audit: (tab?: TabsOf<"audit">) => withTab("/admin/audit", tab),
 } as const;
@@ -203,6 +211,7 @@ export const ADMIN_GROUPS: AdminNavGroup[] = [
       { href: ADMIN.settings, label: "Settings", icon: "sliders", match: ["/admin/settings"] },
       { href: ADMIN.changes, label: "Change history", icon: "history", platform: true },
       { href: ADMIN.integrations, label: "Integrations & keys", icon: "plug", platform: true },
+      { href: ADMIN.connector, label: "AI connector", icon: "plug", platform: true },
       { href: ADMIN.tally, label: "Tally", icon: "pulse", platform: true },
       { href: ADMIN.expensePolicy(), label: "Expense policy", icon: "wallet" },
     ],
@@ -231,6 +240,7 @@ export const ADMIN_GROUPS: AdminNavGroup[] = [
     icon: "clock",
     items: [
       { href: ADMIN.jobs, label: "Jobs & schedules", icon: "clock", platform: true },
+      { href: ADMIN.serverErrors(), label: "Server errors", icon: "pulse", platform: true },
       { href: ADMIN.notifications, label: "Notifications", icon: "bell", platform: true },
       { href: ADMIN.storage, label: "Storage & files", icon: "db", platform: true },
       { href: ADMIN.audit(), label: "Audit log", icon: "eye", platform: true },

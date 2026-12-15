@@ -454,6 +454,13 @@ export type Tour = {
   id: string; userId: string; startDate: string; endDate: string;
   cities: string; purpose: string | null; estimatedCostPaise: number | null;
   notes: string | null; state: string; decisionNote: string | null; syncState: string;
+  /** JSON `[{ date, city }]` — where he sleeps the night of each date. */
+  nights: string | null;
+  travelMode: string | null;
+  /** The last day actually on tour, where he came home early. */
+  endedOn: string | null;
+  /** The advance APPROVED; `estimatedCostPaise` is the advance asked. */
+  advancePaise: number | null;
 };
 
 export async function listTours(): Promise<Tour[]> {
@@ -474,8 +481,13 @@ export async function requestTour(args: {
   endDate: string;
   cities: string[];
   purpose: string;
+  /** The advance he needs, in paise — the office approves this or less. */
   estimatedCostPaise: number | null;
   notes?: string;
+  /** Where he sleeps each night, `[{ date, city }]`. */
+  nights?: { date: string; city: string }[];
+  /** The trip's travel mode key, if he said. */
+  travelMode?: string | null;
 }): Promise<{ ok: true; id: string } | { ok: false; message: string }> {
   if (args.endDate < args.startDate) {
     return { ok: false, message: 'The end date is before the start date.' };
@@ -498,8 +510,15 @@ export async function requestTour(args: {
       estimatedCostPaise: args.estimatedCostPaise,
       notes: args.notes ?? null,
       state: 'Pending',
+      nights: JSON.stringify(args.nights ?? []),
+      travelMode: args.travelMode ?? null,
     },
-    payloadExtras: { cities: args.cities },
+    /* The lists go up as lists; the columns hold their JSON. */
+    payloadExtras: {
+      cities: args.cities,
+      nights: (args.nights ?? []).filter((n) => n.city.trim()).map((n) => ({ date: n.date, city: n.city.trim() })),
+      travelMode: args.travelMode ?? undefined,
+    },
   });
 
   await raiseApproval({

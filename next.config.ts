@@ -162,7 +162,16 @@ const nextConfig: NextConfig = {
   /* Android asks for this exact path to trust the Factory app's APK; the
      answer is published by the APK's own release (see api/assetlinks). */
   async rewrites() {
-    return [{ source: "/.well-known/assetlinks.json", destination: "/api/assetlinks" }];
+    return [
+      { source: "/.well-known/assetlinks.json", destination: "/api/assetlinks" },
+      /* The AI connector's discovery documents (src/lib/mcp/metadata.ts). MCP
+         clients try the path-suffixed form first, then the bare one. */
+      { source: "/.well-known/oauth-protected-resource", destination: "/api/oauth/metadata/protected-resource" },
+      { source: "/.well-known/oauth-protected-resource/:path*", destination: "/api/oauth/metadata/protected-resource?for=:path*" },
+      { source: "/.well-known/oauth-authorization-server", destination: "/api/oauth/metadata/authorization-server" },
+      { source: "/.well-known/oauth-authorization-server/:path*", destination: "/api/oauth/metadata/authorization-server" },
+      { source: "/.well-known/openid-configuration", destination: "/api/oauth/metadata/authorization-server" },
+    ];
   },
   async redirects() {
     return [

@@ -58,7 +58,7 @@ import { nextStepsForCustomers } from "./queue-service";
 import {
   customerFilterClause,
   customerFiltersOnly,
-  DIRECT_CUSTOMER_SQL,
+  TARGETABLE_CUSTOMER_SQL,
   resolveSort,
   type CustomerListFilters,
 } from "../queries";
@@ -1636,7 +1636,7 @@ function targetMonth(key: string) {
        * like any other customer. That is why nothing here has to carry a
        * target for them in the meantime.
        */
-      DIRECT_CUSTOMER_SQL,
+      TARGETABLE_CUSTOMER_SQL,
     ),
   };
 }
@@ -2179,7 +2179,7 @@ export async function targetFilterClause(
   //
   // `DIRECT_CUSTOMER_SQL` is the other: leads and third-party shops carry no
   // target here. See `listTargets` for why.
-  const onThisScreen = and(ne(customers.status, "deactivated"), DIRECT_CUSTOMER_SQL);
+  const onThisScreen = and(ne(customers.status, "deactivated"), TARGETABLE_CUSTOMER_SQL);
   // Every direct customer the filters reach, allocated or not — what the
   // bulk dialog's "no target yet" option and the allocate dialog read.
   const directClause = customerClause ? and(onThisScreen, customerClause) : onThisScreen;
@@ -2343,7 +2343,7 @@ export async function listTargetsPage(
     .where(
       and(
         ne(customers.status, "deactivated"),
-        DIRECT_CUSTOMER_SQL,
+        TARGETABLE_CUSTOMER_SQL,
         sql`customers.deleted_at is null`,
         scoped,
       ),
@@ -2621,7 +2621,9 @@ export async function setTarget(
     .where(eq(customers.id, customerId))
     .limit(1);
   if (!account) return err("That customer no longer exists.", "not_found");
-  if (account.thirdParty) {
+  /* A third-party CUSTOMER (kind = 'customer') is invoiced like any customer and
+     carries its own target; only the older shops we never billed do not. */
+  if (account.thirdParty && account.kind === "lead") {
     return err(
       "This shop is billed by a distributor, so its orders count towards that account's month rather than its own. No target here.",
       "rule_violation",

@@ -228,6 +228,16 @@ export function AccountMenu({
               Change password
             </button>
 
+            {/* Claude or ChatGPT on this account — the page says whether it is held. */}
+            <a
+              href="/connector"
+              role="menuitem"
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-body no-underline hover:bg-canvas hover:text-ink hover:no-underline"
+            >
+              <Icon name="sparkle" size={16} className="flex-none text-muted" />
+              Access to MCP
+            </a>
+
             <form action={signOut}>
               <button
                 type="submit"

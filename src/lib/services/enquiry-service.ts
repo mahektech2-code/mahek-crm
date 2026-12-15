@@ -53,7 +53,7 @@ import {
   dismissReminder as dismissSharedReminder,
   rescheduleReminder as rescheduleSharedReminder,
 } from "./worklist-services";
-import { notifyUser } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 
@@ -758,33 +758,42 @@ export async function assignEnquiry(
    * already apply to reassigning an account (Senior finding #21). A no-op
    * (the same person named again) tells nobody, and the actor is never told
    * about their own action, matching `order-approval-service.ts`'s
-   * `tellTheAuthor`. Best-effort, on top of the write above: `notifyUser`'s
+   * `tellTheAuthor`. Best-effort, on top of the write above: the bell's
    * own insert failing must never undo an assignment that has already
-   * committed, so its failure is swallowed exactly as the two other
-   * `notifyUser(...).catch(() => {})` call sites in this codebase do.
+   * committed, so its failure is swallowed.
    */
   const previousAssigneeId = before.assignedToId;
   if (assignToId !== previousAssigneeId) {
-    if (assignToId && assignToId !== user.id) {
-      await notifyUser({
-        userId: assignToId,
-        title: "Website enquiry assigned to you",
-        body: `${user.name} assigned you a website enquiry to follow up.`,
+    const href = `/enquiries/list/${enquiryId}`;
+    await notifyEvent("leads.enquiry.assigned", {
+      message: {
+        title: assignToId ? "Website enquiry assigned" : "Website enquiry unassigned",
+        body: assignToId ? `${user.name} assigned a website enquiry to ${assignedName}.` : `${user.name} unassigned a website enquiry.`,
         kind: "info",
-        href: `/enquiries/list/${enquiryId}`,
-      }).catch(() => {});
-    }
-    if (previousAssigneeId && previousAssigneeId !== user.id) {
-      await notifyUser({
-        userId: previousAssigneeId,
-        title: assignToId ? "Website enquiry moved from you" : "Website enquiry unassigned",
-        body: assignToId
-          ? `${user.name} reassigned your enquiry to ${assignedName}.`
-          : `${user.name} unassigned an enquiry that was yours.`,
-        kind: "info",
-        href: `/enquiries/list/${enquiryId}`,
-      }).catch(() => {});
-    }
+        href,
+      },
+      to: {
+        newAssignee: assignToId &&
+          assignToId !== user.id && {
+            userId: assignToId,
+            title: "Website enquiry assigned to you",
+            body: `${user.name} assigned you a website enquiry to follow up.`,
+            kind: "info",
+            href,
+          },
+        previousAssignee: previousAssigneeId &&
+          previousAssigneeId !== user.id && {
+            userId: previousAssigneeId,
+            title: assignToId ? "Website enquiry moved from you" : "Website enquiry unassigned",
+            body: assignToId
+              ? `${user.name} reassigned your enquiry to ${assignedName}.`
+              : `${user.name} unassigned an enquiry that was yours.`,
+            kind: "info",
+            href,
+          },
+      },
+      actorId: user.id,
+    }).catch(() => {});
   }
 
   return okVoid("Assignment updated.");

@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { APPS } from "./apps";
+import { APPS, hasWebScreen } from "./apps";
 import { LAUNCHER_GROUPS, groupApps, roleTone } from "./launcher-groups";
 
 test("every web app is on a launcher shelf", () => {
   const placed = LAUNCHER_GROUPS.flatMap((g) => g.apps);
-  for (const app of APPS.filter((a) => !a.mobileOnly && !a.retiredInto)) {
+  for (const app of APPS.filter((a) => hasWebScreen(a) && !a.retiredInto)) {
     assert.ok(placed.includes(app.id), `${app.id} is on no shelf`);
   }
 });

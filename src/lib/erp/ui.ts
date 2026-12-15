@@ -145,6 +145,13 @@ export type FieldSpec = {
    */
   typed?: string;
   /**
+   * A select that also takes a value not in its list: typing one offers
+   * "Add … as a new <noun>", and an optional field offers Clear. Its options
+   * are what was used before, a shortcut rather than a rule — the server keeps
+   * whatever was typed. The text is the noun ("name").
+   */
+  addNew?: string;
+  /**
    * Draw no "Optional" tag beside a field that is not required — for a form
    * where nothing is, so saying it on every field says nothing.
    */
@@ -597,6 +604,11 @@ export type ListRow = {
    * the screen's name is left out, because the reference already says what it is.
    */
   refParty?: string;
+  /**
+   * One labelled line drawn under the title and its status ("Name on bill:
+   * **Shree Aaiji Traders**"). Left unset, nothing is drawn.
+   */
+  titleLine?: { l: string; v: string };
   /** More screen-drawn panels, each a tab after `panel` (an order's Invoice beside its Customer tracking). */
   panels?: { kind: string; data: unknown }[];
   /**

@@ -248,3 +248,52 @@ date. What needs a person it LISTS in the job's detail (Admin → Jobs): a direc
 customer carrying the mark, a lead on a winning rung that never converted, and a
 lead and a customer sharing a phone. Same-name twins stay with the by-hand
 `trash-lead-twins`. `npm run jobs -- identity-check --dry-run` writes nothing.
+
+**A THIRD-PARTY CUSTOMER IS A CUSTOMER (Dec 2026), and that is a reversal.**
+New lead's Third Party choice used to save a LEAD on the third-party ladder.
+It now saves a customer: `kind = 'customer'`, the `third_party` mark, and a
+PRIMARY parent customer in `customer_distributors`, all in one transaction
+(`createThirdPartyCustomer`, `lib/actions/third-party-customer.ts`). No stage,
+no sales type, no next action — so it is on no Lead Management list
+(`openLead` reads `kind <> 'customer'`) and never converts. The form is New
+lead's own (`intake-form.tsx`): same sections, "Under" renamed **Parent
+customer**, required and searchable, Priority not drawn, the save says "Add
+customer". Direct is unchanged and still raises a lead. `lead.work` may add
+one; linking and changing parents stay `customer.classify`.
+
+**It behaves like a direct customer, because the requirement says so.** The
+places that excluded "a third-party shop" from customer work now exclude only
+the older shops we never billed — `third_party AND kind = 'lead'`
+(`billedOnlyElsewhere`, `lib/third-party-customer-rules.ts`): monthly targets
+(`TARGETABLE_CUSTOMER_SQL` and `setTarget`), the order WhatsApp templates and
+their automation, the owner's health bands, the command centre. The Call Log's
+prospect suppression (`queue.ts`) still keys on the mark alone — it only stops
+cold "first order" calls, and a third-party customer still gets every other
+reason. Those older `kind = 'lead'` third-party shops behave exactly as before.
+
+**"Parent customer" is the one word.** The arrangement is still
+`customer_distributors` (shop = `customer_id`, parent = `distributor_customer_id`);
+the Delivery panel reads "Parent customers" on a third party and "Third
+parties" on a parent, so every screen names the relationship the same way.
+
+**Customers › Third Parties** (`crm.third-parties`, `/crm/third-parties`) is the
+parent-first view: pick any active direct customer, see everyone under it, add
+a NEW one through New lead with the parent preset (`?type=third_party&parent=`),
+or LINK an existing customer (`linkCustomersAsThirdParty`) — nothing is created,
+the account gains the mark and a link and keeps its orders, bills, seats and
+targets. `linkRefusal` is the one rule the dialog draws and the action refuses
+on. Removing a link is the live `crm-distributor-link` impact dialog.
+
+**Third-party leads from before** are listed on that screen and moved across
+by `moveOlderThirdPartyLeads`: `kind = 'customer'`, marked, under the parent
+named at intake or picked now. Their stage history stays.
+
+**An order is billed to the parent customer by default.** On a third-party
+customer the call panel's order step draws "Bill to" (its recorded parents,
+primary first, or the shop itself) and sends `billingCustomerId` +
+`deliveryCustomerId`, which `interaction-service` has always accepted. The
+billing party is scope-checked like any other write.
+
+**The nightly identity check no longer reports a customer carrying the mark** —
+that is the model now. It reports a third-party CUSTOMER with no parent
+customer instead (`thirdPartyWithoutParent`).

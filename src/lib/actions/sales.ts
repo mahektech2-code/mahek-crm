@@ -1,7 +1,9 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { monthLabel } from "@/lib/format";
+import { money, monthLabel } from "@/lib/format";
+import { tourSpan } from "@/lib/tour-runs";
+import { tourLastDaySql, tourStateSql } from "@/lib/services/tour-service";
 import { monthDuePaise } from "@/lib/services/expense-ledger-service";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -32,6 +34,7 @@ import {
   mbosHolidays,
   mbosHolidayAssignments,
   mbosLeaveRequests,
+  mbosTours,
   mbosUserTerritories,
   mbosJourneyPlans,
   mbosJourneyStops,
@@ -103,7 +106,8 @@ import { refreshDayMoney, repriceDay, rescoreLeg } from "@/lib/services/expense-
 import { ensureDay } from "@/lib/services/expense-service";
 import { writeHometowns } from "@/lib/services/hometown-service";
 import { ADMIN } from "@/lib/admin-routes";
-import { notifyUsers, type NotifyEntry } from "../notify";
+import { notifyEvent } from "../notify-event";
+import type { EventKey, SlotOf } from "../notification-events";
 import { announce } from "@/lib/services/announcement-service";
 import { mirrorToHrms, removeEverywhere } from "@/lib/services/holiday-calendar";
 import { confirmImpact } from "@/lib/impact/registry";
@@ -327,8 +331,21 @@ function refresh() {
  * the href points at MBOS's own approvals screen rather than at a MahekOne
  * route he cannot open.
  */
-async function tell(userId: string, title: string, body: string, mbosHref: string | null, href?: string) {
-  /* The row and the push are one act, and `notifyUsers` is where that act
+async function tell<K extends EventKey>(
+  e: {
+    key: K;
+    slot: SlotOf<K>;
+    actorId: string | null;
+    /** What anybody a rule adds is told: the same news, not addressed to them. */
+    about: { title: string; body: string };
+  },
+  userId: string,
+  title: string,
+  body: string,
+  mbosHref: string | null,
+  href?: string,
+) {
+  /* The row and the push are one act, and `notifyEvent` is where that act
      lives now — this function used to do its own device lookup, which is
      exactly the copy fourteen other callers never made.
 
@@ -337,7 +354,12 @@ async function tell(userId: string, title: string, body: string, mbosHref: strin
      route for Tuesday" both opened the handset's list of records the office
      REFUSED — a screen that by construction cannot contain either. Null is the
      honest default and falls through to `/notifications`. */
-  await notifyUsers([{ userId, title, body, href: href ?? null, mbosHref: mbosHref ?? "/notifications" } as NotifyEntry]).catch(() => {});
+  const where = href ? { href, mbosHref: mbosHref ?? "/notifications" } : { href: null, mbosHref: mbosHref ?? "/notifications" };
+  await notifyEvent(e.key, {
+    message: { ...e.about, ...where },
+    to: { [e.slot]: { userId, title, body, ...where } } as never,
+    actorId: e.actorId,
+  }).catch(() => {});
 }
 
 /**
@@ -349,8 +371,10 @@ async function tell(userId: string, title: string, body: string, mbosHref: strin
  * truth: it is theirs, and it will show once an area is set.
  */
 async function notifyNewOwner(
-  to: { id: string; place: OwnerPlace; noArea: boolean },
-  n: { id: string | null; title: string; body: string; handsetHref: string },
+  to: { id: string; name: string; place: OwnerPlace; noArea: boolean },
+  n: { id: string | null; title: string; body: string; handsetHref: string; about: { title: string; body: string } },
+  actorId: string,
+  previousOwners: { userId: string; title: string; body: string }[] = [],
 ) {
   const where =
     to.place === "handset"
@@ -360,16 +384,22 @@ async function notifyNewOwner(
       : to.place === "crm"
         ? " It is in your All Leads."
         : " It is on your Calling desk.";
-  await notifyUsers([
-    {
-      userId: to.id,
-      title: n.title,
-      body: `${n.body}${where}`,
-      ...(to.place === "handset"
-        ? { mbosHref: n.handsetHref }
-        : { href: n.id ? `/crm/leads/${n.id}` : "/crm/leads" }),
+  const href = n.id ? `/crm/leads/${n.id}` : "/crm/leads";
+  /* Whoever lost the work is told in the same event, so a rule added to a
+     reassignment reaches people once, not once per side of it. */
+  await notifyEvent("sales.lead.reassigned", {
+    message: { ...n.about, href },
+    to: {
+      newOwner: {
+        userId: to.id,
+        title: n.title,
+        body: `${n.body}${where}`,
+        ...(to.place === "handset" ? { mbosHref: n.handsetHref } : { href }),
+      },
+      previousOwner: previousOwners.map((p) => ({ ...p, href, mbosHref: "/notifications" })),
     },
-  ]).catch(() => {});
+    actorId,
+  }).catch(() => {});
 }
 
 /** The handset screen an approval's decision is about. */
@@ -472,8 +502,13 @@ export async function decideApproval(input: {
       attendance_regularisation: "sales.attendance",
       territory: "sales.territory",
     };
+    /* A tour is ALSO the Journeys screen's: it is reviewed there, against the
+       days he planned, by whoever plans them. */
+    const alsoOwning: Record<string, string[]> = { tour: ["sales.journeys"] };
     await requireSalesAccess({
-      modules: owning[approval.type] ? ["sales.approvals", owning[approval.type]] : ["sales.approvals"],
+      modules: owning[approval.type]
+        ? ["sales.approvals", owning[approval.type], ...(alsoOwning[approval.type] ?? [])]
+        : ["sales.approvals"],
       manager: true,
     });
 
@@ -612,6 +647,12 @@ export async function decideApproval(input: {
           : "approved in part";
 
     await tell(
+      {
+        key: "sales.request.decided",
+        slot: "requester",
+        actorId: user.id,
+        about: { title: `A ${approval.type.replace(/_/g, " ")} request was ${words}`, body: note || `${user.name} ${words} it.` },
+      },
       approval.requestedByUserId,
       `Your ${approval.type.replace(/_/g, " ")} request was ${words}`,
       note || `${user.name} ${words} it.`,
@@ -870,6 +911,12 @@ export async function addExpenseFor(
     } else {
       const rupees = `₹${(p.amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
       await tell(
+        {
+          key: "sales.expense.entered",
+          slot: "person",
+          actorId: user.id,
+          about: { title: "An expense was added on somebody's behalf", body: `${user.name} added ${rupees} for ${p.day}. It is waiting for approval.` },
+        },
         p.userId,
         "An expense was added for you",
         `${user.name} added ${rupees} for ${p.day} on your behalf. It is waiting for approval.`,
@@ -1001,7 +1048,15 @@ export async function editEnteredExpense(
       afterState: { userId: before.userId, ...p } as never,
     });
     const rupees = `₹${(p.amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-    await tell(before.userId, "An expense entered for you was corrected", `${user.name} corrected it to ${rupees} for ${p.day}. It is still waiting for approval.`, "/expenses");
+    await tell(
+      {
+        key: "sales.expense.corrected",
+        slot: "person",
+        actorId: user.id,
+        about: { title: "An expense entered by the office was corrected", body: `${user.name} corrected it to ${rupees} for ${p.day}. It is still waiting for approval.` },
+      },
+      before.userId,
+      "An expense entered for you was corrected", `${user.name} corrected it to ${rupees} for ${p.day}. It is still waiting for approval.`, "/expenses");
     try {
       revalidatePath("/sales/expenses");
     } catch {
@@ -1065,7 +1120,15 @@ export async function deleteEnteredExpense(expenseId: string, reason: string): P
     });
     await refreshDayMoney(line.userId, line.expenseDate).catch(() => {});
     const rupees = `₹${(Number(line.amountPaise) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-    await tell(line.userId, "An expense entered for you was taken off", `${user.name} took off the ${rupees} entered for ${line.expenseDate}: ${why}`, "/expenses");
+    await tell(
+      {
+        key: "sales.expense.removed",
+        slot: "person",
+        actorId: user.id,
+        about: { title: "An expense entered by the office was taken off", body: `${user.name} took off the ${rupees} entered for ${line.expenseDate}: ${why}` },
+      },
+      line.userId,
+      "An expense entered for you was taken off", `${user.name} took off the ${rupees} entered for ${line.expenseDate}: ${why}`, "/expenses");
     try {
       revalidatePath("/sales/expenses");
     } catch {
@@ -1157,6 +1220,15 @@ export async function recordExpensePayout(input: z.input<typeof payoutSchema>): 
     });
     const rupees = `₹${(p.amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
     await tell(
+      {
+        key: "sales.expense.reimbursed",
+        slot: "person",
+        actorId: user.id,
+        about: {
+          title: "Expenses reimbursed",
+          body: `${rupees} was paid against expenses${p.mode ? ` by ${p.mode.toLowerCase()}` : ""}${p.reference ? ` (ref ${p.reference})` : ""}.`,
+        },
+      },
       p.userId,
       "Expenses reimbursed",
       `${rupees} was paid to you against your expenses${p.mode ? ` by ${p.mode.toLowerCase()}` : ""}${p.reference ? ` (ref ${p.reference})` : ""}.`,
@@ -1485,6 +1557,15 @@ export async function saveJourneyPeriod(input: {
         ? input.days[0].planDate
         : `${input.days[0].planDate} to ${input.days[input.days.length - 1].planDate}`;
     await tell(
+      {
+        key: "sales.route.planned",
+        slot: "salesman",
+        actorId: user.id,
+        about: {
+          title: `${salesman.name}'s route for ${span}`,
+          body: `${user.name} planned ${saved === 1 ? "a day" : `${saved} days`}${cleared ? ` and cleared ${cleared}` : ""}.`,
+        },
+      },
       input.salesmanId,
       `Your route for ${span}`,
       `${user.name} planned ${saved === 1 ? "a day" : `${saved} days`}${
@@ -1750,6 +1831,17 @@ export async function editJourneyDayStops(input: {
     const counted = `${result.added.length} added, ${result.removed.length} removed`;
     const citiesOnly = !result.added.length && !result.removed.length && dayCities.city;
     await tell(
+      {
+        key: "sales.route.planned",
+        slot: "salesman",
+        actorId: user.id,
+        about: {
+          title: `${salesman.name}'s route for ${input.planDate}`,
+          body: citiesOnly
+            ? `${user.name} set the cities: ${citiesInWords(normaliseCities(input.city, input.cities))}.`
+            : `${user.name} changed the shops: ${counted}.`,
+        },
+      },
       input.salesmanId,
       `Your route for ${input.planDate}`,
       citiesOnly
@@ -1902,6 +1994,12 @@ export async function proposeJourneyDays(input: {
 
     if (proposed) {
       await tell(
+        {
+          key: "sales.route.proposed",
+          slot: "salesman",
+          actorId: user.id,
+          about: { title: `${plural(proposed, "day")} proposed for ${salesman.name}`, body: `${user.name} has proposed where ${salesman.name} works.` },
+        },
         input.salesmanId,
         `${plural(proposed, "day")} proposed for you`,
         `${user.name} has proposed where you work. Open your plan to agree, or say why a day will not work and what you want instead.` +
@@ -1921,6 +2019,163 @@ export async function proposeJourneyDays(input: {
         ? `Proposed ${plural(proposed, "day")}. ${plural(leftAlone.length, "day")} left alone — already agreed or picked.`
         : `Proposed ${plural(proposed, "day")}.`,
     );
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/* ══════════════════════════════════════════════════════ outstation tours */
+
+const tourDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const proposeTourSchema = z.object({
+  salesmanId: z.string().min(1),
+  startDate: tourDate,
+  endDate: tourDate,
+  cities: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
+  nights: z.array(z.object({ date: tourDate, city: z.string().trim().min(1).max(120) })).max(31).default([]),
+  travelMode: z.string().trim().max(60).nullish(),
+  advancePaise: z.number().int().nonnegative().max(100_000_000).nullish(),
+});
+
+/**
+ * THE OFFICE PROPOSES A RUN OF AWAY DAYS AS ONE TOUR, and it is approved as it
+ * is made.
+ *
+ * The Journeys screen reads two or more consecutive days outside his
+ * hometowns off the saved plan and offers this. The proposer IS the approver:
+ * the tour and an approval row in state `approved` are written together, with
+ * the approval `requested_by` the SALESMAN — so the handset's approvals channel
+ * carries the verdict to his phone exactly as it carries one he asked for, and
+ * `myTours` carries the tour (`proposed_by_id` says whose idea it was). From
+ * then on the days are outstation days: his day may stay open past midnight
+ * and away from base is expected. docs/agents/app-ids-and-journeys.md.
+ */
+export async function proposeTour(input: {
+  salesmanId: string;
+  startDate: string;
+  endDate: string;
+  cities: string[];
+  nights?: Array<{ date: string; city: string }>;
+  travelMode?: string | null;
+  advancePaise?: number | null;
+}): Promise<Result<{ tourId: string; approvalId: string }>> {
+  try {
+    const user = await requireSalesAccess(SALES_MANAGER("sales.journeys"));
+    const parsed = proposeTourSchema.safeParse(input);
+    if (!parsed.success) {
+      return err("Name the dates and at least one city for the tour.", "validation");
+    }
+    const p = parsed.data;
+    if (await salesmanOutsideScope(p.salesmanId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    if (p.salesmanId === user.id) {
+      return err("A tour of your own is asked for from the handset, and somebody else approves it.", "not_permitted");
+    }
+    if (p.endDate < p.startDate) return err("That tour ends before it starts.", "validation");
+    const span = tourSpan(p.startDate, p.endDate);
+    if (span.days > MAX_PLAN_DAYS) {
+      return err(`A tour covers up to ${MAX_PLAN_DAYS} days at a time.`, "validation");
+    }
+
+    const [salesman] = await db
+      .select({ id: users.id, name: users.name, active: users.active })
+      .from(users)
+      .where(eq(users.id, p.salesmanId))
+      .limit(1);
+    if (!salesman) return err("That salesman is not on MahekOne.", "not_found");
+    if (!salesman.active) return err(`${salesman.name}'s account is closed.`, "validation");
+
+    /* One tour at a time on a day. A refused one is not a tour. */
+    const overlapping = await db.execute<{ id: string }>(sql`
+      select t.id from mbos_tours t
+       where t.user_id = ${p.salesmanId}
+         and t.start_date <= ${p.endDate}::date
+         and ${tourLastDaySql("t")} >= ${p.startDate}::date
+         and coalesce(${tourStateSql(sql`t.id`)}, 'pending') <> 'rejected'
+       limit 1
+    `);
+    if ((overlapping as unknown as unknown[]).length) {
+      return err(
+        `${salesman.name} already has a tour on some of these days. Review that one rather than proposing a second.`,
+        "conflict",
+      );
+    }
+
+    const tourId = gen("mbos_tour");
+    const approvalId = gen("mbos_approval");
+    const nights = p.nights.filter((n) => n.date >= p.startDate && n.date < p.endDate);
+    const advance = p.advancePaise ?? null;
+    const now = new Date();
+
+    await db.transaction(async (tx) => {
+      await tx.insert(mbosTours).values({
+        id: tourId,
+        userId: p.salesmanId,
+        startDate: p.startDate,
+        endDate: p.endDate,
+        cities: p.cities,
+        purpose: "Proposed from the office",
+        estimatedCostPaise: advance,
+        nights,
+        travelMode: p.travelMode?.trim() || null,
+        proposedById: user.id,
+        createdById: user.id,
+        updatedById: user.id,
+      });
+      await tx.insert(mbosApprovals).values({
+        id: approvalId,
+        type: "tour",
+        requestedByUserId: p.salesmanId,
+        subjectType: "tour",
+        subjectId: tourId,
+        reason: "Proposed from the office as an outstation tour.",
+        requestedAt: now,
+        approverUserId: user.id,
+        state: "approved",
+        decidedAt: now,
+        approvedAmountPaise: advance,
+        createdById: user.id,
+        updatedById: user.id,
+      });
+      await tx.insert(auditLog).values({
+        id: gen("aud"),
+        actorId: user.id,
+        action: "mbos.tour.propose",
+        entityType: "mbos_tour",
+        entityId: tourId,
+        afterState: {
+          salesman: salesman.name,
+          from: p.startDate,
+          to: p.endDate,
+          cities: p.cities,
+          nights: nights.length,
+          advancePaise: advance,
+          approvalId,
+        } as never,
+      });
+    });
+
+    const route = p.cities.join(" → ");
+    await tell(
+      {
+        key: "sales.tour.set",
+        slot: "salesman",
+        actorId: user.id,
+        about: {
+          title: `An outstation tour for ${salesman.name}`,
+          body: `${user.name} has set ${p.startDate} to ${p.endDate} as a tour: ${route}, ${plural(span.days, "day")} and ${plural(span.nights, "night")}.` + (advance ? ` Advance ${money(advance)}.` : ""),
+        },
+      },
+      p.salesmanId,
+      "An outstation tour for you",
+      `${user.name} has set ${p.startDate} to ${p.endDate} as a tour: ${route}, ${plural(span.days, "day")} and ${plural(span.nights, "night")}.` +
+        (advance ? ` Advance ${money(advance)}.` : "") +
+        " Your day may stay open overnight on these days.",
+      "/journeys",
+      "/sales/journeys",
+    );
+
+    refresh();
+    return ok({ tourId, approvalId }, `Proposed as a tour — ${route}.`);
   } catch (e) {
     return fromThrown(e);
   }
@@ -2015,6 +2270,15 @@ export async function answerRefusal(input: {
     });
 
     await tell(
+      {
+        key: "sales.route.objection_answered",
+        slot: "salesman",
+        actorId: user.id,
+        about: {
+          title: input.take === "counter" ? `${plan.planDate} is agreed — ${said}` : `${plan.planDate} proposed again — ${said}`,
+          body: input.take === "counter" ? `${user.name} took the salesman's suggestion.` : `${user.name} has proposed ${said} instead.`,
+        },
+      },
       plan.userId,
       input.take === "counter"
         ? `${plan.planDate} is agreed — ${said}`
@@ -2185,15 +2449,19 @@ export async function saveHoliday(input: HolidayInput): Promise<Result<{ id: str
     const day = await today();
     if (input.notify !== false && input.onDate >= day) {
       const newly = reaches.filter((r) => !reachedBefore.has(r.id));
-      await notifyUsers(
-        newly.map((r) => ({
-          userId: r.id,
-          title: `Holiday: ${name}`,
-          body: `${shortDay(input.onDate)} is a holiday for you${note ? ` — ${note}` : ""}. No punch-in is expected that day.`,
-          kind: "info" as const,
-          mbosHref: "/notifications",
-        })),
-      );
+      await notifyEvent("sales.holiday.declared", {
+        message: { title: `Holiday: ${name}`, body: `${shortDay(input.onDate)} is a holiday in the field${note ? ` — ${note}` : ""}.`, kind: "info", mbosHref: "/notifications" },
+        to: {
+          audience: newly.map((r) => ({
+            userId: r.id,
+            title: `Holiday: ${name}`,
+            body: `${shortDay(input.onDate)} is a holiday for you${note ? ` — ${note}` : ""}. No punch-in is expected that day.`,
+            kind: "info" as const,
+            mbosHref: "/notifications",
+          })),
+        },
+        actorId: user.id,
+      });
     }
 
     refresh();
@@ -2255,18 +2523,30 @@ export async function setHolidayPerson(input: {
     });
 
     if (h.onDate >= (await today()) && input.mode !== "clear")
-      await notifyUsers([
-        {
-          userId: person.id,
-          title: input.mode === "include" ? `Holiday: ${h.name}` : `${h.name} is a working day for you`,
+      await notifyEvent("sales.holiday.person_changed", {
+        message: {
+          title: input.mode === "include" ? `${h.name} given to ${person.name}` : `${h.name} taken from ${person.name}`,
           body:
             input.mode === "include"
-              ? `${shortDay(h.onDate)} is a holiday for you${reason ? ` — ${reason}` : ""}.`
-              : `${shortDay(h.onDate)} is not a holiday for you: ${reason}. Punch in as usual.`,
+              ? `${shortDay(h.onDate)} is a holiday for ${person.name}${reason ? ` — ${reason}` : ""}.`
+              : `${shortDay(h.onDate)} is a working day for ${person.name}: ${reason}.`,
           kind: input.mode === "include" ? "info" : "warn",
           mbosHref: "/notifications",
         },
-      ]);
+        to: {
+          person: {
+            userId: person.id,
+            title: input.mode === "include" ? `Holiday: ${h.name}` : `${h.name} is a working day for you`,
+            body:
+              input.mode === "include"
+                ? `${shortDay(h.onDate)} is a holiday for you${reason ? ` — ${reason}` : ""}.`
+                : `${shortDay(h.onDate)} is not a holiday for you: ${reason}. Punch in as usual.`,
+            kind: input.mode === "include" ? "info" : "warn",
+            mbosHref: "/notifications",
+          },
+        },
+        actorId: user.id,
+      });
 
     refresh();
     return okVoid(
@@ -2805,6 +3085,14 @@ export async function setSalesmanTerritories(input: {
        * about territory.
        */
       await tell(
+        {
+          key: "sales.territory.changed",
+          slot: "salesman",
+          actorId: user.id,
+          about: wanted.length
+            ? { title: `Where ${person.name} works has changed`, body: `The handset now shows customers in ${wanted.map(territoryName).join(", ")}.` }
+            : { title: `${person.name}'s handset has no area set`, body: "The customer list on the handset is empty until the office sets one." },
+        },
         input.salesmanId,
         wanted.length ? "Where you work has changed" : "Your handset has no area set",
         wanted.length
@@ -3045,6 +3333,14 @@ export async function setManagerTerritories(input: {
     /* Their console changes under them, and nobody likes finding that out by
      * noticing figures have moved. */
     await tell(
+      {
+        key: "sales.manager_regions.changed",
+        slot: "manager",
+        actorId: user.id,
+        about: wanted.length
+          ? { title: `${manager.name}'s patch has changed`, body: `${user.name} set the regions to ${wanted.join(", ")}.` }
+          : { title: `${manager.name} now covers all of India`, body: `${user.name} removed the regional limits.` },
+      },
       input.managerId,
       wanted.length ? "Your patch has changed" : "You now cover all of India",
       wanted.length
@@ -3267,21 +3563,18 @@ export async function reassignLead(input: {
     });
     const notice = realignNotice(realigned);
 
-    await notifyNewOwner(salesman, {
-      id: input.leadId,
-      title: `${leadLabel(lead)} is now yours`,
-      body: `${user.name} assigned you this lead${lead.city ? ` in ${lead.city}` : ""}.`,
-      handsetHref: `/lead?id=${encodeURIComponent(input.leadId)}`,
-    });
-    if (previousOwner) {
-      await tell(
-        previousOwner.id,
-        `${leadLabel(lead)} was moved`,
-        `${user.name} reassigned it to ${salesman.name}.`,
-        null,
-        `/crm/leads/${input.leadId}`,
-      );
-    }
+    await notifyNewOwner(
+      salesman,
+      {
+        id: input.leadId,
+        title: `${leadLabel(lead)} is now yours`,
+        body: `${user.name} assigned you this lead${lead.city ? ` in ${lead.city}` : ""}.`,
+        handsetHref: `/lead?id=${encodeURIComponent(input.leadId)}`,
+        about: { title: `${leadLabel(lead)} reassigned`, body: `${user.name} reassigned it to ${salesman.name}.` },
+      },
+      user.id,
+      previousOwner ? [{ userId: previousOwner.id, title: `${leadLabel(lead)} was moved`, body: `${user.name} reassigned it to ${salesman.name}.` }] : [],
+    );
 
     refresh();
     const done = `${leadLabel(lead)} reassigned to ${salesman.name}.${placeSentence(salesman.name, salesman.place, salesman.noArea)}`;
@@ -3450,6 +3743,12 @@ export async function chaseLeadOwner(input: {
 
     const note = input.note?.trim();
     await tell(
+      {
+        key: "sales.lead.chased",
+        slot: "owner",
+        actorId: user.id,
+        about: { title: `Chase — ${leadLabel(lead)}`, body: note || `${user.name} asked for a follow-up on ${leadLabel(lead)}.` },
+      },
       lead.ownerId,
       `Chase — ${leadLabel(lead)}`,
       note || `${user.name} asked you to follow up on ${leadLabel(lead)}.`,
@@ -3522,6 +3821,12 @@ export async function archiveLead(
      * not just that it happened. */
     if (lead.ownerId) {
       await tell(
+        {
+          key: "sales.lead.archived",
+          slot: "owner",
+          actorId: user.id,
+          about: { title: `${leadLabel(lead)} was archived`, body: `${user.name} filed it away — ${reason}` },
+        },
         lead.ownerId,
         `${leadLabel(lead)} was archived`,
         `${user.name} filed it away — ${reason}`,
@@ -3803,27 +4108,27 @@ export async function bulkReassignLeads(input: {
     }
 
     if (moved.length) {
-      await notifyNewOwner(salesman, {
-        id: null,
-        title: `${plural(moved.length, "lead")} ${moved.length === 1 ? "is" : "are"} now yours`,
-        body: `${user.name} assigned them to you.`,
-        handsetHref: "/leads",
-      });
-
       /* One message per person who lost work, not one per lead. */
       const lost = new Map<string, number>();
       for (const l of moved) {
         if (l.ownerId) lost.set(l.ownerId, (lost.get(l.ownerId) ?? 0) + 1);
       }
-      for (const [ownerId, n] of lost) {
-        await tell(
-          ownerId,
-          `${plural(n, "lead")} moved`,
-          `${user.name} reassigned ${n === 1 ? "it" : "them"} to ${salesman.name}.`,
-          null,
-          "/crm/leads",
-        );
-      }
+      await notifyNewOwner(
+        salesman,
+        {
+          id: null,
+          title: `${plural(moved.length, "lead")} ${moved.length === 1 ? "is" : "are"} now yours`,
+          body: `${user.name} assigned them to you.`,
+          handsetHref: "/leads",
+          about: { title: `${plural(moved.length, "lead")} reassigned`, body: `${user.name} reassigned them to ${salesman.name}.` },
+        },
+        user.id,
+        [...lost].map(([ownerId, n]) => ({
+          userId: ownerId,
+          title: `${plural(n, "lead")} moved`,
+          body: `${user.name} reassigned ${n === 1 ? "it" : "them"} to ${salesman.name}.`,
+        })),
+      );
     }
 
     refresh();
@@ -3898,6 +4203,12 @@ export async function bulkArchiveLeads(
       }
       for (const [ownerId, n] of byOwner) {
         await tell(
+          {
+            key: "sales.lead.archived",
+            slot: "owner",
+            actorId: user.id,
+            about: { title: `${plural(n, "lead")} archived`, body: `${user.name} filed ${n === 1 ? "it" : "them"} away — ${reason}` },
+          },
           ownerId,
           `${plural(n, "lead")} archived`,
           `${user.name} filed ${n === 1 ? "it" : "them"} away — ${reason}`,
@@ -4003,6 +4314,12 @@ export async function bulkChaseLeadOwners(input: {
       const names = held.slice(0, 5).map(leadLabel).join(", ");
       const more = held.length > 5 ? ` and ${held.length - 5} more` : "";
       await tell(
+        {
+          key: "sales.lead.chased",
+          slot: "owner",
+          actorId: user.id,
+          about: { title: `Chase — ${plural(held.length, "lead")}`, body: note || `${user.name} asked for a follow-up on ${names}${more}.` },
+        },
         ownerId,
         `Chase — ${plural(held.length, "lead")}`,
         note || `${user.name} asked you to follow up on ${names}${more}.`,
@@ -4243,7 +4560,13 @@ export async function askAboutVisit(input: {
       afterState: { question } as never,
     });
 
-    await tell(visit.salesmanId, "A question about a visit", `${user.name} asked: ${question}`, null);
+    await tell(
+      { key: "sales.visit.questioned", slot: "salesman", actorId: user.id, about: { title: "A question about a visit", body: `${user.name} asked: ${question}` } },
+      visit.salesmanId,
+      "A question about a visit",
+      `${user.name} asked: ${question}`,
+      null,
+    );
 
     refresh();
     return okVoid("Asked. It reaches their handset on the next sync.");
@@ -4491,16 +4814,20 @@ async function applyTagChange(
  * people learn to ignore. A tag is somebody deciding THIS person needs THIS
  * file, which is worth saying. Never fails the write it follows.
  */
-async function tellTagged(userIds: readonly string[], title: string) {
+async function tellTagged(userIds: readonly string[], title: string, actorId: string) {
   if (!userIds.length) return;
-  await notifyUsers(
-    userIds.map((userId) => ({
-      userId,
-      title: "A document was shared with you",
-      body: `${title} is in your Documents. It downloads on your next sync.`,
-      mbosHref: "/docs",
-    })),
-  ).catch(() => {});
+  await notifyEvent("sales.document.shared", {
+    message: { title: "A document was shared", body: `${title} is in the handset's Documents for the people it was tagged to.`, mbosHref: "/docs" },
+    to: {
+      tagged: userIds.map((userId) => ({
+        userId,
+        title: "A document was shared with you",
+        body: `${title} is in your Documents. It downloads on your next sync.`,
+        mbosHref: "/docs",
+      })),
+    },
+    actorId,
+  }).catch(() => {});
 }
 
 function checkTitle(raw: string): Result<string> {
@@ -4588,7 +4915,7 @@ export async function publishDocument(input: {
       afterState: { title, category: input.category, visibleToUserIds: people.data } as never,
     });
 
-    await tellTagged(people.data, title);
+    await tellTagged(people.data, title, user.id);
 
     refresh();
     return ok(
@@ -4653,7 +4980,7 @@ export async function setDocumentPeople(input: {
       afterState: { visibleToUserIds: people.data } as never,
     });
 
-    if (people.data.length) await tellTagged(gained, doc.title);
+    if (people.data.length) await tellTagged(gained, doc.title, user.id);
 
     refresh();
     return okVoid(
@@ -5161,6 +5488,12 @@ export async function createTask(input: {
     });
 
     await tell(
+      {
+        key: "sales.task.assigned",
+        slot: "assignee",
+        actorId: user.id,
+        about: { title: `A task was assigned to ${assignee.name}`, body: `${user.name}: ${title} — due ${input.dueDate}` },
+      },
       input.assignedToUserId,
       "A task was assigned to you",
       `${user.name}: ${title} — due ${input.dueDate}`,
@@ -5465,6 +5798,15 @@ export async function assignTaskCampaign(input: {
     const asks = form.filter((f) => f.type !== "info").length;
     for (const s of preview.salesmen) {
       await tell(
+        {
+          key: "sales.task.assigned",
+          slot: "assignee",
+          actorId: user.id,
+          about: {
+            title: s.count === 1 ? `A task was assigned to ${s.name}` : `${s.count} tasks were assigned to ${s.name}`,
+            body: `${user.name}: "${title}"${asks ? ` — ${plural(asks, "question")} to answer` : ""} — due ${input.dueDate}`,
+          },
+        },
         s.id,
         s.count === 1 ? "A task was assigned to you" : `${s.count} tasks were assigned to you`,
         `${user.name}: "${title}"${asks ? ` — ${plural(asks, "question")} to answer` : ""} — due ${input.dueDate}`,
@@ -5659,6 +6001,12 @@ export async function editTaskCampaign(input: {
       for (const a of affected) per.set(a.userId, (per.get(a.userId) ?? 0) + 1);
       for (const [userId, n] of per) {
         await tell(
+          {
+            key: "sales.task.due_moved",
+            slot: "assignee",
+            actorId: user.id,
+            about: { title: n === 1 ? "A task's due date moved" : `${n} tasks' due date moved`, body: `${user.name}: "${title}" is now due ${input.dueDate}` },
+          },
           userId,
           n === 1 ? "A task's due date moved" : `${n} tasks' due date moved`,
           `${user.name}: "${title}" is now due ${input.dueDate}`,
@@ -5700,6 +6048,12 @@ export async function remindTaskCampaign(campaignId: string): Promise<Result<{ r
     `)) as unknown as { userId: string; open: number }[];
     for (const r of rows) {
       await tell(
+        {
+          key: "sales.task.reminded",
+          slot: "assignee",
+          actorId: user.id,
+          about: { title: "Reminder sent: a task is waiting", body: `${user.name}: "${head.title}" — ${plural(Number(r.open), "task")} still open` },
+        },
         r.userId,
         "Reminder: a task is waiting on you",
         `${user.name}: "${head.title}" — ${plural(Number(r.open), "task")} still open`,
@@ -6046,18 +6400,27 @@ export async function reviewDayEvidence(input: {
               reportedKm !== null ? ` rather than the ${reportedKm.toLocaleString("en-IN")} km entered` : ""
             }, and the distance has been worked out again.`
           : "";
-      await notifyUsers([
-        {
-          userId: ownerId,
-          /* `warn` and not `warning`: the bell colours `warn` and `danger`,
-             and the several callers spelling it the other way are drawn as
-             ordinary notices. */
+      await notifyEvent("sales.proof.declined", {
+        message: {
           kind: "warn",
-          title: what,
-          body: `${day} — ${remark}${corrected}`,
+          title: ref.kind === "attendance_selfie" ? "An attendance photograph was not accepted" : "An odometer reading was not accepted",
+          body: `${day} — ${remark}`,
           mbosHref: "/notifications",
         },
-      ]);
+        to: {
+          person: {
+            userId: ownerId,
+            /* `warn` and not `warning`: the bell colours `warn` and `danger`,
+               and the several callers spelling it the other way are drawn as
+               ordinary notices. */
+            kind: "warn",
+            title: what,
+            body: `${day} — ${remark}${corrected}`,
+            mbosHref: "/notifications",
+          },
+        },
+        actorId: user.id,
+      });
     }
 
     refresh();

@@ -6,7 +6,7 @@ import { appAccess, olaKeyHealth, users } from "@/db/schema";
 import { readSecrets, type SecretName } from "@/lib/secrets";
 import { getConfig } from "@/lib/config/store";
 import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
-import { notifyUsers } from "@/lib/notify";
+import { notifyEvent } from "@/lib/notify-event";
 import {
   chooseOlaKey,
   classifyOlaAnswer,
@@ -327,8 +327,6 @@ async function announce(name: OlaKeyName, now: Date): Promise<void> {
       ),
     );
 
-  if (!admins.length) return;
-
   const title = chosen
     ? `Ola Maps key ${position} has run out`
     : "Every Ola Maps key has run out";
@@ -338,17 +336,17 @@ async function announce(name: OlaKeyName, now: Date): Promise<void> {
       } — ${left === 1 ? "the last one held" : `${left} keys are still available`}. It will be tried again after its cooldown, and again from the first of next month. Admin Console → Platform → Maps shows the pool.`
     : "Ola refused the last key held for quota, so the Live map, Territory's shop map and the handset's own map will draw no streets until a key is added or a quota resets. Admin Console → Platform → Maps shows the pool.";
 
-  await notifyUsers(
-    admins.map((a) => ({
-      userId: a.id,
+  await notifyEvent("platform.ola_key.exhausted", {
+    message: {
       title,
       body,
       /* `warn` rather than `warning`: the bell colours `warn` and `danger` and
          draws anything else as ordinary. */
       kind: chosen ? "warn" : "danger",
       href: ADMIN.integrations,
-    })),
-  );
+    },
+    to: { admins: admins.map((a) => a.id) },
+  });
 }
 
 export type LiveOlaKey = {
