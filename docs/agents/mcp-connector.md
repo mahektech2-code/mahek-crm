@@ -136,6 +136,29 @@ own temporary views built with `connectorTables()`, which drops
 `CONNECTOR_NEVER_TABLES` even for a manager whose modules would let Ask AI
 read them. `mcp-tools.test.ts` greps the tools for these names.
 
+## Explaining an answer, and reading the rule code
+
+Owner's call, 2026-12-15: documentation goes stale, so WHY is answered by the
+app itself, and by the code.
+
+- **`explain_call`, `explain_outstanding`, `explain_score`** (`tools/explain.ts`)
+  report what the engine decided — its own reason sentence, the points, the
+  bills — and never work a rule out again. Adding one for another feature: call
+  the service the screen calls; if the engine does not hand back its reason,
+  make the ENGINE return it rather than re-deriving it in the tool.
+- What an engine does not return is which settings it read. `REASON_SETTINGS`
+  and its neighbours in `explain.ts` say that, by key; a test fails a key the
+  registry lost. A new `QueueReasonKind` does not compile without an entry.
+- **`find_rules`, `read_rule`** give the source of the files named in
+  `rule-files.json`, whole, cut by `scripts/docs-index.mjs` into
+  `_generated/rules.json` at build — so it is always the code this deployment
+  runs. `adminOnly`: administrators of the ADMIN CONSOLE, nobody else.
+- `rule-files.json` is an allowlist. Pure rule files only; never sign-in,
+  secrets, the Locker, fraud checks, payroll, tracking or handset control (a
+  test refuses them). A new engine is not readable until somebody adds it.
+  Renaming or deleting a listed file fails the docs index, hence the build:
+  change the list in the same commit.
+
 ## Adding a tool
 
 1. `defineTool` in `src/lib/mcp/tools/<area>.ts`, add it to `tools/index.ts`.

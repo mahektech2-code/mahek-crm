@@ -220,6 +220,8 @@ const files = [
   // Who an event reaches: a slot switched off, people added, the access and active checks.
   "src/lib/notify-event.db.test.ts",
   "src/lib/mcp/access-live.db.test.ts",
+  // The connector's "why" answers are the app's own: list place, dues, score.
+  "src/lib/mcp/explain.db.test.ts",
   // A field document tagged to named salesmen: who gets it, who loses it, and
   // the file past a megabyte that the old server-action upload refused.
   "src/lib/document-tagging.test.ts",

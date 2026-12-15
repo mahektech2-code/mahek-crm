@@ -52,6 +52,8 @@ export type Tool<I = unknown> = {
    */
   modules: Partial<Record<AppId, readonly string[] | "app">>;
   write: boolean;
+  /** Only for somebody who is an administrator in the app it runs in. */
+  adminOnly?: boolean;
   /** A write that changes or closes something already there, rather than adding. */
   destructive?: boolean;
   input: z.ZodType<I>;

@@ -114,6 +114,10 @@ export function toolAccess(tools: readonly Tool[], s: AccessSnapshot, scopes: st
         continue;
       }
     }
+    if (tool.adminOnly && (!app || s.levels[app] !== "admin")) {
+      hidden.push({ tool, why: "is for administrators only" });
+      continue;
+    }
     if (tool.write) {
       if (!settings.writeTools.has(tool.name)) {
         hidden.push({ tool, why: "this change is not offered through assistants" });
