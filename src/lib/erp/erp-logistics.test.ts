@@ -12,6 +12,7 @@ import { placeOrder } from "./test-orders";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -27,6 +28,8 @@ import {
   erpCustomerProfiles,
   erpFgEntries,
   erpLrs,
+  erpFreightBillEvents,
+  erpFreightBills,
   erpOrders,
   erpProductPacking,
   erpRefValues,
@@ -620,6 +623,72 @@ describe("dispatch opens the transport record (§18)", () => {
     const input = { lrNo: "EX-1", billDate: day, transporter: "VRL", vehicleNo: "MH04 KL 2231", dispatchOn: day, amountPaise: 10000, orderIds: [vl.orderId] };
     assert.match(msg(await F.saveFreightBill(await as(admin), input)), /extra expense/, "the same freight is not billed twice");
     await db.update(erpOrderDetails).set({ extraExpensesPaise: null }).where(eq(erpOrderDetails.orderId, vl.orderId));
+  });
+
+  test("each trip line carries the sales invoice date, so a transport bill starts on it and never on today", async () => {
+    const [t] = await db.select().from(erpTransports);
+    const day = String(t.billDate);
+    const [vl] = await F.vehicleLines("MH04 KL 2231", day);
+    const [ordered] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    try {
+      await db.update(erpOrders).set({ invoiceDate: "2026-11-28" }).where(eq(erpOrders.id, vl.orderId));
+      const [dated] = await F.vehicleLines("MH04 KL 2231", day);
+      /* The date recorded at Bill it, and only where the transport record names the same sales bill. */
+      assert.equal(dated.invoiceDate, ordered.tallyBillNo ? "2026-11-28" : null);
+      await db.update(erpOrders).set({ invoiceDate: null }).where(eq(erpOrders.id, vl.orderId));
+      const [none] = await F.vehicleLines("MH04 KL 2231", day);
+      assert.equal(none.invoiceDate, null, "none recorded is none: the dispatch day is never put in its place");
+    } finally {
+      await db.update(erpOrders).set({ invoiceDate: ordered.invoiceDate }).where(eq(erpOrders.id, vl.orderId));
+    }
+  });
+
+  test("0418 puts an old pending bill, dated the day it was typed in, on its sales invoice date, and leaves every other bill alone", async () => {
+    await db.execute(sql`update erp_freight_bill_lines set live = false`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
+    await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
+    const [t] = await db.select().from(erpTransports);
+    const day = String(t.billDate);
+    const [vl] = await F.vehicleLines("MH04 KL 2231", day);
+    const [ordered] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    const sales = ordered.tallyBillNo ?? "MMI/TEST/1";
+    const fix = readFileSync("drizzle/0418_erp_freight_bill_date_is_invoice_date.sql", "utf8");
+    const bill = async (id: string) => (await db.select().from(erpFreightBills).where(eq(erpFreightBills.id, id)))[0];
+    const events = async (id: string) => (await db.select().from(erpFreightBillEvents).where(eq(erpFreightBillEvents.billId, id))).filter((e) => e.kind === "edited");
+    try {
+      await db.update(erpOrders).set({ tallyBillNo: sales, invoiceDate: "2026-11-28" }).where(eq(erpOrders.id, vl.orderId));
+      await db.update(erpTransports).set({ billNo: sales }).where(eq(erpTransports.id, t.id));
+      const saved = await F.saveFreightBill(await as(admin), { lrNo: "OLD-1", billDate: day, transporter: "VRL", vehicleNo: "MH04 KL 2231", dispatchOn: day, amountPaise: 10000, orderIds: [vl.orderId] });
+      assert.ok(saved.ok, msg(saved));
+      const id = saved.data.id;
+      await db.execute(sql`update erp_freight_bills set created_at = '2026-12-10 10:00:00+05:30' where id = ${id}`);
+
+      /* A date somebody chose, not the day the bill was typed in: left as it is. */
+      await db.execute(sql`update erp_freight_bills set bill_date = '2026-12-01' where id = ${id}`);
+      await db.execute(sql.raw(fix));
+      assert.equal(String((await bill(id)).billDate), "2026-12-01");
+
+      /* The old default, the day it was typed in: put on the sales invoice date, and the history says what it was. */
+      await db.execute(sql`update erp_freight_bills set bill_date = '2026-12-10' where id = ${id}`);
+      await db.execute(sql.raw(fix));
+      assert.equal(String((await bill(id)).billDate), "2026-11-28");
+      const [e] = await events(id);
+      assert.match(e.note ?? "", /28 Nov 2026.*10 Dec 2026/);
+
+      /* Run again: nothing matches now, so nothing is written twice. */
+      await db.execute(sql.raw(fix));
+      assert.equal((await events(id)).length, 1);
+
+      /* A bill already paid is a record of what was paid: its date is not rewritten. */
+      await db.execute(sql`update erp_freight_bills set bill_date = '2026-12-10', status = 'paid', paid_on = '2026-12-11', payment_mode = 'bank', paid_at = now() where id = ${id}`);
+      await db.execute(sql.raw(fix));
+      assert.equal(String((await bill(id)).billDate), "2026-12-10");
+    } finally {
+      await db.execute(sql`update erp_freight_bill_lines set live = false`);
+      await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
+      await db.update(erpOrders).set({ tallyBillNo: ordered.tallyBillNo, invoiceDate: ordered.invoiceDate }).where(eq(erpOrders.id, vl.orderId));
+      await db.update(erpTransports).set({ billNo: t.billNo }).where(eq(erpTransports.id, t.id));
+    }
   });
 
   test("the order sheet's Extra Expenses fill a blank, never a person's figure, and never a line already on a transport bill", async () => {
