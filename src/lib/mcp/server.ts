@@ -37,6 +37,7 @@ const SERVER_INFO = { name: "mahekone", title: "MahekOne", version: "1.0.0" };
 const INSTRUCTIONS = [
   "MahekOne is Mahek Marketing India's workspace: customers, calls, dues, orders, stock, tasks. Every tool runs as the signed-in person and sees only what they can see in the app.",
   "Start with `whoami` if you need to know who they are and what they hold. Find a customer with `find_customers` before asking for their details; tools take the ids it returns.",
+  "When somebody asks WHY — why a customer is or isn't on the call list, how dues or a score were worked out — use explain_call, explain_outstanding or explain_score and give the app's own reason. Do not work a rule out yourself from raw figures or SQL when one of these answers it.",
   "Never show an id to the person — use names. Ids are for passing between tools.",
   "Amounts are Indian rupees, already formatted unless a field ends in _paise (divide by 100). Dates are YYYY-MM-DD in India's day.",
   "If a read comes back narrowed to their own book or team, say so — never present it as the company's figure.",

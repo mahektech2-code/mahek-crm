@@ -45,6 +45,11 @@ const ROOT = process.cwd();
 const DOCS = join(ROOT, "src/docs");
 const OUT = join(DOCS, "_generated/index.json");
 const ASK_OUT = join(DOCS, "_generated/ask.json");
+/* The AI connector's rule reader (`lib/mcp/rule-code.ts`): the business rules
+   named in rule-files.json, whole, as THIS build runs them. Cut here for the
+   same reason as everything else — the runtime image carries no source. */
+const RULES = join(ROOT, "src/lib/mcp/rule-files.json");
+const RULES_OUT = join(DOCS, "_generated/rules.json");
 const verify = process.argv.includes("--verify");
 
 function walk(dir) {
@@ -238,6 +243,13 @@ for (const path of files) {
   }
 }
 
+const rules = [];
+for (const r of JSON.parse(readFileSync(RULES, "utf8"))) {
+  const at = join(ROOT, r.file);
+  if (!existsSync(at)) failures.push(`rule-files.json: ${r.file}: no such file`);
+  else rules.push({ ...r, code: readFileSync(at, "utf8") });
+}
+
 if (failures.length) {
   console.error("docs-index: the documentation names code that does not exist:\n  " + failures.join("\n  "));
   process.exit(1);
@@ -251,5 +263,6 @@ if (verify) {
   mkdirSync(dirname(OUT), { recursive: true });
   writeFileSync(OUT, next);
   writeFileSync(ASK_OUT, JSON.stringify({ sections: ask }) + "\n");
+  writeFileSync(RULES_OUT, JSON.stringify({ files: rules }) + "\n");
   console.log(`docs-index: wrote ${Object.keys(excerpts).length} excerpts, ${files.length} pages.`);
 }

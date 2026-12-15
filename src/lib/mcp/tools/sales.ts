@@ -22,17 +22,17 @@ import { capped, defineTool } from "../tool";
  * own figures, a manager their reports and themself, an admin everybody.
  * ------------------------------------------------------------------------- */
 
-const MONTH = /^\d{4}-\d{2}$/;
+export const MONTH = /^\d{4}-\d{2}$/;
 
 /** Whose figures this person may read: user ids, or null for everybody. */
-async function whose(): Promise<{ ids: string[] | null; label: "own" | "team" | "everybody" }> {
+export async function whose(): Promise<{ ids: string[] | null; label: "own" | "team" | "everybody" }> {
   const { scope } = await resolveScope();
   if (scope.kind === "all") return { ids: null, label: "everybody" };
   return { ids: scope.userIds, label: scope.kind === "own" ? "own" : "team" };
 }
 
-const pct = (bp: number | null | undefined) => (bp == null ? null : Math.round(bp) / 100);
-const litres = (ml: number) => Math.round(ml / 10) / 100;
+export const pct = (bp: number | null | undefined) => (bp == null ? null : Math.round(bp) / 100);
+export const litres = (ml: number) => Math.round(ml / 10) / 100;
 
 export const teamTargets = defineTool({
   name: "team_targets",
@@ -63,6 +63,7 @@ export const teamTargets = defineTool({
           const col = comp(r, "collection");
           const act = comp(r, "activity");
           return {
+            person_id: r.userId,
             person: r.userName,
             target_set: r.hasTarget,
             score_out_of_100: r.hasTarget ? pct(r.score.totalBp) : null,

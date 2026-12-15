@@ -7,6 +7,8 @@ import { CONNECTOR_NEVER_TABLES, TABLES, connectorTables } from "@/lib/team-ask/
 import { CRM_TABLES } from "@/lib/team-ask/crm-catalog";
 import type { Tool } from "./tool";
 import { getModule } from "@/lib/modules";
+import { defaultConfig } from "@/lib/config/registry";
+import { FOLLOW_UP_SETTINGS, HOLDING_SETTINGS, MIX_SETTINGS, REASON_SETTINGS, SCORE_SETTINGS, findRuleFiles, ruleLines, ruleSymbols, settingKeysIn, settingsUsed } from "./explain";
 import { detectUnusual } from "./unusual";
 import { countRows, maskLists, maskPhone, refusal, shouldMask, visibleTools, webAppsHeld, type AccessSnapshot, type McpSettings } from "./policy";
 
@@ -77,7 +79,7 @@ test("every write goes through an action the app's own button calls, and checks 
 });
 
 test("every customer read checks scope before it reads", () => {
-  for (const name of ["get_customer", "customer_statement", "customer_orders", "order_status"]) {
+  for (const name of ["get_customer", "customer_statement", "customer_orders", "order_status", "explain_call", "explain_outstanding"]) {
     const b = toolBlocks().find((x) => x.text.includes(`name: "${name}"`));
     assert.ok(b && /inScope\(/.test(b.text), name);
   }
@@ -99,6 +101,49 @@ test("every tool names the screens it mirrors, for every app it may run in, and 
       assert.ok(getModule(key[1]), `${name}: ${key[1]} is not a screen`);
     }
   }
+});
+
+test("the settings an explanation names are real settings", () => {
+  const config = defaultConfig();
+  const keys = [...Object.values(REASON_SETTINGS).flat(), ...HOLDING_SETTINGS, ...FOLLOW_UP_SETTINGS, ...SCORE_SETTINGS, ...MIX_SETTINGS];
+  for (const k of new Set(keys)) assert.equal(settingsUsed([k], config).length, 1, k);
+  assert.deepEqual(settingsUsed(["no.such"], config), []);
+});
+
+test("the rule code is for administrators of the Admin Console, and only the files on the list", () => {
+  for (const name of ["find_rules", "read_rule"]) {
+    const b = toolBlocks().find((x) => x.text.includes(`name: "${name}"`));
+    assert.ok(b && /adminOnly: true/.test(b.text) && /apps: \["admin"\]/.test(b.text), name);
+  }
+  const rules = [{ ...fake("read_rule", ["admin"], false, { admin: "app" }), adminOnly: true }];
+  const seen = (level: "associate" | "manager" | "admin") => visibleTools(rules, person({ held: ["admin"], levels: { admin: level }, open: {} }), "read", SETTINGS).length;
+  assert.deepEqual([seen("associate"), seen("manager"), seen("admin")], [0, 0, 1]);
+  /* An administrator of the CRM alone is not an administrator of the platform. */
+  assert.equal(visibleTools(rules, person({ levels: { crm: "admin" } }), "read", SETTINGS).length, 0);
+
+  const listed = JSON.parse(readFileSync(join(process.cwd(), "src/lib/mcp/rule-files.json"), "utf8")) as { file: string; about: string }[];
+  assert.equal(new Set(listed.map((f) => f.file)).size, listed.length, "a file twice");
+  for (const f of listed) {
+    assert.ok(!/(auth(?!ority)|secret|locker|vault|password|session|otp|fraud|key-pool|remote|trail|live-|home-time|dwell|payroll|\.test\.)/.test(f.file), `${f.file} must not be readable`);
+    /* A type taken from the schema is gone at runtime; a value is not. */
+    const code = readFileSync(join(process.cwd(), f.file), "utf8").replace(/^import type .*$/gm, "");
+    assert.ok(!/from "(@\/db"|server-only|[^"]*schema")/.test(code), `${f.file} is not a pure rule file`);
+  }
+});
+
+test("a rule file is found by what it is about, and read in parts that join up", () => {
+  const files = [
+    { file: "a/queue.ts", app: "CRM", about: "The Call Log: who to call today", code: 'export function buildQueue() {\n  return config["queue.quietDaysAfterOrder"];\n}\n' },
+    { file: "a/leave.ts", app: "HRMS", about: "Leave entitlement", code: "export const leaveLeft = 1;\n// call\n" },
+  ];
+  assert.equal(findRuleFiles(files, "why is a customer on the call log")[0].file.file, "a/queue.ts");
+  assert.equal(findRuleFiles(files, "leave")[0].file.file, "a/leave.ts");
+  assert.deepEqual(findRuleFiles(files, "zebra"), []);
+  assert.deepEqual(ruleSymbols(files[0].code), [{ name: "buildQueue", line: 1 }]);
+  assert.deepEqual(settingKeysIn(files[0].code), ["queue.quietDaysAfterOrder"]);
+  const one = ruleLines("a\nb\nc\n", 1, 2);
+  assert.deepEqual([one.text, one.next, one.total], ["a\nb", 3, 3]);
+  assert.equal(ruleLines("a\nb\nc\n", one.next!, 2).next, null);
 });
 
 const fake = (name: string, apps: Tool["apps"], write: boolean, modules: Tool["modules"] = {}): Tool => ({
