@@ -70,6 +70,8 @@ const files = [
   "src/lib/studio/inbox-template.integration.test.ts",
   // Sending an uploaded poster: past fifty, only the ticked, failures and unanswered sends, deactivated, and STOP.
   "src/lib/studio/forward-send.integration.test.ts",
+  // Product Sharing: the approved product_sharing template with each person's name and the product, every safeguard, Failed and delivered, and the plain forward unchanged.
+  "src/lib/studio/product-share.integration.test.ts",
   // The Locker: register scope, renewals that supersede, one reminder digest;
   // the vault's dual control, audit-before-plaintext, tamper and break-glass rules.
   "src/lib/locker/register.integration.test.ts",

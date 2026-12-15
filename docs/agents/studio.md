@@ -138,8 +138,9 @@ Every send also meets the CRM's contact safeguards in `gate()`: the founder's
 WhatsApp switch, a staff-number refusal, `whatsapp.contactsPerWeekLimit` counted
 across the CRM's `wa_messages` and the Studio's own sends, any record's do-not-contact
 or WhatsApp-DND on the number (in reach or not), and the 24-hour window. Outside
-the window a poster is refused — template sending is NOT built, and no template
-name is assumed. A bulk send of an uploaded poster answers every recipient (sent,
+the window a typed reply or a plain poster is refused; only an approved template goes
+then (a single poster from its page, `studio.inbox.posterTemplate*`, and Product
+Sharing below), and no template name is assumed except Product Sharing's own setting. A bulk send of an uploaded poster answers every recipient (sent,
 skipped, failed) live on screen and stores nothing per recipient. "Refresh from Kapso"
 answers only whether it ran, and runs at most once per `REFRESH_MIN_SECONDS`.
 The Org Chart design-approval routing (`approval-routing.ts`, setting
@@ -183,8 +184,7 @@ droplet the database host is the container, so a stray variable there changes
 nothing. `scripts/local-inbox-preview-posters.ts` makes a few real posters in a
 local database for the picker's real-poster path and refuses any other.
 
-**NOT BUILT YET, AND SAID SO ON THE SCREEN.** Starting a conversation (it
-needs an approved template), a preview of a customer's inbound photo, and a
+**NOT BUILT YET, AND SAID SO ON THE SCREEN.** Starting a conversation from the Inbox screen itself (a poster's page and Product Sharing start one through a template), a preview of a customer's inbound photo, and a
 link from an API send into My posters' forwarding history. Webhook events for
 messages written on the phone, and whether the Free plan includes webhooks,
 are unconfirmed until real conversations flow.
@@ -265,3 +265,50 @@ deleted). A record's own STOP is still `whatsapp_dnd`, changed in the CRM.
 
 **A CHAT WITH A DEACTIVATED CUSTOMER SENDS NOTHING**, typed replies included,
 unless a live record shares the number.
+
+## Product Sharing
+
+**PRODUCT SHARING IS A KIND OF FORWARD, SENT AS THE APPROVED `product_sharing`
+TEMPLATE.** `studio_forwards.kind` is `forward` (every older row) or
+`product_share` (`0407`), which also carries `product_id` and `product_name`
+(the name AS SENT, so a catalogue rename never rewrites history). It lives in
+Upload & Bulk Forward as a second mode (`/studio/forward?mode=product`), shown
+only to somebody holding `studio.inbox`, because the Inbox is what sends it; the
+upload route and `createProductShare` check that too. The template is Meta's and
+is never created, edited or re-approved from here: an IMAGE header and a fixed
+body in which `{{1}}` is the customer's name and `{{2}}` the product's. So a
+product share has NO caption — `startForward` stores an empty one whatever is
+typed — and nothing about the wording can be edited. The name and language are
+settings (`studio.productShare.template` = `product_sharing`,
+`…templateLanguage` = `en_US`); blank sends nothing.
+
+**WHAT FILLS THE TWO VALUES** (`domain/product-share.ts`, pure, tested).
+`{{1}}` is the contact person where the record names one, else the business,
+read from the record at SEND time. `{{2}}` is the catalogue product's name
+without its pack (`posterProductName`, the Studio's convention). WhatsApp refuses
+a whole template for an empty variable, a new line, a tab or more than four spaces
+in a row, so values are folded onto one line, cut at a word (60 / 100
+characters), and a person left with an empty one is SKIPPED with the reason —
+never sent "-" or a blank.
+
+**THE PICTURE** is uploaded, or taken from My posters (drawn then, as JPEG) or a
+picture uploaded before (copied, so the share keeps its own). The catalogue has
+no product images; none is invented. One way in: `forward-create.ts`
+(`storeForward`), shared with the plain upload.
+
+**EVERYTHING ELSE IS THE FORWARD'S OWN.** Who can be ticked, DND / do-not-contact /
+no-number / same-number rules, the per-person Sent / Skipped / Failed answer,
+"not confirmed" and `forwardSends`, cancel, and Kapso's later delivered / read /
+failed all work unchanged. The send goes through `sendProductShareTemplate`
+(`inbox-service.ts`), which reuses `dispatch` and `gate()`: the founder's switch,
+DND and STOP on the number, a staff number and the weekly limit still apply; only
+the 24-hour window is not asked, as for any approved template. A chat is
+started in the Inbox for someone who never wrote. Timeline rows are kind
+`product_info`. The manual "open the chat, attach, mark sent" route is hidden for
+a share — a template cannot be sent by hand, and marking it would be a claim
+nobody made. The plain forward is untouched. Each send still uploads the picture
+once per person, as the plain bulk send does.
+
+**LOCAL PREVIEW.** With `STUDIO_INBOX_PREVIEW=1` a product share "sends" into the
+in-memory sample chat (`previewTemplateSend`): nothing is sent or stored, and the
+run screen's per-person statuses, which are read from stored messages, stay empty.

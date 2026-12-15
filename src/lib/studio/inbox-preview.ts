@@ -198,6 +198,43 @@ export async function previewMarkRead(id: string) {
   if (c) c.unread = 0;
 }
 
+/**
+ * A Product Sharing template "sent" in the preview: a sample chat is found for the number, or made, and the message is
+ * added to it as the template would read — no 24-hour window asked, exactly as for a real template. Refused when the
+ * preview gate is closed. Nothing leaves this process and nothing is stored.
+ */
+export async function previewTemplateSend(
+  userId: string,
+  input: { phone: string; title: string; clientKey: string; template: string; params: readonly string[] },
+): Promise<{ ok: true; messageId: string; conversationId: string } | { ok: false; error: string }> {
+  if (!previewEnabled()) return { ok: false, error: "The local preview is not switched on." };
+  const s = await store();
+  const digits = input.phone.replace(/\D/g, "");
+  const key = digits.slice(-10);
+  let c = s.convs.find((x) => (x.phone ?? "").replace(/\D/g, "").slice(-10) === key);
+  if (!c) {
+    c = { id: `pv-share-${key}`, phone: digits.length === 10 ? `91${digits}` : digits, title: input.title, nameSource: "crm", customerId: null, contactName: null, lastInboundAt: null, unread: 0, blocked: null, messages: [] };
+    s.convs.push(c);
+  }
+  if (c.blocked) return { ok: false, error: "This number may not be messaged from the Studio." };
+  const dup = c.messages.find((m) => m.clientKey === input.clientKey);
+  if (dup) return { ok: true, messageId: dup.id, conversationId: c.id };
+  const [u] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+  const m: PMsg = {
+    ...msg("outbound", 0, null),
+    type: "image",
+    hasMedia: true,
+    mediaType: "image/jpeg",
+    caption: `[${input.template}] ${input.params.map((p, i) => `{{${i + 1}}} ${p}`).join(" · ")}`,
+    status: "sent",
+    sentByName: u?.name ?? null,
+    liveSince: Date.now(),
+    clientKey: input.clientKey,
+  };
+  c.messages.push(m);
+  return { ok: true, messageId: m.id, conversationId: c.id };
+}
+
 /** A send from the preview: the same checks the real send makes, then a line added to the sample chat. Nothing leaves this process. */
 export async function previewSend(
   userId: string,

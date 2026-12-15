@@ -12,10 +12,16 @@ import { waLink } from "@/lib/erp/engines/logistics";
 import { conversationForNumber, hasStopped } from "@/lib/studio/inbox-service";
 import { resolveStudioScope } from "@/lib/studio/scope";
 import { err, ok, type Result } from "@/lib/result";
-import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_STATUSES, SEND_CONFIRMED, SEND_LIVE, type ForwardStatus } from "@/lib/studio/domain/forward";
-import { alreadySentTo, forwardSends, getForward } from "@/lib/studio/forward-service";
+import { alreadyForwarded, canMove, captionProblem, checkRecipientIds, FORWARD_STATUSES, titleProblem, SEND_CONFIRMED, SEND_LIVE, type ForwardStatus } from "@/lib/studio/domain/forward";
+import { alreadySentTo, forwardSends, getForward, imageUrlOf, myForwards } from "@/lib/studio/forward-service";
+import { shareProduct, storeForward } from "@/lib/studio/forward-create";
+import { getPoster, listPosters, recipeOf } from "@/lib/studio/service";
+import { renderRecipe } from "@/lib/studio/render-service";
+import { searchProducts } from "@/lib/services/product-service";
+import { fileStorage } from "@/lib/storage";
 import { sendableNumber } from "@/lib/studio/domain/inbox";
-import { DEACTIVATED_REASON, getRecipient, numberKeys, recipientsByIds, type RecipientRow } from "@/lib/studio/recipients";
+import { isProductShare } from "@/lib/studio/domain/product-share";
+import { DEACTIVATED_REASON, getRecipient, numberKeys, posterProductName, recipientsByIds, type RecipientRow } from "@/lib/studio/recipients";
 
 /* ---------------------------------------------------------------------------
  * Upload & Bulk Forward — the writes. A server action is a URL: every one
@@ -93,7 +99,9 @@ export async function startForward(input: StartInput): Promise<Result<StartResul
   const forward = await getForward(user.id, input.forwardId);
   if (!forward) return err("That poster was not found.", "not_found");
   if (forward.status !== "draft") return err("This forward has already been started. Open it to carry on.", "conflict");
-  const cp = captionProblem(input.caption ?? "");
+  /* A product share sends the approved template, whose text is Meta's: no caption goes with it, whatever is typed. */
+  const caption = isProductShare(forward.kind) ? "" : (input.caption ?? "");
+  const cp = captionProblem(caption);
   if (cp) return err(cp);
   const checked = checkRecipientIds(input.customerIds ?? []);
   if (!checked.ok) return err(checked.error);
@@ -116,7 +124,7 @@ export async function startForward(input: StartInput): Promise<Result<StartResul
       /* The status guard is the double-click guard: only the call that finds a draft starts it. */
       const claimed = await tx
         .update(studioForwards)
-        .set({ status: "started", startedAt: new Date(), caption: input.caption ?? "" })
+        .set({ status: "started", startedAt: new Date(), caption })
         .where(and(eq(studioForwards.id, forward.id), eq(studioForwards.status, "draft")))
         .returning({ id: studioForwards.id });
       if (!claimed.length) throw new Error("already_started");
@@ -286,4 +294,75 @@ export async function searchRecipients(list: string, q: string, page = 1): Promi
     total: res.total,
     pageCount: res.pageCount,
   });
+}
+
+/* ---------------------------------------------------------------------------
+ * PRODUCT SHARING — the same list, sent as the approved `product_sharing`
+ * template: the picture in its header, the customer's name and the product's in
+ * its fixed body. It is a forward of kind `product_share`; choosing who gets it,
+ * the safeguards, the send and its statuses are the forward's own. Making one
+ * needs the WhatsApp Inbox as well, because the Inbox is what sends it.
+ * ------------------------------------------------------------------------- */
+
+async function shareGuard() {
+  const user = await guard();
+  if (!user) return null;
+  return (await canOpenModule(user.id, "studio.inbox")) ? user : null;
+}
+
+export type ShareProductRow = { id: string; name: string; sku: string; subtitle: string | null };
+
+/** Catalogue products to share, found by the CRM's own product search. `name` is what {{2}} will say. */
+export async function searchShareProducts(q: string): Promise<Result<{ rows: ShareProductRow[] }>> {
+  const user = await shareGuard();
+  if (!user) return err("Product Sharing needs Upload & Bulk Forward and the WhatsApp Inbox.", "not_permitted");
+  const found = await searchProducts(String(q ?? "").slice(0, 80));
+  return ok({ rows: found.slice(0, 20).map((p) => ({ id: p.productId, name: posterProductName(p.name), sku: p.displayName, subtitle: p.subtitle })) });
+}
+
+export type ShareSource = { type: "poster" | "upload"; id: string; title: string; imageUrl: string };
+
+/** Pictures already made that a product share can use: this person's own posters, and pictures they uploaded before. */
+export async function shareSources(): Promise<Result<{ posters: ShareSource[]; uploads: ShareSource[] }>> {
+  const user = await shareGuard();
+  if (!user) return err("Product Sharing needs Upload & Bulk Forward and the WhatsApp Inbox.", "not_permitted");
+  const [posters, forwards] = await Promise.all([listPosters({ whose: "mine", page: 1 }), myForwards(user.id, 24)]);
+  return ok({
+    posters: posters.rows.slice(0, 12).map((p) => ({ type: "poster", id: p.id, title: `${p.templateName} · ${p.company}`, imageUrl: `/api/studio/posters/${encodeURIComponent(p.id)}/image?format=jpeg` })),
+    uploads: forwards.map((f) => ({ type: "upload", id: f.id, title: f.title, imageUrl: imageUrlOf(f.id) })),
+  });
+}
+
+/**
+ * A product share made from a picture already in the Studio: one of My posters (drawn now, as WhatsApp takes it) or
+ * a picture uploaded before (copied, so this share keeps its own). An upload from the computer goes through the
+ * upload route instead, because a file is often more than an action's body allows.
+ */
+export async function createProductShare(input: { productId: string; title: string; source: { type: "poster" | "upload"; id: string } }): Promise<Result<{ id: string }>> {
+  const user = await shareGuard();
+  if (!user) return err("Product Sharing needs Upload & Bulk Forward and the WhatsApp Inbox.", "not_permitted");
+  const title = String(input.title ?? "").trim().replace(/\s+/g, " ");
+  const tp = titleProblem(title);
+  if (tp) return err(`The name ${tp}.`);
+  const product = await shareProduct(String(input.productId ?? ""));
+  if (!product) return err("Choose a product from the catalogue to share.");
+  let bytes: Buffer;
+  const sourceId = String(input.source?.id ?? "");
+  if (input.source?.type === "poster") {
+    /* getPoster is the scope check: only a poster this person may open can be shared. */
+    const poster = await getPoster(sourceId);
+    if (!poster || poster.removedAt) return err("That poster was not found.", "not_found");
+    const drawn = await renderRecipe(recipeOf(poster), "jpeg");
+    if (!drawn.ok) return err(drawn.error);
+    bytes = Buffer.from(drawn.data.image);
+  } else if (input.source?.type === "upload") {
+    const earlier = await getForward(user.id, sourceId);
+    if (!earlier) return err("That picture was not found.", "not_found");
+    bytes = Buffer.from(await fileStorage.read(earlier.sourceRef));
+  } else {
+    return err("Choose a picture to share.");
+  }
+  const stored = await storeForward({ userId: user.id, title, bytes, kind: "product_share", product, source: { sourceType: input.source.type, sourceId } });
+  if (!stored.ok) return err(stored.error);
+  return ok({ id: stored.id });
 }

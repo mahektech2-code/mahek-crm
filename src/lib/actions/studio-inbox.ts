@@ -17,7 +17,8 @@ import { recordActivity } from "@/lib/studio/timeline-service";
 import { resolveStudioScope } from "@/lib/studio/scope";
 import { err, ok, type Result } from "@/lib/result";
 import { downloadFilename } from "@/lib/studio/domain/caption";
-import { claimRefresh, conversationForNumber, markRead, posterTemplateConfig, sendPosterAsTemplate, sendPosterMessage, sendPreviewPosterMessage, sendTextMessage, syncFromKapso, getConversation, liftStop } from "@/lib/studio/inbox-service";
+import { claimRefresh, conversationForNumber, markRead, posterTemplateConfig, productShareTemplateConfig, sendPosterAsTemplate, sendPosterMessage, sendPreviewPosterMessage, sendProductShareTemplate, sendTextMessage, syncFromKapso, getConversation, liftStop } from "@/lib/studio/inbox-service";
+import { isProductShare, productShareParams } from "@/lib/studio/domain/product-share";
 import { previewEnabled } from "@/lib/studio/inbox-preview";
 import { isPreviewAsset } from "@/lib/studio/inbox-preview-assets";
 import { renderRecipe } from "@/lib/studio/render-service";
@@ -225,6 +226,10 @@ export async function sendForwardToRecipients(forwardId: string, recipientIds?: 
   if (!forward) return err("That picture was not found.", "not_found");
   if (forward.status !== "started") return err("Start the forward first, then send it.", "conflict");
   if (!(await whatsappServiceState()).active) return err("The founder has WhatsApp sending switched off, so nothing was sent.", "rule_violation");
+  /* A PRODUCT SHARE goes as the approved template, to anybody - a plain forward still needs an open 24-hour window. */
+  const share = isProductShare(forward.kind);
+  if (share && !(await productShareTemplateConfig())) return err("No approved WhatsApp template is set for Product Sharing, so nothing was sent.", "rule_violation");
+  const activityKind = share ? "product_info" : "image";
   const pic = await pictureOf(forward);
   if (!pic) return err("That picture could not be prepared for WhatsApp.");
   const { scope } = await resolveStudioScope();
@@ -266,7 +271,7 @@ export async function sendForwardToRecipients(forwardId: string, recipientIds?: 
     }
     const notSent = async (reason: string, customerId: string | null) => {
       outcomes.push({ ...base, outcome: "skipped", reason });
-      await recordActivity({ kind: "image", contentName: forward.title, contentRefType: "forward", contentRefId: forward.id, caption: forward.caption, senderId: user.id, customerId, recipientName: row.company, mode: "bulk", channel: "kapso", action: "not_sent", reason, batchRef: forward.id });
+      await recordActivity({ kind: activityKind, contentName: forward.title, contentRefType: "forward", contentRefId: forward.id, caption: forward.caption, senderId: user.id, customerId, recipientName: row.company, mode: "bulk", channel: "kapso", action: "not_sent", reason, batchRef: forward.id });
     };
     const target = row.customerId ? await getRecipient(scope.userIds, row.customerId) : null;
     if (!target) {
@@ -289,6 +294,29 @@ export async function sendForwardToRecipients(forwardId: string, recipientIds?: 
     const had = reached.get(number);
     if (had && had.id !== row.id) {
       await notSent(`Same number as ${had.company}, which has it or may have.`, target.id);
+      continue;
+    }
+    if (share) {
+      /* {{1}} the customer's name, {{2}} the product's - read from the record now, not from when the list was made. */
+      const values = productShareParams({ contact: target.contact, company: target.company }, forward.productName);
+      if (!values.ok) {
+        await notSent(values.reason, target.id);
+        continue;
+      }
+      const r = await sendProductShareTemplate(user.id, {
+        phone: target.whatsappPhone!,
+        recipientName: row.company,
+        params: values.params,
+        clientKey: forwardSendKey(row.id, sends.get(row.id)?.attempts ?? 0),
+        image: pic.bytes,
+        mime: pic.mime,
+        filename: `${safe}.${pic.ext}`,
+        scopeIds: scope.userIds,
+        activity: { kind: activityKind, contentName: forward.title, contentRefType: "forward", contentRefId: forward.id, mode: "bulk", batchRef: forward.id, recipient: { customerId: target.id, name: row.company } },
+      });
+      if (r.ok || (await forwardSends([row.id])).get(row.id)?.status === "unknown") reached.set(number, { id: row.id, company: row.company });
+      if (r.ok) outcomes.push({ ...base, outcome: "sent", reason: null });
+      else outcomes.push({ ...base, outcome: r.code === "rule_violation" || r.code === "not_found" ? "skipped" : "failed", reason: r.error });
       continue;
     }
     const conv = await conversationForNumber(target.whatsappPhone, scope.userIds);

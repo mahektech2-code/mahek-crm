@@ -37,7 +37,7 @@ export function NotArrived({ messageId }: { messageId: string }) {
   );
 }
 
-export function ForwardSend({ forwardId, recipientIds, includeOpened, onSent }: { forwardId: string; recipientIds: string[]; includeOpened: boolean; onSent?: () => void }) {
+export function ForwardSend({ forwardId, recipientIds, includeOpened, onSent, template = null }: { forwardId: string; recipientIds: string[]; includeOpened: boolean; onSent?: () => void; /** A product share: the approved template it goes as. */ template?: string | null }) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -60,9 +60,17 @@ export function ForwardSend({ forwardId, recipientIds, includeOpened, onSent }: 
   return (
     <div>
       <Button variant="primary" onClick={go} disabled={busy || !recipientIds.length} className="h-auto! w-full whitespace-normal! py-2">
-        {busy ? "Sending…" : recipientIds.length ? `Send to ${recipientIds.length} on WhatsApp (company number)` : "Tick who to send to"}
+        {busy ? "Sending…" : recipientIds.length ? (template ? `Share with ${recipientIds.length} on WhatsApp (approved template)` : `Send to ${recipientIds.length} on WhatsApp (company number)`) : "Tick who to send to"}
       </Button>
-      <p className="mt-1.5 text-[12.5px] text-muted">Sends only to people whose 24-hour WhatsApp window is open. Delivered and Read appear when Kapso reports them.</p>
+      <p className="mt-1.5 text-[12.5px] text-muted">
+        {template ? (
+          <>
+            Goes from the company number as the approved template <b>{template}</b>, so it reaches people who have not written in the last 24 hours. Delivered and Read appear when Kapso reports them.
+          </>
+        ) : (
+          "Sends only to people whose 24-hour WhatsApp window is open. Delivered and Read appear when Kapso reports them."
+        )}
+      </p>
       {outcomes ? (
         <ul className="mt-2 max-h-[40vh] divide-y divide-divider overflow-y-auto rounded-control border border-line text-sm" data-testid="forward-outcomes">
           {outcomes.map((o) => (

@@ -2878,6 +2878,13 @@
       "when": 1796898170000,
       "tag": "0418_erp_freight_bill_date_is_invoice_date",
       "breakpoints": true
+    },
+    {
+      "idx": 412,
+      "version": "7",
+      "when": 1796898171000,
+      "tag": "0419_studio_product_share",
+      "breakpoints": true
     }
   ]
 }
