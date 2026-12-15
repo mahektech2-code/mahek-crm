@@ -11,7 +11,7 @@
 | Box register | `src/lib/erp/units.ts` | `unitEvent`, `ensureBatchBoxes`, `cancelBatchBoxes`, `labelBatchBoxes`, `mintLooseUnits`, `looseHeadroom`, `boxHeadroom`, `trimLooseUnits`, `moveUnitsForTransfer` |
 | Box rules (pure) | `src/lib/erp/engines/trace.ts` | `unitId`, `boxLots`, `UNIT_STATUS`, `UNIT_STATUS_LABEL`, `manualMove` |
 | Boxes screen | `src/lib/erp/screens/units.ts` | `unitScreen("units" \| "allUnits")`, `move` |
-| Labels | `src/app/erp/print-labels/page.tsx`, `src/lib/actions/erp-trace.ts` | `?batch=`, `?lot=`, `?ids=`, `?order=`; `erpMarkLabelsPrinted` |
+| Labels | `src/app/erp/print-labels/page.tsx`, `src/lib/actions/erp-trace.ts` | `?batch=` (only boxes in stock or on hold; `&all=1` adds the rest of the batch as a read-only record with status, order and history), `?lot=`, `?ids=`, `?order=`; `erpMarkLabelsPrinted` |
 | Transfers | `src/lib/erp/screens/movement.ts` | `transferable`, `transferForm`, `postTransferIn`, `postWriteOff`, `transfers` module |
 | Hand adjustment | `src/lib/erp/stock-adjust.ts`, `src/lib/erp/engines/stock-adjust.ts` | `stockRowActions` (the row's ⋯ menu), `adjustStockRow`, `readAdjust`, `ADJUST_REASONS`; table `erp_manual_adjustments` |
 | Stock inquiry | `src/app/erp/stock-inquiry/page.tsx`, `src/lib/erp/stock-inquiry.ts` | `stockInquiry`, `inquiryItems`; links built by `erpStockInquiryHref` (`stock-links.ts`) |

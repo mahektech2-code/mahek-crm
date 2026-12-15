@@ -12,6 +12,7 @@ import {
   LABEL_MM,
   lotSize,
   MAX_COPIES,
+  PRINTABLE_UNIT_STATUSES,
   orderQty,
   packSizePt,
   partyPt,
@@ -19,7 +20,9 @@ import {
   printRuns,
   productLine,
   shortRef,
+  unitEventWord,
 } from "./labels";
+import { UNIT_STATUS } from "./trace";
 
 describe("what a label says", () => {
   it("the four labels are two sizes of stock", () => {
@@ -150,5 +153,25 @@ describe("print runs", () => {
   it("every box label is its own run", () => {
     assert.equal(printRuns(["BX-1", "BX-2", "BX-3"], (x) => x).length, 3);
     assert.deepEqual(printRuns([], (x: string) => x), []);
+  });
+});
+
+describe("which boxes of a batch a sheet prints", () => {
+  it("only those still here: in stock or on hold, and every one a real unit status", () => {
+    assert.deepEqual([...PRINTABLE_UNIT_STATUSES], ["available", "hold"]);
+    for (const s of PRINTABLE_UNIT_STATUSES) assert.ok((UNIT_STATUS as readonly string[]).includes(s));
+  });
+
+  it("a box that has left, was scanned onto an order, was written off or came back is not among them", () => {
+    for (const s of ["dispatched", "scanned", "lost", "returned", "rejected", "cancelled"]) assert.ok(!(PRINTABLE_UNIT_STATUSES as readonly string[]).includes(s), s);
+  });
+});
+
+describe("a box's history in words", () => {
+  it("names the event, the order and the note, and keeps one it does not know", () => {
+    assert.equal(unitEventWord("dispatched", 1252, null), "Dispatched · order 1252");
+    assert.equal(unitEventWord("hold", null, "damp"), "Put on hold · damp");
+    assert.equal(unitEventWord("created", null, null), "Box made and given its id");
+    assert.equal(unitEventWord("brand-new-event", null, null), "brand-new-event");
   });
 });

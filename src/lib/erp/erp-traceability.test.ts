@@ -362,6 +362,20 @@ describe("ids for stock packed or filled before box ids", () => {
     assert.deepEqual((await boxLabels({ batch: "FP7BH" })).map((l) => [l.label.seq, l.label.of]), [[1, 2]]);
   });
 
+  test("a box that has left is not on the sheet by default, and stays readable under the whole batch", async () => {
+    const [unit] = await boxLabels({ batch: "FP7BH" });
+    assert.equal(unit.status, "available");
+    await db.execute(sql`update erp_units set status = 'dispatched', dispatched_at = now() where id = ${unit.label.id}`);
+    try {
+      assert.deepEqual(await boxLabels({ batch: "FP7BH" }), [], "what has left is never offered to the printer");
+      const whole = await boxLabels({ batch: "FP7BH", all: true });
+      assert.deepEqual(whole.map((l) => [l.label.id, l.status]), [[unit.label.id, "dispatched"]], "nothing is deleted: the record of the batch is still there");
+    } finally {
+      await db.execute(sql`update erp_units set status = 'available', dispatched_at = null where id = ${unit.label.id}`);
+    }
+    assert.equal((await boxLabels({ batch: "FP7BH" })).length, 1);
+  });
+
   test("an FG lot's cans are labelled loose from the label sheet, within the lot's headroom", async () => {
     const [u] = await unlabelledStock({ lot: "FG4BH" });
     assert.equal(u.room, 4, "24 cans filled, 20 boxed");

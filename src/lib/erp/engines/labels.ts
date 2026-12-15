@@ -20,6 +20,39 @@ export type LabelKind = "box" | "sfg" | "purchase" | "dispatch";
 /** The stock each label is printed on: a square, this many millimetres a side. */
 export const LABEL_MM: Record<LabelKind, number> = { box: 50, sfg: 80, purchase: 80, dispatch: 80 };
 
+/**
+ * WHICH BOXES OF A BATCH A LABEL SHEET PRINTS: the ones still here. A box that
+ * has been dispatched, is scanned onto an order, was written off or was
+ * returned already wears its label, so a sheet that offered
+ * it would print the whole batch again every time somebody opened it from the
+ * Packed stock row. In stock and on hold are what an FG lot's loose labels
+ * already printed.
+ */
+export const PRINTABLE_UNIT_STATUSES = ["available", "hold"] as const;
+
+/** What a box's own history says for each kind of event it records, in a person's words. */
+const UNIT_EVENT_WORD: Record<string, string> = {
+  created: "Box made and given its id",
+  labelled: "Label printed",
+  scanned: "Scanned for dispatch",
+  unscanned: "Scan undone",
+  dispatched: "Dispatched",
+  transfer: "Moved to another godown",
+  hold: "Put on hold",
+  release: "Released from hold",
+  reject: "Rejected",
+  return: "Returned",
+  cancel: "Cancelled",
+  lost: "Written off",
+  override: "Status corrected by hand",
+};
+
+/** One line of a box's history: the event in words, the order it concerned and any note. An event this list does not know is shown as it was recorded, never dropped. */
+export function unitEventWord(event: string, orderNo: number | null, note: string | null): string {
+  const base = UNIT_EVENT_WORD[event] ?? event;
+  return `${base}${orderNo != null ? ` · order ${orderNo}` : ""}${note ? ` · ${note}` : ""}`;
+}
+
 export const LABEL_NAME: Record<LabelKind, string> = { box: "Box label", sfg: "SFG label", purchase: "Purchase label", dispatch: "Dispatch label" };
 
 export type BoxLabel = {

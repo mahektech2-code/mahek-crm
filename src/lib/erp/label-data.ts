@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { erpPurchases, erpRawMaterials } from "@/db/schema";
-import { lotSize, pieceQty, productLine, shortRef, type BoxLabel, type DispatchLabel, type PurchaseLabel, type Qr, type SfgLabel } from "./engines/labels";
+import { lotSize, pieceQty, productLine, shortRef, PRINTABLE_UNIT_STATUSES, type BoxLabel, type DispatchLabel, type PurchaseLabel, type Qr, type SfgLabel } from "./engines/labels";
 import { purchaseFigures, shortLabel } from "./engines/purchase";
 import { packLabel } from "./engines/trace";
 import { refValues } from "./refs";
@@ -41,25 +41,38 @@ type UnitRow = {
   lotFrom: string;
   lotCode: string;
   seq: number;
+  status: string;
+  orderNo: number | null;
 };
 
-export type BoxLabelRow = { label: BoxLabel; qr: Qr };
+/** A box's label, and where the box stands: `status` is the unit's own, `orderNo` the order it is scanned onto or left on. */
+export type BoxLabelRow = { label: BoxLabel; qr: Qr; status: string; orderNo: number | null };
 
-export type BoxQuery = { batch: string } | { lot: string } | { ids: string[] };
+/**
+ * `all` widens a batch from the boxes that can still be labelled (in stock or on
+ * hold) to every box the batch ever made bar the cancelled — the record of the
+ * batch, read-only. Without it the sheet is what the Packed stock row says is on
+ * the shelf, because a sheet that also prints what has left is one somebody
+ * sends to the printer.
+ */
+export type BoxQuery = { batch: string; all?: boolean } | { lot: string } | { ids: string[] };
 
 /** Box labels for a packing batch, the labelled loose units of an FG lot still on the shelf, or a selection. */
 export async function boxLabels(q: BoxQuery): Promise<BoxLabelRow[]> {
   const where =
     "batch" in q
-      ? sql`u.lot_from = 'pack' and u.lot_code = ${q.batch} and u.status <> 'cancelled'`
+      ? q.all
+        ? sql`u.lot_from = 'pack' and u.lot_code = ${q.batch} and u.status <> 'cancelled'`
+        : sql`u.lot_from = 'pack' and u.lot_code = ${q.batch} and u.status in ${[...PRINTABLE_UNIT_STATUSES]}`
       : "lot" in q
         ? sql`u.lot_from = 'fg' and u.lot_code = ${q.lot} and u.status in ('available', 'hold')`
         : sql`u.id in ${q.ids}`;
   const units = (await db.execute(sql`
     select u.id, u.kind, p.name as sku, b.name as product, coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000 as litres,
-           u.cans, u.lot_from as "lotFrom", u.lot_code as "lotCode", u.seq
+           u.cans, u.lot_from as "lotFrom", u.lot_code as "lotCode", u.seq, u.status, o.order_no as "orderNo"
       from erp_units u
       join products p on p.id = u.sku_id
+      left join erp_orders o on o.id = u.order_id
       left join finished_goods fg on fg.id = p.finished_good_id
       left join product_brands b on b.id = fg.brand_id
      where ${where}
@@ -102,8 +115,32 @@ export async function boxLabels(q: BoxQuery): Promise<BoxLabelRow[]> {
         date: pack?.date ?? fillOf.get(u.lotCode) ?? null,
       },
       qr: qrFor(u.id),
+      status: u.status,
+      orderNo: u.orderNo == null ? null : Number(u.orderNo),
     };
   });
+}
+
+export type BoxEvent = { event: string; from: string | null; to: string | null; orderNo: number | null; note: string | null; at: Date; by: string | null };
+
+/** Every recorded change of each box, oldest first: what the History of a box on the label sheet reads. */
+export async function boxHistory(ids: string[]): Promise<Map<string, BoxEvent[]>> {
+  const out = new Map<string, BoxEvent[]>();
+  if (!ids.length) return out;
+  const rows = (await db.execute(sql`
+    select e.unit_id as "unitId", e.event, e.from_status as "from", e.to_status as "to", o.order_no as "orderNo", e.note, e.at, u.name as "by"
+      from erp_unit_events e
+      left join erp_orders o on o.id = e.order_id
+      left join users u on u.id = e.by_id
+     where e.unit_id in ${ids}
+     order by e.at, e.id
+  `)) as unknown as { unitId: string; event: string; from: string | null; to: string | null; orderNo: number | null; note: string | null; at: Date | string; by: string | null }[];
+  for (const r of rows) {
+    const list = out.get(r.unitId) ?? [];
+    list.push({ event: r.event, from: r.from, to: r.to, orderNo: r.orderNo == null ? null : Number(r.orderNo), note: r.note, at: new Date(r.at), by: r.by });
+    out.set(r.unitId, list);
+  }
+  return out;
 }
 
 /** Stock on a shelf that carries no id to print, per godown — and, for an FG lot, what it would be labelled as. */
