@@ -159,6 +159,29 @@ app itself, and by the code.
   Renaming or deleting a listed file fails the docs index, hence the build:
   change the list in the same commit.
 
+## The three tools that never change
+
+Claude and ChatGPT keep their own copy of the tool list and choose when to read
+it again; nothing here can make them, and neither documents acting on
+`tools/list_changed` (checked 2026-12-16), which would need a held-open stream
+besides. So a new tool is reached without anybody refreshing through
+`gateway.ts` (owner's call, 2026-12-16):
+
+- `mahekone_tools` — what this person may use now; with `names`, the fields
+  those tools take. `run_lookup` and `run_change` — run one by name. Two, not
+  one, because assistants decide whether to ask the person from the read-only
+  mark: `run_lookup` refuses every tool with `write: true`.
+- `callTool` swaps in the named tool BEFORE any check, so access, the daily
+  limits, masking, previews, the duplicate window and the `mcp_calls` row are
+  that tool's. Never give one of the three a rule or a power of its own.
+- **Their names and inputs are frozen**, pinned in `mcp-tools.test.ts`.
+  Changing one makes everybody refresh, the thing they exist to avoid.
+- They are not in `TOOLS`, and so not on `/connector`: they open nothing.
+- A connection made before they shipped needs one last refresh to get them.
+- Input that does not fit is answered with the tool's current fields, for an
+  assistant holding an old copy. Even so, prefer adding an optional field to
+  renaming one.
+
 ## Adding a tool
 
 1. `defineTool` in `src/lib/mcp/tools/<area>.ts`, add it to `tools/index.ts`.
