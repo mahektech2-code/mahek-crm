@@ -13,6 +13,10 @@ managers. Dispatch, inventory and accounts join later on the same schema.
 ## Stack
 
 - **Next.js 16** (App Router, React 19, Server Components + Server Actions)
+  — never below 16.3.8. Before it, clicking through to a page that answers with
+  `redirect()` could crash Next's own router (React error #310, the black "This
+  page couldn't load"), above every error screen of ours. `overrides` holds
+  Next to our one copy of `sharp`
 - **Postgres** in a container beside the app on a DigitalOcean droplet, not
   addressable from the internet — see DEPLOY.md. It was Neon behind Vercel
   until August 2026, which is why several comments still explain themselves in
