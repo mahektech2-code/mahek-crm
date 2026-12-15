@@ -222,17 +222,17 @@ async function readFor<T>(fn: () => Promise<T>): Promise<Result<T>> {
 
 /** Every order line that left on this vehicle that day. */
 export async function erpFreightVehicleLines(vehicleNo: string, dispatchOn: string, billId?: string | null) {
-  return readFor(() => F.vehicleLines(String(vehicleNo ?? ""), String(dispatchOn ?? ""), billId ? String(billId) : null));
+  return readFor(async () => F.withSheetExtras(await F.vehicleLines(String(vehicleNo ?? ""), String(dispatchOn ?? ""), billId ? String(billId) : null)));
 }
 
 /** The lines of a dispatch that has no vehicle number. */
 export async function erpFreightDispatchLines(orderIds: string[]) {
-  return readFor(() => F.linesByIds(ids(orderIds)));
+  return readFor(async () => F.withSheetExtras(await F.linesByIds(ids(orderIds))));
 }
 
 /** Dispatched lines of these order numbers — a dispatch that left on another vehicle. */
 export async function erpFreightOrderLines(orderNos: number[], billId?: string | null) {
-  return readFor(() => F.linesOfOrders(Array.isArray(orderNos) ? orderNos.map(Number) : [], billId ? String(billId) : null));
+  return readFor(async () => F.withSheetExtras(await F.linesOfOrders(Array.isArray(orderNos) ? orderNos.map(Number) : [], billId ? String(billId) : null)));
 }
 
 export async function erpFreightBillSave(input: F.FreightBillInput) {
