@@ -439,6 +439,17 @@ export async function runNightly(triggeredById?: string): Promise<JobResult[]> {
     }, triggeredById),
   );
 
+  /* Paid freight the order sheet recorded in its Extra Expenses column, onto the ERP lines that carry
+     none — which is what takes a line off Logistics → Transport expenses → Bill to enter. It was a
+     command-line job, and a deploy with no shell never ran it. It FILLS A BLANK AND NEVER CORRECTS ONE
+     and skips a line already on a transport bill, so a night after the first writes nothing; the Jobs
+     page shows each night's count. Guarded: a failure here must never cost the nightly the steps after. */
+  try {
+    results.push(await runSheetExtraExpenses(triggeredById));
+  } catch (e) {
+    console.error("Nightly: paid freight from the sheet failed:", e instanceof Error ? e.message : e);
+  }
+
   /* Re-order levels first, so tonight's alert pass reads tonight's levels. */
   results.push(await run("erp-levels-plan", () => erpLevelsPlanStep({}), triggeredById));
 

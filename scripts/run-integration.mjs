@@ -386,6 +386,8 @@ const files = [
   // manager refused, never re-routed), duplicates, who may decide, rejection
   // leaving the lead alone, and the database + server + handset locks.
   "src/lib/lead-dead.test.ts",
+  // Paid freight from the order sheet rides the nightly: it runs, reports what it wrote, and a second night writes nothing.
+  "src/lib/nightly-paid-freight.integration.test.ts",
   // Several selected Lost leads: every one goes for approval, one bell message.
   "src/lib/bulk-dead-requests.test.ts",
   // …and the imports that could meet one: skipped, said so, and the rest carries on.
