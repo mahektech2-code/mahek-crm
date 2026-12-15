@@ -6,6 +6,7 @@ import { Badge, Button, Card, Input, Textarea, checkboxClass, cx } from "@/compo
 import { useToast } from "@/components/ui/toast";
 import { previewForward, searchRecipients, startForward, type PickRow } from "@/lib/actions/studio-forward";
 import { CAPTION_MAX, FORWARD_MAX } from "@/lib/studio/domain/forward";
+import { customerNameFor } from "@/lib/studio/domain/product-share";
 import { Pager } from "./pager";
 
 /* ---------------------------------------------------------------------------
@@ -25,7 +26,13 @@ const LISTS = [
 /** Why somebody on the list cannot be ticked, or null. */
 const blocked = (r: PickRow): string | null => (r.doNotContact ? "Do not contact" : r.whatsappDnd ? "WhatsApp DND" : r.noNumber ? "No number" : null);
 
-export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string; title: string; imageUrl: string }) {
+/** A product share: the template it goes as and the product filling {{2}}. Null for a plain forward. */
+export type ShareInfo = { productName: string; template: string | null } | null;
+
+/** What {{1}} will say for this person. */
+const greets = (r: PickRow) => customerNameFor({ contact: r.contact, company: r.company }) ?? "—";
+
+export function ForwardSetup({ forwardId, title, imageUrl, share = null }: { forwardId: string; title: string; imageUrl: string; share?: ShareInfo }) {
   const router = useRouter();
   const toast = useToast();
   const [list, setList] = useState<string>("customer");
@@ -118,14 +125,30 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
         </Card>
         <Card className="flex flex-col gap-3 p-4">
           <div className="text-base font-semibold text-ink">Confirm</div>
-          <p className="text-sm text-ink">
-            Forward <b>{title}</b> to <b data-testid="confirm-count">{going.length}</b> {going.length === 1 ? "person" : "people"}. The same picture goes to everyone, unchanged.
-          </p>
-          <p className="text-[13px] text-muted">MahekOne will not send anything. You will get a list: for each person, open their chat, attach the poster and send it yourself, then mark it done.</p>
-          <ul className="max-h-[32vh] divide-y divide-divider overflow-y-auto rounded-control border border-line">
+          {share ? (
+            <>
+              <p className="text-sm text-ink">
+                Share <b>{share.productName}</b> with <b data-testid="confirm-count">{going.length}</b> {going.length === 1 ? "person" : "people"} as the approved WhatsApp template <b>{share.template ?? "—"}</b>.
+              </p>
+              <p className="text-[13px] text-muted">Nothing goes yet. On the next screen you send it from the company number; each person gets the picture with their own name as {"{{1}}"} and {share.productName} as {"{{2}}"}.</p>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-ink">
+                Forward <b>{title}</b> to <b data-testid="confirm-count">{going.length}</b> {going.length === 1 ? "person" : "people"}. The same picture goes to everyone, unchanged.
+              </p>
+              <p className="text-[13px] text-muted">MahekOne will not send anything. You will get a list: for each person, open their chat, attach the poster and send it yourself, then mark it done.</p>
+            </>
+          )}
+          <ul className="max-h-[32vh] divide-y divide-divider overflow-y-auto rounded-control border border-line" data-testid="confirm-list">
             {going.map((r) => (
               <li key={r.id} className="px-3 py-1.5 text-sm">
                 {r.company} <span className="text-muted">{r.place}</span>
+                {share ? (
+                  <span className="block text-[12.5px] text-muted">
+                    {"{{1}}"} <span className="text-ink">{greets(r)}</span> · {"{{2}}"} <span className="text-ink">{share.productName}</span>
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -159,7 +182,7 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
               Back
             </Button>
             <Button variant="primary" onClick={() => void start(false)} disabled={busy || !going.length}>
-              {busy ? "Starting…" : `Start forwarding to ${going.length}`}
+              {busy ? "Starting…" : share ? `Continue with ${going.length}` : `Start forwarding to ${going.length}`}
             </Button>
           </div>
         </Card>
@@ -172,10 +195,25 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
       <Card className="flex flex-col gap-3 p-4 lg:sticky lg:top-4 lg:self-start">
         {/* eslint-disable-next-line @next/next/no-img-element -- the uploaded poster */}
         <img src={imageUrl} alt={title} className="w-full rounded-control border border-line" />
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-muted">Message that opens each chat</span>
-          <Textarea rows={4} value={caption} maxLength={CAPTION_MAX} onChange={(e) => setCaption(e.target.value)} placeholder="Wishing you a happy Navratri! — Mahek Marketing India" />
-        </label>
+        {share ? (
+          <div className="rounded-control border border-line p-2.5 text-[13px]" data-testid="share-template">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <Badge tone="brand">{share.template ?? "No template set"}</Badge>
+              <span className="text-muted">approved template · fixed text</span>
+            </div>
+            <div>
+              <span className="font-mono text-muted">{"{{1}}"}</span> each customer&apos;s name
+            </div>
+            <div>
+              <span className="font-mono text-muted">{"{{2}}"}</span> <b>{share.productName}</b>
+            </div>
+          </div>
+        ) : (
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-muted">Message that opens each chat</span>
+            <Textarea rows={4} value={caption} maxLength={CAPTION_MAX} onChange={(e) => setCaption(e.target.value)} placeholder="Wishing you a happy Navratri! — Mahek Marketing India" />
+          </label>
+        )}
         <div className="rounded-control border border-line p-2.5">
           <div className="mb-1 flex items-center justify-between text-sm">
             <span className="font-medium">Recipients</span>
@@ -187,7 +225,10 @@ export function ForwardSetup({ forwardId, title, imageUrl }: { forwardId: string
             <ul className="max-h-[28vh] divide-y divide-divider overflow-y-auto">
               {chosen.map((r) => (
                 <li key={r.id} className="flex items-center gap-2 py-1 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate">{r.company}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {r.company}
+                    {share ? <span className="text-muted"> · {"{{1}}"} {greets(r)}</span> : null}
+                  </span>
                   <button type="button" className="text-muted hover:text-danger" onClick={() => remove(r.id)} aria-label={`Remove ${r.company}`}>
                     Remove
                   </button>

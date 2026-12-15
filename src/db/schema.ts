@@ -19628,6 +19628,16 @@ export const studioForwards = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }),
     /** Set with status `cancelled` (0366): the list stops; every recipient keeps its status. */
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    /**
+     * `forward` — the picture goes as it is, with the caption (the original workflow, and every row before 0407).
+     * `product_share` — it goes as the approved WhatsApp template that shares a product: the picture in its header,
+     * the customer's name and `product_name` in its fixed body. No caption is sent; the template's text is Meta's.
+     */
+    kind: text("kind").notNull().default("forward"),
+    /** The catalogue product a product share is about. Null for a plain forward, or once the product row is gone. */
+    productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+    /** The product name as it was sent — the history keeps it however the catalogue is renamed later. */
+    productName: text("product_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -19635,6 +19645,8 @@ export const studioForwards = pgTable(
     index("studio_forwards_sha_idx").on(t.sha256),
     check("studio_forwards_status", sql`${t.status} in ('draft','started','cancelled')`),
     check("studio_forwards_format", sql`${t.format} in ('png','jpeg','webp')`),
+    check("studio_forwards_kind", sql`${t.kind} in ('forward','product_share')`),
+    check("studio_forwards_product_named", sql`${t.kind} <> 'product_share' or ${t.productName} is not null`),
   ],
 );
 

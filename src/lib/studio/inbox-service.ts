@@ -36,7 +36,7 @@ import {
   mediaWords,
 } from "./domain/inbox";
 import * as kapso from "./kapso";
-import { previewConversation, previewEnabled, previewList, previewMarkRead, previewSend, previewThread } from "./inbox-preview";
+import { previewConversation, previewEnabled, previewList, previewMarkRead, previewSend, previewTemplateSend, previewThread } from "./inbox-preview";
 import { fail, ok, type Result } from "./result";
 
 /* ---------------------------------------------------------------------------
@@ -890,6 +890,39 @@ export async function sendPosterAsTemplate(userId: string, input: { phone: strin
   if (!conversationId) return fail("unavailable", "The WhatsApp Inbox is not connected, or this person has no usable phone number.");
   const params = tpl.params.map((p) => (p === "company" ? input.values.company : p === "sender" ? input.values.sender : input.values.name) || "-");
   const r = await dispatch(userId, conversationId, input.clientKey, { kind: "poster", caption: input.caption, posterId: input.posterId, image: input.image, mime: input.mime, filename: input.filename, template: { name: tpl.name, language: tpl.language, params }, ...(input.activity ? { activity: input.activity } : {}) }, input.scopeIds);
+  return r.ok ? ok({ ...r.data, conversationId }) : r;
+}
+
+/** The approved template Product Sharing sends (`studio.productShare.*`), or null where its name is blank. */
+export async function productShareTemplateConfig(): Promise<{ name: string; language: string } | null> {
+  const cfg = await getConfig();
+  const name = String(cfg["studio.productShare.template"] ?? "").trim();
+  if (!name) return null;
+  const language = String(cfg["studio.productShare.templateLanguage"] ?? "en_US").trim() || "en_US";
+  return { name, language };
+}
+
+/**
+ * A product shared as the approved template: the picture in its image header, `params` — {{1}} the customer's name,
+ * {{2}} the product's — in its fixed body, and nothing else. Like a poster sent as a template it may go to somebody
+ * who has never written; every other safeguard (`gate`: the founder's switch, do-not-contact and DND on the number, a
+ * STOP, a staff number, the weekly limit) still applies, and the chat appears in the Inbox.
+ */
+export async function sendProductShareTemplate(
+  userId: string,
+  input: { phone: string; recipientName: string; params: [string, string]; clientKey: string; image: Uint8Array; mime: string; filename: string; scopeIds: string[] | null; activity: ActivityContext },
+) {
+  const tpl = await productShareTemplateConfig();
+  if (!tpl) return fail("rule_violation", "No approved WhatsApp template is set for Product Sharing, so nothing was sent.");
+  if (input.image.byteLength > IMAGE_MAX_BYTES) return fail("rule_violation", "That picture is larger than the 5 MB WhatsApp allows.");
+  /* LOCAL PREVIEW: a line in the in-memory sample chat, after the same checks the page already made. Nothing is sent or stored. */
+  if (previewEnabled()) {
+    const r = await previewTemplateSend(userId, { phone: input.phone, title: input.recipientName, clientKey: input.clientKey, template: tpl.name, params: input.params });
+    return r.ok ? ok({ messageId: r.messageId, wamid: `preview:${r.messageId}`, conversationId: r.conversationId }) : fail("rule_violation", r.error);
+  }
+  const conversationId = await conversationOrPlaceholder(input.phone);
+  if (!conversationId) return fail("unavailable", "The WhatsApp Inbox is not connected, or this person has no usable phone number.");
+  const r = await dispatch(userId, conversationId, input.clientKey, { kind: "poster", caption: "", posterId: null, image: input.image, mime: input.mime, filename: input.filename, template: { name: tpl.name, language: tpl.language, params: [...input.params] }, activity: input.activity }, input.scopeIds);
   return r.ok ? ok({ ...r.data, conversationId }) : r;
 }
 

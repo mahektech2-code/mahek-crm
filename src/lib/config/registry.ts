@@ -2347,6 +2347,23 @@ export const SETTINGS = [
     default: "name",
   },
   {
+    key: "studio.productShare.template",
+    type: "text",
+    category: "attachments",
+    label: "Studio: the approved WhatsApp template a product is shared with",
+    description:
+      "The NAME of the approved WhatsApp message template (as it is in Kapso) that Product Sharing in Upload & Bulk Forward sends. It must have an IMAGE header and a body whose {{1}} is the customer's name and {{2}} the product's name, in that order. Blank: Product Sharing sends nothing.",
+    default: "product_sharing",
+  },
+  {
+    key: "studio.productShare.templateLanguage",
+    type: "text",
+    category: "attachments",
+    label: "Studio: language code of the product sharing template",
+    description: "The language code the product sharing template was approved in, exactly as Kapso shows it - for example en_US.",
+    default: "en_US",
+  },
+  {
     key: "studio.approvalByOrgChart",
     type: "boolean",
     category: "attachments",
@@ -8305,6 +8322,8 @@ export type Config = {
   "studio.inbox.posterTemplate": string;
   "studio.inbox.posterTemplateLanguage": string;
   "studio.inbox.posterTemplateParams": string;
+  "studio.productShare.template": string;
+  "studio.productShare.templateLanguage": string;
   "studio.approvalByOrgChart": boolean;
   "attachments.maxSizeMb": number;
   "attachments.acceptedTypes": string[];

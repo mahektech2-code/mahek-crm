@@ -6,6 +6,7 @@ import { Badge, Button, Card, Callout, checkboxClass, cx } from "@/components/ui
 import { useToast } from "@/components/ui/toast";
 import { markRecipient, openRecipientChat } from "@/lib/actions/studio-forward";
 import { ForwardSend, NotArrived } from "./forward-send";
+import type { ShareInfo } from "./forward-setup";
 import { Pager } from "./pager";
 import { BUCKETS, BUCKET_LABEL, STATUS_LABEL, bucketOf, pickable, type Bucket, type ForwardStatus, type SendStatus } from "@/lib/studio/domain/forward";
 
@@ -22,7 +23,7 @@ const TONE: Record<Bucket, "neutral" | "success" | "warn" | "danger"> = { left: 
 const SEND_WORD: Record<SendStatus, string> = { pending: "Sending…", unknown: "Not confirmed — check first", sent: "Sent (WhatsApp)", delivered: "Delivered", read: "Read", failed: "Failed" };
 const PAGE = 50;
 
-export function ForwardRun({ title, imageUrl, rows, cancelled = false, forwardId, inbox = false }: { title: string; imageUrl: string; rows: RunRow[]; cancelled?: boolean; forwardId?: string; inbox?: boolean }) {
+export function ForwardRun({ title, imageUrl, rows, cancelled = false, forwardId, inbox = false, share = null }: { title: string; imageUrl: string; rows: RunRow[]; cancelled?: boolean; forwardId?: string; inbox?: boolean; /** A product share goes only as the approved template: there is no sending it by hand. */ share?: ShareInfo }) {
   const router = useRouter();
   const toast = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -85,7 +86,7 @@ export function ForwardRun({ title, imageUrl, rows, cancelled = false, forwardId
                 <b>You already opened the chat of {opened.length === 1 ? opened[0]!.company : `${opened.length} of these people`}.</b> If you sent the picture there, sending now gives it to them twice.
               </div>
             ) : null}
-            <ForwardSend forwardId={forwardId!} recipientIds={chosen.map((r) => r.id)} includeOpened={opened.length > 0} onSent={() => setPicked(new Set())} />
+            <ForwardSend forwardId={forwardId!} recipientIds={chosen.map((r) => r.id)} includeOpened={opened.length > 0} onSent={() => setPicked(new Set())} template={share ? (share.template ?? "—") : null} />
           </>
         ) : null}
         <div className="text-[13px] text-muted" data-testid="tally">
@@ -98,6 +99,19 @@ export function ForwardRun({ title, imageUrl, rows, cancelled = false, forwardId
             <span className="block">This forward was cancelled. Nobody left on it is offered a chat; what was already sent stays sent, and each person keeps the status you gave them.</span>
           </Callout>
         ) : null}
+        {share ? (
+          <Callout tone={inbox ? "info" : "warn"}>
+            <span className="block">
+              {inbox ? (
+                <>
+                  Tick who to share <b>{share.productName}</b> with and press <b>Share</b>. Each one goes from the company number as the approved template, with their own name. <b>Sent</b> means Kapso accepted it; Delivered, Read and a later failure appear as Kapso reports them. <b>Open WhatsApp chat</b> shows the chat once something was sent.
+                </>
+              ) : (
+                <>Product Sharing sends through the WhatsApp Inbox, which you do not have, so it cannot be sent from here.</>
+              )}
+            </span>
+          </Callout>
+        ) : (
         <Callout tone="info">
           <span className="block">
             {inbox ? (
@@ -111,6 +125,7 @@ export function ForwardRun({ title, imageUrl, rows, cancelled = false, forwardId
             )}
           </span>
         </Callout>
+        )}
         <div className="flex flex-wrap gap-2" role="tablist">
           {(["all", ...BUCKETS] as const).map((b) => (
             <button
@@ -153,7 +168,33 @@ export function ForwardRun({ title, imageUrl, rows, cancelled = false, forwardId
                 {r.send ? <Badge tone={r.send.status === "failed" || r.send.status === "unknown" ? "warn" : "brand"}>{SEND_WORD[r.send.status]}</Badge> : null}
                 <Badge tone={TONE[bucket(r)]}>{r.status === "pending" ? BUCKET_LABEL[bucket(r)] : STATUS_LABEL[r.status]}</Badge>
                 {r.send?.status === "unknown" && inbox ? <NotArrived messageId={r.send.messageId} /> : null}
-                {cancelled ? null : (
+                {cancelled ? null : share ? (
+                  <>
+                    {r.send && inbox ? (
+                      <Button size="sm" variant="whatsapp" onClick={() => void open(r.id, "studio")} disabled={busyId === r.id}>
+                        Open WhatsApp chat
+                      </Button>
+                    ) : null}
+                    {r.status === "skipped" || (r.status === "sent" && r.send?.status === "unknown") ? (
+                      <Button size="sm" variant="ghost" onClick={() => void mark(r.id, "pending")} disabled={busyId === r.id}>
+                        Undo
+                      </Button>
+                    ) : bucket(r) === "sent" ? null : (
+                      <>
+                        {r.send?.status === "unknown" ? (
+                          <Button size="sm" variant="primary" onClick={() => void mark(r.id, "sent")} disabled={busyId === r.id}>
+                            It arrived
+                          </Button>
+                        ) : null}
+                        {r.send && r.send.status !== "failed" ? null : (
+                          <Button size="sm" variant="ghost" onClick={() => void mark(r.id, "skipped")} disabled={busyId === r.id}>
+                            Skip
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </>
+                ) : (
                   <>
                     <Button size="sm" variant="whatsapp" onClick={() => void open(r.id, "studio")} disabled={busyId === r.id || r.status === "skipped" || (r.status === "sent" && !r.send)}>
                       Open WhatsApp chat
