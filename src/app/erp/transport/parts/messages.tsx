@@ -7,6 +7,7 @@ import { Button, Card, cx, buttonClass } from "@/components/ui/primitives";
 import { Badge } from "../../_ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { erpLogisticsMessageRetry, erpLogisticsMessageSent, erpLogisticsMessageSkip } from "@/lib/actions/erp-logistics";
+import { CUSTOMER_MESSAGE_KIND } from "@/lib/erp/customer-message-kinds";
 import { waLink } from "@/lib/erp/engines/logistics";
 import type { OutboxMessage } from "@/lib/erp/logistics";
 import { Empty, lrLabel, plural, useAct } from "./common";
@@ -16,18 +17,6 @@ import { Empty, lrLabel, plural, useAct } from "./common";
  * at the top with the reason: open WhatsApp with the message already in it,
  * send, and mark it sent — or decide it should not go.
  */
-const KIND: Record<string, string> = {
-  lr: "LR shared",
-  stage: "Status update",
-  issue: "Problem",
-  delivered: "Delivered",
-  /* Order tracking (0292): written before a consignment exists, or about the order rather than the lorry. */
-  confirmed: "Order confirmed",
-  invoice: "Invoice available",
-  dispatched: "Dispatched",
-  hold: "On hold / delayed",
-  resolved: "Hold resolved",
-};
 const STATUS: Record<string, { l: string; tone: "success" | "warn" | "danger" | "muted" | "neutral" }> = {
   sent: { l: "Sent", tone: "success" },
   delivered: { l: "Delivered", tone: "success" },
@@ -85,7 +74,7 @@ export function Messages({ rows, canWrite, wati }: { rows: OutboxMessage[]; canW
               <div className="min-w-[220px] flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-ink">{m.customer}</span>
-                  <Badge label={KIND[m.kind] ?? m.kind} tone="neutral" />
+                  <Badge label={CUSTOMER_MESSAGE_KIND[m.kind] ?? m.kind} tone="neutral" />
                   <Badge label={st.l} tone={st.tone} />
                   {m.lrNo ? <span className="font-mono text-xs text-muted">{lrLabel(m.lrNo)}</span> : null}
                 </div>

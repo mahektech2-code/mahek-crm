@@ -19,6 +19,7 @@ import {
   appAccess,
   bills,
   customers,
+  erpTransportMessages,
   users,
   waAutomationRuns,
   waAutomationSettings,
@@ -472,5 +473,53 @@ test("the chat list holds everybody we messaged, as WhatsApp does — with our l
   assert.equal(row!.lastStatus, "read", "the ticks on our last message");
   assert.equal(row!.unanswered, 0);
   assert.equal((await listConversations({ show: "open" })).rows.length, 0, "nothing is owed an answer");
+  setTestUser(null);
+});
+
+test("order and delivery messages are in the customer's chat with their ticks — not the ones still to send, and never as contact", async () => {
+  const { listConversations, getThread } = await import("@/lib/services/whatsapp-chat-service");
+  const person = async (name: string) => {
+    const [u] = await db.insert(users).values({
+      id: id("usr"), name, email: `${name.toLowerCase()}-${randomUUID().slice(0, 4)}@t.local`, passwordHash: "x", role: "associate", initials: "XX",
+    }).returning();
+    await db.insert(appAccess).values({ id: id("aca"), userId: u.id, app: "crm", role: "associate" });
+    return u;
+  };
+  const [priya, rakesh] = [await person("Priya"), await person("Rakesh")];
+  await db.update(customers).set({ ownerId: priya.id }).where(eq(customers.id, shopId));
+  const row = (over: Partial<typeof erpTransportMessages.$inferInsert>) => ({
+    id: id("etmsg"), customerId: shopId, transportIds: [] as string[], orderNo: 501, kind: "confirmed", body: "Your order has been confirmed", status: "read", createdAt: at("09:00"), ...over,
+  });
+  await db.insert(erpTransportMessages).values([
+    row({ sentAt: at("09:01"), deliveredAt: at("09:02"), readAt: at("09:03") }),
+    row({ kind: "invoice", body: "Invoice is ready", status: "to_send", why: "by hand", createdAt: at("10:30") }),
+    row({ kind: "hold", body: "Not for them", status: "skipped", createdAt: at("10:31") }),
+    row({ kind: "dispatched", body: "Dispatched", status: "sent_by_hand", sentAt: at("11:00"), sentById: rakesh.id }),
+    row({ kind: "lr", orderNo: null, body: "LR attached", status: "failed", why: "Not on WhatsApp", createdAt: at("11:30") }),
+  ]);
+  await db.insert(waReplies).values({ id: id("wrp"), customerId: shopId, message: "Thanks", receivedAt: at("10:00"), waId: "919820011001" });
+
+  setTestUser(priya);
+  const thread = await getThread(shopId);
+  assert.equal(thread.ok, true);
+  if (!thread.ok) return;
+  assert.deepEqual(
+    thread.data.events.map((e) => [e.text, e.templateName, e.receipts?.status ?? null, e.by]),
+    [
+      ["Your order has been confirmed", "Order confirmed · Order 501", "read", "Automatic"],
+      ["Thanks", null, null, null],
+      ["Dispatched", "Dispatched · Order 501", "sent_manually", "Rakesh"],
+      ["LR attached", "LR shared", "failed", "Automatic"],
+    ],
+  );
+  assert.equal(thread.data.events[3].receipts?.failureReason, "Not on WhatsApp");
+  const all = await listConversations({ show: "all" });
+  assert.deepEqual(all.rows.map((r) => [r.key, r.lastText, r.lastStatus, r.unanswered]), [[shopId, "LR attached", "failed", 1]]);
+  const [c] = await db.select().from(customers).where(eq(customers.id, shopId));
+  assert.equal(c.lastConfirmedWhatsappDate, null, "an order update is not contact");
+
+  setTestUser(rakesh);
+  assert.equal((await listConversations({ show: "all" })).rows.length, 0, "nobody else's customer");
+  await assert.rejects(() => getThread(shopId));
   setTestUser(null);
 });

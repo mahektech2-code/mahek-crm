@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments, customers, erpOrderHolds, erpOrderMilestones, erpOrderTracking, erpTransportMessages } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
+import { announceWa } from "@/lib/wa-live";
 import { whatsappNumberFor } from "@/lib/customer-contacts";
 import { err, fieldErr, ok, type Result } from "@/lib/result";
 import { waNumber } from "@/lib/whatsapp-delivery";
@@ -458,6 +459,7 @@ async function sendTrackMessage(
       await db.update(erpTransportMessages).set({ status: "failed", why: sent.uncertain ? `Wati did not answer — check Wati before sending again. ${sent.error}` : sent.error }).where(eq(erpTransportMessages.id, id));
       out.failed++;
     }
+    await announceWa({ customerId: c.id, number: null });
   }
   return out;
 }

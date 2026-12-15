@@ -10,7 +10,7 @@ The WhatsApp screen is shared by the CRM and the Accounts app: `src/app/crm/what
 | Status words | `src/lib/whatsapp-status.ts` | `statusView` — label, ticks, tone and the explanation for each status |
 | Routing (pure) | `src/lib/whatsapp-delivery.ts` | `deliveryRoute` — api or manual, and why |
 | Messages | `src/lib/services/whatsapp-service.ts` | `MERGE_FIELDS`, `applyMerge`, `prepareMessage`, `prepareLegs`, `markCopied`, `confirmSent`, `cancelMessage`, `sendAutomatic`, `sendNow`, `applyWatiEvent`, `listMessages`, `listReplies`, `actionReply`, `saveTemplate`, runs, `sweepUnconfirmed` |
-| Chats | `src/lib/services/whatsapp-chat-service.ts` | `listConversations` |
+| Chats | `src/lib/services/whatsapp-chat-service.ts` | `listConversations`, `getThread` — `wa_messages`, `wa_replies` and the sent or failed rows of `erp_transport_messages` in one timeline |
 | Automation | `src/lib/services/whatsapp-automation-service.ts` | Rules that send reminders on a schedule |
 | Undeliverable | `src/lib/services/whatsapp-undeliverable-service.ts`, `src/lib/whatsapp-undeliverable.ts` | Numbers WhatsApp says cannot receive |
 | Access | `src/lib/access.ts` | `whatsappLevel(userId)` → none / read / write |
