@@ -1499,7 +1499,10 @@ function waitingSpec(canWrite: boolean): ListSpec {
     agg: { k: "litres", l: "L" },
     colFilters: true,
     filters: ["transporter", "party", "invoiceDate", "trip", "days"],
-    sortDefault: ["days", -1],
+    /* MOST RECENT FIRST. It opened on the longest-waiting trip, so on a book of 188 trips the last fortnight's
+       dispatches — the ones somebody still has an LR for — sat on page 2, behind two months of old ones. A
+       transporter's group is placed where its first row falls, so the groups follow the same order. */
+    sortDefault: ["days", 1],
     selectSum: [
       { k: "litres", l: "L" },
       { k: "boxes", l: "boxes" },
