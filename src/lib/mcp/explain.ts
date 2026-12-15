@@ -29,7 +29,7 @@ export const REASON_SETTINGS: Record<QueueReasonKind, readonly Key[]> = {
 };
 
 /** What can hold a customer back, or keep them off the list for a while. */
-export const HOLDING_SETTINGS: readonly Key[] = ["queue.quietDaysAfterOrder", "queue.outcomeCooldownDays", "queue.whatsappCooldownDays", "queue.maxSizePerUser"];
+export const HOLDING_SETTINGS: readonly Key[] = ["queue.quietDaysAfterOrder", "queue.outcomeCooldownDays", "queue.whatsappCooldownDays", "queue.maxSizePerUser", "queue.includePaymentDue"];
 
 export const FOLLOW_UP_SETTINGS: readonly Key[] = [
   "bills.defaultCreditDays",
@@ -74,34 +74,42 @@ export function settingKeysIn(code: string): string[] {
   return [...new Set([...code.matchAll(/["']([a-z]\w*(?:\.\w+)+)["']/g)].map((m) => m[1]))].filter((k) => DEFINITIONS.has(k));
 }
 
+/* Words a question is made of rather than about. Left in, "how many … an order" found whichever file said "how" most. */
+const FILLER = new Set(
+  "about after all and any are before being but can come does each for from get gets has have how into its just let made many may more most much not now one only our out rule rules set should than that the their them then there these they this those was what when where which who why will with work worked you your".split(" "),
+);
+
 /**
- * The files that answer a question best: a word in what the file is ABOUT
- * counts most, then in a function's name, then anywhere in the text (capped,
- * so the longest file does not win every search).
+ * The files that answer a question best. A word counts by how FEW files say
+ * it, and by where: the name of a setting the file reads and what the file is
+ * about first, then a function's name, then its text. Settings matter most
+ * because their names are the words the business uses.
  */
 export function findRuleFiles(files: readonly RuleFile[], query: string, limit = 6): { file: RuleFile; lines: { line: number; text: string }[] }[] {
-  const words = [...new Set(query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])];
+  const words = [...new Set(query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])].filter((w) => !FILLER.has(w));
   if (!words.length) return [];
-  return files
-    .map((file) => {
-      const about = `${file.app} ${file.about} ${file.file}`.toLowerCase();
-      const names = ruleSymbols(file.code).map((s) => s.name.toLowerCase()).join(" ");
-      const lines = file.code.split("\n");
-      let score = 0;
-      const hits: { line: number; text: string; n: number }[] = [];
-      for (const w of words) {
-        if (about.includes(w)) score += 10;
-        if (names.includes(w)) score += 4;
-      }
-      lines.forEach((text, i) => {
-        const low = text.toLowerCase();
-        const n = words.filter((w) => low.includes(w)).length;
-        if (n) hits.push({ line: i + 1, text: text.trim().slice(0, 200), n });
-      });
-      score += Math.min(6, hits.length / 4);
-      return { file, score, lines: hits.sort((a, b) => b.n - a.n || a.line - b.line).slice(0, 5).map(({ line, text }) => ({ line, text })) };
+  const read = files.map((file) => ({
+    file,
+    low: file.code.toLowerCase(),
+    about: `${file.app} ${file.about} ${file.file}`.toLowerCase(),
+    names: ruleSymbols(file.code).map((s) => s.name.toLowerCase()).join(" "),
+    settings: settingKeysIn(file.code).map((k) => DEFINITIONS.get(k)!.label.toLowerCase()),
+  }));
+  const weight = new Map(words.map((w) => [w, Math.log(1 + files.length / (1 + read.filter((r) => r.low.includes(w) || r.about.includes(w)).length))]));
+  const sum = (has: (w: string) => boolean) => words.reduce((t, w) => t + (has(w) ? weight.get(w)! : 0), 0);
+  return read
+    .map((r) => {
+      const score = 4 * sum((w) => r.about.includes(w)) + 4 * Math.max(0, ...r.settings.map((l) => sum((w) => l.includes(w)))) + 2 * sum((w) => r.names.includes(w)) + sum((w) => r.low.includes(w));
+      const lines = r.file.code
+        .split("\n")
+        .map((text, i) => ({ line: i + 1, text: text.trim().slice(0, 200), n: sum((w) => text.toLowerCase().includes(w)) }))
+        .filter((l) => l.n > 0)
+        .sort((a, b) => b.n - a.n || a.line - b.line)
+        .slice(0, 5)
+        .map(({ line, text }) => ({ line, text }));
+      return { file: r.file, score, lines };
     })
-    .filter((r) => r.score > 0 && r.lines.length + r.score >= 1)
+    .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score || a.file.file.localeCompare(b.file.file))
     .slice(0, limit)
     .map(({ file, lines }) => ({ file, lines }));

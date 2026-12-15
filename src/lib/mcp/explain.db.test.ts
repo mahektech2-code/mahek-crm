@@ -15,7 +15,7 @@ import { setTestUser } from "@/lib/auth";
 import { addDays } from "@/lib/business-date";
 import { invalidateConfig, seedConfig, updateSetting } from "@/lib/config/store";
 import { getConfig } from "@/lib/config/store";
-import { recomputeOutstanding, today } from "@/lib/recompute";
+import { recomputeFollowUpState, recomputeOutstanding, today } from "@/lib/recompute";
 import { outstandingPage } from "@/lib/services/payment-service";
 import { getQueue } from "@/lib/services/queue-service";
 import { testPhone } from "@/lib/test-phone";
@@ -103,6 +103,18 @@ test("held back, and simply not due, are two answers — each with its reason", 
   assert.equal(not.data.next.on, not.data.facts.first_call_about_it_from, "the date given is the date the list will use");
 });
 
+test("a payment call that is due but kept off the Call Log is said, not left out", async () => {
+  await updateSetting("queue.includePaymentDue", false, priya.id);
+  invalidateConfig();
+  const c = await shop(priya, { lastOrderDate: addDays(day, -5), cycleDays: 22, cycleIsDefault: false });
+  await bill(c.id, { dueDate: addDays(day, -40), paymentPosition: "stated" });
+  await recomputeFollowUpState(c.id);
+  const off = await ask("explain_call", "crm", priya, { customer_id: c.id });
+  assert.notEqual(off.data.status, "on_the_list");
+  assert.equal(off.data.payment_call.due_today, true);
+  assert.match(off.summary, /payment call is due separately/);
+});
+
 test("a changed setting changes the explanation", async () => {
   const c = await shop(priya, { lastOrderDate: addDays(day, -16), cycleDays: 60, cycleIsDefault: false, cycleConfidence: 50 });
   const was = (await ask("explain_call", "crm", priya, { customer_id: c.id })).data;
@@ -152,6 +164,16 @@ test("somebody else's customer or figures are not found", async () => {
 test("an administrator reads the rule as built, with the live settings", async () => {
   const found = await ask("find_rules", "admin", priya, { query: "call log" }, "admin");
   assert.equal(found.data.files[0].file, "src/lib/engines/queue.ts");
+  for (const [q, file] of [
+    ["how many quiet days after an order", "src/lib/engines/queue.ts"],
+    ["when is an overdue customer called about payment", "src/lib/engines/payment-followup.ts"],
+    ["how is the sales score worked out", "src/lib/engines/performance.ts"],
+    ["how much leave does somebody get", "src/lib/hrms/engines/leave.ts"],
+    ["which price list applies to a customer", "src/lib/engines/price-resolution.ts"],
+  ]) {
+    const files = (await ask("find_rules", "admin", priya, { query: q }, "admin")).data.files.map((f: { file: string }) => f.file);
+    assert.equal(files[0], file, `${q}: ${files.join(", ")}`);
+  }
   const part = await ask("read_rule", "admin", priya, { file: "src/lib/engines/queue.ts", function_name: "routineDayFor" }, "admin");
   assert.match(part.data.code, /^export function routineDayFor/);
   assert.ok(part.data.settings_now.length > 0);

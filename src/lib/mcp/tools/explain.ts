@@ -54,7 +54,8 @@ export const explainCall = defineTool({
   input: z.object({ customer_id: entityId }),
   async run({ customer_id }, ctx) {
     const c = await inScope(customer_id);
-    const [config, queue, next] = await Promise.all([getConfig(), getQueue(), nextStepForCustomer(customer_id)]);
+    const [config, queue, next, plan] = await Promise.all([getConfig(), getQueue(), nextStepForCustomer(customer_id), getPaymentFollowUpPlan()]);
+    const chase = plan.calls.find((p) => p.customerId === customer_id);
     const at = queue.entries.findIndex((e) => e.customerId === customer_id);
     const entry = at >= 0 ? queue.entries[at] : null;
     const held = entry ? null : (queue.suppressed.find((s) => s.customerId === customer_id)?.reason ?? null);
@@ -72,7 +73,7 @@ export const explainCall = defineTool({
           ? "Qualifies for a call today but is not on the list. The day's list is fixed the first time it is opened, and has a maximum size."
           : "Not on today's list: no rule asks for a call to them today.";
     return {
-      summary: `${c.name}: ${why}`,
+      summary: `${c.name}: ${why}${chase && !entry?.reasons.some((r) => r.kind === "paymentOverdue") ? ` A payment call is due separately: ${chase.reason}.` : ""}`,
       data: {
         customer: c.name,
         status,
@@ -83,6 +84,14 @@ export const explainCall = defineTool({
         how_the_list_is_ordered: "Highest priority reason first; then what the call is worth, the amount owed, the gap to target, and the longest since contact. The order is fixed when the day's list is first opened.",
         call_worth: entry ? money(entry.callValue) : null,
         held_back_because: held,
+        /* Collections keeps its own list; the Call Log carries it only while the setting says so. */
+        payment_call: chase
+          ? {
+              due_today: true,
+              why: chase.reason,
+              where: config["queue.includePaymentDue"] ? "Payment calls are part of the Call Log" : "Payment calls are kept on the payment follow-up list, not the Call Log, because of the setting below",
+            }
+          : { due_today: false, why: plan.heldBack.find((h) => h.customerId === customer_id && h.channel === "call")?.reason ?? null },
         facts: {
           last_order: plainDate(c.lastOrderDate),
           last_contact: plainDate(c.lastContactDate),
