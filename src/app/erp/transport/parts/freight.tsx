@@ -1003,11 +1003,14 @@ type EnterRow = {
 /** Paise as the rupee text an amount box takes. */
 const rupeesText = (paise: number) => (paise % 100 === 0 ? String(paise / 100) : (paise / 100).toFixed(2));
 
-const rowOf = (t: TripPick, today: string): EnterRow => ({
+const rowOf = (t: TripPick): EnterRow => ({
   key: t.key,
   trip: t,
   lrNo: t.lrNo,
-  billDate: today,
+  /* THE SALES INVOICE'S DATE, never today: it used to start on the day the bill was typed in, so a trip dispatched in
+     October was saved as a bill of December and its "waiting days" restarted from nothing. Blank where the trip has no
+     single recorded date, and then a person types it. */
+  billDate: t.invoiceDate ?? "",
   transporter: t.transporter ?? "",
   amount: "",
   fromSheet: false,
@@ -1070,8 +1073,8 @@ function BatchEnterDialog({
   onDone: () => void;
 }) {
   const { run, pending } = useAct();
-  const [rows, setRows] = useState<EnterRow[]>(() => trips.map((t) => rowOf(t, today)));
-  const [allDate, setAllDate] = useState(today);
+  const [rows, setRows] = useState<EnterRow[]>(() => trips.map((t) => rowOf(t)));
+  const [allDate, setAllDate] = useState("");
   const [allTr, setAllTr] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   /* One common amount per transporter, typed once, and what the last split gave each LR. */
@@ -1079,6 +1082,14 @@ function BatchEnterDialog({
   const [shared, setShared] = useState<Record<string, Record<string, { paise: number; litres: number }>>>({});
   const [splitProblem, setSplitProblem] = useState<Record<string, string>>({});
   const patch = (key: string, v: Partial<EnterRow> | ((r: EnterRow) => Partial<EnterRow>)) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...(typeof v === "function" ? v(r) : v) } : r)));
+  /* THE DATE STARTS FROM THE SALES INVOICE too, for a trip added by hand (the list carried none): the one date the ticked
+     lines share. Several different dates, or none recorded, are not picked between or guessed — a person types it. */
+  const datedFromLines = (key: string, trip: TripPick, r: Awaited<ReturnType<typeof erpFreightVehicleLines>> | null) => {
+    if (!r || !r.ok) return;
+    const picked = r.data.filter((l) => lineEligibility(l).ok && (!trip.orderIds || trip.orderIds.has(l.orderId)));
+    const invoiced = singleInvoiceDate(picked.map((l) => ({ orderId: l.orderId, billNo: l.billNo, invoiceDate: l.invoiceDate })));
+    if (invoiced) patch(key, (cur) => (cur.billDate ? {} : { billDate: invoiced }));
+  };
 
   /*
    * Each trip's dispatches, read once. The whole vehicle is listed, but only
@@ -1098,7 +1109,10 @@ function BatchEnterDialog({
     });
   const load = (key: string, trip: TripPick) =>
     tripLines(trip).then(
-      (r) => loaded(key, trip, r),
+      (r) => {
+        loaded(key, trip, r);
+        datedFromLines(key, trip, r);
+      },
       (e) => loaded(key, trip, null, e),
     );
   useEffect(() => {
@@ -1106,7 +1120,11 @@ function BatchEnterDialog({
     for (const t of trips) {
       const key = t.key;
       tripLines(t).then(
-        (r) => !gone && loaded(key, t, r),
+        (r) => {
+          if (gone) return;
+          loaded(key, t, r);
+          datedFromLines(key, t, r);
+        },
         (e) => !gone && loaded(key, t, null, e),
       );
     }
@@ -1120,7 +1138,7 @@ function BatchEnterDialog({
     const v = vehicles.find((x) => tripKey({ vehicleNo: vkey(x.vehicleNo), dispatchOn: x.dispatchOn }) === k);
     if (!v || rows.some((r) => r.key === k)) return;
     const t: TripPick = { key: k, vehicleNo: v.vehicleNo, dispatchOn: v.dispatchOn, transporter: v.transporter, lrNo: "", salesBills: [], orderIds: null };
-    setRows((rs) => [...rs, { ...rowOf(t, today), billDate: allDate }]);
+    setRows((rs) => [...rs, { ...rowOf(t), ...(allDate ? { billDate: allDate } : {}) }]);
     void load(k, t);
   };
   const addOrder = async (r: EnterRow) => {
@@ -1305,13 +1323,16 @@ function BatchEnterDialog({
                         <Input value={r.lrNo} disabled={locked} onChange={(e) => patch(r.key, { lrNo: e.target.value })} placeholder="LR 88213" aria-label={`Bill or LR number for row ${i + 1}`} className="w-32" />
                       </Td>
                       <Td>
-                        {/* The sales invoice date, shown and never saved: the bill's own date is still r.billDate, today as before. */}
+                        {/* The bill's own date, started on the trip's sales invoice date (as recorded at Bill it) and saved as typed. */}
                         <Input
-                          readOnly
-                          value={r.trip.invoiceDate ? r.trip.invoiceDate.split("-").reverse().join("-") : "—"}
-                          title={r.trip.invoiceDate ? "Sales invoice date, as recorded at Bill it" : "No single sales invoice date: the sales bills on this trip carry different dates, or none is recorded"}
+                          type="date"
+                          value={r.billDate}
+                          max={today}
+                          disabled={locked}
+                          onChange={(e) => patch(r.key, { billDate: e.target.value })}
+                          title={r.billDate ? "Starts on the sales invoice date, as recorded at Bill it. Change it if the bill's date is another." : "No single sales invoice date to start from: the sales bills on this trip carry different dates, or none is recorded. Type it."}
                           aria-label={`Invoice date for row ${i + 1}`}
-                          className="w-40 bg-canvas text-ink"
+                          className="w-40"
                         />
                       </Td>
                       <Td align="right">
@@ -1509,7 +1530,10 @@ function waitingSpec(canWrite: boolean): ListSpec {
     agg: { k: "litres", l: "L" },
     colFilters: true,
     filters: ["transporter", "party", "invoiceDate", "trip", "days"],
-    sortDefault: ["days", -1],
+    /* MOST RECENT FIRST. It opened on the longest-waiting trip, so on a book of 188 trips the last fortnight's
+       dispatches — the ones somebody still has an LR for — sat on page 2, behind two months of old ones. A
+       transporter's group is placed where its first row falls, so the groups follow the same order. */
+    sortDefault: ["days", 1],
     selectSum: [
       { k: "litres", l: "L" },
       { k: "boxes", l: "boxes" },
@@ -1641,7 +1665,9 @@ function AddBillDialog({
   const { run, pending } = useAct();
   const [step, setStep] = useState(0);
   const [lrNo, setLrNo] = useState(bill?.lrNo ?? "");
-  const [billDate, setBillDate] = useState(bill?.billDate ?? today);
+  /* A NEW bill starts on no date of its own, and takes the sales invoice date of the dispatches ticked below (`invoicedOn`);
+     it used to start on today, so a bill typed in December for October's dispatch was dated December. */
+  const [billDate, setBillDate] = useState(bill?.billDate ?? "");
   const [transporter, setTransporter] = useState(bill?.transporter ?? startTrip?.transporter ?? "");
   const [trip, setTrip] = useState(bill ? tripKey(bill) : startTrip ? tripKey(startTrip) : "");
   const [amount, setAmount] = useState(bill ? String(bill.amountPaise / 100) : "");
@@ -1665,7 +1691,7 @@ function AddBillDialog({
 
   const step0Problem = !lrNo.trim()
     ? "Write the bill or LR number."
-    : !billDate
+    : !billDate && bill
       ? "Pick the bill date."
       : billDate > today
         ? "The bill date cannot be in the future."
@@ -1716,6 +1742,9 @@ function AddBillDialog({
   };
 
   const picked = (lines ?? []).filter((l) => ticked.has(l.orderId) && lineEligibility(l).ok);
+  /* The one sales invoice date the ticked dispatches share — several different dates, or none recorded, are not picked between. */
+  const invoicedOn = singleInvoiceDate(picked.map((l) => ({ orderId: l.orderId, billNo: l.billNo, invoiceDate: l.invoiceDate })));
+  const effectiveDate = billDate || invoicedOn || "";
   const preview = paise == null ? null : splitBill(paise, picked);
   const pickedLitres = picked.reduce((a, l) => a + (l.litres ?? 0), 0);
   const draft = {
@@ -1738,6 +1767,7 @@ function AddBillDialog({
       await loadLines();
     } else if (step === 1) {
       if (!picked.length) return setProblem("Tick at least one Paid-freight dispatch.");
+      if (!effectiveDate) return setProblem("Pick the bill date: the dispatches ticked carry no single sales invoice date to start from. Go back and type it.");
       if (preview && !preview.ok) return setProblem(preview.reason);
       setProblem(null);
       setStep(2);
@@ -1750,7 +1780,7 @@ function AddBillDialog({
         erpFreightBillSave({
           id: bill?.id ?? null,
           lrNo,
-          billDate,
+          billDate: effectiveDate,
           transporter,
           vehicleNo: chosen?.vehicleNo ?? "",
           dispatchOn: chosen?.dispatchOn ?? "",
@@ -1778,7 +1808,7 @@ function AddBillDialog({
               <Field label="Bill / LR number" required>
                 <Input value={lrNo} onChange={(e) => setLrNo(e.target.value)} placeholder="LR 88213" autoFocus />
               </Field>
-              <Field label="Bill date" required>
+              <Field label="Bill date" required={!!bill} hint={bill ? undefined : "Leave it to start on the sales invoice date of the dispatches you tick; type it where they carry none or several"}>
                 <Input type="date" value={billDate} max={today} onChange={(e) => setBillDate(e.target.value)} />
               </Field>
               <Field label="Transporter" required>
