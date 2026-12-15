@@ -74,7 +74,18 @@ export type VehicleLine = {
   /** The live bill this line's freight is already on, other than the one being edited. */
   takenBy: string | null;
   takenById: string | null;
+  /** What the order sheet's Extra Expenses says this line's paid freight was — offered, never saved. Null when the sheet names no single amount. */
+  sheetExtraPaise?: number | null;
 };
+
+/** Adds, to the lines nothing has billed or paid, what the sheet recorded as their freight — for the Enter-the-bill dialog to start its amount from. */
+export async function withSheetExtras(lines: VehicleLine[]): Promise<VehicleLine[]> {
+  const open = lines.filter((l) => !l.takenBy).map((l) => l.orderId);
+  if (!open.length) return lines;
+  const { sheetExtraForLines } = await import("./sheet-extra-expenses");
+  const found = await sheetExtraForLines(open);
+  return lines.map((l) => (found.has(l.orderId) ? { ...l, sheetExtraPaise: found.get(l.orderId)! } : l));
+}
 
 /** Already paid on the retired Trips & freight tab: its payment is still on record, so the same dispatch must not be billed again. `t` is the transport record. */
 const OLD_PAID = sql`exists (select 1 from erp_transport_allocations a where a.transport_id = t.id and not a.reversed)`;

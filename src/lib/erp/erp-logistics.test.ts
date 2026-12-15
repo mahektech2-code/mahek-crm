@@ -666,6 +666,43 @@ describe("dispatch opens the transport record (§18)", () => {
       await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
     }
   });
+
+  test("the Enter-the-bill dialog is offered the sheet's amount for a line nothing has paid, and only where the sheet names one", async () => {
+    await db.execute(sql`update erp_freight_bill_lines set live = false`);
+    await db.execute(sql`update erp_freight_bills set status = 'deleted', paid_on = null, payment_mode = null, paid_at = null`);
+    await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
+    await db.update(erpTransports).set({ extraExpensePaise: null });
+    const [t] = await db.select().from(erpTransports);
+    const day = String(t.billDate);
+    const [vl] = await F.vehicleLines("MH04 KL 2231", day);
+    const [o] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    const run = id("syn");
+    await db.insert(sheetSyncRuns).values({ id: run, source: "order_details", spreadsheetId: "sheet1", tabTitle: "Order Details", status: "ok", startedAt: new Date(), finishedAt: new Date() });
+    const sheetRow = (n: number, extra: string) =>
+      db.insert(sheetOrderRows).values({
+        id: id("sor"), syncId: run, rowNumber: n, lineKey: `offer-${n}-${tag}`, rowHash: `${tag}${n}`, status: "present",
+        orderNumber: String(o.orderNo), description: SKU, cans: o.qtyCans,
+        raw: { "Extra Expenses": extra, "Transportation Cost": "900" },
+      } as typeof sheetOrderRows.$inferInsert);
+    const offered = async () => (await F.withSheetExtras(await F.vehicleLines("MH04 KL 2231", day))).find((l) => l.orderId === vl.orderId)!.sheetExtraPaise;
+    try {
+      assert.equal(await offered(), undefined, "nothing in the sheet, nothing offered");
+      await sheetRow(2, "17");
+      assert.equal(await offered(), 1700, "the sheet's Extra Expenses, in paise — not Transportation Cost");
+      /* Offered only: nothing is written, so the line still waits for its bill until a person saves one. */
+      assert.equal((await db.select().from(erpOrderDetails).where(eq(erpOrderDetails.orderId, vl.orderId)))[0].extraExpensesPaise, null);
+      /* Two different amounts for one line is not an amount: the dialog is left for a person. */
+      await sheetRow(3, "30");
+      assert.equal(await offered(), undefined);
+      /* A line already paid as an extra expense is not offered anything: it is not being billed. */
+      await db.delete(sheetOrderRows).where(eq(sheetOrderRows.rowNumber, 3));
+      await db.update(erpOrderDetails).set({ extraExpensesPaise: 2500 }).where(eq(erpOrderDetails.orderId, vl.orderId));
+      assert.equal(await offered(), undefined);
+    } finally {
+      await db.delete(sheetSyncRuns).where(eq(sheetSyncRuns.id, run));
+      await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
+    }
+  });
 });
 
 describe("reading an LR photo into the upload form", () => {
