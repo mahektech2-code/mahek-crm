@@ -2871,6 +2871,13 @@
       "when": 1796898169000,
       "tag": "0417_error_problems",
       "breakpoints": true
+    },
+    {
+      "idx": 411,
+      "version": "7",
+      "when": 1796898170000,
+      "tag": "0418_erp_freight_bill_date_is_invoice_date",
+      "breakpoints": true
     }
   ]
 }
