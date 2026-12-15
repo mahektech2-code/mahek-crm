@@ -272,6 +272,8 @@ const files = [
   "src/lib/erp/erp-purchase-ticks.integration.test.ts",
   // Lot testing, Bills and Drum labels as desks: buckets, waiting, the group bill, the label print log.
   "src/lib/erp/erp-purchase-desks.integration.test.ts",
+  // Paid freight from the order sheet, run from the Admin Console: the dry run writes nothing, and only a platform administrator may run it.
+  "src/lib/admin-extra-expenses-job.integration.test.ts",
   // Lot testing on the factory phone: the ERP's queue, Record test, evidence, Verify — under the ERP's own access.
   "src/lib/factory/lot-test.integration.test.ts",
   // Reached transporter from the factory phone: the department, the 500 m check, the pin, the retry, the desk's answer.

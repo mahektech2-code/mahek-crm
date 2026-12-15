@@ -2624,8 +2624,10 @@ export async function triggerJob(
     | "backfill-timeline"
     | "wa-reply-media"
     | "link-delivery-parties"
-    | "field-activity-reparse",
-  options: { owner?: string; bills?: boolean } = {},
+    | "field-activity-reparse"
+    | "sheet-extra-expenses",
+  /** `dryRun` reports what the job would change and writes nothing — offered by the jobs that take it. */
+  options: { owner?: string; bills?: boolean; dryRun?: boolean } = {},
 ): Promise<Result<{ ran: string[] }>> {
   try {
     /*

@@ -208,6 +208,30 @@ export function RunByHand() {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = React.useState<string | null>(null);
+  /* Paid freight from the sheet: the dry run first, and its numbers kept on screen — a toast is gone before
+     anybody has compared them with what was expected. The real run waits for a dry run on this page. */
+  const [extra, setExtra] = React.useState<{ dry: boolean; lines: string[]; ok: boolean } | null>(null);
+  const [extraChecked, setExtraChecked] = React.useState(false);
+
+  async function runExtra(dryRun: boolean) {
+    const job = dryRun ? "extra-dry" : "extra-real";
+    setBusy(job);
+    try {
+      const result = await triggerJob("sheet-extra-expenses", { dryRun });
+      if (result.ok) {
+        const lines = (result.data?.ran ?? []).flatMap((x) => x.split("\n"));
+        setExtra({ dry: dryRun, lines, ok: true });
+        setExtraChecked(dryRun);
+        toast.push(dryRun ? "Dry run finished — nothing was changed" : (lines[0] ?? "Finished"));
+        router.refresh();
+      } else {
+        setExtra({ dry: dryRun, lines: [result.error], ok: false });
+        toast.push(result.error);
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function run(job: "backfill-timeline" | "link-delivery-parties") {
     setBusy(job);
@@ -255,6 +279,39 @@ export function RunByHand() {
           bill. Creates no records — a name matching nothing is counted and reported. It runs
           in the nightly too; this is for when you would rather not wait until 20:13.
         </span>
+      </div>
+      <div className="mt-3 border-t border-line pt-3">
+        <div className="text-[13px] font-semibold text-ink">Paid freight from the order sheet</div>
+        <div className="mt-1 max-w-[760px] text-[13px] leading-[19px] text-muted">
+          The old order sheet recorded paid freight in its Extra Expenses column. This copies it onto the ERP order
+          lines that have none, which takes those bills off Logistics → Transport expenses → Bill to enter. It fills
+          blanks only: an amount somebody typed in the ERP is kept, a line already on a transport bill is skipped, and
+          anything it cannot match with certainty is left alone. Run the dry run first, read the counts, then run it
+          once.
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void runExtra(true)}>
+            {busy === "extra-dry" ? "Checking…" : "Dry run — change nothing"}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={Boolean(busy) || !extraChecked}
+            title={extraChecked ? undefined : "Run the dry run first and read its counts"}
+            onClick={() => void runExtra(false)}
+          >
+            {busy === "extra-real" ? "Writing…" : "Record paid freight"}
+          </Button>
+          {!extraChecked ? <span className="text-[13px] text-muted">Available after a dry run.</span> : null}
+        </div>
+        {extra ? (
+          <div
+            role="status"
+            className="mt-3 max-w-[760px] rounded-control bg-ink px-3.5 py-3 font-mono text-xs leading-5 whitespace-pre-wrap text-white"
+          >
+            {extra.ok ? (extra.dry ? "DRY RUN — nothing was written\n" : "DONE — written to the order lines\n") : "REFUSED\n"}
+            {extra.lines.join("\n")}
+          </div>
+        ) : null}
       </div>
     </Card>
   );
