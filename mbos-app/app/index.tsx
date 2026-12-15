@@ -378,7 +378,7 @@ export default function Login() {
                and started it fresh (state/boot.tsx). Without this line the
                sign-in screen reads as the app having lost his account. */
             <Text style={{ fontSize: 13, lineHeight: 18, color: '#FFFFFF', marginTop: 12 }}>
-              This phone's storage was damaged, so MBOS started fresh. Sign in again and your day comes back from the
+              This phone’s storage was damaged, so MBOS started fresh. Sign in again and your day comes back from the
               office. Anything not yet sent is being recovered.
             </Text>
           ) : null}
