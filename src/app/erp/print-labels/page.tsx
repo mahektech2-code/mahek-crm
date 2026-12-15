@@ -2,13 +2,15 @@ import { NavLink } from "@/components/shell/nav-link";
 import { redirect } from "next/navigation";
 import { getConfig } from "@/lib/config/store";
 import { erpContext } from "@/lib/erp/access";
-import { copiesOf, LABEL_MM, MAX_COPIES, type LabelKind } from "@/lib/erp/engines/labels";
-import { boxLabels, dispatchLabels, purchaseLabel, sfgLabel, unlabelledStock, type Unlabelled } from "@/lib/erp/label-data";
+import { copiesOf, LABEL_MM, MAX_COPIES, PRINTABLE_UNIT_STATUSES, unitEventWord, type LabelKind } from "@/lib/erp/engines/labels";
+import { UNIT_STATUS_LABEL, type UnitStatus } from "@/lib/erp/engines/trace";
+import { boxHistory, boxLabels, dispatchLabels, type BoxEvent, type BoxLabelRow, purchaseLabel, sfgLabel, unlabelledStock, type Unlabelled } from "@/lib/erp/label-data";
 import type { PrinterSetup } from "@/lib/erp/engines/tspl";
-import { erpDispatchHref } from "@/lib/erp/trace-links";
-import { Button, Input } from "@/components/ui/primitives";
+import { erpDispatchHref, erpLabelsHref, erpTraceHref, orderTraceCode } from "@/lib/erp/trace-links";
+import { stamp } from "@/lib/format";
+import { Badge, Button, Input } from "@/components/ui/primitives";
 import { Page } from "../_ui/page-head";
-import { linkClass } from "../_ui/look";
+import { linkClass, SectionTitle, toggleClass } from "../_ui/look";
 import { LABEL_CSS } from "./label-css";
 import { BoxLabelView, DispatchLabelView, PurchaseLabelView, SfgLabelView } from "./labels";
 import { GiveIds } from "./give-ids";
@@ -18,9 +20,12 @@ import { LabelPrinter } from "./printer";
  * EVERY LABEL THE ERP PRINTS, drawn from the record rather than typed: the
  * label printer never receives free text.
  *
- *   ?batch=FP40NA     box labels, 50 × 50 mm — every box of a packing batch
- *                     (one packed before box ids is offered ids for the
- *                     boxes still in stock, which is what it then prints)
+ *   ?batch=FP40NA     box labels, 50 × 50 mm — the boxes of a packing batch
+ *                     that are still here (one packed before box ids is
+ *                     offered ids for the boxes still in stock, which is what
+ *                     it then prints). &all=1 adds the rest of the batch as a
+ *                     read-only record — status, order and history of every
+ *                     box that has left — and prints none of it
  *   ?lot=FG12NA       box labels for the labelled loose units of an FG lot
  *                     (and cans still unlabelled are offered ids)
  *   ?ids=BX-…,BX-…    box labels for a selection
@@ -54,6 +59,7 @@ export default async function ErpLabels({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).trim() : "");
   const batch = one("batch");
+  const all = one("all") === "1" && !!batch;
   const lot = one("lot");
   const ids = one("ids").split(",").map((x) => x.trim()).filter(Boolean);
   const sfg = one("sfg");
@@ -81,6 +87,9 @@ export default async function ErpLabels({ searchParams }: { searchParams: Promis
   let unitIds: string[] = [];
   let copiesShown: number | null = null;
   let unlabelled: Unlabelled[] = [];
+  /* The boxes of the batch that are not on the shelf, drawn apart from the sheet: nothing in here is printed or sent to the printer. */
+  let left: BoxLabelRow[] = [];
+  let history = new Map<string, BoxEvent[]>();
   /* Purchased lots printed here, with the labels each takes: every print of them is recorded (`erp_label_prints`). */
   let lots: { id: string; copies: number }[] = [];
   const views: React.ReactNode[] = [];
@@ -132,10 +141,15 @@ export default async function ErpLabels({ searchParams }: { searchParams: Promis
       for (let i = 0; i < copiesShown; i++) views.push(<PurchaseLabelView key={i} l={r.label} qr={r.qr} copy={i + 1} />);
     }
   } else {
-    const [rows, short] = await Promise.all([
-      batch ? boxLabels({ batch }) : lot ? boxLabels({ lot }) : ids.length ? boxLabels({ ids }) : Promise.resolve([]),
+    const [every, short] = await Promise.all([
+      batch ? boxLabels({ batch, all }) : lot ? boxLabels({ lot }) : ids.length ? boxLabels({ ids }) : Promise.resolve([]),
       batch ? unlabelledStock({ batch }) : lot ? unlabelledStock({ lot }) : Promise.resolve([]),
     ]);
+    const onShelf = (s: string) => (PRINTABLE_UNIT_STATUSES as readonly string[]).includes(s);
+    /* A selection by id is what somebody chose: it prints as chosen. The batch is what is still here. */
+    const rows = batch && all ? every.filter((r) => onShelf(r.status)) : every;
+    left = batch && all ? every.filter((r) => !onShelf(r.status)) : [];
+    if (left.length) history = await boxHistory(left.map((r) => r.label.id));
     unlabelled = short;
     title = batch ? `Box labels · batch ${batch}` : lot ? `Loose labels · lot ${lot}` : "Box labels";
     if (batch) empty = `No box of batch ${batch} carries an id${short.length ? " yet" : ", and none is in stock to give one"}.`;
@@ -214,7 +228,65 @@ export default async function ErpLabels({ searchParams }: { searchParams: Promis
           />
         ),
       )}
+      {batch ? (
+        <div className="no-print mb-3 flex flex-wrap items-center gap-2">
+          <NavLink href={erpLabelsHref({ batch })} className={toggleClass(!all)}>
+            In stock now
+          </NavLink>
+          <NavLink href={`${erpLabelsHref({ batch })}&all=1`} className={toggleClass(all)}>
+            All boxes of this batch
+          </NavLink>
+          <span className="text-meta text-muted">
+            {all
+              ? "Every box this batch made. Only the ones in stock are printed; the rest stay here as a record."
+              : "Only the boxes still in stock, the same as Stock on hand. Boxes that have left are under All boxes."}
+          </span>
+        </div>
+      ) : null}
       <div className="label-sheet">{views}</div>
+      {left.length ? (
+        <div className="no-print mt-6">
+          <SectionTitle aside="Not printed">
+            Not in stock · {left.length} box{left.length === 1 ? "" : "es"}
+          </SectionTitle>
+          <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${mm * 3.78 + 24}px, 1fr))` }}>
+            {left.map((r) => {
+              const s = r.status as UnitStatus;
+              const events = history.get(r.label.id) ?? [];
+              return (
+                <div key={r.label.id} className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3">
+                  <div className="opacity-50" aria-hidden>
+                    <BoxLabelView l={r.label} qr={r.qr} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={s === "dispatched" ? "neutral" : "warn"}>{UNIT_STATUS_LABEL[s] ?? r.status}</Badge>
+                    {r.orderNo != null ? (
+                      <NavLink href={erpTraceHref(orderTraceCode(r.orderNo))} className={linkClass("brand", "text-meta")}>
+                        Order {r.orderNo}
+                      </NavLink>
+                    ) : null}
+                  </div>
+                  <details className="text-meta text-body">
+                    <summary className="cursor-pointer text-muted">History</summary>
+                    <ul className="mt-1 flex flex-col gap-1">
+                      {events.length ? (
+                        events.map((e, i) => (
+                          <li key={i}>
+                            <span className="text-muted">{stamp(e.at)}</span> · {unitEventWord(e.event, e.orderNo, e.note)}
+                            {e.by ? <span className="text-muted"> · {e.by}</span> : null}
+                          </li>
+                        ))
+                      ) : (
+                        <li className="text-muted">No history recorded for this box.</li>
+                      )}
+                    </ul>
+                  </details>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </Page>
   );
 }

@@ -380,7 +380,7 @@ async function tracePack(batch: string): Promise<TraceResult> {
     title: `Packing batch ${batch}`,
     sub: head ? `${s(head.sku)} · ${n(head.boxes)} boxes · packed ${when(head.date)} at ${s(head.godown)}` : "Transferred in; its packing lines are at another godown or from before the ERP.",
     facts: units,
-    links: [{ l: "Box labels", v: "Print all", href: erpLabelsHref({ batch }) }],
+    links: [{ l: "Box labels", v: "Print boxes in stock", href: erpLabelsHref({ batch }) }],
     back: back.back,
     forward: [],
     customers,
