@@ -12,6 +12,7 @@ import {
 } from "../access-control";
 import { requireUser } from "../auth";
 import { asDate } from "../business-date";
+import { customerMessageTitle } from "../erp/customer-message-kinds";
 import { err, ok, type Result } from "../result";
 import { sendWatiText } from "../wati";
 import { replyText, waNumber } from "../whatsapp-delivery";
@@ -39,6 +40,17 @@ const iso = (v: unknown) => (v === null || v === undefined ? null : asDate(v)?.t
 /** Last ten digits of a stored number, in SQL — the one spelling of it here. */
 const last10 = (col: ReturnType<typeof sql.raw>) =>
   sql`right(regexp_replace(coalesce(${col}, ''), '[^0-9]', '', 'g'), 10)`;
+
+/**
+ * ORDER AND DELIVERY MESSAGES ARE PART OF THE CHAT, AND NOT CONTACT. The ERP
+ * writes them to `erp_transport_messages` (a lorry update must not quiet
+ * anybody on the Call Log), so they are read from there and only drawn here.
+ * Only what went out or failed: one waiting to be sent by hand is Logistics'
+ * work and the customer has not seen it. "Sent by hand" is a person's word, so
+ * it is named as the manual sends of `wa_messages` are.
+ */
+const ERP_IN_CHAT = sql`t.status not in ('to_send', 'skipped')`;
+const ERP_STATUS = sql`case when t.status = 'sent_by_hand' then 'sent_manually' else t.status end`;
 
 export type ChatShow = "open" | "all" | "unknown";
 export const CHAT_ALL_DAYS = 30;
@@ -117,6 +129,11 @@ export async function listConversations(opts: { show: ChatShow; q?: string }): P
        where m.status not in ('prepared', 'cancelled')
          and coalesce(m.sent_at, m.confirmed_sent_at, m.prepared_at) > now() - interval '90 days'
       union all
+      select t.customer_id, t.customer_id, null, coalesce(t.sent_at, t.created_at),
+             false, t.body, false, null, ${ERP_STATUS}
+        from erp_transport_messages t
+       where ${ERP_IN_CHAT} and coalesce(t.sent_at, t.created_at) > now() - interval '90 days'
+      union all
       select 'n:' || ${last10(sql.raw("r.wa_id"))}, null, ${last10(sql.raw("r.wa_id"))}, r.answered_at,
              false, r.answer_body, false, null, 'sent'
         from wa_replies r
@@ -192,7 +209,7 @@ export type ChatEvent = {
   fromThem: boolean;
   at: string;
   text: string;
-  /** Template name for our messages; "Reply" for a typed answer. */
+  /** Template name for our messages, what it was about for the ERP's ("Order confirmed · Order 12"); "Reply" for a typed answer. */
   templateName: string | null;
   /** Their WhatsApp name, or who of ours sent it, or "Automatic rule". */
   by: string | null;
@@ -281,13 +298,16 @@ export async function getThread(key: string): Promise<Result<Thread>> {
     handled: boolean;
     media_type: string | null;
     media_path: string | null;
+    erp_kind: string | null;
+    erp_orders: string | null;
   };
   const inbound = sql`
     select r.id, true as from_them, r.received_at as at, r.message as text, null as template_name,
            r.sender_name as by, false as via_rule, null as status, null as mode, null as prepared_at,
            null as sent_at, null as confirmed_sent_at, null as delivered_at, null as read_at,
            null as failure_reason, r.actioned as handled,
-           case when r.media_path is not null then r.media_type end as media_type, r.media_path
+           case when r.media_path is not null then r.media_type end as media_type, r.media_path,
+           null as erp_kind, null as erp_orders
       from wa_replies r where ${theirs(t)}
   `;
   const outbound =
@@ -296,13 +316,21 @@ export async function getThread(key: string): Promise<Result<Thread>> {
     select m.id, false, coalesce(m.sent_at, m.confirmed_sent_at, m.prepared_at), m.body, m.template_name,
            case when m.trigger_id is not null then 'Automatic rule' else u.name end, m.trigger_id is not null,
            m.status::text, m.mode::text, m.prepared_at, m.sent_at, m.confirmed_sent_at, m.delivered_at,
-           m.read_at, m.failure_reason, true, null, null
+           m.read_at, m.failure_reason, true, null, null, null, null
       from wa_messages m left join users u on u.id = m.user_id
-     where m.customer_id = ${t.customer.id} and m.status not in ('prepared', 'cancelled')`
+     where m.customer_id = ${t.customer.id} and m.status not in ('prepared', 'cancelled')
+    union all
+    select t.id, false, coalesce(t.sent_at, t.created_at), t.body, null, coalesce(u.name, 'Automatic'), false,
+           ${ERP_STATUS}, case when t.status = 'sent_by_hand' then 'manual' else 'automatic' end, t.created_at,
+           case when t.status <> 'sent_by_hand' then t.sent_at end, case when t.status = 'sent_by_hand' then t.sent_at end,
+           t.delivered_at, t.read_at, case when t.status = 'failed' then t.why end, true, null, null, t.kind,
+           coalesce(t.order_no::text, (select string_agg(distinct x.order_no::text, ', ') from erp_transports x where x.id = any(t.transport_ids)))
+      from erp_transport_messages t left join users u on u.id = t.sent_by_id
+     where t.customer_id = ${t.customer.id} and ${ERP_IN_CHAT}`
       : sql`
     select r.id || ':answer', false, r.answered_at, r.answer_body, 'Reply', u.name, false,
            case when r.answer_status = 'sent' then 'sent' else 'failed' end, 'automatic', r.answered_at,
-           r.answered_at, r.answered_at, null, null, r.answer_failure, true, null, null
+           r.answered_at, r.answered_at, null, null, r.answer_failure, true, null, null, null, null
       from wa_replies r left join users u on u.id = r.answered_by_id
      where ${theirs(t)} and r.answer_body is not null and r.answer_status in ('sent', 'failed')`;
 
@@ -323,7 +351,7 @@ export async function getThread(key: string): Promise<Result<Thread>> {
       fromThem: Boolean(r.from_them),
       at: iso(r.at)!,
       text: r.from_them ? replyText(r.text ?? "", r.media_type) : (r.text ?? ""),
-      templateName: r.template_name,
+      templateName: r.erp_kind ? customerMessageTitle(r.erp_kind, r.erp_orders) : r.template_name,
       by: r.by,
       viaRule: Boolean(r.via_rule),
       receipts: r.from_them

@@ -72,6 +72,15 @@ opens with it (`numberFromWamid`). Outside the window nothing is guessed. It
 covers `wa_messages` and `erp_transport_messages`; a PO shared with a vendor
 (`eposh_`) is not linked yet.
 
+**ORDER AND DELIVERY MESSAGES ARE DRAWN IN THE CHAT, AND STAY OUT OF
+`wa_messages`.** The chats read only `wa_messages` and `wa_replies` until
+December 2026, so a customer's answer to an order confirmation stood under
+nothing. `whatsapp-chat-service.ts` now joins `erp_transport_messages` in, what
+went out or failed only, named by `customerMessageTitle`. It is a read: they
+still are not contact, never stamp `lastConfirmedWhatsappDate` and never take
+anybody off the Call Log. Every write that changes one of those rows calls
+`announceWa`, or an open chat shows an old tick.
+
 **A PHOTOGRAPH A CUSTOMER SENDS IS SHOWN WHERE THEY SENT IT.** A payment slip
 or a PDF statement arrived on the webhook with Wati's path to the file in
 `data`, and the path was dropped — the chat showed "[image]", and the thing the

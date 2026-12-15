@@ -7,6 +7,7 @@ import { customers, erpLrs, erpRefValues, erpTransportEvents, erpTransportMessag
 import { checkGstin } from "@/lib/engines/lead-scan";
 import { cleanGodowns, mirrorsFrom, type Godown, type GodownInput, type ResolvedRung } from "./transporter-godowns";
 import { getConfig } from "@/lib/config/store";
+import { announceWa } from "@/lib/wa-live";
 import { placeIdsFor, placeOptions } from "@/lib/services/place-write";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { whatsappNumberFor } from "@/lib/customer-contacts";
@@ -1852,6 +1853,7 @@ export async function notifyCustomers(
       await db.update(erpTransportMessages).set({ status: "failed", why: sent.uncertain ? `Wati did not answer — check Wati before sending again. ${sent.error}` : sent.error }).where(eq(erpTransportMessages.id, id));
       out.failed++;
     }
+    await announceWa({ customerId: c.id, number: null });
   }
   return out;
 }
@@ -1862,6 +1864,7 @@ export async function markMessageSent(ctx: ErpContext, messageId: string): Promi
   if (!m) return err("That message is gone.", "not_found");
   if (!["to_send", "failed"].includes(m.status)) return err("That message is not waiting to be sent.", "conflict");
   await db.update(erpTransportMessages).set({ status: "sent_by_hand", sentAt: new Date(), sentById: ctx.user.id }).where(eq(erpTransportMessages.id, messageId));
+  await announceWa({ customerId: m.customerId, number: null });
   await erpAudit(ctx, "erp.logistics.messageSent", "erp_transport_message", messageId, { status: m.status }, { status: "sent_by_hand" });
   return okVoid("Marked as sent");
 }
@@ -1893,9 +1896,11 @@ export async function retryMessage(ctx: ErpContext, messageId: string): Promise<
   const sent = await sendWatiTemplate({ templateName: route.name, phone, params: route.params.map((name) => ({ name, value: values[name] || "-" })), localMessageId: m.id, broadcastName: `logistics_retry_${today()}` });
   if (!sent.ok) {
     await db.update(erpTransportMessages).set({ status: "failed", why: sent.error }).where(eq(erpTransportMessages.id, m.id));
+    await announceWa({ customerId: m.customerId, number: null });
     return err(sent.error, "rule_violation");
   }
   await db.update(erpTransportMessages).set({ status: "sent", why: null, providerRef: sent.broadcastId, sentAt: new Date(), sentById: ctx.user.id }).where(eq(erpTransportMessages.id, m.id));
+  await announceWa({ customerId: m.customerId, number: null });
   return okVoid("Sent through Wati");
 }
 
@@ -1912,6 +1917,7 @@ export async function applyLogisticsWatiEvent(localMessageId: string, kind: "sen
   if (kind === "failed") {
     if (m.status === "delivered" || m.status === "read") return `logistics ${m.status} kept`;
     await db.update(erpTransportMessages).set({ status: "failed", why: reason ?? "WhatsApp reported the message failed." }).where(eq(erpTransportMessages.id, m.id));
+    await announceWa({ customerId: m.customerId, number: null });
     return "logistics -> failed";
   }
   if ((rank[kind] ?? 0) <= (rank[m.status] ?? 0)) return `logistics ${kind} ignored at ${m.status}`;
@@ -1919,6 +1925,7 @@ export async function applyLogisticsWatiEvent(localMessageId: string, kind: "sen
     .update(erpTransportMessages)
     .set({ status: kind, ...(kind === "delivered" ? { deliveredAt: now } : {}), ...(kind === "read" ? { readAt: now, deliveredAt: m.deliveredAt ?? now } : {}) })
     .where(eq(erpTransportMessages.id, m.id));
+  await announceWa({ customerId: m.customerId, number: null });
   return `logistics ${m.status} -> ${kind}`;
 }
 
