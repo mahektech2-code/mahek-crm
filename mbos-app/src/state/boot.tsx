@@ -20,6 +20,10 @@ import { fetchUpdateQuietly } from '../native/refresh';
 import { noteIfUpdated, offerUpdateIfCalm } from '../native/update-moment';
 import { restoreArrival, restoreOffPlanReason } from './store';
 import { color as C } from '../theme/tokens';
+import { bootFailureAdvice, nextBootStep, type BootFailureKind } from '../engines/boot-failure';
+import { quarantineDatabase } from '../db/quarantine';
+import { recordError } from '../native/crash-log';
+import * as api from '../sync/api';
 
 /**
  * Starting up.
@@ -34,9 +38,13 @@ type Boot = {
   ready: boolean;
   session: Session | null;
   setSession: (s: Session | null) => void;
+  /** This launch found the phone's storage damaged and started it fresh, so
+      the salesman is at sign-in without having signed out. The sign-in screen
+      says why. */
+  repairedStorage: boolean;
 };
 
-const BootContext = React.createContext<Boot>({ ready: false, session: null, setSession: () => {} });
+const BootContext = React.createContext<Boot>({ ready: false, session: null, setSession: () => {}, repairedStorage: false });
 
 export function useBoot() {
   return React.useContext(BootContext);
@@ -54,11 +62,21 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
    * screen draws nothing until `ready`, so the salesman saw a blank white
    * phone with nothing on it to tell him to restart, or anybody why.
    */
-  const [failure, setFailure] = React.useState<string | null>(null);
+  const [failure, setFailure] = React.useState<{ message: string; kind: BootFailureKind } | null>(null);
   const [attempt, setAttempt] = React.useState(0);
+  /*
+   * AND IT REPAIRS WHAT IT CAN, then tells the office. See
+   * `engines/boot-failure.ts` for which failure gets which repair. These two
+   * belong to the launch, not to a render: how many automatic retries have
+   * been spent, and whether a damaged store has already been moved aside.
+   */
+  const autoRetries = React.useRef(0);
+  const quarantined = React.useRef(false);
+  const [repairedStorage, setRepairedStorage] = React.useState(false);
 
   React.useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     (async () => {
       await openDb();
@@ -75,6 +93,12 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
       setSession(existing);
       setFailure(null);
       setReady(true);
+      autoRetries.current = 0;
+      if (quarantined.current) {
+        /* The fresh store's own crash log carries the repair to the office on
+           the first sync, beside the report sent at the moment it happened. */
+        void recordError('boot', new Error('Start-up: the phone storage was damaged; it was moved aside and started fresh.'));
+      }
 
       if (existing) {
         await rememberWhoThisIs(existing);
@@ -83,13 +107,43 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
         /* A sign-out with no signal left the push token on the server. */
         void import('../native/push').then((m) => m.releasePendingPushToken()).catch(() => undefined);
       }
-    })().catch((e: unknown) => {
+    })().catch(async (e: unknown) => {
       if (cancelled) return;
-      setFailure(e instanceof Error && e.message ? e.message : 'The phone storage did not open.');
+      const message = e instanceof Error && e.message ? e.message : 'The phone storage did not open.';
+      const step = nextBootStep(message, autoRetries.current, quarantined.current);
+      void reportBootFailure(message, step.action);
+
+      if (step.action === 'retry') {
+        autoRetries.current += 1;
+        timer = setTimeout(() => {
+          resetHandle();
+          setAttempt((n) => n + 1);
+        }, step.afterMs);
+        return;
+      }
+      if (step.action === 'quarantine') {
+        quarantined.current = true;
+        try {
+          await quarantineDatabase();
+        } catch (moveError) {
+          if (cancelled) return;
+          const why = moveError instanceof Error ? moveError.message : String(moveError);
+          void reportBootFailure(`Moving the damaged storage aside failed: ${why}`, 'show');
+          setFailure({ message, kind: 'damaged' });
+          return;
+        }
+        if (cancelled) return;
+        setRepairedStorage(true);
+        autoRetries.current = 0;
+        setAttempt((n) => n + 1);
+        return;
+      }
+      setFailure({ message, kind: step.kind });
     });
 
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
       stopBackgroundSync();
     };
   }, [attempt]);
@@ -140,6 +194,7 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
     () => ({
       ready,
       session,
+      repairedStorage,
       setSession: (s) => {
         setSession(s);
         if (s) {
@@ -152,7 +207,7 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
         }
       },
     }),
-    [ready, session],
+    [ready, session, repairedStorage],
   );
 
   if (failure) {
@@ -160,15 +215,16 @@ export function BootProvider({ children }: { children: React.ReactNode }) {
       <View style={{ flex: 1, backgroundColor: C.surface, justifyContent: 'center', padding: 24 }}>
         <Text style={{ fontSize: 20, fontWeight: '600', color: C.ink }}>Mahek MBOS could not open</Text>
         <Text style={{ fontSize: 15, lineHeight: 22, color: C.body, marginTop: 10 }}>
-          The storage on this phone did not open: {failure}
+          {bootFailureAdvice(failure.kind)}
         </Text>
-        <Text style={{ fontSize: 15, lineHeight: 22, color: C.body, marginTop: 10 }}>
-          Nothing you saved has been deleted. Try again. If this keeps happening, restart the phone and tell your
-          manager.
+        <Text style={{ fontSize: 13, lineHeight: 19, color: C.body, marginTop: 10 }}>
+          The storage on this phone did not open: {failure.message}
         </Text>
         <Pressable
           accessibilityRole="button"
           onPress={() => {
+            /* A press is a fresh start: the automatic retries are his again. */
+            autoRetries.current = 0;
             resetHandle();
             setFailure(null);
             setAttempt((n) => n + 1);
@@ -288,5 +344,62 @@ async function runDayBoundaryWork(userId: string): Promise<void> {
   } catch {
     /* Housekeeping must never stop the app opening. Whatever failed here will
        be retried on the next launch, and none of it is the salesman's problem. */
+  }
+}
+
+/**
+ * TELL THE OFFICE AT THE MOMENT IT HAPPENS, without the database.
+ *
+ * The crash log is kept in the store that just failed and is sent by the sync
+ * that will not start, so a start-up failure is posted straight to
+ * `/api/mbos/errors`. Everything it needs — the token, the device id — lives
+ * in the keychain, not in `mbos.db`. The server files `boot` errors in the
+ * office's error loop beside every other one. A phone that is offline, or was
+ * never signed in, simply cannot say; the "Try again" press says again.
+ *
+ * Once per message and step a launch, so an automatic retry does not send the
+ * same line three times.
+ */
+const reported = new Set<string>();
+
+async function reportBootFailure(message: string, step: string): Promise<void> {
+  const key = `${step}|${message}`;
+  if (reported.has(key)) return;
+  reported.add(key);
+  /* A plain fetch, not `api.request`: on a lapsed token that one refreshes
+     and then marks the session lost — in `kv`, which reopens the very store
+     this is about, possibly while it is being moved aside. Unanswered here
+     means only that the report waits for the next press. */
+  try {
+    const token = await api.accessToken();
+    if (!token) throw new Error('not signed in');
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 15_000);
+    const res = await fetch(`${api.BASE}/api/mbos/errors`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'x-mbos-device': await api.deviceId(),
+        'x-mbos-app-version': api.versionHeader(),
+      },
+      body: JSON.stringify({
+        errors: [
+          {
+            id: `boot-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+            kind: 'boot',
+            message: `Start-up (${step}): ${message}`.slice(0, 2000),
+            stack: null,
+            screen: 'start-up',
+            at: Date.now(),
+          },
+        ],
+      }),
+    }).finally(() => clearTimeout(deadline));
+    if (!res.ok) throw new Error(`status ${res.status}`);
+  } catch {
+    /* Let a later press try again. */
+    reported.delete(key);
   }
 }
