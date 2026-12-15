@@ -1878,9 +1878,15 @@ export default function Home() {
       {/* ---- the six numbers ---- */}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         {DASH_CARDS.map((d, i) => {
+          /* A NOUGHT IS NOT AN ALARM. "₹0" outstanding drawn in red, and no
+             tasks drawn in amber, read as something wrong on a day where there
+             is nothing to see — the tone is for a figure that needs him. */
+          const quietZero = dashValues[i].n === 0;
           const figureTone = figuresPending
             ? C.faint
-            : d.tone === 'danger'
+            : quietZero
+              ? C.ink
+              : d.tone === 'danger'
               ? C.danger
               : d.tone === 'amber'
                 ? C.warnInk
