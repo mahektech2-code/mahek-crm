@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "@/db";
 import { mbosClientErrors } from "@/db/schema";
 import { authenticate, reportedVersion } from "@/lib/services/mbos-service";
+import { recordOccurrence } from "@/lib/server-errors";
 
 /**
  * POST /api/mbos/errors — what went wrong on a handset, sent by the handset.
@@ -72,6 +73,34 @@ export async function POST(request: Request) {
     /* A list sent twice — the answer was lost after the insert — is stored
        once: the handset's own id is unique per device. */
     await db.insert(mbosClientErrors).values(rows).onConflictDoNothing();
+
+    /*
+     * A PHONE THAT WILL NOT START IS A PROBLEM FOR THE ERROR LOOP, not a row
+     * nobody reads. `mbos_client_errors` has no screen; `error_problems` is
+     * what the office watches and what the fix loop works from. So a `boot`
+     * error — "Mahek MBOS could not open", sent straight from the failure
+     * screen (mbos-app/src/state/boot.tsx) — is also filed there, as a client
+     * occurrence on the handset's start-up path. Never throws.
+     */
+    for (const r of rows) {
+      if (r.kind !== "boot") continue;
+      await recordOccurrence({
+        origin: "browser",
+        digest: null,
+        method: null,
+        path: "/mbos/start-up",
+        routePath: null,
+        routeType: "mbos-handset",
+        renderSource: null,
+        sessionId: null,
+        userAgent: `Mahek MBOS ${appVersion ?? "unknown build"}`,
+        name: "MbosBootFailure",
+        message: r.message,
+        stack: r.stack,
+        cause: null,
+        build: appVersion,
+      });
+    }
   }
 
   /* Every id the phone sent is safe to forget, including any this refused as

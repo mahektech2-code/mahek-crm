@@ -353,6 +353,21 @@ the same `clientId`; the server dedupes on it. Media is a **separate queue** —
 the parent record syncs first with media pending, and 840 KB of shop photos
 never delays a payment.
 
+### `POST /api/mbos/salvage`
+
+A damaged local database, sent for recovery. When start-up finds `mbos.db`
+unreadable it moves the file aside to `mbos-broken/` and starts fresh
+(`src/db/quarantine.ts`, decided by `src/engines/boot-failure.ts`); the next
+signed-in sync uploads it here as a raw `application/octet-stream` body, named
+in `x-mbos-salvage-name`, and deletes the phone's copy on a 2xx. At most 60 MB.
+The server keeps it in the attachment store under `mbos-salvage/` and writes an
+`audit_log` row, `mbos.salvage.received`, naming the stored ref.
+
+Start-up failures themselves go to `POST /api/mbos/errors` with kind `boot`,
+sent straight from the failure screen with a plain fetch (the crash log lives
+in the store that failed). The server also files those in `error_problems`,
+so they reach the error loop.
+
 ### `POST /api/mbos/auth/login` · `/refresh` · `/bootstrap`
 
 `bootstrap` returns the scoped snapshot: the salesman's own book, the active

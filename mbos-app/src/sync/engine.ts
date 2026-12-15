@@ -129,6 +129,9 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<SyncOutc
     void flushTrail();
     /* What went wrong on this phone since the last pass — see `crash-log.ts`. */
     void flushErrors();
+    /* A damaged store moved aside at start-up, sent to the office for the
+       work still inside it — see `db/quarantine.ts`. */
+    void import('../db/quarantine').then((m) => m.flushSalvage()).catch(() => {});
     /* What is still waiting: the reminder, and the courier's copy. */
     void handToCourier();
     /* The home geofence, its crossings, and once a day what the phone can
