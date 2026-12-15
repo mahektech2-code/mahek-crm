@@ -71,6 +71,8 @@ export type VehicleLine = {
   vehicleNo: string | null;
   dispatchOn: string | null;
   transporter: string | null;
+  /** The sales invoice's date as recorded at "Bill it" — what a transport bill for this line takes as its own date. Null where none was recorded; never filled from the dispatch day. */
+  invoiceDate?: string | null;
   /** The live bill this line's freight is already on, other than the one being edited. */
   takenBy: string | null;
   takenById: string | null;
@@ -109,6 +111,7 @@ const LINE_COLS = sql`
   o.qty_cans as cans,
   coalesce(t.payment_type, c.freight_term) as "freightTerm",
   t.vehicle_no as "vehicleNo", d.dispatch_date::text as "dispatchOn",
+  (${INVOICE_DATE})::text as "invoiceDate",
   coalesce(t.transporter, o.transporter) as transporter,
   o.status = 'Cancel' or d.transport_id is null as gone,
   tk.bill_id as "takenById", tk.bill_no as "takenNo", tk.lr_no as "takenLr"`;
@@ -142,6 +145,7 @@ function line(r: Row, editing: string | null): VehicleLine {
     freightTerm: s(r.freightTerm),
     vehicleNo: s(r.vehicleNo),
     dispatchOn: s(r.dispatchOn),
+    invoiceDate: s(r.invoiceDate),
     transporter: s(r.transporter),
     takenBy:
       takenById && !mine

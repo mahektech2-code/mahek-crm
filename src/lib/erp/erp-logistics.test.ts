@@ -703,6 +703,24 @@ describe("dispatch opens the transport record (§18)", () => {
       await db.update(erpOrderDetails).set({ extraExpensesPaise: null });
     }
   });
+
+  test("each trip line carries the sales invoice date, so a transport bill starts on it and never on today", async () => {
+    const [t] = await db.select().from(erpTransports);
+    const day = String(t.billDate);
+    const [vl] = await F.vehicleLines("MH04 KL 2231", day);
+    const [ordered] = await db.select().from(erpOrders).where(eq(erpOrders.id, vl.orderId));
+    try {
+      await db.update(erpOrders).set({ invoiceDate: "2026-11-28" }).where(eq(erpOrders.id, vl.orderId));
+      const [dated] = await F.vehicleLines("MH04 KL 2231", day);
+      /* The date recorded at Bill it, and only where the transport record names the same sales bill. */
+      assert.equal(dated.invoiceDate, ordered.tallyBillNo ? "2026-11-28" : null);
+      await db.update(erpOrders).set({ invoiceDate: null }).where(eq(erpOrders.id, vl.orderId));
+      const [none] = await F.vehicleLines("MH04 KL 2231", day);
+      assert.equal(none.invoiceDate, null, "none recorded is none: the dispatch day is never put in its place");
+    } finally {
+      await db.update(erpOrders).set({ invoiceDate: ordered.invoiceDate }).where(eq(erpOrders.id, vl.orderId));
+    }
+  });
 });
 
 describe("reading an LR photo into the upload form", () => {
