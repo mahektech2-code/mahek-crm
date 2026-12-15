@@ -142,3 +142,51 @@ export async function backfillSheetExtraExpenses(opts: { dryRun?: boolean } = {}
     examples: [...examples, ...m.ambiguous.slice(0, 5).map((id) => `  ambiguous in the sheet: ${label(id)}`)],
   };
 }
+
+/**
+ * WHAT THE SHEET SAYS THESE LINES' PAID FREIGHT WAS, for the Enter-the-bill
+ * dialog to offer as the amount. The same match the job makes — order number,
+ * product and cans, and only where the sheet names ONE amount — but over just
+ * these lines' orders, so opening a trip reads a handful of rows and not the
+ * whole tab. A line the sheet does not name, or names twice, is simply absent:
+ * the dialog leaves its amount for a person rather than guess.
+ */
+export async function sheetExtraForLines(lineIds: string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(lineIds)].filter(Boolean);
+  if (!ids.length) return new Map();
+  const orderNos = [
+    ...new Set(
+      (await db.execute<{ order_no: number }>(sql`select distinct order_no from erp_orders where id in ${ids}`)).map((r) => Number(r.order_no)),
+    ),
+  ];
+  if (!orderNos.length) return new Map();
+  const [lines, rows, names] = await Promise.all([
+    /* Every dispatched line of those orders, as the job sees them: the match is unique among them or it is not made. */
+    db.execute<{ id: string; order_no: number; sku_id: string; qty_cans: number }>(sql`
+      select o.id, o.order_no, o.sku_id, o.qty_cans
+        from erp_orders o
+        join erp_order_details d on d.order_id = o.id
+       where d.dispatch_date is not null and o.status <> 'Cancel' and o.order_no in ${orderNos}`),
+    db.execute<{ order_number: string | null; description: string | null; cans: number | null; extra: string | null }>(sql`
+      select order_number, description, cans, raw->>'Extra Expenses' as extra
+        from sheet_order_rows
+       where status <> 'withdrawn' and coalesce(raw->>'Extra Expenses', '') <> ''
+         and trim(order_number) in ${orderNos.map(String)}`),
+    db.execute<{ product_id: string; name: string; alias: boolean }>(sql`
+      select id as product_id, name, false as alias from products
+      union all
+      select product_id, name, true as alias from product_aliases`),
+  ]);
+  const productOf = new Map<string, string>();
+  for (const n of names) if (!n.alias) productOf.set(matchKey(n.name), n.product_id);
+  for (const n of names) if (n.alias && !productOf.has(matchKey(n.name))) productOf.set(matchKey(n.name), n.product_id);
+  const sheet: SheetCostRow[] = rows.map((r) => ({
+    orderNo: /^\d+$/.test(String(r.order_number ?? "").trim()) ? Number(String(r.order_number).trim()) : null,
+    productId: r.description ? (productOf.get(matchKey(r.description)) ?? null) : null,
+    cans: r.cans == null ? null : Number(r.cans),
+    cost: r.extra,
+  }));
+  const candidates: CostLine[] = lines.map((l) => ({ id: l.id, orderNo: Number(l.order_no), productId: l.sku_id, cans: Number(l.qty_cans) }));
+  const wanted = new Set(ids);
+  return new Map([...matchSheetCosting(candidates, sheet).costs].filter(([id]) => wanted.has(id)));
+}

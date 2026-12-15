@@ -989,6 +989,8 @@ type EnterRow = {
   billDate: string;
   transporter: string;
   amount: string;
+  /** The amount was started from the order sheet's Extra Expenses; a person's edit clears it. */
+  fromSheet: boolean;
   lines: VehicleLine[] | null;
   loadError: string | null;
   ticked: Set<string>;
@@ -1008,6 +1010,7 @@ const rowOf = (t: TripPick, today: string): EnterRow => ({
   billDate: today,
   transporter: t.transporter ?? "",
   amount: "",
+  fromSheet: false,
   lines: null,
   loadError: null,
   ticked: new Set(),
@@ -1083,10 +1086,16 @@ function BatchEnterDialog({
    * is there to tick by hand, never split over unasked.
    */
   const loaded = (key: string, trip: TripPick, r: Awaited<ReturnType<typeof erpFreightVehicleLines>> | null, e?: unknown) =>
-    patch(
-      key,
-      !r ? { loadError: actionFailure(e) } : !r.ok ? { loadError: r.error } : { lines: r.data, ticked: new Set(r.data.filter((l) => lineEligibility(l).ok && (!trip.orderIds || trip.orderIds.has(l.orderId))).map((l) => l.orderId)) },
-    );
+    patch(key, (cur) => {
+      if (!r) return { loadError: actionFailure(e) };
+      if (!r.ok) return { loadError: r.error };
+      const ticked = new Set(r.data.filter((l) => lineEligibility(l).ok && (!trip.orderIds || trip.orderIds.has(l.orderId))).map((l) => l.orderId));
+      /* THE AMOUNT STARTS FROM THE SHEET where it names every ticked line's freight — the sum is offered, never saved on its
+         own, and a trip the sheet does not wholly name is left blank for a person rather than half-filled. */
+      const picked = r.data.filter((l) => ticked.has(l.orderId));
+      const sheet = picked.length && picked.every((l) => l.sheetExtraPaise != null) ? picked.reduce((a, l) => a + (l.sheetExtraPaise ?? 0), 0) : null;
+      return { lines: r.data, ticked, ...(sheet != null && !cur.amount.trim() ? { amount: rupeesText(sheet), fromSheet: true } : {}) };
+    });
   const load = (key: string, trip: TripPick) =>
     tripLines(trip).then(
       (r) => loaded(key, trip, r),
@@ -1155,7 +1164,7 @@ function BatchEnterDialog({
     if (!res.ok) return setSplitProblem((p) => ({ ...p, [k]: res.reason }));
     setSplitProblem((p) => ({ ...p, [k]: "" }));
     setShared((s) => ({ ...s, [k]: Object.fromEntries(g.map((r) => [r.key, { paise: res.shares.get(r.key)!, litres: states.get(r.key)!.litres }])) }));
-    setRows((rs) => rs.map((r) => (res.shares.has(r.key) ? { ...r, amount: rupeesText(res.shares.get(r.key)!) } : r)));
+    setRows((rs) => rs.map((r) => (res.shares.has(r.key) ? { ...r, amount: rupeesText(res.shares.get(r.key)!), fromSheet: false } : r)));
   };
 
   const save = () => {
@@ -1306,7 +1315,8 @@ function BatchEnterDialog({
                         />
                       </Td>
                       <Td align="right">
-                        <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="ml-auto w-32" />
+                        <MoneyInput value={r.amount} disabled={locked} onChange={(e) => patch(r.key, { amount: e.target.value, fromSheet: false })} inputMode="decimal" placeholder="0" aria-label={`Amount for row ${i + 1}`} className="ml-auto w-32" />
+                        {!locked && r.fromSheet ? <span className="mt-0.5 block text-meta text-muted" title="The order sheet's Extra Expenses for this trip's lines. Change it if the transporter's bill says otherwise.">From the order sheet</span> : null}
                         {!locked && groupOf.has(r.key) && r.lines && st.litres <= 0 ? <span className="mt-0.5 block text-meta text-danger">No eligible litres</span> : null}
                         {!locked && shared[groupOf.get(r.key) ?? ""]?.[r.key] && r.amount !== rupeesText(shared[groupOf.get(r.key)!][r.key].paise) ? <span className="mt-0.5 block text-meta text-warn-ink">Edited · split gave {inr(shared[groupOf.get(r.key)!][r.key].paise)}</span> : null}
                       </Td>
