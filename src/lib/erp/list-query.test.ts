@@ -348,3 +348,24 @@ describe("when a typed search goes to the server", () => {
     assert.ok(SEARCH_PAUSE_MS >= 500);
   });
 });
+
+test("Bill to enter opens on the most recent trips: sorted by days waiting, smallest first, the transporter groups follow", () => {
+  const waiting: ListSpec = {
+    screen: "freightWaiting",
+    cols: [
+      { k: "transporter", l: "Transporter", t: "t" },
+      { k: "bill", l: "Sales bill", t: "mono" },
+      { k: "days", l: "Waiting (days)", t: "n" },
+    ],
+    hidden: [],
+    groups: ["transporter"],
+    sortDefault: ["days", 1],
+  };
+  const w = (id: string, transporter: string, days: number): ListRow => ({ id, v: { transporter, bill: id, days }, flags: [] });
+  const rows = [w("old1", "Name - Tempo", 74), w("old2", "Name - Tempo", 70), w("mid", "Amar transport", 18), w("new1", "New Bombay Tarapur", 1), w("new2", "New Bombay Tarapur", 3), w("old3", "New Bombay Tarapur", 66)];
+  const { list } = queryRows(waiting, rows, Q(), FLAGS);
+  assert.deepEqual(list.map((r) => r.id), ["new1", "new2", "old3", "mid", "old2", "old1"], "the group with the newest trip first, newest first inside it");
+  /* The way it used to open, for contrast: the longest wait first, so a recent trip fell to a later page. */
+  const was = queryRows({ ...waiting, sortDefault: ["days", -1] }, rows, Q(), FLAGS).list.map((r) => r.id);
+  assert.deepEqual(was, ["old1", "old2", "old3", "new2", "new1", "mid"], "the old trips led, and a recent one sat behind them");
+});
