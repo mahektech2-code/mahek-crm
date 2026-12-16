@@ -293,3 +293,23 @@ policy, the HR team's only (`hr("hr", "payroll")`), its own route like the Org
 chart. It is the Admin Console's full editor, not a view; see
 `docs/agents/salary-expenses-travel.md` for who may write and why it is not a
 capability-matrix row.
+
+**EMPLOYEE SELF-SERVICE: MY HR AND SALARY ADVANCE REQUESTS (Dec 2026).** An
+associate's HRMS home is My HR (`app/hrms/_ui/my-hr.tsx`): today, leave TAKEN
+this year, the last PAID payslip, the advance, their requests, what is coming
+up and the gaps in their record. It is ONE read, `services/my-hr.ts`, which the
+handset reads too through `/api/mbos/my-hr` (the person is the device token's,
+never a parameter) — so the web and the phone cannot disagree. No leave
+BALANCE is in it, anywhere: Mahek does not show an employee their days left
+(the handset's `leave.tsx` says why), and the integration test pins that. A
+salary appears only once Paid, the Salaries tab's rule. Advance requests
+(`hrms_advance_requests`, Pay → Advance requests) go Requested → Verified (the
+`hr` power) → Approved (`payroll`) → Paid (`pay`); nobody moves their own, and
+whoever verified may not approve — maker and checker are two people, so a
+company with one HR administrator needs a second person to approve. Paying
+writes the `hrms_advances` row, so what is owed stays derived in `screens/pay.ts`.
+The limit is `engines/advance.ts`: a multiple of salary + conveyance + other by
+months of service (`hrms.advance.capTiers`), covering the old balance, waiting
+requests and the new one at once; it is checked when asked and again when
+approved. The handset asks ONLINE only — a request queued offline could be
+refused hours later on figures the phone never had.
