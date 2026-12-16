@@ -5985,6 +5985,25 @@ export const SETTINGS = [
     default: [[25, 5], [20, 4], [15, 3], [10, 2], [5, 1]],
   },
   {
+    key: "hrms.advance.capTiers",
+    type: "structured",
+    category: "hrms",
+    label: "Salary advance limit by service",
+    description:
+      "How many months of salary a person may owe in advances at once, by months of service: from each number of months, the multiple beside it. Covers old balances, requests waiting and the new one together.",
+    default: [{ fromMonths: 0, times: 0 }, { fromMonths: 6, times: 1 }, { fromMonths: 12, times: 2 }],
+  },
+  {
+    key: "hrms.advance.maxMonths",
+    type: "integer",
+    category: "hrms",
+    label: "Longest advance repayment",
+    description: "The most months a person may ask to repay a salary advance over. Advances are interest-free.",
+    default: 6,
+    min: 1,
+    max: 24,
+  },
+  {
     key: "hrms.performance.weights",
     type: "structured",
     category: "hrms",
@@ -8864,6 +8883,8 @@ export type Config = {
   "hrms.holidays.editWindowDays": number;
   "hrms.payroll.ptSlabs": { female: { upToPaise: number; pt: number }[]; male: { upToPaise: number; pt: number }[]; rest: number; february: number };
   "hrms.payroll.lateBands": [number, number][];
+  "hrms.advance.capTiers": { fromMonths: number; times: number }[];
+  "hrms.advance.maxMonths": number;
   "hrms.performance.weights": Record<"visits" | "timeCust" | "noteLen" | "hours" | "km" | "amount" | "litres" | "outstanding" | "tasks", number>;
   "hrms.performance.staffOffices": string[];
   "hrms.performance.timeGivenBase": number;

@@ -7,6 +7,8 @@ import { PERF_SCREENS } from "./perf";
 import { PEOPLE_SCREENS } from "./people";
 import { MISC_SCREENS } from "./misc";
 import { WORKDAY_SCREENS } from "./workday";
+import { advanceRequests } from "./advance-requests";
+import { exits } from "./exits";
 
 /* ---------------------------------------------------------------------------
  * Every HRMS list screen's server module, by screen key. A registry key with
@@ -21,6 +23,8 @@ const ALL: HrmsScreenModule[] = [
   ...PEOPLE_SCREENS,
   ...MISC_SCREENS,
   ...WORKDAY_SCREENS,
+  advanceRequests,
+  exits,
 ];
 
 const BY_KEY = new Map(ALL.map((m) => [m.key, m]));

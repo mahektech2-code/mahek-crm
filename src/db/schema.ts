@@ -5800,6 +5800,14 @@ export const employees = pgTable(
     emergencyContact: text("emergency_contact"),
     address: text("address"),
     permanentAddress: text("permanent_address"),
+    /**
+     * Who receives the employee's dues if they die in service (Dec 2026, PRD).
+     * Not a sheet column: the employee fills it in on HRMS (Edit my details)
+     * and HR may correct it, so the sheet sync never writes or clears it.
+     */
+    nomineeName: text("nominee_name"),
+    nomineeRelation: text("nominee_relation"),
+    nomineeMobile: text("nominee_mobile"),
 
     /** Paise, like every other amount in MahekOne. The sheet holds rupees. */
     netSalaryPaise: bigint("net_salary_paise", { mode: "number" }),
@@ -16569,6 +16577,97 @@ export const hrmsAdvances = pgTable(
   (t) => [index("hrms_advances_emp_idx").on(t.employeeId)],
 );
 
+/**
+ * A leaver: notice, clearance and the full and final settlement (Dec 2026).
+ * The statement's lines are kept as written (`engines/exit.ts`), with what
+ * it recovered against salary advances stored apart, because that figure is
+ * part of what is still owed (`advanceTotals`). Settling ends the employment
+ * the way Deactivate does.
+ */
+export const hrmsExits = pgTable(
+  "hrms_exits",
+  {
+    id: text("id").primaryKey(),
+    exitNo: text("exit_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** Resigned · Asked to leave · Absconding · Retired · Other. */
+    kind: text("kind").notNull(),
+    noticeOn: date("notice_on").notNull(),
+    lastDay: date("last_day").notNull(),
+    reason: text("reason"),
+    /** Notice · Settled · Cancelled. */
+    status: text("status").notNull().default("Notice"),
+    clearance: jsonb("clearance").$type<Record<string, { by: string; at: string } | null>>().notNull().default({}),
+    lines: jsonb("lines").$type<{ key: string; label: string; paise: number; kind: "pay" | "recover" | "shown"; note?: string }[]>(),
+    preparedById: text("prepared_by_id"),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }),
+    netPaise: bigint("net_paise", { mode: "number" }),
+    advanceRecoveredPaise: bigint("advance_recovered_paise", { mode: "number" }).notNull().default(0),
+    settledById: text("settled_by_id"),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    remark: text("remark"),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    uniqueIndex("hrms_exits_no_key").on(t.exitNo),
+    index("hrms_exits_emp_idx").on(t.employeeId),
+    check("hrms_exits_status", sql`${t.status} in ('Notice','Settled','Cancelled')`),
+  ],
+);
+
+/**
+ * A salary advance somebody ASKED for (Dec 2026). It moves Requested → HR
+ * verified → management approved → paid by accounts, and paying it writes
+ * the `hrms_advances` row salaries recover from — so what is owed stays
+ * derived in one place. The limit and the balance at the moment it was asked
+ * are kept with it, because both move afterwards and the deciders need to
+ * see what the person was told.
+ */
+export const hrmsAdvanceRequests = pgTable(
+  "hrms_advance_requests",
+  {
+    id: text("id").primaryKey(),
+    reqNo: text("req_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    appliedOn: date("applied_on").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    /** Months the person asks to repay it over. */
+    months: integer("months").notNull(),
+    reason: text("reason").notNull(),
+    /** Requested · Verified · Approved · Paid · Declined · Withdrawn (engines/advance.ts). */
+    status: text("status").notNull().default("Requested"),
+    capPaise: bigint("cap_paise", { mode: "number" }).notNull(),
+    owedPaise: bigint("owed_paise", { mode: "number" }).notNull(),
+    verifiedById: text("verified_by_id"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    approvedById: text("approved_by_id"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidById: text("paid_by_id"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    /** The advance it became, once paid. */
+    advanceId: text("advance_id").references(() => hrmsAdvances.id, { onDelete: "set null" }),
+    declinedById: text("declined_by_id"),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    /** Why it was declined, or the last decider's note. */
+    remark: text("remark"),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    uniqueIndex("hrms_advance_requests_no_key").on(t.reqNo),
+    index("hrms_advance_requests_emp_idx").on(t.employeeId, t.appliedOn),
+    index("hrms_advance_requests_status_idx").on(t.status),
+    check("hrms_advance_requests_status", sql`${t.status} in ('Requested','Verified','Approved','Paid','Declined','Withdrawn')`),
+  ],
+);
+
 /** An expense claim or payment (spec §11). */
 export const hrmsExpenses = pgTable(
   "hrms_expenses",
@@ -16976,6 +17075,8 @@ export type HrmsOffice = typeof hrmsOffices.$inferSelect;
 export type HrmsAttendance = typeof hrmsAttendance.$inferSelect;
 export type HrmsLeaveRequest = typeof hrmsLeaveRequests.$inferSelect;
 export type HrmsSalary = typeof hrmsSalaries.$inferSelect;
+export type HrmsAdvanceRequest = typeof hrmsAdvanceRequests.$inferSelect;
+export type HrmsExit = typeof hrmsExits.$inferSelect;
 
 /* ===========================================================================
  * HIRE — AI hiring and onboarding (docs: hire PRD + functional spec).

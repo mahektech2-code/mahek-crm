@@ -293,3 +293,40 @@ policy, the HR team's only (`hr("hr", "payroll")`), its own route like the Org
 chart. It is the Admin Console's full editor, not a view; see
 `docs/agents/salary-expenses-travel.md` for who may write and why it is not a
 capability-matrix row.
+
+**EMPLOYEE SELF-SERVICE: MY HR AND SALARY ADVANCE REQUESTS (Dec 2026).** An
+associate's HRMS home is My HR (`app/hrms/_ui/my-hr.tsx`): today, leave TAKEN
+this year, the last PAID payslip, the advance, their requests, what is coming
+up and the gaps in their record. It is ONE read, `services/my-hr.ts`, which the
+handset reads too through `/api/mbos/my-hr` (the person is the device token's,
+never a parameter) — so the web and the phone cannot disagree. No leave
+BALANCE is in it, anywhere: Mahek does not show an employee their days left
+(the handset's `leave.tsx` says why), and the integration test pins that. A
+salary appears only once Paid, the Salaries tab's rule. Advance requests
+(`hrms_advance_requests`, Pay → Advance requests) go Requested → Verified (the
+`hr` power) → Approved (`payroll`) → Paid (`pay`); nobody moves their own, and
+whoever verified may not approve — maker and checker are two people, so a
+company with one HR administrator needs a second person to approve. Paying
+writes the `hrms_advances` row, so what is owed stays derived in `screens/pay.ts`.
+The limit is `engines/advance.ts`: a multiple of salary + conveyance + other by
+months of service (`hrms.advance.capTiers`), covering the old balance, waiting
+requests and the new one at once; it is checked when asked and again when
+approved. The handset asks ONLINE only — a request queued offline could be
+refused hours later on figures the phone never had.
+
+**EXITS AND FULL AND FINAL (Dec 2026).** People → Exits (`screens/exits.ts`,
+`hrms_exits`), the HR team's and accounts'. HR records the leaver, ticks the
+clearance list and prepares the statement; accounts (Pay salaries) pays and
+settles — never whoever prepared it. "Company things returned" is never a
+tick: it reads the asset register, so it clears only when every assignment is
+Restored. The statement's lines are pay, recover and SHOWN (`engines/exit.ts`):
+notice-period recovery and training cost are shown to the leaver and never come
+off the net, because the PRD sends both for legal review — moving either to
+"recover" is a decision for Mahek, not a code change to slip in. Recoveries stop
+at what is payable (nobody is asked to pay in), the advance first. Settling
+stores `advance_recovered_paise`, which `advanceTotals` counts as recovered, and
+ends the employment through `endEmploymentTx` (inactive from the last day,
+sign-in off, sessions ended). An exit and an advance request are history:
+such a person is deactivated, never deleted. The NOMINEE (`employees.nominee_*`)
+is not a sheet column — the employee fills it in (Edit my details, or the
+handset's My record via `PUT /api/mbos/my-hr`) and the sync never touches it.

@@ -2885,6 +2885,20 @@
       "when": 1796898171000,
       "tag": "0419_studio_product_share",
       "breakpoints": true
+    },
+    {
+      "idx": 413,
+      "version": "7",
+      "when": 1796898172000,
+      "tag": "0420_hrms_advance_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 414,
+      "version": "7",
+      "when": 1796898173000,
+      "tag": "0421_hrms_exits_and_nominee",
+      "breakpoints": true
     }
   ]
 }

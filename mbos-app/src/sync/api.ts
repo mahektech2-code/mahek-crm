@@ -1220,6 +1220,48 @@ export async function performanceForRange(
   }
 }
 
+/* ------------------------------------------------------------------ my HR */
+
+/**
+ * His own HR answer — the last payslip, the salary advance and what he has
+ * asked for — read off HRMS's own figures (`/api/mbos/my-hr`), the same
+ * answer the HRMS home draws on the web. NOT synced and not queued: it is a
+ * reading, wanted while he looks at it. The server decides whose from the
+ * device token.
+ */
+export async function myHrRead(): Promise<{ ok: true; me: unknown } | { ok: false; error: string; code?: string }> {
+  try {
+    return await request('/api/mbos/my-hr', { method: 'GET', timeoutMs: 20_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };
+  }
+}
+
+/**
+ * Ask for a salary advance. Online only, on purpose: the limit depends on
+ * what salaries have recovered and what else is waiting, which only the
+ * office knows, so a request queued offline could be refused hours later.
+ */
+export async function askAdvance(x: { amount: string; months: number; reason: string }): Promise<{ ok: true; message: string } | { ok: false; error: string; field?: string }> {
+  try {
+    return await request('/api/mbos/my-hr', { method: 'POST', body: JSON.stringify(x), timeoutMs: 20_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };
+  }
+}
+
+/** Save his nominee on his HR record. Online only, like the advance. */
+export async function saveNominee(x: { name: string; relation: string; mobile: string }): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  try {
+    return await request('/api/mbos/my-hr', { method: 'PUT', body: JSON.stringify(x), timeoutMs: 20_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };
+  }
+}
+
 /* -------------------------------------------------------------------- ping */
 
 /**

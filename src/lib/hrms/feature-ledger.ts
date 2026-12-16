@@ -120,6 +120,19 @@ export const MOVED: Partial<Record<HandlerRef, Destination>> = Object.fromEntrie
  * a typo in a move.
  */
 export const ADDED: Partial<Record<HandlerRef, string>> = {
+  /* Exits and full and final (Dec 2026): HR records, clears and prepares; accounts pays and settles. */
+  "exits.forms.new": "HR records a leaver: why, the notice date and the last working day",
+  "exits.actions.clear": "HR ticks the clearance list; company things clear from the asset register",
+  "exits.actions.statement": "HR prepares the full and final; notice recovery and training cost are shown, never deducted",
+  "exits.actions.settle": "Accounts pays the settlement (never whoever prepared it) and the employment ends",
+  "exits.actions.cancel": "HR cancels an exit with the reason; they stay on",
+  /* Salary advance requests (Dec 2026): asked by the person, then HR, management and accounts, each a different person. */
+  "advanceRequests.forms.new": "Anybody asks for their own salary advance, checked against the limit by service",
+  "advanceRequests.actions.verify": "HR verifies an advance request (never their own)",
+  "advanceRequests.actions.approve": "Management approves a verified advance (never their own, never one they verified)",
+  "advanceRequests.actions.pay": "Accounts marks an approved advance paid, writing the advance salaries recover",
+  "advanceRequests.actions.decline": "The desk a request waits on declines it, with the reason the person is told",
+  "advanceRequests.actions.withdraw": "The person withdraws their own request before it is approved",
   /* The workday clock (Nov 2026): a manager decides "I was working away from the screen". */
   "workdayClaims.actions.approve": "A manager counts an automatic break as work",
   "workdayClaims.actions.decline": "A manager keeps an automatic break as a break, with a reason",
