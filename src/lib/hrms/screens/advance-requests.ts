@@ -2,6 +2,7 @@ import "server-only";
 import { desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { hrmsAdvanceRequests, hrmsAdvances, users, type HrmsAdvanceRequest } from "@/db/schema";
+import { calendarDate } from "@/lib/business-date";
 import { fdLong, inr, type ActionSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
 import { has, type HrmsContext } from "../access";
 import { err, fieldErr, hrmsAudit, hrmsId, inTx, nextSeries, okVoid, paise, refuse, stampLine, text, today, type HrmsScreenModule, type Values } from "../server";
@@ -165,8 +166,8 @@ export const advanceRequests: HrmsScreenModule = {
       rows: rows.map((r): ListRow => {
         const p = pb.get(r.employeeId);
         const trail: RowField[] = [];
-        if (r.verifiedAt) trail.push({ l: "Verified by HR", v: `${names.get(r.verifiedById ?? "") ?? ""} · ${fdLong(r.verifiedAt.toISOString().slice(0, 10))}` });
-        if (r.approvedAt) trail.push({ l: "Approved", v: `${names.get(r.approvedById ?? "") ?? ""} · ${fdLong(r.approvedAt.toISOString().slice(0, 10))}` });
+        if (r.verifiedAt) trail.push({ l: "Verified by HR", v: `${names.get(r.verifiedById ?? "") ?? ""} · ${fdLong(calendarDate(r.verifiedAt))}` });
+        if (r.approvedAt) trail.push({ l: "Approved", v: `${names.get(r.approvedById ?? "") ?? ""} · ${fdLong(calendarDate(r.approvedAt))}` });
         if (r.paidOn) trail.push({ l: "Paid", v: `${fdLong(r.paidOn)} · ${r.utr ?? ""} · ${names.get(r.paidById ?? "") ?? ""}` });
         if (r.declinedAt) trail.push({ l: "Declined", v: `${names.get(r.declinedById ?? "") ?? ""} · ${r.remark ?? ""}` });
         return {

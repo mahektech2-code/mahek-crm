@@ -2,6 +2,7 @@ import "server-only";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { hrmsAssetAssignments, hrmsExits, users, type HrmsExit } from "@/db/schema";
+import { calendarDate } from "@/lib/business-date";
 import { fdLong, inr, type ActionSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
 import { has, type HrmsContext } from "../access";
 import { err, fieldErr, hrmsAudit, hrmsId, inTx, nextSeries, okVoid, paise, refuse, rupeesField, stampLine, text, today, type HrmsScreenModule, type Values } from "../server";
@@ -197,7 +198,7 @@ export const exits: HrmsScreenModule = {
           fields.push({ l: "Net to pay", v: money(t.netPaise), der: true });
           if (t.capped) fields.push({ l: "Recoveries capped", v: "More was to be recovered than is payable; the rest is not asked of them", der: true });
         }
-        if (r.preparedAt) fields.push({ l: "Statement prepared", v: `${names.get(r.preparedById ?? "") ?? ""} · ${fdLong(r.preparedAt.toISOString().slice(0, 10))}` });
+        if (r.preparedAt) fields.push({ l: "Statement prepared", v: `${names.get(r.preparedById ?? "") ?? ""} · ${fdLong(calendarDate(r.preparedAt))}` });
         if (r.paidOn) fields.push({ l: "Paid", v: `${fdLong(r.paidOn)} · ${r.utr ?? ""} · ${names.get(r.settledById ?? "") ?? ""}` });
         if (r.status === "Cancelled" && r.remark) fields.push({ l: "Cancelled", v: r.remark });
         return {
