@@ -74,3 +74,28 @@ test("evidence: blank is fine everywhere, and what is given must make sense", ()
   }
   assert.equal(hasEvidence({ photos: {} }), false);
 });
+
+test("an SFG product with its own Testing list is asked those tests and requires them; one without is asked everything and requires nothing", async () => {
+  const { testsAsked } = await import("./sfg-tests");
+  const active = ["PH", "Smell", "Color", "Density"];
+  assert.deepEqual(testsAsked(active, ["Density", "PH"]), { tests: ["PH", "Density"], required: true }, "in the Testing list's order");
+  assert.deepEqual(testsAsked(active, []), { tests: active, required: false });
+  assert.deepEqual(testsAsked(active, null), { tests: active, required: false });
+  assert.deepEqual(testsAsked(active, ["Retired test"]), { tests: active, required: false }, "a list of only switched-off tests is no list");
+});
+
+test("required evidence is every reading and photograph of the asked tests, and never the video", async () => {
+  const { qcEvidenceFields: fields, missingQcEvidence } = await import("./sfg-tests");
+  const asked = fields(["PH", "Smell"], true) as { k: string; req?: boolean }[];
+  assert.deepEqual(asked.filter((f) => f.req).map((f) => f.k).sort(), ["ph", "phValue", "smell"]);
+  assert.ok(!asked.find((f) => f.k === "video")?.req);
+  assert.ok((fields(["PH", "Smell"]) as { req?: boolean }[]).every((f) => !f.req));
+
+  assert.equal(missingQcEvidence(["PH", "Smell"], { photos: {} })?.field, "ph");
+  assert.equal(missingQcEvidence(["PH", "Smell"], { photos: { PH: "f1" } })?.field, "phValue");
+  assert.equal(missingQcEvidence(["PH", "Smell"], { photos: { PH: "f1" }, phValue: 7 })?.field, "smell");
+  assert.equal(missingQcEvidence(["PH", "Smell"], { photos: { PH: "f1" }, phValue: 7, smell: "Good" }), null);
+  assert.equal(missingQcEvidence(["Density"], { photos: {}, density: 0.87 })?.field, "densityPhoto");
+  assert.equal(missingQcEvidence(["Viscosity"], { photos: {} })?.field, "photo:Viscosity", "a test added to the list asks for its photograph");
+  assert.equal(missingQcEvidence([], { photos: {} }), null);
+});

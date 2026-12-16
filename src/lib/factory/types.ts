@@ -560,6 +560,8 @@ export type QcLot = {
   status: QcVerdict;
   /** The checks recorded with the last decision, by test name. */
   tests: Record<string, "Pass" | "Fail">;
+  /** The tests to ask for this lot: its product's Testing list. Absent from an older server, when the kit's list is asked. */
+  asks?: string[];
   note: string | null;
   by: string | null;
 };
