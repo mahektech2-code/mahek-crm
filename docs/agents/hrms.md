@@ -313,3 +313,20 @@ months of service (`hrms.advance.capTiers`), covering the old balance, waiting
 requests and the new one at once; it is checked when asked and again when
 approved. The handset asks ONLINE only — a request queued offline could be
 refused hours later on figures the phone never had.
+
+**EXITS AND FULL AND FINAL (Dec 2026).** People → Exits (`screens/exits.ts`,
+`hrms_exits`), the HR team's and accounts'. HR records the leaver, ticks the
+clearance list and prepares the statement; accounts (Pay salaries) pays and
+settles — never whoever prepared it. "Company things returned" is never a
+tick: it reads the asset register, so it clears only when every assignment is
+Restored. The statement's lines are pay, recover and SHOWN (`engines/exit.ts`):
+notice-period recovery and training cost are shown to the leaver and never come
+off the net, because the PRD sends both for legal review — moving either to
+"recover" is a decision for Mahek, not a code change to slip in. Recoveries stop
+at what is payable (nobody is asked to pay in), the advance first. Settling
+stores `advance_recovered_paise`, which `advanceTotals` counts as recovered, and
+ends the employment through `endEmploymentTx` (inactive from the last day,
+sign-in off, sessions ended). An exit and an advance request are history:
+such a person is deactivated, never deleted. The NOMINEE (`employees.nominee_*`)
+is not a sheet column — the employee fills it in (Edit my details, or the
+handset's My record via `PUT /api/mbos/my-hr`) and the sync never touches it.
