@@ -204,7 +204,7 @@ export function MyHrHome({ me, today }: { me: MyHr; today: string }) {
 
           <Card title="My record" action={{ l: "Open", href: hrmsLink("employees") }}>
             <div className="text-[13px] text-body">
-              {me.gaps.length ? `${me.gaps.length} thing${me.gaps.length === 1 ? "" : "s"} missing: ${me.gaps.map((g) => g.label.toLowerCase()).join(", ")}. HR fills them in from your documents.` : "Your record is complete."}
+              {me.gaps.length ? `${me.gaps.length} thing${me.gaps.length === 1 ? "" : "s"} missing: ${me.gaps.map((g) => g.label).join(", ")}. HR fills them in from your documents.` : "Your record is complete."}
             </div>
             <dl className="mt-3 grid gap-1.5 text-[13px]">
               {me.employee.joined ? <Row l="Joined" v={fdLong(me.employee.joined)} /> : null}
