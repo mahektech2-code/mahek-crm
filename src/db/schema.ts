@@ -16569,6 +16569,55 @@ export const hrmsAdvances = pgTable(
   (t) => [index("hrms_advances_emp_idx").on(t.employeeId)],
 );
 
+/**
+ * A salary advance somebody ASKED for (Dec 2026). It moves Requested → HR
+ * verified → management approved → paid by accounts, and paying it writes
+ * the `hrms_advances` row salaries recover from — so what is owed stays
+ * derived in one place. The limit and the balance at the moment it was asked
+ * are kept with it, because both move afterwards and the deciders need to
+ * see what the person was told.
+ */
+export const hrmsAdvanceRequests = pgTable(
+  "hrms_advance_requests",
+  {
+    id: text("id").primaryKey(),
+    reqNo: text("req_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    appliedOn: date("applied_on").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    /** Months the person asks to repay it over. */
+    months: integer("months").notNull(),
+    reason: text("reason").notNull(),
+    /** Requested · Verified · Approved · Paid · Declined · Withdrawn (engines/advance.ts). */
+    status: text("status").notNull().default("Requested"),
+    capPaise: bigint("cap_paise", { mode: "number" }).notNull(),
+    owedPaise: bigint("owed_paise", { mode: "number" }).notNull(),
+    verifiedById: text("verified_by_id"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    approvedById: text("approved_by_id"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidById: text("paid_by_id"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    /** The advance it became, once paid. */
+    advanceId: text("advance_id").references(() => hrmsAdvances.id, { onDelete: "set null" }),
+    declinedById: text("declined_by_id"),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    /** Why it was declined, or the last decider's note. */
+    remark: text("remark"),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    uniqueIndex("hrms_advance_requests_no_key").on(t.reqNo),
+    index("hrms_advance_requests_emp_idx").on(t.employeeId, t.appliedOn),
+    index("hrms_advance_requests_status_idx").on(t.status),
+    check("hrms_advance_requests_status", sql`${t.status} in ('Requested','Verified','Approved','Paid','Declined','Withdrawn')`),
+  ],
+);
+
 /** An expense claim or payment (spec §11). */
 export const hrmsExpenses = pgTable(
   "hrms_expenses",
@@ -16976,6 +17025,7 @@ export type HrmsOffice = typeof hrmsOffices.$inferSelect;
 export type HrmsAttendance = typeof hrmsAttendance.$inferSelect;
 export type HrmsLeaveRequest = typeof hrmsLeaveRequests.$inferSelect;
 export type HrmsSalary = typeof hrmsSalaries.$inferSelect;
+export type HrmsAdvanceRequest = typeof hrmsAdvanceRequests.$inferSelect;
 
 /* ===========================================================================
  * HIRE — AI hiring and onboarding (docs: hire PRD + functional spec).

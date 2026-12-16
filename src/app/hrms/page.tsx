@@ -14,6 +14,8 @@ import { CardGrid } from "@/components/ui/card-grid";
 import { HIcon } from "./_ui/icons";
 import { LauncherCheckIn } from "@/components/checkin/launcher-check-in";
 import { LEAVE_WAITING } from "@/lib/hrms/values";
+import { myHr } from "@/lib/hrms/services/my-hr";
+import { MyHrHome } from "./_ui/my-hr";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Home — HRMS — MahekOne" };
@@ -37,6 +39,11 @@ export default async function HrmsHome() {
   const t = today();
   const me = ctx.employee;
   const scope = scopeOf(ctx, "hr", "markStaff");
+  /* An associate's home is MY HR: their own day, leave, pay, advance and requests. */
+  if (scope === "mine" && me) {
+    const mine = await myHr(me.id);
+    if (mine) return <MyHrHome me={mine} today={t} />;
+  }
   const people = await allPeople();
 
   /* ---------------------------------------------------------- the figures */

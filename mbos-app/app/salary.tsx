@@ -7,6 +7,7 @@ import { CountUp, Stagger } from '../src/components/ui/motion';
 import { color as C, weight, tabular, type as typeScale } from '../src/theme/tokens';
 import { inrFromPaise, plural } from '../src/lib/format';
 import { listSalary, type SalaryMonth } from '../src/data/salary';
+import { cachedMyHr, loadMyHr, type MyHr } from '../src/data/my-hr';
 import { GLYPH, Glyph, type GlyphShape } from '../src/components/me/kit';
 
 /**
@@ -38,12 +39,17 @@ const monthName = (period: string) =>
 export default function SalaryScreen() {
   const back = useCameFrom('more');
   const [months, setMonths] = React.useState<SalaryMonth[] | null>(null);
+  /* The month's payslip, read off HRMS's own salary — online, the last answer kept. */
+  const [slip, setSlip] = React.useState<MyHr['payslip']>(cachedMyHr()?.payslip ?? null);
 
   useFocusEffect(
     React.useCallback(() => {
       let live = true;
       void listSalary().then((rows) => {
         if (live) setMonths(rows);
+      });
+      void loadMyHr().then((r) => {
+        if (live && r.me) setSlip(r.me.payslip);
       });
       return () => {
         live = false;
@@ -105,6 +111,7 @@ export default function SalaryScreen() {
         </Card>
       ) : (
         <>
+          {slip ? <PayslipCard p={slip} /> : null}
           <PayCard m={current!} />
           {months.map((m, i) => (
             <Stagger key={m.period} index={i}>
@@ -114,6 +121,47 @@ export default function SalaryScreen() {
         </>
       )}
     </AppFrame>
+  );
+}
+
+/**
+ * THE LAST PAYSLIP — what actually reached his bank, from the salary HRMS
+ * paid. Three lines, in his words: what he earned, what was taken out and
+ * why, and what landed. Shown only once the office has marked it paid.
+ */
+function PayslipCard({ p }: { p: NonNullable<MyHr['payslip']> }) {
+  const out = p.pfPaise + p.esicPaise + p.ptPaise + p.advancePaise + p.latePaise;
+  const parts = [
+    p.pfPaise ? 'PF ' + inrFromPaise(p.pfPaise) : '',
+    p.esicPaise ? 'ESIC ' + inrFromPaise(p.esicPaise) : '',
+    p.ptPaise ? 'PT ' + inrFromPaise(p.ptPaise) : '',
+    p.advancePaise ? 'advance ' + inrFromPaise(p.advancePaise) : '',
+    p.latePaise ? 'late marks ' + inrFromPaise(p.latePaise) : '',
+  ].filter(Boolean);
+  return (
+    <Card style={{ borderRadius: 22 }}>
+      <T style={[{ fontSize: 13, color: C.muted }, weight(700)]}>
+        {monthName(p.month + '-01')} payslip{p.paidOn ? ' · reached your bank ' + p.paidOn.split('-').reverse().join('/') : ''}
+      </T>
+      <T style={[{ fontSize: 32, lineHeight: 38, color: C.ink, marginTop: 4 }, weight(800), tabular]}>{inrFromPaise(p.inHandPaise)}</T>
+      <View style={{ marginTop: 10, gap: 8 }}>
+        <SlipLine label="You earned" value={inrFromPaise(p.grossPaise)} />
+        <SlipLine label="Taken out" value={'− ' + inrFromPaise(out)} sub={parts.join(' · ')} />
+        {p.otherPaise ? <SlipLine label="Paid besides salary" value={inrFromPaise(p.otherPaise)} /> : null}
+      </View>
+    </Card>
+  );
+}
+
+function SlipLine({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <T style={{ fontSize: 14, color: C.body }}>{label}</T>
+        <T style={[{ fontSize: 14, color: C.ink }, weight(700), tabular]}>{value}</T>
+      </View>
+      {sub ? <T style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{sub}</T> : null}
+    </View>
   );
 }
 

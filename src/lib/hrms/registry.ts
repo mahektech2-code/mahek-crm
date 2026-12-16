@@ -145,6 +145,7 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("payroll", "Salaries", "Salaries by month. Everyone sees their own payslips once paid."),
           t("expenses", "Expenses", "Claims and payments, with the month’s balance."),
           t("advances", "Advances", "Salary advances, and how much is still to be recovered."),
+          t("advanceRequests", "Advance requests", "Ask for a salary advance, and follow it: HR verifies, management approves, accounts pays."),
         ],
       }),
       /* The HR team keeps the expense policy here — the same policies, editor

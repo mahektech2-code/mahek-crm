@@ -177,6 +177,7 @@ function groupsFor(n: Counts): { label: string; grid: boolean; items: Item[] }[]
         { label: 'Holidays', badge: '', route: 'holidays', glyph: G.holidays, ink: C.warnInk },
         { label: 'My home', badge: '', route: 'home-pin', glyph: G.homePin, ink: C.primary },
         { label: 'Salary', badge: '', route: 'salary', glyph: G.salary, ink: C.success },
+        { label: 'Salary advance', badge: '', route: 'advance', glyph: G.payments, ink: C.primary },
         { label: 'Today’s travel', badge: n.legsToday ? String(n.legsToday) : '', route: 'travel', glyph: G.travel, ink: C.body },
         { label: 'Expenses', badge: n.pendingExpenses ? n.pendingExpenses + ' pending' : '', route: 'expenses', glyph: G.expenses, ink: C.primary },
         { label: 'What you are allowed', badge: '', route: 'policy', glyph: G.policy, ink: C.success },

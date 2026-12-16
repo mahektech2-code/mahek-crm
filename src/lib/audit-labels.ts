@@ -1647,6 +1647,7 @@ export const NOUNS: Record<string, string> = {
   notification: "notice",
   salary: "salary",
   advance: "salary advance",
+  advanceRequest: "salary advance request",
   employee: "employee",
   office: "office",
   timing: "staff timing",
