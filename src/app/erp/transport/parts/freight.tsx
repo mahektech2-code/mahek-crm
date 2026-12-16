@@ -22,7 +22,7 @@ import {
   erpFreightOrderLines,
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
-import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, singleInvoiceDate, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
+import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, inFreightMonth, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, singleInvoiceDate, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
 import { shortDay } from "@/lib/erp/engines/logistics";
 import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
@@ -73,6 +73,8 @@ type Props = {
   /** How far back the trips waiting for a bill go — the add-bill picker's reach. */
   tripDays: number;
   month: string;
+  /** The month Bill to enter or To pay is narrowed to (`?in=`), or null for everything outstanding. */
+  listMonth: string | null;
   from: string;
   to: string;
   today: string;
@@ -162,6 +164,9 @@ export function FreightDesk(p: Props) {
   const amountOf = dialog?.kind === "amount" ? byId.get(dialog.id) : null;
   const paying = dialog?.kind === "pay" ? dialog.ids.map((id) => byId.get(id)).filter((b): b is FreightBillView => !!b) : [];
   const monthWord = monthLabel(p.month);
+  /* What the list shows. The stage cards and the dialogs' lookups stay on everything outstanding. */
+  const shownWaiting = p.waiting.filter((w) => inFreightMonth(p.listMonth, [w.invoiceDate], w.dispatchOn));
+  const shownBills = p.sub === "pay" ? p.bills.filter((b) => inFreightMonth(p.listMonth, b.shares.map((s) => s.invoiceDate), b.billDate)) : p.bills;
 
   return (
     <div className="space-y-4">
@@ -213,9 +218,11 @@ export function FreightDesk(p: Props) {
       {p.sub === "reports" && p.report ? <Reports report={p.report} base={p.base} /> : null}
 
       {p.sub === "enter" ? (
+        <div>
+        <ListMonthPicker base={p.base} stage="enter" month={p.listMonth} />
         <ListScreen
-          spec={waitingSpec(p.canWrite)}
-          rows={p.waiting.map((w) => waitingRow(w, p.today, p.canWrite))}
+          spec={waitingSpec(p.canWrite, p.listMonth)}
+          rows={shownWaiting.map((w) => waitingRow(w, p.today, p.canWrite))}
           label="Bill to enter"
           godowns={[]}
           tabs={[]}
@@ -226,6 +233,7 @@ export function FreightDesk(p: Props) {
           onRowAct={(_, id) => enterFor([id])}
           onBulk={(_, ids, clear) => enterFor(ids, clear)}
         />
+        </div>
       ) : null}
 
       {p.sub === "pay" || p.sub === "paid" ? (
@@ -235,11 +243,13 @@ export function FreightDesk(p: Props) {
               <MonthPicker base={p.base} month={p.month} />
               <span className="ml-auto text-meta text-muted">Newest payment first</span>
             </div>
-          ) : null}
+          ) : (
+            <ListMonthPicker base={p.base} stage="pay" month={p.listMonth} />
+          )}
           <ListScreen
             key={p.sub}
-            spec={billsSpec(p.sub, p.canWrite)}
-            rows={p.bills.map((b) => billRow(b, p.today, p.canWrite, p.manager))}
+            spec={billsSpec(p.sub, p.canWrite, p.listMonth)}
+            rows={shownBills.map((b) => billRow(b, p.today, p.canWrite, p.manager))}
             label={p.sub === "paid" ? "Paid transport bills" : "Transport bills to pay"}
             godowns={[]}
             tabs={[]}
@@ -529,6 +539,19 @@ function StatusBadge({ bill, today }: { bill: FreightBillView; today: string }) 
 function MonthPicker({ base, month }: { base: string; month: string }) {
   const router = useRouter();
   return <Input type="month" value={month} aria-label="Month paid" className="w-44" onChange={(e) => e.target.value && router.push(qs(base, { ft: "paid", month: e.target.value }))} />;
+}
+
+/** The calendar on Bill to enter and To pay. Empty is every month; clearing it goes back to that. */
+function ListMonthPicker({ base, stage, month }: { base: string; stage: "enter" | "pay"; month: string | null }) {
+  const router = useRouter();
+  const go = (m: string) => router.push(qs(base, m ? { ft: stage, in: m } : { ft: stage }));
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <Input type="month" value={month ?? ""} aria-label="Invoice month" className="w-44" onChange={(e) => go(e.target.value)} />
+      {month ? <Button onClick={() => go("")}>All months</Button> : null}
+      <span className="ml-auto text-meta text-muted">{month ? `Invoiced in ${monthLabel(month)}` : "All months"}</span>
+    </div>
+  );
 }
 
 /* ================================================================ one bill */
@@ -1505,7 +1528,7 @@ const waitingId = (w: WaitingBill) => `${w.billNo ?? "-"}|${w.tripKey}`;
 
 const ADD: ActionSpec = { id: "add", l: "Enter bill", primary: true };
 
-function waitingSpec(canWrite: boolean): ListSpec {
+function waitingSpec(canWrite: boolean, month: string | null): ListSpec {
   return {
     screen: "freightWaiting",
     cols: [
@@ -1542,7 +1565,7 @@ function waitingSpec(canWrite: boolean): ListSpec {
     bulk: canWrite ? [{ id: "add", l: "Enter bills" }] : [],
     rowMenu: canWrite ? ["add"] : [],
     readOnly: true,
-    noDataLine: "Every dispatched Paid-freight sales bill is on a transport bill.",
+    noDataLine: month ? `No sales bill from ${monthLabel(month)} is waiting for a transport bill.` : "Every dispatched Paid-freight sales bill is on a transport bill.",
   };
 }
 
@@ -1568,7 +1591,7 @@ function waitingRow(w: WaitingBill, today: string, canWrite: boolean): ListRow {
   };
 }
 
-function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
+function billsSpec(sub: "pay" | "paid", canWrite: boolean, month: string | null): ListSpec {
   const paid = sub === "paid";
   return {
     screen: paid ? "freightPaid" : "freightPending",
@@ -1607,7 +1630,7 @@ function billsSpec(sub: "pay" | "paid", canWrite: boolean): ListSpec {
     bulk: !paid && canWrite ? [{ id: "pay", l: "Pay" }] : [],
     rowMenu: ["open", "editAmount", "pay", "unpay", "delete"],
     readOnly: true,
-    noDataLine: paid ? "No transport bill was paid in this month." : "No transport bill is waiting to be paid.",
+    noDataLine: paid ? "No transport bill was paid in this month." : month ? `No transport bill from ${monthLabel(month)} is waiting to be paid.` : "No transport bill is waiting to be paid.",
   };
 }
 
