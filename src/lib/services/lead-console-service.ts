@@ -1345,7 +1345,7 @@ export async function leadRecord(customerId: string, day: string): Promise<LeadR
              where te.customer_id = c.id and te.event_type = 'lead_created'
              order by te.occurred_at asc limit 1) as "createdByName",
 
-           c.lead_qualification_review::text as "qualificationReview",
+           case when c.lead_sales_type in ('direct', 'third_party') then 'verified' else c.lead_qualification_review::text end as "qualificationReview",
            c.lead_qualification_review_note as "qualificationReviewNote",
            c.lead_qualification_reviewed_at as "qualificationReviewedAt",
            qr.name as "qualificationReviewedByName",
@@ -1610,7 +1610,8 @@ export function gateInputFor(record: LeadRecord, freshDays: number): LeadGateInp
        true exactly when the lead has been past Suspect. Reading it off the
        transitions rather than a column is what keeps the two in step. */
     prospectReasonRecorded: Boolean(record.stageSince) && record.stage !== "suspect",
-    verifiedAt: record.verifiedAt ?? WEB_ENTRY_VERIFIED,
+    verifiedAt:
+      record.verifiedAt ?? (record.salesType === "direct" || record.salesType === "third_party" ? null : WEB_ENTRY_VERIFIED),
     /* §5.3 — and the gate refuses on the two negatives. It was absent from this
        assembler while `lead-service.ts` passed it, so the handset was blocked
        and the console screen drawing the same checklist was not: two readings

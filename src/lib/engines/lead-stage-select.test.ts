@@ -75,19 +75,14 @@ describe("stage selection from Qualification", () => {
     assert.ok(!sel.choices.some((c) => c.to === "sample_review"), "the second half of the trial is not a place to arrive");
   });
 
-  test("the review must be VERIFIED — pending, incomplete, clarification and a voided one each shut every choice", () => {
+  test("no review and no checklist answer is needed", () => {
     for (const review of [null, undefined, "incomplete", "clarification"] as const) {
-      const sel = stageSelection(ready({ qualificationReview: review }), opts);
-      assert.ok(sel.entryMissing.length > 0, `review ${String(review)} leaves the entry gate shut`);
-      assert.ok(sel.choices.every((c) => !c.available), `nothing is available while the review is ${String(review)}`);
+      const sel = stageSelection(ready({ qualificationReview: review, qualification: {}, creditDaysWanted: null }), opts);
+      assert.deepEqual(sel.entryMissing, [], String(review));
     }
   });
 
-  test("an unanswered question, unagreed credit days and a missing distributor each block it", () => {
-    const answers = { ...ready().qualification } as Record<string, string>;
-    delete answers.price_range;
-    assert.ok(stageSelection(ready({ qualification: answers }), opts).entryMissing.length > 0);
-    assert.ok(stageSelection(ready({ creditDaysWanted: null }), opts).entryMissing.length > 0);
+  test("a third-party shop with no distributor named is still blocked", () => {
     const third = stageSelection(ready({ salesType: "third_party", distributorCount: 0 }), opts);
     assert.ok(third.entryMissing.some((c) => c.id === "distributor_named"));
     assert.ok(third.choices.every((c) => !c.available));
@@ -106,11 +101,6 @@ describe("stage selection from Qualification", () => {
     );
     assert.equal(choice(withOrder, "first_order").available, true, "an order that exists opens 1st order");
     assert.equal(choice(withOrder, "payment").available, false, "money not confirmed keeps Payment shut");
-  });
-
-  test("only the three sample conditions are lifted, and only by id", () => {
-    const sel = stageSelection(ready({ qualificationReview: null }), opts);
-    assert.ok(choice(sel, "negotiation").missing.some((c) => c.id === "manager_review_pending"), "the review is never lifted");
   });
 
   test("the Verification Call is read nowhere: a lead with no verification stays selectable", () => {

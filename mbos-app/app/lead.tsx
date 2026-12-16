@@ -1,4 +1,5 @@
 import React from 'react';
+import { requestFastOrder } from '../src/data/lead-short-funnel';
 import { Animated, Image, Text, View, Pressable, ScrollView } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AppFrame, useCameFrom } from '../src/components/shell/AppFrame';
@@ -486,6 +487,11 @@ export default function LeadRecord() {
 
   /* §9 §10 — the sample is gated on the twelve, same as everything else. */
   const sampleGate = gateTo(input, 'sample_trial');
+  /* A shop lead is Qualified by the manager's verification: no checklist, and a
+     first order can be taken straight away. */
+  const shopLead = salesType === 'direct' || salesType === 'third_party';
+  const canOrderNow =
+    shopLead && !gateTo(input, 'first_order').missing.some((c) => c.id === 'manager_verified');
   const alert = cfg ? leadAlert(lead, today, cfg) : null;
   const ladder = ladderFor(salesType);
 
@@ -1029,12 +1035,53 @@ export default function LeadRecord() {
               a11y={'Prospect details (' + plural(PROSPECT_CONDITIONS.length, 'question') + ')'}
               onPress={() => router.push(`/lead-prospect?id=${lead.id}&from=lead`)}
             />
-            <WorkTile
-              icon="task"
-              label={salesType === 'distributor' ? 'Distributor qualification' : 'Qualification'}
-              a11y={salesType === 'distributor' ? 'Distributor qualification (30 questions)' : 'Qualification checklist'}
-              onPress={() => router.push(`/lead-qualify?id=${lead.id}&from=lead`)}
-            />
+            {shopLead ? null : (
+              <WorkTile
+                icon="task"
+                label={salesType === 'distributor' ? 'Distributor qualification' : 'Qualification'}
+                a11y={salesType === 'distributor' ? 'Distributor qualification (30 questions)' : 'Qualification checklist'}
+                onPress={() => router.push(`/lead-qualify?id=${lead.id}&from=lead`)}
+              />
+            )}
+            {shopLead && input.stage === 'prospect' ? (
+              <>
+                <WorkTile
+                  icon="task"
+                  label="Manager verification"
+                  sub="Sales Manager"
+                  a11y="Manager verification call"
+                  onPress={() => router.push(`/lead-verify?id=${lead.id}&from=lead`)}
+                />
+                <WorkTile
+                  icon="money"
+                  label="Fast order request"
+                  sub="Customer wants to order now"
+                  a11y="Send a direct order request"
+                  onPress={() => {
+                    void requestFastOrder(lead.id).then(() => notify('Fast order request saved. The manager still has to verify.'));
+                  }}
+                />
+              </>
+            ) : null}
+            {canOrderNow ? (
+              <WorkTile
+                icon="note"
+                label="Record negotiation"
+                a11y="Record a negotiation"
+                onPress={() => router.push(`/lead-negotiation?id=${lead.id}&from=lead`)}
+              />
+            ) : null}
+            {canOrderNow ? (
+              <WorkTile
+                icon="money"
+                label="Create order"
+                a11y="Create the first order"
+                onPress={() => {
+                  set({ custId: lead.id });
+                  router.push('/order?from=customer');
+                }}
+              />
+            ) : null}
             {/* §9 §10 — disabled until it is earned, and it names what is
                 outstanding. A distributor's ladder has no sample rung, so there
                 is no tile to draw — `sampleAsk` refuses the same case. */}

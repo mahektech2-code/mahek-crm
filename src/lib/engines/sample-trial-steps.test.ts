@@ -145,21 +145,10 @@ describe("the gate in front of Negotiation", () => {
   const missing = (i: LeadGateInput) => gateTo(i, "negotiation").missing.map((m) => m.id);
 
   for (const type of SHOP_LADDERS) {
-    test(`${type}: no sample, no Negotiation`, () => {
-      assert.deepEqual(missing(input(type, undefined)), ["sample_sent"]);
-    });
-
-    test(`${type}: received but not reviewed does not open it`, () => {
-      const ids = missing(input(type, { state: "received", trialOutcome: "pending", feedbackRecorded: false }));
-      assert.ok(ids.includes("sample_reviewed"));
-      assert.ok(ids.includes("sample_approved"));
-    });
-
-    test(`${type}: More Testing Required and Rejected do not advance the lead`, () => {
-      for (const verdict of ["more_testing", "rejected"]) {
-        const g = gateTo(input(type, { state: "reviewed", trialOutcome: verdict, feedbackRecorded: true }), "negotiation");
-        assert.equal(g.open, false, verdict);
-        assert.ok(g.missing.some((m) => m.id === "sample_approved"), verdict);
+    test(`${type}: Negotiation does not wait for a sample, or for what the trial said`, () => {
+      assert.deepEqual(missing(input(type, undefined)), []);
+      for (const verdict of ["pending", "more_testing", "rejected"]) {
+        assert.deepEqual(missing(input(type, { state: "reviewed", trialOutcome: verdict, feedbackRecorded: true })), [], verdict);
       }
     });
 

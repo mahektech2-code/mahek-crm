@@ -76,6 +76,7 @@ import {
 
 /** The lead columns every reader here wants, selected once. */
 const LEAD_COLUMNS = {
+  leadFastTrack: customers.leadFastTrack,
   id: customers.id,
   name: customers.name,
   companyName: customers.companyName,

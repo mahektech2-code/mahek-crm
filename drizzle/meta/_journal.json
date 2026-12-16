@@ -2885,6 +2885,13 @@
       "when": 1796898171000,
       "tag": "0419_studio_product_share",
       "breakpoints": true
+    },
+    {
+      "idx": 413,
+      "version": "7",
+      "when": 1796898172000,
+      "tag": "0420_lead_short_funnel",
+      "breakpoints": true
     }
   ]
 }

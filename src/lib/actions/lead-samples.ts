@@ -229,6 +229,8 @@ const requestSchema = z.object({
   quantityCans: z.number().int().positive().max(10000).optional(),
   application: z.string().trim().max(500).optional(),
   reasonCode: z.string().trim().max(60).optional(),
+  /** Optional: the day to ring about the trial. */
+  followUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 function isRealDate(ymd: string): boolean {
@@ -381,6 +383,7 @@ export async function requestSample(
         application: parsed.data.application?.trim() || null,
         reasonCode: parsed.data.reasonCode?.trim() || null,
         plannedSendDate: parsed.data.sendingDate,
+        followUpDate: parsed.data.followUpDate ?? null,
         sendingMode: parsed.data.sendingMode,
         requestedDate: day,
         leadStageAtRequest: customer.leadStage,

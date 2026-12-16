@@ -83,6 +83,25 @@ export function answersMissing<T extends { id: string }>(missing: readonly T[]):
   return missing.filter((c) => c.id !== "next_action");
 }
 
+/**
+ * THE GST CHECK IS PART OF THE VERIFICATION CALL.
+ *
+ * It used to happen inside the Qualification review. A shop lead has no review
+ * any more, so the Sales Manager validates the number here, before the lead can
+ * be verified. Null where there is nothing to hold: another ladder, no number on
+ * the record, or a number already validated.
+ */
+export async function gstCheckRefusal(customerId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ salesType: customers.leadSalesType, gstin: customers.gstin, verified: customers.gstVerified })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+  if (!row || (row.salesType !== "direct" && row.salesType !== "third_party")) return null;
+  if (!row.gstin?.trim() || row.verified === true) return null;
+  return "Check the GST number first. Press “It checks out” on the GST number, or “Refuse it” if it is wrong, then verify the lead.";
+}
+
 export async function prospectVerificationRefusal(customerId: string): Promise<string | null> {
   const [row] = await db
     .select({ stage: customers.leadStage })

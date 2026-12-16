@@ -1,9 +1,10 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { auditLog, customers, mbosDeletions, orders } from "@/db/schema";
 import { assignedUserId } from "@/lib/access-control";
 import { orderCountsSql } from "@/lib/order-status";
+import { gateTo, isShortFunnel } from "@/lib/engines/lead-gates";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import type { db } from "@/db";
 
@@ -52,7 +53,14 @@ type Writer = Pick<typeof db, "update" | "insert">;
 type Reader = Pick<typeof db, "select">;
 
 /**
- * HAS THIS ACCOUNT ORDERED BEFORE — the whole of the second-order rule.
+ * MAY THIS LEAD BECOME A CUSTOMER NOW — the whole of the conversion rule.
+ *
+ * A direct or third-party lead becomes one on its FIRST order that Accounts has
+ * APPROVED (`approved_at` set and the order still counting), so nothing converts
+ * on capture. A distributor, and a lead raised before the funnel, keep the older
+ * rule described above: they convert once they have ordered before.
+ *
+ * The name is kept because every conversion door already asks through it.
  *
  * `excludeOrderId` is the order being placed right now, which both callers
  * have already written into the transaction by the time they ask. Without it
@@ -63,6 +71,33 @@ export async function hasOrderedBefore(
   customerId: string,
   excludeOrderId: string | null,
 ): Promise<boolean> {
+  const [lead] = await reader
+    .select({ salesType: customers.leadSalesType, stage: customers.leadStage, verifiedAt: customers.leadVerifiedAt })
+    .from(customers)
+    .where(eq(customers.id, customerId));
+
+  if (isShortFunnel(lead?.salesType)) {
+    /* The verification is compulsory on this path too. An order can reach
+       Accounts from a door that never asked (the handset takes one at any
+       stage), and their approval of it is not the manager's verification. */
+    const verified = !lead?.stage ||
+      !gateTo({ salesType: lead.salesType, stage: lead.stage, verifiedAt: lead.verifiedAt }, "first_order")
+        .missing.some((c) => c.id === "manager_verified");
+    if (!verified) return false;
+    /* The order just approved IS the one that converts, so it is not excluded. */
+    const [approved] = await reader
+      .select({ n: sql<number>`count(*)::int` })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.customerId, customerId),
+          orderCountsSql("orders"),
+          isNotNull(orders.approvedAt),
+        ),
+      );
+    return (approved?.n ?? 0) >= 1;
+  }
+
   const [row] = await reader
     .select({ n: sql<number>`count(*)::int` })
     .from(orders)
@@ -279,9 +314,8 @@ export async function convertLeadOnSecondOrder(
   placedOrderId: string | null = null,
 ): Promise<boolean> {
   if (lead.kind !== "lead") return false;
-  /* The second order is the one that converts. A first is the tail of the
-     trial, and an account promoted on it is a conversion figure counting shops
-     that ordered once and were never heard from again. */
+  /* Which order converts is `hasOrderedBefore`'s to say: the first approved one
+     for a shop lead, the second for a distributor or a legacy lead. */
   if (!(await hasOrderedBefore(tx, lead.id, placedOrderId))) return false;
 
   const columns = conversionColumns(lead, orderedOn);

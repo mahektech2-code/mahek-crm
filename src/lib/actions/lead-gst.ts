@@ -226,7 +226,11 @@ export async function validateGstin(
     /* GST is a QUALIFICATION answer, so it is validated at Qualification — not
        against a Prospect nobody has verified yet. A customer that was never a
        lead has no such rung and is unaffected. */
-    if (lead?.leadStage && ["suspect", "new", "prospect", "contacted"].includes(lead.leadStage)) {
+    /* A shop lead's GST is checked as part of the verification call, so it is
+       open at Prospect. Other ladders still wait for Qualification. */
+    const shopLead = lead?.leadSalesType === "direct" || lead?.leadSalesType === "third_party";
+    const tooEarly = shopLead ? ["suspect", "new"] : ["suspect", "new", "prospect", "contacted"];
+    if (lead?.leadStage && tooEarly.includes(lead.leadStage)) {
       return err(
         "Waiting for the Sales Manager to verify this Prospect. GST is validated once Qualification opens.",
         "rule_violation",

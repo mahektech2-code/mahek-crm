@@ -48,9 +48,12 @@ export function ConfirmOrderPanel({
   expectedOrderCans,
   expectedOrderValuePaise,
   pendingOrderCount,
+  direct = false,
   disabled,
   disabledReason,
 }: {
+  /** No commitment on file: the card is "Create order" and quotes no promise. */
+  direct?: boolean;
   customerId: string;
   /** The commitment being superseded. All three are drawn, not just the day. */
   expectedOrderDate: string;
@@ -76,6 +79,10 @@ export function ConfirmOrderPanel({
   const [value, setValue] = React.useState("");
   const [reference, setReference] = React.useState("");
   const [cans, setCans] = React.useState(expectedOrderCans ? String(expectedOrderCans) : "");
+  const [product, setProduct] = React.useState("");
+  const [price, setPrice] = React.useState("");
+  const [credit, setCredit] = React.useState("");
+  const [instructions, setInstructions] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -96,6 +103,10 @@ export function ConfirmOrderPanel({
         valuePaise: paise ?? 0,
         reference: reference.trim(),
         cans: parseCans(cans) ?? undefined,
+        product: product.trim() || undefined,
+        unitPricePaise: parseRupees(price) ?? undefined,
+        creditDays: credit === "" ? undefined : Number(credit),
+        deliveryInstructions: instructions.trim() || undefined,
       });
     } finally {
       setBusy(false);
@@ -114,12 +125,18 @@ export function ConfirmOrderPanel({
       <div className="mb-1 flex items-start justify-between gap-3">
         <div>
           <div className="text-[11px] font-medium tracking-[0.04em] text-danger uppercase">
-            Confirm the actual order
+            {direct ? "First order" : "Confirm the actual order"}
           </div>
           <p className="mt-1 max-w-[520px] text-[12px] text-pretty text-muted">
-            They promised {promised} on {shortDate(expectedOrderDate)} and nothing has been
-            placed against it. This records the order itself — a real value and their
-            reference.
+            {direct ? (
+              <>If they are ready to buy, take the order here. No sample or negotiation is needed first.</>
+            ) : (
+              <>
+                They promised {promised} on {shortDate(expectedOrderDate)} and nothing has been
+                placed against it. This records the order itself — a real value and their
+                reference.
+              </>
+            )}
           </p>
         </div>
         <Button
@@ -135,7 +152,7 @@ export function ConfirmOrderPanel({
           }
           onClick={() => setOpen(true)}
         >
-          Confirm the order
+          {direct ? "Create order" : "Confirm the order"}
         </Button>
       </div>
 
@@ -152,7 +169,7 @@ export function ConfirmOrderPanel({
           : "It goes to accounts like every other order, and the rung moves to First order the day they accept it. Nothing here approves anything."}
       </p>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Confirm the actual order" width={620}>
+      <Modal open={open} onClose={() => setOpen(false)} title={direct ? "Create first order" : "Confirm the actual order"} width={620}>
         {/*
           §9's warning, with the real figures in it. "Supersedes the forecast"
           means nothing on its own; what somebody has to read before pressing
@@ -160,14 +177,16 @@ export function ConfirmOrderPanel({
           in, so a confirmation against the wrong lead is caught here rather
           than by accounts.
         */}
-        <div className="rounded-[4px] border border-warn bg-warn-soft px-3 py-2.5">
-          <p className="m-0 text-[13px] text-pretty text-warn-ink">
-            This supersedes the forecast on file — {promised} expected on{" "}
-            {shortDate(expectedOrderDate)}. The forecast is kept as it stands: what was
-            promised and what was placed are two different facts, and a record that keeps
-            only the second cannot say what a promise on this book is worth.
-          </p>
-        </div>
+        {direct ? null : (
+          <div className="rounded-[4px] border border-warn bg-warn-soft px-3 py-2.5">
+            <p className="m-0 text-[13px] text-pretty text-warn-ink">
+              This supersedes the forecast on file — {promised} expected on{" "}
+              {shortDate(expectedOrderDate)}. The forecast is kept as it stands: what was
+              promised and what was placed are two different facts, and a record that keeps
+              only the second cannot say what a promise on this book is worth.
+            </p>
+          </div>
+        )}
 
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block">
@@ -229,6 +248,53 @@ export function ConfirmOrderPanel({
               Carried forward from what they promised. Recorded with the confirmation and
               never priced — nothing in MahekOne can value a can yet.
             </span>
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-[13px] font-medium text-ink">Product and packing size</span>
+            <input
+              value={product}
+              onChange={(e) => setProduct(e.target.value)}
+              placeholder="Nano Thinner - 20 Liter (Loose)"
+              maxLength={200}
+              className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
+            />
+            <span className="mt-1 block text-[12px] text-muted">
+              With a quantity, this is saved as the order&rsquo;s line.
+            </span>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-medium text-ink">Selling price per can, rupees</span>
+            <input
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              inputMode="decimal"
+              className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-medium text-ink">Credit terms</span>
+            <select
+              value={credit}
+              onChange={(e) => setCredit(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
+            >
+              <option value="">The account&rsquo;s usual term</option>
+              <option value="0">Advance / Cash</option>
+              <option value="15">15 days</option>
+              <option value="30">30 days</option>
+              <option value="45">45 days</option>
+            </select>
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-[13px] font-medium text-ink">Delivery instructions</span>
+            <textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              rows={2}
+              maxLength={1000}
+              placeholder="Optional"
+              className="w-full rounded-[4px] border border-line bg-surface px-2.5 py-2 text-sm text-ink outline-none focus:border-brand"
+            />
           </label>
         </div>
 

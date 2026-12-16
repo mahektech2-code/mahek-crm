@@ -1,3 +1,4 @@
+import { LeadKpis } from "@/components/leads/lead-kpis";
 import {
   leadHref,
   leadModuleKey,
@@ -223,6 +224,8 @@ export async function Body({
     ]);
 
   return (
+    <>
+    {showArchived ? null : <LeadKpis workspace={workspace} />}
     <LeadsScreen workspace={workspace}
       /* The SAME business date the reads above were narrowed and sorted by.
          The Next column has to know whether a day has gone, and a second
@@ -302,5 +305,6 @@ export async function Body({
         otherDesks,
       }}
     />
+    </>
   );
 }

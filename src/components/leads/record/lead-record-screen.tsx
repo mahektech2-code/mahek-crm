@@ -61,6 +61,8 @@ import { MigrateDistributor } from "./migrate-distributor";
 import { LeadPriorityControl } from "./lead-priority";
 import { HandoverPanel } from "./handover-panel";
 import { ConfirmFigures } from "./confirm-figures";
+import { FastOrderCard, QualifiedActions } from "./qualified-actions";
+import { ConversionCard } from "./conversion-card";
 import { ValidateGst } from "./validate-gst";
 import { SetSalesType } from "./set-sales-type";
 import { AssignLeadManager, type LeadManagerCandidate } from "./assign-lead-manager";
@@ -570,7 +572,7 @@ export function LeadRecordScreen({
   /* "Complete qualification" opens its dialog on THIS page for whoever may write the
      Qualification here and now; everybody else keeps the link to the screen. */
   const [completing, setCompleting] = React.useState(false);
-  const canCompleteHere = canWork && !qualifyBarred && record.stage === "qualification" && record.salesType !== "distributor";
+  const canCompleteHere = canWork && !qualifyBarred && record.stage === "qualification" && record.salesType !== "distributor" && record.salesType !== "direct" && record.salesType !== "third_party";
   const deskCalls = callLead
     ? {
         calls: callLead.calls,
@@ -1002,7 +1004,11 @@ export function LeadRecordScreen({
               base={base}
               canVerify={canVerify}
               callLockedReason={callLockedReason ?? null}
-              onStart={() => setVerifying(true)}
+              onStart={() =>
+                record.salesType === "direct" || record.salesType === "third_party"
+                  ? window.location.assign(`${base}/verify`)
+                  : setVerifying(true)
+              }
             />
           ) : null}
 
@@ -1018,6 +1024,29 @@ export function LeadRecordScreen({
             />
           ) : null}
 
+          {here === "overview" &&
+          (record.salesType === "direct" || record.salesType === "third_party") &&
+          ["qualification", "qualified", "sample_trial", "sample_received", "sample_review", "negotiation"].includes(record.stage) ? (
+            <div className="order-first">
+              <QualifiedActions
+                customerId={record.customerId}
+                base={base}
+                productName={record.requiredProductName}
+                canWork={canWork}
+              />
+            </div>
+          ) : null}
+
+          {here === "overview" && record.convertedAt ? (
+            <ConversionCard customerId={record.customerId} base={base} />
+          ) : null}
+
+          {here === "overview" &&
+          (record.salesType === "direct" || record.salesType === "third_party") &&
+          record.stage === "prospect" ? (
+            <FastOrderCard customerId={record.customerId} canWork={canWork} />
+          ) : null}
+
           {here === "commercial" ? (
             <>
               <FirstOrderPanel
@@ -1026,6 +1055,11 @@ export function LeadRecordScreen({
                 expectedOrderCans={record.expectedOrderCans}
                 expectedOrderValuePaise={record.expectedOrderValuePaise}
                 countingOrderCount={record.countingOrderCount}
+                directOrder={
+                  (record.salesType === "direct" || record.salesType === "third_party") &&
+                  (Boolean(record.verifiedAt) ||
+                    ["qualification", "sample_trial", "sample_received", "sample_review", "negotiation"].includes(record.stage))
+                }
                 disabled={!canWork}
                 disabledReason="Working a lead is the salesman's and the manager's."
               />
@@ -1506,6 +1540,8 @@ function QualificationPanel({
   missing: string[];
 }) {
   const conditions = checklistFor(record.salesType, "qualification");
+  /* A shop lead is qualified by the manager's verification: there is no checklist to draw. */
+  if (record.salesType === "direct" || record.salesType === "third_party") return null;
   /* What each condition SHOWS beside it. Display only: it decides nothing. */
   const said = (key: string) => {
     const v = record.qualification?.[key];

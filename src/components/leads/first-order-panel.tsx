@@ -54,9 +54,12 @@ export function FirstOrderPanel({
   expectedOrderValuePaise,
   countingOrderCount,
   pendingOrderCount,
+  directOrder = false,
   disabled,
   disabledReason,
 }: {
+  /** A Qualified shop lead may place its order with no commitment on file. */
+  directOrder?: boolean;
   customerId: string;
   expectedOrderDate: string | null;
   /** CANS. Either this or the value is what makes the date a commitment. */
@@ -316,10 +319,11 @@ export function FirstOrderPanel({
       so drawing the form on anything else would send him to a card that is not
       there.
     */}
-    {saved === "confirmed" && countingOrderCount === 0 && expectedOrderDate ? (
+    {(directOrder || (saved === "confirmed" && expectedOrderDate)) && countingOrderCount === 0 ? (
       <ConfirmOrderPanel
         customerId={customerId}
-        expectedOrderDate={expectedOrderDate}
+        direct={!(saved === "confirmed" && expectedOrderDate)}
+        expectedOrderDate={expectedOrderDate ?? ""}
         expectedOrderCans={expectedOrderCans}
         expectedOrderValuePaise={expectedOrderValuePaise}
         pendingOrderCount={pendingOrderCount}

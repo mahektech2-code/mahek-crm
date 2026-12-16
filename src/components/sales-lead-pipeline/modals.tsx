@@ -433,6 +433,49 @@ const RESULTS: { code: string; label: string }[] = [
   { code: "verification_failed", label: "Verification Failed" },
 ];
 
+/** The GST check the Sales Manager makes as part of the verification call. */
+function GstCheck({ lead }: { lead: ModalProps["lead"] }) {
+  const { doValidateGst, busy } = useLeadPipeline();
+  const [refusing, setRefusing] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const gst = lead.gstState ?? "none";
+  if (gst === "none") return null;
+  return (
+    <div className="mt-4 rounded-[6px] border border-line px-3 py-2.5">
+      <div className="mb-1 text-xs font-medium tracking-[0.04em] text-muted uppercase">GST number</div>
+      <p className="mb-2 text-[13px] text-body">
+        {gst === "valid"
+          ? `${lead.gstin} — checked.`
+          : gst === "refused"
+            ? `${lead.gstin} — refused. It has to be corrected before this lead can be verified.`
+            : `${lead.gstin} — check it. The lead cannot be verified until you have.`}
+      </p>
+      {lead.caps.gstRefusal ? (
+        <p className="text-[12.5px] text-muted">{lead.caps.gstRefusal}</p>
+      ) : refusing ? (
+        <div className="space-y-2">
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is wrong with it?" />
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" disabled={busy || !note.trim()} onClick={() => void doValidateGst(false, note).then((ok) => ok && setRefusing(false))}>
+              Refuse it
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setRefusing(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <Button variant="primary" size="sm" disabled={busy || gst === "valid"} onClick={() => void doValidateGst(true, "")}>
+            {gst === "valid" ? "Checked" : "It checks out"}
+          </Button>
+          <Button variant="secondary" size="sm" disabled={busy || gst === "refused"} onClick={() => setRefusing(true)}>
+            Refuse it
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function VerifyModal({ lead, onClose }: ModalProps) {
   const { doVerify, refs, workspace } = useLeadPipeline();
   /* The SAME findings and questions as the Verification popup: the shared active
@@ -610,6 +653,8 @@ function VerifyModal({ lead, onClose }: ModalProps) {
         <CheckField label="Ready for commercial discussion" checked={readyForCommercial} disabled={readyForTrial || readyForOrder} onChange={answer("readyForCommercial", setReadyForCommercial)} />
         <CheckField label="Ready for order discussion" checked={readyForOrder} disabled={readyForTrial || readyForCommercial} onChange={answer("readyForOrder", setReadyForOrder)} />
       </div>
+
+      <GstCheck lead={lead} />
 
       <div className="mt-4 mb-2 text-xs font-medium tracking-[0.04em] text-muted uppercase">Verification result</div>
       <div className="flex flex-col gap-1.5">

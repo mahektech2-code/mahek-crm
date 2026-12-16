@@ -104,13 +104,19 @@ export default function ValidateLead() {
     let live = true;
     void Promise.all([getLead(id), validationScript()]).then(([l, s]) => {
       if (!live) return;
+      /* A shop lead is verified on the new screen, with the GST check on it. */
+      const type = (l as { salesType?: string | null } | null)?.salesType;
+      if (type === 'direct' || type === 'third_party') {
+        router.replace(`/lead-verify?id=${id}` + (params.taskId ? `&taskId=${params.taskId}` : ''));
+        return;
+      }
       setLead(l);
       setScript(s);
     });
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, params.taskId]);
 
   /* Ten minutes of a phone call, held in component state and nowhere else. All
      three ways off this screen are a `router.replace`, which destroys the

@@ -186,6 +186,8 @@ function RequestForm({
   const [productId, setProductId] = React.useState<string | null>(defaultProductId);
   const [sendingDate, setSendingDate] = React.useState("");
   const [sendingMode, setSendingMode] = React.useState<string | null>(null);
+  const [quantity, setQuantity] = React.useState("");
+  const [followUp, setFollowUp] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -208,6 +210,8 @@ function RequestForm({
               productId: productId!,
               sendingDate,
               sendingMode: sendingMode!,
+              quantityCans: Number(quantity) > 0 ? Math.floor(Number(quantity)) : undefined,
+              followUpDate: followUp || undefined,
             });
       if (!result.ok) {
         setError(result.error);
@@ -321,6 +325,19 @@ function RequestForm({
             )}
           </div>
         </>
+      ) : null}
+
+      {requested === "yes" ? (
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-medium text-ink">Quantity (cans, optional)</span>
+            <input value={quantity} onChange={(e) => setQuantity(e.target.value)} inputMode="numeric" className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-medium text-ink">Follow-up date (optional)</span>
+            <input type="date" value={followUp} onChange={(e) => setFollowUp(e.target.value)} className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand" />
+          </label>
+        </div>
       ) : null}
 
       {error ? <p className="mt-2 text-[13px] text-danger">{error}</p> : null}

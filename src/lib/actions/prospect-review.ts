@@ -134,6 +134,10 @@ export async function confirmProspectReview(input: z.input<typeof confirmSchema>
       );
     }
 
+    const { gstCheckRefusal } = await import("../services/prospect-verifier");
+    const gst = await gstCheckRefusal(customerId);
+    if (gst) return err(gst, "rule_violation");
+
     const now = new Date();
     await db.transaction(async (tx) => {
       await tx

@@ -443,6 +443,45 @@ function missingFrom(
   return conditions.filter((c) => !met(c));
 }
 
+/* ----------------------------------------- the short funnel: verified = Qualified */
+
+/**
+ * A SHOP LEAD IS QUALIFIED BY THE MANAGER'S VERIFICATION AND NOTHING ELSE.
+ *
+ * Mahek's decision: no Qualification checklist and no second review. From
+ * Qualified a sample and a negotiation are both optional, in either order, and
+ * a first order can be taken directly. Direct and third-party leads only: a
+ * distributor, and a lead raised before the funnel (no sales type), keep the
+ * rules they already had.
+ */
+export function isShortFunnel(salesType: LeadSalesType | null | undefined): boolean {
+  return salesType === "direct" || salesType === "third_party";
+}
+
+/**
+ * The rungs a lead can only be standing on because it was already let past
+ * verification. A lead that got here before this rule shipped is not sent back
+ * for a verification it may have been given in another form.
+ */
+const PAST_VERIFICATION: readonly LeadStage[] = [
+  "qualification",
+  "sample_trial",
+  "sample_received",
+  "sample_review",
+  "negotiation",
+  "first_order",
+  "delivery",
+  "payment",
+  "second_order",
+  "customer",
+];
+
+/** The one thing the three doors out of Qualified ask. */
+function unverified(i: LeadGateInput): Condition[] {
+  if (has(i.verifiedAt) || PAST_VERIFICATION.includes(i.stage)) return [];
+  return [{ id: "manager_verified", says: "Your sales manager must check this customer first" }];
+}
+
 /* -------------------------------------------------------- the §24 rule */
 
 /**
@@ -520,7 +559,9 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
     /* ---------------------------------------------------- §9 §10 the trial */
     case "sample_trial": {
       const isDistributorLadder = i.salesType === "distributor";
-      if (!isDistributorLadder) {
+      const short = isShortFunnel(i.salesType);
+      if (short) out.push(...unverified(i));
+      if (!isDistributorLadder && !short) {
         out.push(
           ...missingFrom(QUALIFICATION_CONDITIONS.filter((c) => !c.optional), (c) => {
             switch (c.id) {
@@ -628,7 +669,9 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
        * Leads already sitting at Qualification with no review are subject to it
        * too. Nothing is backfilled: the gate evaluates what is stored.
        */
-      if (i.qualificationReview === "incomplete" || i.qualificationReview === "clarification") {
+      if (short) {
+        /* No review on the short funnel: the verification above is the gate. */
+      } else if (i.qualificationReview === "incomplete" || i.qualificationReview === "clarification") {
         out.push({
           id: "manager_review_open",
           says:
@@ -686,6 +729,8 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
          behaved before the funnel existed and how it must go on behaving for
          every lead raised before it. */
       if (!i.salesType) return out;
+      /* Negotiation does not wait for a sample: it can come first, or alone. */
+      if (isShortFunnel(i.salesType)) return unverified(i);
       /* The two halves used to disagree about what a MISSING sample meant: no
          sample pushed `sample_reviewed`, so it was never negotiable, while
          `sample_approved` fired only where a row existed. One condition rather
@@ -709,7 +754,9 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
 
     /* --------------------------------------------------------------- §18 */
     case "first_order": {
-      if (!has(i.expectedOrderDate)) {
+      if (isShortFunnel(i.salesType)) {
+        out.push(...unverified(i));
+      } else if (!has(i.expectedOrderDate)) {
         out.push({
           id: "expected_order_date",
           says: "Ask when they will place the order, and write down the date",
@@ -932,7 +979,7 @@ const REVIEW_CONDITION_IDS: readonly string[] = [
  * rather than to a sample.
  */
 export function qualificationComplete(i: LeadGateInput): boolean {
-  if (i.salesType === "distributor" || !i.salesType) return false;
+  if (i.salesType === "distributor" || !i.salesType || isShortFunnel(i.salesType)) return false;
   return gateTo(i, "sample_trial").missing.every(
     (c) => REVIEW_CONDITION_IDS.includes(c.id) || c.id === "next_action",
   );
@@ -953,7 +1000,7 @@ export function qualificationComplete(i: LeadGateInput): boolean {
  * verdict and the Sample/Trial gate itself require.
  */
 export function qualificationReadyForReview(i: LeadGateInput): boolean {
-  if (i.salesType === "distributor" || !i.salesType) return false;
+  if (i.salesType === "distributor" || !i.salesType || isShortFunnel(i.salesType)) return false;
   return gateTo(i, "sample_trial").missing.every(
     (c) =>
       REVIEW_CONDITION_IDS.includes(c.id) ||
@@ -1051,7 +1098,7 @@ export function checklistFor(
   stage: LeadStage,
 ): readonly Condition[] {
   if (salesType === "distributor" && stage === "qualification") return DISTRIBUTOR_CONDITIONS;
-  if (stage === "qualification") return QUALIFICATION_CONDITIONS;
+  if (stage === "qualification") return isShortFunnel(salesType) ? [] : QUALIFICATION_CONDITIONS;
   if (stage === "suspect") return PROSPECT_CONDITIONS;
   return [];
 }

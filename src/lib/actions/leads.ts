@@ -1718,11 +1718,22 @@ export async function recordLeadValidationCall(
        `prospect-verifier`; nothing is re-decided here. Follow-up and not-qualified
        are not approvals and are left as they were. */
     let readinessChoice: ReadinessChoice | null = null;
+    /* A shop lead has no review step after the call: a call that says Verified
+       verifies the lead, whichever door the form was opened from. */
+    if (lead.leadSalesType === "direct" || lead.leadSalesType === "third_party") c.forReview = false;
+
     if (c.outcome === "verified") {
       const { requireProspectVerifier, prospectVerificationRefusal } = await import("../services/prospect-verifier");
       await requireProspectVerifier(customerId);
       const missing = await prospectVerificationRefusal(customerId);
       if (missing) return err(missing, "rule_violation");
+      /* A call recorded FOR the review verifies nothing yet: the review's own
+         Confirm asks this. A call that verifies by itself asks it here. */
+      if (!c.forReview) {
+        const { gstCheckRefusal } = await import("../services/prospect-verifier");
+        const gst = await gstCheckRefusal(customerId);
+        if (gst) return err(gst, "rule_violation");
+      }
 
       /* THE ANSWER A SUCCESSFUL VERIFICATION CANNOT BE WITHOUT. What the shop is
          using now is asked of Verified and Verified-with-corrections only; a
@@ -1738,9 +1749,13 @@ export async function recordLeadValidationCall(
          request that did not come through a form must not be able to say Yes to
          two next stages and leave the server to guess which. Checked before
          anything is written, so a refusal costs nothing. */
-      const reading = readReadiness(c.answers);
-      if (!reading.ok) return err(reading.error, "validation");
-      readinessChoice = reading.choice;
+      /* A shop lead may be ready for several things at once, and readiness does
+         not move it: verified is Qualified, and what happens next is chosen there. */
+      if (lead.leadSalesType !== "direct" && lead.leadSalesType !== "third_party") {
+        const reading = readReadiness(c.answers);
+        if (!reading.ok) return err(reading.error, "validation");
+        readinessChoice = reading.choice;
+      }
     }
 
     /* Only the DECLARED questions are stored — seventeen now, across four
@@ -2659,6 +2674,13 @@ export async function confirmFirstOrder(
     reference: string;
     /** CANS, carried forward from the commitment. Recorded, never priced. */
     cans?: number;
+    /** The product and packing size as the customer ordered it. */
+    product?: string;
+    /** PAISE per can. Stored on the order's line beside the quantity. */
+    unitPricePaise?: number;
+    /** Credit days agreed for THIS order. Absent keeps the account's own term. */
+    creditDays?: number;
+    deliveryInstructions?: string;
   },
 ): Promise<Result<null>> {
   try {
@@ -2683,6 +2705,10 @@ export async function confirmFirstOrder(
           .min(1, "Their confirmation number, or the reference the office gave it.")
           .max(64),
         cans: z.number().int().positive().optional(),
+        product: z.string().trim().max(200).optional(),
+        unitPricePaise: z.number().int().positive().optional(),
+        creditDays: z.number().int().min(0).max(365).optional(),
+        deliveryInstructions: z.string().trim().max(1000).optional(),
       })
       .safeParse(input);
     if (!parsed.success) return zodErr(parsed.error);
@@ -2708,11 +2734,26 @@ export async function confirmFirstOrder(
         expectedOrderDate: customers.leadExpectedOrderDate,
         expectedOrderCans: customers.leadExpectedOrderCans,
         expectedOrderValuePaise: customers.leadExpectedOrderValuePaise,
+        salesType: customers.leadSalesType,
+        stage: customers.leadStage,
+        verifiedAt: customers.leadVerifiedAt,
       })
       .from(customers)
       .where(eq(customers.id, customerId))
       .limit(1);
     if (!row) return err("That lead is not on MahekOne.", "not_found");
+
+    /* A QUALIFIED SHOP LEAD MAY ORDER DIRECTLY: no negotiation and no commitment
+       first. It still has to be verified, which is the engine's own answer. */
+    const shopLead = row.salesType === "direct" || row.salesType === "third_party";
+    if (shopLead && row.stage) {
+      const { gateTo } = await import("@/lib/engines/lead-gates");
+      const unverified = gateTo(
+        { salesType: row.salesType, stage: row.stage, verifiedAt: row.verifiedAt },
+        "first_order",
+      ).missing.find((c) => c.id === "manager_verified");
+      if (unverified) return err(unverified.says, "rule_violation");
+    }
 
     /*
      * THE SAME TWO FACTS THE CARD FORKS ON, asked here because a server action
@@ -2722,7 +2763,7 @@ export async function confirmFirstOrder(
      * never re-derived, or the screen and the save would come to disagree
      * about one shop on one afternoon.
      */
-    if (!isConfirmedCommitment(row)) {
+    if (!shopLead && !isConfirmedCommitment(row)) {
       return err(
         commitmentGap(row) ??
           "Record what they promised first. Confirming an order against nothing is a sale with no forecast behind it.",
@@ -2776,7 +2817,7 @@ export async function confirmFirstOrder(
     }
 
     const config = await getConfig();
-    const creditDays = row.creditDays ?? config["customers.defaultCreditDays"];
+    const creditDays = p.creditDays ?? row.creditDays ?? config["customers.defaultCreditDays"];
     const orderId = gen("ord");
     /* 09:00 IST on the day it is FOR, the convention every CRM-captured order
        follows: the clock part is filler and the screens that know it print the
@@ -2803,6 +2844,19 @@ export async function confirmFirstOrder(
         totalAmount: p.valuePaise,
         creditDays,
         paymentDueDate: addDays(p.orderedOn, creditDays),
+        deliveryInstructions: p.deliveryInstructions || null,
+        ...(p.product && p.cans
+          ? {
+              lineItems: [
+                {
+                  product: p.product,
+                  quantity: p.cans,
+                  unitPrice: p.unitPricePaise ?? 0,
+                  amount: (p.unitPricePaise ?? 0) * p.cans,
+                },
+              ],
+            }
+          : {}),
       });
 
       /* `last_order_date` moves on CAPTURE and not on approval — it is what

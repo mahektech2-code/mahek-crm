@@ -1,4 +1,5 @@
 import "server-only";
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -216,6 +217,8 @@ export async function settleQualificationState(
     const lead = await leadRow(customerId);
     if (!lead || lead.leadStage !== "qualification") return { handedTo: null };
     if (!lead.leadSalesType || lead.leadSalesType === "distributor") return { handedTo: null };
+    /* Nothing to complete and nothing to review on the short funnel. */
+    if (isShortFunnel(lead.leadSalesType as LeadSalesType)) return { handedTo: null };
 
     const gate = await leadGateInput(customerId);
     if (!gate) return { handedTo: null };
@@ -461,6 +464,7 @@ export async function openQualificationAfterVerification(
 
   const gate = await leadGateInput(customerId);
   if (!gate) return { opened: false, reason: "not_found", message: "That lead is not on MahekOne." };
+  const short = isShortFunnel(lead.leadSalesType as LeadSalesType | null);
 
   /* THE SALESMAN WHO OWNS THE LEAD COLLECTS THE ANSWERS, and it cannot be the
      Sales Manager it is reviewed by: a lead she raised herself carries her as
@@ -473,10 +477,12 @@ export async function openQualificationAfterVerification(
   const telecaller = collector && (collector !== lead.salesManagerId || selfRaisedWithApprover) ? collector : null;
   const owed = telecaller ?? actor.userId;
   const next = {
-    action: telecaller ? QUAL_NEXT.complete : QUAL_NEXT.assign,
+    action: short ? "Sample, negotiation or first order" : telecaller ? QUAL_NEXT.complete : QUAL_NEXT.assign,
     date: await nextWorkingDate(),
     ownerId: owed,
-    outcome: "Answer the eight questions, then it goes to the Sales Manager for review",
+    outcome: short
+      ? "Send a sample, talk price or take the order, whichever the customer is ready for"
+      : "Answer the eight questions, then it goes to the Sales Manager for review",
   };
 
   const decision = await evaluateLeadStageMove({
@@ -512,26 +518,33 @@ export async function openQualificationAfterVerification(
   }
 
   const verifier = await nameOf(lead.leadVerifiedById ?? actor.userId);
-  const sentence = `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. Qualification is now ready for you.`;
+  const sentence = short
+    ? `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. This lead is qualified: send a sample, negotiate or take the order.`
+    : `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. Qualification is now ready for you.`;
+  const href = short ? `/crm/leads/${lead.id}` : `/crm/leads/${lead.id}/qualify`;
   await notifyEvent("leads.qualification.opened", {
     message: {
-      title: `${lead.name}: qualification is open`,
-      body: `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. Qualification is now open.`,
+      title: short ? `${lead.name}: qualified` : `${lead.name}: qualification is open`,
+      body: short
+        ? `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. The lead is qualified.`
+        : `Verified by ${verifier} on ${stampDate(lead.leadVerifiedAt)}. Qualification is now open.`,
       kind: "info",
-      href: `/crm/leads/${lead.id}/qualify`,
+      href,
     },
     to: {
       qualifier: telecaller &&
         telecaller !== actor.userId && {
           userId: telecaller,
-          title: `${lead.name}: qualification is ready for you`,
+          title: short ? `${lead.name}: qualified` : `${lead.name}: qualification is ready for you`,
           body: sentence,
           kind: "info",
-          href: `/crm/leads/${lead.id}/qualify`,
+          href,
         },
     },
     actorId: actor.userId,
   }).catch(() => {});
+
+  if (short) return { opened: true, message: "Verified. The lead is now Qualified." };
 
   return {
     opened: true,
@@ -600,7 +613,7 @@ export async function sampleEligibility(customerId: string): Promise<SampleEligi
     eligible: false,
     missing,
     message: missing.length
-      ? `A sample can be asked for once Qualification is complete and the Sales Manager has verified it. Still to do: ${missing.map((m) => m.says).join("; ")}.`
+      ? `${isShortFunnel(lead.leadSalesType as LeadSalesType) ? "A sample can be asked for once the lead is Qualified." : "A sample can be asked for once Qualification is complete and the Sales Manager has verified it."} Still to do: ${missing.map((m) => m.says).join("; ")}.`
       : decision.message,
   };
 }
