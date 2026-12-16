@@ -178,6 +178,7 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("employees", "Directory", "Everyone, by status. Your own record is your profile."),
           t("idCards", "ID cards", "Every person’s ID card.", "list", hr("hr")),
           t("timings", "Working hours", "Each person’s start and finish time for every day of the week.", "list", hr("hr", "timings")),
+          t("exits", "Exits", "Leavers: notice, clearance and the full and final. HR prepares it, accounts pays it.", "list", hr("hr", "pay")),
         ],
       }),
       /* Its own screen, not a tab of People: moving a reporting line moves

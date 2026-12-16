@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { hrmsAttendance, hrmsExpenses, hrmsGrievances, hrmsHelp, hrmsLeaveRequests } from "@/db/schema";
-import { decidesLeave, hrmsContext, scopeOf } from "@/lib/hrms/access";
+import { employees, hrmsAdvanceRequests, hrmsAttendance, hrmsExits, hrmsExpenses, hrmsGrievances, hrmsHelp, hrmsLeaveRequests, hrmsSalaries } from "@/db/schema";
+import { decidesLeave, has, hrmsContext, scopeOf } from "@/lib/hrms/access";
+import { advanceTotals } from "@/lib/hrms/screens/pay";
+import { inr } from "@/lib/erp/ui";
 import { approvedLeave, attendanceRows } from "@/lib/hrms/services/attendance";
 import { allPeople, isActive, markableStaff, staffInReach, visibleIds } from "@/lib/hrms/services/people";
 import { hrmsLink } from "@/lib/hrms/registry";
 import { today } from "@/lib/hrms/server";
-import { monthOf } from "@/lib/hrms/time";
+import { addDaysISO, monthOf } from "@/lib/hrms/time";
 import { longDate } from "@/lib/format";
 import { cx } from "@/components/ui/primitives";
 import { CardGrid } from "@/components/ui/card-grid";
@@ -76,6 +78,32 @@ export default async function HrmsHome() {
       { l: "On leave", v: String(onLeave.size) },
       { l: "Not checked in", v: String(missing), tone: missing ? "danger" : undefined },
     ];
+    /* THE HR DESK (Dec 2026): the company's figures beside today's — what is
+       lent out, and how many records are missing what payroll and a nominee
+       claim need. */
+    if (scope === "all") {
+      const active = people.filter(isActive);
+      const totals = await advanceTotals();
+      let owed = 0;
+      let owing = 0;
+      for (const [emp, given] of totals.given) {
+        const left = given - (totals.deducted.get(emp) ?? 0);
+        if (left > 0) {
+          owed += left;
+          owing++;
+        }
+      }
+      const gaps = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(employees)
+        .where(and(eq(employees.status, "active"), sql`(${employees.nomineeName} is null or ${employees.bankName} is null or ${employees.accountNumberLast4} is null or ${employees.panNumber} is null or ${employees.emergencyContact} is null)`));
+      figs = [
+        { l: "People", v: String(active.length) },
+        ...figs,
+        { l: "Advances out", v: owed ? `${inr(owed)} · ${owing}` : "None" },
+        { l: "Records incomplete", v: String(gaps[0]?.n ?? 0), tone: gaps[0]?.n ? "warn" : undefined },
+      ];
+    }
   }
 
   /* ------------------------------------------------------- what is waiting */
@@ -127,6 +155,51 @@ export default async function HrmsHome() {
   } else if (me && ctx.screens.has("grievances")) {
     const [g] = await db.select({ n: count }).from(hrmsGrievances).where(and(eq(hrmsGrievances.status, "Pending"), eq(hrmsGrievances.toEmployeeId, me.id)));
     if (g.n) wait.push({ l: "Grievances addressed to you", v: String(g.n), sub: "", tone: "warn", href: hrmsLink("grievances") });
+  }
+
+  /* ------------------------------------------------ the HR desk's queues */
+  if (has(ctx, "hr") || has(ctx, "payroll") || has(ctx, "pay")) {
+    const desk = [
+      ...(has(ctx, "hr") ? ["Requested"] : []),
+      ...(has(ctx, "payroll") ? ["Verified"] : []),
+      ...(has(ctx, "pay") ? ["Approved"] : []),
+    ];
+    const [adv] = await db
+      .select({ n: count })
+      .from(hrmsAdvanceRequests)
+      .where(and(inArray(hrmsAdvanceRequests.status, desk), me ? sql`${hrmsAdvanceRequests.employeeId} <> ${me.id}` : undefined));
+    if (adv.n)
+      wait.push({
+        l: "Salary advances at your desk",
+        v: String(adv.n),
+        sub: [has(ctx, "hr") && "verify", has(ctx, "payroll") && "approve", has(ctx, "pay") && "pay"].filter(Boolean).join(", "),
+        tone: "warn",
+        href: hrmsLink("advanceRequests", { scope: "all" }),
+      });
+  }
+  if (ctx.screens.has("payroll") && (has(ctx, "payroll") || has(ctx, "pay"))) {
+    const want = [...(has(ctx, "payroll") ? ["Prepared"] : []), ...(has(ctx, "pay") ? ["Approved"] : [])];
+    const [sal] = await db.select({ n: count }).from(hrmsSalaries).where(inArray(hrmsSalaries.status, want));
+    if (sal.n) wait.push({ l: has(ctx, "pay") && !has(ctx, "payroll") ? "Salaries to pay" : "Salaries to approve or pay", v: String(sal.n), sub: "", tone: "warn", href: hrmsLink("payroll", { scope: "all" }) });
+  }
+  if (ctx.screens.has("exits")) {
+    const open = await db.select({ lastDay: hrmsExits.lastDay, lines: hrmsExits.lines }).from(hrmsExits).where(eq(hrmsExits.status, "Notice"));
+    if (open.length) {
+      const soon = open.filter((x) => x.lastDay <= addDaysISO(t, 7)).length;
+      const ready = open.filter((x) => x.lines).length;
+      wait.push({
+        l: "People leaving",
+        v: String(open.length),
+        sub: [soon && `${soon} within a week`, ready && `${ready} statement${ready === 1 ? "" : "s"} ready to pay`].filter(Boolean).join(" · "),
+        tone: soon ? "danger" : "neutral",
+        href: hrmsLink("exits"),
+      });
+    }
+  }
+  if (scope === "all") {
+    const joining = people.filter((p) => isActive(p) && p.dateOfJoining && p.dateOfJoining >= addDaysISO(t, -7) && p.dateOfJoining <= addDaysISO(t, 7));
+    if (joining.length)
+      wait.push({ l: "Joining this week", v: String(joining.length), sub: `${joining.slice(0, 3).map((p) => p.name).join(", ")}${joining.length > 3 ? " …" : ""} · onboarding runs in Hire`, tone: "brand", href: hrmsLink("employees", { scope: "all" }) });
   }
 
   return (

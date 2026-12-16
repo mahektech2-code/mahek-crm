@@ -3,7 +3,9 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { employees } from "@/db/schema";
 import { authenticate } from "@/lib/services/mbos-service";
-import { myHr } from "@/lib/hrms/services/my-hr";
+import { myHr, setMyNominee } from "@/lib/hrms/services/my-hr";
+import { hrmsAudit } from "@/lib/hrms/server";
+import type { HrmsContext } from "@/lib/hrms/access";
 import { askForAdvance } from "@/lib/hrms/screens/advance-requests";
 
 /* ---------------------------------------------------------------------------
@@ -59,4 +61,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: f?.message ?? res.error, field: f?.field }, { status: 422 });
   }
   return NextResponse.json({ ok: true, message: res.message ?? "Sent" });
+}
+
+/** His nominee: `{ name, relation, mobile }`. The one part of his record he fills in himself. */
+export async function PUT(request: Request) {
+  const auth = await authenticate(request);
+  if (!auth.ok) return NextResponse.json({ ok: false, code: auth.code, error: auth.error }, { status: auth.status });
+  const user = auth.principal.user;
+  if (!user.employeeId) return unlinked();
+  const body = (await request.json().catch(() => null)) as { name?: string; relation?: string; mobile?: string } | null;
+  const res = await setMyNominee(user.employeeId, body ?? {});
+  if (!res.ok) return NextResponse.json(res, { status: 422 });
+  await hrmsAudit({ user, level: "associate" } as HrmsContext, "hrms.employee.editSelf", "employees", user.employeeId, null, { nominee: body?.name, from: "handset" });
+  return NextResponse.json({ ok: true, message: "Nominee saved" });
 }

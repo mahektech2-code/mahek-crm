@@ -52,8 +52,14 @@ export type MyHr = {
   requests: MyRequest[];
   comingUp: { date: string; label: string; kind: "holiday" | "leave" }[];
   gaps: RecordGap[];
+  /** How many of the record's checks are filled: `RECORD_CHECKS` less the gaps. */
+  recordChecks: number;
+  nominee: { name: string; relation: string | null; mobile: string | null } | null;
   assetsWithMe: number;
 };
+
+/** The things a complete record holds — each a gap below when it is missing. */
+export const RECORD_CHECKS = 9;
 
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0)) || 0;
 
@@ -110,6 +116,7 @@ export async function myHr(employeeId: string): Promise<MyHr | null> {
   if (!e.personalMobile) gaps.push({ key: "mobile", label: "Personal mobile" });
   if (!e.emergencyContact) gaps.push({ key: "emergency", label: "Emergency contact" });
   if (!e.address) gaps.push({ key: "address", label: "Current address" });
+  if (!e.nomineeName) gaps.push({ key: "nominee", label: "Nominee" });
   if (!e.dateOfBirth) gaps.push({ key: "dob", label: "Date of birth" });
   if (!e.bankName || !e.ifscCode || !e.accountNumberLast4) gaps.push({ key: "bank", label: "Bank account for salary" });
   if (!e.panNumber) gaps.push({ key: "pan", label: "PAN" });
@@ -141,6 +148,20 @@ export async function myHr(employeeId: string): Promise<MyHr | null> {
     requests,
     comingUp,
     gaps,
+    recordChecks: RECORD_CHECKS,
+    nominee: e.nomineeName ? { name: e.nomineeName, relation: e.nomineeRelation, mobile: e.nomineeMobile } : null,
     assetsWithMe: assets.reduce((a, x) => a + x.qty, 0),
   };
+}
+
+/** The nominee, as the person gives it — the one part of the record they fill in from the handset. */
+export async function setMyNominee(employeeId: string, x: { name?: string; relation?: string; mobile?: string }): Promise<{ ok: true } | { ok: false; field: string; error: string }> {
+  const name = String(x.name ?? "").trim();
+  const relation = String(x.relation ?? "").trim();
+  const mobile = String(x.mobile ?? "").replace(/\D/g, "");
+  if (!name) return { ok: false, field: "name", error: "Write your nominee’s name" };
+  if (!relation) return { ok: false, field: "relation", error: "Say how they are related to you" };
+  if (mobile && mobile.length !== 10) return { ok: false, field: "mobile", error: "A mobile number is 10 digits" };
+  await db.update(employees).set({ nomineeName: name, nomineeRelation: relation, nomineeMobile: mobile || null, updatedAt: new Date() }).where(eq(employees.id, employeeId));
+  return { ok: true };
 }

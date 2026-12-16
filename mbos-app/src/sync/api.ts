@@ -1252,6 +1252,16 @@ export async function askAdvance(x: { amount: string; months: number; reason: st
   }
 }
 
+/** Save his nominee on his HR record. Online only, like the advance. */
+export async function saveNominee(x: { name: string; relation: string; mobile: string }): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  try {
+    return await request('/api/mbos/my-hr', { method: 'PUT', body: JSON.stringify(x), timeoutMs: 20_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };
+  }
+}
+
 /* -------------------------------------------------------------------- ping */
 
 /**

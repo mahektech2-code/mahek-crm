@@ -64,5 +64,5 @@ export const HRMS_TONES: Record<string, Tone> = {
   Field: "brand", Sales: "brand", Office: "neutral", OfficeStaff: "neutral", Management: "info",
   Link: "info", Image: "neutral", Video: "brand", "PDF & audio": "neutral", Seen: "success", Unseen: "warn",
   "Not checked in": "muted", "No check-out": "warn", Geo: "neutral", QR: "info", Officer: "neutral", Import: "neutral",
-  Requested: "warn", Declined: "danger", Withdrawn: "muted", pending: "warn", approved: "success", declined: "danger", withdrawn: "muted",
+  Notice: "warn", Settled: "success", Cancelled: "muted", Requested: "warn", Declined: "danger", Withdrawn: "muted", pending: "warn", approved: "success", declined: "danger", withdrawn: "muted",
 };

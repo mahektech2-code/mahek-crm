@@ -1,4 +1,4 @@
-import { askAdvance, myHrRead } from '../sync/api';
+import { askAdvance, myHrRead, saveNominee } from '../sync/api';
 
 /**
  * His own HR answer, as HRMS gives it (`lib/hrms/services/my-hr.ts` on the
@@ -37,6 +37,8 @@ export type MyHr = {
   advance: { joined: string | null; monthlyPaise: number | null; owedPaise: number; pendingPaise: number; maxMonths: number; verdict: AdvanceVerdict } | null;
   requests: MyRequest[];
   gaps: { key: string; label: string }[];
+  recordChecks: number;
+  nominee: { name: string; relation: string | null; mobile: string | null } | null;
   assetsWithMe: number;
 };
 
@@ -55,7 +57,7 @@ export function cachedMyHr(): MyHr | null {
   return last?.me ?? null;
 }
 
-export { askAdvance };
+export { askAdvance, saveNominee };
 
 /** The verdict in his words — the same sentences the web says (`engines/advance.ts` verdictLine). */
 export function verdictWords(v: AdvanceVerdict, money: (p: number) => string): string {
