@@ -60,6 +60,18 @@ import { figuresAreStale } from "./lead-service";
 const STILL_WORKING = OPEN_LEAD;
 
 /**
+ * A lead the Sales Manager still has to ring: an unverified Prospect, and a
+ * direct or third-party lead that reached Qualified before verification became
+ * the gate. Without the second it is blocked and on nobody's list. One whose
+ * Qualification the manager already approved under the old flow is not owed.
+ */
+export function awaitingManagerCheckSql() {
+  return sql`(c.lead_verified_at is null and (c.lead_stage = 'prospect'
+    or (c.lead_stage = 'qualification' and c.lead_sales_type in ('direct', 'third_party')
+        and c.lead_qualification_review is distinct from 'verified')))`;
+}
+
+/**
  * The four capabilities the funnel adds, named in one place.
  *
  * A thin wrapper over `can` rather than four calls to it scattered through the
@@ -184,7 +196,7 @@ export async function verificationQueue(
 
   const where = sql`
      where ${STILL_WORKING}
-       and ((c.lead_stage = 'prospect' and c.lead_verified_at is null)
+       and (${awaitingManagerCheckSql()}
          /* A calling-desk REQUEST waits here too: it is still a Suspect, and the
             manager's verification is what makes it a Prospect. */
          or (c.prospect_request_state in ('awaiting', 'followup')

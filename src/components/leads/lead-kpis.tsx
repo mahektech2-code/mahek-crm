@@ -2,6 +2,7 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { notConverted } from "@/lib/lead-action-window";
+import { awaitingManagerCheckSql } from "@/lib/services/lead-console-service";
 import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { leadsVisible, managerScope } from "@/lib/services/sales-service";
 
@@ -13,7 +14,7 @@ export async function LeadKpis({ workspace }: { workspace: LeadWorkspace }) {
       count(*) filter (where ${notConverted()} and c.lead_archived = false)::int as total,
       count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text in ('new','contacted','suspect'))::int as suspects,
       count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text = 'prospect')::int as prospects,
-      count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text = 'prospect' and c.lead_verified_at is null)::int as pending,
+      count(*) filter (where ${notConverted()} and c.lead_archived = false and ${awaitingManagerCheckSql()})::int as pending,
       count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text in ('qualified','qualification'))::int as qualified,
       count(*) filter (where c.lead_converted_at is not null)::int as converted
     from customers c

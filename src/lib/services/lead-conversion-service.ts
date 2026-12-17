@@ -4,6 +4,7 @@ import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { auditLog, customers, mbosDeletions, orders } from "@/db/schema";
 import { assignedUserId } from "@/lib/access-control";
 import { orderCountsSql } from "@/lib/order-status";
+import { calendarDate } from "@/lib/business-date";
 import { gateTo, isShortFunnel } from "@/lib/engines/lead-gates";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import type { db } from "@/db";
@@ -302,6 +303,45 @@ export async function convertIfNowQualified(
     /* Excluded by id so the question stays "has it ordered BEFORE" — the order
        just approved is the one being counted FOR, not against. */
     approvedOrderId,
+  );
+}
+
+/**
+ * THE THIRD MOMENT: the Sales Manager verifying a shop lead whose order Accounts
+ * had ALREADY approved. Approval asked, was told "not verified yet", and nothing
+ * else would ever ask again — so the verification asks. Does nothing for an
+ * unverified lead, a distributor, a lead with no approved order, or a customer.
+ */
+export async function convertIfApprovedBeforeVerification(
+  tx: Writer & Reader,
+  customerId: string,
+  actorId: string | null,
+): Promise<boolean> {
+  const [lead] = await tx
+    .select({
+      kind: customers.kind,
+      salesType: customers.leadSalesType,
+      verifiedAt: customers.leadVerifiedAt,
+    })
+    .from(customers)
+    .where(eq(customers.id, customerId));
+  if (!lead || lead.kind !== "lead" || !lead.verifiedAt || !isShortFunnel(lead.salesType)) return false;
+
+  const [first] = await tx
+    .select({ id: orders.id, orderedAt: orders.orderedAt })
+    .from(orders)
+    .where(and(eq(orders.customerId, customerId), orderCountsSql("orders"), isNotNull(orders.approvedAt)))
+    .orderBy(orders.orderedAt)
+    .limit(1);
+  if (!first) return false;
+
+  return convertIfNowQualified(
+    tx,
+    customerId,
+    calendarDate(first.orderedAt ?? new Date()),
+    actorId,
+    "verified_after_order_approved",
+    first.id,
   );
 }
 

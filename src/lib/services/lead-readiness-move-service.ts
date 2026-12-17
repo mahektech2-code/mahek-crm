@@ -70,7 +70,8 @@ export async function moveOnReadiness(input: {
 
   const lead = await leadRow(input.customerId);
   const gate = await leadGateInput(input.customerId);
-  if (!lead || !gate || !lead.leadStage) return { kind: "none" };
+  /* A lead the verification has just converted (its order was already approved) has no next rung to ask for. */
+  if (!lead || !gate || !lead.leadStage || lead.kind !== "lead") return { kind: "none" };
 
   const from = lead.leadStage as LeadStage;
   const salesType = lead.leadSalesType as LeadSalesType | null;
