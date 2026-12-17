@@ -233,3 +233,30 @@ describe("The handset hears every decision", () => {
     assert.equal(answer?.decisionNote, "Lorry already loaded");
   });
 });
+
+describe("With the Order Hub on, field orders do not collide", () => {
+  test("a second field order taken while the first is still a TO lands, each with its own number", async () => {
+    await db.execute(sql`
+      insert into app_settings (key, value, value_type, category, label)
+      values ('erp.orders.live', 'true'::jsonb, 'boolean', 'erp', 'The ERP takes the orders')
+      on conflict (key) do update set value = 'true'::jsonb
+    `);
+    invalidateConfig();
+    try {
+      const first = await placeOrder(5);
+      const second = await placeOrder(7);
+      const [a, b] = [await row(first), await row(second)];
+      assert.match(a.orderNo ?? "", /^TO-\d+$/);
+      assert.match(b.orderNo ?? "", /^TO-\d+$/);
+      assert.notEqual(a.orderNo, b.orderNo);
+      /* Every field order is handed the same MBOS number (the series reads
+         `order_no`, which now holds TO numbers), so it must not stay behind
+         in the unique `external_ref`. */
+      assert.equal(a.externalRef, a.orderNo);
+      assert.equal(b.externalRef, b.orderNo);
+    } finally {
+      await db.execute(sql`delete from app_settings where key = 'erp.orders.live'`);
+      invalidateConfig();
+    }
+  });
+});
