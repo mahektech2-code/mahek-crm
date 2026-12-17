@@ -13,6 +13,9 @@
 UPDATE "orders"
    SET "external_ref" = "order_no",
        "updated_at" = now()
- WHERE "source" = 'mbos'
+ WHERE "source"::text = 'mbos'
    AND "order_no" LIKE 'TO-%'
    AND "external_ref" LIKE 'MBOS/%';
+-- (`source` is compared as text: on a fresh database the 'mbos' enum value is
+-- added earlier in the same migration run, and Postgres refuses a new enum
+-- value as a literal inside the transaction that added it.)
