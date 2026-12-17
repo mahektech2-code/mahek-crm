@@ -14543,6 +14543,15 @@ export const erpTransports = pgTable(
     lrId: text("lr_id"),
     /** The day the transporter expects it to reach the party. */
     expectedDeliveryOn: date("expected_delivery_on"),
+    /**
+     * 0422 — the average days past deliveries took and the day that puts this
+     * one, frozen as it went on the road. For our desk only: the customer is
+     * told `expected_delivery_on`. `estimate_basis` is what it was worked out
+     * from; set with a null average means there was no history to use.
+     */
+    avgDeliveryDays: doublePrecision("avg_delivery_days"),
+    expectedCalcOn: date("expected_calc_on"),
+    estimateBasis: text("estimate_basis"),
     /** Closed: the day the party received it, and who signed for it. */
     deliveredOn: date("delivered_on"),
     receivedBy: text("received_by"),

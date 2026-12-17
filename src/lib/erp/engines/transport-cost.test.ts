@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { runningLate } from "./logistics";
 import { allocateByLitres, deliveryStatus, needsReconciling, tripCostStatus, type PaymentFacts } from "./transport-cost";
 
 test("₹1,000 over 1,000 L is ₹1 a litre, and 250 L carries ₹250", () => {
@@ -128,12 +129,19 @@ test("reconciliation is required when a bill's litres moved or the shares do not
 
 test("delivery status follows the PRD's words", () => {
   const today = "2026-10-26";
-  const base = { stage: "Dispatched", issue: null, expectedDeliveryOn: null };
+  const base = { stage: "Dispatched", issue: null, expectedOn: null };
   assert.equal(deliveryStatus({ ...base, phase: "toTransport" }, today), "Logistics Pending");
   assert.equal(deliveryStatus({ ...base, phase: "lrPending", stage: "At transport" }, today), "Logistics Pending");
   assert.equal(deliveryStatus({ ...base, phase: "onRoad", stage: "In Transit" }, today), "In Transit");
   assert.equal(deliveryStatus({ ...base, phase: "onRoad", stage: "Reached Destination Area" }, today), "Delivery Pending Confirmation");
-  assert.equal(deliveryStatus({ ...base, phase: "onRoad", stage: "In Transit", expectedDeliveryOn: "2026-10-20" }, today), "Delivery Pending Confirmation");
+  assert.equal(deliveryStatus({ ...base, phase: "onRoad", stage: "In Transit", expectedOn: "2026-10-20" }, today), "Delivery Pending Confirmation");
   assert.equal(deliveryStatus({ ...base, phase: "onRoad", stage: "In Transit", issue: "Refused" }, today), "Exception");
   assert.equal(deliveryStatus({ ...base, phase: "delivered", stage: "Close - Received to Party", issue: "Delayed" }, today), "Delivered");
+});
+
+test("Delivery Pending Confirmation and Running late turn on the same day, off the same field", () => {
+  for (const expectedOn of [null, "2026-10-19", "2026-10-20", "2026-10-21"]) {
+    const c = { phase: "onRoad" as const, stage: "In Transit", issue: null, expectedOn };
+    assert.equal(deliveryStatus(c, "2026-10-20") === "Delivery Pending Confirmation", runningLate(c, "2026-10-20"), String(expectedOn));
+  }
 });

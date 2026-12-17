@@ -59,7 +59,6 @@ export function UpdateLrDialog({ group, today, callEveryDays, notifyOn, suggesti
   const [editingDestination, setEditingDestination] = useState(!c.destination);
   const [pickupPoint, setPickupPoint] = useState(c.pickupPoint ?? "");
   const [pickupContact, setPickupContact] = useState(c.pickupContact ?? "");
-  const [expected, setExpected] = useState(c.expectedDeliveryOn ?? "");
   const [nextCall, setNextCall] = useState(addDays(today, callEveryDays));
   const [note, setNote] = useState("");
   const [notify, setNotify] = useState(true);
@@ -68,7 +67,7 @@ export function UpdateLrDialog({ group, today, callEveryDays, notifyOn, suggesti
   const fromChanged = from.trim() !== (c.dispatchedFrom ?? "");
   const destinationChanged = destination.trim() !== (c.destination ?? "");
   const pickupChanged = stage === "Ready for Pickup" && (pickupPoint.trim() !== (c.pickupPoint ?? "") || pickupContact.trim() !== (c.pickupContact ?? ""));
-  const moved = stage !== c.stage || !!(expected && expected !== c.expectedDeliveryOn) || filled.length > 0 || (choice === "dispatched" && fromChanged) || pickupChanged;
+  const moved = stage !== c.stage || filled.length > 0 || (choice === "dispatched" && fromChanged) || pickupChanged;
   const missing =
     choice === "dispatched" && !from.trim()
       ? "Say which godown it left from."
@@ -102,7 +101,7 @@ export function UpdateLrDialog({ group, today, callEveryDays, notifyOn, suggesti
     `Your consignment ${customerStageWords(stage, c.transporter, c.vehicleNo)}.`,
     routeSentence({ stage, dispatchedFrom: from.trim() || null, city: last?.city.trim() ?? c.currentCity, cityOn: last?.on ?? null, destination: destination.trim() || c.lrDestination }),
     stage === "Ready for Pickup" && pickupPoint.trim() ? `Collect it from: ${pickupPoint.trim()}${pickupContact.trim() ? ` (${pickupContact.trim()})` : ""}.` : null,
-    expected && stage !== "Ready for Pickup" ? `Expected delivery: ${shortDay(expected)}.` : null,
+    c.customerExpectedOn && stage !== "Ready for Pickup" ? `Expected delivery: ${shortDay(c.customerExpectedOn)}.` : null,
   ].filter(Boolean);
 
   const save = () =>
@@ -111,7 +110,6 @@ export function UpdateLrDialog({ group, today, callEveryDays, notifyOn, suggesti
         erpLogisticsUpdate(ids, {
           stage,
           note,
-          expectedOn: expected || null,
           nextCallOn: nextCall || null,
           notify,
           ...(choice === "dispatched" || fromChanged ? { dispatchedFrom: from } : {}),
@@ -301,23 +299,10 @@ export function UpdateLrDialog({ group, today, callEveryDays, notifyOn, suggesti
           </div>
         ) : null}
 
-        {/* WHEN — the date the customer reads, and the call we owe the transporter. */}
-        <div className="grid grid-cols-2 gap-4">
-          <Labelled label={stage === "Out for Delivery" ? "Delivering on" : stage === "Ready for Pickup" ? "Collect by (if the office gave a day)" : "Expected delivery"}>
-            <DayChips
-              value={expected}
-              onChange={setExpected}
-              today={today}
-              min={today}
-              options={stage === "Out for Delivery" ? [{ label: "Today", day: today }, { label: "Tomorrow", day: addDays(today, 1) }] : [{ label: "Tomorrow", day: addDays(today, 1) }, { label: "In 2 days", day: addDays(today, 2) }, { label: "In 4 days", day: addDays(today, 4) }]}
-              label="Expected delivery"
-              allowNone
-            />
-          </Labelled>
-          <Labelled label={`Next call to the ${talkingTo}`}>
-            <DayChips value={nextCall} onChange={setNextCall} today={today} min={today} options={[{ label: "Tomorrow", day: addDays(today, 1) }, { label: "In 2 days", day: addDays(today, 2) }, { label: "In 3 days", day: addDays(today, 3) }]} label="Next call" />
-          </Labelled>
-        </div>
+        {/* The expected day is calculated from past deliveries and is not asked for here. */}
+        <Labelled label={`Next call to the ${talkingTo}`}>
+          <DayChips value={nextCall} onChange={setNextCall} today={today} min={today} options={[{ label: "Tomorrow", day: addDays(today, 1) }, { label: "In 2 days", day: addDays(today, 2) }, { label: "In 3 days", day: addDays(today, 3) }]} label="Next call" />
+        </Labelled>
 
         <Labelled label={`What the ${talkingTo} said`}>
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Only for us — the customer never sees this." />

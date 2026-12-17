@@ -27,7 +27,7 @@ import { lrLabel, plural, useAct } from "./common";
 
 export type TransporterContact = { id: string | null; name: string | null; role: string | null; where: string | null; phones: string[] };
 type Group = { key: string; bills: Consignment[] };
-type RowState = { stage: string; city: string; expected: string; pickup: string; notify: boolean };
+type RowState = { stage: string; city: string; pickup: string; notify: boolean };
 
 export function CallTransporterDialog({
   transporter,
@@ -58,7 +58,7 @@ export function CallTransporterDialog({
   const [nextCall, setNextCall] = useState(addDays(today, callEveryDays));
   const [note, setNote] = useState("");
   const [rows, setRows] = useState<Record<string, RowState>>(() =>
-    Object.fromEntries(groups.map((g) => [g.key, { stage: g.bills[0].stage, city: "", expected: g.bills[0].expectedDeliveryOn ?? "", pickup: g.bills[0].pickupPoint ?? "", notify: notifyOn }])),
+    Object.fromEntries(groups.map((g) => [g.key, { stage: g.bills[0].stage, city: "", pickup: g.bills[0].pickupPoint ?? "", notify: notifyOn }])),
   );
   const [history, setHistory] = useState<CallHistory | null>(null);
   const [historyError, setHistoryError] = useState("");
@@ -85,7 +85,7 @@ export function CallTransporterDialog({
   const changeOf = (g: Group) => {
     const r = rows[g.key];
     const b = g.bills[0];
-    return lrChange({ lrNo: b.lrNo, stage: b.stage, expectedOn: b.expectedDeliveryOn }, { stage: r.stage, city: r.city, expectedOn: r.expected });
+    return lrChange({ lrNo: b.lrNo, stage: b.stage, expectedOn: b.expectedDeliveryOn }, { stage: r.stage, city: r.city, expectedOn: b.expectedDeliveryOn ?? "" });
   };
   const changed = groups.filter((g) => changeOf(g));
   const telling = changed.filter((g) => rows[g.key].notify).length;
@@ -133,7 +133,7 @@ export function CallTransporterDialog({
             outcome === "update"
               ? changed.map((g) => {
                   const r = rows[g.key];
-                  return { transportIds: g.bills.map((b) => b.id), stage: r.stage, city: r.city, expectedOn: r.expected, pickupPoint: r.pickup, notify: r.notify };
+                  return { transportIds: g.bills.map((b) => b.id), stage: r.stage, city: r.city, pickupPoint: r.pickup, notify: r.notify };
                 })
               : undefined,
         }),
@@ -233,7 +233,6 @@ export function CallTransporterDialog({
                       <Th>{own ? "Vehicle · party" : "LR · party"}</Th>
                       <Th>Now at</Th>
                       <Th>Stage</Th>
-                      <Th>Expected</Th>
                       <Th>Tell</Th>
                     </Tr>
                   </thead>
@@ -264,9 +263,6 @@ export function CallTransporterDialog({
                               ))}
                             </Select>
                             {r.stage === "Ready for Pickup" ? <Input aria-label="Collect from" value={r.pickup} onChange={(e) => setRow(g.key, { pickup: e.target.value })} placeholder="Collect from…" className="mt-1.5" /> : null}
-                          </Td>
-                          <Td className="align-top">
-                            <Input aria-label="Expected" type="date" value={r.expected} min={today} onChange={(e) => setRow(g.key, { expected: e.target.value })} className="w-[140px]" />
                           </Td>
                           <Td className="align-top">
                             {what ? (

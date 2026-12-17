@@ -6808,14 +6808,24 @@ export const SETTINGS = [
     max: 30,
   },
   {
-    key: "erp.logistics.lateAfterDays",
+    key: "erp.logistics.avgDeliverySample",
     type: "integer",
     category: "erp",
-    label: "Logistics · late after",
-    description: "Days on the road, counted from dispatch, after which a consignment with no expected delivery date is flagged as running late. One with an expected date is late the day after it.",
-    default: 7,
+    label: "Logistics · deliveries averaged",
+    description: "How many of the most recent past deliveries the average delivery days, and so the calculated expected date, is worked out from. Applies to consignments that go on the road from now on.",
+    default: 10,
     min: 1,
-    max: 60,
+    max: 100,
+  },
+  {
+    key: "erp.logistics.avgDeliveryMaxDays",
+    type: "integer",
+    category: "erp",
+    label: "Logistics · ignore deliveries over",
+    description: "A past delivery that took more than this many days is left out of the average delivery days. Applies to consignments that go on the road from now on.",
+    default: 15,
+    min: 1,
+    max: 120,
   },
   {
     key: "erp.logistics.syncDays",
@@ -9181,7 +9191,8 @@ export type Config = {
   "erp.tracking.showInvoice": boolean;
   "erp.tracking.showLr": boolean;
   "erp.logistics.callEveryDays": number;
-  "erp.logistics.lateAfterDays": number;
+  "erp.logistics.avgDeliverySample": number;
+  "erp.logistics.avgDeliveryMaxDays": number;
   "erp.logistics.syncDays": number;
   "erp.ai.voice.enabled": boolean;
   "erp.ai.alerts.enabled": boolean;
