@@ -675,6 +675,21 @@ describe("transport and landing cost", () => {
     const unsaid = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drums: "1", weight: "175", emptyDrum: "15" }]);
     assert.ok(!unsaid.ok && unsaid.fieldErrors?.[0].field === "l0.drumOwner", JSON.stringify(unsaid));
 
+    /* "As the supplier's master says" is an answer: it takes the supplier's, except where that is Naked. */
+    const line = { type: "Chemical", item: "MEK", drumOwner: "As the supplier's master says", drums: "1", weight: "175", emptyDrum: "15" };
+    await db.update(erpSuppliers).set({ drumOwnership: "naked" }).where(eq(erpSuppliers.id, "sup_a"));
+    const looseSupplier = await inward({ transportMode: NONE }, [line]);
+    assert.ok(!looseSupplier.ok && looseSupplier.fieldErrors?.[0].field === "l0.drumOwner", JSON.stringify(looseSupplier));
+    await db.update(erpSuppliers).set({ drumOwnership: "returnable" }).where(eq(erpSuppliers.id, "sup_a"));
+    const copied = await inward({ transportMode: NONE }, [line]);
+    assert.ok(copied.ok, JSON.stringify(copied));
+    const [copy] = await db.select().from(erpInward).where(eq(erpInward.prNumber, prOf(copied)));
+    assert.equal(copy.drumOwnership, "returnable");
+    await db.delete(erpRmEntries).where(sql`source_id in (select id from erp_purchases where inward_id = ${copy.id})`);
+    await db.delete(erpPurchases).where(eq(erpPurchases.inwardId, copy.id));
+    await db.delete(erpInward).where(eq(erpInward.id, copy.id));
+    await db.update(erpSuppliers).set({ drumOwnership: null }).where(eq(erpSuppliers.id, "sup_a"));
+
     const noQty = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drumOwner: "Naked" }]);
     assert.ok(!noQty.ok && noQty.fieldErrors?.[0].field === "l0.qty", JSON.stringify(noQty));
 

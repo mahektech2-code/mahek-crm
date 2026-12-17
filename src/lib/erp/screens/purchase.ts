@@ -73,8 +73,9 @@ import { DRUM_ANSWER_LABEL, drumAnswerByLabel, type DrumAnswer } from "../engine
 import { STOCK_WORDS, testBucket, waitedTooLong, waitingText } from "../engines/lot-testing";
 import { MAX_COPIES as MAX_LABEL_COPIES } from "../engines/labels";
 
-/** Whose the drums on a chemical GRN line are, or that there are none. Always chosen by the person receiving. */
-const DRUM_OWNER_OPTS = [DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable, DRUM_ANSWER_LABEL.naked];
+/** Whose the drums on a chemical GRN line are — the supplier's usual answer, one of the two owners, or that there are none. Never preselected: the person receiving picks one. */
+const DRUM_OWNER_MASTER = "As the supplier's master says";
+const DRUM_OWNER_OPTS = [DRUM_OWNER_MASTER, DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable, DRUM_ANSWER_LABEL.naked];
 const DRUM_OWNER_REQ = "Choose whose the drums are, or Naked if the goods came loose";
 import { sortPoLines, type GrnItem, type GrnPoLine } from "../engines/grn-pick";
 import { poOption, purchaseOrderViews, refreshPurchaseOrder, type PoView } from "./purchase-flow";
@@ -891,7 +892,7 @@ async function inwardEditForm(ctx: ErpContext, id: string): Promise<FormSpec | n
   const chemical = x.r.materialType === "Chemical";
   const scale = chemical && x.unit === "Kg";
   const own = x.r.drumOwnership as DrumAnswer | null;
-  const withDrums = { k: "drumOwner", in: ["", DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable] };
+  const withDrums = { k: "drumOwner", in: ["", DRUM_OWNER_MASTER, DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable] };
   return {
     screen: "inward",
     id: "edit",
@@ -1337,7 +1338,13 @@ const inward: ScreenModule = {
         if (!line) return fieldErr(`l${i}.poLine`, "Pick an item on this PO");
         const m = all.find((x) => x.id === line.rawMaterialId)!;
         const answer = m.materialType === "Chemical" ? drumAnswerByLabel(l.drumOwner) : null;
-        if (m.materialType === "Chemical" && !answer) return fieldErr(`l${i}.drumOwner`, DRUM_OWNER_REQ);
+        const asMaster = m.materialType === "Chemical" && l.drumOwner === DRUM_OWNER_MASTER;
+        if (m.materialType === "Chemical" && !answer && !asMaster) return fieldErr(`l${i}.drumOwner`, DRUM_OWNER_REQ);
+        if (asMaster) {
+          /* The form has asked for drums and weights by now, so a supplier whose goods come loose has to be answered as Naked. */
+          const [own] = await db.select({ v: erpSuppliers.drumOwnership }).from(erpSuppliers).where(eq(erpSuppliers.id, po.po.supplierId));
+          if (own?.v === "naked") return fieldErr(`l${i}.drumOwner`, `${po.supplier}'s goods are marked Naked on the supplier. Choose Naked, or whose the drums are if this delivery came in drums.`);
+        }
         const naked = answer === "naked";
         /* Loose goods have no drums: whatever was typed before Naked was chosen is not stored. */
         if (naked) Object.assign(l, { drums: "", weight: "", emptyDrum: "" });
@@ -1428,7 +1435,7 @@ const inward: ScreenModule = {
             weightWithDrum: m.materialType === "Chemical" ? num(l.weight) : null,
             emptyDrumWeight: m.materialType === "Chemical" ? num(l.emptyDrum) : null,
             /* Copied from the supplier at save unless the line says otherwise; unknown stays unknown. */
-            drumOwnership: m.materialType === "Chemical" ? drumAnswerByLabel(l.drumOwner) : null,
+            drumOwnership: m.materialType === "Chemical" ? await drumOwnerNamed(l.drumOwner, po.po.supplierId, tx) : null,
             quantity: qty,
             unit,
             remark: text(l.remark),
@@ -1546,7 +1553,7 @@ const inward: ScreenModule = {
       const chemical = r.materialType === "Chemical";
       const answer = chemical ? drumAnswerByLabel(h.drumOwner) : null;
       /* A line that only became chemical by moving PO item was never asked, so it is not held to it. */
-      if (chemical && was.materialType === "Chemical" && !answer) return fieldErr("drumOwner", DRUM_OWNER_REQ);
+      if (chemical && was.materialType === "Chemical" && !answer && h.drumOwner !== DRUM_OWNER_MASTER) return fieldErr("drumOwner", DRUM_OWNER_REQ);
       const naked = answer === "naked";
       const scale = chemical && m?.unit === "Kg" && !naked;
       const drums = chemical && !naked ? int(h.drums) : null;
