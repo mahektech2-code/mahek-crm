@@ -166,6 +166,11 @@ describe("dispatch opens the transport record (§18)", () => {
     assert.deepEqual(ev.map((e) => e.kind), ["opened"]);
     const [c] = await L.consignments({ ids: [t.id] });
     assert.equal(c.phase, "toTransport");
+    /* The invoice's own date, not the day it was dispatched. */
+    await db.execute(sql`update erp_orders set invoice_date = '2026-08-01' where order_no = ${t.orderNo}`);
+    assert.equal((await L.consignments({ ids: [t.id] }))[0].invoiceDate, "2026-08-01");
+    assert.equal(c.billDate, "2026-08-02");
+    await db.execute(sql`update erp_orders set invoice_date = '2026-08-02' where order_no = ${t.orderNo}`);
   });
 
   test("the whole road: to the transporter, the LR uploaded and attached, tracked, a problem, delivered — the customer told at each step", async () => {
@@ -1528,5 +1533,215 @@ describe("delivery proof: an LR for a transporter, a signed copy for a Mahek Veh
     const [c] = await L.consignments({ ids: [t.id] });
     assert.equal(c.ownVehicle, true);
     assert.equal(c.phase, "onRoad", "no longer waiting for an LR");
+  });
+});
+
+describe("average delivery days", () => {
+  let next = 990001;
+  /** A shop and a transporter of its own, so no case reads another's history. */
+  async function road(name: string) {
+    const transporter = `Est ${name} ${tag}`;
+    const [c] = await db.insert(customers).values({ id: id("cus"), name: `${transporter} Shop`, city: `City${name}${tag}`, phone: testPhone(), kind: "customer" }).returning();
+    let n = 0;
+    const lr = async (date: string) => {
+      const lrNo = `E${name}${++n}-${tag}`;
+      const [row] = await db.insert(erpLrs).values({ id: id("lr"), lrNo, lrDate: date, transporter, status: "assigned" }).returning();
+      return row;
+    };
+    const bill = async (on: { id: string; lrNo: string | null }, deliveredOn: string | null, typed: string | null = null) =>
+      (await db.insert(erpTransports).values({ id: id("etr"), orderNo: next++, billingCustomerId: c.id, lrId: on.id, lrNo: on.lrNo, transporter, materialStage: deliveredOn ? "Close - Received to Party" : "In Transit", deliveredOn, expectedDeliveryOn: typed }).returning())[0].id;
+    const past = async (from: string, to: string) => bill(await lr(from), to);
+    /** Freeze, then read back the way a screen does. */
+    const settle = async (ids: string[]) => {
+      await L.freezeDeliveryEstimates(await L.consignments({ ids }));
+      return L.consignments({ ids });
+    };
+    return { transporter, customerId: c.id, lr, bill, past, settle };
+  }
+
+  test("worked out from past deliveries, frozen, redone on a corrected LR date", async () => {
+    const r = await road("A");
+    const one = await r.lr("2026-01-01");
+    await r.bill(one, "2026-01-05");
+    /* A second bill on the same LR is the same delivery. */
+    await r.bill(one, "2026-01-05");
+    await r.past("2026-01-10", "2026-01-17");
+    await r.past("2026-01-20", "2026-03-20");
+    const openLr = await r.lr("2026-06-01");
+    const open = await r.bill(openLr, null);
+
+    let [c] = await r.settle([open]);
+    assert.equal(c.avgDeliveryDays, 5.5, "4 and 7 days; the 59-day one is ignored and the two-bill LR counts once");
+    assert.equal(c.expectedOn, "2026-06-07");
+    assert.equal(c.expectedDeliveryOn, null);
+
+    await r.past("2026-05-01", "2026-05-15");
+    assert.equal(await L.freezeDeliveryEstimates(await L.consignments({ ids: [open] })), 0, "a later delivery does not move a frozen figure");
+
+    await db.update(erpLrs).set({ lrDate: "2026-04-01" }).where(eq(erpLrs.id, openLr.id));
+    [c] = await r.settle([open]);
+    assert.equal(c.expectedOn, "2026-04-07");
+  });
+
+  test("lateness is once per LR: a day typed on one bill is the day for every bill on it", async () => {
+    const { runningLate } = await import("@/lib/erp/engines/logistics");
+    const r = await road("B");
+    await r.past("2026-01-01", "2026-01-05");
+    const on = await r.lr("2026-06-01");
+    const ids = [await r.bill(on, null, "2026-06-30"), await r.bill(on, null)];
+    const rows = await r.settle(ids);
+    assert.deepEqual(rows.map((c) => c.expectedOn), ["2026-06-30", "2026-06-30"]);
+    assert.ok(!rows.some((c) => runningLate(c, "2026-06-10")), "the calculated 5 June does not beat the typed 30 June");
+    assert.ok(rows.every((c) => runningLate(c, "2026-07-01")));
+    /* Read alone, as the LR detail page reads it, the untyped bill still says 30 June. */
+    const untyped = rows.find((c) => !c.expectedDeliveryOn)!;
+    assert.equal((await L.consignments({ ids: [untyped.id] }))[0].expectedOn, "2026-06-30");
+  });
+
+  test("a bill attached to an LR already frozen takes the LR's figures", async () => {
+    const r = await road("C");
+    await r.past("2026-01-01", "2026-01-05");
+    const on = await r.lr("2026-06-01");
+    const first = await r.bill(on, null);
+    await r.settle([first]);
+    await r.past("2026-05-01", "2026-05-13");
+    const late = await r.bill(on, null);
+    const rows = await r.settle([first, late]);
+    assert.deepEqual(rows.map((c) => c.avgDeliveryDays), [4, 4]);
+  });
+
+  test("renaming and merging a transporter keep the frozen figures; a different transporter recalculates", async () => {
+    const { rewriteName } = await import("@/lib/erp/transporter-rename");
+    const r = await road("D");
+    await r.past("2026-01-01", "2026-01-05");
+    const open = await r.bill(await r.lr("2026-06-01"), null);
+    let [c] = await r.settle([open]);
+    assert.equal(c.avgDeliveryDays, 4);
+    await r.past("2026-05-01", "2026-05-13");
+
+    const renamed = `Est D Roadlines ${tag}`;
+    await db.transaction((tx) => rewriteName(tx, r.transporter, renamed));
+    assert.equal(await L.freezeDeliveryEstimates(await L.consignments({ ids: [open] })), 0, "a rename is not a new transporter");
+
+    /* A merge is the same rewrite, towards a name that already exists. */
+    const kept = `Est D Kept ${tag}`;
+    const ctx = await as(admin);
+    const [from] = await db.insert(erpTransporters).values({ id: id("etp"), name: renamed }).returning();
+    const [into] = await db.insert(erpTransporters).values({ id: id("etp"), name: kept }).returning();
+    const { transporterMergeKey } = await import("@/lib/erp/transporter-keys");
+    const { confirmation } = await confirmed("erp-transporter-merge", transporterMergeKey(from.id, into.id));
+    const merged = await L.mergeTransporter(ctx, from.id, into.id, confirmation);
+    assert.ok(merged.ok, msg(merged));
+    [c] = await r.settle([open]);
+    assert.equal(c.transporter, kept);
+    assert.equal(c.avgDeliveryDays, 4, "a merge is not a new transporter");
+
+    await db.update(erpTransports).set({ transporter: `Est D Somebody Else ${tag}` }).where(eq(erpTransports.id, open));
+    assert.equal(await L.freezeDeliveryEstimates(await L.consignments({ ids: [open] })), 1, "an actual change of transporter is calculated again");
+  });
+
+  test("a transporter LR delivered on its LR date is not history; our own vehicle's same-day delivery is", async () => {
+    const r = await road("E");
+    await r.past("2026-03-01", "2026-03-01");
+    await r.past("2026-03-10", "2026-03-10");
+    const open = await r.bill(await r.lr("2026-06-01"), null);
+    let [c] = await r.settle([open]);
+    assert.equal(c.avgDeliveryDays, null);
+    assert.equal(c.expectedOn, null);
+    assert.ok(c.estimateBasis, "frozen as insufficient data");
+
+    const own = (stage: string, billDate: string, deliveredOn: string | null) =>
+      db.insert(erpTransports).values({ id: id("etr"), orderNo: next++, billingCustomerId: r.customerId, transporter: "Mahek Vehicle", billDate, materialStage: stage, deliveredOn, trackStatus: "Track" }).returning();
+    await own("Close - Received to Party", "2026-04-01", "2026-04-01");
+    const [van] = await own("In Transit", "2026-06-01", null);
+    [c] = await r.settle([van.id]);
+    assert.equal(c.avgDeliveryDays, 0);
+    assert.equal(c.expectedOn, "2026-06-01");
+  });
+
+  test("Delivery Pending Confirmation and Running late agree on a calculated day", async () => {
+    const { runningLate } = await import("@/lib/erp/engines/logistics");
+    const { deliveryStatus } = await import("@/lib/erp/engines/transport-cost");
+    const r = await road("F");
+    await r.past("2026-01-01", "2026-01-05");
+    const [c] = await r.settle([await r.bill(await r.lr("2026-06-01"), null)]);
+    assert.equal(c.expectedOn, "2026-06-05");
+    for (const [day, late] of [["2026-06-05", false], ["2026-06-06", true]] as const) {
+      assert.equal(runningLate(c, day), late, day);
+      assert.equal(deliveryStatus(c, day) === "Delivery Pending Confirmation", late, day);
+    }
+  });
+
+  describe("the calculated day is what the customer is told", () => {
+    /** A consignment whose LR left `outFor` days ago on a road that takes four days, and the link its customer holds. */
+    async function onItsWay(name: string, outFor: number, history = true, typedInDays: number | null = null) {
+      const { addDays, shortDay } = await import("@/lib/erp/engines/logistics");
+      const now = businessToday();
+      const r = await road(name);
+      if (history) await r.past(addDays(now, -60), addDays(now, -56));
+      const open = await r.bill(await r.lr(addDays(now, -outFor)), null, typedInDays == null ? null : addDays(now, typedInDays));
+      const token = `est${name.toLowerCase()}${tag}${"x".repeat(14)}`.slice(0, 20);
+      await db.update(erpTransports).set({ trackToken: token }).where(eq(erpTransports.id, open));
+      await r.settle([open]);
+      const bodies = async () => ((await db.execute(sql`select body from erp_transport_messages where ${open} = any(transport_ids)`)) as unknown as { body: string }[]).map((m) => m.body);
+      return { open, expected: addDays(now, 4 - outFor), shortDay, bodies, page: () => L.publicTracking(token) };
+    }
+
+    test("in the WhatsApp message and on the tracking page, with nothing typed", async () => {
+      const t = await onItsWay("G", 1);
+      const res = await L.updateConsignment(await as(admin), [t.open], { stage: "Reached Destination Area" });
+      assert.ok(res.ok, msg(res));
+      const sent = await t.bodies();
+      assert.ok(sent.length, "a message was written");
+      assert.ok(sent.every((b) => b.includes(`Expected delivery: ${t.shortDay(t.expected)}.`)), sent.join("\n---\n"));
+      assert.equal((await t.page())?.expectedOn, t.expected);
+      const [stored] = await db.select().from(erpTransports).where(eq(erpTransports.id, t.open));
+      assert.equal(stored.expectedDeliveryOn, null, "nothing was written as if a person had typed it");
+    });
+
+    test("not once that day has passed", async () => {
+      const t = await onItsWay("H", 10);
+      assert.ok((await L.updateConsignment(await as(admin), [t.open], { stage: "Reached Destination Area" })).ok);
+      const sent = await t.bodies();
+      assert.ok(sent.length);
+      for (const b of sent) assert.doesNotMatch(b, /expected delivery/i);
+      assert.equal((await t.page())?.expectedOn, null);
+    });
+
+    test("not while a problem is open", async () => {
+      const t = await onItsWay("I", 1);
+      assert.ok((await L.raiseIssue(await as(admin), [t.open], { issue: "Delayed" })).ok);
+      const sent = await t.bodies();
+      assert.ok(sent.length);
+      for (const b of sent) assert.doesNotMatch(b, /expected delivery/i);
+      assert.equal((await t.page())?.expectedOn, null);
+    });
+
+    test("not once the goods are out for delivery", async () => {
+      const t = await onItsWay("K", 1);
+      assert.ok((await L.updateConsignment(await as(admin), [t.open], { stage: "Out for Delivery" })).ok);
+      const sent = await t.bodies();
+      assert.ok(sent.length);
+      for (const b of sent) assert.doesNotMatch(b, /expected delivery/i);
+      assert.equal((await t.page())?.expectedOn, null);
+    });
+
+    test("not a day somebody entered long ago that has since passed", async () => {
+      const t = await onItsWay("M", 1, true, -5);
+      assert.ok((await L.updateConsignment(await as(admin), [t.open], { stage: "Reached Destination Area" })).ok);
+      const sent = await t.bodies();
+      assert.ok(sent.length);
+      for (const b of sent) assert.doesNotMatch(b, /expected delivery/i);
+      assert.equal((await t.page())?.expectedOn, null);
+    });
+
+    test("and no date at all where there is no history to work one out from", async () => {
+      const t = await onItsWay("J", 1, false);
+      assert.ok((await L.updateConsignment(await as(admin), [t.open], { stage: "Reached Destination Area" })).ok);
+      const sent = await t.bodies();
+      assert.ok(sent.length);
+      for (const b of sent) assert.doesNotMatch(b, /expected delivery/i);
+      assert.equal((await t.page())?.expectedOn, null);
+    });
   });
 });

@@ -127,7 +127,13 @@ export function LrThumb({ fileId, size = 56 }: { fileId: string | null; size?: n
  * Transit, Delivery Pending Confirmation, Delivered, Exception — derived from
  * its phase, stage, problem and expected day, never stored.
  */
-export function DeliveryStatusBadge({ c, today }: { c: Pick<Consignment, "phase" | "stage" | "issue" | "expectedDeliveryOn">; today: string }) {
+/** The LR's effective expected day, the same on every screen that prints one. */
+export function ExpectedDay({ c }: { c: Pick<Consignment, "expectedOn" | "expectedCalcOn"> }) {
+  if (!c.expectedOn) return <>—</>;
+  return <span title={c.expectedOn === c.expectedCalcOn ? "Calculated from past deliveries." : undefined}>{shortDay(c.expectedOn)}</span>;
+}
+
+export function DeliveryStatusBadge({ c, today }: { c: Pick<Consignment, "phase" | "stage" | "issue" | "expectedOn">; today: string }) {
   const st = deliveryStatus(c, today);
   return <Badge label={st} tone={DELIVERY_STATUS_TONE[st]} />;
 }
