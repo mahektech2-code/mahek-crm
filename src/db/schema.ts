@@ -3229,6 +3229,13 @@ export const productFormulations = pgTable(
     isResidual: boolean("is_residual").notNull().default(false),
     active: boolean("active").notNull().default(true),
     /**
+     * The tests an SFG lot of this liquid must evidence at QC, by name from the
+     * ERP's Testing list — set on ERP → Masters → SFG products. Empty means
+     * nobody has said: QC is asked about every active test and requires none,
+     * which is what it did before this column.
+     */
+    testingList: text("testing_list").array().notNull().default(sql`'{}'::text[]`),
+    /**
      * MAY A MIX TARGET BE AIMED AT THIS LIQUID — which is not `active`.
      *
      * `active` answers whether the liquid is in the catalogue: retire it and its

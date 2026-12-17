@@ -22,6 +22,20 @@ export async function sfgQcMap(lots: string[], ex: Ex = db): Promise<Map<string,
   return new Map(rows.map((r) => [r.lot, { status: r.status, note: r.note, tests: r.tests ?? {}, evidence: (r.evidence ?? { photos: {} }) as QcEvidence, by: r.by, at: r.at }]));
 }
 
+/** The SFG product behind each of these lots, with its own Testing list. A rework lot is found through its stock entry like any other. */
+export type SfgLotProduct = { id: string; name: string; testingList: string[] };
+export async function sfgLotProducts(lots: string[], ex: Ex = db): Promise<Map<string, SfgLotProduct>> {
+  if (!lots.length) return new Map();
+  const list = [...new Set(lots)];
+  const rows = (await ex.execute(sql`
+    select x.lot, f.id, f.name, f.testing_list as "testingList"
+      from (select lot_code as lot, formulation_id from erp_sfg_lines where lot_code in ${list}
+            union select lot_code, formulation_id from erp_sfg_entries where lot_code in ${list}) x
+      join product_formulations f on f.id = x.formulation_id
+  `)) as unknown as (SfgLotProduct & { lot: string })[];
+  return new Map(rows.map((r) => [r.lot, { id: r.id, name: r.name, testingList: r.testingList ?? [] }]));
+}
+
 export async function sfgQcOf(lot: string, ex: Ex = db): Promise<SfgQc> {
   const rows = (await ex.execute(sql`select status from erp_sfg_qc where lot_code = ${lot}`)) as unknown as { status: SfgQc }[];
   return rows[0]?.status ?? "Pending";

@@ -1635,6 +1635,7 @@ export const NOUNS: Record<string, string> = {
   freightBill: "transport bill",
   logistics: "consignment",
   rawMaterial: "raw material",
+  sfgProduct: "SFG product",
   canGroup: "can group",
   supplier: "supplier",
   product: "product",

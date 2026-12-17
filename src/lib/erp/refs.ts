@@ -133,6 +133,7 @@ const STORED_IN: Record<string, ReturnType<typeof sql>[]> = {
   ],
   testingList: [
     sql`select unnest(testing_list) as v from erp_raw_materials`,
+    sql`select unnest(testing_list) from product_formulations`,
     sql`select unnest(tests) from erp_tests`,
     sql`select jsonb_object_keys(tests) from erp_sfg_qc`,
   ],
@@ -170,6 +171,7 @@ const STORED_WHAT: Record<string, { app: string; what: string }[]> = {
   ],
   testingList: [
     { app: "ERP", what: "raw materials that test for it" },
+    { app: "ERP", what: "SFG products that test for it" },
     { app: "ERP", what: "lot tests" },
     { app: "ERP", what: "SFG QC decisions" },
   ],

@@ -497,6 +497,13 @@ export type BulkSpec = {
    */
   same?: string[];
   /**
+   * Offered only while every ticked row's value `k` is one of `in` — SFG QC
+   * approve carries one dialog per product that has its own Testing list, and
+   * another for the products that have none. Where not every ticked row is in
+   * hand it cannot be judged, and the act itself refuses what it must.
+   */
+  only?: { k: string; in: string[] };
+  /**
    * The selection IS one record of the `same` key — one PR — so pressing this
    * runs that record's own row action (`fits`, else this id) once, on the
    * first ticked row that can take it, rather than a bulk act on every row.

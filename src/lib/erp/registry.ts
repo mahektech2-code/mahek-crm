@@ -118,6 +118,7 @@ export const ERP_GROUPS: ErpGroup[] = [
         v("canGroups", "Can groups"),
       ], { heading: "Buying" }),
       s("suppliers", "suppliers", "Purchase parties", "Suppliers, grouped by state.", true),
+      s("sfgProducts", "sfg-products", "SFG products", "The liquids an SFG batch makes, and the tests QC must record for each.", true, undefined, { heading: "Making" }),
       s("products", "products", "Products", "Finished goods: what each is made of and how it is packed.", true, undefined, { heading: "Selling" }),
       s("customers", "customers", "Sales parties", "Customers. A Pending party must be activated before its orders move.", true),
       s("godowns", "godowns", "Godowns", "Godowns by region.", true, undefined, { heading: "Setup" }),

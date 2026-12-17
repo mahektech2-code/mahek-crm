@@ -54,9 +54,9 @@ import {
   type Ex,
 } from "../stock";
 import { type Col, godownField, godownIdByName, godownOptions, has, inTx, pair, refuse, today, type Tx } from "./common";
-import { sfgQcMap, sfgQcOf, setSfgQc } from "../qc";
+import { sfgLotProducts, sfgQcMap, sfgQcOf, setSfgQc } from "../qc";
 import { qcRefusal } from "../engines/trace";
-import { hasEvidence, evidenceFileIds, qcEvidenceFields, readQcEvidence, testResultsLine, type QcEvidence } from "../engines/sfg-tests";
+import { hasEvidence, evidenceFileIds, qcEvidenceFields, readQcEvidence, testResultsLine, type QcEvidence, testsAsked, missingQcEvidence } from "../engines/sfg-tests";
 import { bindErpFiles } from "../attachments";
 import { refValues } from "../refs";
 import { boxHeadroom, cancelBatchBoxes, cancelBoxesAbove, ensureBatchBoxes, labelBatchBoxes, looseHeadroom, mintLooseUnits, trimLooseUnits } from "../units";
@@ -288,16 +288,30 @@ const sfgBatches: ScreenModule = {
         ? (await db.select({ id: erpSfgEntries.sourceId }).from(erpSfgEntries).where(and(eq(erpSfgEntries.sourceType, "sfg"), inArray(erpSfgEntries.sourceId, lineIds)))).map((x) => x.id)
         : [],
     );
-    const [qc, qcTests] = await Promise.all([sfgQcMap(rows.map((x) => x.l.lotCode)), refValues("testingList")]);
+    const lotCodes = rows.map((x) => x.l.lotCode);
+    const [qc, activeTests, lotProducts] = await Promise.all([sfgQcMap(lotCodes), refValues("testingList"), sfgLotProducts(lotCodes)]);
     const qcApprover = ctx.powers.has("approveSfgQc");
-    /* The Testing list's active values are what QC is asked about, with the
-       same evidence a purchase test records — a photograph per test, the
-       smell, the readings, a video — and none of it required
-       (`engines/sfg-tests.ts`). A reject still needs its reason. */
-    const testsSub = qcTests.length ? " Add what was checked for each test on the Testing list." : "";
-    const evidenceFields = () => qcEvidenceFields(qcTests) as FieldSpec[];
-    const approveFields = (): FieldSpec[] => [...evidenceFields(), { k: "note", l: "QC note", t: "area", mic: true, untagged: true }];
-    const rejectFields = (why: string): FieldSpec[] => [...evidenceFields(), { k: "note", l: why, t: "area", req: true, mic: true }];
+    /* QC is asked about the SFG product's own Testing list (Masters → SFG
+       products), and an approval needs the evidence for each of those tests.
+       A product with no list is asked about every test and requires none
+       (`engines/sfg-tests.ts`). A reject requires only its reason. */
+    const askedFor = (lot: string) => testsAsked(activeTests, lotProducts.get(lot)?.testingList);
+    const approveSub = (lot: string) =>
+      askedFor(lot).required ? ` Record every test on the Testing list of ${lotProducts.get(lot)?.name}.` : activeTests.length ? " Add what was checked for each test on the Testing list." : "";
+    const note: FieldSpec = { k: "note", l: "QC note", t: "area", mic: true, untagged: true };
+    const approveFields = (tests: string[], required: boolean): FieldSpec[] => [...(qcEvidenceFields(tests, required) as FieldSpec[]), note];
+    const rejectFields = (tests: string[], why: string): FieldSpec[] => [...(qcEvidenceFields(tests) as FieldSpec[]), { k: "note", l: why, t: "area", req: true, mic: true }];
+    /* One bulk approve per product that has a Testing list, offered while the
+       ticks are that product alone, and one for the products that have none. */
+    const productsHere = new Map(rows.map((x) => [x.product, askedFor(x.l.lotCode)]));
+    const withList = [...productsHere].filter(([, a]) => a.required);
+    const withoutList = [...productsHere].filter(([, a]) => !a.required).map(([name]) => name);
+    const bulkApprove = (only: string[], tests: string[], required: boolean, sub: string) => ({
+      id: "qcApprove",
+      l: "QC approve",
+      ...(withList.length ? { only: { k: "product", in: only } } : {}),
+      prompt: { title: "Approve the selected SFG lots", sub: `Every batch with a ticked line is approved, with these results. Once approved a lot can be filled into cans and drums.${sub}`, submit: "Approve", fields: approveFields(tests, required) },
+    });
     const all: Col[] = [
       { k: "sfgNo", l: "SFG no", t: "mono" },
       { k: "date", l: "Date", t: "d" },
@@ -351,8 +365,9 @@ const sfgBatches: ScreenModule = {
         ],
         bulk: qcApprover
           ? [
-              { id: "qcApprove", l: "QC approve", prompt: { title: "Approve the selected SFG lots", sub: `Every batch with a ticked line is approved, with these results. Once approved a lot can be filled into cans and drums.${testsSub}`, submit: "Approve", fields: approveFields() } },
-              { id: "qcReject", l: "QC reject", prompt: { title: "Reject the selected SFG lots", sub: "Every batch with a ticked line is rejected and cannot be filled. What has already been filled stays traceable to it. Record the tests you ran.", submit: "Reject", fields: rejectFields("Why they failed") } },
+              ...(withoutList.length || !withList.length ? [bulkApprove(withoutList, activeTests, false, activeTests.length ? " Add what was checked for each test on the Testing list." : "")] : []),
+              ...withList.map(([name, a]) => bulkApprove([name], a.tests, true, ` Record every test on the Testing list of ${name}.`)),
+              { id: "qcReject", l: "QC reject", prompt: { title: "Reject the selected SFG lots", sub: "Every batch with a ticked line is rejected and cannot be filled. What has already been filled stays traceable to it. Record the tests you ran.", submit: "Reject", fields: rejectFields(activeTests, "Why they failed") } },
             ]
           : undefined,
         godownKey: "godown",
@@ -378,11 +393,12 @@ const sfgBatches: ScreenModule = {
         if (!posted.has(x.l.id)) actions.unshift({ id: "post", l: "Post to inventory", primary: true });
         const verdict = qc.get(x.l.lotCode);
         const qcStatus = verdict?.status ?? "Pending";
+        const asked = askedFor(x.l.lotCode);
         const noQcPower = qcApprover ? "" : "Only the SFG QC approver decides QC";
         if (qcStatus !== "Approved")
-          actions.unshift({ id: "qcApprove", l: "QC approve", primary: qcStatus === "Pending", why: noQcPower, prompt: { title: `Approve SFG lot ${x.l.lotCode}`, sub: `Once approved the lot can be filled into cans and drums.${testsSub}`, submit: "Approve", fields: approveFields() } });
+          actions.unshift({ id: "qcApprove", l: "QC approve", primary: qcStatus === "Pending", why: noQcPower, prompt: { title: `Approve SFG lot ${x.l.lotCode}`, sub: `Once approved the lot can be filled into cans and drums.${approveSub(x.l.lotCode)}`, submit: "Approve", fields: approveFields(asked.tests, asked.required) } });
         if (qcStatus !== "Rejected")
-          actions.push({ id: "qcReject", l: qcStatus === "Approved" ? "Withdraw QC approval (reject)" : "QC reject", why: noQcPower, prompt: { title: `Reject SFG lot ${x.l.lotCode}`, sub: "A rejected lot cannot be filled. What has already been filled from it stays traceable to it. Record the tests you ran.", submit: "Reject", fields: rejectFields("Why it failed") } });
+          actions.push({ id: "qcReject", l: qcStatus === "Approved" ? "Withdraw QC approval (reject)" : "QC reject", why: noQcPower, prompt: { title: `Reject SFG lot ${x.l.lotCode}`, sub: "A rejected lot cannot be filled. What has already been filled from it stays traceable to it. Record the tests you ran.", submit: "Reject", fields: rejectFields(asked.tests, "Why it failed") } });
         actions.push({ id: "label", l: "Print SFG label", href: erpLabelsHref({ sfg: x.l.lotCode, godown: x.l.godownId }) });
         actions.push({ id: "trace", l: "Trace this lot", href: erpTraceHref(x.l.lotCode) });
         return {
@@ -522,32 +538,24 @@ const sfgBatches: ScreenModule = {
   },
   bulk: {
     async qcApprove(ctx, ids, values) {
-      const ev = await qcEvidenceFrom(values);
-      if (!ev.ok) return ev;
-      return decideQcMany(ctx, ids, "Approved", text(values.note), ev.data);
+      return decideQcMany(ctx, ids, "Approved", text(values.note), values);
     },
     async qcReject(ctx, ids, values) {
-      const ev = await qcEvidenceFrom(values);
-      if (!ev.ok) return ev;
       const note = text(values.note);
       if (!note) return fieldErr("note", "Say why the lots failed QC");
-      return decideQcMany(ctx, ids, "Rejected", note, ev.data);
+      return decideQcMany(ctx, ids, "Rejected", note, values);
     },
   },
   actions: {
-    /* Evidence, none required — not the floor's per-test Pass / Fail
-       (`readQcTests`). Deliberate since #793; see factory/qc.ts. */
+    /* Evidence — not the floor's per-test Pass / Fail (`readQcTests`); see
+       factory/qc.ts. What is required is decided in `decideQc`. */
     async qcApprove(ctx, id, values) {
-      const ev = await qcEvidenceFrom(values);
-      if (!ev.ok) return ev;
-      return decideQc(ctx, id, "Approved", text(values.note), ev.data);
+      return decideQc(ctx, id, "Approved", text(values.note), values);
     },
     async qcReject(ctx, id, values) {
-      const ev = await qcEvidenceFrom(values);
-      if (!ev.ok) return ev;
       const note = text(values.note);
       if (!note) return fieldErr("note", "Say why the lot failed QC");
-      return decideQc(ctx, id, "Rejected", note, ev.data);
+      return decideQc(ctx, id, "Rejected", note, values);
     },
     async post(ctx, id) {
       const [l] = await db.select().from(erpSfgLines).where(eq(erpSfgLines.id, id));
@@ -589,22 +597,30 @@ const sfgBatches: ScreenModule = {
  * filled exactly where it is — still traceable to the lot that failed.
  */
 /**
- * The evidence the prompt sent, read against the Testing list as it stands
- * NOW. Nothing is required; what was given has to make sense, and a value for
- * a test not on the list is dropped.
+ * The evidence the prompt sent, read against the tests the product asks for as
+ * they stand NOW: what was given has to make sense, a value for a test not
+ * asked about is dropped, and an approval of a product with a Testing list
+ * needs all of it. The dialog marks the same fields; this is the check.
  */
-async function qcEvidenceFrom(values: Record<string, string>): Promise<Result<QcEvidence>> {
-  const read = readQcEvidence(await refValues("testingList"), values);
+function qcEvidenceFor(active: string[], own: string[] | undefined, approving: boolean, values: Record<string, string>): Result<QcEvidence> {
+  const asked = testsAsked(active, own);
+  const read = readQcEvidence(asked.tests, values);
   if (!read.ok) return fieldErr(read.field, read.message);
+  const missing = approving && asked.required ? missingQcEvidence(asked.tests, read.evidence) : null;
+  if (missing) return fieldErr(missing.field, missing.message);
   return { ok: true, data: read.evidence };
 }
 
-async function decideQc(ctx: ErpContext, lineId: string, status: "Approved" | "Rejected", note: string | null, evidence: QcEvidence = { photos: {} }): Promise<Result<unknown>> {
+async function decideQc(ctx: ErpContext, lineId: string, status: "Approved" | "Rejected", note: string | null, values: Record<string, string>): Promise<Result<unknown>> {
   if (!ctx.powers.has("approveSfgQc")) return err("Only the SFG QC approver decides QC.", "not_permitted");
   const [l] = await db.select({ lot: erpSfgLines.lotCode }).from(erpSfgLines).where(eq(erpSfgLines.id, lineId));
   if (!l) return err("That batch line no longer exists.", "not_found");
   const before = await sfgQcOf(l.lot);
   if (before === status) return err(`SFG lot ${l.lot} is already ${status}.`, "rule_violation");
+  const [active, products] = await Promise.all([refValues("testingList"), sfgLotProducts([l.lot])]);
+  const ev = qcEvidenceFor(active, products.get(l.lot)?.testingList, status === "Approved", values);
+  if (!ev.ok) return ev;
+  const evidence = ev.data;
   await db.transaction(async (tx) => {
     await setSfgQc(tx, l.lot, status, note, ctx.user.id, {}, evidence);
     await bindErpFiles(tx as unknown as typeof db, evidenceFileIds(evidence), "erp_sfg_qc", l.lot, ctx.user.id);
@@ -618,7 +634,7 @@ async function decideQc(ctx: ErpContext, lineId: string, status: "Approved" | "R
  * batch of three lines is one lot, decided once — and a lot already at the
  * verdict is skipped and counted rather than refusing the rest.
  */
-async function decideQcMany(ctx: ErpContext, lineIds: string[], status: "Approved" | "Rejected", note: string | null, evidence: QcEvidence = { photos: {} }): Promise<Result<unknown>> {
+async function decideQcMany(ctx: ErpContext, lineIds: string[], status: "Approved" | "Rejected", note: string | null, values: Record<string, string>): Promise<Result<unknown>> {
   if (!ctx.powers.has("approveSfgQc")) return err("Only the SFG QC approver decides QC.", "not_permitted");
   const lines = await db.select({ lot: erpSfgLines.lotCode }).from(erpSfgLines).where(inArray(erpSfgLines.id, lineIds));
   const lots = Array.from(new Set(lines.map((l) => l.lot).filter((l): l is string => !!l)));
@@ -627,6 +643,15 @@ async function decideQcMany(ctx: ErpContext, lineIds: string[], status: "Approve
   const todo = lots.filter((lot) => (qc.get(lot)?.status ?? "Pending") !== status);
   const already = lots.length - todo.length;
   if (!todo.length) return err(`${lots.length === 1 ? `SFG lot ${lots[0]} is` : `All ${lots.length} lots are`} already ${status}.`, "rule_violation");
+  const [active, byLot] = await Promise.all([refValues("testingList"), sfgLotProducts(todo)]);
+  const approving = status === "Approved";
+  const listed = todo.map((lot) => byLot.get(lot)).find((p) => testsAsked(active, p?.testingList).required);
+  if (approving && listed && new Set(todo.map((lot) => byLot.get(lot)?.id)).size > 1)
+    return err(`${listed.name} has its own Testing list. Approve its batches separately from other products.`, "rule_violation");
+  /* Past that check an approval is one product's, or several that have no list. A reject is asked about every test. */
+  const ev = qcEvidenceFor(active, approving ? byLot.get(todo[0])?.testingList : undefined, approving, values);
+  if (!ev.ok) return ev;
+  const evidence = ev.data;
   await db.transaction(async (tx) => {
     for (const lot of todo) await setSfgQc(tx, lot, status, note, ctx.user.id, {}, evidence);
     /* One set of files for every lot decided: filed under the first, and read
