@@ -115,3 +115,12 @@ test("receivable ageing buckets are the PRD's", () => {
   assert.equal(returnBucket("2026-10-01", t), "0–30 days");
   assert.equal(returnBucket("2026-06-01", t), "90+ days");
 });
+
+test("naked is an answer on a GRN line, and never falls back to the supplier's drums", async () => {
+  const { drumAnswerByLabel, ownershipOf } = await import("./drums");
+  assert.equal(drumAnswerByLabel("Naked"), "naked");
+  assert.equal(drumAnswerByLabel("Mahek owned"), "mahek");
+  assert.equal(drumAnswerByLabel(""), null);
+  assert.equal(ownershipOf("naked", "returnable"), null);
+  assert.equal(ownershipOf(null, "returnable"), "returnable");
+});

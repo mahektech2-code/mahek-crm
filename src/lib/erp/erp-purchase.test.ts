@@ -347,8 +347,8 @@ describe("inward", () => {
   test("one inward draws one PR for all its lines, and sends each where it is going as it is saved", async () => {
     const ctx = await as(admin);
     const r = await mod("inward").forms!.new(ctx, { date: TODAY, po: flowPo, godown: "Bhiwandi", transportMode: NONE }, [
-      { poLine: flowLine["Toluene"], drums: "2", qty: "360" },
-      { poLine: flowLine["MEK"], drums: "1", weight: "175", emptyDrum: "15" },
+      { poLine: flowLine["Toluene"], drumOwner: "Mahek owned", drums: "2", qty: "360" },
+      { poLine: flowLine["MEK"], drumOwner: "Mahek owned", drums: "1", weight: "175", emptyDrum: "15" },
       { poLine: flowLine["1 L Tin Can"], qty: "500" },
     ]);
     assert.ok(r.ok, JSON.stringify(r));
@@ -663,12 +663,115 @@ describe("transport and landing cost", () => {
   });
 
   test("weight with drum is required for a kg item and optional for a litre one", async () => {
-    const kg = await inward({ transportMode: "No Transport Charges" }, [{ type: "Chemical", item: "MEK", drums: "1", qty: "160" }]);
+    const kg = await inward({ transportMode: "No Transport Charges" }, [{ type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "1", qty: "160" }]);
     assert.ok(!kg.ok && kg.fieldErrors?.[0].field === "l0.weight", JSON.stringify(kg));
-    const noTare = await inward({ transportMode: "No Transport Charges" }, [{ type: "Chemical", item: "MEK", drums: "1", weight: "175" }]);
+    const noTare = await inward({ transportMode: "No Transport Charges" }, [{ type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "1", weight: "175" }]);
     assert.ok(!noTare.ok && noTare.fieldErrors?.[0].field === "l0.emptyDrum", JSON.stringify(noTare));
-    const litre = await inward({ transportMode: "No Transport Charges" }, [{ type: "Chemical", item: "Toluene", drums: "1", qty: "180" }]);
+    const litre = await inward({ transportMode: "No Transport Charges" }, [{ type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drums: "1", qty: "180" }]);
     assert.ok(litre.ok, JSON.stringify(litre));
+  });
+
+  test("whose the drums are must be chosen, and a naked line takes a typed quantity and no drums", async () => {
+    const unsaid = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drums: "1", weight: "175", emptyDrum: "15" }]);
+    assert.ok(!unsaid.ok && unsaid.fieldErrors?.[0].field === "l0.drumOwner", JSON.stringify(unsaid));
+
+    /* "As the supplier's master says" is an answer: it takes the supplier's, except where that is Naked. */
+    const line = { type: "Chemical", item: "MEK", drumOwner: "As the supplier's master says", drums: "1", weight: "175", emptyDrum: "15" };
+    await db.update(erpSuppliers).set({ drumOwnership: "naked" }).where(eq(erpSuppliers.id, "sup_a"));
+    const looseSupplier = await inward({ transportMode: NONE }, [line]);
+    assert.ok(!looseSupplier.ok && looseSupplier.fieldErrors?.[0].field === "l0.drumOwner", JSON.stringify(looseSupplier));
+    await db.update(erpSuppliers).set({ drumOwnership: "returnable" }).where(eq(erpSuppliers.id, "sup_a"));
+    const copied = await inward({ transportMode: NONE }, [line]);
+    assert.ok(copied.ok, JSON.stringify(copied));
+    const [copy] = await db.select().from(erpInward).where(eq(erpInward.prNumber, prOf(copied)));
+    assert.equal(copy.drumOwnership, "returnable");
+    await db.delete(erpRmEntries).where(sql`source_id in (select id from erp_purchases where inward_id = ${copy.id})`);
+    await db.delete(erpPurchases).where(eq(erpPurchases.inwardId, copy.id));
+    await db.delete(erpInward).where(eq(erpInward.id, copy.id));
+    await db.update(erpSuppliers).set({ drumOwnership: null }).where(eq(erpSuppliers.id, "sup_a"));
+
+    const noQty = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drumOwner: "Naked" }]);
+    assert.ok(!noQty.ok && noQty.fieldErrors?.[0].field === "l0.qty", JSON.stringify(noQty));
+
+    /* Weights typed before Naked was chosen are neither stored nor used for the quantity. */
+    const loose = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drumOwner: "Naked", drums: "3", weight: "175", emptyDrum: "15", qty: "1000" }]);
+    assert.ok(loose.ok, JSON.stringify(loose));
+    const [row] = await db.select().from(erpInward).where(eq(erpInward.prNumber, prOf(loose)));
+    assert.equal(row.drumOwnership, "naked");
+    assert.equal(row.quantity, 1000);
+    assert.equal(row.drums, null);
+    assert.equal(row.weightWithDrum, null);
+    assert.equal(row.emptyDrumWeight, null);
+
+    const form = (await mod("inward").formLoaders!.edit(await as(admin), row.id))!;
+    assert.equal(form.init?.drumOwner, "Naked");
+    const saved = await mod("inward").forms!.edit(await as(admin), { date: row.receivedDate, godown: "Bhiwandi", drumOwner: "Naked", qty: "990" }, [], row.id);
+    assert.ok(saved.ok, JSON.stringify(saved));
+    assert.equal((await db.select().from(erpInward).where(eq(erpInward.id, row.id)))[0].quantity, 990);
+
+    /* Taken back out, so the tests below still count the lots they made. */
+    await db.delete(erpRmEntries).where(sql`source_id in (select id from erp_purchases where inward_id = ${row.id})`);
+    await db.delete(erpPurchases).where(eq(erpPurchases.inwardId, row.id));
+    await db.delete(erpInward).where(eq(erpInward.id, row.id));
+  });
+
+  test("the drum answer cannot leave stock, drums or the owner wrong", async () => {
+    const ctx = await as(admin);
+    const made: string[] = [];
+    const mk = async (l: Record<string, string>) => {
+      const r = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", ...l }]);
+      assert.ok(r.ok, JSON.stringify(r));
+      const [row] = await db.select().from(erpInward).where(eq(erpInward.prNumber, prOf(r)));
+      made.push(row.id);
+      return row;
+    };
+    const get = async (rowId: string) => (await db.select().from(erpInward).where(eq(erpInward.id, rowId)))[0];
+    const sup = (v: string | null) => db.update(erpSuppliers).set({ drumOwnership: v }).where(eq(erpSuppliers.id, "sup_a"));
+    const drums = { drums: "5", weight: "1100", emptyDrum: "20" };
+    const master = "As the supplier's master says";
+    const at = { date: TODAY, godown: "Bhiwandi" };
+    try {
+      /* A drum already recorded empty holds the line: from the row's Edit and from a selection. */
+      const row = await mk({ drumOwner: "Mahek owned", ...drums });
+      const [p] = await db.select().from(erpPurchases).where(eq(erpPurchases.inwardId, row.id));
+      await db.execute(sql`insert into erp_empty_drums (id, drum_no, purchase_id, inward_id, lot_no, pr_number, supplier_id, raw_material_id, seq, godown_id, ownership, status, source, actual_kg)
+        values ('test_naked_drum', 999999, ${p.id}, ${row.id}, ${p.lotNo}, ${p.prNumber}, ${p.supplierId}, ${p.rawMaterialId}, 1, ${p.godownId}, 'mahek', 'available', 'scan', 20)`);
+      const held = await mod("inward").forms!.edit(ctx, { ...at, drumOwner: "Naked", qty: "1000" }, [], row.id);
+      assert.ok(!held.ok && /already recorded empty/.test(held.error ?? ""), JSON.stringify(held));
+      const heldMany = await mod("inward").bulk!.editMany(ctx, [row.id], { drumOwner: "Naked" });
+      assert.ok(!heldMany.ok && /already recorded empty/.test(heldMany.error ?? ""), JSON.stringify(heldMany));
+      assert.equal((await get(row.id)).drumOwnership, "mahek");
+      assert.equal((await get(row.id)).drums, 5);
+      await db.execute(sql`delete from erp_empty_drums where id = 'test_naked_drum'`);
+
+      /* Coming back from Naked needs drums and weights, which a selection cannot ask for. */
+      const loose = await mk({ drumOwner: "Naked", qty: "1000" });
+      for (const drumOwner of ["Mahek owned", "Supplier returnable", master]) {
+        const many = await mod("inward").bulk!.editMany(ctx, [loose.id], { drumOwner });
+        assert.ok(!many.ok && /received Naked/.test(many.error ?? ""), JSON.stringify(many));
+      }
+      assert.equal((await get(loose.id)).drumOwnership, "naked");
+
+      /* The supplier's master is no answer where it says nothing, or says Naked. */
+      for (const [value, why] of [[null, /no drum owner set/], ["naked", /marked Naked/]] as const) {
+        await sup(value);
+        const fresh = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drumOwner: master, ...drums }]);
+        assert.ok(!fresh.ok && why.test(fresh.error ?? ""), JSON.stringify(fresh));
+        const edited = await mod("inward").forms!.edit(ctx, { ...at, drumOwner: master, ...drums }, [], row.id);
+        assert.ok(!edited.ok && why.test(edited.error ?? ""), JSON.stringify(edited));
+        const many = await mod("inward").bulk!.editMany(ctx, [row.id], { drumOwner: master });
+        assert.ok(!many.ok && why.test(many.error ?? ""), JSON.stringify(many));
+        assert.equal((await get(row.id)).drumOwnership, "mahek");
+      }
+    } finally {
+      await sup(null);
+      await db.execute(sql`delete from erp_empty_drums where id = 'test_naked_drum'`);
+      for (const rowId of made) {
+        await db.execute(sql`delete from erp_rm_entries where source_id in (select id from erp_purchases where inward_id = ${rowId})`);
+        await db.delete(erpPurchases).where(eq(erpPurchases.inwardId, rowId));
+        await db.delete(erpInward).where(eq(erpInward.id, rowId));
+      }
+    }
   });
 
   test("our own vehicle is km × the approved rate, copied onto the PR; with no rate it is refused", async () => {
@@ -694,7 +797,7 @@ describe("transport and landing cost", () => {
       { transportMode: "Supplier Transport", transportCost: "2360", tempo: "GJ05 X 9", otherCost: "640", otherNote: "Unloading" },
       [
         { type: "Can", item: "1 L Tin Can", qty: "100" },
-        { type: "Chemical", item: "MEK", drums: "1", weight: "220", emptyDrum: "20" },
+        { type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "1", weight: "220", emptyDrum: "20" },
       ],
       { "1 L Tin Can": 1000, MEK: 9000 },
     );
@@ -732,7 +835,7 @@ describe("net quantity off the scale", () => {
     const ctx = await as(admin);
     void ctx;
     const r = await receive({ transportMode: NONE }, [
-      { type: "Chemical", item: "MEK", drums: "4", weight: "872", emptyDrum: "18", qty: "999" },
+      { type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "4", weight: "872", emptyDrum: "18", qty: "999" },
     ]);
     assert.ok(r.ok, JSON.stringify(r));
     const pr = Number(/^PR (\d+)/.exec(r.message ?? "")?.[1]);
@@ -746,7 +849,7 @@ describe("net quantity off the scale", () => {
 
   test("drums as heavy as the load is refused as a misread scale", async () => {
     const r = await receive({ transportMode: NONE }, [
-      { type: "Chemical", item: "MEK", drums: "5", weight: "90", emptyDrum: "18" },
+      { type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "5", weight: "90", emptyDrum: "18" },
     ]);
     assert.ok(!r.ok && r.fieldErrors?.[0].field === "l0.weight", JSON.stringify(r));
   });
@@ -832,7 +935,7 @@ describe("after the PO: cancelling, unlinking, closing short", () => {
     const [tol] = await db.select().from(erpRequisitions).where(sql`raw_material_id = 'rm_tol' and purchase_rule = 'quotation'`);
     assert.equal(tol.status, "Received");
     assert.equal(await stageOf(tol.id), "Closed short");
-    const late = await mod("inward").forms!.new(a, { date: TODAY, po: flowPo, godown: "Bhiwandi", transportMode: NONE }, [{ poLine: flowLine["Toluene"], drums: "1", qty: "40" }]);
+    const late = await mod("inward").forms!.new(a, { date: TODAY, po: flowPo, godown: "Bhiwandi", transportMode: NONE }, [{ poLine: flowLine["Toluene"], drumOwner: "Mahek owned", drums: "1", qty: "40" }]);
     assert.ok(!late.ok && late.fieldErrors?.[0].field === "po", "nothing more is received on a closed PO");
   });
 
@@ -929,13 +1032,13 @@ describe("the goods receipt starts from the item", () => {
     assert.ok(tins.lines.some((l) => l.po === b.po) && tins.lines.some((l) => l.po === c.po), "both vendors' open lines are offered for the item");
 
     const mixed = await mod("inward").forms!.new(ctx, { date: TODAY, godown: "Bhiwandi", transportMode: NONE }, [
-      { po: a.po, poLine: a.lines.Toluene, drums: "1", qty: "5" },
+      { po: a.po, poLine: a.lines.Toluene, drumOwner: "Mahek owned", drums: "1", qty: "5" },
       { po: c.po, poLine: c.lines["1 L Tin Can"], qty: "3" },
     ]);
     assert.ok(!mixed.ok && mixed.fieldErrors?.[0].field === "l1.poLine" && /one supplier/.test(mixed.fieldErrors[0].message), JSON.stringify(mixed));
 
     const r = await mod("inward").forms!.new(ctx, { date: TODAY, godown: "Bhiwandi", transportMode: NONE }, [
-      { po: a.po, poLine: a.lines.Toluene, drums: "1", qty: "5" },
+      { po: a.po, poLine: a.lines.Toluene, drumOwner: "Mahek owned", drums: "1", qty: "5" },
       { po: b.po, poLine: b.lines["1 L Tin Can"], qty: "3" },
     ]);
     assert.ok(r.ok, JSON.stringify(r));
@@ -1159,7 +1262,7 @@ describe("correcting a goods receipt", () => {
     const form = (await mod("inward").formLoaders!.edit(ctx, r.id))!;
     assert.equal(form.init?.weight, String(r.weightWithDrum));
 
-    const saved = await mod("inward").forms!.edit(ctx, { date: r.receivedDate, godown: "Bhiwandi", drums: "1", weight: "95", emptyDrum: "15", remark: "Rechecked on the scale" }, [], r.id);
+    const saved = await mod("inward").forms!.edit(ctx, { date: r.receivedDate, godown: "Bhiwandi", drumOwner: "Mahek owned", drums: "1", weight: "95", emptyDrum: "15", remark: "Rechecked on the scale" }, [], r.id);
     assert.ok(saved.ok, JSON.stringify(saved));
     const after = await mekLine();
     assert.equal(after.quantity, 80, "95 kg less one 15 kg drum");
@@ -1194,7 +1297,7 @@ describe("correcting a goods receipt", () => {
     const [r] = await db.select().from(erpInward).where(eq(erpInward.rawMaterialId, "rm_tol"));
     const [t] = await db.select().from(erpTests).where(eq(erpTests.inwardId, r.id));
     assert.ok(t, "the flow above tested this line");
-    const saved = await mod("inward").forms!.edit(ctx, { date: r.receivedDate, godown: "Bhiwandi", drums: String(r.drums ?? 1), qty: String(r.quantity - 1) }, [], r.id);
+    const saved = await mod("inward").forms!.edit(ctx, { date: r.receivedDate, godown: "Bhiwandi", drumOwner: "Mahek owned", drums: String(r.drums ?? 1), qty: String(r.quantity - 1) }, [], r.id);
     assert.ok(saved.ok, JSON.stringify(saved));
     assert.equal((await db.select().from(erpTests).where(eq(erpTests.id, t.id)))[0].quantity, r.quantity - 1);
   });
@@ -1269,7 +1372,7 @@ describe("a selection, by its shape", () => {
   test("a GRN selection: Transport & costs only for one PR's lines, and sending on goes line by line", async () => {
     const ctx = await as(admin);
     const inw = mod("inward");
-    const a = await receive({ transportMode: NONE }, [{ item: "Toluene", drums: "1", qty: "20" }, { item: "1 L Tin Can", qty: "3" }]);
+    const a = await receive({ transportMode: NONE }, [{ item: "Toluene", drumOwner: "Mahek owned", drums: "1", qty: "20" }, { item: "1 L Tin Can", qty: "3" }]);
     const b = await receive({ transportMode: NONE }, [{ item: "1 L Tin Can", qty: "4" }]);
     assert.ok(a.ok && b.ok, JSON.stringify([a, b]));
     const mine = await db.select().from(erpInward).orderBy(desc(erpInward.prNumber), asc(erpInward.rawMaterialId));
@@ -1869,8 +1972,8 @@ describe("Purchase orders and Goods in: sub-tabs, the gate, and what comes after
       { item: "MEK", quantity: 200, ratePaise: 9000 },
     ]);
     const saved = await mod("inward").forms!.new(a, { date: day(), godown: "Bhiwandi", po: chem.po, transportMode: NONE }, [
-      { poLine: chem.lines.Toluene, drums: "2", qty: "400" },
-      { poLine: chem.lines.MEK, drums: "1", weight: "220", emptyDrum: "20" },
+      { poLine: chem.lines.Toluene, drumOwner: "Mahek owned", drums: "2", qty: "400" },
+      { poLine: chem.lines.MEK, drumOwner: "Mahek owned", drums: "1", weight: "220", emptyDrum: "20" },
     ]);
     assert.ok(saved.ok, JSON.stringify(saved));
     const [tol, mek] = (saved.data as { next: GrnNext }).next.lines;

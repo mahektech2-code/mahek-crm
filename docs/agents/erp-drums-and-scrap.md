@@ -15,7 +15,7 @@ nothing. The rules are pure in `engines/drums.ts`; the screens are
 on the floor sees it is `erp.drums.factoryDepartments` plus every supervisor.
 
 **OWNERSHIP IS READ, NEVER GUESSED.** `erp_inward.drum_ownership` (the GRN
-line's "Drums belong to", copied from the supplier at save) wins over
+line's "Drums belong to", chosen by the receiver and compulsory on a chemical line; `naked` = came loose, no drums, never falls back to the supplier) wins over
 `erp_suppliers.drum_ownership` ("Their drums are"); null on both is a drum in
 `review`, which the Production Head classifies with a sentence. A lot whose
 owner a person decided under the first version of this module

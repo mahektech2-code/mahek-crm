@@ -120,6 +120,8 @@ export type DrumLot = {
   drums: number | null;
   declaredTareKg: number | null;
   ownership: DrumOwnership | null;
+  /** The GRN line says the goods came loose: there is no drum of this lot to record. */
+  naked: boolean;
   /** Where the ownership came from, said in words. */
   ownershipFrom: string;
   /** Drums of this lot already registered empty (not cancelled), oldest first. */
@@ -172,6 +174,7 @@ export async function findDrumLot(code: string): Promise<DrumLot | null> {
     drums,
     declaredTareKg: p.tare == null ? null : Number(p.tare),
     ownership,
+    naked: !p.pOwn && p.iOwn === "naked",
     ownershipFrom: p.pOwn ? "the lot, decided earlier" : p.iOwn ? "the GRN line" : p.sOwn ? "the supplier's master" : "nowhere — the Production Head decides",
     registered: regs.map((r) => ({ id: r.id, drumNo: Number(r.drumNo), seq: r.seq == null ? null : Number(r.seq), status: r.status, actualKg: r.kg == null ? null : Number(r.kg), recordedAt: r.at, by: r.by })),
     nextSeq: nextDrumSeq(drums, regs.map((r) => Number(r.seq)).filter((n) => Number.isFinite(n))),
@@ -180,6 +183,7 @@ export async function findDrumLot(code: string): Promise<DrumLot | null> {
 
 /** Why a lot cannot take another empty drum, or null. */
 export function lotRefusal(lot: DrumLot): string | null {
+  if (lot.naked) return `${lot.lotNo} is ${lot.material} received naked (loose, without drums), so there is no drum to record.`;
   if (lot.drums == null && lot.materialType !== "Chemical") return `${lot.lotNo} is ${lot.material}, which did not come in drums. Scan the drum's own label.`;
   if (lot.nextSeq == null) return `All ${lot.drums} drum${lot.drums === 1 ? "" : "s"} of lot ${lot.lotNo} are already recorded empty.`;
   return null;
@@ -1085,6 +1089,7 @@ export async function drumsInUse(): Promise<InUseLot[]> {
       left join erp_inward i on i.id = p.inward_id
      where m.material_type = 'Chemical'
        and coalesce(p.drums, i.drums, 0) > 0
+       and coalesce(p.drum_ownership, i.drum_ownership, '') <> 'naked'
        and coalesce(i.received_date, p.purchase_date) >= ${from}::date
      order by coalesce(i.received_date, p.purchase_date), p.pr_number`);
   return rows
