@@ -428,8 +428,8 @@ describe("Test M — the manager settles it", () => {
     const bells = await db.select().from(notifications).where(eq(notifications.userId, desk.id));
     assert.ok(bells.some((b) => /Prospect/.test(b.title)));
     assert.ok(
-      bells.some((b) => /qualification is ready for you/.test(b.title) && /Qualification is now ready for you/.test(b.body)),
-      "the Telecaller is told Qualification is theirs",
+      bells.some((b) => /: qualified$/.test(b.title) && /This lead is qualified/.test(b.body)),
+      "the Telecaller is told the lead is qualified",
     );
 
     setTestUser(desk);
