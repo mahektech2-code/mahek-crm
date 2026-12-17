@@ -914,7 +914,6 @@ function Detail({
   const dirty = (Object.keys(initial) as (keyof typeof initial)[]).some((k) => v[k] !== initial[k]);
   const set = (k: keyof typeof initial) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV({ ...v, [k]: e.target.value });
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(preTick ? [preTick] : row.pick ? [row.pick] : []));
-  const [expected, setExpected] = useState("");
   const [nextCall, setNextCall] = useState(addDays(today, callEveryDays));
   const [notify, setNotify] = useState(true);
   const [voiding, setVoiding] = useState(false);
@@ -955,7 +954,7 @@ function Detail({
 
   const attach = () =>
     lr
-      ? run(() => erpLogisticsAttach(l.id, selIds, { expectedOn: expected || null, nextCallOn: nextCall || null, notify }))
+      ? run(() => erpLogisticsAttach(l.id, selIds, { nextCallOn: nextCall || null, notify }))
       : run(() => erpLogisticsDelivered(selIds, { date: v.deliveredOn || today, receivedBy: v.receivedBy || null, signedCopyId: l.id, notify }));
 
   const blocked = !selIds.length
@@ -1152,9 +1151,6 @@ function Detail({
             <div className="flex flex-wrap items-end gap-3">
               {lr ? (
                 <>
-                  <Field label="Expected delivery" className="w-40">
-                    <Input type="date" value={expected} min={v.lrDate || today} onChange={(e) => setExpected(e.target.value)} />
-                  </Field>
                   <Field label="Next call" className="w-40">
                     <Input type="date" value={nextCall} min={today} onChange={(e) => setNextCall(e.target.value)} />
                   </Field>

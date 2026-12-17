@@ -12,7 +12,7 @@ import { linkClass, SubTitle } from "../../_ui/look";
 import { erpLogisticsClearIssue, erpLogisticsDelivered, erpLogisticsDeliveredBy, erpLogisticsIssue, erpLogisticsUploadLrs } from "@/lib/actions/erp-logistics";
 import { Icon } from "../../_ui/icons";
 import { shrinkImage } from "@/lib/shrink-image";
-import { callDue, daysBetween, directWho, isMahekVehicle, ISSUES, MAHEK_VEHICLE, runningLate, shortDay, trackingLink } from "@/lib/erp/engines/logistics";
+import { callDue, daysBetween, directWho, isMahekVehicle, ISSUES, MAHEK_VEHICLE, runningLate, trackingLink } from "@/lib/erp/engines/logistics";
 import { delayReasonForIssue, reasonsFor } from "@/lib/erp/engines/order-tracking";
 import type { Consignment, RouteSuggestions, UploadedLr } from "@/lib/erp/logistics";
 import { EditLrDialog } from "./edit-lr";
@@ -20,7 +20,7 @@ import { UpdateLrDialog } from "./update-lr";
 import { ByTransporter } from "./by-transporter";
 import { CallTransporterDialog, type TransporterContact } from "./call-transporter";
 import { transporterKey } from "@/lib/erp/engines/transporter-calls";
-import { BillRef, byLr, DeliveryStatusBadge, driverPhone, DuePill, Empty, LrThumb, NotifyToggle, plural, RouteTrail, StageStrip, sumPackages, useAct, lrLabel, vehicleWords } from "./common";
+import { BillRef, byLr, DeliveryStatusBadge, ExpectedDay, driverPhone, DuePill, Empty, LrThumb, NotifyToggle, plural, RouteTrail, StageStrip, sumPackages, useAct, lrLabel, vehicleWords } from "./common";
 
 /**
  * STEP 5 AND 6 — following the lorry. One card per LR (one LR is one
@@ -37,7 +37,6 @@ export function OnRoad({
   rows,
   today,
   callEveryDays,
-  lateAfterDays,
   notifyOn,
   canWrite,
   suggestions,
@@ -50,7 +49,6 @@ export function OnRoad({
   rows: Consignment[];
   today: string;
   callEveryDays: number;
-  lateAfterDays: number;
   notifyOn: boolean;
   canWrite: boolean;
   suggestions?: RouteSuggestions | null;
@@ -81,7 +79,7 @@ export function OnRoad({
   };
 
   const groups = useMemo(() => byLr(rows), [rows]);
-  const isLate = (g: Consignment[]) => g.some((c) => runningLate({ expectedDeliveryOn: c.expectedDeliveryOn, billDate: c.billDate, materialStage: c.stage }, today, lateAfterDays));
+  const isLate = (g: Consignment[]) => g.some((c) => runningLate(c, today));
   const isCall = (g: Consignment[]) => g.some((c) => callDue({ reminderDate: c.nextCallOn, materialStage: c.stage }, today));
   const counts = { all: groups.length, calls: groups.filter((g) => isCall(g.bills)).length, late: groups.filter((g) => isLate(g.bills)).length, issue: groups.filter((g) => g.bills.some((c) => c.issue)).length };
   const needle = q.trim().toLowerCase();
@@ -152,7 +150,6 @@ export function OnRoad({
         <ByTransporter
           groups={shown}
           today={today}
-          lateAfterDays={lateAfterDays}
           canWrite={canWrite}
           pending={pending}
           onCall={(name) => setCalling(transporterKey(name))}
@@ -238,7 +235,9 @@ export function OnRoad({
                 <StageStrip stage={c.stage} />
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <span>Expected</span>
-                  {c.expectedDeliveryOn ? <span className={cx("font-medium", late ? "text-danger" : "text-body")}>{shortDay(c.expectedDeliveryOn)}</span> : <span>—</span>}
+                  <span className={c.expectedOn ? cx("font-medium", late ? "text-danger" : "text-body") : undefined}>
+                    <ExpectedDay c={c} />
+                  </span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-muted">
                   <span>Next call</span>
@@ -335,7 +334,6 @@ function ActionDialog({ dialog, today, notifyOn, onClose }: { dialog: { kind: "i
   const c = dialog.group[0];
   const ids = dialog.group.map((b) => b.id);
   const [note, setNote] = useState("");
-  const [expected, setExpected] = useState(c.expectedDeliveryOn ?? "");
   const [issue, setIssue] = useState<string>("Delayed");
   /* What the customer's tracking page calls it: a delay reason, or nothing (the problem stays internal). */
   const [customerReason, setCustomerReason] = useState<string>(delayReasonForIssue("Delayed") ?? "");
@@ -348,7 +346,7 @@ function ActionDialog({ dialog, today, notifyOn, onClose }: { dialog: { kind: "i
   const title = dialog.kind === "issue" ? `A problem with ${what}` : `${what} delivered`;
   const save = () => {
     const done = (r: { ok: boolean }) => r.ok && onClose();
-    if (dialog.kind === "issue") return run(() => erpLogisticsIssue(ids, { issue, note, expectedOn: expected || null, notify, customerReason: customerReason || null }), done);
+    if (dialog.kind === "issue") return run(() => erpLogisticsIssue(ids, { issue, note, notify, customerReason: customerReason || null }), done);
     return run(() => erpLogisticsDelivered(ids, { date, receivedBy, proof, note, notify }), done);
   };
 
@@ -387,9 +385,6 @@ function ActionDialog({ dialog, today, notifyOn, onClose }: { dialog: { kind: "i
                     </option>
                   ))}
               </Select>
-            </Field>
-            <Field label="New expected delivery (if the transporter gave one)">
-              <Input type="date" value={expected} min={today} onChange={(e) => setExpected(e.target.value)} />
             </Field>
           </>
         ) : null}

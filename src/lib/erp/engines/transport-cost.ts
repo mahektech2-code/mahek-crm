@@ -122,13 +122,13 @@ export type DeliveryStatus = "Logistics Pending" | "In Transit" | "Delivery Pend
  * day passing, is waiting for that confirmation rather than delivery.
  */
 export function deliveryStatus(
-  t: { phase: "toTransport" | "lrPending" | "onRoad" | "delivered"; stage: string; issue: string | null; expectedDeliveryOn: string | null },
+  t: { phase: "toTransport" | "lrPending" | "onRoad" | "delivered"; stage: string; issue: string | null; expectedOn: string | null },
   today: string,
 ): DeliveryStatus {
   if (t.phase === "delivered") return "Delivered";
   if (t.issue) return "Exception";
   if (t.phase === "toTransport" || t.phase === "lrPending") return "Logistics Pending";
-  if (t.stage === "Reached Destination Area" || t.stage === "Out for Delivery" || (t.expectedDeliveryOn != null && t.expectedDeliveryOn < today)) return "Delivery Pending Confirmation";
+  if (t.stage === "Reached Destination Area" || t.stage === "Out for Delivery" || (t.expectedOn != null && t.expectedOn < today)) return "Delivery Pending Confirmation";
   return "In Transit";
 }
 

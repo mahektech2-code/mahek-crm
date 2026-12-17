@@ -16,6 +16,7 @@ import { Badge } from "../../_ui/badge";
 import { Eyebrow, linkClass, SectionTitle, SubTitle } from "../../_ui/look";
 import { CallLink, LrThumb, RouteTrail, StageStrip } from "../parts/common";
 import { Messages } from "../parts/messages";
+import { ExpectedDay } from "../parts/common";
 import { OnRoad } from "../parts/on-road";
 import { TrackLinkCopy } from "./track-link";
 
@@ -106,7 +107,7 @@ export default async function ConsignmentPage({ params }: { params: Promise<{ id
               {fact("Last city", c.currentCity)}
               {fact("Going to", c.destination)}
               {c.stage === "Ready for Pickup" ? fact("Collect from", c.pickupPoint ? `${c.pickupPoint}${c.pickupContact ? ` · ${c.pickupContact}` : ""}` : null) : null}
-              {fact("Expected delivery", c.expectedDeliveryOn ? shortDay(c.expectedDeliveryOn) : null)}
+              {fact("Expected delivery", c.expectedOn ? <ExpectedDay c={c} /> : null)}
               {fact("Next call", c.nextCallOn ? shortDay(c.nextCallOn) : null)}
               {c.deliveredOn ? fact("Delivered", `${shortDay(c.deliveredOn)}${c.receivedBy ? ` · ${c.receivedBy}` : ""}`) : null}
               {c.deliveredOn ? fact("Confirmed by", c.deliveredBy) : null}
@@ -118,7 +119,7 @@ export default async function ConsignmentPage({ params }: { params: Promise<{ id
           </Card>
 
           {c.phase === "onRoad" ? (
-            <OnRoad rows={siblings.filter((x) => x.phase === "onRoad")} today={today} callEveryDays={cfg["erp.logistics.callEveryDays"]} lateAfterDays={cfg["erp.logistics.lateAfterDays"]} notifyOn={cfg["erp.logistics.notifyCustomers"]} canWrite={!ctx.viewingAs} suggestions={suggestions} />
+            <OnRoad rows={siblings.filter((x) => x.phase === "onRoad")} today={today} callEveryDays={cfg["erp.logistics.callEveryDays"]} notifyOn={cfg["erp.logistics.notifyCustomers"]} canWrite={!ctx.viewingAs} suggestions={suggestions} />
           ) : c.phase === "delivered" ? null : (
             <Card className="px-4 py-3 text-sm">
               {c.phase === "toTransport" ? (

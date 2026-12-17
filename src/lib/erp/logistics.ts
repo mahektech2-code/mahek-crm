@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { directNames, directSql } from "./direct-delivery";
+import { cityKey, dispatchDay, estimateDelivery, type PastDelivery } from "./engines/delivery-estimate";
+import { transporterKey } from "./engines/lr-read";
 import { customers, erpLrs, erpRefValues, erpTransportEvents, erpTransportMessages, erpTransporterContacts, erpTransporterGodowns, erpTransporters, erpTransports } from "@/db/schema";
 import { checkGstin } from "@/lib/engines/lead-scan";
 import { cleanGodowns, mirrorsFrom, type Godown, type GodownInput, type ResolvedRung } from "./transporter-godowns";
@@ -29,6 +31,7 @@ import {
   isProofKind,
   MAHEK_VEHICLE,
   type ProofKind,
+  customerExpectedDay,
   customerMessage,
   ISSUES,
   lrRowHasAnything,
@@ -68,6 +71,8 @@ export type Consignment = {
   orderNo: number;
   billNo: string | null;
   billDate: string | null;
+  /** The Tally invoice's own date, entered at "Bill it". `billDate` is the day it was dispatched. */
+  invoiceDate: string | null;
   partyId: string;
   party: string;
   partyCity: string | null;
@@ -90,7 +95,24 @@ export type Consignment = {
   lrNo: string | null;
   lrDate: string | null;
   lrFileId: string | null;
+  /** The day somebody entered on THIS bill, from before the expected day was calculated. */
   expectedDeliveryOn: string | null;
+  /**
+   * The LR's one effective expected day, for our desk: a day typed on any bill
+   * of the LR, else the calculated one. Every screen prints it, and Running late
+   * and Delivery Pending Confirmation are both read off it.
+   */
+  expectedOn: string | null;
+  /** A day a person entered on any bill of the LR, before typing was removed. */
+  typedExpectedOn: string | null;
+  /** The expected day the customer is told, or null where there is none to tell. See `customerExpectedDay`. */
+  customerExpectedOn: string | null;
+  /** 0430 — worked out from past deliveries, one answer for the LR. See `delivery-estimate.ts`. */
+  avgDeliveryDays: number | null;
+  expectedCalcOn: string | null;
+  estimateBasis: string | null;
+  /** No LR is ever coming: our own vehicle, or a transporter that delivers direct. */
+  noLrExpected: boolean;
   nextCallOn: string | null;
   deliveredOn: string | null;
   receivedBy: string | null;
@@ -151,6 +173,7 @@ export async function consignments(opts: { deliveredDays?: number; ids?: string[
            t.billing_customer_id as "partyId", c.name as party, c.city as "partyCity",
            coalesce(o.delivery_id, t.billing_customer_id) as "deliveryPartyId",
            coalesce(dc.name, c.name) as "deliveryParty",
+           o.invoice_date::text as "invoiceDate",
            t.area, o.godown, c.sales_person_name as "salesPerson",
            coalesce(t.transporter, l.transporter) as transporter,
            ${directSql(sql`coalesce(t.transporter, l.transporter)`)} as direct,
@@ -160,6 +183,10 @@ export async function consignments(opts: { deliveredDays?: number; ids?: string[
            t.at_transport_at as "atTransportAt", t.lr_id as "lrId", t.lr_no as "lrNo",
            l.lr_date::text as "lrDate", l.file_id as "lrFileId",
            t.expected_delivery_on::text as "expectedDeliveryOn", t.reminder_date::text as "nextCallOn",
+           coalesce(lt.typed, t.expected_delivery_on)::text as "lrTypedOn",
+           case when lc.basis is null then t.avg_delivery_days else lc.avg end as "avgDeliveryDays",
+           (case when lc.basis is null then t.expected_calc_on else lc.calc end)::text as "expectedCalcOn",
+           t.estimate_basis as "estimateBasis",
            t.delivered_on::text as "deliveredOn", t.received_by as "receivedBy",
            du.name as "deliveredBy", t.delivery_proof as "deliveryProof",
            t.trip_id as "tripId", tp.trip_no as "tripNo", coalesce(t.vehicle_no, tp.vehicle_no) as "vehicleNo",
@@ -182,11 +209,27 @@ export async function consignments(opts: { deliveredDays?: number; ids?: string[
          Asked of each consignment they read its own order's lines
          (erp_orders_no_idx) and its newest event (transport_idx, at). */
       left join lateral (
-        select min(o.delivery_customer_id) as delivery_id, min(g.name) as godown
+        select min(o.delivery_customer_id) as delivery_id, min(g.name) as godown,
+               min(o.invoice_date) filter (where upper(trim(coalesce(t.bill_no, o.tally_bill_no))) = upper(trim(o.tally_bill_no))) as invoice_date
           from erp_orders o
           left join erp_godowns g on g.id = o.godown_id
          where o.order_no = t.order_no
       ) o on true
+      /* One LR, one answer: the typed day and the frozen estimate are read across every bill under it. */
+      left join lateral (
+        select x.expected_delivery_on as typed
+          from erp_transports x
+         where x.lr_id = t.lr_id and x.expected_delivery_on is not null
+         order by (x.material_stage <> ${CLOSED}) desc, x.expected_delivery_on desc
+         limit 1
+      ) lt on true
+      left join lateral (
+        select x.estimate_basis as basis, x.avg_delivery_days as avg, x.expected_calc_on as calc
+          from erp_transports x
+         where x.lr_id = t.lr_id and x.estimate_basis is not null
+         order by (x.material_stage <> ${CLOSED}) desc, (x.expected_calc_on is not null) desc, x.bill_date nulls last, x.id
+         limit 1
+      ) lc on true
       left join customers dc on dc.id = o.delivery_id
       left join erp_lrs l on l.id = t.lr_id
       left join erp_lrs sc on sc.id = t.signed_copy_id
@@ -214,6 +257,7 @@ export async function consignments(opts: { deliveredDays?: number; ids?: string[
       orderNo: Number(r.orderNo),
       billNo: s(r.billNo),
       billDate: s(r.billDate),
+      invoiceDate: s(r.invoiceDate),
       partyId: String(r.partyId),
       party: String(r.party),
       partyCity: s(r.partyCity),
@@ -237,6 +281,13 @@ export async function consignments(opts: { deliveredDays?: number; ids?: string[
       lrDate: s(r.lrDate),
       lrFileId: s(r.lrFileId),
       expectedDeliveryOn: s(r.expectedDeliveryOn),
+      expectedOn: s(r.lrTypedOn) ?? s(r.expectedCalcOn),
+      typedExpectedOn: s(r.lrTypedOn),
+      customerExpectedOn: customerExpectedDay({ typed: s(r.lrTypedOn), calculated: s(r.expectedCalcOn), issue: s(r.issue), stage }, today()),
+      avgDeliveryDays: n(r.avgDeliveryDays),
+      expectedCalcOn: s(r.expectedCalcOn),
+      estimateBasis: s(r.estimateBasis),
+      noLrExpected: Boolean(r.direct) || isMahekVehicle(transporter),
       nextCallOn: s(r.nextCallOn),
       deliveredOn: s(r.deliveredOn),
       receivedBy: s(r.receivedBy),
@@ -1152,6 +1203,8 @@ export async function attachLr(
     eventId = await addEvent(tx as unknown as typeof db, ctx, fresh.map((t) => t.id), "lr", "In Transit", `LR ${lrNo}${lr.transporter ? ` · ${lr.transporter}` : ""}`);
   });
   await erpAudit(ctx, "erp.logistics.lrAttach", "erp_lr", lrId, null, { lrNo, bills: fresh.map((t) => t.orderNo) });
+  /* Frozen as it goes on the road. A failure here is picked up when the board is next opened, and never costs the attach. */
+  await consignments({ ids: fresh.map((t) => t.id) }).then(freezeDeliveryEstimates).catch(() => 0);
   await syncBookOrders([...new Set(fresh.map((t) => t.orderNo))]);
   const notified = opts.notify === false ? NO_NOTIFY : await notifyCustomers(ctx, "lr", fresh.map((t) => t.id), eventId);
   return ok({ notified }, `LR ${lrNo} attached to ${fresh.length} bill${fresh.length === 1 ? "" : "s"}${notifyWords(notified)}`);
@@ -1793,6 +1846,10 @@ export async function notifyCustomers(
     }
   }
   const out: NotifyOutcome = { ...NO_NOTIFY };
+  /* The expected day in the message is the one the tracking pages show. An LR just put on the road is estimated first. */
+  const read = await consignments({ ids: ts.map((t) => t.id) });
+  const estimated = await freezeDeliveryEstimates(read).catch(() => 0);
+  const told = new Map((estimated ? await consignments({ ids: ts.map((t) => t.id) }) : read).map((x) => [x.id, x.customerExpectedOn]));
 
   for (const c of people) {
     const mine = recipients.get(c.id)!;
@@ -1808,7 +1865,7 @@ export async function notifyCustomers(
       packages: mine.every((t) => t.packages != null) ? mine.reduce((a, t) => a + (t.packages ?? 0), 0) : (lr?.packages ?? null),
       stage: first.materialStage,
       vehicleNo: first.vehicleNo ?? null,
-      expectedOn: first.expectedDeliveryOn,
+      expectedOn: told.get(first.id) ?? null,
       city: first.currentCity,
       dispatchedFrom: first.dispatchedFrom,
       destination: first.destination ?? lr?.destination ?? null,
@@ -1978,7 +2035,7 @@ export async function publicTracking(token: string): Promise<PublicTracking | nu
     transporterTrackUrl: trackingLink(tr?.trackingUrl, t.lrNo),
     packages: mine.every((x) => x.packages != null) ? mine.reduce((a, x) => a + (x.packages ?? 0), 0) : null,
     stage: t.materialStage,
-    expectedOn: t.expectedDeliveryOn,
+    expectedOn: (await consignments({ ids: [t.id] }))[0]?.customerExpectedOn ?? null,
     deliveredOn: t.deliveredOn,
     receivedBy: t.receivedBy,
     issue: t.issue,
@@ -2104,4 +2161,100 @@ export async function resolveReachRequest(ctx: ErpContext, id: string, decision:
   await db.execute(sql`update factory_reach_requests set status = 'done', decision = ${decision}, decided_by_id = ${ctx.user.id}, decided_at = now() where id = ${id} and status = 'open'`);
   if (!r.ok) return decision === "pin_and_mark" ? okVoid("Pin moved · the bills had already moved on") : r;
   return okVoid(decision === "pin_and_mark" ? `Pin moved to where the loader stood · ${r.message ?? ""}` : (r.message ?? "Marked"));
+}
+
+/* ---------------------------------------------------------------------------
+ * HOW LONG THE ROAD USUALLY TAKES (0422). Worked out once per consignment and
+ * kept: later deliveries change the next shipment's figure and never this one.
+ * The basis is the facts it was worked out from, so a corrected LR date,
+ * transporter or destination works it out again. The first run over the
+ * existing book is the backfill — nothing separate has to be run.
+ * ------------------------------------------------------------------------- */
+
+function estimateBasis(c: Consignment): string {
+  return [dispatchDay(c) ?? "", transporterKey(c.transporter), c.deliveryPartyId, cityKey(c.destination)].join("|");
+}
+
+async function pastDeliveries(): Promise<PastDelivery[]> {
+  /* One row per shipment: an LR carrying five bills is one delivery, as is one trip of ours to one shop. */
+  const rows = (await db.execute(sql`
+    select distinct on (coalesce(t.lr_id, t.trip_id || '|' || coalesce(o.delivery_id, t.billing_customer_id), t.id))
+           coalesce(o.delivery_id, t.billing_customer_id) as "partyId",
+           coalesce(t.transporter, l.transporter) as transporter,
+           ${directSql(sql`coalesce(t.transporter, l.transporter)`)} as direct,
+           coalesce(t.destination, l.destination, dc.city) as city,
+           t.lr_id as "lrId", l.lr_date::text as "lrDate", t.bill_date::text as "billDate",
+           t.delivered_on::text as "deliveredOn"
+           /* one row per shipment */
+      from erp_transports t
+      left join erp_lrs l on l.id = t.lr_id
+      left join lateral (select min(o.delivery_customer_id) as delivery_id from erp_orders o where o.order_no = t.order_no) o on true
+      left join customers dc on dc.id = coalesce(o.delivery_id, t.billing_customer_id)
+     where t.material_stage = ${CLOSED} and t.delivered_on is not null and coalesce(l.status, '') <> 'void'
+     order by coalesce(t.lr_id, t.trip_id || '|' || coalesce(o.delivery_id, t.billing_customer_id), t.id), t.delivered_on desc, t.bill_date
+  `)) as unknown as Row[];
+  return rows.map((r) => ({
+    partyId: String(r.partyId),
+    transporter: s(r.transporter),
+    city: s(r.city),
+    deliveredOn: s(r.deliveredOn),
+    viaLr: s(r.lrId) != null,
+    dispatchedOn: dispatchDay({ lrId: s(r.lrId), lrDate: s(r.lrDate), billDate: s(r.billDate), noLrExpected: Boolean(r.direct) || isMahekVehicle(s(r.transporter)) }),
+  }));
+}
+
+/** Fills in the estimate on every consignment on the road that has none for its present facts, on the rows given as well as in the table. */
+export async function freezeDeliveryEstimates(rows: Consignment[]): Promise<number> {
+  const due = rows.filter((c) => c.phase === "onRoad" && c.estimateBasis !== estimateBasis(c));
+  if (!due.length) return 0;
+  const [cfg, history] = await Promise.all([getConfig(), pastDeliveries()]);
+  const cities = new Map(
+    ((await db.execute(sql`select id, city from customers where id in ${[...new Set(due.map((c) => c.deliveryPartyId))]}`)) as unknown as { id: string; city: string | null }[]).map((r) => [r.id, r.city]),
+  );
+  /* A bill joining an LR that is already frozen takes the LR's figures rather than a second set of its own. */
+  const lrKey = (lrId: string, basis: string) => {
+    const [dispatched, transporter, , city] = basis.split("|");
+    return [lrId, dispatched, transporter, city].join("|");
+  };
+  const frozen = new Map<string, { avg: number | null; on: string | null }>();
+  const lrIds = [...new Set(due.map((c) => c.lrId).filter((x): x is string => !!x))];
+  if (lrIds.length) {
+    const kept = (await db.execute(sql`
+      select lr_id as "lrId", estimate_basis as basis, avg_delivery_days as avg, expected_calc_on::text as "on"
+        from erp_transports
+       where lr_id in ${lrIds} and estimate_basis is not null
+       order by bill_date nulls last, id
+    `)) as unknown as { lrId: string; basis: string; avg: number | null; on: string | null }[];
+    for (const k of kept) if (!frozen.has(lrKey(k.lrId, k.basis))) frozen.set(lrKey(k.lrId, k.basis), { avg: k.avg, on: k.on });
+  }
+  const writes = new Map<string, { basis: string; avg: number | null; on: string | null; ids: string[] }>();
+  for (const c of due) {
+    const basis = estimateBasis(c);
+    const key0 = c.lrId ? lrKey(c.lrId, basis) : null;
+    let answer = key0 ? frozen.get(key0) : undefined;
+    if (!answer) {
+      const e = estimateDelivery(
+        { partyId: c.deliveryPartyId, transporter: c.transporter, city: c.destination ?? cities.get(c.deliveryPartyId) ?? null, dispatchedOn: dispatchDay(c) },
+        history,
+        { sample: cfg["erp.logistics.avgDeliverySample"], maxDays: cfg["erp.logistics.avgDeliveryMaxDays"] },
+      );
+      answer = { avg: e?.avgDays ?? null, on: e?.expectedOn ?? null };
+      if (key0) frozen.set(key0, answer);
+    }
+    const w = { basis, ...answer };
+    const key = `${w.basis}|${w.avg}|${w.on}`;
+    const entry = writes.get(key) ?? { ...w, ids: [] };
+    entry.ids.push(c.id);
+    writes.set(key, entry);
+    Object.assign(c, { estimateBasis: w.basis, avgDeliveryDays: w.avg, expectedCalcOn: w.on });
+  }
+  /* `updated_at` is left alone: nobody touched these bills. */
+  for (const w of writes.values()) {
+    await db.execute(sql`
+      update erp_transports
+         set avg_delivery_days = ${w.avg}::double precision, expected_calc_on = ${w.on}::date, estimate_basis = ${w.basis}
+       where id in ${w.ids} and material_stage <> ${CLOSED} and estimate_basis is distinct from ${w.basis}
+    `);
+  }
+  return due.length;
 }

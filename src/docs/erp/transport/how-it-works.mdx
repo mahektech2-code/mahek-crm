@@ -139,7 +139,9 @@ A confirmed WhatsApp in the CRM's log is contact, and quiets the customer on the
 ## Calls, lateness and the tracking link
 
 - After an update the next call falls due in <Setting k="erp.logistics.callEveryDays" /> days unless somebody picks another day.
-- A consignment is *running late* the day after its expected delivery, or, with none, after <Setting k="erp.logistics.lateAfterDays" /> days from dispatch.
+- As a consignment goes on the road, its **average delivery days** are worked out and kept: the average of the last <Setting k="erp.logistics.avgDeliverySample" /> deliveries to the same shop by the same transporter, else to the same city by that transporter, else to the same shop by anybody. Deliveries that took over <Setting k="erp.logistics.avgDeliveryMaxDays" /> days are ignored, as is an LR marked delivered on its own LR date; the Delivered tab flags both so the dates can be checked. The LR date plus that average, rounded up, is its calculated expected day. Later deliveries do not change it, and neither does renaming or merging a transporter; a corrected LR date, a different transporter or a changed destination does.
+- The expected day is never typed: no screen asks for one. The calculated day is also what the customer is told, in their WhatsApp messages and on both tracking links. It is left out once it has passed, while a problem or delay is open, once the goods are out for delivery, and once they are waiting to be collected.
+- An LR has one expected day: a day entered on any of its bills before typing was removed, else the calculated one. It is *running late*, and *Delivery Pending Confirmation*, from the day after. An LR with no expected day is not marked late.
 - The customer's link `/track/<token>` needs no sign-in. It shows the steps shared with the customer — never call notes, problem notes, prices or staff names.
 
 The **Today** tab lists bills from the last three days with no vehicle recorded, so they can be put on a trip.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AT_TRANSPORT_STUCK_DAYS, attachRefusal, deliversDirect, directWho, pendingOf, callDue, cleanCities, cleanPlace, freightWord, isPaidFreight, lrRowHasAnything, lrUploadName, customerMessage, dueWord, MAX_CITIES_PER_UPDATE, packagesOf, phaseOf, plateIn, rankForLr, routeSentence, runningLate, trackingLink, waLink, watiParams, type MessageFacts } from "./logistics";
+import { AT_TRANSPORT_STUCK_DAYS, attachRefusal, deliversDirect, directWho, pendingOf, callDue, cleanCities, cleanPlace, freightWord, isPaidFreight, lrRowHasAnything, lrUploadName, customerMessage, dueWord, MAX_CITIES_PER_UPDATE, packagesOf, phaseOf, plateIn, rankForLr, routeSentence, runningLate, customerExpectedDay, trackingLink, waLink, watiParams, type MessageFacts } from "./logistics";
 
 test("the phase is the stage and the LR together, never stored", () => {
   assert.equal(phaseOf({ lrNo: null, materialStage: "Dispatched" }), "toTransport");
@@ -21,9 +21,10 @@ test("due words are the floor's words", () => {
 test("a call is due on its day and never after delivery; late is past the expected day or the limit", () => {
   assert.ok(callDue({ reminderDate: "2026-10-10", materialStage: "In Transit" }, "2026-10-10"));
   assert.ok(!callDue({ reminderDate: "2026-10-10", materialStage: "Close - Received to Party" }, "2026-10-12"));
-  assert.ok(runningLate({ expectedDeliveryOn: "2026-10-09", billDate: "2026-10-08", materialStage: "In Transit" }, "2026-10-10", 7));
-  assert.ok(!runningLate({ expectedDeliveryOn: null, billDate: "2026-10-05", materialStage: "In Transit" }, "2026-10-10", 7));
-  assert.ok(runningLate({ expectedDeliveryOn: null, billDate: "2026-10-01", materialStage: "In Transit" }, "2026-10-10", 7));
+  assert.ok(runningLate({ expectedOn: "2026-10-09", stage: "In Transit" }, "2026-10-10"));
+  assert.ok(!runningLate({ expectedOn: "2026-10-10", stage: "In Transit" }, "2026-10-10"), "not on the expected day itself");
+  assert.ok(!runningLate({ expectedOn: null, stage: "In Transit" }, "2026-10-10"), "never late beside a blank expected day, however long it has been out");
+  assert.ok(!runningLate({ expectedOn: "2026-10-01", stage: "Close - Received to Party" }, "2026-10-10"));
 });
 
 test("an LR suggests the bills it most likely carries, and attaches none", () => {
@@ -211,4 +212,19 @@ test("a tempo marked to deliver direct travels like our own vehicle and keeps it
   assert.equal(phaseOf({ lrNo: null, materialStage: "At transport", transporter: '"Name - Tempo"' }), "lrPending");
   assert.equal(directWho("Mahek Vehicle"), "Mahek Vehicle");
   assert.equal(directWho('"Name - Tempo"'), "Name - Tempo", "never drawn as Mahek Vehicle, and without the typed quotes");
+});
+
+test("the customer is told the calculated day only while it is still true to say", () => {
+  const told = (o: Partial<Parameters<typeof customerExpectedDay>[0]>) => customerExpectedDay({ typed: null, calculated: "2026-12-24", issue: null, stage: "In Transit", ...o }, "2026-12-17");
+  assert.equal(told({}), "2026-12-24");
+  assert.equal(told({ calculated: "2026-12-17" }), "2026-12-17", "today is still a day to say");
+  assert.equal(told({ calculated: "2026-12-16" }), null, "never a day that has passed");
+  assert.equal(told({ issue: "Delayed" }), null, "never while a problem is open");
+  assert.equal(told({ stage: "Ready for Pickup" }), null, "it is waiting to be collected");
+  assert.equal(told({ calculated: null }), null, "no history, no date");
+  assert.equal(told({ stage: "Out for Delivery" }), null, "it arrives today, so next week's average is not said");
+  assert.equal(told({ stage: "Close - Received to Party" }), null);
+  assert.equal(told({ typed: "2026-12-30" }), "2026-12-30", "a day a person entered is told as before");
+  assert.equal(told({ typed: "2026-12-17", stage: "Out for Delivery" }), "2026-12-17", "delivering today, entered by a person");
+  assert.equal(told({ typed: "2026-12-12" }), null, "an entered day that has passed is not told, and the average does not replace it");
 });
