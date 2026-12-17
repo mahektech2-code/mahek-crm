@@ -1,5 +1,5 @@
-import { notFound } from "next/navigation";
-import { type LeadWorkspace } from "@/lib/lead-workspace";
+import { notFound, redirect } from "next/navigation";
+import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { requireUser } from "@/lib/auth";
 import { loadQualificationReview } from "@/lib/services/lead-qualification-review-service";
 import { QualificationReviewScreen } from "@/components/leads/review/qualification-review-screen";
@@ -24,6 +24,11 @@ export async function Body({
   const user = await requireUser();
   const model = await loadQualificationReview(id, user);
   if (!model) notFound();
+  /* A shop lead has no review screen: the verification call is the whole check.
+     Every old link here lands on the call, or on the lead once it is past it. */
+  if (model.salesType === "direct" || model.salesType === "third_party") {
+    redirect(leadHref(workspace, model.stage === "prospect" ? `leads/${id}/verify` : `leads/${id}`));
+  }
   /* Keyed on the lead, so moving between two remounts with fresh draft state. */
   return (
     <QualificationReviewScreen

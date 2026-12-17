@@ -82,7 +82,7 @@ test('a lead raised before the funnel is read onto the one ladder', () => {
   );
   assert.equal(
     accountLine(shop({ isLead: 1, leadFunnelStage: 'qualified', leadStage: 'Qualified' })),
-    'Lead · Qualification',
+    'Lead · Qualified',
   );
   assert.equal(
     accountLine(shop({ isLead: 1, leadFunnelStage: 'sample_received', leadStage: 'Qualified' })),

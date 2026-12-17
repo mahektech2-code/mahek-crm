@@ -1740,6 +1740,8 @@ export const NOUNS: Record<string, string> = {
   prospectRequest: "prospect request",
   suspect: "suspect",
   firstOrder: "first order",
+  fastOrder: "fast order",
+  negotiation: "negotiation",
   stage: "stage",
   callingDesk: "calling desk record",
   salesType: "sales type",

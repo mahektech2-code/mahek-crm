@@ -29,6 +29,8 @@ export const ENTITY_LABEL: Record<string, string> = {
   lead: 'Lead',
   lead_validation: 'Lead check call',
   lead_communication: 'Message to a lead',
+  lead_negotiation: 'Negotiation',
+  lead_fast_order: 'Fast order request',
   sample_not_requested: 'No sample asked for',
   internal_note: 'Note for the office',
   approval: 'Request for approval',

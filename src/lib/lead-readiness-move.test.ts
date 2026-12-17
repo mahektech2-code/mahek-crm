@@ -160,10 +160,9 @@ describe("each readiness choice goes where the rule says, through the engine", (
     const [t] = await transitions(l.id);
     assert.equal(t.reasonCode, "readiness_sample_not_needed");
     assert.match(t.note ?? "", /Sample not needed — customer ready for rates and terms/);
-    /* With no sample at all the engine names "no sample has been sent" as the
-       condition; review and approval only apply once one exists. Whatever it
-       names is what the transition stores, and the sample is not invented. */
-    assert.ok(t.overriddenConditions?.includes("sample_sent"), JSON.stringify(t.overriddenConditions));
+    /* A sample is optional on a direct lead, so its absence is not a condition
+       that had to be passed, and no sample is invented. */
+    assert.ok(!t.overriddenConditions?.includes("sample_sent"), JSON.stringify(t.overriddenConditions));
     assert.equal((await db.select().from(mbosSamples).where(eq(mbosSamples.customerId, l.id))).length, 0);
   });
 
@@ -177,7 +176,10 @@ describe("each readiness choice goes where the rule says, through the engine", (
     assert.equal(after.leadNextAction, "Take the order");
     assert.equal(after.leadNextActionOwnerId, owner.id);
     assert.match(String(after.leadNextActionDate), /^\d{4}-\d{2}-\d{2}$/);
-    assert.equal((await transitions(l.id))[0].reasonCode, "readiness_order");
+    /* The gate is open for a verified lead, so this is an ordinary move: no override, no override reason. */
+    const [t] = await transitions(l.id);
+    assert.equal(t.kind, "passed");
+    assert.equal(t.reasonCode, null);
   });
 
   test("no choice, no movement", async () => {
@@ -200,38 +202,24 @@ describe("nothing is fabricated", () => {
   });
 });
 
-describe("a trial's approval (the Sales Manager's review of the Qualification) can never be overridden", () => {
-  const cases: [string, Partial<typeof customers.$inferInsert>, RegExp[], RegExp[]][] = [
-    /* GST is verified BEFORE Qualification now and is no longer asked at this gate. */
-    ["no review given", {}, [/not been reviewed and approved/], [/GST number has not been validated/]],
-  ];
-  for (const [name, over, says, notSays] of cases) {
-    test(`${name}: blocked even for a verifier holding lead.override with the setting on`, async () => {
-      const fix = { ...over };
-      if (fix.gstVerifiedById === "") fix.gstVerifiedById = mgr.id;
-      const l = await lead(fix);
-      const r = await moveBy(l.id, "trial"); // canOverride true, setting default on
+describe("the Sales Manager's verification can never be overridden", () => {
+  for (const choice of ["trial", "rates", "order"] as const) {
+    test(`an unverified lead, ${choice}: blocked even for somebody holding lead.override with the setting on`, async () => {
+      const l = await lead({ leadVerifiedAt: null, leadVerifiedById: null });
+      const r = await moveBy(l.id, choice); // canOverride true, setting default on
       assert.equal(r.kind, "blocked", JSON.stringify(r));
-      if (r.kind === "blocked") {
-        assert.equal(r.code, "approval_pending");
-        for (const re of says) assert.match(r.message, re);
-        for (const re of notSays) assert.doesNotMatch(r.message, re);
-        assert.match(r.message, /Next:/);
-      }
-      const after = await row(l.id);
-      assert.equal(after.leadStage, "qualification");
+      if (r.kind === "blocked") assert.ok(r.missing.includes("manager_verified"), JSON.stringify(r));
+      assert.equal((await row(l.id)).leadStage, "qualification");
       assert.equal((await transitions(l.id)).length, 0);
-      assert.equal(after.gstVerified, fix.gstVerified === true, "GST verification is never touched");
-      assert.equal(after.leadQualificationReview ?? null, fix.leadQualificationReview ?? null, "the review is never touched");
       assert.equal((await auditRows(l.id, "lead.readiness_move_blocked")).length, 1);
     });
   }
 
-  test("a review sent back as incomplete is not an approval either", async () => {
+  test("there is no separate Qualification review any more: an old 'incomplete' verdict does not hold a verified lead", async () => {
     const l = await lead({ ...approvals(), leadQualificationReview: "incomplete" });
     const r = await moveBy(l.id, "trial");
-    assert.equal(r.kind, "blocked", JSON.stringify(r));
-    assert.equal((await row(l.id)).leadStage, "qualification");
+    assert.equal(r.kind, "moved", JSON.stringify(r));
+    assert.equal((await row(l.id)).leadStage, "sample_trial");
   });
 
   test("rates and order are unaffected by the two approvals", async () => {

@@ -45,6 +45,7 @@ const files = [
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",
   "src/lib/journeys.test.ts",
+  "src/lib/lead-verify-after-approval.test.ts",
   // The call panel: area, transport name and standing instructions, and which source answered.
   "src/lib/customer-dispatch-facts.integration.test.ts",
   // The HR team keeps the expense policy in HRMS; an HRMS manager may not write it.

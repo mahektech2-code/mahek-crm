@@ -178,6 +178,10 @@ export const SYNC_ENTITY_TYPES = [
    * record is for: has anybody been in touch, and how often.
    */
   "lead_communication",
+  /** A negotiation on a Qualified lead: price and terms, repeatable. */
+  "lead_negotiation",
+  /** A Prospect asked to order now. A mark only; verification still applies. */
+  "lead_fast_order",
   /**
    * Sample / Trial, Step 1: "Sample requested?" answered No. It starts no sample;
    * it is a dated line on the lead's history that the office has to be able to

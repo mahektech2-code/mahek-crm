@@ -34,7 +34,7 @@ const PROSPECT_ONLY = PROSPECT_CONDITIONS.filter((c) => !PROSPECT_REPEATS.includ
 const QUALIFICATION_ONLY = QUALIFICATION_CONDITIONS.filter((c) => !QUALIFICATION_REPEATS.includes(c.id));
 
 const EMPTY: ReviewSource = {
-  salesType: "direct",
+  salesType: null,
   customerType: null,
   decisionMaker: null,
   buyer: null,
@@ -298,7 +298,7 @@ describe("the audit describes changes without leaking more than it must", () => 
 
 describe("Confirm blockers are the gate's own", () => {
   test("a lead with nothing answered names what is missing", () => {
-    const gate: LeadGateInput = { salesType: "direct", stage: "qualification" };
+    const gate: LeadGateInput = { salesType: null, stage: "qualification" };
     assert.ok(confirmBlockers(gate).length >= 1);
   });
 });

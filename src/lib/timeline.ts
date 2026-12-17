@@ -173,6 +173,8 @@ export const MBOS_EVENT = {
   leadCreated: "lead_created",
   leadAssigned: "lead_assigned",
   leadConverted: "lead_converted",
+  /** A negotiation on a Qualified lead, from either app. This row is how it reaches the other one. */
+  leadNegotiation: "lead_negotiation",
   ownerChange: "owner_change",
   /**
    * §Q — the relationship passing to whoever runs the account from here.

@@ -1,4 +1,5 @@
 import { canVerifyLeadById } from "@/lib/services/lead-verifier";
+import { leadRow } from "@/lib/services/lead-service";
 import Link from "next/link";
 import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { callRefusalFor } from "@/lib/services/qualification-call-gate";
@@ -13,6 +14,7 @@ import { today } from "@/lib/recompute";
 import { getConfig } from "@/lib/config/store";
 import { leadRecord, managerCalls } from "@/lib/services/lead-console-service";
 import { VerifyScreen, type Finding } from "@/components/leads/record/verify/verify-screen";
+import { ShopVerifyScreen } from "@/components/leads/record/verify/shop-verify-screen";
 import { RequestNotice } from "@/components/leads/calling-desk/request-notice";
 import { prospectRequestFor } from "@/lib/services/lead-calling-desk-service";
 
@@ -149,6 +151,37 @@ export async function Body({
 
   const detail =
     [record.companyName, record.city].filter(Boolean).join(" · ") || record.mobile || "";
+
+  if (record.salesType === "direct" || record.salesType === "third_party") {
+    const typeLabel = reported.customer_type;
+    return (
+      <ShopVerifyScreen
+        key={record.customerId}
+        customerId={record.customerId}
+        leadName={record.name}
+        detail={[record.name, record.contactPerson, record.mobile].filter(Boolean).join(" · ")}
+        backHref={leadHref(workspace, `leads/${id}`)}
+        rows={[
+          { id: "customer_type", label: "Business type", value: typeLabel },
+          { id: "monthly_litres", label: "Monthly requirement", value: reported.monthly_litres },
+          { id: "potential", label: "Monthly potential", value: reported.potential },
+          { id: "competitor", label: "Competitor", value: reported.competitor },
+          { id: "required_product", label: "Required product", value: reported.required_product },
+          { id: "contact_person", label: "Contact person", value: reported.contact_person },
+          { id: "decision_maker", label: "Decision maker", value: reported.decision_maker },
+          { id: null, label: "Next step", value: record.nextAction },
+          { id: null, label: "Next step date", value: record.nextActionDate },
+        ]}
+        usingNow={record.competitor}
+        gstin={record.gstin}
+        gstVerified={record.gstVerified}
+        canVerify={canVerify}
+        viewerId={user.id}
+        fastTrack={Boolean((await leadRow(id))?.leadFastTrack)}
+        failureReasons={failureReasons}
+      />
+    );
+  }
 
   return (
     <>

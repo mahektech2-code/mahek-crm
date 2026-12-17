@@ -192,7 +192,7 @@ describe("a Sales Manager moves a verified lead straight to Negotiation", () => 
 });
 
 describe("the safeguards that stay mandatory", () => {
-  test("a pending, incomplete, clarification or voided review blocks the move", async () => {
+  test("with no verification, a pending, incomplete, clarification or voided review blocks the move", async () => {
     for (const review of [null, "incomplete", "clarification"] as const) {
       const lead = await qualified({ leadQualificationReview: review });
       const r = await selectLeadStage({ customerId: lead.id, to: "negotiation", reasonCode: "knows_product" });
@@ -202,13 +202,14 @@ describe("the safeguards that stay mandatory", () => {
     assert.equal(await count("lead_stage_transitions"), 0);
   });
 
-  test("unagreed credit days and an unanswered question each block it", async () => {
-    const gst = await qualified({ leadCreditDaysWanted: null });
-    assert.equal((await selectLeadStage({ customerId: gst.id, to: "negotiation", reasonCode: "knows_product" })).ok, false);
+  test("the retired Qualification checklist holds nothing: unagreed credit days and an unanswered question do not block a verified lead", async () => {
+    const verified = { leadVerifiedAt: new Date(), leadVerifiedById: manager.id };
+    const credit = await qualified({ ...verified, leadCreditDaysWanted: null });
+    assert.equal((await selectLeadStage({ customerId: credit.id, to: "negotiation", reasonCode: "knows_product" })).ok, true);
     const answers: Record<string, string> = { ...QUALIFICATION_ANSWERS };
     delete answers.price_range;
-    const open = await qualified({ leadQualification: answers });
-    assert.equal((await selectLeadStage({ customerId: open.id, to: "negotiation", reasonCode: "knows_product" })).ok, false);
+    const open = await qualified({ ...verified, leadQualification: answers });
+    assert.equal((await selectLeadStage({ customerId: open.id, to: "negotiation", reasonCode: "knows_product" })).ok, true);
   });
 
   test("a third-party lead with no distributor named is blocked", async () => {
@@ -386,7 +387,7 @@ describe("Skip Sample / Trial: anyone who works the lead, with no review authori
     assert.equal(r.ok, false);
   });
 
-  test("the review is still mandatory: an unreviewed Qualification cannot be skipped past", async () => {
+  test("the manager's check is still mandatory: an unverified, unreviewed lead cannot be skipped past", async () => {
     const lead = await qualified({ ownerId: telecaller.id, leadQualificationReview: null as never });
     setTestUser(telecaller);
     const r = await skipSampleTrial({ customerId: lead.id, reasonCode: "knows_product" });
@@ -429,15 +430,15 @@ describe("Skip Sample / Trial: anyone who works the lead, with no review authori
   }
 });
 
-describe("Prospect → Qualification is a manual move with no prior confirmation", () => {
-  test("a Telecaller who owns an unverified Prospect moves it to Qualification; nothing automatic", async () => {
+describe("Prospect → Qualified waits for the Sales Manager's verification", () => {
+  test("a Telecaller who owns an unverified Prospect cannot move it to Qualified", async () => {
     const lead = await qualified({ ownerId: telecaller.id, leadStage: "prospect", leadQualificationReview: null as never, leadQualificationReviewedAt: null as never, leadQualificationReviewedById: null as never });
     assert.equal((await row(lead.id)).leadVerifiedAt, null);
     assert.equal((await row(lead.id)).leadStage, "prospect", "left alone it stays a Prospect");
     setTestUser(telecaller);
     const r = await advanceLeadStage({ customerId: lead.id, to: "qualification" });
-    assert.equal(r.ok, true, r.ok ? "" : r.error);
-    assert.equal((await row(lead.id)).leadStage, "qualification");
-    assert.equal((await row(lead.id)).leadVerifiedAt, null, "no verification was needed or faked");
+    assert.equal(r.ok, false);
+    assert.equal((await row(lead.id)).leadStage, "prospect");
+    assert.equal((await row(lead.id)).leadVerifiedAt, null, "and no verification was faked");
   });
 });

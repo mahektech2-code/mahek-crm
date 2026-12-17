@@ -198,10 +198,7 @@ const STAGE_TEXT: Record<LeadStage, { short: string; long: string }> = {
     short: "Prospect",
     long: "A real chance of business. Your sales manager is working on it too.",
   },
-  qualification: {
-    short: "Qualification",
-    long: "Get the answers we need before we give a sample.",
-  },
+  qualification: { short: "Qualified", long: "The sales manager has checked this lead. A sample, a negotiation or the first order can come next." },
   sample_trial: {
     short: "Sample / trial",
     long: "Ask for the sample (product, planned sending date and mode). It stays here for approval and dispatch.",

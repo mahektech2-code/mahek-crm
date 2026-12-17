@@ -116,6 +116,7 @@ export function carriedColumnFor(questionId: string): CarriedColumn | null {
 }
 
 export type ValidationAnswers = {
+  returnForCorrection?: boolean;
   customerId: string;
   reached: boolean;
   productFeedback?: string | null;
@@ -224,6 +225,7 @@ export async function recordValidation(a: ValidationAnswers): Promise<{ ok: bool
       customerId: a.customerId,
       calledAt,
       reached: a.reached,
+      returnForCorrection: a.returnForCorrection || undefined,
       productFeedback: a.productFeedback ?? undefined,
       qualityFeedback: a.qualityFeedback ?? undefined,
       dispatchFeedback: a.dispatchFeedback ?? undefined,

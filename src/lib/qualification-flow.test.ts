@@ -140,7 +140,15 @@ async function makeProspect(ownerId: string | null, over: Partial<typeof custome
   return r;
 }
 
-const verify = (customerId: string) =>
+/* The GST number is checked before a shop lead is verified. */
+const verify = async (customerId: string) => {
+  await db.update(customers).set({ gstVerified: true }).where(eq(customers.id, customerId));
+  const r = await verifyUnchecked(customerId);
+  /* Put back, so the tests of the validation itself start from an unchecked number. */
+  await db.update(customers).set({ gstVerified: false }).where(eq(customers.id, customerId));
+  return r;
+};
+const verifyUnchecked = (customerId: string) =>
   verifyProspect({
     customerId,
     outcome: "verified",
@@ -197,7 +205,7 @@ beforeEach(async () => {
 /* ═══════════════════════════════════════════ A — the Salesman-created lead */
 
 describe("A: a Salesman's lead, from the handset to an open Sample/Trial gate", () => {
-  test("born under his Sales Manager, verified by her, collected by him, GST and review by her", async () => {
+  test("born under his Sales Manager, verified by her, collected by him, GST and review by her", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     /* The org chart names Seema as the Salesman's manager. */
     const [mgr, rep] = await Promise.all(
       [seema.name, salesman.name].map(async (name, i) =>
@@ -281,7 +289,7 @@ describe("B: GST is validated by the Sales Manager, once, against the number it 
     return lead;
   }
 
-  test("correcting the number clears the refusal, and it can be validated and approved", async () => {
+  test("correcting the number clears the refusal, and it can be validated and approved", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await readyForReview();
     asSeema();
     await validateGstin({ customerId: lead.id, valid: false, note: "Wrong." });
@@ -298,7 +306,7 @@ describe("B: GST is validated by the Sales Manager, once, against the number it 
     assert.equal((await reviewLeadQualification({ customerId: lead.id, verdict: "verified" })).ok, true);
   });
 
-  test("changing the number AFTER approval clears the validation and takes the approval away", async () => {
+  test("changing the number AFTER approval clears the validation and takes the approval away", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await readyForReview();
     asSeema();
     assert.equal((await validateGstin({ customerId: lead.id, valid: true })).ok, true);
@@ -363,7 +371,7 @@ describe("C: incomplete and clarification go back to the Salesman, and an edit a
 /* ═════════════════════════════════════ D — the Sales Manager's own lead */
 
 describe("D: a lead the Sales Manager raised herself", () => {
-  test("she verifies; a Salesman is named; he collects; she validates and approves", async () => {
+  test("she verifies; a Salesman is named; he collects; she validates and approves", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     asSeema();
     const made = await captureLead({
       salesType: "direct",
@@ -504,7 +512,7 @@ describe("E: authorization follows the lead's own Sales Manager", () => {
     assert.notEqual(await qualificationApproverRefusalById(salesman, lead.id), null);
   });
 
-  test("the responsible Sales Manager can", async () => {
+  test("the responsible Sales Manager can", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await complete();
     asSeema();
     const r = await reviewLeadQualification({ customerId: lead.id, verdict: "verified" });
@@ -515,7 +523,7 @@ describe("E: authorization follows the lead's own Sales Manager", () => {
 /* ═══════════════════════════════════════ F — verified needs everything */
 
 describe("F: 'verified' needs every answer and a validated number", () => {
-  test("a missing answer is named, and nothing is recorded", async () => {
+  test("a missing answer is named, and nothing is recorded", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await makeProspect(salesman.id);
     asSeema();
     assert.equal((await verify(lead.id)).ok, true);
@@ -628,7 +636,7 @@ describe("H: Ready for Sample / Trial? is asked after the answers are saved", ()
     return lead;
   }
 
-  test("Yes before the Sales Manager has reviewed: the decision is recorded, nothing moves, and it says why", async () => {
+  test("Yes before the Sales Manager has reviewed: the decision is recorded, nothing moves, and it says why", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualified(salesman.id);
     await salesmanAnswersAll(lead.id);
     asSalesman();
@@ -645,7 +653,7 @@ describe("H: Ready for Sample / Trial? is asked after the answers are saved", ()
     assert.equal((a.afterState as Record<string, unknown>).moved, false);
   });
 
-  test("Yes once the review is approved: the lead moves to Sample / Trial, with a transition and an audit row", async () => {
+  test("Yes once the review is approved: the lead moves to Sample / Trial, with a transition and an audit row", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualified(salesman.id);
     await salesmanAnswersAll(lead.id);
     asSeema();
@@ -688,7 +696,7 @@ describe("H: Ready for Sample / Trial? is asked after the answers are saved", ()
     assert.match(String(after.reason), /does not want a sample/);
   });
 
-  test("Skip Sample / Trial by the Salesman: recorded, NOT moved — skipping is the designated Sales Manager's, as before", async () => {
+  test("Skip Sample / Trial by the Salesman: recorded, NOT moved — skipping is the designated Sales Manager's, as before", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualified(salesman.id);
     await salesmanAnswersAll(lead.id);
     asSeema();
@@ -705,7 +713,7 @@ describe("H: Ready for Sample / Trial? is asked after the answers are saved", ()
     assert.equal((a.afterState as Record<string, unknown>).reasonCode, "skip_to_negotiation");
   });
 
-  test("Skip Sample / Trial by the lead's designated Sales Manager: moves straight to Negotiation, with a skipped transition and the reason", async () => {
+  test("Skip Sample / Trial by the lead's designated Sales Manager: moves straight to Negotiation, with a skipped transition and the reason", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualified(salesman.id);
     await salesmanAnswersAll(lead.id);
     asSeema();

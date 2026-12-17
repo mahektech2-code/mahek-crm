@@ -69,6 +69,7 @@ async function makeProspect(over: Partial<typeof customers.$inferInsert>) {
       kind: "lead",
       customerType: "retailer",
       gstin: "27ABCDE1234F1Z5",
+      gstVerified: true,
       leadStage: "prospect",
       leadSalesType: "direct",
       leadSource: "manual",

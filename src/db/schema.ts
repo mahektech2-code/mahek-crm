@@ -2004,6 +2004,8 @@ export const customers = pgTable(
      * record of the position, not a second approval path.
      */
     leadDeliveryTerms: text("lead_delivery_terms"),
+    /** A Prospect that asked to order now. Verification and Accounts approval still apply. */
+    leadFastTrack: boolean("lead_fast_track").notNull().default(false),
     leadAgreedTerms: text("lead_agreed_terms"),
     /**
      * WHY IT IS NOT MOVING — one column for two questions that are the same
@@ -3556,6 +3558,8 @@ export const orders = pgTable(
   "orders",
   {
     id: text("id").primaryKey(),
+    /** What the person taking the order was told about delivering it. */
+    deliveryInstructions: text("delivery_instructions"),
     customerId: text("customer_id")
       .notNull()
       .references(() => customers.id, { onDelete: "cascade" }),
@@ -21437,6 +21441,30 @@ export const errorProblems = pgTable(
     ),
     check("error_problems_pr_state_check", sql`${t.prState} is null or ${t.prState} in ('open','merged','closed')`),
   ],
+);
+
+/**
+ * A negotiation on a lead. Repeatable and append-only: each row is one
+ * conversation about price and terms, before or after a sample, or with none.
+ */
+export const leadNegotiations = pgTable(
+  "lead_negotiations",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    product: text("product").notNull(),
+    offeredPricePaise: bigint("offered_price_paise", { mode: "number" }).notNull(),
+    requestedCredit: text("requested_credit"),
+    deliveryDiscussion: text("delivery_discussion"),
+    objections: text("objections"),
+    outcome: text("outcome").notNull(),
+    nextFollowUp: date("next_follow_up"),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("lead_negotiations_customer_idx").on(t.customerId, t.createdAt)],
 );
 
 /* ---------------------------------------------------------------------------
