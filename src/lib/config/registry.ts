@@ -11,6 +11,7 @@
  * ------------------------------------------------------------------------- */
 
 import { COMPLAINT_CATEGORIES } from "../constants";
+import { DEFAULT_PO_TERMS } from "../erp/engines/po-print";
 import { STAGE_SKIP_REASONS } from "../lead-stage-skip";
 import { DEAD_REASONS } from "../lead-dead";
 import {
@@ -6280,6 +6281,116 @@ export const SETTINGS = [
     default: "",
   },
   {
+    key: "erp.purchase.poCompanyName",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · company name",
+    description:
+      "The company name on the printed purchase order's letterhead and above its signature.",
+    default: "Mahek Marketing India",
+  },
+  {
+    key: "erp.purchase.poCompanyOffice",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · office address",
+    description:
+      "The office address on the printed purchase order's letterhead. Blank: the line is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyFactory",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · factory address",
+    description:
+      "The factory address on the printed purchase order's letterhead. Blank: the line is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyPhone",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · phone",
+    description:
+      "The phone number on the printed purchase order's letterhead. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyEmail",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · email",
+    description:
+      "The email address on the printed purchase order's letterhead. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyWebsite",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · website",
+    description:
+      "The website on the printed purchase order's letterhead. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyGstin",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · company GSTIN",
+    description:
+      "The company's own GSTIN on the printed purchase order. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyMsme",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · MSME details",
+    description:
+      "Printed beside the GSTIN as typed, for example a registration number. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poSignatoryName",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · authorised signatory",
+    description:
+      "The name printed under the blank signature line of a purchase order. Blank: only the designation prints.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poSignatoryTitle",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · signatory designation",
+    description:
+      "The designation printed under the signatory's name on a purchase order. Blank: it is left off.",
+    default: "Authorised Signatory",
+  },
+  {
+    key: "erp.purchase.poTerms",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · terms and conditions",
+    description:
+      "The terms printed on every purchase order, one per line, numbered in order. {delivery_location} becomes the PO's delivery godown and {payment_period} becomes the PO's payment terms. Blank: the terms section is left off.",
+    default: DEFAULT_PO_TERMS,
+  },
+  {
     key: "erp.purchase.poGstPercent",
     type: "integer",
     category: "erp",
@@ -7938,6 +8049,8 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
       return { ok: false, error: `${def.label} must be true or false.` };
     }
     case "text": {
+      /* A nullable text setting can be cleared: blank is its answer, not a missing one. */
+      if (def.nullable && typeof raw === "string" && !raw.trim()) return { ok: true, value: "" };
       if (typeof raw !== "string" || !raw.trim()) {
         return { ok: false, error: `${def.label} must be text.` };
       }
@@ -8903,6 +9016,17 @@ export type Config = {
   "erp.purchase.testWaitingHours": number;
   "erp.purchase.rmStockHideBelow": number;
   "erp.purchase.poWatiTemplate": string;
+  "erp.purchase.poCompanyName": string;
+  "erp.purchase.poCompanyOffice": string;
+  "erp.purchase.poCompanyFactory": string;
+  "erp.purchase.poCompanyPhone": string;
+  "erp.purchase.poCompanyEmail": string;
+  "erp.purchase.poCompanyWebsite": string;
+  "erp.purchase.poCompanyGstin": string;
+  "erp.purchase.poCompanyMsme": string;
+  "erp.purchase.poSignatoryName": string;
+  "erp.purchase.poSignatoryTitle": string;
+  "erp.purchase.poTerms": string;
   "erp.purchase.poGstPercent": number;
   "erp.billRequests.amberMinutes": number;
   "erp.billRequests.redMinutes": number;

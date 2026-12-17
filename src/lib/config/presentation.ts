@@ -127,6 +127,9 @@ export const GROUP_NOTES: Record<string, string> = {
 };
 
 export const PRESENTATION: Record<string, Presentation> = {
+  /* Placed by the ERP's purchase rule; this only asks for the multi-line box. */
+  "erp.purchase.poTerms": { tab: "ERP", group: "Purchase", control: "longtext" },
+
   /* ------------------------------------------------------------ call queue */
   "queue.checkInIntervalDays": {
     tab: "Call queue", group: "When a customer is due a call", unit: "days", impact: "queue",

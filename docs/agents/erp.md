@@ -463,6 +463,8 @@ entered by hand on the register does the same; neither takes a typed supplier
 or item any more. `engines/purchase-flow.ts` is the rule, pure, and
 `screens/purchase-flow.ts` the requirements and the Purchase orders screen. The receipt side stays in `screens/purchase.ts`.
 
+**The printed PO and the shared PO are two documents.** `/erp/po/<id>` (Print PO) is the letterhead with terms and a signature space; `lib/erp/po-pdf.ts` draws what Share… and `/po/<token>` send the vendor. A change to one does not change the other. Company details, signatory and terms on the print are `erp.purchase.po*` settings, and a blank one is not printed.
+
 **THE PO COMES BY THE ITEM'S PURCHASE RULE, AND NOTHING IS APPROVED — a
 reversal (Oct 2026).** The flow is now Requirement → Purchase method → PO
 number → Receipt (the blind count left it in Nov 2026, below); the vendor /
