@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { RowMenu } from "@/components/ui/overlays";
 import { Button, Card, cx, Td, Th, Tr } from "@/components/ui/primitives";
-import { callDue, daysBetween, runningLate, shortDay, STAGE_SHORT, type Stage } from "@/lib/erp/engines/logistics";
+import { callDue, daysBetween, runningLate, STAGE_SHORT, type Stage } from "@/lib/erp/engines/logistics";
 import { transporterKey } from "@/lib/erp/engines/transporter-calls";
 import type { Consignment } from "@/lib/erp/logistics";
 import { stampDate } from "@/lib/format";
 import { Badge } from "../../_ui/badge";
 import { Icon } from "../../_ui/icons";
 import { LinkButton, SubTitle } from "../../_ui/look";
-import { BillRef, DuePill, lrLabel, plural, sumPackages } from "./common";
+import { BillRef, ExpectedDay, DuePill, lrLabel, plural, sumPackages } from "./common";
 
 /* ---------------------------------------------------------------------------
  * ON THE ROAD, BY TRANSPORTER — one section per company, because one call to
@@ -31,7 +31,6 @@ type Act = "update" | "issue" | "solved" | "editLr" | "delivered" | "deliveredBy
 export function ByTransporter({
   groups,
   today,
-  lateAfterDays,
   canWrite,
   pending,
   onCall,
@@ -39,13 +38,12 @@ export function ByTransporter({
 }: {
   groups: LrGroup[];
   today: string;
-  lateAfterDays: number;
   canWrite: boolean;
   pending: boolean;
   onCall: (transporter: string, groups: LrGroup[]) => void;
   onAct: (kind: Act, bills: Consignment[]) => void;
 }) {
-  const isLate = (g: LrGroup) => g.bills.some((c) => runningLate({ expectedDeliveryOn: c.expectedDeliveryOn, billDate: c.billDate, materialStage: c.stage }, today, lateAfterDays));
+  const isLate = (g: LrGroup) => g.bills.some((c) => runningLate(c, today));
   const isDue = (g: LrGroup) => g.bills.some((c) => callDue({ reminderDate: c.nextCallOn, materialStage: c.stage }, today));
   const hasIssue = (g: LrGroup) => g.bills.some((c) => c.issue);
 
@@ -134,9 +132,13 @@ export function ByTransporter({
                   <thead>
                     <Tr>
                       <Th>{t.own ? "Vehicle" : "LR"}</Th>
+                      <Th>Invoice date</Th>
                       <Th>Party · bills</Th>
                       <Th>Where it is</Th>
                       <Th>Stage</Th>
+                      <Th>
+                        <span className="block w-[68px] whitespace-normal">Avg. Delivery Days</span>
+                      </Th>
                       <Th>Expected</Th>
                       <Th>Next call</Th>
                       <Th align="right">
@@ -151,6 +153,8 @@ export function ByTransporter({
                       const late = isLate(g);
                       const since = c.lrDate ?? c.billDate;
                       const parties = [...new Set(g.bills.map((b) => b.party))];
+                      /* One LR can carry bills invoiced on different days; each day is shown once. */
+                      const invoiced = [...new Set(g.bills.map((b) => b.invoiceDate).filter((d): d is string => !!d))].sort();
                       const where = c.currentCity ?? c.dispatchedFrom;
                       return (
                         <Tr key={g.key}>
@@ -159,10 +163,23 @@ export function ByTransporter({
                             <div className="text-2xs text-muted">{since ? `${daysBetween(since, today)} d on the road` : ""}</div>
                           </Td>
                           <Td className="align-top">
-                            <div className="max-w-[260px] truncate font-medium text-ink" title={parties.join(", ")}>
+                            {invoiced.length ? (
+                              <div className="flex flex-col items-start gap-1">
+                                {invoiced.map((d) => (
+                                  <span key={d} className="whitespace-nowrap rounded-control border border-line bg-surface px-2 py-1 text-meta tabular-nums text-ink">
+                                    {d.split("-").reverse().join("-")}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              "—"
+                            )}
+                          </Td>
+                          <Td className="align-top">
+                            <div className="max-w-[178px] truncate font-medium text-ink" title={parties.join(", ")}>
                               {parties.join(", ")}
                             </div>
-                            <div className="text-meta text-muted">
+                            <div className="max-w-[178px] whitespace-normal text-meta text-muted">
                               {g.bills.map((b, i) => (
                                 <span key={b.id}>
                                   {i ? ", " : ""}
@@ -180,7 +197,12 @@ export function ByTransporter({
                           <Td className="align-top">
                             <Badge label={STAGE_SHORT[c.stage as Stage] ?? c.stage} tone={c.stage === "Out for Delivery" || c.stage === "Ready for Pickup" ? "success" : c.stage === "Reached Destination Area" ? "brand" : "neutral"} />
                           </Td>
-                          <Td className={cx("align-top whitespace-nowrap", late ? "font-semibold text-danger" : "text-body")}>{c.expectedDeliveryOn ? shortDay(c.expectedDeliveryOn) : "—"}</Td>
+                          <Td className="align-top">
+                            {c.avgDeliveryDays != null ? <span className="text-body">{Math.ceil(c.avgDeliveryDays)} {Math.ceil(c.avgDeliveryDays) === 1 ? "Day" : "Days"}</span> : <span className="text-muted">{c.estimateBasis ? "Insufficient Data" : "—"}</span>}
+                          </Td>
+                          <Td className={cx("align-top whitespace-nowrap", late ? "font-semibold text-danger" : "text-body")}>
+                            <ExpectedDay c={c} />
+                          </Td>
                           <Td className="align-top">
                             <DuePill day={c.nextCallOn} today={today} />
                           </Td>

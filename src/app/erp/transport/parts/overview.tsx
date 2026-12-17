@@ -7,6 +7,7 @@ import { Card, cx, buttonClass, Input } from "@/components/ui/primitives";
 import { Badge } from "../../_ui/badge";
 import { gridHeadClass, LinkButton, SubTitle } from "../../_ui/look";
 import { erpLogisticsReopen } from "@/lib/actions/erp-logistics";
+import { suspiciousDates } from "@/lib/erp/engines/delivery-estimate";
 import { AT_TRANSPORT_STUCK_DAYS, atTransportDay, callDue, daysBetween, runningLate, shortDay } from "@/lib/erp/engines/logistics";
 import type { Consignment } from "@/lib/erp/logistics";
 import { BillRef, byLr, CallLink, DuePill, Empty, plural, ReasonDialog, StageStrip, sumPackages, useAct, lrLabel } from "./common";
@@ -24,13 +25,11 @@ export function Overview({
   lrsWaiting,
   messagesWaiting,
   today,
-  lateAfterDays,
 }: {
   rows: Consignment[];
   lrsWaiting: number;
   messagesWaiting: number;
   today: string;
-  lateAfterDays: number;
 }) {
   const toT = rows.filter((c) => c.phase === "toTransport");
   const lrP = rows.filter((c) => c.phase === "lrPending");
@@ -39,7 +38,7 @@ export function Overview({
   const doneWeek = rows.filter((c) => c.phase === "delivered" && c.deliveredOn && daysBetween(c.deliveredOn, today) < 7);
   const calls = roadGroups.filter((g) => g.bills.some((c) => callDue({ reminderDate: c.nextCallOn, materialStage: c.stage }, today)));
   const issues = roadGroups.filter((g) => g.bills.some((c) => c.issue));
-  const late = roadGroups.filter((g) => !g.bills.some((c) => c.issue) && g.bills.some((c) => runningLate({ expectedDeliveryOn: c.expectedDeliveryOn, billDate: c.billDate, materialStage: c.stage }, today, lateAfterDays)));
+  const late = roadGroups.filter((g) => !g.bills.some((c) => c.issue) && g.bills.some((c) => runningLate(c, today)));
   const stuck = lrP.filter((c) => c.atTransportAt && daysBetween(atTransportDay(c.atTransportAt), today) >= AT_TRANSPORT_STUCK_DAYS);
   /* The PRD asks for the vehicle at dispatch; a recent bill without one cannot go on a trip or carry its share of the transport cost. */
   const noVehicle = rows.filter((c) => c.phase !== "delivered" && !c.vehicleNo && c.billDate && daysBetween(c.billDate, today) <= 3);
@@ -108,7 +107,7 @@ export function Overview({
             <div className="text-meta text-muted">What is not moving as it should.</div>
           </div>
           <Attention label="Problems on the road" tone="danger" href={erpLink("trackLr", { filter: "issue" })} items={issues.map((g) => ({ key: g.key, main: `${lrLabel(g.bills[0].lrNo)} · ${g.bills[0].party}`, sub: `${g.bills.find((b) => b.issue)?.issue}${g.bills.find((b) => b.issue)?.issueNote ? ` — ${g.bills.find((b) => b.issue)?.issueNote}` : ""}` }))} />
-          <Attention label="Running late" tone="warn" href={erpLink("trackLr", { filter: "late" })} items={late.map((g) => ({ key: g.key, main: `${lrLabel(g.bills[0].lrNo)} · ${g.bills[0].party}`, sub: g.bills[0].expectedDeliveryOn ? `Expected ${shortDay(g.bills[0].expectedDeliveryOn)}` : `${daysBetween(g.bills[0].billDate ?? today, today)} days since dispatch` }))} />
+          <Attention label="Running late" tone="warn" href={erpLink("trackLr", { filter: "late" })} items={late.map((g) => ({ key: g.key, main: `${lrLabel(g.bills[0].lrNo)} · ${g.bills[0].party}`, sub: `Expected ${shortDay(g.bills[0].expectedOn!)}` }))} />
           <Attention label={`At the transporter ${AT_TRANSPORT_STUCK_DAYS}+ days with no LR`} tone="warn" href={erpLink("pendingLr")} items={stuck.map((c) => ({ key: c.id, main: `${c.billNo ?? `Order ${c.orderNo}`} · ${c.party}`, sub: `${c.transporter ?? "—"} since ${shortDay(atTransportDay(c.atTransportAt!))}` }))} />
           <Attention
             label="Left in the last 3 days with no vehicle recorded"
@@ -144,7 +143,7 @@ function Attention({ label, tone, href, items }: { label: string; tone: "danger"
 }
 
 /** Closed in the last weeks: how long each took, who signed, and the way back for a mistake. */
-export function Delivered({ rows, canWrite }: { rows: Consignment[]; canWrite: boolean }) {
+export function Delivered({ rows, canWrite, maxDays }: { rows: Consignment[]; canWrite: boolean; maxDays: number }) {
   const { pending } = useAct();
   const [reopen, setReopen] = useState<Consignment | null>(null);
   /* The reason is asked first, then what reopening touches, with the order number typed. */
@@ -187,7 +186,10 @@ export function Delivered({ rows, canWrite }: { rows: Consignment[]; canWrite: b
           shown.map((c) => (
             <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_76px_76px_44px_minmax(0,1fr)_64px] items-center gap-3 border-b border-divider px-4 py-2 text-sm last:border-0">
               <BillRef c={c} />
-              <span className="truncate">{c.party}</span>
+              <span className="min-w-0">
+                <span className="block truncate">{c.party}</span>
+                {suspiciousDates(c, maxDays) ? <span className="block text-2xs font-medium text-warn-ink">{suspiciousDates(c, maxDays)}</span> : null}
+              </span>
               <span className="truncate font-mono text-meta">{c.lrNo ?? "—"}</span>
               <span className="truncate text-meta">{c.transporter ?? "—"}</span>
               <span className="text-meta">{c.billDate ? shortDay(c.billDate) : "—"}</span>

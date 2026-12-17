@@ -265,6 +265,37 @@ describe("customer order tracking", () => {
     assert.equal(await T.consignmentLinkRetired(tr.trackToken!), true);
   });
 
+  test("the order's link and the LR message carry the calculated expected day, with nothing typed", async () => {
+    const ctx = await as(admin);
+    /* One past delivery to this shop by VRL that took four days. */
+    const past = id("lr");
+    await db.execute(sql`insert into erp_lrs (id, lr_no, lr_date, transporter, status) values (${past}, ${`PAST-${tag}`}, ${addDays(TODAY, -60)}::date, 'VRL', 'assigned')`);
+    await db.execute(sql`insert into erp_transports (id, order_no, billing_customer_id, lr_id, lr_no, transporter, material_stage, delivered_on) values (${id("etr")}, 987654, 'cus_shree', ${past}, ${`PAST-${tag}`}, 'VRL', 'Close - Received to Party', ${addDays(TODAY, -56)}::date)`);
+
+    const o = await takeOrder(5);
+    await clearGates(o.orderNo);
+    assert.ok((await mod("orders").actions!.ready(ctx, o.id, {})).ok);
+    assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG7BH", qty: "5" }, [], o.id)).ok);
+    const [pdf] = await db.insert(attachments).values({ id: id("att"), filename: "MMI-5.pdf", storedRef: `pg:${tag}5`, contentType: "application/pdf", sizeBytes: 10, status: "available", uploadedById: admin.id }).returning();
+    assert.ok((await billIt(ctx, [o.id], { invoiceNo: `MMI/${tag}/5`, invoiceDate: TODAY, invoiceFile: pdf.id })).ok);
+    assert.ok((await mod("orders").actions!.approveInvoice(ctx, o.id, {})).ok);
+    assert.ok((await mod("orderDetails").actions!.verify(ctx, o.id, { date: TODAY })).ok);
+    const [tr] = await db.select().from(erpTransports).where(eq(erpTransports.orderNo, o.orderNo));
+    assert.ok((await L.markAtTransport(ctx, [tr.id])).ok);
+    const up = await L.uploadLrs(ctx, [{ lrNo: `LRAUTO-${tag}`, lrDate: TODAY, transporter: "VRL", destination: "Pune", packages: 5 }]);
+    assert.ok(up.ok);
+    assert.ok((await L.attachLr(ctx, up.data.ids[0], [tr.id])).ok);
+
+    const t = await tokenOf(o.orderNo);
+    assert.equal((await T.publicOrderTracking(t.token))!.expectedOn, addDays(TODAY, 4));
+    const lrMessage = (await db.select().from(erpTransportMessages).where(sql`${tr.id} = any(${erpTransportMessages.transportIds}) and ${erpTransportMessages.kind} = 'lr'`))[0];
+    assert.match(lrMessage?.body ?? "", /Expected delivery: /);
+
+    /* A delay is reported: the calculated day is no longer something to promise. */
+    assert.ok((await L.raiseIssue(ctx, [tr.id], { issue: "Delayed", notify: false })).ok);
+    assert.equal((await T.publicOrderTracking(t.token))!.expectedOn, null);
+  });
+
   test("a delivery party that is not the billing party gets its own link, which never shows the invoice", async () => {
     const o = await takeOrder(6, { delivery: "Ganesh Hardware" });
     await clearGates(o.orderNo);

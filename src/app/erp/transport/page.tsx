@@ -5,7 +5,7 @@ import { erpHref, erpScreenBySlug } from "@/lib/erp/registry";
 import { screenModule } from "@/lib/erp/screens";
 import { getConfig } from "@/lib/config/store";
 import { refValues } from "@/lib/erp/refs";
-import { consignments, lrUploadKit, messages, placeOptions, reachRequests, routeSuggestions, transporters, uploadedLrs } from "@/lib/erp/logistics";
+import { consignments, freezeDeliveryEstimates, lrUploadKit, messages, placeOptions, reachRequests, routeSuggestions, transporters, uploadedLrs } from "@/lib/erp/logistics";
 import { today as businessToday } from "@/lib/erp/screens/common";
 import { syncDispatchedTransports } from "@/lib/erp/screens/sales";
 import { ListScreen, ListTabs } from "../_ui/list-screen";
@@ -106,7 +106,7 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
   const cfg = await getConfig();
   /* Anything dispatch-verified that is on no consignment is handed over before the board is read. */
   await syncDispatchedTransports(ctx.actor.id, cfg["erp.logistics.syncDays"]).catch(() => 0);
-  const [all, lrs, outbox, dir, kit] = await Promise.all([
+  const [read, lrs, outbox, dir, kit] = await Promise.all([
     consignments(),
     /* The desk compares each copy with the ones attached lately, so it reads those too. */
     view === "pendingLr" ? uploadedLrs({ status: "all", recentDays: 120 }) : view === "transport" ? uploadedLrs() : view === "trackLr" ? uploadedLrs({ kind: "signed_copy" }) : Promise.resolve([]),
@@ -114,6 +114,10 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
     view === "transporters" || view === "pendingLr" || view === "freight" || view === "trackLr" ? transporters() : Promise.resolve([]),
     canWrite ? lrUploadKit() : Promise.resolve(null),
   ]);
+  /* Anything on the road with no estimate for its present facts gets one — which is also the backfill. */
+  const froze = canWrite ? await freezeDeliveryEstimates(read).catch((e) => (console.error("delivery estimates", e), 0)) : 0;
+  /* Read again when anything was frozen: the expected day is one answer per LR, worked out in the read. */
+  const all = froze ? await consignments() : read;
   const [tree, labels] = view === "transporters" ? await Promise.all([placeOptions(), refValues("consignmentLabel")]) : [[], []];
   const freight = view === "freight" ? await freightData(one, today) : null;
   const suggestions = view === "trackLr" ? await routeSuggestions() : null;
@@ -141,7 +145,7 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
         </div>
       ) : null}
 
-      {view === "transport" ? <Overview rows={rows} lrsWaiting={lrs.filter((l) => l.status === "unassigned" && l.kind === "lr").length} messagesWaiting={waitingMessages} today={today} lateAfterDays={cfg["erp.logistics.lateAfterDays"]} /> : null}
+      {view === "transport" ? <Overview rows={rows} lrsWaiting={lrs.filter((l) => l.status === "unassigned" && l.kind === "lr").length} messagesWaiting={waitingMessages} today={today} /> : null}
       {view === "toTransport" ? <ToTransport rows={rows.filter((c) => c.phase === "toTransport")} asks={asks} today={today} canWrite={canWrite} /> : null}
       {view === "pendingLr" ? (
         <DocumentsDesk
@@ -166,7 +170,6 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
           rows={rows.filter((c) => c.phase === "onRoad")}
           today={today}
           callEveryDays={cfg["erp.logistics.callEveryDays"]}
-          lateAfterDays={cfg["erp.logistics.lateAfterDays"]}
           notifyOn={cfg["erp.logistics.notifyCustomers"]}
           canWrite={canWrite}
           suggestions={suggestions}
@@ -177,7 +180,7 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
           initialBy={one("by") === "transporter" ? "transporter" : "lr"}
         />
       ) : null}
-      {view === "delivered" ? <Delivered rows={rows.filter((c) => c.phase === "delivered")} canWrite={canWrite} /> : null}
+      {view === "delivered" ? <Delivered rows={rows.filter((c) => c.phase === "delivered")} canWrite={canWrite} maxDays={cfg["erp.logistics.avgDeliveryMaxDays"]} /> : null}
       {view === "lrMessages" ? <Messages rows={outbox} canWrite={canWrite} wati={cfg["erp.logistics.watiTemplate"].trim() || null} /> : null}
       {freight ? (
         <FreightDesk

@@ -1,7 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { listedTransporter } from "./engines/lr-read";
+import { listedTransporter, transporterKey } from "./engines/lr-read";
 
 /* ---------------------------------------------------------------------------
  * A TRANSPORTER'S NAME IS A JOIN KEY, so renaming one is not a one-row edit.
@@ -75,6 +75,20 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /** Rewrite every carried spelling of `from` to exactly `to`. Returns rows changed per kind. */
 export async function rewriteName(tx: Tx, from: string, to: string): Promise<Record<string, number>> {
   const changed: Record<string, number> = {};
+  /*
+   * A consignment's frozen delivery estimate remembers which transporter it was
+   * worked out for (`estimate_basis`, second part). A new spelling is not a new
+   * transporter, so the memory is renamed with the records — otherwise every one
+   * of them on the road would read as reassigned and be calculated again. Done
+   * first, while the bills and LRs still carry the old name to be found by.
+   */
+  await tx.execute(sql`
+    update erp_transports t
+       set estimate_basis = split_part(t.estimate_basis, '|', 1) || '|' || ${transporterKey(to)} || '|' || split_part(t.estimate_basis, '|', 3) || '|' || split_part(t.estimate_basis, '|', 4)
+     where t.estimate_basis is not null
+       and split_part(t.estimate_basis, '|', 2) = ${transporterKey(from)}
+       and lower(btrim(coalesce(t.transporter, (select l.transporter from erp_lrs l where l.id = t.lr_id)))) = ${from.trim().toLowerCase()}
+  `);
   for (const use of NAME_USES) {
     const rows = (await tx.execute(
       sql`update ${sql.raw(use.table)} set ${sql.raw(use.column)} = ${to} where ${matches(use, from)} and ${sql.raw(use.column)} is distinct from ${to} returning 1`,

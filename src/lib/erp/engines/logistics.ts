@@ -214,11 +214,29 @@ export function callDue(t: { reminderDate: string | null; materialStage: string 
   return !!t.reminderDate && t.reminderDate <= today && t.materialStage !== CLOSED;
 }
 
-/** On the road longer than anybody expected: past its expected day, or older than the limit with none. */
-export function runningLate(t: { expectedDeliveryOn: string | null; billDate: string | null; materialStage: string }, today: string, lateAfterDays: number): boolean {
-  if (t.materialStage === CLOSED) return false;
-  if (t.expectedDeliveryOn) return t.expectedDeliveryOn < today;
-  return !!t.billDate && daysBetween(t.billDate, today) > lateAfterDays;
+/**
+ * Running late is the day after the expected day, and nothing else. `expectedOn`
+ * is the LR's one effective day (see `consignments`), the same field every
+ * screen prints and `deliveryStatus` reads — so nothing is called late beside a
+ * blank Expected, and two bills on one LR cannot answer differently.
+ */
+export function runningLate(t: { expectedOn: string | null; stage: string }, today: string): boolean {
+  return t.stage !== CLOSED && t.expectedOn != null && t.expectedOn < today;
+}
+
+/**
+ * The expected day a CUSTOMER is told — on WhatsApp, on the LR's tracking link
+ * and on the order's. Never a day that has passed, whoever it came from: nobody
+ * can correct one now that the day is not typed. A day a person entered before
+ * typing was removed is otherwise told as it was. The calculated one is also
+ * held back while a problem is open, once the goods are out for delivery (they
+ * arrive today, whatever the average says) and once they wait to be collected.
+ */
+export function customerExpectedDay(t: { typed: string | null; calculated: string | null; issue: string | null; stage: string }, today: string): string | null {
+  if (t.stage === CLOSED) return null;
+  if (t.typed) return t.typed < today ? null : t.typed;
+  if (!t.calculated || t.calculated < today || t.issue || t.stage === "Out for Delivery" || t.stage === "Ready for Pickup") return null;
+  return t.calculated;
 }
 
 /* ------------------------------------------------- what is pending */

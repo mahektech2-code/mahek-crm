@@ -167,6 +167,8 @@ type TransportRow = TransportFacts & {
   signedCopyFileId: string | null;
   transporter: string | null;
   expectedOn: string | null;
+  /** A day a person entered; the one that may still be shown beside an open delay. */
+  typedExpectedOn: string | null;
   deliveredOn: string | null;
   receivedBy: string | null;
   billingId: string;
@@ -183,7 +185,7 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
   const rows = (await db.execute(sql`
     select t.id, t.order_no as "orderNo", t.material_stage as stage, t.at_transport_at as "atTransportAt", t.lr_no as "lrNo",
            l.lr_date::text as "lrDate", l.file_id as "lrFileId", l.assigned_at as "lrAttachedAt", coalesce(t.transporter, l.transporter) as transporter,
-           t.expected_delivery_on::text as "expectedOn", t.delivered_on::text as "deliveredOn", t.received_by as "receivedBy",
+           t.delivered_on::text as "deliveredOn", t.received_by as "receivedBy",
            t.billing_customer_id as "billingId", sc.file_id as "signedCopyFileId",
            coalesce(t.destination, l.destination) as destination, t.pickup_point as "pickupPoint", t.pickup_contact as "pickupContact",
            coalesce((select json_agg(json_build_object('kind', e.kind, 'city', e.city, 'at', e.at) order by e.at)
@@ -197,6 +199,9 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
      where t.order_no in ${[...new Set(orderNos)]}
      order by t.created_at
   `)) as unknown as Row[];
+  /* The expected day is Logistics' answer for the LR, the same one its messages and its own tracking link give. */
+  const { consignments } = await import("./logistics");
+  const dates = new Map((rows.length ? await consignments({ ids: rows.map((r) => String(r.id)) }) : []).map((c) => [c.id, c]));
   for (const r of rows) {
     const no = Number(r.orderNo);
     const stage = String(r.stage);
@@ -219,7 +224,8 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
         signedCopyFileId: str(r.signedCopyFileId),
         ownVehicle: deliversDirect(str(r.transporter), direct),
         transporter: str(r.transporter),
-        expectedOn: str(r.expectedOn),
+        expectedOn: dates.get(String(r.id))?.customerExpectedOn ?? null,
+        typedExpectedOn: dates.get(String(r.id))?.typedExpectedOn ?? null,
         deliveredOn: str(r.deliveredOn),
         receivedBy: str(r.receivedBy),
         billingId: String(r.billingId),
@@ -725,7 +731,7 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string): Pr
     deliverTo: [o.deliveryName, o.deliveryCity].filter(Boolean).join(", "),
     billingParty: o.billingName,
     status: { label: journey.currentLabel, current: journey.current, lastUpdated: journey.lastUpdated, delivered },
-    expectedOn: dispatched && !delivered ? (hold?.revisedDeliveryOn ?? latest?.expectedOn ?? null) : null,
+    expectedOn: dispatched && !delivered ? (hold ? (hold.revisedDeliveryOn ?? latest?.typedExpectedOn ?? null) : (latest?.expectedOn ?? null)) : null,
     deliveredOn: delivered ? (latest?.deliveredOn ?? null) : null,
     receivedBy: delivered ? (latest?.receivedBy ?? null) : null,
     transporter: dispatched ? (latest?.transporter ?? null) : null,
