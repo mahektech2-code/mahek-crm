@@ -663,9 +663,9 @@ export function CostCalculatorDesk({ options, initial, bands, history: initialHi
                 })}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
-                <label style={{ ...label, display: "flex", alignItems: "center", gap: 8, flex: "1 1 260px" }}>
+                <label style={{ ...label, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, flex: "1 1 260px", minWidth: 0 }}>
                   Add a raw material
-                  <select value="" onChange={(e) => addMaterial(e.target.value)} style={{ flex: 1, minWidth: 0, height: 40, padding: "0 10px", border: `1px dashed ${C.faint}`, borderRadius: 8, background: C.white, fontSize: 13, color: C.body }}>
+                  <select value="" onChange={(e) => addMaterial(e.target.value)} style={{ flex: "1 1 180px", minWidth: 0, maxWidth: "100%", height: 40, padding: "0 10px", border: `1px dashed ${C.faint}`, borderRadius: 8, background: C.white, fontSize: 13, color: C.body }}>
                     <option value="">Pick from the Raw Material master…</option>
                     {d.materials
                       .filter((m) => !d.lines.some((l) => l.materialId === m.materialId))
