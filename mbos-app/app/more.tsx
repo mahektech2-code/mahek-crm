@@ -15,11 +15,12 @@ import { openLeadCount } from '../src/data/leads';
 import { pendingCount, queueCounts } from '../src/sync/queue';
 import { savedMaps } from '../src/data/offline-maps';
 import { bookMoney } from '../src/data/customer-account';
-import { isoDate, plural } from '../src/lib/format';
+import { dmy, isoDate, monthName, plural } from '../src/lib/format';
 import { Pop, Stagger } from '../src/components/ui/motion';
 import { useTicker } from '../src/components/ui/use-ticker';
 import { menuHidden, useRemote } from '../src/data/remote';
 import { RemoteBanners } from '../src/components/remote/RemoteBanners';
+import { cachedMyHr, loadMyHr, type MyHr } from '../src/data/my-hr';
 
 /**
  * Everything the four tabs do not carry.
@@ -70,6 +71,10 @@ const G: Record<string, GlyphShape[]> = {
   setup: [{ r: [7, 3, 10, 18, 2] }, { p: 'M11 18h2' }],
   rejections: [{ c: [12, 12, 8] }, { p: 'M6.5 6.5l11 11' }],
   signOut: [{ p: 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9' }],
+  star: [{ p: 'M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z' }],
+  payslip: [{ p: 'M3 7h18v12H3zM3 11h18M7 15h3' }],
+  rupee: [{ p: 'M12 3v18M17 7H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6' }],
+  chat: [{ p: 'M4 5h16v11H8l-4 4z' }],
 };
 const CHEV: GlyphShape[] = [{ p: 'M9 5l7 7-7 7' }];
 
@@ -167,20 +172,17 @@ function groupsFor(n: Counts): { label: string; grid: boolean; items: Item[] }[]
       ],
     },
     {
-      /* Version 3 calls the whole tab "Me", so the group about his own days
-         and pay is named for what is in it. */
-      label: 'My days & pay',
+      /* What "My days & pay" drew before the HR redesign and the canvas does
+         not: the day's travel and its expenses ledger, the allowance policy
+         and performance. Kept here so none of them became unreachable. */
+      label: 'Travel & work',
       grid: true,
       items: [
-        { label: 'Attendance', badge: '', route: 'attendance', glyph: G.attendance, ink: C.success },
-        { label: 'Leave', badge: '', route: 'leave', glyph: G.leave, ink: C.primary },
-        { label: 'Holidays', badge: '', route: 'holidays', glyph: G.holidays, ink: C.warnInk },
-        { label: 'My home', badge: '', route: 'home-pin', glyph: G.homePin, ink: C.primary },
-        { label: 'Salary', badge: '', route: 'salary', glyph: G.salary, ink: C.success },
         { label: 'Today’s travel', badge: n.legsToday ? String(n.legsToday) : '', route: 'travel', glyph: G.travel, ink: C.body },
-        { label: 'Expenses', badge: n.pendingExpenses ? n.pendingExpenses + ' pending' : '', route: 'expenses', glyph: G.expenses, ink: C.primary },
+        { label: 'Expenses ledger', badge: n.pendingExpenses ? n.pendingExpenses + ' pending' : '', route: 'expenses', glyph: G.expenses, ink: C.primary },
         { label: 'What you are allowed', badge: '', route: 'policy', glyph: G.policy, ink: C.success },
         { label: 'Performance', badge: '', route: 'performance', glyph: G.performance, ink: C.primary },
+        { label: 'My home', badge: '', route: 'home-pin', glyph: G.homePin, ink: C.primary },
       ],
     },
     {
@@ -237,6 +239,21 @@ export default function MoreScreen() {
   const askSignOut = useSignOut();
 
   const [counts, setCounts] = React.useState<Counts>(EMPTY);
+  /* His HR answer, read online while the tab is open; the last answer stands
+     in without signal, and before the first one the tiles simply say what
+     they open. */
+  const [hr, setHr] = React.useState<MyHr | null>(cachedMyHr());
+  useFocusEffect(
+    React.useCallback(() => {
+      let live = true;
+      void loadMyHr().then((r) => {
+        if (live && r.me) setHr(r.me);
+      });
+      return () => {
+        live = false;
+      };
+    }, []),
+  );
 
   /* Read here rather than inside the callback below, which held an empty
      dependency array — so a focus that landed before the session was restored
@@ -337,10 +354,38 @@ export default function MoreScreen() {
       <View style={{ marginBottom: 22 }}>
         <RemoteBanners screen="more" nowMs={nowMs} />
       </View>
+      {hr && !hr.nominee ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add your nominee"
+          onPress={() => router.push('/my-record?from=more')}
+          style={({ pressed }) => ({
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            paddingVertical: 12,
+            paddingHorizontal: 14,
+            borderRadius: 16,
+            backgroundColor: C.dangerBg,
+            borderWidth: 1,
+            borderColor: '#F3C7C4',
+            marginBottom: 22,
+            opacity: pressed ? 0.8 : 1,
+          })}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.danger }} />
+          <Text style={{ flex: 1, fontSize: 13.5, lineHeight: 19, color: C.ink }}>
+            <Text style={weight(700)}>Add your nominee. </Text>
+            <Text style={{ color: C.body }}>HR can’t finish your PF without it.</Text>
+          </Text>
+          <Glyph shapes={CHEV} size={18} color={C.danger} />
+        </Pressable>
+      ) : null}
       {/* The GROUPS settle in one after another, not the tiles: thirty tiles
           cascading down a menu is a wait, and four groups is a glance. */}
       {GROUPS.map((g, gi) => (
-        <Stagger key={g.label} index={gi} style={{ marginBottom: 22 }}>
+        <React.Fragment key={g.label}>
+        {gi === 1 ? <HrBlock hr={hr} /> : null}
+        <Stagger index={gi} style={{ marginBottom: 22 }}>
           <Text accessibilityRole="header" style={[{ fontSize: 15, lineHeight: 20, color: C.ink }, weight(700)]}>
             {g.label}
           </Text>
@@ -362,6 +407,7 @@ export default function MoreScreen() {
             </View>
           )}
         </Stagger>
+        </React.Fragment>
       ))}
     </AppFrame>
   );
@@ -443,6 +489,208 @@ function ListRow({ item, first, onPress }: { item: Item; first: boolean; onPress
         </Pop>
       ) : null}
       {signOut ? null : <Glyph shapes={CHEV} size={16} color={C.faint} />}
+    </Pressable>
+  );
+}
+
+/* ===================================================================== HR
+
+   The canvas's "Me › My days & pay": six tiles, each with what is true about
+   it right now, then the record and a way to reach HR. Every line comes from
+   HRMS's own answer (`myHr`); before it arrives a tile says what it opens. */
+
+type HrTileSpec = {
+  label: string;
+  route: string;
+  glyph: GlyphShape[];
+  ink: string;
+  bg: string;
+  sub?: string;
+  tag?: { text: string; tone: 'danger' | 'warn' | 'ok' };
+};
+
+const MONTH_SHORT = (month: string) => monthName(Number(month.slice(5, 7)) - 1).slice(0, 3);
+
+function advanceTag(status: string): string {
+  if (status === 'Requested') return 'HR checking';
+  if (status === 'Verified') return 'With owner';
+  if (status === 'Approved') return 'Being paid';
+  return status;
+}
+
+function HrBlock({ hr }: { hr: MyHr | null }) {
+  const nextHoliday = hr?.comingUp?.find((c) => c.kind === 'holiday') ?? null;
+  const missing = hr?.gaps.length ?? 0;
+  const tiles: HrTileSpec[] = [
+    {
+      label: 'Attendance',
+      route: 'attendance',
+      glyph: G.attendance,
+      ink: C.success,
+      bg: C.successBg,
+      ...(hr && hr.openDays ? { tag: { text: hr.openDays + ' to fix', tone: 'danger' as const } } : { sub: 'This month' }),
+    },
+    {
+      label: 'Leave',
+      route: 'leave',
+      glyph: G.leave,
+      ink: C.primary,
+      bg: C.primaryTint,
+      ...(hr?.leave?.waiting ? { tag: { text: hr.leave.waiting + ' waiting', tone: 'warn' as const } } : { sub: 'Ask · track' }),
+    },
+    { label: 'Holidays', route: 'holidays', glyph: G.star, ink: C.warnInk, bg: C.warnBg, sub: nextHoliday ? 'Next ' + dmy(nextHoliday.date) : 'This year' },
+    {
+      label: 'Payslips',
+      route: 'salary',
+      glyph: G.payslip,
+      ink: C.success,
+      bg: C.successBg,
+      sub: hr?.payslip ? MONTH_SHORT(hr.payslip.month) + ' ready' : 'Your pay',
+    },
+    {
+      label: 'Advance',
+      route: 'advance',
+      glyph: G.rupee,
+      ink: C.primary,
+      bg: C.primaryTint,
+      ...(hr?.advanceOpen ? { tag: { text: advanceTag(hr.advanceOpen.status), tone: 'warn' as const } } : { sub: 'Ask · no interest' }),
+    },
+    {
+      label: 'Expenses',
+      route: 'claim',
+      glyph: G.expenses,
+      ink: C.primary,
+      bg: C.primaryTint,
+      ...(hr?.claimsWaiting ? { sub: hr.claimsWaiting + ' with HR' } : { sub: 'Claim a bill' }),
+    },
+  ];
+  const things = (hr?.assets ?? []).map((a) => a.name);
+  return (
+    <>
+      <View style={{ marginBottom: 22 }}>
+        <Text accessibilityRole="header" style={[{ fontSize: 15, lineHeight: 20, color: C.ink }, weight(700)]}>
+          My days & pay
+        </Text>
+        <View style={{ gap: 8, marginTop: 10 }}>
+          {[tiles.slice(0, 3), tiles.slice(3, 6)].map((row, ri) => (
+            <View key={ri} style={{ flexDirection: 'row', gap: 8 }}>
+              {row.map((t) => (
+                <HrTile key={t.label} t={t} />
+              ))}
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View style={{ marginBottom: 22 }}>
+        <Text accessibilityRole="header" style={[{ fontSize: 15, lineHeight: 20, color: C.ink }, weight(700)]}>
+          My record
+        </Text>
+        <View style={{ marginTop: 10, backgroundColor: C.surface, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 4 }}>
+          <RecordRow
+            first
+            label="Profile & documents"
+            route="my-record"
+            tag={missing ? { text: missing + ' missing', tone: 'danger' } : undefined}
+          />
+          <RecordRow label="Company things with me" route="my-record" note={things.length ? things.slice(0, 2).join(' · ') : 'None'} />
+          <RecordRow label="My requests" route="my-requests" note={hr?.openRequests ? hr.openRequests + ' open' : 'None open'} />
+        </View>
+      </View>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Talk to HR"
+        onPress={() => router.push('/talk-to-hr?from=more')}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          backgroundColor: pressed ? C.wash : C.surface,
+          borderRadius: 20,
+          paddingVertical: 14,
+          paddingHorizontal: 16,
+          marginBottom: 22,
+        })}>
+        <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: C.infoBg, alignItems: 'center', justifyContent: 'center' }}>
+          <Glyph shapes={G.chat} size={20} color={C.info} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[{ fontSize: 15, color: C.ink }, weight(700)]}>Talk to HR</Text>
+          <Text style={{ fontSize: 13, lineHeight: 18, color: C.muted, marginTop: 1 }}>
+            {hr?.hrContact ? hr.hrContact.split(' ')[0] + ' · ' : ''}a question or a problem
+          </Text>
+        </View>
+        <Glyph shapes={CHEV} size={16} color={C.faint} />
+      </Pressable>
+    </>
+  );
+}
+
+function HrTile({ t }: { t: HrTileSpec }) {
+  const tone = t.tag ? BADGE_TONE[t.tag.tone] : null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t.label + (t.tag ? ', ' + t.tag.text : t.sub ? ', ' + t.sub : '')}
+      onPress={() => router.push(`/${t.route}?from=more`)}
+      style={({ pressed }) => ({
+        flex: 1,
+        minWidth: 0,
+        minHeight: 98,
+        padding: 12,
+        gap: 6,
+        borderRadius: 16,
+        backgroundColor: pressed ? C.wash : C.surface,
+      })}>
+      <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
+        <Glyph shapes={t.glyph} size={20} color={t.ink} />
+      </View>
+      <Text numberOfLines={1} style={[{ fontSize: 14, color: C.ink }, weight(700)]}>
+        {t.label}
+      </Text>
+      {t.tag && tone ? (
+        <Pop trigger={t.tag.text} style={{ alignSelf: 'flex-start' }}>
+          <View style={{ height: 20, paddingHorizontal: 8, borderRadius: 10, backgroundColor: tone.bg, justifyContent: 'center' }}>
+            <Text numberOfLines={1} style={[{ fontSize: 11, color: tone.fg }, weight(700)]}>{t.tag.text}</Text>
+          </View>
+        </Pop>
+      ) : (
+        <Text numberOfLines={1} style={{ fontSize: 12, color: C.muted }}>
+          {t.sub}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+function RecordRow({ label, route, note, tag, first }: { label: string; route: string; note?: string; tag?: { text: string; tone: 'danger' | 'warn' | 'ok' }; first?: boolean }) {
+  const tone = tag ? BADGE_TONE[tag.tone] : null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label + (tag ? ', ' + tag.text : note ? ', ' + note : '')}
+      onPress={() => router.push(`/${route}?from=more`)}
+      style={({ pressed }) => ({
+        minHeight: 52,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: C.hairline,
+        opacity: pressed ? 0.7 : 1,
+      })}>
+      <Text style={[{ flex: 1, fontSize: 15, color: C.ink }, weight(600)]}>{label}</Text>
+      {tag && tone ? (
+        <View style={{ height: 20, paddingHorizontal: 8, borderRadius: 10, backgroundColor: tone.bg, justifyContent: 'center' }}>
+          <Text style={[{ fontSize: 11, color: tone.fg }, weight(700)]}>{tag.text}</Text>
+        </View>
+      ) : note ? (
+        <Text numberOfLines={1} style={{ fontSize: 13, color: C.muted, maxWidth: 150 }}>
+          {note}
+        </Text>
+      ) : null}
+      <Glyph shapes={CHEV} size={16} color={C.faint} />
     </Pressable>
   );
 }

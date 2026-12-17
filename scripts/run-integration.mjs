@@ -178,6 +178,27 @@ const files = [
   // worked as extra.
   "src/lib/hrms/integration/workday.test.ts",
   "src/lib/hrms/integration/row-gaps.test.ts",
+  // Salary advance requests: the limit by service, three desks each a
+  // different person, paying writes the advance; My HR reads it back.
+  "src/lib/hrms/integration/advances.test.ts",
+  // Exits: clearance from the asset register, HR prepares and accounts pays,
+  // shown recoveries never deducted, settling ends the employment; the nominee.
+  "src/lib/hrms/integration/exits.test.ts",
+  // Payroll runs as cycles: who is in which cycle, calculate / check / approve
+  // by three different people, the bank file only once approved, reopening
+  // with a reason, paying closes the claims it settled.
+  "src/lib/hrms/integration/payroll-runs.test.ts",
+  // The employee record page: HR sees all, a manager their team without IDs
+  // or pay; a reveal needs a reason and is logged without the number; HR's
+  // tick lapses when a fact changes; an employee's address change waits for
+  // HR; nominee shares never pass 100%; documents; the reminder.
+  "src/lib/hrms/integration/employee-record.test.ts",
+  // Policies: HR publishes versions, an employee it applies to acknowledges
+  // once with their own record, a new version asks again, HR sees who has not.
+  "src/lib/hrms/integration/policies.test.ts",
+  // HR's attendance register: cells and Paid days as payroll counts them, a
+  // correction kept beside the punch, the day off worked, the monthly lock.
+  "src/lib/hrms/integration/attendance-register.test.ts",
   // Hire: identity is the phone, gating is enforced, an override is a named
   // act, an interviewer's scope is narrow, and the record is append-only.
   "src/lib/hire/integration/core.test.ts",

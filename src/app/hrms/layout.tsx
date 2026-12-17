@@ -4,8 +4,9 @@ import { initialsOf } from "@/lib/format";
 import { hatForHeader } from "@/lib/hat-for-header";
 import { listNotifications } from "@/lib/queries";
 import { holdsScreen, requireHrmsApp } from "@/lib/hrms/access";
-import { HRMS_GROUPS, hrmsHref, hrmsKeysOf } from "@/lib/hrms/registry";
+import { EMPLOYEE_GROUP_LABELS, HRMS_GROUPS, hrmsHref, hrmsKeysOf } from "@/lib/hrms/registry";
 import { hrmsNavCounts } from "@/lib/hrms/counts";
+import { inboxFor } from "@/lib/hrms/services/inbox";
 import { HrmsShell, type NavGroup } from "./_ui/hrms-shell";
 import "@/styles/v4-theme.css";
 
@@ -20,23 +21,28 @@ import "@/styles/v4-theme.css";
  */
 export default async function HrmsLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireHrmsApp();
-  const [apps, hat, counts, notifications] = await Promise.all([
+  const [apps, hat, navCounts, notifications, inbox] = await Promise.all([
     listUserApps(ctx.user.id),
     hatForHeader(ctx.user, "hrms"),
     hrmsNavCounts(ctx),
     listNotifications(ctx.user.id),
+    /* The inbox's badge is its own rows, counted — never a second rule. */
+    ctx.screens.has("inbox") ? inboxFor(ctx) : Promise.resolve([]),
   ]);
+  const counts: Record<string, number> = { ...navCounts, inbox: inbox.length };
 
+  /* Somebody who sees only their own record reads the menu as theirs. */
+  const own = ctx.level === "associate" && !ctx.administrator;
   const nav: NavGroup[] = HRMS_GROUPS.map((g) => ({
     id: g.id,
-    label: g.label,
+    label: own ? (EMPLOYEE_GROUP_LABELS[g.id] ?? g.label) : g.label,
     icon: g.icon,
     screens: g.screens
       .filter((s) => holdsScreen(ctx, s))
       .map((s) => ({
         key: s.key,
-        label: s.label,
-        nav: s.nav,
+        label: own && s.key === "home" ? "My HR" : s.label,
+        nav: own && s.key === "home" ? "My HR" : s.nav,
         short: s.short,
         icon: s.icon,
         href: hrmsHref(s),

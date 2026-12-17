@@ -202,6 +202,17 @@ export function singleInvoiceDate(lines: { orderId: string; billNo: string | nul
   return d.from && d.from === d.to && !d.missing ? d.from : null;
 }
 
+/**
+ * Whether a row belongs to the month picked on Bill to enter or To pay. It belongs where any of its sales
+ * bills was invoiced in that month; where none has an invoice date recorded, `fallback` (the dispatch day,
+ * or the transport bill's own date) decides, so an undated row can still be found. No month is every row.
+ */
+export function inFreightMonth(month: string | null, invoiceDays: (string | null | undefined)[], fallback: string): boolean {
+  if (!month) return true;
+  const dated = invoiceDays.filter((d): d is string => !!d);
+  return (dated.length ? dated : [fallback]).some((d) => d.startsWith(`${month}-`));
+}
+
 /** "30 Oct", "30 Oct – 3 Nov", "30 Dec 2026 – 3 Jan 2027", with "· 1 missing" where some have none, and "—" where none do. */
 export function invoiceDatesText(d: InvoiceDates): string {
   if (!d.from || !d.to) return "—";

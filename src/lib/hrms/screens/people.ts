@@ -24,6 +24,7 @@ import {
   text,
   today,
   type HrmsScreenModule,
+  type Tx,
   type Values,
 } from "../server";
 import { allPeople, byId, isActive, offices, refList, visibleIds, type Person } from "../services/people";
@@ -149,6 +150,8 @@ const HISTORY: { k: string; table: string; col: string; one: string; many?: stri
   { k: "rev", table: "hrms_reviews", col: "employee_id", one: "performance review" },
   { k: "grv", table: "hrms_grievances", col: "by_employee_id", one: "grievance" },
   { k: "mr", table: "hrms_monthly_remarks", col: "employee_id", one: "monthly report remark" },
+  { k: "advr", table: "hrms_advance_requests", col: "employee_id", one: "advance request" },
+  { k: "exit", table: "hrms_exits", col: "employee_id", one: "exit record" },
 ];
 
 async function historyCounts(id: string): Promise<Record<string, number>> {
@@ -217,6 +220,7 @@ function employeeRow(ctx: HrmsContext, e: Employee, counts: Record<string, numbe
   add("Email", e.email);
   add("Current address", e.address);
   add("Permanent address", e.permanentAddress);
+  add("Nominee", [e.nomineeName, e.nomineeRelation, e.nomineeMobile].filter(Boolean).join(" · "));
   add("Leaving date", fdShort(e.dateOfLeaving));
   if (seesPay(ctx, e)) {
     add("Salary allocated", e.netSalaryPaise != null ? inr(e.netSalaryPaise) : "");
@@ -278,6 +282,11 @@ function employeeRow(ctx: HrmsContext, e: Employee, counts: Record<string, numbe
   if (e.idCardAttachmentId) contacts.push({ l: "ID card", href: attHref(e.idCardAttachmentId) });
 
   const actions: ActionSpec[] = [{ id: "edit", l: "Edit", primary: true, loadsForm: true, why: hr ? undefined : "Editing an employee needs the HR power" }];
+  /* The whole record — verified facts, documents, family, history — on its
+     own page: the HR team's for anybody, a manager's for their team. The page
+     checks the same thing again (`recordAccess`). */
+  if (hr || (!own && (ctx.level === "manager" || ctx.isHead) && ctx.team.has(e.id)))
+    actions.unshift({ id: "record", l: "Open record", href: `/hrms/employee/${e.id}` });
   if (own && !hr) actions.push({ id: "editSelf", l: "Edit my details", loadsForm: true });
   if (e.status !== "inactive")
     actions.push({
@@ -359,6 +368,9 @@ async function employeeForm(ctx: HrmsContext, mode: EmpFormMode, e?: Employee): 
     sec("Contact", { k: "email", l: "Email", t: "text" }),
     sec("Contact", { k: "address", l: "Current address", t: "area", req: true }),
     sec("Contact", { k: "permAddress", l: "Permanent address", t: "area" }),
+    sec("Nominee", { k: "nominee", l: "Nominee’s name", t: "text", hint: "Who receives the dues if the employee dies in service." }),
+    sec("Nominee", { k: "nomineeRelation", l: "Relation", t: "select", opts: NOMINEE_RELATIONS }),
+    sec("Nominee", { k: "nomineeMobile", l: "Nominee’s mobile", t: "text" }),
     sec("Job", pick("office", "Office", withCurrent(officeList.map((o) => o.name), e?.officeName), { req: true })),
     sec("Job", pick("posType", "Position type", withCurrent(types, e?.department), { req: true })),
     sec("Job", pick("position", "Position", withCurrent(positions, e?.position), { req: true })),
@@ -415,6 +427,9 @@ async function employeeForm(ctx: HrmsContext, mode: EmpFormMode, e?: Employee): 
         email: e.email ?? "",
         address: e.address ?? "",
         permAddress: e.permanentAddress ?? "",
+        nominee: e.nomineeName ?? "",
+        nomineeRelation: e.nomineeRelation ?? "",
+        nomineeMobile: e.nomineeMobile ?? "",
         office: e.officeName ?? "",
         posType: e.department ?? "",
         position: e.position ?? "",
@@ -526,6 +541,9 @@ async function readEmployee(
     email: text(h.email),
     address: text(h.address),
     permanentAddress: text(h.permAddress),
+    nomineeName: text(h.nominee),
+    nomineeRelation: text(h.nomineeRelation),
+    nomineeMobile: text(h.nomineeMobile),
     officeName: office,
     department: posType,
     position: text(h.position),
@@ -628,12 +646,28 @@ async function setEmployeeStatus(ctx: HrmsContext, ids: string[], active: boolea
   return okVoid(active ? `${who} activated · their MahekOne sign-in works again` : `${who} deactivated${ended ? ` · ${plural(ended, "open session")} ended` : ""}`);
 }
 
+/**
+ * End somebody's employment inside a transaction — what Deactivate does, for
+ * a settled exit (`screens/exits.ts`): the record inactive from the leaving
+ * date and kept from the sheet, the sign-in off, open sessions ended.
+ */
+export async function endEmploymentTx(tx: Tx, employeeId: string, leavingOn: string): Promise<number> {
+  await tx.update(employees).set({ status: "inactive", dateOfLeaving: leavingOn, hrmsDecidedAt: new Date(), updatedAt: new Date() }).where(eq(employees.id, employeeId));
+  const linked = await tx.update(users).set({ active: false, updatedAt: new Date() }).where(eq(users.employeeId, employeeId)).returning({ id: users.id });
+  if (!linked.length) return 0;
+  const gone = await tx.delete(sessions).where(inArray(sessions.userId, linked.map((u) => u.id))).returning({ id: sessions.id });
+  return gone.length;
+}
+
 async function employeeById(id: string): Promise<Employee | null> {
   const [e] = await db.select().from(employees).where(eq(employees.id, id)).limit(1);
   return e ?? null;
 }
 
-/** What a person changes on their own record (Q13, as proposed): contact details and family dates. */
+/** Who a nominee may be to the employee, as the nomination forms ask it. */
+const NOMINEE_RELATIONS = ["Spouse", "Father", "Mother", "Son", "Daughter", "Brother", "Sister", "Other"];
+
+/** What a person changes on their own record (Q13, as proposed): contact details, nominee and family dates. */
 const SELF_FIELDS: FieldSpec[] = [
   { k: "mobile", l: "Personal mobile", t: "text", req: true, hint: "10 digits." },
   { k: "altMobile", l: "Alternate mobile", t: "text" },
@@ -641,6 +675,9 @@ const SELF_FIELDS: FieldSpec[] = [
   { k: "email", l: "Email", t: "text" },
   { k: "address", l: "Current address", t: "area", req: true },
   { k: "permAddress", l: "Permanent address", t: "area" },
+  { k: "nominee", l: "Nominee’s name", t: "text", hint: "Who receives your dues if something happens to you." },
+  { k: "nomineeRelation", l: "Nominee’s relation to you", t: "select", opts: NOMINEE_RELATIONS },
+  { k: "nomineeMobile", l: "Nominee’s mobile", t: "text" },
   { k: "anniversary", l: "Marriage anniversary", t: "date" },
   { k: "child1", l: "Child 1 birthday", t: "date" },
   { k: "child2", l: "Child 2 birthday", t: "date" },
@@ -708,7 +745,7 @@ const employeesScreen: HrmsScreenModule = {
         screen: "employees",
         id: "editSelf",
         title: "Edit my details",
-        sub: "Your contact details and family dates. HR changes everything else.",
+        sub: "Your contact details, nominee and family dates. HR changes everything else.",
         submit: "Save",
         header: SELF_FIELDS,
         init: {
@@ -718,6 +755,9 @@ const employeesScreen: HrmsScreenModule = {
           email: e.email ?? "",
           address: e.address ?? "",
           permAddress: e.permanentAddress ?? "",
+          nominee: e.nomineeName ?? "",
+          nomineeRelation: e.nomineeRelation ?? "",
+          nomineeMobile: e.nomineeMobile ?? "",
           anniversary: e.marriageAnniversary ?? "",
           child1: e.child1Birthday ?? "",
           child2: e.child2Birthday ?? "",
@@ -822,6 +862,9 @@ const employeesScreen: HrmsScreenModule = {
         email: text(h.email),
         address: text(h.address),
         permanentAddress: text(h.permAddress),
+        nomineeName: text(h.nominee),
+        nomineeRelation: text(h.nomineeRelation),
+        nomineeMobile: text(h.nomineeMobile),
         marriageAnniversary: text(h.anniversary),
         child1Birthday: text(h.child1),
         child2Birthday: text(h.child2),
@@ -843,6 +886,10 @@ const employeesScreen: HrmsScreenModule = {
         .set({ ...cols, updatedAt: new Date() })
         .where(eq(employees.id, recordId));
       await hrmsAudit(ctx, "hrms.employee.editSelf", "employees", recordId, null, cols);
+      /* An address the person changed waits on their record for HR to verify
+         or send back (`services/employee-record-ops.ts`). */
+      const { recordAddressChanges } = await import("../services/employee-record-ops");
+      await recordAddressChanges(ctx, recordId, { address: e.address, permanentAddress: e.permanentAddress }, { address: cols.address, permanentAddress: cols.permanentAddress });
       if (sheetOwns) {
         await tellPowerHolders("hrms.employee.self_edited", "hr", ctx.user.id, "hr", {
           title: `${e.name} changed their details`,

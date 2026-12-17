@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { employees, hrmsAdvances, hrmsExpenses, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
+import { employees, hrmsAdvances, hrmsExits, hrmsExpenses, hrmsPayrollRuns, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { fdLong, inr, nf, type ActionSpec, type ColSpec, type FieldSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
 import { has, verifiesExpenseFor, type HrmsContext, type Scope } from "../access";
@@ -14,8 +14,11 @@ import { hrmsLink } from "../registry";
 import { personFrom, personOption } from "./attendance";
 import { EXPENSE_CLAIM, EXPENSE_PAID } from "../values";
 import { tell } from "../services/notify";
+import { extraDayPay, offDayDecisions } from "../services/attendance-register";
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
+import { defaultDeduction } from "../engines/advance";
+import { emiPlans } from "../services/advances-emi";
 
 /* ---------------------------------------------------------------------------
  * Payroll, advances and expenses (spec §10, §11).
@@ -32,7 +35,7 @@ import { readConfirmation } from "@/lib/impact/types";
 
 /* ================================================================ shared */
 
-async function payrollCfg(): Promise<PayrollCfg> {
+export async function payrollCfg(): Promise<PayrollCfg> {
   const c = await getConfig();
   return {
     pfRatePercent: c["hrms.payroll.pfRatePercent"],
@@ -66,7 +69,7 @@ const toPaise = (s: string | undefined) => paise(String(s ?? "").replace(/[₹,\
 
 /* ======================================================= salary inputs */
 
-type PayEmployee = {
+export type PayEmployee = {
   id: string;
   code: string;
   name: string;
@@ -86,7 +89,7 @@ type PayEmployee = {
   accountLast4: string | null;
 };
 
-async function payEmployees(ids: string[]): Promise<Map<string, PayEmployee>> {
+export async function payEmployees(ids: string[]): Promise<Map<string, PayEmployee>> {
   if (!ids.length) return new Map();
   const rows = await db
     .select({
@@ -120,10 +123,10 @@ export function bankLine(e: Pick<PayEmployee, "name" | "bankName" | "ifsc" | "ac
   return parts.length > 1 ? parts.join(" · ") : "No bank details on the employee record";
 }
 
-type Counts = ReturnType<typeof monthCounts>;
+export type Counts = ReturnType<typeof monthCounts>;
 
 /** What the month's attendance, leave and holidays say, for several employees at once. */
-async function countsFor(pairs: { employeeId: string; office: string | null; month: string }[]): Promise<Map<string, Counts>> {
+export async function countsFor(pairs: { employeeId: string; office: string | null; month: string }[]): Promise<Map<string, Counts>> {
   const out = new Map<string, Counts>();
   if (!pairs.length) return out;
   const months = pairs.map((p) => p.month).sort();
@@ -133,8 +136,9 @@ async function countsFor(pairs: { employeeId: string; office: string | null; mon
   const ids = [...new Set(pairs.map((p) => p.employeeId))];
   /* Holidays unbounded: a leave starting in the month may run past its end,
      and "holidays inside leave" counts over the whole request. */
-  const [days, approved, hol] = await Promise.all([attendanceRows({ employeeIds: ids, from, to }), approvedLeave(ids), holidays()]);
-  for (const p of pairs) out.set(`${p.employeeId}|${p.month}`, monthCounts({ ...p, days, approved, holidays: hol }));
+  const [days, approved, hol, decided] = await Promise.all([attendanceRows({ employeeIds: ids, from, to }), approvedLeave(ids), holidays(), offDayDecisions(ids, from, to)]);
+  const unpaidWork = new Set(decided.filter((d) => d.choice !== "extra_pay").map((d) => `${d.employeeId}|${d.date}`));
+  for (const p of pairs) out.set(`${p.employeeId}|${p.month}`, monthCounts({ ...p, days, approved, holidays: hol, unpaidWork }));
   return out;
 }
 
@@ -153,7 +157,7 @@ const COUNT_LABEL: Record<(typeof COUNT_KEYS)[number], string> = {
 };
 
 /** What moved since the figures were worked out: "full days 22 → 23", or nothing. */
-function countChanges(f: SalaryFigures, c: Counts): string[] {
+export function countChanges(f: SalaryFigures, c: Counts): string[] {
   return COUNT_KEYS.filter((k) => Math.abs(Number(f[k] ?? 0) - Number(c[k] ?? 0)) > 0.001).map(
     (k) => `${COUNT_LABEL[k]} ${nf(Number(f[k] ?? 0)) || "0"} → ${nf(Number(c[k] ?? 0)) || "0"}`,
   );
@@ -164,7 +168,7 @@ export type StoredFigures = SalaryFigures & { pfEsic: string; uanNo: string; esi
 
 export const figuresOf = (s: HrmsSalary) => s.figures as unknown as StoredFigures;
 
-function work(
+export function work(
   e: PayEmployee,
   month: string,
   c: Counts,
@@ -202,7 +206,15 @@ export async function advanceTotals(ids?: string[]): Promise<{ given: Map<string
       .where(ids ? inArray(hrmsSalaries.employeeId, ids) : undefined)
       .groupBy(hrmsSalaries.employeeId),
   ]);
-  return { given: new Map(g.map((r) => [r.emp, r.total])), deducted: new Map(d.map((r) => [r.emp, r.total])) };
+  /* A settled exit's full and final recovers advances too (`screens/exits.ts`). */
+  const x = await db
+    .select({ emp: hrmsExits.employeeId, total: sql<number>`coalesce(sum(${hrmsExits.advanceRecoveredPaise}), 0)`.mapWith(Number) })
+    .from(hrmsExits)
+    .where(and(eq(hrmsExits.status, "Settled"), ids ? inArray(hrmsExits.employeeId, ids) : undefined))
+    .groupBy(hrmsExits.employeeId);
+  const deducted = new Map(d.map((r) => [r.emp, r.total]));
+  for (const r of x) deducted.set(r.emp, (deducted.get(r.emp) ?? 0) + r.total);
+  return { given: new Map(g.map((r) => [r.emp, r.total])), deducted };
 }
 
 /** The advance still to recover from one employee, leaving out one salary's own deduction when it is being redone. */
@@ -241,7 +253,10 @@ export function mayOpenPayslip(ctx: HrmsContext, s: { employeeId: string; status
   return payWide(ctx) || (s.employeeId === ctx.employee?.id && s.status === "Paid");
 }
 
-function salaryFields(s: HrmsSalary, f: StoredFigures, e: Person | undefined, changes: string[]): RowField[] {
+/** The run a salary belongs to, as its row needs it. */
+type RunRef = { runNo: string; status: string };
+
+function salaryFields(s: HrmsSalary, f: StoredFigures, e: Person | undefined, changes: string[], run?: RunRef): RowField[] {
   const n = (v: number) => nf(v) || "0";
   const out: RowField[] = [
     { l: "Employee", v: e ? `${e.name} · ${e.code}` : "" },
@@ -275,6 +290,8 @@ function salaryFields(s: HrmsSalary, f: StoredFigures, e: Person | undefined, ch
     { l: "Total deductions", v: money(f.grossDeductionPaise), der: true },
     { l: "Other payment", v: `${money(f.otherPaymentPaise)} · paid beside salary in hand, not in it`, der: true },
     { l: "Salary in hand", v: money(f.inHandPaise), der: true },
+    ...(s.reimbursementPaise ? [{ l: "Expense reimbursement", v: `${money(s.reimbursementPaise)} · verified claims settled with this salary, not wages`, der: true }] : []),
+    ...(run ? [{ l: "Payroll run", v: `${run.runNo} · ${run.status} · approved and paid with the run`, der: true }] : []),
     { l: "Remark", v: s.remark ?? "" },
     { l: "Bank details", v: f.bank ?? "", der: true },
     { l: "Payment UTR number", v: s.utr ?? "" },
@@ -290,15 +307,20 @@ function salaryFields(s: HrmsSalary, f: StoredFigures, e: Person | undefined, ch
   return out;
 }
 
-function salaryActions(ctx: HrmsContext, s: HrmsSalary, f: StoredFigures, name: string): ActionSpec[] {
+function salaryActions(ctx: HrmsContext, s: HrmsSalary, f: StoredFigures, name: string, run?: RunRef): ActionSpec[] {
   const wide = payWide(ctx);
   const a: ActionSpec[] = [];
   const mon = monLabel(s.month);
-  if (wide && s.status === "Prepared") {
+  /* A run's salary is approved and paid with its run (Pay → Payroll), and
+     changed only while the run is calculated, by whoever calculated it. */
+  if (run) {
+    if (wide && s.status === "Prepared" && run.status === "Calculated")
+      a.push({ id: "edit", l: "Edit", loadsForm: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
+  } else if (wide && s.status === "Prepared") {
     a.push({ id: "approve", l: "Approve", primary: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
     a.push({ id: "edit", l: "Edit", loadsForm: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
   }
-  if (wide && s.status === "Approved")
+  if (wide && s.status === "Approved" && !run)
     a.push({
       id: "pay",
       l: "Pay",
@@ -338,7 +360,7 @@ function salaryActions(ctx: HrmsContext, s: HrmsSalary, f: StoredFigures, name: 
   return a;
 }
 
-function salaryRow(ctx: HrmsContext, s: HrmsSalary, e: Person | undefined, changes: string[], creator: string | undefined): ListRow {
+function salaryRow(ctx: HrmsContext, s: HrmsSalary, e: Person | undefined, changes: string[], creator: string | undefined, run?: RunRef): ListRow {
   const f = figuresOf(s);
   const name = e?.name ?? "";
   const flags: string[] = [];
@@ -367,8 +389,8 @@ function salaryRow(ctx: HrmsContext, s: HrmsSalary, e: Person | undefined, chang
     flags,
     title: `${name} · ${monLabel(s.month)}`,
     header: `${money(s.inHandPaise)} in hand${f.otherPaymentPaise ? ` · other payment ${money(f.otherPaymentPaise)}` : ""} · ${s.status}`,
-    fields: salaryFields(s, f, e, changes),
-    actions: salaryActions(ctx, s, f, name),
+    fields: salaryFields(s, f, e, changes, run),
+    actions: salaryActions(ctx, s, f, name, run),
     by: stampLine(creator, s.createdAt),
   };
 }
@@ -385,7 +407,7 @@ function monthsBack(month: string, n: number): string {
 /** The input fields both salary forms share. */
 function salaryInputFields(advanceHint: string): FieldSpec[] {
   return [
-    { k: "comp", l: "Compensation days", t: "num", min: 0, def: "0", hint: "Extra days paid as special allowance." },
+    { k: "comp", l: "Compensation days", t: "num", min: 0, hint: "Days off worked, paid as special allowance. Left blank, the days off decided as extra-day pay on the attendance register." },
     { k: "inc", l: "Incentive (₹)", t: "num", min: 0 },
     { k: "adv", l: "Advance deduction (₹)", t: "num", min: 0, hint: advanceHint },
     { k: "remark", l: "Remark", t: "area" },
@@ -409,7 +431,7 @@ async function newSalaryForm(ctx: HrmsContext, people: Person[], salaries: HrmsS
     title: "Prepare a salary",
     sub: "The salary date sets the month it pays: always the month before. Every figure is worked out from attendance, leave and the employee’s record when you save, and shown on the salary.",
     submit: "Save salary",
-    init: { salaryDate: t, comp: "0" },
+    init: { salaryDate: t },
     header: [
       { k: "salaryDate", l: "Salary date", t: "date", req: true, hint: `Today pays for ${monLabel(month)}.` },
       {
@@ -421,7 +443,7 @@ async function newSalaryForm(ctx: HrmsContext, people: Person[], salaries: HrmsS
         hint: `Active employees without a salary for ${monLabel(month)}. Another salary date is checked when you save.`,
       },
       ...salaryInputFields(
-        `Leave blank to recover the whole outstanding advance.${owing.length ? ` Outstanding now: ${owing.slice(0, 8).join(" · ")}${owing.length > 8 ? " …" : ""}` : " Nobody has an advance outstanding."}`,
+        `Leave blank to recover this month’s EMI, or the whole outstanding advance where no EMI is set.${owing.length ? ` Outstanding now: ${owing.slice(0, 8).join(" · ")}${owing.length > 8 ? " …" : ""}` : " Nobody has an advance outstanding."}`,
       ),
     ],
   };
@@ -437,6 +459,11 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
     [existing] = await db.select().from(hrmsSalaries).where(eq(hrmsSalaries.id, recordId));
     if (!existing) return err("That salary no longer exists.", "not_found");
     if (existing.status !== "Prepared") return err(`This salary is ${existing.status.toLowerCase()}, so its figures are frozen. Only its remark can change.`);
+    if (existing.runId) {
+      const [run] = await db.select().from(hrmsPayrollRuns).where(eq(hrmsPayrollRuns.id, existing.runId));
+      if (run && run.status !== "Calculated") return err(`This salary is part of ${run.runNo}, which is ${run.status.toLowerCase()}. It is sent back or reopened before its figures change.`);
+      if (run && run.preparedById !== ctx.user.id) return err(`This salary is part of ${run.runNo}, calculated by ${run.preparedByName}. Only they change its figures; send the run back to say what is wrong.`);
+    }
     employeeId = existing.employeeId;
     salaryDate = existing.salaryDate;
   } else {
@@ -452,13 +479,16 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
   if (!e) return fieldErr("emp", "That employee’s record could not be found");
   if (!e.salaryPaise) return fieldErr("emp", `No salary is set on ${e.name}’s employee record. Add it there first.`);
 
-  const compDays = num(h.comp) ?? 0;
+  /* Blank: the days off worked that the register decided as extra-day pay (`extraDayPay`). */
+  const compDays = num(h.comp) ?? (await extraDayPay([employeeId], month)).get(employeeId) ?? 0;
   if (compDays < 0) return fieldErr("comp", "Compensation days can’t be less than zero");
   const incentivePaise = toPaise(h.inc) ?? 0;
   if (incentivePaise < 0) return fieldErr("inc", "The incentive can’t be less than zero");
   const outstanding = Math.max(0, await outstandingAdvance(employeeId, recordId));
-  /* Spec §10.1 / A13: the deduction defaults to the whole outstanding advance. */
-  const advanceDeductionPaise = toPaise(h.adv) ?? outstanding;
+  /* Blank: the EMI in force for the month (nothing while it is paused), never
+     more than is owed — the same default a payroll run uses. With no EMI ever
+     set, the whole outstanding advance (spec §10.1 / A13). */
+  const advanceDeductionPaise = toPaise(h.adv) ?? defaultDeduction((await emiPlans([employeeId])).get(employeeId) ?? [], month, outstanding);
   if (advanceDeductionPaise < 0) return fieldErr("adv", "The advance deduction can’t be less than zero");
   if (advanceDeductionPaise > outstanding) return fieldErr("adv", `Can’t be more than the outstanding advance of ${money(outstanding)}`);
 
@@ -517,6 +547,9 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
  */
 async function approveOne(ctx: HrmsContext, s: HrmsSalary): Promise<string | null> {
   if (s.status !== "Prepared") return `Only a prepared salary can be approved. This one is ${s.status.toLowerCase()}.`;
+  if (s.runId) return "This salary is part of a payroll run. It is approved with the run, on Pay → Payroll.";
+  /* Maker and checker: whoever prepared a salary never approves it. */
+  if (s.createdById && s.createdById === ctx.user.id) return "You prepared this salary, so somebody else approves it.";
   const e = (await payEmployees([s.employeeId])).get(s.employeeId);
   const counts = (await countsFor([{ employeeId: s.employeeId, office: e?.office ?? null, month: s.month }])).get(`${s.employeeId}|${s.month}`)!;
   const changes = countChanges(figuresOf(s), counts);
@@ -541,7 +574,7 @@ function checkPayment(v: Values): { field: string; msg: string } | { utr: string
 }
 
 /** Marks Approved salaries Paid and tells each employee their payslip is ready. */
-async function payMany(ctx: HrmsContext, list: HrmsSalary[], utr: string, paidOn: string): Promise<HrmsSalary[]> {
+export async function payMany(ctx: HrmsContext, list: HrmsSalary[], utr: string, paidOn: string): Promise<HrmsSalary[]> {
   const paid: HrmsSalary[] = [];
   for (const s of list) {
     const done = await db
@@ -582,7 +615,7 @@ async function payMany(ctx: HrmsContext, list: HrmsSalary[], utr: string, paidOn
   return paid;
 }
 
-async function salaryById(id: string): Promise<HrmsSalary | undefined> {
+export async function salaryById(id: string): Promise<HrmsSalary | undefined> {
   const [s] = await db.select().from(hrmsSalaries).where(eq(hrmsSalaries.id, id));
   return s;
 }
@@ -593,7 +626,12 @@ const payroll: HrmsScreenModule = {
     const wide = payWide(ctx);
     const { scope, options } = wideScope(q, wide);
     const me = ctx.employee?.id ?? "";
-    const [people, all] = await Promise.all([allPeople(), db.select().from(hrmsSalaries)]);
+    const [people, all, runs] = await Promise.all([
+      allPeople(),
+      db.select().from(hrmsSalaries),
+      db.select({ id: hrmsPayrollRuns.id, runNo: hrmsPayrollRuns.runNo, status: hrmsPayrollRuns.status }).from(hrmsPayrollRuns),
+    ]);
+    const runById = new Map(runs.map((r) => [r.id, r]));
     /* Anybody who cannot run payroll sees their own PAID salaries only — My payslips. */
     const rows = all.filter((s) => (scope === "all" ? true : s.employeeId === me && (wide || s.status === "Paid")));
     const pb = byId(people);
@@ -641,7 +679,7 @@ const payroll: HrmsScreenModule = {
       },
       rows: rows.map((s) => {
         const c = counts.get(`${s.employeeId}|${s.month}`);
-        return salaryRow(ctx, s, pb.get(s.employeeId), c && s.status !== "Prepared" ? countChanges(figuresOf(s), c) : [], names.get(s.createdById ?? ""));
+        return salaryRow(ctx, s, pb.get(s.employeeId), c && s.status !== "Prepared" ? countChanges(figuresOf(s), c) : [], names.get(s.createdById ?? ""), s.runId ? runById.get(s.runId) : undefined);
       }),
     };
   },
@@ -659,6 +697,7 @@ const payroll: HrmsScreenModule = {
       const s = await salaryById(id);
       if (!s) return err("That salary no longer exists.", "not_found");
       if (s.status !== "Approved") return err("Only an approved salary can be paid");
+      if (s.runId) return err("This salary is part of a payroll run. It is paid with the run, on Pay → Payroll.");
       const c = checkPayment(v);
       if ("field" in c) return fieldErr(c.field, c.msg);
       const paid = await payMany(ctx, [s], c.utr, c.paidOn);
@@ -708,7 +747,7 @@ const payroll: HrmsScreenModule = {
       const notPrepared = list.filter((s) => s.status !== "Prepared").length;
       const tail = [
         notPrepared ? `${notPrepared} skipped because they were already approved or paid` : "",
-        refused.length ? `${refused.length} held back because attendance changed since they were prepared (${refused.join(", ")})` : "",
+        refused.length ? `${refused.length} held back — attendance changed since they were prepared, you prepared them, or they are approved with their payroll run (${refused.join(", ")})` : "",
       ].filter(Boolean);
       return okVoid(`${done} salar${done === 1 ? "y" : "ies"} approved${tail.length ? ` · ${tail.join(" · ")}` : ""}`);
     },
@@ -716,10 +755,11 @@ const payroll: HrmsScreenModule = {
       if (!has(ctx, "pay")) return err("Needs the “Pay salaries” power", "not_permitted");
       const c = checkPayment(v);
       if ("field" in c) return fieldErr(c.field, c.msg);
-      const list = (await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids))).filter((s) => s.status === "Approved");
+      /* A run's salaries are paid with their run, never picked out of it. */
+      const list = (await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids))).filter((s) => s.status === "Approved" && !s.runId);
       const paid = await payMany(ctx, list, c.utr, c.paidOn);
       const skipped = ids.length - paid.length;
-      return okVoid(`${paid.length} salar${paid.length === 1 ? "y" : "ies"} paid · payslips ready${skipped ? ` · ${skipped} were not approved` : ""}`);
+      return okVoid(`${paid.length} salar${paid.length === 1 ? "y" : "ies"} paid · payslips ready${skipped ? ` · ${skipped} were not approved, or are paid with their payroll run` : ""}`);
     },
   },
   forms: {

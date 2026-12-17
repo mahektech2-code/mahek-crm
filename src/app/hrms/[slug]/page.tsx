@@ -13,6 +13,10 @@ import { RolesView, SettingsView } from "../_ui/settings-view";
 import { MyAttendanceView } from "../_ui/my-attendance";
 import { TeamTodayView } from "../_ui/team-today";
 import { AttendanceRulesView, OfficeTimingsView } from "../_ui/attendance-settings";
+import { AttendanceRegisterView } from "../_ui/attendance-register";
+import { PayrollRunTab } from "../_ui/payroll-run";
+import { AdvancesDeskView } from "../_ui/advances-desk";
+import { ExitDeskView } from "../_ui/exit-desk";
 import type { HrmsContext } from "@/lib/hrms/access";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +31,12 @@ const CUSTOM_TABS: Record<string, (ctx: HrmsContext, sp: Record<string, string |
   roles: async () => <RolesView />,
   myAttendance: async (ctx, sp) => <MyAttendanceView ctx={ctx} sp={sp} />,
   teamToday: async (ctx, sp) => <TeamTodayView ctx={ctx} sp={sp} />,
+  register: async (ctx, sp) => <AttendanceRegisterView ctx={ctx} sp={sp} />,
   attendanceRules: async (ctx) => <AttendanceRulesView ctx={ctx} />,
   officeTimings: async (ctx, sp) => <OfficeTimingsView ctx={ctx} sp={sp} />,
+  payrollRuns: async (ctx, sp) => <PayrollRunTab ctx={ctx} sp={sp} />,
+  advanceDesk: async (ctx, sp) => <AdvancesDeskView ctx={ctx} sp={sp} />,
+  exits: async (ctx, sp) => <ExitDeskView ctx={ctx} sp={sp} />,
 };
 
 /**
@@ -105,6 +113,9 @@ export default async function HrmsScreenPage({
       sub={sub}
       tabs={tabs}
       initialOpen={sp.open ?? null}
+      /* `?new=1` opens the screen's New form on arrival — the My HR home's
+         "Ask for leave", "Ask for an advance" and "Claim a bill" rely on it. */
+      initialNew={sp.new ? {} : null}
       filter={filter}
       godowns={officeList.map((o) => ({ v: o.name, l: o.name }))}
     />

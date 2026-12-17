@@ -38,6 +38,7 @@
 
 import { APPS as APP_REGISTRY } from "./apps";
 import { money, shortDate } from "./format";
+import { imageValueLabel } from "./config/image-value";
 
 /* ------------------------------------------------------------------ groups */
 
@@ -797,6 +798,13 @@ const DESCRIBE: Record<string, Describer> = {
   "hrms.leave.apply": () => ({ says: ["applied for leave"], changes: false }),
   "hrms.attendance.editHelp": () => ({ says: ["let a QR-code day be corrected"], changes: false }),
   "hrms.workday.break": () => ({ says: ["started a break"], changes: false }),
+  "hrms.policy.add": () => ({ says: ["added a policy to the register"], changes: false }),
+  "hrms.policy.edit": () => ["changed a policy's name or who it applies to"],
+  "hrms.policy.draft": () => ({ says: ["saved a policy draft"], changes: false }),
+  "hrms.policy.publish": () => ({ says: ["published a new version of a policy"], changes: false }),
+  "hrms.policy.discardDraft": () => ({ says: ["threw a policy draft away"], changes: false }),
+  "hrms.policy.retire": () => ({ says: ["took a policy out of the register"], changes: false }),
+  "hrms.policy.acknowledge": () => ({ says: ["acknowledged a policy"], changes: false }),
   "hrms.workday.resume": () => ({ says: ["went back to work"], changes: false }),
   "hrms.workday.punchOut": () => ({ says: ["punched out from a break"], changes: false }),
   "hrms.workday.claim": () => ({ says: ["said an automatic break was work"], changes: false }),
@@ -806,9 +814,37 @@ const DESCRIBE: Record<string, Describer> = {
   "hrms.workday.claimWithdraw": () => ({ says: ["withdrew their claim that an automatic break was work"], changes: false }),
   "hrms.asset.assignmentEdit": () => ["changed an asset assignment"],
   "hrms.attendance.fromHelp": () => ({ says: ["wrote an approved help request's times onto the attendance day"], changes: false }),
+  "hrms.attendance.lockMonth": () => ({ says: ["locked a month's attendance for payroll"], changes: false }),
+  "hrms.attendance.unlockMonth": () => ({ says: ["reopened a month locked for payroll"], changes: false }),
+  "hrms.attendance.offDay": () => ({ says: ["decided a day off somebody worked"], changes: false }),
+  /* ---- the employee record page */
+  "hrms.record.reveal": () => ({ says: ["revealed a full ID number on an employee's record"], changes: false }),
+  "hrms.record.verify": () => ({ says: ["verified part of an employee's record"], changes: false }),
+  "hrms.record.addressChanged": () => ({ says: ["changed their address, for HR to verify"], changes: false }),
+  "hrms.record.addressVerified": () => ({ says: ["verified an employee's address change"], changes: false }),
+  "hrms.record.addressSentBack": () => ({ says: ["sent back an employee's address change"], changes: false }),
+  "hrms.record.family": () => ({ says: ["saved a family member on an employee's record"], changes: false }),
+  "hrms.record.familyRemove": () => ({ says: ["removed a family member from an employee's record"], changes: false }),
+  "hrms.record.previous": () => ({ says: ["saved a previous employer on an employee's record"], changes: false }),
+  "hrms.record.previousRemove": () => ({ says: ["removed a previous employer from an employee's record"], changes: false }),
+  "hrms.record.reference": () => ({ says: ["checked a previous employer's reference"], changes: false }),
+  "hrms.record.document": () => ({ says: ["received a joining document"], changes: false }),
+  "hrms.record.documentVerify": () => ({ says: ["verified a joining document"], changes: false }),
+  "hrms.record.documentRemove": () => ({ says: ["removed a joining document"], changes: false }),
+  "hrms.record.facts": () => ["edited an employee's record details"],
+  "hrms.record.reminder": () => ({ says: ["reminded an employee what their record is missing"], changes: false }),
   "hrms.leaveCredit.run": () => ({ says: ["ran the leave credit for everybody"], changes: false }),
   "hrms.salary.pay": () => ({ says: ["marked a salary as paid"], changes: false }),
   "hrms.advance.give": (c) => ({ says: ["gave a salary advance", ...(num(c.a.amount) ? ["of", strong(rupees(c.a.amount)!)] : [])], changes: false }),
+  "hrms.advance.emi": (c) => ({ says: ["changed a salary advance EMI", ...(num(c.a.emi) ? ["to", strong(rupees(c.a.emi)!)] : [])], changes: false }),
+  "hrms.advance.pause": () => ({ says: ["paused a salary advance EMI"], changes: false }),
+  "hrms.advance.importOld": (c) => ({ says: ["imported old salary advance balances", ...(num(c.a.people) !== null ? [`for ${num(c.a.people)} people`] : [])], changes: false }),
+  "hrms.exit.damage": () => ({ says: ["decided the damage on a full and final"], changes: false }),
+  "hrms.exit.payEarlier": () => ({ says: ["brought a full and final's pay date forward"], changes: false }),
+  "hrms.exit.received": (c) => ({ says: ["recorded a payment on a leaver's undertaking", ...(num(c.a.amount) ? ["of", strong(rupees(c.a.amount)!)] : [])], changes: false }),
+  "hrms.exit.signOff": () => ({ says: ["switched off a leaver's sign-in"], changes: false }),
+  "hrms.exit.letter": () => ({ says: ["recorded a leaver's experience letter"], changes: false }),
+  "hrms.exit.acknowledge": () => ({ says: ["recorded a leaver's signed acknowledgement"], changes: false }),
   "catalogue.packing_import": (c) => ({ says: ["imported ERP packing from Mahek Plus", ...(num(c.a.packingSet) !== null ? [`(${num(c.a.packingSet)} SKUs, ${num(c.a.withCanUse) ?? 0} with a Can Use, ${num(c.a.materialsCreated) ?? 0} packing materials added)`] : [])], changes: false }),
   "catalogue.brandMoved": (c) => ({ says: ["moved a brand line", ...(str(c.a.formulation) ? ["to", strong(str(c.a.formulation)!)] : []), ...(num(c.a.skus) !== null ? [`with its ${num(c.a.goods) ?? 0} finished goods and ${num(c.a.skus)} SKUs`] : [])], changes: false }),
   "catalogue.goodMoved": (c) => ({ says: ["moved a finished good", ...(str(c.a.brand) ? ["to", strong(str(c.a.brand)!)] : []), ...(num(c.a.skus) !== null ? [`with its ${num(c.a.skus)} SKUs`] : [])], changes: false }),
@@ -1366,6 +1402,11 @@ export const VERBS: Record<string, string> = {
   restore: "restored",
   restored: "restored",
   approve: "approved",
+  calculate: "calculated",
+  recalculate: "recalculated",
+  check: "checked",
+  bankFile: "downloaded the bank transfer file for",
+  byRule: "returned to the cycle rule",
   decline: "declined",
   timings: "set the working week of",
   approved: "approved",
@@ -1392,6 +1433,8 @@ export const VERBS: Record<string, string> = {
   remark: "added a remark to",
   remarkDelete: "deleted a remark on",
   raise: "raised",
+  clear: "updated the clearance on",
+  settle: "settled",
   solve: "solved",
   feedback: "gave feedback on",
   assign: "assigned",
@@ -1648,6 +1691,10 @@ export const NOUNS: Record<string, string> = {
   notification: "notice",
   salary: "salary",
   advance: "salary advance",
+  advanceRequest: "salary advance request",
+  payrollRun: "payroll run",
+  payrollCycle: "payroll cycle of",
+  exit: "exit",
   employee: "employee",
   office: "office",
   timing: "staff timing",
@@ -1824,6 +1871,8 @@ function valueWords(v: unknown, c: Ctx, key = ""): string {
     return v.toLocaleString("en-IN");
   }
   if (typeof v === "string") {
+    const image = imageValueLabel(v);
+    if (image) return image;
     if (/^usr_/.test(v)) return c.n.users[v] ?? "an account";
     if (/^cus_/.test(v)) return c.n.customers[v] ?? "a customer";
     if (/^emp_/.test(v)) return c.n.employees[v] ?? "an employee";

@@ -672,6 +672,10 @@ export const attachmentParentEnum = pgEnum("attachment_parent", [
   "hrms_asset",
   "hrms_document",
   "hrms_journey",
+  /** A joining document on one employee's record (Aadhaar, PAN, bank proof…).
+      Read only through `/hrms/employee/<id>/document/<kind>`, under the HR
+      team's check — never `/api/attachments`, whose HRMS rule refuses it. */
+  "hrms_employee_document",
   /** A vendor's invoice (proforma, tax invoice, debit note…) on a payout. Read
       by whoever holds Accounts → Vendor payouts. */
   "vendor_payout_invoice",
@@ -5807,6 +5811,28 @@ export const employees = pgTable(
     emergencyContact: text("emergency_contact"),
     address: text("address"),
     permanentAddress: text("permanent_address"),
+    /**
+     * Who receives the employee's dues if they die in service (Dec 2026, PRD).
+     * Not a sheet column: the employee fills it in on HRMS (Edit my details)
+     * and HR may correct it, so the sheet sync never writes or clears it.
+     */
+    nomineeName: text("nominee_name"),
+    nomineeRelation: text("nominee_relation"),
+    nomineeMobile: text("nominee_mobile"),
+
+    /**
+     * The employee record's own facts (Dec 2026, the canvas's record page).
+     * Not sheet columns — HR keeps them on `/hrms/employee/<id>` and the sync
+     * never writes them. `employmentType`: Probation · Permanent · Contract ·
+     * Trainee. The emergency contact's NAME and relation sit beside the
+     * number the sheet already gives (`emergencyContact`).
+     */
+    education: text("education"),
+    bloodGroup: text("blood_group"),
+    employmentType: text("employment_type"),
+    nativePlace: text("native_place"),
+    emergencyContactName: text("emergency_contact_name"),
+    emergencyContactRelation: text("emergency_contact_relation"),
 
     /** Paise, like every other amount in MahekOne. The sheet holds rupees. */
     netSalaryPaise: bigint("net_salary_paise", { mode: "number" }),
@@ -16555,10 +16581,81 @@ export const hrmsSalaries = pgTable(
     utr: text("utr"),
     paidOn: date("paid_on"),
     payslipCode: text("payslip_code"),
+    /**
+     * The payroll run that made it (Dec 2026, `hrms_payroll_runs`). A run's
+     * salaries are approved and paid with the run, never one by one, so the
+     * run's maker/checker cannot be stepped around. Null: prepared on its own.
+     */
+    runId: text("run_id").references(() => hrmsPayrollRuns.id, { onDelete: "set null" }),
+    /** Verified expense claims settled with this salary — paid beside it, not wages. */
+    reimbursementPaise: bigint("reimbursement_paise", { mode: "number" }).notNull().default(0),
     ...hrmsStamps(),
   },
-  (t) => [uniqueIndex("hrms_salaries_month_key").on(t.employeeId, t.month), uniqueIndex("hrms_salaries_no_key").on(t.salaryNo)],
+  (t) => [
+    uniqueIndex("hrms_salaries_month_key").on(t.employeeId, t.month),
+    uniqueIndex("hrms_salaries_no_key").on(t.salaryNo),
+    index("hrms_salaries_run_idx").on(t.runId),
+  ],
 );
+
+/**
+ * A PAYROLL RUN (Dec 2026): one cycle's salaries for one month, calculated by
+ * one person, checked by accounts and approved by management — three
+ * different people, enforced in `screens/payroll-runs.ts`. Which cycle a
+ * person is paid in is `hrms.payroll.cycleRule` unless
+ * `hrms_payroll_cycle_members` names one for them.
+ */
+export const hrmsPayrollRuns = pgTable(
+  "hrms_payroll_runs",
+  {
+    id: text("id").primaryKey(),
+    runNo: text("run_no").notNull(),
+    /** A key of `hrms.payroll.cycles`. */
+    cycle: text("cycle").notNull(),
+    /** The month it pays for, "YYYY-MM". */
+    month: text("month").notNull(),
+    payDate: date("pay_date").notNull(),
+    /** Calculated · Checked · Approved · Paid. */
+    status: text("status").notNull().default("Calculated"),
+    attendanceLockedAt: timestamp("attendance_locked_at", { withTimezone: true }).notNull(),
+    preparedById: text("prepared_by_id").notNull(),
+    preparedByName: text("prepared_by_name").notNull(),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }).notNull(),
+    checkedById: text("checked_by_id"),
+    checkedByName: text("checked_by_name"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    approvedById: text("approved_by_id"),
+    approvedByName: text("approved_by_name"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidById: text("paid_by_id"),
+    paidByName: text("paid_by_name"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    /** What review raised, cleared by the checker: `{ who, what, why }`. */
+    flags: jsonb("flags").$type<{ who: string; what: string; why: string }[]>().notNull().default([]),
+    /** People of the cycle left out of the run, and why. */
+    held: jsonb("held").$type<{ employeeId: string; name: string; why: string }[]>().notNull().default([]),
+    /** Sent back and reopened, each with who, when and why. */
+    history: jsonb("history").$type<{ at: string; by: string; act: string; reason: string }[]>().notNull().default([]),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    uniqueIndex("hrms_payroll_runs_cycle_month_key").on(t.cycle, t.month),
+    uniqueIndex("hrms_payroll_runs_no_key").on(t.runNo),
+    check("hrms_payroll_runs_status", sql`${t.status} in ('Calculated','Checked','Approved','Paid')`),
+  ],
+);
+
+/** A person paid in a cycle other than the rule's (`hrms.payroll.cycleRule`). */
+export const hrmsPayrollCycleMembers = pgTable("hrms_payroll_cycle_members", {
+  employeeId: text("employee_id")
+    .primaryKey()
+    .references(() => employees.id, { onDelete: "cascade" }),
+  cycle: text("cycle").notNull(),
+  reason: text("reason"),
+  ...hrmsStamps(),
+});
 
 /** A salary advance (spec §10.4). What is outstanding is derived. */
 export const hrmsAdvances = pgTable(
@@ -16571,10 +16668,160 @@ export const hrmsAdvances = pgTable(
     date: date("date").notNull(),
     amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
     remark: text("remark"),
+    /** advance · opening — an old balance brought over from the paper register (0426). */
+    kind: text("kind").notNull().default("advance"),
     ...hrmsStamps(),
   },
-  (t) => [index("hrms_advances_emp_idx").on(t.employeeId)],
+  (t) => [index("hrms_advances_emp_idx").on(t.employeeId), check("hrms_advances_kind", sql`${t.kind} in ('advance','opening')`)],
 );
+
+/**
+ * A leaver: notice, clearance and the full and final settlement (Dec 2026).
+ * The statement's lines are kept as written (`engines/exit.ts`), with what
+ * it recovered against salary advances stored apart, because that figure is
+ * part of what is still owed (`advanceTotals`). Settling ends the employment
+ * the way Deactivate does.
+ */
+export const hrmsExits = pgTable(
+  "hrms_exits",
+  {
+    id: text("id").primaryKey(),
+    exitNo: text("exit_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** Resigned · Asked to leave · Absconding · Retired · Other. */
+    kind: text("kind").notNull(),
+    noticeOn: date("notice_on").notNull(),
+    lastDay: date("last_day").notNull(),
+    reason: text("reason"),
+    /** Notice · Settled · Cancelled. */
+    status: text("status").notNull().default("Notice"),
+    clearance: jsonb("clearance").$type<Record<string, { by: string; at: string; to?: string } | null>>().notNull().default({}),
+    lines: jsonb("lines").$type<{ key: string; label: string; paise: number; kind: "pay" | "recover" | "shown"; note?: string; decision?: "deduct" | "waive" | "insurance" }[]>(),
+    preparedById: text("prepared_by_id"),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }),
+    netPaise: bigint("net_paise", { mode: "number" }),
+    advanceRecoveredPaise: bigint("advance_recovered_paise", { mode: "number" }).notNull().default(0),
+    settledById: text("settled_by_id"),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    remark: text("remark"),
+    /** The notice the leaver owed, in days, as HR recorded it (0426). */
+    noticeDays: integer("notice_days"),
+    /** How many times the statement has been saved: "draft 2". */
+    draftNo: integer("draft_no").notNull().default(0),
+    /** Management's approval of the statement, never by whoever prepared it. */
+    approvedById: text("approved_by_id"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    sentBackRemark: text("sent_back_remark"),
+    /** An earlier pay date than the regular salary run, set by management with its reason. */
+    payOn: date("pay_on"),
+    payOnReason: text("pay_on_reason"),
+    payOnById: text("pay_on_by_id"),
+    signinOffAt: timestamp("signin_off_at", { withTimezone: true }),
+    signinOffById: text("signin_off_by_id"),
+    /** The experience letter: issued whatever is owed. */
+    letterOn: date("letter_on"),
+    letterById: text("letter_by_id"),
+    acknowledgedOn: date("acknowledged_on"),
+    acknowledgedById: text("acknowledged_by_id"),
+    /** A written undertaking for a shortfall the settlement could not cover (`engines/exit.ts`). */
+    undertaking: jsonb("undertaking").$type<{ paise: number; dueOn: string; receipts: { on: string; paise: number; by: string }[] }>(),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    uniqueIndex("hrms_exits_no_key").on(t.exitNo),
+    index("hrms_exits_emp_idx").on(t.employeeId),
+    check("hrms_exits_status", sql`${t.status} in ('Notice','Settled','Cancelled')`),
+  ],
+);
+
+/**
+ * A salary advance somebody ASKED for (Dec 2026). It moves Requested → HR
+ * verified → management approved → paid by accounts, and paying it writes
+ * the `hrms_advances` row salaries recover from — so what is owed stays
+ * derived in one place. The limit and the balance at the moment it was asked
+ * are kept with it, because both move afterwards and the deciders need to
+ * see what the person was told.
+ */
+export const hrmsAdvanceRequests = pgTable(
+  "hrms_advance_requests",
+  {
+    id: text("id").primaryKey(),
+    reqNo: text("req_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    appliedOn: date("applied_on").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    /** Months the person asks to repay it over. */
+    months: integer("months").notNull(),
+    reason: text("reason").notNull(),
+    /** Requested · Verified · Approved · Paid · Declined · Withdrawn (engines/advance.ts). */
+    status: text("status").notNull().default("Requested"),
+    capPaise: bigint("cap_paise", { mode: "number" }).notNull(),
+    owedPaise: bigint("owed_paise", { mode: "number" }).notNull(),
+    verifiedById: text("verified_by_id"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    approvedById: text("approved_by_id"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidById: text("paid_by_id"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    /** The advance it became, once paid. */
+    advanceId: text("advance_id").references(() => hrmsAdvances.id, { onDelete: "set null" }),
+    declinedById: text("declined_by_id"),
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    /** Why it was declined, or the last decider's note. */
+    remark: text("remark"),
+    /** What HR verified: the amount sanctioned (never more than asked), the monthly EMI and the salary month it starts (0426). */
+    sanctionedPaise: bigint("sanctioned_paise", { mode: "number" }),
+    emiPaise: bigint("emi_paise", { mode: "number" }),
+    firstMonth: text("first_month"),
+    /** The signed deduction authorisation, confirmed on file by HR. */
+    authorisedOn: date("authorised_on"),
+    authorisedById: text("authorised_by_id"),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    uniqueIndex("hrms_advance_requests_no_key").on(t.reqNo),
+    index("hrms_advance_requests_emp_idx").on(t.employeeId, t.appliedOn),
+    index("hrms_advance_requests_status_idx").on(t.status),
+    check("hrms_advance_requests_status", sql`${t.status} in ('Requested','Verified','Approved','Paid','Declined','Withdrawn','Returned')`),
+  ],
+);
+
+/**
+ * The monthly EMI a person's advances are recovered at (Dec 2026, 0426). A
+ * row is a change from a salary month on — a new EMI, or a pause until a
+ * month — always with who, why and from when. The salary's advance deduction
+ * defaults to the EMI in force (`engines/advance.ts` `emiFor`); a person with
+ * no row keeps the old default, the whole balance.
+ */
+export const hrmsAdvanceEmis = pgTable(
+  "hrms_advance_emis",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** The salary month it applies from, "YYYY-MM". */
+    fromMonth: text("from_month").notNull(),
+    emiPaise: bigint("emi_paise", { mode: "number" }).notNull(),
+    paused: boolean("paused").notNull().default(false),
+    /** A pause's last month, "YYYY-MM"; the EMI before it resumes after. */
+    untilMonth: text("until_month"),
+    reason: text("reason").notNull(),
+    /** The advance request whose payment set it, if one did. */
+    requestId: text("request_id"),
+    ...hrmsStamps(),
+  },
+  (t) => [index("hrms_advance_emis_emp_idx").on(t.employeeId, t.fromMonth)],
+);
+export type HrmsAdvanceEmi = typeof hrmsAdvanceEmis.$inferSelect;
 
 /** An expense claim or payment (spec §11). */
 export const hrmsExpenses = pgTable(
@@ -16983,6 +17230,9 @@ export type HrmsOffice = typeof hrmsOffices.$inferSelect;
 export type HrmsAttendance = typeof hrmsAttendance.$inferSelect;
 export type HrmsLeaveRequest = typeof hrmsLeaveRequests.$inferSelect;
 export type HrmsSalary = typeof hrmsSalaries.$inferSelect;
+export type HrmsPayrollRun = typeof hrmsPayrollRuns.$inferSelect;
+export type HrmsAdvanceRequest = typeof hrmsAdvanceRequests.$inferSelect;
+export type HrmsExit = typeof hrmsExits.$inferSelect;
 
 /* ===========================================================================
  * HIRE — AI hiring and onboarding (docs: hire PRD + functional spec).
@@ -21186,5 +21436,327 @@ export const errorProblems = pgTable(
       sql`${t.kind} is null or ${t.kind} in ('code_bug','stale_data','outside_service','server_strain','stale_tab','bad_input','noise')`,
     ),
     check("error_problems_pr_state_check", sql`${t.prState} is null or ${t.prState} in ('open','merged','closed')`),
+  ],
+);
+
+/* ---------------------------------------------------------------------------
+ * HRMS POLICIES (Dec 2026, the canvas's Policies screen). A policy is a rule
+ * HRMS applies, written down; a VERSION is its text at one moment, drafted by
+ * HR and published (signed off) as a whole — a published version is never
+ * edited, the next change is the next version. An employee the policy is
+ * meant for ACKNOWLEDGES the published version; a new version asks again.
+ * `services/policies-register.ts` is the one reader and writer.
+ * ------------------------------------------------------------------------- */
+export const hrmsPolicies = pgTable(
+  "hrms_policies",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    /** The small line under the title: what the rule is about. */
+    summary: text("summary"),
+    /** "All locations", "Bhandup office", "By state" — how HR says where it applies. */
+    appliesTo: text("applies_to").notNull().default("All locations"),
+    /** Offices (`employees.office_name`) whose people must acknowledge it. Empty: every active employee. */
+    audienceOffices: text("audience_offices").array().notNull().default(sql`'{}'::text[]`),
+    /** Whether the people it applies to are asked to acknowledge each published version. */
+    needsAck: boolean("needs_ack").notNull().default(true),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    ...hrmsStamps(),
+  },
+  (t) => [index("hrms_policies_title_idx").on(t.title)],
+);
+
+export const hrmsPolicyVersions = pgTable(
+  "hrms_policy_versions",
+  {
+    id: text("id").primaryKey(),
+    policyId: text("policy_id")
+      .notNull()
+      .references(() => hrmsPolicies.id, { onDelete: "cascade" }),
+    /** 1, 2, 3 … given at publishing; null while a draft. */
+    version: integer("version"),
+    /** draft · published · superseded. One draft and one published per policy at most. */
+    status: text("status").notNull().default("draft"),
+    body: text("body").notNull().default(""),
+    effectiveOn: date("effective_on"),
+    /** Where a draft is waiting — "legal review", "management". */
+    pendingWith: text("pending_with"),
+    /** Who signed it off, in words — "Management", "Payroll advisor". */
+    signedBy: text("signed_by"),
+    publishedById: text("published_by_id"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    index("hrms_policy_versions_policy_idx").on(t.policyId),
+    uniqueIndex("hrms_policy_versions_number_key").on(t.policyId, t.version),
+    uniqueIndex("hrms_policy_versions_one_draft").on(t.policyId).where(sql`${t.status} = 'draft'`),
+    uniqueIndex("hrms_policy_versions_one_live").on(t.policyId).where(sql`${t.status} = 'published'`),
+    check("hrms_policy_versions_status", sql`${t.status} in ('draft','published','superseded')`),
+  ],
+);
+
+export const hrmsPolicyAcks = pgTable(
+  "hrms_policy_acks",
+  {
+    id: text("id").primaryKey(),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => hrmsPolicyVersions.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** The account that pressed Acknowledge — the employee's own. */
+    userId: text("user_id"),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("hrms_policy_acks_once").on(t.versionId, t.employeeId), index("hrms_policy_acks_emp_idx").on(t.employeeId)],
+);
+
+/* ===========================================================================
+ * THE EMPLOYEE RECORD (Dec 2026, the canvas's record page, `/hrms/employee/<id>`).
+ * What HR checks about one person, and the trail of who looked at what.
+ * ========================================================================= */
+
+/**
+ * HR's tick on one part of a record. A part is verified while what it holds
+ * still hashes to `valuesHash` — change a fact and the part reads "awaiting
+ * HR" again by itself, with no flag for anybody to forget to clear.
+ * Parts: personal · address_current · address_permanent · bank · family ·
+ * previous_employer (`services/employee-record.ts`, RECORD_PARTS).
+ */
+export const hrmsRecordVerifications = pgTable(
+  "hrms_record_verifications",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    part: text("part").notNull(),
+    valuesHash: text("values_hash").notNull(),
+    verifiedById: text("verified_by_id").references(() => users.id, { onDelete: "set null" }),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("hrms_record_verifications_part_key").on(t.employeeId, t.part)],
+);
+
+/**
+ * An address the EMPLOYEE changed (Edit my details), waiting for HR. The new
+ * address is already on the record — the person lives there — and HR either
+ * verifies it or sends it back, which puts `oldValue` back and tells them why.
+ * One pending row per kind: a second edit before HR looks updates it and
+ * keeps the address it was first changed FROM.
+ */
+export const hrmsAddressChanges = pgTable(
+  "hrms_address_changes",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** current · permanent */
+    kind: text("kind").notNull(),
+    oldValue: text("old_value"),
+    newValue: text("new_value"),
+    /** pending · verified · sent_back */
+    status: text("status").notNull().default("pending"),
+    requestedById: text("requested_by_id").references(() => users.id, { onDelete: "set null" }),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: text("decided_by_id").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Why it was sent back. */
+    note: text("note"),
+  },
+  (t) => [
+    index("hrms_address_changes_emp_idx").on(t.employeeId),
+    uniqueIndex("hrms_address_changes_pending_key").on(t.employeeId, t.kind).where(sql`${t.status} = 'pending'`),
+    check("hrms_address_changes_kind", sql`${t.kind} in ('current','permanent')`),
+    check("hrms_address_changes_status", sql`${t.status} in ('pending','verified','sent_back')`),
+  ],
+);
+
+/**
+ * Family, dependents and nominees: who is covered under PF, ESIC and the
+ * group insurance, and each scheme's nominee shares in whole percent. A
+ * scheme's shares never add past 100; under 100 with somebody covered is the
+ * record's "nominee missing".
+ */
+export const hrmsFamilyMembers = pgTable(
+  "hrms_family_members",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    relation: text("relation").notNull(),
+    dateOfBirth: date("date_of_birth"),
+    coveredPf: boolean("covered_pf").notNull().default(false),
+    coveredEsic: boolean("covered_esic").notNull().default(false),
+    coveredInsurance: boolean("covered_insurance").notNull().default(false),
+    pfShare: integer("pf_share").notNull().default(0),
+    esicShare: integer("esic_share").notNull().default(0),
+    insuranceShare: integer("insurance_share").notNull().default(0),
+    ...hrmsStamps(),
+  },
+  (t) => [
+    index("hrms_family_members_emp_idx").on(t.employeeId),
+    check("hrms_family_members_shares", sql`${t.pfShare} between 0 and 100 and ${t.esicShare} between 0 and 100 and ${t.insuranceShare} between 0 and 100`),
+  ],
+);
+
+/** Where somebody worked before, and whether HR checked the reference. */
+export const hrmsPreviousEmployers = pgTable(
+  "hrms_previous_employers",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    company: text("company").notNull(),
+    designation: text("designation"),
+    /** Paise a month. */
+    lastDrawnPaise: bigint("last_drawn_paise", { mode: "number" }),
+    contactName: text("contact_name"),
+    contactPhone: text("contact_phone"),
+    referenceCheckedById: text("reference_checked_by_id").references(() => users.id, { onDelete: "set null" }),
+    referenceCheckedAt: timestamp("reference_checked_at", { withTimezone: true }),
+    ...hrmsStamps(),
+  },
+  (t) => [index("hrms_previous_employers_emp_idx").on(t.employeeId)],
+);
+
+/**
+ * The joining documents, one row per kind a person has handed over
+ * (`JOINING_DOCUMENTS` in `services/employee-record.ts`). No row is
+ * "Missing". The file is an attachment of kind `hrms_employee_document`,
+ * served only by the record page's own route under the HR team's check.
+ */
+export const hrmsEmployeeDocuments = pgTable(
+  "hrms_employee_documents",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    attachmentId: text("attachment_id").references(() => attachments.id, { onDelete: "set null" }),
+    note: text("note"),
+    /** received · verified */
+    status: text("status").notNull().default("received"),
+    receivedById: text("received_by_id").references(() => users.id, { onDelete: "set null" }),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    verifiedById: text("verified_by_id").references(() => users.id, { onDelete: "set null" }),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("hrms_employee_documents_kind_key").on(t.employeeId, t.kind),
+    check("hrms_employee_documents_status", sql`${t.status} in ('received','verified')`),
+  ],
+);
+
+/**
+ * Every time somebody saw a full ID number on a record: who, when, which
+ * number and why. The number itself is never stored here.
+ */
+export const hrmsIdReveals = pgTable(
+  "hrms_id_reveals",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** aadhaar · pan · bank */
+    field: text("field").notNull(),
+    reason: text("reason").notNull(),
+    revealedById: text("revealed_by_id").references(() => users.id, { onDelete: "set null" }),
+    revealedAt: timestamp("revealed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("hrms_id_reveals_emp_idx").on(t.employeeId, t.revealedAt), check("hrms_id_reveals_field", sql`${t.field} in ('aadhaar','pan','bank')`)],
+);
+
+/* ===================================================== ATTENDANCE REGISTER
+ * HR's month register (Dec 2026, the redesign canvas's Attendance screen).
+ *
+ * A PUNCH IS NEVER LOST. `hrms_attendance.check_in`/`check_out` stay the day
+ * every reader uses (the register, the monthly summary, payroll), but every
+ * change made to a recorded time is a row here, with what the day said
+ * before, what it says now, who asked, who approved and why — so the punch as
+ * it was recorded is always the earliest correction's `was_*`, and the
+ * register marks the corrected cell.
+ * ======================================================================= */
+export const hrmsAttendanceCorrections = pgTable(
+  "hrms_attendance_corrections",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    /** The day it corrected. No foreign key: a deleted day keeps its history. */
+    attendanceId: text("attendance_id"),
+    wasIn: text("was_in"),
+    wasOut: text("was_out"),
+    nowIn: text("now_in"),
+    nowOut: text("now_out"),
+    /** self · officer · hr · help */
+    source: text("source").notNull(),
+    reason: text("reason").notNull(),
+    askedById: text("asked_by_id"),
+    askedByName: text("asked_by_name"),
+    approvedById: text("approved_by_id"),
+    approvedByName: text("approved_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("hrms_attendance_corrections_emp_idx").on(t.employeeId, t.date),
+    check("hrms_attendance_corrections_source", sql`${t.source} in ('self','officer','hr','help')`),
+  ],
+);
+
+/**
+ * A month closed for payroll. While a row has no `unlocked_at`, nothing that
+ * moves the month's attendance, leave or holidays is accepted; an HRMS
+ * administrator unlocks it with a reason. One row per month, kept.
+ */
+export const hrmsAttendanceLocks = pgTable("hrms_attendance_locks", {
+  /** "YYYY-MM". */
+  month: text("month").primaryKey(),
+  lockedAt: timestamp("locked_at", { withTimezone: true }).notNull().defaultNow(),
+  lockedById: text("locked_by_id"),
+  lockedByName: text("locked_by_name"),
+  unlockedAt: timestamp("unlocked_at", { withTimezone: true }),
+  unlockedById: text("unlocked_by_id"),
+  unlockedByName: text("unlocked_by_name"),
+  unlockNote: text("unlock_note"),
+});
+
+/**
+ * A day off somebody worked, decided: a comp-off (a day credited to their
+ * paid leave, `leave_credit_id`), extra-day pay (for payroll to add,
+ * `extraDayPay` in services/attendance-register.ts), or neither.
+ */
+export const hrmsAttendanceDecisions = pgTable(
+  "hrms_attendance_decisions",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    /** off_day */
+    kind: text("kind").notNull(),
+    /** comp_off · extra_pay · none */
+    choice: text("choice").notNull(),
+    note: text("note"),
+    leaveCreditId: text("leave_credit_id"),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_attendance_decisions_key").on(t.employeeId, t.date, t.kind),
+    check("hrms_attendance_decisions_kind", sql`${t.kind} in ('off_day')`),
+    check("hrms_attendance_decisions_choice", sql`${t.choice} in ('comp_off','extra_pay','none')`),
   ],
 );

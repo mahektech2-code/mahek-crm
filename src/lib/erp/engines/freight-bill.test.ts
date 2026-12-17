@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountEditProblems, billProblems, editRefusal, freightBillName, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, shareCommonAmount, singleInvoiceDate, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
+import { amountEditProblems, billProblems, editRefusal, freightBillName, inFreightMonth, invoiceDates, invoiceDatesText, lineEligibility, markPaidRefusal, paiseFromRupees, shareCommonAmount, singleInvoiceDate, splitBill, staleShares, undoPaymentRefusal } from "./freight-bill";
 
 test("the PRD's own example: ₹1,000 over 500 L is ₹2 a litre, and the shares are the bill", () => {
   const r = splitBill(100000, [
@@ -225,4 +225,13 @@ test("the corrected amount is split by litres to the paisa, like the original", 
   assert.deepEqual(was.rows.map((r) => r.amountPaise), [27586, 20690, 11724]);
   assert.deepEqual(now.rows.map((r) => r.amountPaise), [22069, 16552, 9379]);
   assert.equal(now.rows.reduce((a, r) => a + r.amountPaise, 0), 48000);
+});
+
+test("the month calendar: invoice date decides, the fallback day only where no invoice date is recorded", () => {
+  assert.ok(inFreightMonth(null, [null], "2026-10-04"));
+  assert.ok(inFreightMonth("2026-11", ["2026-11-30"], "2026-12-01"));
+  assert.ok(!inFreightMonth("2026-12", ["2026-11-30"], "2026-12-01"));
+  assert.ok(inFreightMonth("2026-12", ["2026-11-30", "2026-12-02"], "2026-12-03"));
+  assert.ok(inFreightMonth("2026-12", [null], "2026-12-01"));
+  assert.ok(!inFreightMonth("2026-11", [], "2026-12-01"));
 });
