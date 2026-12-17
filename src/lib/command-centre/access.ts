@@ -21,6 +21,7 @@ export const SECTION_MODULE: Record<SectionKey, string> = {
   inbox: "founder.inbox",
   sales: "founder.crm",
   margins: "founder.margins",
+  costing: "founder.cost-calculator",
   team: "founder.team",
   customers: "founder.customers",
   leads: "founder.leads",
@@ -47,8 +48,11 @@ export async function founderAccess() {
   if (!apps.includes("founder")) throw new NotAllowedHere("HQ is not on your account.");
   const modules = await listUserModules(user.id, "founder");
   const keys = new Set(modules.map((m) => m.key));
-  const allowed = (Object.keys(SECTION_MODULE) as SectionKey[]).filter((s) => keys.has(SECTION_MODULE[s]));
   const level = (await levelInApp(user, "founder")) ?? "associate";
+  /* The Cost calculator is the OWNER's (PRD: owner-only): its module is not
+     enough without the admin level on HQ, because "no module rows means the
+     whole app" would otherwise open it to every HQ delegate. */
+  const allowed = (Object.keys(SECTION_MODULE) as SectionKey[]).filter((s) => keys.has(SECTION_MODULE[s]) && (s !== "costing" || level === "admin"));
   return { user, allowed, level };
 }
 

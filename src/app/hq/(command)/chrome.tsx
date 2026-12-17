@@ -29,6 +29,7 @@ export const NAV: { label: string; items: [SectionKey, string, string][] }[] = [
     items: [
       ["sales", "Sales & order book", "chart"],
       ["margins", "Margins", "percent"],
+      ["costing", "Cost calculator", "calc"],
       ["team", "Targets & performance", "people"],
       ["customers", "Customers", "store"],
       ["leads", "Leads, samples & distributors", "funnel"],
@@ -54,6 +55,7 @@ export const TITLES: Record<SectionKey, [string, string]> = {
   inbox: ["Needs you", "Every decision waiting on you, every alarm, and what you handed on"],
   sales: ["Sales & order book", "Every order from every source, and deciding them"],
   margins: ["Margins", "What every sale earned after lot cost, discount, expenses and credit notes"],
+  costing: ["Cost calculator", "Simulate a product's recipe, packing and price without touching a single ERP record"],
   team: ["Targets & performance", "Setting and revising targets; everyone scored, ranked and explained"],
   customers: ["Customers", "Every customer and lead, the full record, and every change to an account"],
   leads: ["Leads, samples & distributors", "The three ladders, gates, samples and distributor appointments"],

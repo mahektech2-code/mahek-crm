@@ -146,6 +146,7 @@ export function CommandCentre({ section, shell, canAct, switcherApps, company, p
       }
       if (s === "tasks") return "/hq/my-tasks";
       if (s === "feedback") return "/hq/feedback";
+      if (s === "costing") return "/hq/cost-calculator";
       if (s === "margins") q.delete("s");
       const qs = q.toString();
       return `/hq${s === "margins" ? "/margins" : ""}${qs ? `?${qs}` : ""}`;

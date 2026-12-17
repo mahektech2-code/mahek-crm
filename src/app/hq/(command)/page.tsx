@@ -40,6 +40,7 @@ export default async function Page({
   if (section === "tasks") redirect("/hq/my-tasks");
   if (section === "feedback") redirect("/hq/feedback");
   if (section === "deadlines") redirect("/hq/accounts-deadlines");
+  if (section === "costing") redirect("/hq/cost-calculator");
   /* Margins is a desk with its own page; an address naming it as a section goes there, period kept. */
   if (section === "margins") {
     const q = new URLSearchParams();

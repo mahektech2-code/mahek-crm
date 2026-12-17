@@ -1,7 +1,11 @@
 <!-- BEGIN:nextjs-agent-rules -->
+
 # This is NOT the Next.js you know
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
 <!-- END:nextjs-agent-rules -->
 
 # MahekOne
@@ -377,6 +381,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/mbos-sync-wire.md` | buildPull/bootstrap, deletions, wire tests, Date params |
 | `docs/agents/field-library-and-sheet-costing.md` | mbos_documents, courses, sheet_costing_paise |
 | `docs/agents/owner-kpis-and-health.md` | owner dashboard, health bands, margins desk |
+| `docs/agents/cost-calculator.md` | /hq/cost-calculator, cost_calculation_*, the owner-only `costing` section |
 | `docs/agents/sales-performance-and-targets.md` | sales_targets, scoring, mix, handset performance |
 | `docs/agents/salary-expenses-travel.md` | expense policies, expense ledger, travel legs, odometer |
 | `docs/agents/location-tracking.md` | mbos_positions, native uploader, setup walkthrough, activity locations |

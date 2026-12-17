@@ -1023,6 +1023,12 @@ export const APP_MODULES: AppModule[] = [
     "Sell",
     "What every billed line earned after lot cost, discount, extra expenses and credit notes — by product, customer, salesman and place, and why it moved. Shows cost, so it is granted on purpose.",
   ),
+  founder(
+    "cost-calculator",
+    "Cost calculator",
+    "Sell",
+    "The owner's what-if on a product's recipe, packing and selling price — read from the ERP, never written to it. Opens only for an HQ admin, whatever else is ticked: it shows every cost.",
+  ),
   cc("team", "team", "Targets & performance", "Sell", "Setting and revising targets; everyone scored, ranked and explained."),
   cc("customers", "customers", "Customers", "Sell", "Every customer and lead, the full record, and every change to an account."),
   cc("leads", "leads", "Leads, samples & distributors", "Sell", "The three ladders, gates, samples and distributor appointments."),

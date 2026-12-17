@@ -16,6 +16,8 @@ export type SectionKey =
   | "inbox"
   | "sales"
   | "margins"
+  /** The owner's Cost calculator — a desk at /hq/cost-calculator, admin (the owner) only. */
+  | "costing"
   | "team"
   | "customers"
   | "leads"
@@ -40,6 +42,7 @@ export const SECTION_KEYS: readonly SectionKey[] = [
   "inbox",
   "sales",
   "margins",
+  "costing",
   "team",
   "customers",
   "leads",
