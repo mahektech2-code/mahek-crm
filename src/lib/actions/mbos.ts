@@ -3484,7 +3484,14 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
       toNumber = made.toNo;
       /* What he sees until the order number exists is the TO number. */
       serverNumber = `TO-${made.toNo}`;
-      await tx.update(orders).set({ orderNo: serverNumber }).where(eq(orders.id, item.entityId));
+      /* `external_ref` moves WITH it. The MBOS number above is read from the
+         highest `order_no`, and once every field order is renamed to a TO
+         nothing holds one any more — so each order was handed the same MBOS
+         number, and leaving it in `external_ref` made the second field order
+         taken before the first was approved break `orders_external_ref_key`.
+         The handset resent it for ever and nothing reached the ERP. Approval
+         moves this on to ERP-<n> (`order-hub.ts`). */
+      await tx.update(orders).set({ orderNo: serverNumber, externalRef: serverNumber }).where(eq(orders.id, item.entityId));
     }
 
     /*
