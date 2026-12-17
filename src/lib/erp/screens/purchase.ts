@@ -970,6 +970,37 @@ async function drumOwnerNamed(label: string | null | undefined, supplierId: stri
   return sup?.own === "naked" ? null : (sup?.own ?? null);
 }
 
+/**
+ * "As the supplier's master says" is only an answer where the master has one
+ * that fits: nothing recorded would save no owner at all, and Naked has to be
+ * chosen on the line, because it takes the line's drums away. Null where the
+ * label may be saved.
+ */
+async function masterRefusal(label: string | null | undefined, supplierId: string): Promise<string | null> {
+  if (label !== DRUM_OWNER_MASTER) return null;
+  const [sup] = await db.select({ name: erpSuppliers.name, own: erpSuppliers.drumOwnership }).from(erpSuppliers).where(eq(erpSuppliers.id, supplierId));
+  if (sup?.own === "naked") return `${sup.name}'s goods are marked Naked on the supplier. Choose Naked, or whose the drums are if this delivery came in drums.`;
+  if (!sup?.own) return `${sup?.name ?? "This supplier"} has no drum owner set on the supplier. Choose Mahek owned, Supplier returnable or Naked.`;
+  return null;
+}
+
+/**
+ * A line cannot become Naked once a drum of it has been recorded empty: that
+ * drum would stay in scrap stock or on the return list, off a receipt that now
+ * says no drums came. Cancelled drums do not count.
+ */
+async function nakedRefusal(inwardIds: string[]): Promise<string | null> {
+  if (!inwardIds.length) return null;
+  const ids = sql.join(inwardIds.map((x) => sql`${x}`), sql`, `);
+  const rows = await db.execute(sql`
+    select count(*)::int as n from erp_empty_drums d
+     where d.status <> 'cancelled'
+       and (d.inward_id in (${ids})
+         or d.purchase_id in (select p.id from erp_purchases p where p.inward_id in (${ids}) or p.test_id in (select t.id from erp_tests t where t.inward_id in (${ids}))))`);
+  const n = Number((Array.from(rows as unknown as Iterable<{ n: number }>)[0])?.n ?? 0);
+  return n ? `${n} drum${n === 1 ? " of this receipt is" : "s of this receipt are"} already recorded empty, so it cannot be Naked. Cancel ${n === 1 ? "that drum" : "those drums"} in Empty drums first.` : null;
+}
+
 /** Goods inward is a register by received date; a line not yet routed is work and always shows. */
 const INWARD_WINDOW = { label: "Received date", default: REGISTER_DEFAULT } as const;
 
@@ -1341,9 +1372,8 @@ const inward: ScreenModule = {
         const asMaster = m.materialType === "Chemical" && l.drumOwner === DRUM_OWNER_MASTER;
         if (m.materialType === "Chemical" && !answer && !asMaster) return fieldErr(`l${i}.drumOwner`, DRUM_OWNER_REQ);
         if (asMaster) {
-          /* The form has asked for drums and weights by now, so a supplier whose goods come loose has to be answered as Naked. */
-          const [own] = await db.select({ v: erpSuppliers.drumOwnership }).from(erpSuppliers).where(eq(erpSuppliers.id, po.po.supplierId));
-          if (own?.v === "naked") return fieldErr(`l${i}.drumOwner`, `${po.supplier}'s goods are marked Naked on the supplier. Choose Naked, or whose the drums are if this delivery came in drums.`);
+          const why = await masterRefusal(l.drumOwner, po.po.supplierId);
+          if (why) return fieldErr(`l${i}.drumOwner`, why);
         }
         const naked = answer === "naked";
         /* Loose goods have no drums: whatever was typed before Naked was chosen is not stored. */
@@ -1555,6 +1585,13 @@ const inward: ScreenModule = {
       /* A line that only became chemical by moving PO item was never asked, so it is not held to it. */
       if (chemical && was.materialType === "Chemical" && !answer && h.drumOwner !== DRUM_OWNER_MASTER) return fieldErr("drumOwner", DRUM_OWNER_REQ);
       const naked = answer === "naked";
+      if (chemical) {
+        const [to] = target
+          ? await db.select({ id: erpPurchaseOrders.supplierId }).from(erpPoLines).innerJoin(erpPurchaseOrders, eq(erpPurchaseOrders.id, erpPoLines.poId)).where(eq(erpPoLines.id, target.poLineId))
+          : [];
+        const why = naked ? await nakedRefusal([id]) : await masterRefusal(h.drumOwner, to?.id ?? r.supplierId);
+        if (why) return fieldErr("drumOwner", why);
+      }
       const scale = chemical && m?.unit === "Kg" && !naked;
       const drums = chemical && !naked ? int(h.drums) : null;
       if (chemical && !naked && (drums == null || drums < 0)) return fieldErr("drums", "Drums is required");
@@ -1636,6 +1673,20 @@ const inward: ScreenModule = {
       if (godownName && !godownId) return fieldErr("godown", "Pick a godown from the list");
       const rows = await db.select().from(erpInward).where(inArray(erpInward.id, ids));
       if (!rows.length) return err("Those lines no longer exist.", "not_found");
+      if (owner) {
+        const chem = rows.filter((r) => r.materialType === "Chemical");
+        if (naked) {
+          const why = await nakedRefusal(chem.map((r) => r.id));
+          if (why) return fieldErr("drumOwner", why);
+        } else {
+          const loose = chem.filter((r) => r.drumOwnership === "naked");
+          if (loose.length) return fieldErr("drumOwner", `PR ${[...new Set(loose.map((r) => r.prNumber))].join(", ")} was received Naked. Open Edit on the line, where the drums and weights can be entered.`);
+          for (const supplierId of new Set(chem.map((r) => r.supplierId))) {
+            const why = await masterRefusal(owner, supplierId);
+            if (why) return fieldErr("drumOwner", why);
+          }
+        }
+      }
       /* All of them or none: half a selection changed is harder to put right than a failure. */
       await db.transaction(async (tx) => {
         for (const r of rows) {

@@ -715,6 +715,65 @@ describe("transport and landing cost", () => {
     await db.delete(erpInward).where(eq(erpInward.id, row.id));
   });
 
+  test("the drum answer cannot leave stock, drums or the owner wrong", async () => {
+    const ctx = await as(admin);
+    const made: string[] = [];
+    const mk = async (l: Record<string, string>) => {
+      const r = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", ...l }]);
+      assert.ok(r.ok, JSON.stringify(r));
+      const [row] = await db.select().from(erpInward).where(eq(erpInward.prNumber, prOf(r)));
+      made.push(row.id);
+      return row;
+    };
+    const get = async (rowId: string) => (await db.select().from(erpInward).where(eq(erpInward.id, rowId)))[0];
+    const sup = (v: string | null) => db.update(erpSuppliers).set({ drumOwnership: v }).where(eq(erpSuppliers.id, "sup_a"));
+    const drums = { drums: "5", weight: "1100", emptyDrum: "20" };
+    const master = "As the supplier's master says";
+    const at = { date: TODAY, godown: "Bhiwandi" };
+    try {
+      /* A drum already recorded empty holds the line: from the row's Edit and from a selection. */
+      const row = await mk({ drumOwner: "Mahek owned", ...drums });
+      const [p] = await db.select().from(erpPurchases).where(eq(erpPurchases.inwardId, row.id));
+      await db.execute(sql`insert into erp_empty_drums (id, drum_no, purchase_id, inward_id, lot_no, pr_number, supplier_id, raw_material_id, seq, godown_id, ownership, status, source, actual_kg)
+        values ('test_naked_drum', 999999, ${p.id}, ${row.id}, ${p.lotNo}, ${p.prNumber}, ${p.supplierId}, ${p.rawMaterialId}, 1, ${p.godownId}, 'mahek', 'available', 'scan', 20)`);
+      const held = await mod("inward").forms!.edit(ctx, { ...at, drumOwner: "Naked", qty: "1000" }, [], row.id);
+      assert.ok(!held.ok && /already recorded empty/.test(held.error ?? ""), JSON.stringify(held));
+      const heldMany = await mod("inward").bulk!.editMany(ctx, [row.id], { drumOwner: "Naked" });
+      assert.ok(!heldMany.ok && /already recorded empty/.test(heldMany.error ?? ""), JSON.stringify(heldMany));
+      assert.equal((await get(row.id)).drumOwnership, "mahek");
+      assert.equal((await get(row.id)).drums, 5);
+      await db.execute(sql`delete from erp_empty_drums where id = 'test_naked_drum'`);
+
+      /* Coming back from Naked needs drums and weights, which a selection cannot ask for. */
+      const loose = await mk({ drumOwner: "Naked", qty: "1000" });
+      for (const drumOwner of ["Mahek owned", "Supplier returnable", master]) {
+        const many = await mod("inward").bulk!.editMany(ctx, [loose.id], { drumOwner });
+        assert.ok(!many.ok && /received Naked/.test(many.error ?? ""), JSON.stringify(many));
+      }
+      assert.equal((await get(loose.id)).drumOwnership, "naked");
+
+      /* The supplier's master is no answer where it says nothing, or says Naked. */
+      for (const [value, why] of [[null, /no drum owner set/], ["naked", /marked Naked/]] as const) {
+        await sup(value);
+        const fresh = await inward({ transportMode: NONE }, [{ type: "Chemical", item: "MEK", drumOwner: master, ...drums }]);
+        assert.ok(!fresh.ok && why.test(fresh.error ?? ""), JSON.stringify(fresh));
+        const edited = await mod("inward").forms!.edit(ctx, { ...at, drumOwner: master, ...drums }, [], row.id);
+        assert.ok(!edited.ok && why.test(edited.error ?? ""), JSON.stringify(edited));
+        const many = await mod("inward").bulk!.editMany(ctx, [row.id], { drumOwner: master });
+        assert.ok(!many.ok && why.test(many.error ?? ""), JSON.stringify(many));
+        assert.equal((await get(row.id)).drumOwnership, "mahek");
+      }
+    } finally {
+      await sup(null);
+      await db.execute(sql`delete from erp_empty_drums where id = 'test_naked_drum'`);
+      for (const rowId of made) {
+        await db.execute(sql`delete from erp_rm_entries where source_id in (select id from erp_purchases where inward_id = ${rowId})`);
+        await db.delete(erpPurchases).where(eq(erpPurchases.inwardId, rowId));
+        await db.delete(erpInward).where(eq(erpInward.id, rowId));
+      }
+    }
+  });
+
   test("our own vehicle is km × the approved rate, copied onto the PR; with no rate it is refused", async () => {
     await ratePerKm(0);
     const refused = await inward({ transportMode: "Mahek Own Vehicle", km: "40", tempo: "MH04 AB 1234" }, [{ type: "Can", item: "1 L Tin Can", qty: "10" }]);
