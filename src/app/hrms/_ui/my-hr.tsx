@@ -88,6 +88,8 @@ export function MyHrHome({ me, today }: { me: MyHr; today: string }) {
       act: "Tell HR",
       href: askHr,
     });
+  for (const a of me.policyAcks ?? [])
+    needs.push({ l: `Read “${a.title}”`, sub: `Version ${a.version} · HR asks everyone to acknowledge it`, tone: "warn", act: "Read", href: `/hrms/policies?p=${encodeURIComponent(a.policyId)}` });
   if (slip?.paidOn && slip.paidOn >= addDaysISO(today, -10))
     needs.push({ l: `${monthName(slip.month)} salary paid`, sub: `${money(slip.inHandPaise)} reached your bank ${fdLong(slip.paidOn)}`, tone: "brand", act: "Payslip", href: `/api/hrms/payslip/${slip.id}`, external: true });
   const urgent = needs.some((n) => n.tone === "danger");

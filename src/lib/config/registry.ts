@@ -5985,6 +5985,53 @@ export const SETTINGS = [
     default: [[25, 5], [20, 4], [15, 3], [10, 2], [5, 1]],
   },
   {
+    key: "hrms.payroll.cycles",
+    type: "structured",
+    category: "hrms",
+    label: "Payroll cycles",
+    description:
+      "Each cycle is its own payroll run: its key, the name HR reads, and the day of the following month it pays. Who is in which cycle is the cycle rule, unless HR moves a person on the Payroll tab.",
+    default: [
+      { key: "probation", label: "Probation", payDay: 18 },
+      { key: "regular", label: "Regular", payDay: 7 },
+    ],
+  },
+  {
+    key: "hrms.payroll.cycleRule",
+    type: "structured",
+    category: "hrms",
+    label: "Who is paid in which cycle",
+    description:
+      "Somebody who joined fewer than newJoinerMonths months before the end of the month being paid is in the newJoinerCycle; everybody else in otherwise. A person HR moves on the Payroll tab stays where they were moved.",
+    default: { newJoinerCycle: "probation", newJoinerMonths: 6, otherwise: "regular" },
+  },
+  {
+    key: "hrms.payroll.payingBank",
+    type: "text",
+    category: "hrms",
+    label: "Bank salaries are paid from",
+    description: "Named on the Payroll tab and the bank transfer file. A beneficiary whose IFSC starts with this bank's code is paid within the bank; everybody else by NEFT.",
+    default: "HDFC",
+  },
+  {
+    key: "hrms.payroll.journalLedgers",
+    type: "structured",
+    category: "hrms",
+    label: "Payroll journal ledgers",
+    description: "The Tally ledger names the payroll journal file books each part of a run to.",
+    default: {
+      salaries: "Salaries & Wages",
+      employerPf: "Employer PF Contribution",
+      employerEsic: "Employer ESIC Contribution",
+      reimbursements: "Staff Reimbursements",
+      pfPayable: "PF Payable",
+      esicPayable: "ESIC Payable",
+      ptPayable: "Professional Tax Payable",
+      advances: "Staff Advances",
+      net: "Salary Payable",
+    },
+  },
+  {
     key: "hrms.advance.capTiers",
     type: "structured",
     category: "hrms",
@@ -6002,6 +6049,16 @@ export const SETTINGS = [
     default: 6,
     min: 1,
     max: 24,
+  },
+  {
+    key: "hrms.inbox.slaDays",
+    type: "integer",
+    category: "hrms",
+    label: "Days a decision may wait",
+    description: "How many days a request may wait in the Approvals inbox before the HR desk shows it as past its time.",
+    default: 2,
+    min: 1,
+    max: 30,
   },
   {
     key: "hrms.performance.weights",
@@ -8883,8 +8940,13 @@ export type Config = {
   "hrms.holidays.editWindowDays": number;
   "hrms.payroll.ptSlabs": { female: { upToPaise: number; pt: number }[]; male: { upToPaise: number; pt: number }[]; rest: number; february: number };
   "hrms.payroll.lateBands": [number, number][];
+  "hrms.payroll.cycles": { key: string; label: string; payDay: number }[];
+  "hrms.payroll.cycleRule": { newJoinerCycle: string; newJoinerMonths: number; otherwise: string };
+  "hrms.payroll.payingBank": string;
+  "hrms.payroll.journalLedgers": Record<"salaries" | "employerPf" | "employerEsic" | "reimbursements" | "pfPayable" | "esicPayable" | "ptPayable" | "advances" | "net", string>;
   "hrms.advance.capTiers": { fromMonths: number; times: number }[];
   "hrms.advance.maxMonths": number;
+  "hrms.inbox.slaDays": number;
   "hrms.performance.weights": Record<"visits" | "timeCust" | "noteLen" | "hours" | "km" | "amount" | "litres" | "outstanding" | "tasks", number>;
   "hrms.performance.staffOffices": string[];
   "hrms.performance.timeGivenBase": number;

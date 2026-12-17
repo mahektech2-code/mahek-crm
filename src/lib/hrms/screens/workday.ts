@@ -1,11 +1,12 @@
 import "server-only";
-import { and, desc, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { hrmsWorkdayClaims } from "@/db/schema";
 import type { ActionSpec } from "@/lib/erp/ui";
 import { scopeFor } from "./attendance";
 import { has, managesFor, type HrmsContext } from "../access";
-import { today, type HrmsScreenModule } from "../server";
+import { err, today, type HrmsScreenModule } from "../server";
+import { lockRefusal } from "../services/attendance-register";
 import { allPeople, byId, isActive, visibleIds } from "../services/people";
 import { attendanceRows } from "../services/attendance";
 import { approvedSpans, sessionsOf, settledToday, workdayCfg } from "../services/workday";
@@ -192,11 +193,18 @@ const workdayClaims: HrmsScreenModule = {
     };
   },
   actions: {
-    approve: (ctx, id) => decideClaim(ctx, id, true, ""),
-    decline: (ctx, id, values) => decideClaim(ctx, id, false, values.note ?? ""),
+    /* Counting a break as work moves the month's hours: refused once the month is locked for payroll. */
+    approve: async (ctx, id) => (await claimLocked(id)) ?? decideClaim(ctx, id, true, ""),
+    decline: async (ctx, id, values) => (await claimLocked(id)) ?? decideClaim(ctx, id, false, values.note ?? ""),
     editClaim: (ctx, id, values) => editClaim(ctx, id, { category: values.category ?? "", note: values.note ?? "" }),
     withdraw: (ctx, id) => withdrawClaim(ctx, id),
   },
 };
+
+async function claimLocked(id: string) {
+  const [c] = await db.select({ date: hrmsWorkdayClaims.date }).from(hrmsWorkdayClaims).where(eq(hrmsWorkdayClaims.id, id));
+  const locked = c ? await lockRefusal([c.date]) : null;
+  return locked ? err(locked) : null;
+}
 
 export const WORKDAY_SCREENS: HrmsScreenModule[] = [teamToday, workdayClaims];
