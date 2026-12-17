@@ -120,6 +120,17 @@ registerCalc("inward.unit", ({ l, data }) => {
   return String(map(data, "unitOf")[l.item] ?? "");
 });
 
+/* A naked chemical came loose: no drums to count or weigh, and its quantity is typed. */
+const isNaked = (l: Record<string, string>) => l.type === "Chemical" && l.drumOwner === "Naked";
+const byScale = (l: Record<string, string>, data: Record<string, unknown>) => ((map(data, "qtyBy")[l.item] ?? []) as string[]).includes("scale");
+
+registerCalc("inward.hasDrums", ({ l }) => (l.type === "Chemical" && !isNaked(l) ? "yes" : ""));
+registerCalc("inward.scaled", ({ l, data }) => (byScale(l, data) && !isNaked(l) ? "yes" : ""));
+registerCalc("inward.typed", ({ l, data }) => {
+  const by = (map(data, "qtyBy")[l.item] ?? []) as string[];
+  return by.includes("typed") || (by.includes("scale") && isNaked(l)) ? "yes" : "";
+});
+
 registerCalc("inward.net", ({ l }) => {
   const net = netWeight(n(l.weight), n(l.drums), n(l.emptyDrum));
   if (net != null) return `${fmt(net, 3)} kg`;
@@ -134,7 +145,8 @@ registerCalc("inward.net", ({ l }) => {
  * whether more is coming. The server works the same figures out again on save.
  */
 function arriving(l: Record<string, string>): number | null {
-  const net = netWeight(n(l.weight), n(l.drums), n(l.emptyDrum));
+  /* Weights typed before somebody chose Naked are not this line's quantity. */
+  const net = isNaked(l) ? null : netWeight(n(l.weight), n(l.drums), n(l.emptyDrum));
   if (net != null && net > 0) return net;
   const q = n(l.qty);
   return q != null && !Number.isNaN(q) && q > 0 ? q : null;

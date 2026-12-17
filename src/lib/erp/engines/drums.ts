@@ -21,6 +21,19 @@ export const OWNERSHIP_LABEL: Record<DrumOwnership, string> = {
   returnable: "Supplier returnable",
 };
 
+/**
+ * What a GRN line or a supplier may answer: one of the two owners, or NAKED —
+ * the goods came loose, with no drum of anybody's, and Mahek filled them into
+ * drums of its own. A naked lot has no drums to track, so it is not an owner a
+ * recorded drum can have: `DrumOwnership` stays two values.
+ */
+export type DrumAnswer = DrumOwnership | "naked";
+
+export const DRUM_ANSWER_LABEL: Record<DrumAnswer, string> = { ...OWNERSHIP_LABEL, naked: "Naked" };
+
+export const drumAnswerByLabel = (label: string | null | undefined): DrumAnswer | null =>
+  label === DRUM_ANSWER_LABEL.naked || label === "naked" ? "naked" : ownershipByLabel(label);
+
 /** The PRD's lifecycle names, as a person reads them. */
 export const DRUM_STATUS_LABEL: Record<DrumStatus, string> = {
   available: "Empty – available",
@@ -43,6 +56,8 @@ export const ownershipByLabel = (label: string | null | undefined): DrumOwnershi
  * says. Neither is UNKNOWN — the one answer this function never invents.
  */
 export function ownershipOf(grnLine: string | null | undefined, supplier: string | null | undefined): DrumOwnership | null {
+  /* A naked line is an answer: it never falls back to the supplier's usual drums. */
+  if (grnLine === "naked") return null;
   return ownershipByLabel(grnLine) ?? ownershipByLabel(supplier);
 }
 

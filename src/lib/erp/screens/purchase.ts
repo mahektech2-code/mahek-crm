@@ -69,12 +69,13 @@ import { type Col, godownField, godownIdByName, godownOptions, has, inTx, refuse
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import { EXTRA_OPTS, RECEIVABLE_PO, SHORT_OPTS, correctionFor, normalisePoNo, poLabel, poName, receiptGap } from "../engines/purchase-flow";
-import { OWNERSHIP_LABEL, ownershipByLabel } from "../engines/drums";
+import { DRUM_ANSWER_LABEL, drumAnswerByLabel, type DrumAnswer } from "../engines/drums";
 import { STOCK_WORDS, testBucket, waitedTooLong, waitingText } from "../engines/lot-testing";
 import { MAX_COPIES as MAX_LABEL_COPIES } from "../engines/labels";
 
-/** The GRN line's drum ownership: the supplier's usual answer unless the line says otherwise. */
-const DRUM_OWNER_OPTS = ["As the supplier's master says", OWNERSHIP_LABEL.mahek, OWNERSHIP_LABEL.returnable];
+/** Whose the drums on a chemical GRN line are, or that there are none. Always chosen by the person receiving. */
+const DRUM_OWNER_OPTS = [DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable, DRUM_ANSWER_LABEL.naked];
+const DRUM_OWNER_REQ = "Choose whose the drums are, or Naked if the goods came loose";
 import { sortPoLines, type GrnItem, type GrnPoLine } from "../engines/grn-pick";
 import { poOption, purchaseOrderViews, refreshPurchaseOrder, type PoView } from "./purchase-flow";
 import { deliveryWords } from "../engines/purchase-flow";
@@ -520,15 +521,15 @@ async function inwardForm(ctx: ErpContext, init?: Record<string, string>, opts: 
       { k: "type", l: "Material type", t: "select", req: true, readOnly: true, opts: types, fillBy: { by: ["po", "poLine"], map: rx.typeOf }, when: { k: "poLine", notEmpty: true } },
       { k: "item", l: "Item", t: "select", req: true, readOnly: true, optsBy: { by: "type", map: itemMap }, fillBy: { by: ["po", "poLine"], map: rx.itemOf }, when: { k: "type", notEmpty: true } },
       { k: "pending", l: "Against the PO", t: "derived", calc: "inward.pending", when: { k: "poLine", notEmpty: true } },
-      { k: "drums", l: "Drums", t: "num", req: true, min: 0, when: { k: "type", eq: "Chemical" }, qtyUnit: { base: "drums" } },
+      /* Whose the drums are decides where they go once emptied: our scrap, or back to the supplier. Naked has none, so it asks for none. */
+      { k: "drumOwner", l: "Drums belong to", t: "select", req: true, opts: DRUM_OWNER_OPTS, when: { k: "type", eq: "Chemical" }, hint: "Returnable drums go back to the supplier once empty and are never sold as scrap. Naked: the goods came loose, without drums." },
+      { k: "drums", l: "Drums", t: "num", req: true, min: 0, when: { calc: "inward.hasDrums" }, qtyUnit: { base: "drums" } },
       /* A kg item is weighed on the drum; a litre item is measured, so the gross weight is optional there. */
-      { k: "weight", l: "Weight with drum (kg)", t: "num", min: 0, when: { k: "type", eq: "Chemical" }, reqWhen: { k: "item", map: "unitIs", has: "Kg" } },
-      { k: "emptyDrum", l: "Empty drum weight (kg, per drum)", t: "num", qtyUnit: { base: "Kg" }, min: 0, when: { k: "type", eq: "Chemical" }, reqWhen: { k: "item", map: "unitIs", has: "Kg" } },
-      /* Whose the drums are decides where they go once emptied: our scrap, or back to the supplier. */
-      { k: "drumOwner", l: "Drums belong to", t: "select", opts: DRUM_OWNER_OPTS, def: DRUM_OWNER_OPTS[0], when: { k: "type", eq: "Chemical" }, hint: "Returnable drums go back to the supplier once empty and are never sold as scrap." },
+      { k: "weight", l: "Weight with drum (kg)", t: "num", min: 0, when: { calc: "inward.hasDrums" }, reqWhen: { k: "item", map: "unitIs", has: "Kg" } },
+      { k: "emptyDrum", l: "Empty drum weight (kg, per drum)", t: "num", qtyUnit: { base: "Kg" }, min: 0, when: { calc: "inward.hasDrums" }, reqWhen: { k: "item", map: "unitIs", has: "Kg" } },
       /* A kg chemical's net is the scale's answer, never typed; anything measured or counted is typed. */
-      { k: "net", l: "Weight without drum", t: "derived", calc: "inward.net", when: { k: "item", map: "qtyBy", has: "scale" } },
-      { k: "qty", l: "Quantity received", t: "num", req: true, min: 0.001, qtyUnit: { by: ["item"], map: unitOf }, when: { k: "item", map: "qtyBy", has: "typed" }, fillBy: { by: ["po", "poLine"], map: rx.qtyOf }, hint: "Starts at what is pending on the PO — type what actually arrived." },
+      { k: "net", l: "Weight without drum", t: "derived", calc: "inward.net", when: { calc: "inward.scaled" } },
+      { k: "qty", l: "Quantity received", t: "num", req: true, min: 0.001, qtyUnit: { by: ["item"], map: unitOf }, when: { calc: "inward.typed" }, fillBy: { by: ["po", "poLine"], map: rx.qtyOf }, hint: "Starts at what is pending on the PO — type what actually arrived." },
       /* Whatever arrived is received; a difference corrects the PO with a line under this one (0357). */
       { k: "diff", l: "Against the PO", t: "derived", calc: "inward.diff", when: { calc: "inward.gap" } },
       { k: "extra", l: "The extra", t: "select", opts: [...EXTRA_OPTS], def: EXTRA_OPTS[0], untagged: true, when: { calc: "inward.isMore" } },
@@ -889,7 +890,8 @@ async function inwardEditForm(ctx: ErpContext, id: string): Promise<FormSpec | n
   const at = poLineLabelOf(rx, x.r.poId, x.r.poLineId);
   const chemical = x.r.materialType === "Chemical";
   const scale = chemical && x.unit === "Kg";
-  const own = x.r.drumOwnership as "mahek" | "returnable" | null;
+  const own = x.r.drumOwnership as DrumAnswer | null;
+  const withDrums = { k: "drumOwner", in: ["", DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable] };
   return {
     screen: "inward",
     id: "edit",
@@ -906,7 +908,7 @@ async function inwardEditForm(ctx: ErpContext, id: string): Promise<FormSpec | n
       drums: x.r.drums == null ? "" : String(x.r.drums),
       weight: x.r.weightWithDrum == null ? "" : String(x.r.weightWithDrum),
       emptyDrum: x.r.emptyDrumWeight == null ? "" : String(x.r.emptyDrumWeight),
-      drumOwner: own ? OWNERSHIP_LABEL[own] : DRUM_OWNER_OPTS[0],
+      drumOwner: own ? DRUM_ANSWER_LABEL[own] : "",
       qty: String(x.r.quantity),
       remark: x.r.remark ?? "",
     },
@@ -928,10 +930,12 @@ async function inwardEditForm(ctx: ErpContext, id: string): Promise<FormSpec | n
       godownField(gds),
       ...(chemical
         ? ([
-            { k: "drums", l: "Drums", t: "num", req: true, min: 0, qtyUnit: { base: "drums" } },
-            { k: "weight", l: "Weight with drum (kg)", t: "num", min: 0, req: scale, hint: scale ? "The quantity is worked out from this, less the empty drums." : undefined },
-            { k: "emptyDrum", l: "Empty drum weight (kg, per drum)", t: "num", min: 0, req: scale, qtyUnit: { base: "Kg" } },
-            { k: "drumOwner", l: "Drums belong to", t: "select", opts: DRUM_OWNER_OPTS },
+            { k: "drumOwner", l: "Drums belong to", t: "select", req: true, opts: DRUM_OWNER_OPTS },
+            { k: "drums", l: "Drums", t: "num", req: true, min: 0, when: withDrums, qtyUnit: { base: "drums" } },
+            { k: "weight", l: "Weight with drum (kg)", t: "num", min: 0, req: scale, when: withDrums, hint: scale ? "The quantity is worked out from this, less the empty drums." : undefined },
+            { k: "emptyDrum", l: "Empty drum weight (kg, per drum)", t: "num", min: 0, req: scale, when: withDrums, qtyUnit: { base: "Kg" } },
+            /* A naked kg line has no scale to net off, so its quantity is typed. */
+            ...(scale ? [{ k: "qty", l: "Quantity received", t: "num", req: true, min: 0.001, when: { k: "drumOwner", eq: DRUM_ANSWER_LABEL.naked }, qtyUnit: { base: x.r.unit } }] : []),
           ] as FieldSpec[])
         : []),
       ...(scale ? [] : ([{ k: "qty", l: "Quantity received", t: "num", req: true, min: 0.001, qtyUnit: { base: x.r.unit } }] as FieldSpec[])),
@@ -958,10 +962,11 @@ function inwardBulkPrompt(form: FormSpec): PromptSpec {
 
 /** The drum owner a form named: the supplier's own where it says to follow the supplier's master. */
 async function drumOwnerNamed(label: string | null | undefined, supplierId: string, tx: Tx | typeof db = db): Promise<string | null> {
-  const named = ownershipByLabel(label ?? undefined);
+  const named = drumAnswerByLabel(label ?? undefined);
   if (named) return named;
   const [sup] = await tx.select({ own: erpSuppliers.drumOwnership }).from(erpSuppliers).where(eq(erpSuppliers.id, supplierId));
-  return sup?.own ?? null;
+  /* Naked is only ever chosen on the line: it takes the line's drums away. */
+  return sup?.own === "naked" ? null : (sup?.own ?? null);
 }
 
 /** Goods inward is a register by received date; a line not yet routed is work and always shows. */
@@ -1265,7 +1270,7 @@ const inward: ScreenModule = {
             drums: x.r.drums,
             weight: x.r.weightWithDrum,
             emptyDrum: x.r.emptyDrumWeight,
-            drumOwner: x.r.materialType !== "Chemical" ? null : x.r.drumOwnership ? OWNERSHIP_LABEL[x.r.drumOwnership as "mahek" | "returnable"] : "Not recorded",
+            drumOwner: x.r.materialType !== "Chemical" ? null : x.r.drumOwnership ? DRUM_ANSWER_LABEL[x.r.drumOwnership as DrumAnswer] : "Not recorded",
             qty: x.r.quantity,
             unit: x.r.unit,
             godown: x.godown,
@@ -1331,8 +1336,13 @@ const inward: ScreenModule = {
         const line = po.lines.find((x) => x.label === l.poLine);
         if (!line) return fieldErr(`l${i}.poLine`, "Pick an item on this PO");
         const m = all.find((x) => x.id === line.rawMaterialId)!;
-        if (m.materialType === "Chemical" && (int(l.drums) == null || int(l.drums)! < 0)) return fieldErr(`l${i}.drums`, "Drums is required");
-        const scale = m.materialType === "Chemical" && m.unit === "Kg";
+        const answer = m.materialType === "Chemical" ? drumAnswerByLabel(l.drumOwner) : null;
+        if (m.materialType === "Chemical" && !answer) return fieldErr(`l${i}.drumOwner`, DRUM_OWNER_REQ);
+        const naked = answer === "naked";
+        /* Loose goods have no drums: whatever was typed before Naked was chosen is not stored. */
+        if (naked) Object.assign(l, { drums: "", weight: "", emptyDrum: "" });
+        if (m.materialType === "Chemical" && !naked && (int(l.drums) == null || int(l.drums)! < 0)) return fieldErr(`l${i}.drums`, "Drums is required");
+        const scale = m.materialType === "Chemical" && m.unit === "Kg" && !naked;
         let qty: number | null;
         if (scale) {
           /* Net off the scale, whatever was typed into a quantity box. */
@@ -1388,8 +1398,7 @@ const inward: ScreenModule = {
       const po = parsed[0].po;
       const poIds = [...new Set(parsed.map((x) => x.po.po.id))];
       const poNames = [...new Set(parsed.map((x) => poName(x.po.po)))];
-      const [sup] = await db.select({ own: erpSuppliers.drumOwnership, partyCode: erpSuppliers.partyCode }).from(erpSuppliers).where(eq(erpSuppliers.id, po.po.supplierId));
-      const supplierDrumOwnership = sup?.own ?? null;
+      const [sup] = await db.select({ partyCode: erpSuppliers.partyCode }).from(erpSuppliers).where(eq(erpSuppliers.id, po.po.supplierId));
       /* What each line became, for the receipt's What's next. */
       const saved: SavedGrnLine[] = [];
       await db.transaction(async (tx) => {
@@ -1419,7 +1428,7 @@ const inward: ScreenModule = {
             weightWithDrum: m.materialType === "Chemical" ? num(l.weight) : null,
             emptyDrumWeight: m.materialType === "Chemical" ? num(l.emptyDrum) : null,
             /* Copied from the supplier at save unless the line says otherwise; unknown stays unknown. */
-            drumOwnership: m.materialType === "Chemical" ? (ownershipByLabel(l.drumOwner) ?? supplierDrumOwnership) : null,
+            drumOwnership: m.materialType === "Chemical" ? drumAnswerByLabel(l.drumOwner) : null,
             quantity: qty,
             unit,
             remark: text(l.remark),
@@ -1535,11 +1544,15 @@ const inward: ScreenModule = {
       const receivedDate = text(h.date);
       if (!receivedDate) return fieldErr("date", "Date received is required");
       const chemical = r.materialType === "Chemical";
-      const scale = chemical && m?.unit === "Kg";
-      const drums = chemical ? int(h.drums) : null;
-      if (chemical && (drums == null || drums < 0)) return fieldErr("drums", "Drums is required");
-      const weight = chemical ? num(h.weight) : null;
-      const empty = chemical ? num(h.emptyDrum) : null;
+      const answer = chemical ? drumAnswerByLabel(h.drumOwner) : null;
+      /* A line that only became chemical by moving PO item was never asked, so it is not held to it. */
+      if (chemical && was.materialType === "Chemical" && !answer) return fieldErr("drumOwner", DRUM_OWNER_REQ);
+      const naked = answer === "naked";
+      const scale = chemical && m?.unit === "Kg" && !naked;
+      const drums = chemical && !naked ? int(h.drums) : null;
+      if (chemical && !naked && (drums == null || drums < 0)) return fieldErr("drums", "Drums is required");
+      const weight = chemical && !naked ? num(h.weight) : null;
+      const empty = chemical && !naked ? num(h.emptyDrum) : null;
       let quantity: number | null;
       if (scale) {
         if (!(weight! > 0)) return fieldErr("weight", "Weight with drum is required for an item bought in kg");
@@ -1609,6 +1622,7 @@ const inward: ScreenModule = {
       const date = text(values.date);
       const godownName = text(values.godown);
       const owner = text(values.drumOwner);
+      const naked = owner === DRUM_ANSWER_LABEL.naked;
       const remark = text(values.remark);
       if (!date && !godownName && !owner && !remark) return err("Fill in at least one box. Blank keeps what each line has.", "rule_violation");
       const godownId = godownName ? await godownIdByName(godownName) : null;
@@ -1621,9 +1635,9 @@ const inward: ScreenModule = {
           await writeInwardChange(tx, ctx, r, {
             receivedDate: date ?? r.receivedDate,
             godownId: godownId ?? r.godownId,
-            drums: r.drums,
-            weightWithDrum: r.weightWithDrum,
-            emptyDrumWeight: r.emptyDrumWeight,
+            drums: naked && r.materialType === "Chemical" ? null : r.drums,
+            weightWithDrum: naked && r.materialType === "Chemical" ? null : r.weightWithDrum,
+            emptyDrumWeight: naked && r.materialType === "Chemical" ? null : r.emptyDrumWeight,
             quantity: r.quantity,
             drumOwnership: owner && r.materialType === "Chemical" ? await drumOwnerNamed(owner, r.supplierId, tx) : r.drumOwnership,
             remark: remark ?? r.remark,
