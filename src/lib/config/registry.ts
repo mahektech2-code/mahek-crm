@@ -12,6 +12,7 @@
 
 import { COMPLAINT_CATEGORIES } from "../constants";
 import { DEFAULT_PO_TERMS } from "../erp/engines/po-print";
+import { imageSettingError } from "./image-value";
 import { STAGE_SKIP_REASONS } from "../lead-stage-skip";
 import { DEAD_REASONS } from "../lead-dead";
 import {
@@ -133,6 +134,8 @@ export type SettingDefinition = {
    * only way back from a bad pin would be a database write.
    */
   nullable?: boolean;
+  /** Text settings only: the value is a small PNG or JPEG as a data: URL. */
+  format?: "image";
 };
 
 /**
@@ -6381,6 +6384,27 @@ export const SETTINGS = [
     default: "Authorised Signatory",
   },
   {
+    key: "erp.purchase.poSignatureType",
+    type: "text",
+    category: "erp",
+    label: "Printed PO · signature type",
+    description:
+      "How a printed purchase order is signed. Written name: the authorised signatory's name in handwriting. Uploaded photo: the signature photo below. Where the name or the photo has not been filled in, the space is left blank.",
+    options: ["Written name", "Uploaded photo"],
+    default: "Written name",
+  },
+  {
+    key: "erp.purchase.poSignatureImage",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    format: "image",
+    label: "Printed PO · signature photo",
+    description:
+      "A photo or scan of the authorised signature, printed on every purchase order when the signature type is Uploaded photo. A PNG with a transparent background looks best. Everybody who can open Print PO prints it.",
+    default: "",
+  },
+  {
     key: "erp.purchase.poTerms",
     type: "text",
     category: "erp",
@@ -8060,6 +8084,10 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
           error: `${def.label} must be one of: ${def.options.join(", ")}.`,
         };
       }
+      if (def.format === "image") {
+        const problem = imageSettingError(raw);
+        if (problem) return { ok: false, error: `${def.label} ${problem}` };
+      }
       return { ok: true, value: raw };
     }
     case "structured": {
@@ -9026,6 +9054,8 @@ export type Config = {
   "erp.purchase.poCompanyMsme": string;
   "erp.purchase.poSignatoryName": string;
   "erp.purchase.poSignatoryTitle": string;
+  "erp.purchase.poSignatureType": "Written name" | "Uploaded photo";
+  "erp.purchase.poSignatureImage": string;
   "erp.purchase.poTerms": string;
   "erp.purchase.poGstPercent": number;
   "erp.billRequests.amberMinutes": number;

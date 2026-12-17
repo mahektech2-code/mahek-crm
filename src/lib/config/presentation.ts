@@ -33,6 +33,7 @@ export type Control =
   | "dayset"
   | "currency"
   | "richtext"
+  | "image"
   | "entity";
 
 export type Presentation = {
@@ -129,6 +130,7 @@ export const GROUP_NOTES: Record<string, string> = {
 export const PRESENTATION: Record<string, Presentation> = {
   /* Placed by the ERP's purchase rule; this only asks for the multi-line box. */
   "erp.purchase.poTerms": { tab: "ERP", group: "Purchase", control: "longtext" },
+  "erp.purchase.poSignatureImage": { tab: "ERP", group: "Purchase", control: "image" },
 
   /* ------------------------------------------------------------ call queue */
   "queue.checkInIntervalDays": {

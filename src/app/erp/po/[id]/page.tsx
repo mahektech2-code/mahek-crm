@@ -55,6 +55,10 @@ export default async function PurchaseOrderPrint({ params }: { params: Promise<{
     msme: setting("erp.purchase.poCompanyMsme"),
   };
   const signatory = { name: setting("erp.purchase.poSignatoryName"), title: setting("erp.purchase.poSignatoryTitle") };
+  /* The signature: the uploaded photo or the name in handwriting, whichever the setting says. Neither filled in: a blank space. */
+  const photo = config["erp.purchase.poSignatureType"] === "Uploaded photo";
+  const signatureImage = photo ? config["erp.purchase.poSignatureImage"] : "";
+  const signatureText = photo ? "" : signatory.name;
   const terms = poTermLines(config["erp.purchase.poTerms"], { godown: p.godown, paymentTerms: p.po.paymentTerms });
   const half = Math.ceil(terms.length / 2);
 
@@ -286,7 +290,11 @@ export default async function PurchaseOrderPrint({ params }: { params: Promise<{
           </div>
           <div className="po-sign-box">
             {company.name ? <div>For {company.name}</div> : null}
-            <div className="po-sign-space" />
+            <div className="po-sign-space">
+              {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from settings; next/image has nothing to optimise */}
+              {signatureImage ? <img src={signatureImage} alt="Authorised signature" className="po-sign-image" /> : null}
+              {signatureText ? <span className="po-sign-written">{signatureText}</span> : null}
+            </div>
             <div className="po-sign-line">
               <div>
                 {signatory.name ? <b>{signatory.name}</b> : null}
@@ -369,6 +377,7 @@ function paperCss(name: string): string {
   const label = name.replace(/[\\"<>\r\n]/g, " ");
   const t = "html body .po-paper .po-table";
   return `
+@font-face { font-family: "PO Signature"; src: url("/fonts/po-signature.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
 @page { size: A4 portrait; margin: 10mm 10mm 13mm;
   @bottom-right { content: "${label}  ·  Page " counter(page) " of " counter(pages); font: 7pt sans-serif; } }
 @media print {
@@ -432,7 +441,9 @@ ${t} td.po-correction { color: var(--color-body); }
 .po-sign-note b { font-size: 8.6pt; }
 .po-approver { color: var(--color-body); font-size: 7.2pt; }
 .po-sign-box { padding: 0 2mm 0 6mm; }
-.po-sign-space { height: 16mm; }
+.po-sign-space { height: 16mm; display: flex; align-items: flex-end; padding-bottom: 0.6mm; }
+.po-sign-image { display: block; max-width: 58mm; max-height: 15.4mm; object-fit: contain; object-position: left bottom; }
+.po-sign-written { font-family: "PO Signature", cursive; font-size: 19pt; line-height: 1.15; color: ${blue}; }
 .po-sign-line { border-top: 0.3mm solid ${ink}; padding-top: 1.2mm; display: flex; justify-content: space-between; align-items: end; gap: 3mm; min-height: 7mm; }
 .po-sign-date { white-space: nowrap; }
 `;

@@ -1,3 +1,4 @@
+import { imageValueLabel } from "@/lib/config/image-value";
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -79,6 +80,8 @@ export async function configChanges(opts: { q?: string; limit?: number } = {}): 
 
 /** A stored value as one short line for a diff. */
 export function valueLine(v: unknown): string {
+  const image = imageValueLabel(v);
+  if (image) return image;
   if (v === undefined || v === null || v === "") return "—";
   if (typeof v === "boolean") return v ? "On" : "Off";
   if (typeof v === "number" || typeof v === "string") return String(v);

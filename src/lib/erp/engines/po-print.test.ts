@@ -52,6 +52,20 @@ test("a value from the PO is printed as typed, never read as a placeholder", () 
   assert.equal(line, "At {payment_period} $& godown");
 });
 
+test("a signature photo must really be a small PNG or JPEG", () => {
+  const key = "erp.purchase.poSignatureImage";
+  const url = (type: string, bytes: number[]) => `data:image/${type};base64,${Buffer.from(bytes).toString("base64")}`;
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+  const jpeg = [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0];
+  assert.ok(validateSetting(key, url("png", png)).ok);
+  assert.ok(validateSetting(key, url("jpeg", jpeg)).ok);
+  assert.deepEqual(validateSetting(key, ""), { ok: true, value: "" }, "removing it");
+  assert.equal(validateSetting(key, url("png", jpeg)).ok, false, "the bytes decide, not the label");
+  assert.equal(validateSetting(key, "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=").ok, false);
+  assert.equal(validateSetting(key, "https://example.test/sign.png").ok, false);
+  assert.equal(validateSetting(key, url("png", [...png, ...new Array(400 * 1024).fill(0)])).ok, false, "too large");
+});
+
 test("a company detail can be cleared again; an ordinary text setting still cannot", () => {
   assert.deepEqual(validateSetting("erp.purchase.poCompanyMsme", "  "), { ok: true, value: "" });
   assert.deepEqual(validateSetting("erp.purchase.poCompanyGstin", ""), { ok: true, value: "" });
