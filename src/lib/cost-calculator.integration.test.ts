@@ -20,7 +20,6 @@ import {
   appAccess,
   costCalculationVersions,
   customers,
-  erpGodowns,
   erpOrders,
   erpProductPacking,
   erpPurchases,
@@ -69,7 +68,7 @@ async function material(name: string, unit: "Kg" | "Litre" | "Unit", type = "Che
 }
 async function buy(materialId: string, ratePaise: number, date: string, unit: "Kg" | "Litre" | "Pcs" = "Litre", density: number | null = null) {
   const n = pr++;
-  await db.insert(erpPurchases).values({ id: id("pur"), prNumber: n, purchaseDate: date, supplierId: "sup1", rawMaterialId: materialId, lotNo: `LOT${n}`, quantity: 100, unit, ratePaise, density, godownId: "gd1", source: "manual" });
+  await db.insert(erpPurchases).values({ id: id("pur"), prNumber: n, purchaseDate: date, supplierId: "sup1", rawMaterialId: materialId, lotNo: `LOT${n}`, quantity: 100, unit, ratePaise, density, godownId: GODOWN, source: "manual" });
 }
 
 /** The desk's own snapshot, from a loaded product, untouched except where `edit` says. */
@@ -93,6 +92,10 @@ function snapshotOf(p: CostProduct, calculationId: string | null, edit?: (s: Sna
   return s;
 }
 
+/* The godown the migrations seed. erp_godowns is never truncated here: the
+   suites after this one (order products, drums) use these seeded rows. */
+const GODOWN = "erpg_bhiwandi";
+
 let xylene = "";
 let tin = "";
 
@@ -103,13 +106,12 @@ before(() => {
 beforeEach(async () => {
   await db.execute(sql`
     truncate table cost_calculation_versions, cost_calculations, erp_orders, erp_product_packing, erp_recipes,
-      erp_purchases, erp_raw_materials, erp_suppliers, erp_godowns, products, product_formulations,
+      erp_purchases, erp_raw_materials, erp_suppliers, products, product_formulations,
       customers, app_module_access, app_screen_access, app_access, notifications, sessions, audit_log, users, app_settings
     restart identity cascade
   `);
   invalidateConfig();
   await seedConfig();
-  await db.insert(erpGodowns).values({ id: "gd1", name: "Main" });
   await db.insert(erpSuppliers).values({ id: "sup1", name: "Solvent House" });
   await db.insert(productFormulations).values({ id: "f73", name: "M73 PU Thinner", slug: "m73puthinner" });
   await db.insert(productFormulations).values({ id: "fno", name: "No recipe yet", slug: "norecipeyet" });
@@ -192,9 +194,9 @@ test("a customer's rate: last invoice first, then nothing (acceptance 7)", async
   await as(await person("Owner", "admin"));
   await db.insert(customers).values({ id: "c1", name: "Shree Ganesh Paints", phone: "9000000001", city: "Pune", kind: "customer" });
   await db.insert(erpOrders).values([
-    { id: id("ord"), orderNo: 1, orderDate: "2026-11-01", godownId: "gd1", billingCustomerId: "c1", deliveryCustomerId: "c1", skuId: "sku-tin", qtyCans: 5, ratePaise: 260000, tallyBillNo: "MMI/1" },
-    { id: id("ord"), orderNo: 2, orderDate: "2026-12-01", godownId: "gd1", billingCustomerId: "c1", deliveryCustomerId: "c1", skuId: "sku-tin", qtyCans: 5, ratePaise: 280000, discountBp: 500, tallyBillNo: "MMI/2" },
-    { id: id("ord"), orderNo: 3, orderDate: "2026-12-05", godownId: "gd1", billingCustomerId: "c1", deliveryCustomerId: "c1", skuId: "sku-tin", qtyCans: 5, ratePaise: 999900 }, // not billed: no Tally number
+    { id: id("ord"), orderNo: 1, orderDate: "2026-11-01", godownId: GODOWN, billingCustomerId: "c1", deliveryCustomerId: "c1", skuId: "sku-tin", qtyCans: 5, ratePaise: 260000, tallyBillNo: "MMI/1" },
+    { id: id("ord"), orderNo: 2, orderDate: "2026-12-01", godownId: GODOWN, billingCustomerId: "c1", deliveryCustomerId: "c1", skuId: "sku-tin", qtyCans: 5, ratePaise: 280000, discountBp: 500, tallyBillNo: "MMI/2" },
+    { id: id("ord"), orderNo: 3, orderDate: "2026-12-05", godownId: GODOWN, billingCustomerId: "c1", deliveryCustomerId: "c1", skuId: "sku-tin", qtyCans: 5, ratePaise: 999900 }, // not billed: no Tally number
   ] as (typeof erpOrders.$inferInsert)[]);
   const rates = await customerRates("c1", ["sku-tin", "sku-pl"]);
   const t = rates.find((r) => r.skuId === "sku-tin")!;
