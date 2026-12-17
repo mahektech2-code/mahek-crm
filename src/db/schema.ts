@@ -21797,3 +21797,59 @@ export const hrmsAttendanceDecisions = pgTable(
     check("hrms_attendance_decisions_choice", sql`${t.choice} in ('comp_off','extra_pay','none')`),
   ],
 );
+
+/* ---------------------------------------------------------------------------
+ * HQ → COST CALCULATOR (0432). The owner's simulations, and nothing else:
+ * the calculator READS recipes, purchases, SKUs, invoices and price lists and
+ * writes only here, so no saved calculation can ever reach an ERP record.
+ *
+ * A CALCULATION is the group; each Save is a VERSION inside it, numbered from
+ * 1, and a version is never updated — reopening one and saving makes the next.
+ * The snapshot holds every input as it was saved (the purchase rates of that
+ * day included) and the outputs the engine worked out from them, so reopening
+ * it a year later shows that day's decision, not today's rates.
+ * ------------------------------------------------------------------------- */
+export const costCalculations = pgTable(
+  "cost_calculations",
+  {
+    id: text("id").primaryKey(),
+    formulationId: text("formulation_id")
+      .notNull()
+      .references(() => productFormulations.id),
+    /** The product's name when the first version was saved — the group's label. */
+    productName: text("product_name").notNull(),
+    createdById: text("created_by_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("cost_calculations_formulation_idx").on(t.formulationId)],
+);
+
+export const costCalculationVersions = pgTable(
+  "cost_calculation_versions",
+  {
+    id: text("id").primaryKey(),
+    calculationId: text("calculation_id")
+      .notNull()
+      .references(() => costCalculations.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    /** "M73 PU Thinner — 14 Dec 2026 — Version 1". */
+    name: text("name").notNull(),
+    customerId: text("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    /** As it was named when saved — kept beside the id so a renamed shop still reads as the one priced. */
+    customerName: text("customer_name"),
+    /** `CostSnapshot` in lib/services/cost-calculator-service.ts: inputs and outputs. */
+    snapshot: jsonb("snapshot").notNull(),
+    /** The order's weighted margin when saved, for the History list. Null: no priced quantity. */
+    orderMarginPercent: doublePrecision("order_margin_percent"),
+    createdById: text("created_by_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cost_calculation_versions_key").on(t.calculationId, t.version),
+    index("cost_calculation_versions_created_idx").on(t.createdAt),
+  ],
+);

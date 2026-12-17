@@ -27,6 +27,7 @@ function deskOf(pathname: string): SectionKey | null {
   if (pathname.startsWith("/hq/whatsapp")) return "whatsapp";
   if (pathname.startsWith("/hq/price-lists")) return "prices";
   if (pathname.startsWith("/hq/margins")) return "margins";
+  if (pathname.startsWith("/hq/cost-calculator")) return "costing";
   if (pathname.startsWith("/hq/my-tasks")) return "tasks";
   if (pathname.startsWith("/hq/feedback")) return "feedback";
   if (pathname.startsWith("/hq/accounts-deadlines")) return "deadlines";
@@ -51,7 +52,7 @@ export function DeskFrame({
   if (pathname.endsWith("/print")) return <>{children}</>;
 
   const desk = deskOf(pathname) ?? "whatsapp";
-  const go = (s: SectionKey) => router.push(s === "company" ? "/hq" : s === "margins" ? "/hq/margins" : s === "tasks" ? "/hq/my-tasks" : s === "feedback" ? "/hq/feedback" : s === "deadlines" ? "/hq/accounts-deadlines" : `/hq?s=${s}`);
+  const go = (s: SectionKey) => router.push(s === "company" ? "/hq" : s === "margins" ? "/hq/margins" : s === "costing" ? "/hq/cost-calculator" : s === "tasks" ? "/hq/my-tasks" : s === "feedback" ? "/hq/feedback" : s === "deadlines" ? "/hq/accounts-deadlines" : `/hq?s=${s}`);
   const tabs = desk === "whatsapp" ? WHATSAPP_TABS : null;
   const current = tabs?.find((t) => tabIsOn(t, pathname));
 
@@ -129,8 +130,8 @@ export function DeskFrame({
             />
           </div>
         ) : null}
-        {/* Margins draws its own sticky title block, period switch and sub-tabs, edge to edge like a Command Centre section. */}
-        {desk === "margins" ? children : <div style={{ padding: "20px 28px 48px 28px", animation: `fd-fade 160ms ${EASE}` }}>{children}</div>}
+        {/* Margins and the Cost calculator draw their own sticky title block, edge to edge like a Command Centre section. */}
+        {desk === "margins" || desk === "costing" ? children : <div style={{ padding: "20px 28px 48px 28px", animation: `fd-fade 160ms ${EASE}` }}>{children}</div>}
       </AppFrame>
     </div>
   );
