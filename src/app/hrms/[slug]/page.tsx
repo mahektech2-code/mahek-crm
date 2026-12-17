@@ -105,6 +105,9 @@ export default async function HrmsScreenPage({
       sub={sub}
       tabs={tabs}
       initialOpen={sp.open ?? null}
+      /* `?new=1` opens the screen's New form on arrival — the My HR home's
+         "Ask for leave", "Ask for an advance" and "Claim a bill" rely on it. */
+      initialNew={sp.new ? {} : null}
       filter={filter}
       godowns={officeList.map((o) => ({ v: o.name, l: o.name }))}
     />

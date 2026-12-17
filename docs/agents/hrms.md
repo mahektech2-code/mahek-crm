@@ -330,3 +330,38 @@ sign-in off, sessions ended). An exit and an advance request are history:
 such a person is deactivated, never deleted. The NOMINEE (`employees.nominee_*`)
 is not a sheet column — the employee fills it in (Edit my details, or the
 handset's My record via `PUT /api/mbos/my-hr`) and the sync never touches it.
+
+**THE CANVAS, COPIED (Dec 2026, phase 1 of 4: the employee's side).** The
+HRMS redesign canvas is being copied screen for screen, one PR per phase:
+the employee's side, then HR desk + employee record, then attendance /
+payroll / advances / exits, then onboarding + policies. Leave balances stay
+hidden everywhere, even though the canvas draws them (Mahek's decision, Dec
+2026). Phase 1:
+- Web `/hrms` for someone holding only their own record is `_ui/my-hr.tsx`:
+  greeting, the three Ask buttons (`?new=1` opens the screen's New form —
+  `[slug]/page.tsx` passes `initialNew`; it never did before, so the buttons
+  only landed on the list), Today / Leave / Next salary / Advance tiles,
+  Needs you (built only from real gaps), My requests, the payslip with a
+  month switcher, Coming up, My record. Every figure is `myHr()`.
+- `myHr()` now also carries the last six paid payslips (with basic,
+  conveyance, special, incentive and days paid), the bank line, the open
+  advance and its monthly cut, documents, assets, open requests, claims with
+  HR, the HR contact and phone, and the org-chart manager's NAME (by
+  `employee_reporting`, never by the sheet's text).
+- The payslip PDF is drawn ONCE, `services/payslip-pdf.ts`; the web route and
+  the handset's `/api/mbos/my-hr/payslip/[id]` (own PAID salary only, 404
+  otherwise) both call it.
+- The handset acts on HRMS through HRMS's own handlers, never beside them:
+  `services/handset-context.ts` builds the person as an associate of their own
+  record, and Talk to HR (`/api/mbos/my-hr/help`, a Help request of the kind
+  Other) and Cancel request (`DELETE /api/mbos/my-hr?advance=`, the module's
+  `withdraw`) go through it. Nothing on the phone can do what the web would
+  refuse.
+- MBOS Me tab: six HR tiles, My record rows, Talk to HR; new screens
+  `claim`, `my-requests`, `talk-to-hr`. Attendance is the canvas's month
+  calendar with the "fix this day" sheet (finish time stepper, defaulting to
+  the last visit's end, and the reason, sent as a regularisation to his
+  manager). Leave is kind cards + week strip, no balances. Payslips,
+  Salary advance and Profile & documents follow the canvas. The bill reader
+  (`/api/mbos/bill-read`) goes through `aiModels()`; its checks before a
+  claim are `engines/claim-checks.ts`.

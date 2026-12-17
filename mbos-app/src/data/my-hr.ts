@@ -1,4 +1,4 @@
-import { askAdvance, myHrRead, saveNominee } from '../sync/api';
+import { askAdvance, cancelAdvance, myHrRead, saveNominee, talkToHr } from '../sync/api';
 
 /**
  * His own HR answer, as HRMS gives it (`lib/hrms/services/my-hr.ts` on the
@@ -17,22 +17,48 @@ export type AdvanceVerdict =
 
 export type MyRequest = { kind: 'Leave' | 'Help' | 'Advance' | 'Expense' | 'Correction'; id: string; date: string; what: string; status: string; tab: string; amountPaise?: number };
 
+export type MyPayslip = {
+  id: string;
+  month: string;
+  paidOn: string | null;
+  inHandPaise: number;
+  daysPaid: number;
+  daysInMonth: number;
+  basicPaise: number;
+  conveyancePaise: number;
+  specialPaise: number;
+  incentivePaise: number;
+  grossPaise: number;
+  pfPaise: number;
+  esicPaise: number;
+  ptPaise: number;
+  advancePaise: number;
+  latePaise: number;
+  otherPaise: number;
+};
+
+export type MyDocument = { key: string; label: string; status: 'checked' | 'missing'; detail: string | null };
+export type MyAsset = { id: string; name: string; qty: number; issuedOn: string; status: string };
+
+/* The newer fields are optional: a server from before them still answers,
+   and the screens treat a missing one as "nothing to show". */
 export type MyHr = {
   employee: { id: string; name: string; code: string; position: string | null; office: string | null; joined: string | null };
   openDays: number;
-  payslip: {
-    id: string;
-    month: string;
-    paidOn: string | null;
-    inHandPaise: number;
-    grossPaise: number;
-    pfPaise: number;
-    esicPaise: number;
-    ptPaise: number;
-    advancePaise: number;
-    latePaise: number;
-    otherPaise: number;
-  } | null;
+  leave?: { takenThisYear: number; waiting: number };
+  payslip: MyPayslip | null;
+  payslips?: MyPayslip[];
+  bank?: string | null;
+  advanceRepay?: { monthlyPaise: number; lastOn: string | null } | null;
+  advanceOpen?: { id: string; reqNo: string; amountPaise: number; months: number; status: string; appliedOn: string } | null;
+  documents?: MyDocument[];
+  assets?: MyAsset[];
+  openRequests?: number;
+  claimsWaiting?: number;
+  hrContact?: string | null;
+  hrPhone?: string | null;
+  managerName?: string | null;
+  comingUp?: { date: string; label: string; kind: 'holiday' | 'leave' }[];
   salaryInProgress: { month: string; status: string } | null;
   advance: { joined: string | null; monthlyPaise: number | null; owedPaise: number; pendingPaise: number; maxMonths: number; verdict: AdvanceVerdict } | null;
   requests: MyRequest[];
@@ -57,7 +83,7 @@ export function cachedMyHr(): MyHr | null {
   return last?.me ?? null;
 }
 
-export { askAdvance, saveNominee };
+export { askAdvance, cancelAdvance, saveNominee, talkToHr };
 
 /** The verdict in his words — the same sentences the web says (`engines/advance.ts` verdictLine). */
 export function verdictWords(v: AdvanceVerdict, money: (p: number) => string): string {
@@ -74,14 +100,4 @@ export function verdictWords(v: AdvanceVerdict, money: (p: number) => string): s
     case 'ok':
       return `Up to ${money(v.roomPaise)} is left of your ${money(v.capPaise)} limit.`;
   }
-}
-
-/** Where a request is, as the four steps the screen draws. */
-export const ADVANCE_STEPS = ['Asked', 'HR verified', 'Approved', 'Paid'] as const;
-export function advanceStep(status: string): number {
-  if (status === 'Requested') return 0;
-  if (status === 'Verified') return 1;
-  if (status === 'Approved') return 2;
-  if (status === 'Paid') return 3;
-  return -1;
 }

@@ -1,12 +1,13 @@
 import React from 'react';
 import { Pressable, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { AppFrame, BackLink, useCameFrom } from '../src/components/shell/AppFrame';
 import { Card, Input, T } from '../src/components/ui/primitives';
 import { PillButton, Ring } from '../src/components/ui/v3';
 import { feedback } from '../src/components/ui/feedback';
 import { cachedMyHr, loadMyHr, saveNominee, type MyHr } from '../src/data/my-hr';
 import { useStore } from '../src/state/store';
+import { dmy } from '../src/lib/format';
 import { color as C, weight } from '../src/theme/tokens';
 
 /**
@@ -73,11 +74,20 @@ export default function MyRecordScreen() {
 
   const gaps = me?.gaps ?? [];
   const done = me ? me.recordChecks - gaps.length : 0;
-  const hrGaps = gaps.filter((g) => g.key !== 'nominee');
+  const pct = me && me.recordChecks ? Math.round((done / me.recordChecks) * 100) : 0;
+  const docs = (me?.documents ?? []).filter((d) => d.key !== 'address');
+  const address = (me?.documents ?? []).find((d) => d.key === 'address') ?? null;
+  const assets = me?.assets ?? [];
+  const tellHr = () => router.push('/talk-to-hr?from=my-record');
 
   return (
-    <AppFrame title="My record" activeTab={null} onBack={back.go} contentStyle={{ padding: 14, paddingBottom: 32, gap: 12 }}>
+    <AppFrame
+      title="Profile & documents"
+      activeTab={null}
+      onBack={back.go}
+      contentStyle={{ padding: 16, paddingBottom: 32, gap: 14 }}>
       <BackLink label={back.label} onPress={back.go} />
+
       {loading ? (
         <Card style={{ paddingVertical: 32 }}>
           <T s="small" style={{ color: C.muted, textAlign: 'center' }}>Reading your record…</T>
@@ -89,33 +99,41 @@ export default function MyRecordScreen() {
         </Card>
       ) : (
         <>
-          <View style={{ backgroundColor: C.navy, borderRadius: 24, padding: 18, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-            <Ring done={done} total={me.recordChecks} label={`${done} of ${me.recordChecks} filled`} />
+          <Card style={{ borderRadius: 22, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+            <Ring done={done} total={me.recordChecks} label={`${pct}%`} />
             <View style={{ flex: 1 }}>
-              <T style={[{ fontSize: 18, color: C.onNavy }, weight(800)]}>{gaps.length ? 'Almost there' : 'Your record is complete'}</T>
-              <T style={{ fontSize: 12.5, lineHeight: 18, color: C.onNavyMuted, marginTop: 4 }}>
-                {me.employee.code}
-                {me.employee.position ? ' · ' + me.employee.position : ''}
-                {me.employee.office ? ' · ' + me.employee.office : ''}
+              <T style={[{ fontSize: 17, color: C.ink }, weight(800)]}>
+                {gaps.length === 0 ? 'Your record is complete.' : gaps.length === 1 ? 'One thing left.' : `${gaps.length} things left.`}
               </T>
+              <T style={{ fontSize: 13, lineHeight: 18, color: C.muted, marginTop: 2 }}>HR checks everything you send.</T>
             </View>
-          </View>
+          </Card>
 
-          <Card style={{ borderRadius: 22, borderWidth: me.nominee ? 0 : 1, borderColor: C.danger }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <T style={[{ flex: 1, fontSize: 17, color: C.ink }, weight(800)]}>Nominee</T>
-              {!editing ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={me.nominee ? 'Change nominee' : 'Add nominee'} onPress={startEdit} hitSlop={8}>
-                  <T style={[{ fontSize: 14, color: C.primary }, weight(700)]}>{me.nominee ? 'Change' : 'Add'}</T>
-                </Pressable>
-              ) : null}
+          {/* NOMINEE — the one thing he fills in himself. */}
+          <Card style={{ borderRadius: 22, borderWidth: me.nominee ? 0 : 1.5, borderColor: C.danger }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <T style={[{ flex: 1, fontSize: 16, color: C.ink }, weight(800)]}>Nominee</T>
+              {me.nominee ? (
+                !editing ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Change nominee" onPress={startEdit} hitSlop={8}>
+                    <T style={[{ fontSize: 14, color: C.primary }, weight(700)]}>Change</T>
+                  </Pressable>
+                ) : null
+              ) : (
+                <Tag text="Missing" tone="danger" />
+              )}
             </View>
             {!editing ? (
-              <T style={{ fontSize: 14, lineHeight: 20, color: me.nominee ? C.body : C.danger, marginTop: 6 }}>
-                {me.nominee
-                  ? [me.nominee.name, me.nominee.relation, me.nominee.mobile].filter(Boolean).join(' · ')
-                  : 'Not added. Your nominee receives your dues if something happens to you.'}
-              </T>
+              <>
+                <T style={{ fontSize: 13.5, lineHeight: 19, color: me.nominee ? C.body : C.muted, marginTop: 4 }}>
+                  {me.nominee
+                    ? [me.nominee.name, me.nominee.relation, me.nominee.mobile].filter(Boolean).join(' · ')
+                    : 'Who gets your PF and insurance if something happens to you.'}
+                </T>
+                {!me.nominee ? (
+                  <PillButton label="Add nominee" variant="navyLime" height={48} block onPress={startEdit} style={{ marginTop: 12 }} />
+                ) : null}
+              </>
             ) : (
               <>
                 <T style={[{ fontSize: 13, color: C.ink, marginTop: 12, marginBottom: 6 }, weight(700)]}>Name</T>
@@ -143,27 +161,74 @@ export default function MyRecordScreen() {
             )}
           </Card>
 
-          {hrGaps.length ? (
-            <Card style={{ borderRadius: 22 }}>
-              <T style={[{ fontSize: 13, color: C.muted }, weight(700)]}>HR still needs</T>
-              {hrGaps.map((g, i) => (
-                <View key={g.key} style={{ paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderColor: C.line }}>
-                  <T style={[{ fontSize: 15, color: C.ink }, weight(600)]}>{g.label}</T>
-                </View>
-              ))}
-              <T style={{ fontSize: 12.5, lineHeight: 18, color: C.muted, marginTop: 6 }}>
-                HR fills these in from your documents. Give them a copy, or tell the office.
-              </T>
+          {docs.length ? (
+            <View>
+              <T style={[{ fontSize: 13, color: C.ink, marginHorizontal: 4, marginBottom: 8 }, weight(700)]}>Documents</T>
+              <Card style={{ borderRadius: 20, paddingVertical: 4 }}>
+                {docs.map((d, i) => (
+                  <View key={d.key} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, borderTopWidth: i ? 1 : 0, borderColor: C.hairline, gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <T style={[{ fontSize: 15, color: C.ink }, weight(600)]}>{d.label}</T>
+                      {d.detail ? <T style={{ fontSize: 12, color: C.muted }}>{d.detail}</T> : null}
+                    </View>
+                    {d.status === 'checked' ? <Tag text="Checked" tone="success" /> : <Tag text="With HR" tone="warn" />}
+                  </View>
+                ))}
+              </Card>
+            </View>
+          ) : null}
+
+          {address ? (
+            <Card style={{ borderRadius: 20, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <T style={[{ fontSize: 15, color: C.ink }, weight(600)]}>Address</T>
+                <T style={{ fontSize: 12.5, lineHeight: 17, color: address.detail ? C.body : C.muted }} numberOfLines={2}>
+                  {address.detail ?? 'Not on your record yet'}
+                </T>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push(`/talk-to-hr?from=my-record&about=${encodeURIComponent('Please change my address to: ')}`)}
+                hitSlop={8}>
+                <T style={[{ fontSize: 13.5, color: C.primary }, weight(700)]}>Change with HR</T>
+              </Pressable>
             </Card>
           ) : null}
 
-          <Card style={{ borderRadius: 22 }}>
-            <T style={[{ fontSize: 13, color: C.muted }, weight(700)]}>Company things with you</T>
-            <T style={[{ fontSize: 22, color: C.ink, marginTop: 4 }, weight(800)]}>{me.assetsWithMe || 'None'}</T>
-            <T style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>Phone, SIM and anything else HR gave you. They are returned when you leave.</T>
-          </Card>
+          <View>
+            <T style={[{ fontSize: 13, color: C.ink, marginHorizontal: 4, marginBottom: 8 }, weight(700)]}>Company things with you</T>
+            <Card style={{ borderRadius: 20 }}>
+              {assets.length ? (
+                <>
+                  <T style={[{ fontSize: 15, color: C.ink }, weight(700)]}>
+                    {assets.map((a) => (a.qty > 1 ? `${a.name} × ${a.qty}` : a.name)).join(' · ')}
+                  </T>
+                  <T style={{ fontSize: 12.5, color: C.muted, marginTop: 3 }}>
+                    Given {dmy(assets.map((a) => a.issuedOn).sort()[0])} · you signed for them
+                  </T>
+                </>
+              ) : (
+                <T style={{ fontSize: 14, color: C.muted }}>
+                  {me.assetsWithMe ? `${me.assetsWithMe} with you` : 'Nothing on your name.'}
+                </T>
+              )}
+            </Card>
+          </View>
+
+          <PillButton label="Something is wrong — tell HR" variant="outline" height={52} block onPress={tellHr} />
+          <T style={{ fontSize: 12.5, color: C.muted, textAlign: 'center' }}>Checked details can only be changed by HR.</T>
         </>
       )}
     </AppFrame>
+  );
+}
+
+function Tag({ text, tone }: { text: string; tone: 'success' | 'warn' | 'danger' }) {
+  const bg = tone === 'success' ? C.successBg : tone === 'warn' ? C.warnBg : C.dangerBg;
+  const ink = tone === 'success' ? C.success : tone === 'warn' ? C.warnInk : C.danger;
+  return (
+    <View style={{ height: 24, paddingHorizontal: 10, borderRadius: 12, justifyContent: 'center', backgroundColor: bg }}>
+      <T style={[{ fontSize: 12, color: ink }, weight(700)]}>{text}</T>
+    </View>
   );
 }
