@@ -243,7 +243,7 @@ export async function recentVehicles(days?: number): Promise<VehicleTrip[]> {
     with l as (
       select upper(regexp_replace(t.vehicle_no, '\\s', '', 'g')) as vkey, t.vehicle_no, d.dispatch_date, o.billing_customer_id as cid,
              coalesce(t.transporter, o.transporter) as transporter,
-             lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\\s-]+', '_', 'g')) = 'paid' as paid,
+             lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\\s-]+', '_', 'g')) in ('paid', 'paid_by_customer') as paid,
              (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
              (exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live) or ${OLD_PAID} or ${EXTRA_PAID}) as billed
         from erp_order_details d
@@ -342,7 +342,7 @@ export async function waitingBills(days?: number): Promise<WaitingBill[]> {
         left join finished_goods fg on fg.id = p.finished_good_id
         left join erp_product_packing pk on pk.product_id = p.id
        where d.dispatch_date >= ${since}::date and o.status <> 'Cancel'
-         and lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) = 'paid'
+         and lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) in ('paid', 'paid_by_customer')
          and not exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live)
          and not ${OLD_PAID}
          and not ${EXTRA_PAID}

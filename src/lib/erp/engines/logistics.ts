@@ -74,20 +74,35 @@ export const PHASE_LABEL: Record<Phase, string> = {
  * paid-freight parties on prod, so Paid freight was an empty tab while 248
  * lines a month waited on it. Every comparison goes through here.
  */
-export function freightKey(term: string | null | undefined): "paid" | "to_pay" | "tbb" | null {
+export function freightKey(term: string | null | undefined): "paid" | "paid_by_customer" | "to_pay" | "tbb" | null {
   const k = (term ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (k === "paid") return "paid";
+  if (k === "paid_by_customer") return "paid_by_customer";
   if (k === "to_pay" || k === "topay") return "to_pay";
   if (k === "tbb") return "tbb";
   return null;
 }
 
-export const isPaidFreight = (term: string | null | undefined): boolean => freightKey(term) === "paid";
+/**
+ * Do WE pay the transporter? Both "Paid" (the freight is inside our rate) and
+ * "Paid by customer" (we pay, and accounts add the freight to the customer's
+ * bill as "Freight charged to the customer") — so both owe a transport bill.
+ */
+export const isPaidFreight = (term: string | null | undefined): boolean => {
+  const k = freightKey(term);
+  return k === "paid" || k === "paid_by_customer";
+};
+
+/** The freight term a PRICE LIST is chosen by. Paid by customer is charged on top of the rate, so it buys at To Pay rates. */
+export function priceFreightTerm(term: string | null): "paid" | "to_pay" | null {
+  if (term === "paid" || term === "to_pay") return term;
+  return freightKey(term) === "paid_by_customer" ? "to_pay" : null;
+}
 
 /** The words for a screen: "Paid", "To Pay", "TBB", or what was stored when it is none of those. */
 export function freightWord(term: string | null | undefined): string | null {
   const k = freightKey(term);
-  return k === "paid" ? "Paid" : k === "to_pay" ? "To Pay" : k === "tbb" ? "TBB" : term?.trim() || null;
+  return k === "paid" ? "Paid" : k === "paid_by_customer" ? "Paid by customer" : k === "to_pay" ? "To Pay" : k === "tbb" ? "TBB" : term?.trim() || null;
 }
 
 /* ------------------------------------------------- who delivers it */

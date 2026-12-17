@@ -33,7 +33,7 @@ export const BYPASS_CONFIRM_WORD = "CONVERT";
 export const BYPASS_NOTE_MIN = 10;
 
 export const BYPASS_CUSTOMER_TYPES = ["dealer", "retailer", "distributor", "manufacturer"] as const;
-export const BYPASS_FREIGHT = ["paid", "to_pay"] as const;
+export const BYPASS_FREIGHT = ["paid", "to_pay", "paid_by_customer"] as const;
 export const BYPASS_DELIVERY = ["Door Delivery", "Godown Delivery"] as const;
 
 const mobile = /^[6-9]\d{9}$/;

@@ -12,7 +12,7 @@
  * ------------------------------------------------------------------------- */
 
 import { allocateByLitres, type Allocation } from "./transport-cost";
-import { freightKey } from "./logistics";
+import { freightKey, isPaidFreight } from "./logistics";
 import { fd, fdLong } from "../ui";
 
 export const PAYMENT_MODES = ["bank", "upi", "cash"] as const;
@@ -35,7 +35,7 @@ export function lineEligibility(l: { freightTerm: string | null; litres: number 
   const k = freightKey(l.freightTerm);
   if (k === "to_pay") return { ok: false, kind: "to_pay", why: "To Pay · customer pays" };
   if (k === "tbb") return { ok: false, kind: "tbb", why: "TBB · not a company expense" };
-  if (k !== "paid") return { ok: false, kind: "unknown", why: "Freight not set as Paid" };
+  if (!isPaidFreight(l.freightTerm)) return { ok: false, kind: "unknown", why: "Freight not set as Paid" };
   if (l.litres == null || !(l.litres > 0)) return { ok: false, kind: "no_litres", why: "No litres on this line" };
   return { ok: true };
 }
@@ -125,7 +125,7 @@ export function staleShares(stored: StoredShare[], now: Map<string, LineNow>): S
   for (const s of stored) {
     const n = now.get(s.orderId);
     if (!n || n.gone) out.push({ orderId: s.orderId, was: s.litres, now: null, why: "gone" });
-    else if (freightKey(n.freightTerm) !== "paid") out.push({ orderId: s.orderId, was: s.litres, now: n.litres, why: "not_paid" });
+    else if (!isPaidFreight(n.freightTerm)) out.push({ orderId: s.orderId, was: s.litres, now: n.litres, why: "not_paid" });
     /* Compared in hundredths of a litre — the precision the share was STORED
        at (allocateByLitres keeps two decimals). Compared at three, a 375 ml
        can stored as 0.38 never matched its live 0.375, so the bill was stale

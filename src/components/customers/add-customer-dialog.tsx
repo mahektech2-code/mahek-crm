@@ -367,6 +367,7 @@ function AddCustomerBody({
                 <option value="">Not stated</option>
                 <option value="paid">Paid — built into the price</option>
                 <option value="to_pay">To pay — the shop pays on delivery</option>
+                <option value="paid_by_customer">Paid by customer — we pay, and add it to their bill</option>
               </Select>
             </Field>
             <Field label="Delivery">

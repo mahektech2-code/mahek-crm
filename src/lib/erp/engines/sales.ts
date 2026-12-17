@@ -6,7 +6,7 @@
  * Money is paise. A rate is per can, or per litre on a drum line.
  * ------------------------------------------------------------------------- */
 
-import { freightWord } from "./logistics";
+import { freightKey, freightWord } from "./logistics";
 
 export type OrderType = "Drum" | "Can" | "Box";
 
@@ -86,6 +86,17 @@ export function lotCosting(p: { type: OrderType; qtyCans: number; litres: number
 
 /** A costed rate, or null: zero and below are not a cost (see lotCosting). */
 export const costedRate = (c: number | null | undefined): number | null => (c != null && c > 0 ? c : null);
+
+/**
+ * How much of a line's freight cost the customer has already paid us back. On a
+ * "Paid by customer" line we pay the transporter and bill the same freight to
+ * the customer, so it is not our expense. Never more than the cost booked: a
+ * line whose transport bill is not entered yet recovers nothing.
+ */
+export function freightRecoveredPaise(p: { freightTerm: string | null; chargedPaise: number | null; extraPaise: number | null }): number {
+  if (freightKey(p.freightTerm) !== "paid_by_customer") return 0;
+  return Math.max(0, Math.min(p.chargedPaise ?? 0, p.extraPaise ?? 0));
+}
 
 export function margin(p: { amountPaise: number | null; discountedPaise: number | null; costingPaise: number | null; creditNotePaise: number | null }): number | null {
   if (p.amountPaise == null || p.costingPaise == null) return null;

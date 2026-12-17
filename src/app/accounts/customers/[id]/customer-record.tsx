@@ -75,7 +75,7 @@ type AmChange = {
   changedAt: string;
 };
 
-const FREIGHT_WORD: Record<string, string> = { paid: "Paid — built into the price", to_pay: "To pay — the shop pays on delivery" };
+const FREIGHT_WORD: Record<string, string> = { paid_by_customer: "Paid by customer", paid: "Paid — built into the price", to_pay: "To pay — the shop pays on delivery" };
 const WA_WORD: Record<string, string> = { personal: "Their own number", group: "A group", both: "Their number and a group" };
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {

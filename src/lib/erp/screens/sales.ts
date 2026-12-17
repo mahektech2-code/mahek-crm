@@ -50,6 +50,7 @@ import {
   costedRate,
   lotCosting,
   margin,
+  freightRecoveredPaise,
   monthId,
   orderType,
   readyStockCheck,
@@ -3701,6 +3702,8 @@ const batchCodes: ScreenModule = {
 /* ======================================================= order details */
 
 type DetailRow = {
+  /** Freight cost the customer paid back on a "Paid by customer" line, already off `costing`. */
+  freightRecovered: number;
   l: OrderLine;
   d: typeof erpOrderDetails.$inferSelect;
   amount: number | null;
@@ -3764,6 +3767,13 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
     issuedCreditNotes(),
     freightSharesFor(ids),
   ]);
+  /* The term the dispatch left on: the transport record's, else the billing party's — what Transport expenses reads. */
+  const transportIds = [...new Set(details.map((d) => d.transportId).filter((x): x is string => !!x))];
+  const transportTerm = new Map(
+    transportIds.length
+      ? (await db.select({ id: erpTransports.id, term: erpTransports.paymentType }).from(erpTransports).where(inArray(erpTransports.id, transportIds))).map((t) => [t.id, t.term] as const)
+      : [],
+  );
   const byId = new Map(ls.map((l) => [l.o.id, l]));
   const rows: DetailRow[] = [];
   for (const d of details) {
@@ -3775,7 +3785,9 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
        the sheet took off the amount — extras included, so none are added. */
     const allocated = (costs.get(l.o.id) ?? []).map((c) => (l.type === "Drum" ? c.rate : c.perCan));
     const share = freight.get(l.o.id) ?? null;
-    const extras = d.extraExpensesPaise == null && !share ? null : (d.extraExpensesPaise ?? 0) + (share?.amountPaise ?? 0);
+    const booked = d.extraExpensesPaise == null && !share ? null : (d.extraExpensesPaise ?? 0) + (share?.amountPaise ?? 0);
+    const recovered = freightRecoveredPaise({ freightTerm: (d.transportId ? transportTerm.get(d.transportId) : null) ?? l.billing.freightTerm, chargedPaise: l.o.transportCostPaise, extraPaise: booked });
+    const extras = booked == null ? null : booked - recovered;
     const costing = allocated.length
       ? lotCosting({ type: l.type, qtyCans: l.o.qtyCans, litres: bill.litres, costs: allocated, extraPaise: extras })
       : (d.sheetCostingPaise ?? null);
@@ -3791,6 +3803,7 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
       costSource: costing == null ? null : allocated.length ? "lots" : "sheet",
       notCostedWhy: costing != null ? null : allocated.length ? "a lot it drew has no rate (or a rate of zero)" : "no lot allocated",
       freight: share,
+      freightRecovered: recovered,
       margin: margin({ amountPaise: bill.amountPaise, discountedPaise: bill.discountedPaise, costingPaise: costing, creditNotePaise: creditOf(credits, l, d.gstBp) }),
       creditNote: creditOf(credits, l, d.gstBp),
       monthId: monthId(d.dispatchDate),
@@ -4015,7 +4028,7 @@ const orderDetails: ScreenModule = {
                 freightShare: r.freight?.amountPaise ?? null,
                 bill: l.o.tallyBillNo,
                 invoice: `${invoiceFiles.has(l.o.orderNo) ? "y" : "n"}:${l.o.orderNo}`,
-                payment: l.billing.freightTerm,
+                payment: l.billing.freightTerm === "paid_by_customer" ? "Paid by customer" : l.billing.freightTerm,
                 margin: r.margin,
                 monthId: r.monthId,
                 godown: l.godown,
