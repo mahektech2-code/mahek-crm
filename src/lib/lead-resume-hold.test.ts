@@ -189,22 +189,22 @@ describe("resuming a parked lead", () => {
   });
 
   test("the target's own gate is still asked — resuming does not open a shut rung", async () => {
-    // Parked at Negotiation with no sample on record: that rung's conditions are unmet.
-    const lead = await makeLead({ leadStage: "negotiation" });
+    // Parked at 1st Order with no order on record: that rung's conditions are unmet.
+    const lead = await makeLead({ leadStage: "first_order" });
     await park(lead.id);
-    const r = await advanceLeadStage({ customerId: lead.id, to: "negotiation" });
-    assert.equal(r.ok, false, "the gate for Negotiation is not met, so it is not resumed into it");
+    const r = await advanceLeadStage({ customerId: lead.id, to: "first_order" });
+    assert.equal(r.ok, false, "the gate for 1st Order is not met, so it is not resumed into it");
     assert.equal((await row(lead.id)).leadStage, "on_hold");
     assert.ok(r.ok === false && (r.fieldErrors?.length ?? 0) > 0, "and it says what is missing");
   });
 
   test("a manager may pass that shut gate with a reason, exactly as for any other move", async () => {
-    const lead = await makeLead({ leadStage: "negotiation" });
+    const lead = await makeLead({ leadStage: "first_order" });
     await park(lead.id);
     setTestUser(manager);
     const r = await advanceLeadStage({
       customerId: lead.id,
-      to: "negotiation",
+      to: "first_order",
       override: { reasonCode: OVERRIDE_REASONS[0]!.code },
     });
     assert.equal(r.ok, true, r.ok ? "" : r.error);

@@ -2532,9 +2532,10 @@ export class FactoryApp extends Component<Props, State> {
     /* ---- deciding one lot */
     if (p) {
       const tt = tone(p.status);
-      const answered = s.tests.filter((t) => s.results[t]).length;
-      const allPass = s.tests.every((t) => s.results[t] === "Pass");
-      const anyFail = s.tests.some((t) => s.results[t] === "Fail");
+      const asks = s.pick?.asks ?? s.tests;
+      const answered = asks.filter((t) => s.results[t]).length;
+      const allPass = asks.every((t) => s.results[t] === "Pass");
+      const anyFail = asks.some((t) => s.results[t] === "Fail");
       const canApprove = allPass && !s.saving && p.status !== "Approved";
       const canReject = !!s.note.trim() && !s.saving && p.status !== "Rejected";
       const inputStyle: CSSProperties = { width: "100%", height: "48px", minHeight: "48px", boxSizing: "border-box", border: "1.5px solid #DDE1E8", borderRadius: "12px", padding: "0 12px", fontSize: "17px", color: "#1A1E28", background: "#FFFFFF" };
@@ -2556,9 +2557,9 @@ export class FactoryApp extends Component<Props, State> {
           </div>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
             <span style={{ fontSize: "18px", fontWeight: 700 }}>Tests</span>
-            <span style={{ fontSize: "14px", color: "#6B7385" }}>{answered + " of " + s.tests.length + " answered"}</span>
+            <span style={{ fontSize: "14px", color: "#6B7385" }}>{answered + " of " + asks.length + " answered"}</span>
           </div>
-          {s.tests.length ? s.tests.map((t) => (
+          {asks.length ? asks.map((t) => (
             <div key={t} style={{ ...card, padding: "12px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
               <span style={{ fontSize: "16px", fontWeight: 700 }}>{t}</span>
               <div style={{ display: "flex", gap: "8px" }}>{choice(t, "Pass")}{choice(t, "Fail")}</div>

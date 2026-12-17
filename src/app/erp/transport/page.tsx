@@ -181,7 +181,7 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
       {view === "lrMessages" ? <Messages rows={outbox} canWrite={canWrite} wati={cfg["erp.logistics.watiTemplate"].trim() || null} /> : null}
       {freight ? (
         <FreightDesk
-          key={`${freight.sub}|${freight.month}|${freight.from}|${freight.to}|${one("bill") ?? ""}|${one("add") ?? ""}`}
+          key={`${freight.sub}|${freight.month}|${freight.listMonth ?? ""}|${freight.from}|${freight.to}|${one("bill") ?? ""}|${one("add") ?? ""}`}
           {...freight}
           base={at("freight")}
           transporters={dir.filter((t) => t.active).map((t) => t.name)}
@@ -225,6 +225,9 @@ async function freightData(one: (k: string) => string | undefined, today: string
   const sub: FreightSub = ft === "paid" || ft === "reports" || ft === "pay" ? ft : ft === "pending" ? "pay" : "enter";
   const monthRaw = one("month");
   const month = monthRaw && /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : today.slice(0, 7);
+  /* Bill to enter and To pay open on everything outstanding; a month narrows them only when one is picked. */
+  const inRaw = one("in");
+  const listMonth = inRaw && /^\d{4}-\d{2}$/.test(inRaw) ? inRaw : null;
   const monthEnd = addDays(`${addDays(`${month}-28`, 4).slice(0, 7)}-01`, -1);
   const from = one("from") ?? addDays(today, -365);
   const to = one("to") ?? today;
@@ -248,6 +251,7 @@ async function freightData(one: (k: string) => string | undefined, today: string
   return {
     sub,
     month,
+    listMonth,
     from,
     to,
     bills: shown,

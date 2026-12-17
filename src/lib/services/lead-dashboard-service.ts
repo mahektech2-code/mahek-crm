@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { OPEN_LEAD } from "../lead-action-window";
 import { leadsPage, leadsVisible, managerScope, type LeadRow } from "./sales-service";
 import { qualificationDesk } from "./lead-qualify-service";
-import { verificationQueue } from "./lead-console-service";
+import { awaitingManagerCheckSql, verificationQueue } from "./lead-console-service";
 import { commitments, negotiationDesk } from "./lead-commercial-service";
 import { sampleDeskCounts } from "./sample-service";
 import { nextActionsDue, nextActionsOverdue, type NextActionRow } from "./lead-actions-service";
@@ -424,8 +424,7 @@ async function verificationFollowUps(): Promise<number> {
     select count(*)::int as n
       from customers c
      where ${OPEN_LEAD}
-       and c.lead_stage = 'prospect'
-       and c.lead_verified_at is null
+       and ${awaitingManagerCheckSql()}
        and exists (
          select 1 from mbos_lead_validations k where k.customer_id = c.id
        )

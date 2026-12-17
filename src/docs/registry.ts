@@ -864,7 +864,7 @@ export const DOC_APPS: DocApp[] = [
         title: "Masters",
         summary: "Raw materials and can groups, purchase parties, products and their packing, sales parties, godowns and reference lists.",
         group: "Masters",
-        modules: ["erp.rawMaterials", "erp.suppliers", "erp.products", "erp.customers", "erp.godowns", "erp.refLists"],
+        modules: ["erp.rawMaterials", "erp.suppliers", "erp.sfgProducts", "erp.products", "erp.customers", "erp.godowns", "erp.refLists"],
         written: ALL,
       },
       {

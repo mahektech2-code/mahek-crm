@@ -161,6 +161,8 @@ const stageOf = async (leadId: string) =>
 /** The manager rings and records a verification outcome — the existing action. */
 async function managerVerifies(leadId: string, outcome: "verified" | "follow_up" | "not_qualified") {
   setTestUser(manager);
+  /* The GST number is checked before a shop lead is verified. */
+  await db.update(customers).set({ gstVerified: true }).where(eq(customers.id, leadId));
   const r = await recordLeadValidationCall(leadId, {
     answers: { current_product: "Asian Paints PU" },
     outcome,
@@ -409,7 +411,7 @@ describe("Test M — the manager settles it", () => {
     assert.equal(row.leadManagerId, manager.id);
     /* Verification promoted it AND opened Qualification, so the next action is
        now the Telecaller's: complete it. The owner is who it always was. */
-    assert.equal(row.leadNextAction, "Complete the qualification");
+    assert.equal(row.leadNextAction, "Sample, negotiation or first order");
     assert.equal(row.leadNextActionOwnerId, desk.id);
     assert.equal(row.ownerId, desk.id, "the manager verifying does not become the owner");
 
@@ -426,8 +428,8 @@ describe("Test M — the manager settles it", () => {
     const bells = await db.select().from(notifications).where(eq(notifications.userId, desk.id));
     assert.ok(bells.some((b) => /Prospect/.test(b.title)));
     assert.ok(
-      bells.some((b) => /qualification is ready for you/.test(b.title) && /Qualification is now ready for you/.test(b.body)),
-      "the Telecaller is told Qualification is theirs",
+      bells.some((b) => /: qualified$/.test(b.title) && /This lead is qualified/.test(b.body)),
+      "the Telecaller is told the lead is qualified",
     );
 
     setTestUser(desk);

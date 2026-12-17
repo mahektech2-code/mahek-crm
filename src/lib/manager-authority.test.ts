@@ -42,7 +42,7 @@ import { reopenDeskLead } from "@/lib/actions/lead-calling-desk";
 import { reopenSalesManagerLead } from "@/lib/actions/lead-reopen";
 import { requestDeadLead } from "@/lib/actions/lead-dead";
 import { saveLeadQualification } from "@/lib/actions/leads";
-import { checklistFor, QUALIFICATION_ANSWER_KEYS } from "@/lib/engines/lead-gates";
+import { QUALIFICATION_ANSWER_KEYS, QUALIFICATION_CONDITIONS } from "@/lib/engines/lead-gates";
 import { assertLeadInScope } from "@/lib/services/lead-scope";
 import { actingOnBehalfOf, authorityOverOwner } from "@/lib/services/lead-manager-authority";
 import { qualificationCollectorRefusal } from "@/lib/services/lead-verifier";
@@ -396,7 +396,7 @@ describe("E · the marker", () => {
 });
 
 describe("F · Qualification through the real action", () => {
-  const checklistId = () => checklistFor("direct", "qualification")[0]!.id;
+  const checklistId = () => QUALIFICATION_CONDITIONS[0]!.id;
   const answers = () =>
     ({ [checklistId()]: true, [QUALIFICATION_ANSWER_KEYS[0]!]: "Used on a spray booth" }) as Record<string, boolean | string>;
 
@@ -459,7 +459,7 @@ describe("F · Qualification through the real action", () => {
     const r = await saveLeadQualification(l.id, answers());
     assert.equal(r.ok, true, r.ok ? "" : r.error);
     const row = await reload(l.id);
-    assert.equal((row.leadQualification as Record<string, unknown>)[checklistId()], true);
+    assert.equal((row.leadQualification as Record<string, unknown>)[QUALIFICATION_ANSWER_KEYS[0]!], "Used on a spray booth");
     assert.equal(row.ownerId, rakesh.id);
     const [audit] = await db
       .select()

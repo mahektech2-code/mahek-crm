@@ -36,7 +36,7 @@ export function tabsFor(lead: Lead, proto = false): { key: Tab; label: string }[
     tabs.push({ key: "profile", label: "Distributor Profile" }, { key: "approval", label: "Management Approval" });
   } else {
     if (SAMPLE_STAGES.includes(lead.stage) || lead.sample) tabs.push({ key: "sample", label: "Sample" });
-    if (NEGOTIATION_STAGES.includes(lead.stage) || lead.commitment || lead.orders.length) {
+    if (NEGOTIATION_STAGES.includes(lead.stage) || lead.stage === "qualification" || lead.commitment || lead.orders.length) {
       tabs.push({ key: "negotiation", label: "Negotiation" });
     }
   }
@@ -659,7 +659,7 @@ export function SampleTab({ lead }: { lead: Lead }) {
     return (
       <Card className="px-6 py-10 text-center">
         <div className="text-[15px] font-semibold text-ink">No sample requested yet</div>
-        <div className="mt-1 text-sm text-muted">A sample can be requested once the Qualification is complete and the Sales Manager has verified it.</div>
+        <div className="mt-1 text-sm text-muted">A sample can be requested once the lead is Qualified. It is optional.</div>
       </Card>
     );
   }
@@ -755,7 +755,13 @@ export function NegotiationTab({ lead }: { lead: Lead }) {
   const { openModal } = useLeadPipeline();
   const c = lead.commitment;
   const counting = lead.orders.some((o) => !["declined", "cancelled"].includes(o.status));
-  const canRecord = lead.stage === "negotiation" && lead.caps.canWork && !lead.lost;
+  /* A Qualified shop lead can negotiate or order straight away, in either order. */
+  const shopLead = lead.salesType === "direct" || lead.salesType === "third_party";
+  const canRecord =
+    (lead.stage === "negotiation" ||
+      (shopLead && ["qualification", "sample_trial", "sample_received", "sample_review"].includes(lead.stage))) &&
+    lead.caps.canWork &&
+    !lead.lost;
   return (
     <div className="space-y-4">
       <Card className="p-5">
@@ -804,8 +810,8 @@ export function NegotiationTab({ lead }: { lead: Lead }) {
       {canRecord ? (
         <div className="flex gap-2">
           <Button variant="primary" onClick={() => openModal("askOrder", lead.id)}>{c ? "Update Commitment" : "Record Commitment / Expected Order"}</Button>
-          {c?.confirmed && !counting ? (
-            <Button variant="secondary" disabled={!lead.caps.canCaptureOrder} onClick={() => openModal("confirmOrder", lead.id)}>Confirm Actual Order</Button>
+          {(c?.confirmed || shopLead) && !counting ? (
+            <Button variant="secondary" disabled={!lead.caps.canCaptureOrder} onClick={() => openModal("confirmOrder", lead.id)}>{c?.confirmed ? "Confirm Actual Order" : "Create Order"}</Button>
           ) : null}
         </div>
       ) : null}

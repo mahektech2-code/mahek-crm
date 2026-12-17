@@ -5,6 +5,8 @@ import { auditLog, customers, leadStageTransitions, leadVerificationCorrections,
 import { PROSPECT_REVIEW_AUDIT } from "@/lib/prospect-review";
 import { qualificationAccess } from "@/lib/lead-qualification-access";
 import { REVIEW_SAVED_ACTION } from "@/lib/qualification-review";
+import { isShortFunnel } from "@/lib/engines/lead-gates";
+import type { LeadSalesType } from "@/lib/lead-labels";
 
 /* ---------------------------------------------------------------------------
  * THE VERIFICATION CALL COMES AFTER THE REVIEW HAS BEEN SAVED — and it is never
@@ -43,7 +45,8 @@ export function callAllowed(input: {
   savedAt: readonly Date[];
 }): boolean {
   if (!qualificationAccess(input.stage).writable) return true;
-  if (input.salesType === "distributor") return true;
+  /* A distributor has no review to save, and neither has a shop lead now. */
+  if (input.salesType === "distributor" || isShortFunnel(input.salesType as LeadSalesType | null)) return true;
   const since = input.enteredQualificationAt?.getTime() ?? 0;
   return input.savedAt.some((d) => d.getTime() >= since);
 }
@@ -132,7 +135,7 @@ export async function callRefusalFor(customerId: string): Promise<string | null>
     .limit(1);
   if (!lead) return null;
   /* Cheap exits first: most calls are on a lead that is not in Qualification. */
-  if (!qualificationAccess(lead.stage).writable || lead.salesType === "distributor") return null;
+  if (!qualificationAccess(lead.stage).writable || lead.salesType === "distributor" || isShortFunnel(lead.salesType)) return null;
 
   const [entered] = await db
     .select({ at: leadStageTransitions.at })

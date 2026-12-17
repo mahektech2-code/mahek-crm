@@ -133,6 +133,26 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "advanceRequests.actions.pay": "Accounts marks an approved advance paid, writing the advance salaries recover",
   "advanceRequests.actions.decline": "The desk a request waits on declines it, with the reason the person is told",
   "advanceRequests.actions.withdraw": "The person withdraws their own request before it is approved",
+  /* The canvas's advances desk and exit screen (Dec 2026, 0426). */
+  "advanceRequests.actions.sendBack": "The desk a request waits on sends it back one desk — to the person, to HR or to management — with what to change",
+  "advanceRequests.actions.emi": "Management changes or pauses a person's advance EMI from a salary month, with the reason",
+  "advanceRequests.forms.importOld": "Whoever gives advances imports old balances from the paper register, all or nothing, once a person",
+  "exits.actions.damage": "HR decides damage on a statement: deduct with a signed authorisation, waive, or claim insurance",
+  "exits.actions.approve": "Management approves the statement between HR and accounts (never whoever prepared it)",
+  "exits.actions.sendBack": "Management sends a statement back to HR with what to change",
+  "exits.actions.payEarlier": "Management brings the settlement's pay date forward, with the reason",
+  "exits.actions.received": "Accounts records money in on a leaver's written undertaking; it counts against the advance first",
+  "exits.actions.signOff": "HR switches off a leaver's sign-in before the money moves",
+  "exits.actions.letter": "HR records the experience letter, never held back for money owed",
+  "exits.actions.acknowledge": "HR records the leaver's signed acknowledgement after payment",
+  /* Payroll runs as cycles (Dec 2026): calculated, checked by accounts and approved by management — three different people. */
+  "payrollRuns.actions.calculate": "Payroll locks a cycle's month of attendance and works out every salary in it at once, holding back who cannot be paid",
+  "payrollRuns.actions.check": "Accounts checks a run, clearing its review flags (never whoever calculated it)",
+  "payrollRuns.actions.approve": "Management approves a checked run (neither its maker nor its checker); its salaries are approved with it",
+  "payrollRuns.actions.sendBack": "The checker or approver sends a run back to its maker, with the reason",
+  "payrollRuns.actions.reopen": "Payroll reopens an approved, unpaid run with a reason that is logged on it",
+  "payrollRuns.actions.pay": "Accounts pays an approved run with one UTR; payslips go out and settled expense claims close",
+  "payrollRuns.actions.setCycle": "Payroll moves a person to another pay cycle, or back to the rule, with the reason",
   /* The workday clock (Nov 2026): a manager decides "I was working away from the screen". */
   "workdayClaims.actions.approve": "A manager counts an automatic break as work",
   "workdayClaims.actions.decline": "A manager keeps an automatic break as a break, with a reason",
@@ -145,6 +165,10 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "help.actions.edit": "Whoever asked edits a pending help request's times and details",
   "grievances.actions.withdraw": "Whoever raised a grievance withdraws it while it is pending; it is kept, marked Withdrawn",
   "documents.actions.edit": "Whoever manages documents edits a title, description and audience; leaving the handsets tombstones it",
+  /* The attendance register (Dec 2026, the redesign canvas): the monthly lock and the day off worked. */
+  "register.actions.lock": "HR or payroll locks a finished month once nothing is left to settle; nothing in it changes after",
+  "register.actions.unlock": "An HRMS administrator reopens a locked month, with the reason kept",
+  "register.actions.decideOffDay": "A manager or HR decides a day off somebody worked: comp-off, extra-day pay, or neither",
 };
 
 /**
@@ -180,7 +204,8 @@ export const FEATURES: Record<string, Feature> = {
   homeCard: { what: "The check-in panel: timing, office, worked-so-far bar, late and day result — on the launcher now", file: "src/components/checkin/check-in-panel.tsx", marker: "export function CheckInPanel" },
   launcherCheckIn: { what: "Checking in moved to the MahekOne launcher: a strip, and a dialog that opens once a day", file: "src/components/checkin/launcher-check-in.tsx", marker: "export function LauncherCheckIn" },
   homeCheckIn: { what: "HRMS Home draws the launcher's check-in strip and dialog, for staff whose only app is HRMS", file: "src/app/hrms/page.tsx", marker: "<LauncherCheckIn" },
-  homeWaiting: { what: "Home by role, and “Needs you”: check-outs, leave to decide, staff to mark or check out, help and grievances", file: "src/app/hrms/page.tsx", marker: "wait.push" },
+  homeWaiting: { what: "Home by role: the HR desk — what is waiting on you (the inbox's own rows), check-outs and staff to mark, today by location, joining this week", file: "src/app/hrms/page.tsx", marker: "watch.push" },
+  inbox: { what: "The Approvals inbox: every decision waiting on you, from every screen, oldest first, late past the configured wait", file: "src/lib/hrms/services/inbox.ts", marker: "export async function inboxFor" },
   roles: { what: "Three roles — associate, manager, HR team — open the tabs that are theirs", file: "src/lib/hrms/registry.ts", marker: "export function gateOpen" },
   managerLeave: { what: "A manager decides their own team's leave, checked on the server", file: "src/lib/hrms/access.ts", marker: "export function decidesLeaveFor" },
   managerHelpExpenses: { what: "A manager approves their team's help requests and verifies their team's expenses, never their own", file: "src/lib/hrms/access.ts", marker: "export function managesFor" },

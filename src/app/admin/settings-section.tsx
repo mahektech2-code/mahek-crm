@@ -20,6 +20,7 @@ import {
   type Values,
 } from "./settings-model";
 import { RichTextEditor } from "./rich-text";
+import { ImageSetting } from "./settings-image";
 import { HintTip } from "@/components/ui/hint-tip";
 import Link from "next/link";
 import { useToast } from "@/components/ui/toast";
@@ -124,7 +125,7 @@ function InfoDot({ text }: { text: string }) {
 }
 
 /** Controls that need the row's width rather than the 190px column. */
-const WIDE = new Set(["longtext", "richtext", "multi", "dayset", "threshold", "keyvalue", "ordered", "entity"]);
+const WIDE = new Set(["longtext", "richtext", "multi", "dayset", "threshold", "keyvalue", "ordered", "image", "entity"]);
 
 function FieldRow({
   field,
@@ -312,6 +313,9 @@ function Control({
       return (
         <RichTextEditor value={String(value ?? "")} onChange={(next) => set(next)} />
       );
+
+    case "image":
+      return <ImageSetting label={field.label} value={String(value ?? "")} locked={locked} set={set} />;
 
     case "choice":
       return (

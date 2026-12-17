@@ -60,6 +60,18 @@ import { figuresAreStale } from "./lead-service";
 const STILL_WORKING = OPEN_LEAD;
 
 /**
+ * A lead the Sales Manager still has to ring: an unverified Prospect, and a
+ * direct or third-party lead that reached Qualified before verification became
+ * the gate. Without the second it is blocked and on nobody's list. One whose
+ * Qualification the manager already approved under the old flow is not owed.
+ */
+export function awaitingManagerCheckSql() {
+  return sql`(c.lead_verified_at is null and (c.lead_stage = 'prospect'
+    or (c.lead_stage = 'qualification' and c.lead_sales_type in ('direct', 'third_party')
+        and c.lead_qualification_review is distinct from 'verified')))`;
+}
+
+/**
  * The four capabilities the funnel adds, named in one place.
  *
  * A thin wrapper over `can` rather than four calls to it scattered through the
@@ -184,7 +196,7 @@ export async function verificationQueue(
 
   const where = sql`
      where ${STILL_WORKING}
-       and ((c.lead_stage = 'prospect' and c.lead_verified_at is null)
+       and (${awaitingManagerCheckSql()}
          /* A calling-desk REQUEST waits here too: it is still a Suspect, and the
             manager's verification is what makes it a Prospect. */
          or (c.prospect_request_state in ('awaiting', 'followup')
@@ -1345,7 +1357,7 @@ export async function leadRecord(customerId: string, day: string): Promise<LeadR
              where te.customer_id = c.id and te.event_type = 'lead_created'
              order by te.occurred_at asc limit 1) as "createdByName",
 
-           c.lead_qualification_review::text as "qualificationReview",
+           case when c.lead_sales_type in ('direct', 'third_party') then 'verified' else c.lead_qualification_review::text end as "qualificationReview",
            c.lead_qualification_review_note as "qualificationReviewNote",
            c.lead_qualification_reviewed_at as "qualificationReviewedAt",
            qr.name as "qualificationReviewedByName",
@@ -1610,7 +1622,8 @@ export function gateInputFor(record: LeadRecord, freshDays: number): LeadGateInp
        true exactly when the lead has been past Suspect. Reading it off the
        transitions rather than a column is what keeps the two in step. */
     prospectReasonRecorded: Boolean(record.stageSince) && record.stage !== "suspect",
-    verifiedAt: record.verifiedAt ?? WEB_ENTRY_VERIFIED,
+    verifiedAt:
+      record.verifiedAt ?? (record.salesType === "direct" || record.salesType === "third_party" ? null : WEB_ENTRY_VERIFIED),
     /* §5.3 — and the gate refuses on the two negatives. It was absent from this
        assembler while `lead-service.ts` passed it, so the handset was blocked
        and the console screen drawing the same checklist was not: two readings

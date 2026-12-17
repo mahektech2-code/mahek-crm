@@ -3,8 +3,11 @@
  *
  * Two shapes. The factory phone asks Pass / Fail per test (below, first).
  * The ERP's approve and reject prompts ask for EVIDENCE instead — the same
- * photographs and readings Purchase → Lot testing records — and none of it
- * is required (further down).
+ * photographs and readings Purchase → Lot testing records — required for an
+ * approval where the SFG product has a Testing list of its own, and optional
+ * where it has none (further down).
+ *
+ * WHICH tests are asked is the product's: `testsAsked`. Both shapes read it.
  *
  * The Testing list (ERP → Settings → Reference lists) is the company's own
  * list of tests, and its ACTIVE values are what QC is asked about: one Pass /
@@ -24,6 +27,17 @@
  * PURE, so the prompt the screen draws and the rule the server enforces are
  * one function each, tested without a database.
  * ------------------------------------------------------------------------- */
+
+/**
+ * The tests one SFG product's QC is asked about. The product's own list, in the
+ * Testing list's order and without any test since switched off; and where the
+ * product has none, every active test with nothing required.
+ */
+export function testsAsked(active: string[], own: readonly string[] | null | undefined): { tests: string[]; required: boolean } {
+  const mine = new Set(own ?? []);
+  const tests = active.filter((t) => mine.has(t));
+  return tests.length ? { tests, required: true } : { tests: active, required: false };
+}
 
 export const TEST_RESULTS = ["Pass", "Fail"] as const;
 export type TestResult = (typeof TEST_RESULTS)[number];
@@ -141,15 +155,18 @@ export function evidenceFieldsFor(tests: string[]): EvidenceField[] {
 const tileName = (l: string) => l.replace(/ photo$/i, "").replace(/-/g, " ");
 
 /**
- * The SFG QC prompt's evidence fields: none required, none labelled optional.
- * The readings share a row, then every photograph — and the video — as a tile.
+ * The SFG QC prompt's evidence fields, none labelled optional. The readings
+ * share a row, then every photograph — and the video — as a tile. `required`
+ * marks every test's evidence as required; the video never is.
  */
-export function qcEvidenceFields(tests: string[]) {
+export function qcEvidenceFields(tests: string[], required = false) {
   const fields = evidenceFieldsFor(tests);
+  const req = required ? { req: true as const } : {};
   const readings = fields
     .filter((f) => f.t !== "photo")
     .map((f) => ({
       ...f,
+      ...req,
       hint: undefined,
       l: f.k === "phValue" ? "pH" : f.l.replace(/ value$/i, ""),
       ...(f.min != null && f.max != null ? { hint: `${f.min} – ${f.max}` } : {}),
@@ -159,7 +176,7 @@ export function qcEvidenceFields(tests: string[]) {
     }));
   const photos = fields
     .filter((f) => f.t === "photo")
-    .map((f) => ({ ...f, l: tileName(f.l), sec: "Photos", tile: true as const, untagged: true as const }));
+    .map((f) => ({ ...f, ...req, l: tileName(f.l), sec: "Photos", tile: true as const, untagged: true as const }));
   return [...readings, ...photos, { k: "video", l: "Test video", t: "video" as const, sec: "Photos", tile: true as const, untagged: true as const }];
 }
 
@@ -200,6 +217,15 @@ export function readQcEvidence(tests: string[], values: Record<string, string | 
   const video = (values.video ?? "").trim();
   if (video) evidence.video = video;
   return { ok: true, evidence };
+}
+
+/** The first piece of evidence these tests need and this record lacks, or null. */
+export function missingQcEvidence(tests: string[], e: QcEvidence): { field: string; message: string } | null {
+  for (const f of evidenceFieldsFor(tests)) {
+    const has = f.t === "photo" ? !!e.photos[f.test] : f.t === "select" ? e.smell != null : f.k === "phValue" ? e.phValue != null : e.density != null;
+    if (!has) return { field: f.k, message: `${f.l} is required to approve` };
+  }
+  return null;
 }
 
 /** Every file an evidence record names, to bind to the decision. */

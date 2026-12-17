@@ -26,6 +26,7 @@ import {
   ladderVerdicts,
   mustDecideSuspect,
   qualificationComplete,
+  isShortFunnel,
   qualificationReadyForReview,
 } from "@/lib/engines/lead-gates";
 import { stageSelection } from "@/lib/engines/lead-stage-select";
@@ -238,7 +239,9 @@ export async function Body({
    */
   const gstRefusal = await gstValidatorRefusalById(user, id);
   const gstNotYet = qualificationAccess(record.stage);
-  const gstBeforeQualification = ["suspect", "new", "prospect", "contacted"].includes(record.stage);
+  const gstBeforeQualification = (
+    isShortFunnel(record.salesType) ? ["suspect", "new"] : ["suspect", "new", "prospect", "contacted"]
+  ).includes(record.stage);
   const canValidateGst = gstRefusal === null && !gstBeforeQualification;
   const gstBlockedReason = gstBeforeQualification ? gstNotYet.reason : gstRefusal;
   const ladder = ladderOf(record);
@@ -286,7 +289,7 @@ export async function Body({
        it. The strict test is used only for "may request a sample", below. */
     verified: Boolean(record.verifiedAt),
     qualificationReview: record.qualificationReview,
-    qualificationComplete: qualificationReadyForReview(gateInput),
+    qualificationComplete: isShortFunnel(record.salesType) || qualificationReadyForReview(gateInput),
   };
 
   /*
@@ -309,7 +312,7 @@ export async function Body({
     sampleState: (record.sample?.state as SampleState | undefined) ?? null,
     verified: actionFacts.verified,
     qualificationReady:
-      qualificationComplete(gateInput) && record.qualificationReview === "verified",
+      isShortFunnel(record.salesType) || (qualificationComplete(gateInput) && record.qualificationReview === "verified"),
     awaitingReview:
       qualificationReadyForReview(gateInput) && record.qualificationReview == null,
   };

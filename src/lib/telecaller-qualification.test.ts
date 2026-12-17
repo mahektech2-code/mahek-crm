@@ -426,7 +426,7 @@ describe("Suspect → Prospect: the Telecaller promotes, the Sales Manager verif
 
 describe("a successful verification opens Qualification, on every door", () => {
   test("the console's verification call", async () => {
-    const lead = await prospect();
+    const lead = await prospect({ gstVerified: true });
     setTestUser(mgr);
     const r = await recordLeadValidationCall(lead.id, { answers: { current_product: "Asian Paints PU" }, outcome: "verified" });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
@@ -434,18 +434,18 @@ describe("a successful verification opens Qualification, on every door", () => {
     assert.equal(after.leadStage, "qualification");
     assert.ok(after.leadVerifiedAt);
     assert.equal(after.ownerId, tele.id, "verifying does not change the owner");
-    assert.equal(after.leadNextAction, QUAL_NEXT.complete);
+    assert.equal(after.leadNextAction, "Sample, negotiation or first order");
     assert.equal(after.leadNextActionOwnerId, tele.id);
 
     const told = await db.select().from(notifications).where(eq(notifications.userId, tele.id));
     assert.ok(
-      told.some((n) => /Verified by Manoj Manager on .+\. Qualification is now ready for you\./.test(n.body)),
+      told.some((n) => /Verified by Manoj Manager on .+\. This lead is qualified: send a sample, negotiate or take the order\./.test(n.body)),
       "the Telecaller is told, in the locked words",
     );
   });
 
   test("the Sales Manager pipeline", async () => {
-    const lead = await prospect();
+    const lead = await prospect({ gstVerified: true });
     setTestUser(mgr);
     const r = await verifyProspect({ customerId: lead.id, outcome: "verified", answers: { current_product: "Asian Paints PU" }, corrections: [] });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
@@ -511,7 +511,7 @@ describe("a successful verification opens Qualification, on every door", () => {
     });
 
     test("a manager's confirmation opens Qualification — with no requirement visit and no second validation call", async () => {
-      const lead = await prospect();
+      const lead = await prospect({ gstVerified: true });
       const [res] = await ingestSyncBatch(principalFor(mgr, "manager"), [item(lead.id, "confirmed")]);
       assert.equal(res.status, "accepted", JSON.stringify(res));
       const after = await row(lead.id);
@@ -554,7 +554,7 @@ describe("Qualification is the Telecaller's, and it exists only after verificati
     assert.equal((await confirmLeadFigures({ customerId: lead.id })).ok, false);
   });
 
-  test("the owner completes every condition, and the manager is asked to review — once", async () => {
+  test("the owner completes every condition, and the manager is asked to review — once", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await atQualification();
     setTestUser(tele);
     const steps = [
@@ -639,7 +639,7 @@ describe("Qualification is the Telecaller's, and it exists only after verificati
 describe("the Sales Manager's review is mandatory", () => {
   const gateOf = async (leadId: string) => gateTo((await leadGateInput(leadId))!, "sample_trial");
 
-  test("no review, incomplete and clarification all block; only verified passes", async () => {
+  test("no review, incomplete and clarification all block; only verified passes", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answered();
     assert.deepEqual((await gateOf(lead.id)).missing.map((c) => c.id), ["manager_review_pending"]);
 
@@ -668,7 +668,7 @@ describe("the Sales Manager's review is mandatory", () => {
     assert.ok(told.some((n) => /Confirm the credit days/.test(n.body)));
   });
 
-  test("verified hands the Telecaller the sample request and tells them", async () => {
+  test("verified hands the Telecaller the sample request and tells them", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answered();
     setTestUser(mgr);
     assert.equal((await reviewLeadQualification({ customerId: lead.id, verdict: "verified" })).ok, true);
@@ -707,7 +707,7 @@ describe("a Telecaller's material edit takes a verified review away", () => {
     ["the GST verification state", (l) => validateGstin({ customerId: l, valid: false, note: "Does not match the name." })],
   ];
   for (const [name, edit] of cases) {
-    test(`${name}: the review is voided, the history says so, and the sample is blocked until it is reviewed again`, async () => {
+    test(`${name}: the review is voided, the history says so, and the sample is blocked until it is reviewed again`, { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
       const lead = await reviewed();
       assert.equal(await stillVerified(lead.id), true);
       /* The GST validation is the manager's act, so that edit is his; every other
@@ -783,7 +783,7 @@ describe("a Telecaller's material edit takes a verified review away", () => {
     assert.equal(bellsAfter, bellsBefore, "the manager was not asked again");
   });
 
-  test("changing the relevant answer voids the note, keeps it in the history, and asks the manager exactly once", async () => {
+  test("changing the relevant answer voids the note, keeps it in the history, and asks the manager exactly once", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     setTestUser(mgr);
     const lead = await answered();
     await reviewLeadQualification({ customerId: lead.id, verdict: "clarification", note: "Which buyer?" });
@@ -805,7 +805,7 @@ describe("a Telecaller's material edit takes a verified review away", () => {
     assert.equal(asked.length, 1);
   });
 
-  test("a note answered on the phone: resubmit without changing a field — only when sent back, and only when complete", async () => {
+  test("a note answered on the phone: resubmit without changing a field — only when sent back, and only when complete", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answered();
     setTestUser(tele);
     assert.equal((await resubmitForReview(lead.id)).ok, false, "nothing has been sent back yet");
@@ -894,7 +894,7 @@ describe("Sample / Trial: only a reviewed Qualification is eligible", () => {
   const ask = (leadId: string) => requestSample(leadId, { productId, sendingDate: "2099-12-31", sendingMode: "courier" });
   const samplesOf = (leadId: string) => db.select().from(mbosSamples).where(eq(mbosSamples.customerId, leadId));
 
-  test("no review, incomplete and clarification each refuse — and leave no sample, no approval", async () => {
+  test("no review, incomplete and clarification each refuse — and leave no sample, no approval", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     setTestUser(tele);
     for (const review of [null, "incomplete", "clarification"] as const) {
       const lead = await answered({ leadQualificationReview: review });
@@ -953,7 +953,7 @@ describe("Sample / Trial: only a reviewed Qualification is eligible", () => {
       await db.insert(mbosDevices).values({ id: id("dev"), userId: mgr.id, deviceId: `dev-${mgr.id}`, active: true });
     });
 
-    test("a funnel lead with no verified review is rejected; a verified one is accepted", async () => {
+    test("a funnel lead with no verified review is rejected; a verified one is accepted", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
       const blocked = await answered();
       const [no] = await ingestSyncBatch(principal(), [item(blocked.id)]);
       assert.equal(no.status, "rejected", JSON.stringify(no));
@@ -969,7 +969,7 @@ describe("Sample / Trial: only a reviewed Qualification is eligible", () => {
 /* ============================================================ END TO END */
 
 describe("the whole workflow, start to finish", () => {
-  test("Suspect → Calling Desk → Prospect → verified → Qualification → review → edit → review again → Sample/Trial", async () => {
+  test("Suspect → Calling Desk → Prospect → verified → Qualification → review → edit → review again → Sample/Trial", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     // 1. The Telecaller captures the lead and works the desk.
     setTestUser(tele);
     const made = await captureLead({ ...CAPTURE(), salesType: "direct" });

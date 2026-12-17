@@ -77,7 +77,11 @@ const prospectFields = () => ({
 });
 
 const answers = { visited: "Yes", explained: "Yes", genuine_interest: "Yes", ready_for_trial: "No", current_product: "Asian Paints PU" };
-const verify = (customerId: string) => verifyProspect({ customerId, outcome: "verified", answers, corrections: [] });
+/* The GST number is checked before a shop lead is verified. */
+const verify = async (customerId: string) => {
+  await db.update(customers).set({ gstVerified: true }).where(eq(customers.id, customerId));
+  return verifyProspect({ customerId, outcome: "verified", answers, corrections: [] });
+};
 const row = async (leadId: string) => (await db.select().from(customers).where(eq(customers.id, leadId)))[0];
 
 async function makeProspect(over: Partial<typeof customers.$inferInsert>) {

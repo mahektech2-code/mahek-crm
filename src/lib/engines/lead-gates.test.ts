@@ -219,7 +219,7 @@ const ANSWERS: Record<string, string> = {
 
 function trialReady(over: Partial<LeadGateInput> = {}): LeadGateInput {
   return {
-    salesType: "direct",
+    salesType: null,
     stage: "qualification",
     gstin: "27AAAPL1234C1ZV",
     /* §11.6 — the back office's answer, which is now what the gate reads. The
@@ -282,7 +282,7 @@ describe("§5 — the seven before anybody may send a sample", () => {
        PROSPECT move: every one of them is named. */
     const bare = gateTo(
       {
-        salesType: "direct",
+        salesType: null,
         stage: "suspect",
         customerType: "retailer",
         contactPerson: "Ramesh",
@@ -367,7 +367,7 @@ describe("§5 — the seven before anybody may send a sample", () => {
     const ticked: Record<string, boolean> = {};
     for (const c of QUALIFICATION_CONDITIONS) ticked[c.id] = true;
     const allTicksNoValues: LeadGateInput = {
-      salesType: "direct",
+      salesType: null,
       stage: "qualification",
       qualification: ticked,
       ...NEXT_ACTION,
@@ -533,37 +533,49 @@ describe("the Qualification answers a form can send", () => {
   });
 });
 
-describe("ready for review versus complete — the GST check is no longer part of Qualification", () => {
-  test("every required answer in: ready, and complete once the review stands", () => {
-    const i = trialReady({ qualificationReview: null });
-    assert.equal(qualificationReadyForReview(i), true);
-    assert.equal(qualificationComplete(i), true);
-  });
+describe("the short funnel: verification alone qualifies a shop lead", () => {
+  for (const salesType of ["direct", "third_party"] as const) {
+    const at = (over: Partial<LeadGateInput> = {}): LeadGateInput => ({
+      salesType,
+      stage: "prospect",
+      distributorCount: 1,
+      ...NEXT_ACTION,
+      ...over,
+    });
 
-  test("GST is verified BEFORE Qualification and is not asked here, so it changes nothing", () => {
-    const i = trialReady({ gstin: null, gstVerified: false, qualificationReview: null });
-    assert.equal(qualificationReadyForReview(i), true);
-    assert.equal(qualificationComplete(i), true);
-  });
+    test(salesType + ": unverified holds the sample, the negotiation and the first order", () => {
+      for (const to of ["sample_trial", "negotiation", "first_order"] as const) {
+        assert.ok(missingIds(at(), to).includes("manager_verified"), to);
+      }
+    });
 
-  test("a missing required answer: neither", () => {
-    const answers = { ...ANSWERS };
-    delete answers.price_range;
-    const i = trialReady({ qualification: answers, qualificationReview: null });
-    assert.equal(qualificationReadyForReview(i), false);
-    assert.equal(qualificationComplete(i), false);
-  });
+    test(salesType + ": verified opens a sample and a negotiation with no checklist, review or sample", () => {
+      const i = at({ stage: "qualification", verifiedAt: "2026-12-01" });
+      assert.equal(gateTo(i, "sample_trial").open, true);
+      assert.equal(gateTo(i, "negotiation").open, true);
+    });
 
-  test("an optional answer left out does not stop it being ready", () => {
-    const answers = { ...ANSWERS };
-    delete answers.trial_pack;
-    delete answers.delivery_location;
-    const i = trialReady({ qualification: answers, qualificationReview: null });
-    assert.equal(qualificationReadyForReview(i), true);
-  });
+    test(salesType + ": a first order needs only the order itself", () => {
+      const i = at({ stage: "qualification", verifiedAt: "2026-12-01" });
+      assert.deepEqual(missingIds(i, "first_order"), ["order_placed"]);
+      assert.equal(gateTo({ ...i, countingOrderCount: 1 }, "first_order").open, true);
+    });
 
-  test("a distributor has no such thing", () => {
-    assert.equal(qualificationReadyForReview(trialReady({ salesType: "distributor" })), false);
+    test(salesType + ": a lead already past verification is not sent back for it", () => {
+      assert.equal(gateTo(at({ stage: "sample_review" }), "negotiation").open, true);
+    });
+
+    test(salesType + ": there is nothing to complete or review", () => {
+      const i = at({ stage: "qualification", verifiedAt: "2026-12-01" });
+      assert.equal(qualificationReadyForReview(i), false);
+      assert.equal(qualificationComplete(i), false);
+      assert.deepEqual(checklistFor(salesType, "qualification"), []);
+    });
+  }
+
+  test("a third-party shop still has to say who bills it before a sample", () => {
+    const i: LeadGateInput = { salesType: "third_party", stage: "qualification", distributorCount: 0, ...NEXT_ACTION };
+    assert.ok(missingIds(i, "sample_trial").includes("distributor_named"));
   });
 });
 
@@ -587,7 +599,7 @@ describe("what was answered, in a line for the reviewer", () => {
 
 describe("the sample rungs", () => {
   const base = (over: Partial<LeadGateInput> = {}): LeadGateInput => ({
-    salesType: "direct",
+    salesType: "distributor",
     stage: "sample_trial",
     ...NEXT_ACTION,
     ...over,
@@ -645,7 +657,7 @@ describe("the sample rungs", () => {
 
 describe("the ledger rungs read the ledger", () => {
   const base = (over: Partial<LeadGateInput> = {}): LeadGateInput => ({
-    salesType: "direct",
+    salesType: "distributor",
     stage: "negotiation",
     ...NEXT_ACTION,
     ...over,
@@ -936,7 +948,7 @@ describe("§12 — the two approvals", () => {
 
 describe("§24 — an active lead never sits with nothing owed by anybody", () => {
   test("an upward move on a real ladder is refused without action, date and owner", () => {
-    const complete = trialReady();
+    const complete = trialReady({ salesType: "direct" });
     for (const gap of [
       { nextAction: null },
       { nextActionDate: null },
@@ -952,7 +964,7 @@ describe("§24 — an active lead never sits with nothing owed by anybody", () =
   test("it applies to every rung of every real ladder, not one stage", () => {
     const noAction = { nextAction: null, nextActionDate: null, nextActionOwnerId: null };
     const stages: Array<[LeadGateInput, LeadStage]> = [
-      [{ ...trialReady(), ...noAction }, "sample_trial"],
+      [{ ...trialReady({ salesType: "direct" }), ...noAction }, "sample_trial"],
       [{ salesType: "direct", stage: "delivery", confirmedPaymentCount: 1, ...noAction }, "payment"],
       [
         { ...distributorAt("commercial_discussion"), commercialTermsAgreed: true, distributorApprovalApproved: true, ...noAction },
@@ -1238,8 +1250,9 @@ describe("gateForNext and the whole climb", () => {
   });
 
   test("checklistFor draws the same list the gate refuses on", () => {
-    assert.equal(checklistFor("direct", "qualification"), QUALIFICATION_CONDITIONS);
-    assert.equal(checklistFor("third_party", "qualification"), QUALIFICATION_CONDITIONS);
+    assert.deepEqual(checklistFor("direct", "qualification"), []);
+    assert.deepEqual(checklistFor("third_party", "qualification"), []);
+    assert.equal(checklistFor(null, "qualification"), QUALIFICATION_CONDITIONS);
     assert.equal(checklistFor("distributor", "qualification"), DISTRIBUTOR_CONDITIONS);
     assert.equal(checklistFor("direct", "suspect"), PROSPECT_CONDITIONS);
     assert.deepEqual(checklistFor("direct", "delivery"), []);
@@ -1254,14 +1267,14 @@ describe("a manager override is not this engine's business", () => {
      cannot pass it — and the refusal a manager is deliberately stepping over
      would stop being visible anywhere. */
   test("the gate still reports shut, whatever is on the input", () => {
-    const shut = gateTo({ salesType: "direct", stage: "qualification" }, "sample_trial");
+    const shut = gateTo({ salesType: null, stage: "qualification" }, "sample_trial");
     assert.equal(shut.open, false);
     assert.equal("override" in shut, false);
     assert.deepEqual(Object.keys(shut).sort(), ["missing", "open", "to"]);
 
     /* And nothing on the input can open it but the answers themselves. */
     const withNoise = gateTo(
-      { salesType: "direct", stage: "qualification", ...NEXT_ACTION, qualification: { override: true } },
+      { salesType: null, stage: "qualification", ...NEXT_ACTION, qualification: { override: true } },
       "sample_trial",
     );
     assert.equal(withNoise.open, false);

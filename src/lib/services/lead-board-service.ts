@@ -360,7 +360,8 @@ export async function leadBoard(
          has been past Suspect. One copy of that inference would be better than
          two and it belongs beside the other one — see the report. */
       prospectReasonRecorded: Boolean(r.stageSince) && r.stage !== "suspect",
-      verifiedAt: asDate(r.verifiedAt) ?? WEB_ENTRY_VERIFIED,
+      verifiedAt:
+        asDate(r.verifiedAt) ?? (r.salesType === "direct" || r.salesType === "third_party" ? null : WEB_ENTRY_VERIFIED),
       thirdParty: Boolean(r.thirdParty),
       distributorCount: Number(r.distributorCount ?? 0),
       sample,

@@ -1058,6 +1058,9 @@ async function dispatchItem(
       return handleInternalNote(principal, item);
     case "lead_communication":
       return handleLeadCommunication(principal, item);
+    case "lead_negotiation":
+    case "lead_fast_order":
+      return handleShortFunnel(principal, item);
     case "sample_not_requested":
       return handleSampleNotRequested(principal, item);
     case "approval":
@@ -6867,6 +6870,31 @@ async function handleLeadCommunication(
   return { kind: "accepted", value: { serverId: item.entityId } };
 }
 
+/* ----------------------------- a negotiation, or a fast-order request */
+
+async function handleShortFunnel(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  const { markFastOrder, negotiationFields, saveNegotiation } = await import("@/lib/services/lead-short-funnel-service");
+  const who = z.object({ customerId: z.string().min(1) }).safeParse(item.payload);
+  if (!who.success) return validationRejection(who.error);
+  const found = await scopedCustomer(principal, who.data.customerId);
+  if (!found.ok) return { kind: "rejected", value: found.value };
+  const by = { userId: principal.user.id, sourceApp: "mbos" as const };
+
+  if (item.entityType === "lead_fast_order") {
+    const done = await markFastOrder(found.customer.id, by);
+    return done.ok
+      ? { kind: "accepted", value: { serverId: item.entityId } }
+      : { kind: "rejected", value: reject("validation", done.message) };
+  }
+
+  const parsed = negotiationFields.safeParse(item.payload);
+  if (!parsed.success) return validationRejection(parsed.error);
+  const done = await saveNegotiation(item.entityId, found.customer.id, parsed.data, by);
+  return done.ok
+    ? { kind: "accepted", value: { serverId: item.entityId } }
+    : { kind: "rejected", value: reject("validation", done.message) };
+}
+
 /* -------------------------------------------------- lead validation call */
 
 const leadValidationSchema = z.object({
@@ -6919,6 +6947,8 @@ const leadValidationSchema = z.object({
   notes: z.string().max(4000).nullish(),
   /** The task this answered, so it can be closed in the same pass. */
   taskId: z.string().nullish(),
+  /** Sent back to the lead's owner to correct; travels with verdict `pending`. */
+  returnForCorrection: wireBoolean.nullish(),
 });
 
 /**
@@ -6999,8 +7029,57 @@ async function handleLeadValidation(
     };
   }
 
+  /* THE GST CHECK IS COMPULSORY ON THIS DOOR TOO. A shop lead with a number
+     nobody has checked is not verified from a phone either. The check itself is
+     made in the CRM: a handset never writes the GST verdict. */
+  if (p.returnForCorrection && !p.verdictReason?.trim()) {
+    return { kind: "rejected", value: reject("validation", "Say what has to be corrected.") };
+  }
+  if (p.verdict === "confirmed") {
+    const [gst] = await db
+      .select({ salesType: customers.leadSalesType, gstin: customers.gstin, verified: customers.gstVerified })
+      .from(customers)
+      .where(eq(customers.id, customer.id))
+      .limit(1);
+    const shop = gst?.salesType === "direct" || gst?.salesType === "third_party";
+    if (shop && gst?.gstin?.trim() && gst.verified !== true) {
+      return {
+        kind: "rejected",
+        value: reject("validation", `${customer.name}'s GST number has not been checked yet. Check it in the CRM first, then approve this lead.`),
+      };
+    }
+  }
+
   const calledAt = p.calledAt ? new Date(p.calledAt) : new Date(item.clientCreatedAt);
   const day = await today();
+
+  if (p.returnForCorrection) {
+    const [owned] = await db
+      .select({ ownerId: customers.ownerId, salesAmId: customers.salesAmId })
+      .from(customers)
+      .where(eq(customers.id, customer.id))
+      .limit(1);
+    const assignee = owned?.ownerId ?? owned?.salesAmId;
+    if (assignee) {
+      await db
+        .insert(mbosTasks)
+        .values({
+          id: `mbos_task_ret_${item.entityId}`,
+          title: `Correct and resend: ${customer.name}`,
+          description: p.verdictReason ?? null,
+          assignedToUserId: assignee,
+          assignedByUserId: principal.user.id,
+          priority: "high",
+          dueDate: day,
+          customerId: customer.id,
+          sourceType: "lead_verification",
+          sourceId: item.entityId,
+          createdById: principal.user.id,
+          updatedById: principal.user.id,
+        })
+        .onConflictDoNothing();
+    }
+  }
 
   await db
     .insert(mbosLeadValidations)

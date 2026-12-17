@@ -264,7 +264,13 @@ export function RecordScreen({
           </div>
         </Callout>
       ) : null}
-      {!lead.lost && phase === "qualification" ? (
+      {!lead.lost && phase === "qualification" && (lead.salesType === "direct" || lead.salesType === "third_party") ? (
+        <Callout tone="brand">
+          <div>
+            <b>Qualified.</b> A sample, a negotiation or the first order can come next, whichever the customer is ready for.
+          </div>
+        </Callout>
+      ) : !lead.lost && phase === "qualification" ? (
         <Callout tone={lead.qualificationReview === "incomplete" || lead.qualificationReview === "clarification" ? "warn" : "brand"}>
           <div>
             {lead.verifiedAt ? (
@@ -313,7 +319,15 @@ export function RecordScreen({
                 Message
               </Button>
             ) : null}
-            {!lead.lost && phase === "qualification" && canWork && !(lead.qualificationComplete && lead.qualificationReview !== "verified" && lead.qualificationReview !== "incomplete" && lead.qualificationReview !== "clarification") ? (
+            {!lead.lost && phase === "qualification" && canWork && (lead.salesType === "direct" || lead.salesType === "third_party") ? (
+              <Link
+                href={`/crm/leads/${lead.id}`}
+                className="inline-flex h-8 items-center rounded-[4px] bg-brand px-3 text-[13px] font-medium text-white no-underline hover:no-underline"
+              >
+                Sample, negotiate or order
+              </Link>
+            ) : null}
+            {!lead.lost && phase === "qualification" && canWork && lead.salesType !== "direct" && lead.salesType !== "third_party" && !(lead.qualificationComplete && lead.qualificationReview !== "verified" && lead.qualificationReview !== "incomplete" && lead.qualificationReview !== "clarification") ? (
               <Link
                 href={lead.qualificationReview === "verified" ? `/crm/leads/${lead.id}?tab=samples` : `/crm/leads/${lead.id}/qualify`}
                 className="inline-flex h-8 items-center rounded-[4px] bg-brand px-3 text-[13px] font-medium text-white no-underline hover:no-underline"
@@ -514,7 +528,7 @@ export function RecordScreen({
                 onOpenCalls={() => setTab("calls")}
               />
               <VerificationCard lead={lead} prospectReasons={prospectReasons} />
-              <QualificationCard lead={lead} />
+              {lead.salesType === "direct" || lead.salesType === "third_party" ? null : <QualificationCard lead={lead} />}
               <SampleCard lead={lead} sampleReasons={sampleReasons} />
               <OrderCard lead={lead} orderBlockers={orderBlockers} />
             </div>

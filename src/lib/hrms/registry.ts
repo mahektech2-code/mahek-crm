@@ -101,8 +101,48 @@ const hr = (...powers: HrmsPower[]): HrmsGate => ({ min: "admin", powers });
  * `screens/` — the data behind them is kept — but no screen draws them and
  * `hrmsContext` opens none of their keys, so nothing can act on them either.
  */
+/*
+ * THE CANVAS'S MENU (Dec 2026). The HRMS redesign groups the screens as HR
+ * thinks of them — the desk and its inbox on top, then People, Time, Money,
+ * Growth, Records and Control. An employee sees the same groups worded as
+ * theirs (`EMPLOYEE_GROUP_LABELS`). Screen keys never move: they are grants.
+ */
 export const HRMS_GROUPS: HrmsGroup[] = [
-  { id: "home", label: "Home", icon: "chart", screens: [s("home", "", "Home", "chart", "", { view: "home", bottom: true })] },
+  {
+    id: "home",
+    label: "Home",
+    icon: "chart",
+    screens: [
+      s("home", "", "HR desk", "chart", "", { view: "home", bottom: true, nav: "Home", short: "Home" }),
+      /* Everything waiting on this person's decision, from every screen, in
+       one list — for a manager, the HR team and the HRMS administrator. */
+      s("inbox", "inbox", "Approvals inbox", "check", "Everything waiting for your decision, from every screen, oldest first.", { view: "custom", ...MANAGER }),
+    ],
+  },
+  {
+    id: "people",
+    label: "People",
+    icon: "people",
+    screens: [
+      s("employees", "people", "People", "people", "", {
+        views: [
+          t("employees", "Directory", "Everyone, by status. Your own record is your profile."),
+          t("idCards", "ID cards", "Every person’s ID card.", "list", hr("hr")),
+          t("timings", "Working hours", "Each person’s start and finish time for every day of the week.", "list", hr("hr", "timings")),
+          /* Drawn as the canvas's exit screen (`_ui/exit-desk.tsx`); its server module still holds every write. */
+          t("exits", "Exits & full and final", "One checklist per exit. Statutory deadlines override the default pay date.", "custom", hr("hr", "pay", "payroll")),
+        ],
+      }),
+      /* The canvas's onboarding board, READ from Hire: Hire runs onboarding
+         (offer, documents, verification, letters, provisioning, assets,
+         training) and this draws its people on eight stages, every card
+         linking back into Hire for the act. Its own route. */
+      s("onboarding", "onboarding", "Onboarding", "people", "From “selected” to first day on the floor. Candidates arrive here from Hire.", { view: "custom", ...hr("hr") }),
+      /* Its own screen, not a tab of People: moving a reporting line moves
+         who the CRM names as an account's sales manager. */
+      s("org", "org", "Org chart", "people", "Who reports to whom.", { view: "custom" }),
+    ],
+  },
   {
     id: "time",
     label: "Time",
@@ -111,6 +151,10 @@ export const HRMS_GROUPS: HrmsGroup[] = [
       s("attendance", "attendance", "Attendance", "check", "", {
         views: [
           t("attendance", "Days", "Every check-in and check-out, newest first."),
+          /* The canvas's register: HR's month, people × days, the exceptions to
+             settle and the monthly lock. Second, because a screen opens on the
+             tab carrying its own key (registry.test.ts). */
+          t("register", "Register", "The month, person by person and day by day, what is left to settle, and the lock.", "custom", { ...MANAGER, powers: ["hr", "editAtt", "payroll"] }),
           t("myAttendance", "My attendance", "Your month: every day, what it counted as, and why.", "custom"),
           t("teamToday", "Team today", "Who is working, on a break or not in, right now, and what is waiting for you to decide.", "custom", MANAGER),
           t("workdayClaims", "Corrections", "Automatic breaks somebody says were work. Their manager decides."),
@@ -136,14 +180,19 @@ export const HRMS_GROUPS: HrmsGroup[] = [
     ],
   },
   {
-    id: "results",
-    label: "Pay & results",
+    id: "money",
+    label: "Money",
     icon: "wallet",
     screens: [
       s("payroll", "pay", "Pay", "wallet", "", {
         views: [
           t("payroll", "Salaries", "Salaries by month. Everyone sees their own payslips once paid."),
+          /* The canvas's payroll run: each cycle calculated, checked and approved on its own (`screens/payroll-runs.ts`). */
+          t("payrollRuns", "Payroll", "Two cycles, one engine. Each is calculated, checked and approved on its own.", "custom", hr("payroll", "pay")),
           t("expenses", "Expenses", "Claims and payments, with the month’s balance."),
+          /* The canvas's advances desk: the requests queue, the cap calculator,
+             each person's ledger and EMI. The three desks' own, never an employee's. */
+          t("advanceDesk", "Salary advances", "Interest-free. The cap is on everything owed at once, not on each advance.", "custom", hr("hr", "payroll", "pay", "advance")),
           t("advances", "Advances", "Salary advances, and how much is still to be recovered."),
           t("advanceRequests", "Advance requests", "Ask for a salary advance, and follow it: HR verifies, management approves, accounts pays."),
         ],
@@ -157,6 +206,13 @@ export const HRMS_GROUPS: HrmsGroup[] = [
         view: "custom",
         ...hr("hr", "payroll"),
       }),
+    ],
+  },
+  {
+    id: "growth",
+    label: "Growth",
+    icon: "chart",
+    screens: [
       /* The screen key is still `kpi`, because it is a grant: the daily sales
          entries it opened on are gone, and the screen opens on the month. */
       s("kpi", "performance", "Performance", "chart", "", {
@@ -169,22 +225,11 @@ export const HRMS_GROUPS: HrmsGroup[] = [
     ],
   },
   {
-    id: "company",
-    label: "Company",
-    icon: "people",
+    id: "records",
+    label: "Records",
+    icon: "doc",
     screens: [
-      s("employees", "people", "People", "people", "", {
-        views: [
-          t("employees", "Directory", "Everyone, by status. Your own record is your profile."),
-          t("idCards", "ID cards", "Every person’s ID card.", "list", hr("hr")),
-          t("timings", "Working hours", "Each person’s start and finish time for every day of the week.", "list", hr("hr", "timings")),
-          t("exits", "Exits", "Leavers: notice, clearance and the full and final. HR prepares it, accounts pays it.", "list", hr("hr", "pay")),
-        ],
-      }),
-      /* Its own screen, not a tab of People: moving a reporting line moves
-         who the CRM names as an account's sales manager. */
-      s("org", "org", "Org chart", "people", "Who reports to whom.", { view: "custom" }),
-      s("offices", "offices", "Offices", "building", "Where people check in: the map pin, how close they must be, and the opening hours.", hr("hr")),
+      s("documents", "documents", "Documents", "doc", "Policies, forms and videos meant for you."),
       s("assetStock", "assets", "Assets", "box", "", {
         views: [
           /* Stock is HR's; everybody else opens on what is with people. */
@@ -192,29 +237,26 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("assignments", "With people", "Who holds what, and what has come back."),
         ],
       }),
-    ],
-  },
-  {
-    id: "talk",
-    label: "Messages",
-    icon: "bell",
-    screens: [
+      s("notifications", "announcements", "Announcements", "bell", "Messages to one person or to everyone. Each also arrives in the bell.", { bottom: true, short: "Notices" }),
       s("help", "requests", "Help & grievances", "help", "", {
         views: [
           t("help", "Help requests", "Attendance corrections and other help."),
           t("grievances", "Grievances", "Raised to the CEO, HR, the company or a named person, and closed with an answer."),
         ],
       }),
-      s("documents", "documents", "Documents", "doc", "Policies, forms and videos meant for you."),
-      s("notifications", "announcements", "Announcements", "bell", "Messages to one person or to everyone. Each also arrives in the bell.", { bottom: true, short: "Notices" }),
       s("feedback", "feedback", "Feedback", "help", "What you sent in with the Feedback button, and the replies.", { view: "custom" }),
     ],
   },
   {
-    id: "settings",
-    label: "Admin",
+    id: "control",
+    label: "Control",
     icon: "gear",
     screens: [
+      /* Policies with their versions and who acknowledged them; the approval
+         matrix and the audit trail are its other two tabs, drawn by its own
+         route and opened by role there. Everybody reads the policies meant
+         for them, so it is always open; HR manages. */
+      s("policies", "policies", "Policies", "doc", "Every rule HRMS applies, with its version, where it applies and who signed it off.", { view: "custom" }),
       s("settings", "settings", "Settings", "gear", "", {
         ...hr("admin"),
         views: [
@@ -225,9 +267,13 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("refLists", "Pick lists", "The values every form picks from."),
         ],
       }),
+      s("offices", "offices", "Offices", "building", "Where people check in: the map pin, how close they must be, and the opening hours.", hr("hr")),
     ],
   },
 ];
+
+/** The same groups, as an employee reads them about themselves. */
+export const EMPLOYEE_GROUP_LABELS: Record<string, string> = { home: "Home", people: "Me", time: "My time", money: "My money", growth: "My growth", records: "Company", control: "Control" };
 
 /**
  * THE THREE ROLES, as people read them. The role is the level on the HRMS
@@ -312,9 +358,10 @@ export function hrmsKeysOf(screen: HrmsScreen): string[] {
 
 /**
  * Screens every HRMS user reaches whatever they were narrowed to: Home, and
- * the replies to what they sent in.
+ * the replies to what they sent in. Policies too: an employee must be able to
+ * read and acknowledge what applies to them, whatever else they were given.
  */
-export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback"]);
+export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies"]);
 
 /**
  * The first build's URLs, and the list each now lives on. `next.config.ts`

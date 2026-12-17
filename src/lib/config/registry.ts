@@ -11,6 +11,8 @@
  * ------------------------------------------------------------------------- */
 
 import { COMPLAINT_CATEGORIES } from "../constants";
+import { DEFAULT_PO_TERMS } from "../erp/engines/po-print";
+import { imageSettingError } from "./image-value";
 import { STAGE_SKIP_REASONS } from "../lead-stage-skip";
 import { DEAD_REASONS } from "../lead-dead";
 import {
@@ -132,6 +134,8 @@ export type SettingDefinition = {
    * only way back from a bad pin would be a database write.
    */
   nullable?: boolean;
+  /** Text settings only: the value is a small PNG or JPEG as a data: URL. */
+  format?: "image";
 };
 
 /**
@@ -5985,6 +5989,53 @@ export const SETTINGS = [
     default: [[25, 5], [20, 4], [15, 3], [10, 2], [5, 1]],
   },
   {
+    key: "hrms.payroll.cycles",
+    type: "structured",
+    category: "hrms",
+    label: "Payroll cycles",
+    description:
+      "Each cycle is its own payroll run: its key, the name HR reads, and the day of the following month it pays. Who is in which cycle is the cycle rule, unless HR moves a person on the Payroll tab.",
+    default: [
+      { key: "probation", label: "Probation", payDay: 18 },
+      { key: "regular", label: "Regular", payDay: 7 },
+    ],
+  },
+  {
+    key: "hrms.payroll.cycleRule",
+    type: "structured",
+    category: "hrms",
+    label: "Who is paid in which cycle",
+    description:
+      "Somebody who joined fewer than newJoinerMonths months before the end of the month being paid is in the newJoinerCycle; everybody else in otherwise. A person HR moves on the Payroll tab stays where they were moved.",
+    default: { newJoinerCycle: "probation", newJoinerMonths: 6, otherwise: "regular" },
+  },
+  {
+    key: "hrms.payroll.payingBank",
+    type: "text",
+    category: "hrms",
+    label: "Bank salaries are paid from",
+    description: "Named on the Payroll tab and the bank transfer file. A beneficiary whose IFSC starts with this bank's code is paid within the bank; everybody else by NEFT.",
+    default: "HDFC",
+  },
+  {
+    key: "hrms.payroll.journalLedgers",
+    type: "structured",
+    category: "hrms",
+    label: "Payroll journal ledgers",
+    description: "The Tally ledger names the payroll journal file books each part of a run to.",
+    default: {
+      salaries: "Salaries & Wages",
+      employerPf: "Employer PF Contribution",
+      employerEsic: "Employer ESIC Contribution",
+      reimbursements: "Staff Reimbursements",
+      pfPayable: "PF Payable",
+      esicPayable: "ESIC Payable",
+      ptPayable: "Professional Tax Payable",
+      advances: "Staff Advances",
+      net: "Salary Payable",
+    },
+  },
+  {
     key: "hrms.advance.capTiers",
     type: "structured",
     category: "hrms",
@@ -6002,6 +6053,16 @@ export const SETTINGS = [
     default: 6,
     min: 1,
     max: 24,
+  },
+  {
+    key: "hrms.inbox.slaDays",
+    type: "integer",
+    category: "hrms",
+    label: "Days a decision may wait",
+    description: "How many days a request may wait in the Approvals inbox before the HR desk shows it as past its time.",
+    default: 2,
+    min: 1,
+    max: 30,
   },
   {
     key: "hrms.performance.weights",
@@ -6278,6 +6339,137 @@ export const SETTINGS = [
     description:
       "The name of the APPROVED Wati template a PO goes out as when it is shared on WhatsApp. It may use {{name}} (who it is sent to), {{vendor}}, {{po}}, {{items}}, {{total}}, {{deliver_to}}, {{delivery}}, {{link}} (the PO's PDF) and {{message}} (what the sender wrote, link included). A template asking for anything else is not used. Blank, or WhatsApp switched off in HQ: WhatsApp opens on the sender's own phone with the message written.",
     default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyName",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · company name",
+    description:
+      "The company name on the printed purchase order's letterhead and above its signature.",
+    default: "Mahek Marketing India",
+  },
+  {
+    key: "erp.purchase.poCompanyOffice",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · office address",
+    description:
+      "The office address on the printed purchase order's letterhead. Blank: the line is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyFactory",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · factory address",
+    description:
+      "The factory address on the printed purchase order's letterhead. Blank: the line is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyPhone",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · phone",
+    description:
+      "The phone number on the printed purchase order's letterhead. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyEmail",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · email",
+    description:
+      "The email address on the printed purchase order's letterhead. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyWebsite",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · website",
+    description:
+      "The website on the printed purchase order's letterhead. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyGstin",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · company GSTIN",
+    description:
+      "The company's own GSTIN on the printed purchase order. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poCompanyMsme",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · MSME details",
+    description:
+      "Printed beside the GSTIN as typed, for example a registration number. Blank: it is left off.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poSignatoryName",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · authorised signatory",
+    description:
+      "The name printed under the blank signature line of a purchase order. Blank: only the designation prints.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poSignatoryTitle",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · signatory designation",
+    description:
+      "The designation printed under the signatory's name on a purchase order. Blank: it is left off.",
+    default: "Authorised Signatory",
+  },
+  {
+    key: "erp.purchase.poSignatureType",
+    type: "text",
+    category: "erp",
+    label: "Printed PO · signature type",
+    description:
+      "How a printed purchase order is signed. Written name: the authorised signatory's name in handwriting. Uploaded photo: the signature photo below. Where the name or the photo has not been filled in, the space is left blank.",
+    options: ["Written name", "Uploaded photo"],
+    default: "Written name",
+  },
+  {
+    key: "erp.purchase.poSignatureImage",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    format: "image",
+    label: "Printed PO · signature photo",
+    description:
+      "A photo or scan of the authorised signature, printed on every purchase order when the signature type is Uploaded photo. A PNG with a transparent background looks best. Everybody who can open Print PO prints it.",
+    default: "",
+  },
+  {
+    key: "erp.purchase.poTerms",
+    type: "text",
+    category: "erp",
+    nullable: true,
+    label: "Printed PO · terms and conditions",
+    description:
+      "The terms printed on every purchase order, one per line, numbered in order. {delivery_location} becomes the PO's delivery godown and {payment_period} becomes the PO's payment terms. Blank: the terms section is left off.",
+    default: DEFAULT_PO_TERMS,
   },
   {
     key: "erp.purchase.poGstPercent",
@@ -7938,6 +8130,8 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
       return { ok: false, error: `${def.label} must be true or false.` };
     }
     case "text": {
+      /* A nullable text setting can be cleared: blank is its answer, not a missing one. */
+      if (def.nullable && typeof raw === "string" && !raw.trim()) return { ok: true, value: "" };
       if (typeof raw !== "string" || !raw.trim()) {
         return { ok: false, error: `${def.label} must be text.` };
       }
@@ -7946,6 +8140,10 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
           ok: false,
           error: `${def.label} must be one of: ${def.options.join(", ")}.`,
         };
+      }
+      if (def.format === "image") {
+        const problem = imageSettingError(raw);
+        if (problem) return { ok: false, error: `${def.label} ${problem}` };
       }
       return { ok: true, value: raw };
     }
@@ -8883,8 +9081,13 @@ export type Config = {
   "hrms.holidays.editWindowDays": number;
   "hrms.payroll.ptSlabs": { female: { upToPaise: number; pt: number }[]; male: { upToPaise: number; pt: number }[]; rest: number; february: number };
   "hrms.payroll.lateBands": [number, number][];
+  "hrms.payroll.cycles": { key: string; label: string; payDay: number }[];
+  "hrms.payroll.cycleRule": { newJoinerCycle: string; newJoinerMonths: number; otherwise: string };
+  "hrms.payroll.payingBank": string;
+  "hrms.payroll.journalLedgers": Record<"salaries" | "employerPf" | "employerEsic" | "reimbursements" | "pfPayable" | "esicPayable" | "ptPayable" | "advances" | "net", string>;
   "hrms.advance.capTiers": { fromMonths: number; times: number }[];
   "hrms.advance.maxMonths": number;
+  "hrms.inbox.slaDays": number;
   "hrms.performance.weights": Record<"visits" | "timeCust" | "noteLen" | "hours" | "km" | "amount" | "litres" | "outstanding" | "tasks", number>;
   "hrms.performance.staffOffices": string[];
   "hrms.performance.timeGivenBase": number;
@@ -8903,6 +9106,19 @@ export type Config = {
   "erp.purchase.testWaitingHours": number;
   "erp.purchase.rmStockHideBelow": number;
   "erp.purchase.poWatiTemplate": string;
+  "erp.purchase.poCompanyName": string;
+  "erp.purchase.poCompanyOffice": string;
+  "erp.purchase.poCompanyFactory": string;
+  "erp.purchase.poCompanyPhone": string;
+  "erp.purchase.poCompanyEmail": string;
+  "erp.purchase.poCompanyWebsite": string;
+  "erp.purchase.poCompanyGstin": string;
+  "erp.purchase.poCompanyMsme": string;
+  "erp.purchase.poSignatoryName": string;
+  "erp.purchase.poSignatoryTitle": string;
+  "erp.purchase.poSignatureType": "Written name" | "Uploaded photo";
+  "erp.purchase.poSignatureImage": string;
+  "erp.purchase.poTerms": string;
   "erp.purchase.poGstPercent": number;
   "erp.billRequests.amberMinutes": number;
   "erp.billRequests.redMinutes": number;

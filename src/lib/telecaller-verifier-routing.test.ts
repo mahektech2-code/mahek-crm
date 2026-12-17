@@ -131,7 +131,12 @@ const asSeema = () => {
   setTestUser(seema);
 };
 
-const verify = (customerId: string) =>
+/* The GST number is checked before a shop lead is verified. */
+const verify = async (customerId: string) => {
+  await db.update(customers).set({ gstVerified: true }).where(eq(customers.id, customerId));
+  return verifyUnchecked(customerId);
+};
+const verifyUnchecked = (customerId: string) =>
   verifyProspect({ customerId, outcome: "verified", answers: { current_product: "Asian Paints PU" }, corrections: [] });
 
 const NO_REGION = /No Sales Manager covers this lead's region\. Ask an administrator\./;

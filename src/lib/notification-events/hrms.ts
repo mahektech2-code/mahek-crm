@@ -129,4 +129,25 @@ export const HRMS_EVENTS = [
     description: "A manager or HR counted a claimed span as work, or kept it as a break.",
     slots: [{ key: "claimant", label: "Who made the claim", locked: true }],
   },
+  {
+    key: "hrms.record.address_changed",
+    area: "hrms",
+    label: "Employee changed an address",
+    description: "An employee changed their current or permanent address, which waits on their record for HR to verify or send back.",
+    slots: [{ key: "hr", label: "Holders of the HRMS HR power" }],
+  },
+  {
+    key: "hrms.record.address_decided",
+    area: "hrms",
+    label: "Address change verified or sent back",
+    description: "HR verified an address the employee changed, or sent it back and put the old one back.",
+    slots: [{ key: "employee", label: "Whose address it is", locked: true }],
+  },
+  {
+    key: "hrms.record.reminder",
+    area: "hrms",
+    label: "Record reminder",
+    description: "HR reminded an employee of what is still missing from their record.",
+    slots: [{ key: "employee", label: "Whose record it is", locked: true }],
+  },
 ] as const satisfies readonly NotificationEventDef[];

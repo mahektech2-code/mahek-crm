@@ -73,6 +73,8 @@ export const ROUTE_MOTION: Record<string, ScreenMotion> = {
   rejections: 'over',
   pick: 'over',
   validate: 'over',
+  'lead-verify': 'over',
+  'lead-negotiation': 'over',
 
   /* The visit receipt is not a place you navigated to — it is what happened.
      A slide would invite Back, and there is nothing behind it to go to. */

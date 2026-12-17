@@ -7,6 +7,7 @@ import { addDaysISO } from "../time";
 import { today } from "../server";
 import { attendanceRows, holidays } from "./attendance";
 import { advanceStanding, type AdvanceStanding } from "./advances";
+import { pendingPolicyAcks } from "./policies-register";
 
 /* ---------------------------------------------------------------------------
  * MY HR (Dec 2026): everything one employee needs about themselves, read
@@ -86,6 +87,8 @@ export type MyHr = {
   hrContact: string | null;
   /** Their work number, for "Call HR" — null when HR has none on the account. */
   hrPhone: string | null;
+  /** Published policies they have still to read and acknowledge (`pendingPolicyAcks`). */
+  policyAcks: { policyId: string; title: string; version: number }[];
   /** Who they report to on the org chart — the person a punch fix or leave goes to first. */
   managerName: string | null;
   /** The newest salary not yet paid — "being prepared", "approved". */
@@ -193,7 +196,8 @@ export async function myHr(employeeId: string): Promise<MyHr | null> {
     .slice(0, 8);
 
   const comingUp = [
-    ...hols.filter((h) => holidayApplies(h, employeeId, e.officeName)).map((h) => ({ date: h.date, label: h.name, kind: "holiday" as const })),
+    /* A weekly off is every Sunday — "coming up" is for the days that are news. */
+    ...hols.filter((h) => h.category !== "Weekly" && holidayApplies(h, employeeId, e.officeName)).map((h) => ({ date: h.date, label: h.name, kind: "holiday" as const })),
     ...leave
       .filter((r) => r.endDate >= t && (r.status === "Approved" || r.status === "Waiting"))
       .map((r) => ({ date: r.startDate < t ? t : r.startDate, label: `Your ${r.type.toLowerCase()} to ${r.endDate}${r.status === "Waiting" ? " (waiting)" : ""}`, kind: "leave" as const })),
@@ -234,6 +238,7 @@ export async function myHr(employeeId: string): Promise<MyHr | null> {
     claimsWaiting: exp.filter((r) => !/^(verified|paid|rejected)$/i.test(r.verify ?? "")).length,
     hrContact: hr[0]?.name ?? null,
     hrPhone: hr[0]?.phone ?? null,
+    policyAcks: (await pendingPolicyAcks(employeeId)).map((a) => ({ policyId: a.policyId, title: a.title, version: a.version })),
     managerName: boss?.name ?? null,
     salaryInProgress: pending ? { month: pending.month, status: pending.status } : null,
     advance,

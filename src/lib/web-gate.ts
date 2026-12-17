@@ -1,4 +1,4 @@
-import type { LeadGateInput } from "@/lib/engines/lead-gates";
+import { isShortFunnel, type LeadGateInput } from "@/lib/engines/lead-gates";
 
 /**
  * THE WEB CRM MOVES A PROSPECT INTO QUALIFICATION BY HAND, with no prior
@@ -12,5 +12,8 @@ import type { LeadGateInput } from "@/lib/engines/lead-gates";
 export const WEB_ENTRY_VERIFIED = new Date(0);
 
 export function forWebQualificationEntry(gate: LeadGateInput): LeadGateInput {
+  /* Not for a shop lead: it has no Qualification Review any more, so the
+     verification (and the GST check inside it) is the only check there is. */
+  if (isShortFunnel(gate.salesType)) return gate;
   return gate.verifiedAt ? gate : { ...gate, verifiedAt: WEB_ENTRY_VERIFIED };
 }

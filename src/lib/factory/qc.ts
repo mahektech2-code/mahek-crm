@@ -1,8 +1,8 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { readQcTests, testKey } from "@/lib/erp/engines/sfg-tests";
-import { sfgQcMap, sfgQcOf, setSfgQc } from "@/lib/erp/qc";
+import { readQcTests, testKey, testsAsked } from "@/lib/erp/engines/sfg-tests";
+import { sfgLotProducts, sfgQcMap, sfgQcOf, setSfgQc } from "@/lib/erp/qc";
 import { refValues } from "@/lib/erp/refs";
 import type { ErpPower } from "@/lib/erp/powers";
 import { erpAudit } from "@/lib/erp/server";
@@ -16,8 +16,8 @@ import type { QcInput, QcKit, QcLot, QcSave } from "./types";
  * The same decision as ERP → SFG batches → Approve / Reject, written to the
  * same `erp_sfg_qc` row and audited under the same action names — so the fill
  * gate, the batch drawer and the trace cannot tell which door it came in by.
- * The Testing list (ERP → Settings → Reference lists) is asked test by test,
- * Pass or Fail, and `readQcTests` is the FLOOR's rule: approving from the
+ * The SFG product's own Testing list (ERP → Masters → SFG products; every
+ * active test where it has none) is asked test by test, Pass or Fail, and `readQcTests` is the FLOOR's rule: approving from the
  * phone needs every active test answered and every answer Pass; rejecting
  * records what was run and needs a reason. The list is read again here at the
  * save, so a phone holding an older list cannot approve past a test added
@@ -40,7 +40,8 @@ const DECIDED_DAYS = 7;
 
 async function lotsWithVerdicts(): Promise<QcLot[]> {
   const lots = await sfgLots(db, { rates: false });
-  const qc = await sfgQcMap(lots.map((l) => l.lotCode));
+  const codes = lots.map((l) => l.lotCode);
+  const [qc, products, active] = await Promise.all([sfgQcMap(codes), sfgLotProducts(codes), refValues("testingList")]);
   /* sfgLots is a row per lot per godown: a lot moved between godowns is one
      lot, decided once, so it is summed here and named by where most of it is. */
   const byLot = new Map<string, { product: string; made: string; litres: number; godown: string; most: number }>();
@@ -67,6 +68,7 @@ async function lotsWithVerdicts(): Promise<QcLot[]> {
       godown: l.godown,
       status: (v?.status ?? "Pending") as QcLot["status"],
       tests: v?.tests ?? {},
+      asks: testsAsked(active, products.get(lot)?.testingList).tests,
       note: v?.note ?? null,
       by: v?.by ?? null,
     };
@@ -98,7 +100,9 @@ export async function saveQcDecision(fc: FactoryCtx, input: QcInput): Promise<Qc
   const note = String(input.note ?? "").trim().slice(0, 500) || null;
   const approving = verdict === "Approved";
 
-  const tests = await refValues("testingList");
+  /* The lot's product decides which tests are asked, read again at the save. */
+  const [active, products] = await Promise.all([refValues("testingList"), sfgLotProducts([lot])]);
+  const tests = testsAsked(active, products.get(lot)?.testingList).tests;
   const values: Record<string, string> = {};
   for (const t of tests) {
     const v = input.results?.[t];
