@@ -121,12 +121,12 @@ async function main() {
   /* Base oil partly in. */
   const baseForm = await mod("purchaseOrders").load(ctx);
   void baseForm;
-  must(await mod("inward").forms!.new(ctx, { date: day(-1), po: basePo, godown: "Bhiwandi", transportMode: NONE }, [{ poLine: "1. Base oil SN-150", drums: "40", qty: "8000" }]), "receive base oil");
+  must(await mod("inward").forms!.new(ctx, { date: day(-1), po: basePo, godown: "Bhiwandi", transportMode: NONE }, [{ poLine: "1. Base oil SN-150", drumOwner: "Mahek owned", drums: "40", qty: "8000" }]), "receive base oil");
   must(await mod("inward").forms!.new(ctx, { date: day(-2), po: older.po, godown: "Bhiwandi", transportMode: NONE }, [
-    { poLine: older.lines["Toluene"], drums: "10", qty: "1800" },
-    { poLine: older.lines["Resin R-40"], drums: "4", weight: "820", emptyDrum: "5" },
+    { poLine: older.lines["Toluene"], drumOwner: "Mahek owned", drums: "10", qty: "1800" },
+    { poLine: older.lines["Resin R-40"], drumOwner: "Mahek owned", drums: "4", weight: "820", emptyDrum: "5" },
   ]), "receive toluene + resin");
-  must(await mod("inward").forms!.new(ctx, { date: day(0), po: asian.po, godown: "Bhiwandi", transportMode: NONE }, [{ poLine: asian.lines["Xylene"], drums: "5", qty: "1000" }]), "receive xylene");
+  must(await mod("inward").forms!.new(ctx, { date: day(0), po: asian.po, godown: "Bhiwandi", transportMode: NONE }, [{ poLine: asian.lines["Xylene"], drumOwner: "Mahek owned", drums: "5", qty: "1000" }]), "receive xylene");
 
   /* One test recorded, others waiting. */
   const t = await mod("testing").load(ctx);
