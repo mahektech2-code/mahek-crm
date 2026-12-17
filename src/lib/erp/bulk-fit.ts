@@ -39,6 +39,8 @@ function judge(held: ListRow[], chosen: string[]) {
 
 const canTake = (r: ListRow, key: string) => r.actions!.some((a) => a.id === key && !a.why);
 
+const within = (rows: ListRow[], only: BulkSpec["only"]) => !only || rows.every((r) => only.in.includes(String(r.v[only.k] ?? "")));
+
 export function bulkOffers(bulk: BulkSpec[], held: ListRow[], chosen: string[]): BulkOffer[] {
   const { judged, whole } = judge(held, chosen);
   const out: BulkOffer[] = [];
@@ -51,6 +53,9 @@ export function bulkOffers(bulk: BulkSpec[], held: ListRow[], chosen: string[]):
       continue;
     }
     if (whole && !shared(judged, b.same)) continue;
+    if (whole && !within(judged, b.only)) continue;
+    /* Several bulk actions may share an id and differ by `only`: over rows the page cannot judge, one of them stands. */
+    if (!whole && b.only && out.some((o) => o.b.id === b.id)) continue;
     if (b.fits === false || !judged.length) {
       out.push({ b, label: b.l });
       continue;

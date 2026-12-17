@@ -756,3 +756,111 @@ describe("the bottom of a tank", () => {
     assert.equal((await sfgLots()).find((l) => l.lotCode === lot)?.stock, 1);
   });
 });
+
+describe("SFG products and their Testing list", () => {
+  const A = `ERPT Listed ${tag}`;
+  const B = `ERPT Unlisted ${tag}`;
+  const photo = async (by: string) => {
+    const fid = id("att");
+    await db.execute(sql`
+      insert into attachments (id, filename, stored_ref, content_type, size_bytes, status, uploaded_by_id)
+      values (${fid}, 'qc.png', ${fid}, 'image/png', 10, 'uploading', ${by})`);
+    return fid;
+  };
+  const batch = async (product: string) => {
+    const lot = (await rmLots()).find((l) => l.item === "Toluene" && l.godown === "Bhiwandi" && l.stock >= 20);
+    assert.ok(lot, "there is toluene to make a batch from");
+    const r = await mod("sfgBatches").forms!.new(await as(admin), { date: TODAY, godown: "Bhiwandi", product, batches: "1" }, [{ item: "Toluene", lot: lot.lotNo, qty: "5" }]);
+    assert.ok(r.ok, JSON.stringify(r));
+    const [line] = (await db.execute(sql`
+      select l.id, l.lot_code as lot from erp_sfg_lines l join product_formulations f on f.id = l.formulation_id
+       where f.name = ${product} order by l.sfg_no desc limit 1`)) as unknown as { id: string; lot: string }[];
+    return line;
+  };
+  const status = async (lot: string) =>
+    ((await db.execute(sql`select status from erp_sfg_qc where lot_code = ${lot}`)) as unknown as { status: string }[])[0]?.status ?? "Pending";
+
+  test("a manager adds one with its tests, an associate does not, and a name is used once", async () => {
+    await purchase("Toluene", "500", "Litre", "100");
+    const refused = await mod("sfgProducts").forms!.new(await as(clerk), { name: A, testingList: "Smell" }, []);
+    assert.equal(refused.ok, false);
+    assert.ok((await mod("sfgProducts").forms!.new(await as(admin), { name: A, testingList: "Smell|Density", remark: "For the test" }, [])).ok);
+    assert.ok((await mod("sfgProducts").forms!.new(await as(admin), { name: B, testingList: "" }, [])).ok);
+    assert.equal(fieldMsg(await mod("sfgProducts").forms!.new(await as(admin), { name: A.toLowerCase(), testingList: "" }, [])), "Another SFG product already has that name.");
+    assert.equal(fieldMsg(await mod("sfgProducts").forms!.new(await as(admin), { name: `${A} two`, testingList: "Invented" }, [])), "Invented is not on the Testing list.");
+
+    const listed = await mod("sfgProducts").load(await as(admin));
+    const row = listed.rows.find((r) => r.v.name === A)!;
+    assert.equal(row.v.tests, "Smell, Density");
+    assert.equal(row.v.status, "Active");
+    assert.equal(listed.rows.find((r) => r.v.name === B)!.v.tests, "—");
+    const form = await mod("sfgProducts").formLoaders!.edit(await as(admin), row.id);
+    assert.equal(form!.init!.testingList, "Smell|Density");
+    assert.equal((await mod("sfgProducts").load(await as(clerk))).spec.newForm, undefined);
+  });
+
+  test("QC approve asks for that product's tests and nothing else, and refuses until each is recorded", async () => {
+    const line = await batch(A);
+    const loaded = await mod("sfgBatches").load(await as(admin));
+    const prompt = loaded.rows.find((r) => r.id === line.id)!.actions!.find((a) => a.id === "qcApprove")!.prompt!;
+    assert.deepEqual(prompt.fields.map((f) => f.k).sort(), ["density", "densityPhoto", "note", "smell", "video"]);
+    assert.deepEqual(prompt.fields.filter((f) => f.req).map((f) => f.k).sort(), ["density", "densityPhoto", "smell"]);
+
+    const act = mod("sfgBatches").actions!;
+    assert.equal(fieldMsg(await act.qcApprove(await as(admin), line.id, {})), "Smell is required to approve");
+    assert.equal(fieldMsg(await act.qcApprove(await as(admin), line.id, { smell: "Good" })), "Density value is required to approve");
+    assert.equal(fieldMsg(await act.qcApprove(await as(admin), line.id, { smell: "Good", density: "0.87" })), "Density photo is required to approve");
+    assert.equal(await status(line.lot), "Pending", "a refused approval writes nothing");
+    const ok = await act.qcApprove(await as(admin), line.id, { smell: "Good", density: "0.87", densityPhoto: await photo(admin.id) });
+    assert.ok(ok.ok, JSON.stringify(ok));
+    assert.equal(await status(line.lot), "Approved");
+  });
+
+  test("a reject needs only its reason, and a product with no list is approved as before", async () => {
+    const line = await batch(A);
+    assert.ok((await mod("sfgBatches").actions!.qcReject(await as(admin), line.id, { note: "Hazy" })).ok);
+    assert.equal(await status(line.lot), "Rejected");
+    const free = await batch(B);
+    assert.ok((await mod("sfgBatches").actions!.qcApprove(await as(admin), free.id, {})).ok);
+    assert.equal(await status(free.lot), "Approved");
+  });
+
+  test("bulk approve holds the same rule, and will not mix a listed product with another", async () => {
+    const [a, b] = [await batch(A), await batch(B)];
+    const bulk = mod("sfgBatches").bulk!;
+    const mixed = await bulk.qcApprove(await as(admin), [a.id, b.id], {});
+    assert.ok(!mixed.ok && /has its own Testing list/.test(mixed.error), JSON.stringify(mixed));
+    assert.equal(await status(b.lot), "Pending");
+    assert.equal(fieldMsg(await bulk.qcApprove(await as(admin), [a.id], {})), "Smell is required to approve");
+    assert.ok((await bulk.qcApprove(await as(admin), [a.id], { smell: "Good", density: "0.9", densityPhoto: await photo(admin.id) })).ok);
+    assert.equal(await status(a.lot), "Approved");
+    assert.ok((await bulk.qcReject(await as(admin), [b.id], { note: "Off" })).ok);
+  });
+
+  test("the Factory phone asks the same product's tests", async () => {
+    const { sfgLotProducts } = await import("@/lib/erp/qc");
+    const { testsAsked } = await import("@/lib/erp/engines/sfg-tests");
+    const line = await batch(A);
+    const p = (await sfgLotProducts([line.lot])).get(line.lot);
+    assert.equal(p?.name, A);
+    assert.deepEqual(testsAsked(await refValues("testingList"), p!.testingList).tests, ["Smell", "Density"]);
+  });
+
+  test("renaming is the catalogue's rename, and Retire takes it off New SFG batch until restored", async () => {
+    const row = (await mod("sfgProducts").load(await as(admin))).rows.find((r) => r.v.name === B)!;
+    assert.ok((await mod("sfgProducts").forms!.edit(await as(admin), { name: `${B} Renamed`, testingList: "PH" }, [], row.id)).ok);
+    const [f] = await db.select().from(productFormulations).where(eq(productFormulations.id, row.id));
+    assert.equal(f.name, `${B} Renamed`);
+    assert.deepEqual(f.testingList, ["PH"]);
+    assert.equal(f.formerSlugs.length, 1);
+    assert.ok(f.editedAt);
+
+    const offered = async () => (await mod("sfgBatches").load(await as(admin))).spec.newForm!.header.find((x) => x.k === "product")!.opts!;
+    assert.ok((await offered()).includes(f.name));
+    assert.equal((await mod("sfgProducts").actions!.retire(await as(clerk), row.id, {})).ok, false);
+    assert.ok((await mod("sfgProducts").actions!.retire(await as(admin), row.id, {})).ok);
+    assert.ok(!(await offered()).includes(f.name));
+    assert.ok((await mod("sfgProducts").actions!.restore(await as(admin), row.id, {})).ok);
+    assert.ok((await offered()).includes(f.name));
+  });
+});

@@ -330,3 +330,207 @@ sign-in off, sessions ended). An exit and an advance request are history:
 such a person is deactivated, never deleted. The NOMINEE (`employees.nominee_*`)
 is not a sheet column — the employee fills it in (Edit my details, or the
 handset's My record via `PUT /api/mbos/my-hr`) and the sync never touches it.
+
+**THE CANVAS, COPIED (Dec 2026, phase 1 of 4: the employee's side).** The
+HRMS redesign canvas is being copied screen for screen, one PR per phase:
+the employee's side, then HR desk + employee record, then attendance /
+payroll / advances / exits, then onboarding + policies. Leave balances stay
+hidden everywhere, even though the canvas draws them (Mahek's decision, Dec
+2026). Phase 1:
+- Web `/hrms` for someone holding only their own record is `_ui/my-hr.tsx`:
+  greeting, the three Ask buttons (`?new=1` opens the screen's New form —
+  `[slug]/page.tsx` passes `initialNew`; it never did before, so the buttons
+  only landed on the list), Today / Leave / Next salary / Advance tiles,
+  Needs you (built only from real gaps), My requests, the payslip with a
+  month switcher, Coming up, My record. Every figure is `myHr()`.
+- `myHr()` now also carries the last six paid payslips (with basic,
+  conveyance, special, incentive and days paid), the bank line, the open
+  advance and its monthly cut, documents, assets, open requests, claims with
+  HR, the HR contact and phone, and the org-chart manager's NAME (by
+  `employee_reporting`, never by the sheet's text).
+- The payslip PDF is drawn ONCE, `services/payslip-pdf.ts`; the web route and
+  the handset's `/api/mbos/my-hr/payslip/[id]` (own PAID salary only, 404
+  otherwise) both call it.
+- The handset acts on HRMS through HRMS's own handlers, never beside them:
+  `services/handset-context.ts` builds the person as an associate of their own
+  record, and Talk to HR (`/api/mbos/my-hr/help`, a Help request of the kind
+  Other) and Cancel request (`DELETE /api/mbos/my-hr?advance=`, the module's
+  `withdraw`) go through it. Nothing on the phone can do what the web would
+  refuse.
+- MBOS Me tab: six HR tiles, My record rows, Talk to HR; new screens
+  `claim`, `my-requests`, `talk-to-hr`. Attendance is the canvas's month
+  calendar with the "fix this day" sheet (finish time stepper, defaulting to
+  the last visit's end, and the reason, sent as a regularisation to his
+  manager). Leave is kind cards + week strip, no balances. Payslips,
+  Salary advance and Profile & documents follow the canvas. The bill reader
+  (`/api/mbos/bill-read`) goes through `aiModels()`; its checks before a
+  claim are `engines/claim-checks.ts`.
+
+**ONBOARDING IN HRMS IS A READER OF HIRE; POLICIES ARE VERSIONED AND
+ACKNOWLEDGED (Dec 2026, canvas phase 4).** People → Onboarding
+(`app/hrms/onboarding`, `services/onboarding-hire.ts`, the HR team's —
+`hr("hr")`) never stores anything: it calls Hire's own `onboardingRows` with a
+read-only context in Hire's Onboarding role (everybody past an advanced gate,
+or hired) and lays Hire's DERIVED statuses on the canvas's eight stages
+(`canvasStage`, pure: Selected = drafting/issued offer, Terms agreed = accepted,
+Offer & appointment = employment documents not yet sent, Signatures = sent or on
+the courier, Assets = ready to provision + assets, Induction & training =
+training and the month after). Every act is a link into Hire; somebody holding
+the screen without Hire sees the board and the buttons disabled with why. A
+second onboarding system is the thing not to build. Control → Policies
+(`app/hrms/policies`, `services/policies-register.ts`, `0424`) is always open
+(`HRMS_ALWAYS_OPEN`): everybody reads the PUBLISHED policies that apply to them
+(every active employee, or the offices named) and acknowledges with their OWN
+employee record; HR (the `hr` power) keeps the register. A policy has at most
+one draft and one published version; publishing numbers it, names who signed it
+off and supersedes the last — a published version is never edited, and a new
+one asks everybody again. `pendingPolicyAcks(employeeId)` is the employee's
+"needs you" list for any screen. Its other tabs are READ-ONLY: the approval
+matrix is said from the handlers' own checks with who holds each power now
+(`services/policies-control.ts` — change the handler, then the matrix, never a
+table of steps), and Access & audit reads `audit_log` where the app is HRMS,
+punches and breaks left out unless asked.
+
+**THE EMPLOYEE RECORD PAGE (Dec 2026, canvas "Employee").** `/hrms/employee/<id>`
+(`app/hrms/employee/[id]`, one read `services/employee-record.ts`, writes in
+`services/employee-record-ops.ts`, rules in `employee-record-rules.ts`). Who
+sees it is `recordAccess`, asked by the page AND every handler: the HR team
+(the `hr` power) all of it; a manager or head their org-chart team's with no
+ID numbers, pay, bank or reveal log and no buttons; anybody else's own record
+is My HR (redirect). The directory row's "Open record" asks the same. ID
+numbers are MASKED for everybody; Reveal (HR only) needs a reason and writes
+`hrms_id_reveals` (who, when, which number, why — never the number) plus an
+audit row; a sheet row's full number is read from `raw` only there. "Verified"
+is `hrms_record_verifications`: HR's tick stores a hash of the part's facts
+(`partValues`), so any change to them reads "awaiting HR" again by itself —
+there is no flag to clear. Edit my details now records an address change in
+`hrms_address_changes` (one pending per kind, keeping the address it was first
+changed FROM); HR verifies it or sends it back, which puts the old address back
+and tells the person why. Family members carry PF/ESIC/insurance cover and
+whole-percent nominee shares: a scheme's shares never pass 100%, a share needs
+cover, and under 100% with somebody covered is "nominee missing". Joining
+documents are `hrms_employee_documents` (no row = Missing; experience letter
+only once a previous employer is on record); their files are attachments of
+kind `hrms_employee_document`, which `/api/attachments` refuses — only the
+page's `document/[kind]` route serves them, to HR. Education, blood group,
+employment type, native place and the emergency contact's name are HR's
+columns, not the sheet's, so saving them does not stamp `hrms_decided_at`. The pay-cycle badge is payroll's own `cycleOf` (rule + HR's move), never a
+column of its own. Leave balances stay hidden here too.
+
+**PAYROLL RUNS AS CYCLES (Dec 2026, canvas "Payroll").** Pay → Payroll
+(`payrollRuns`, a custom tab: `_ui/payroll-run.tsx`, reads
+`services/payroll-runs.ts`, writes `screens/payroll-runs.ts`). A CYCLE is a
+pay day of the following month (`hrms.payroll.cycles`, shipped as Probation on
+the 18th and Regular on the 7th); who is in which is `hrms.payroll.cycleRule`
+(under `newJoinerMonths` of service at the month's end → the new-joiner cycle)
+unless HR moved them (`hrms_payroll_cycle_members`, with a reason) — never a
+list in code. A RUN (`hrms_payroll_runs`, one per cycle and month) is
+CALCULATED by the `payroll` power (attendance is locked into it, every
+salary of the cycle worked out at once; anybody who cannot be paid yet is
+HELD with the reason, never guessed), CHECKED by accounts (`pay`, the review
+flags stored as cleared), APPROVED by management (`payroll`) and PAID by
+accounts with one UTR — and the maker, checker and approver are three
+different people (`runStepRefusal` in `engines/payroll.ts`, asked by the
+handlers and the screen alike). A run's salaries are ordinary `hrms_salaries`
+rows with `run_id`: approved and paid only with the run (the Salaries tab
+refuses them one by one), edited only while it is Calculated and only by its
+maker. A salary prepared on its own now also refuses its own preparer as
+approver. Sending back returns the run to the maker; reopening an approved,
+unpaid run needs a reason, logged on the run (`history`) and in the audit.
+Attendance that moves after the calculation blocks the check and the
+approval. The advance EMI is the advances desk's plan for the month
+(`hrms_advance_emis`), else the request's monthly cut, else the whole balance;
+verified expense claims ride along as `reimbursement_paise` (non-wage) and
+paying writes the Payment that closes them. The BANK FILE
+(`/api/hrms/payroll/<run>/bank`) exists only once approved, needs the whole
+account number and a valid IFSC — HRMS's own column, or for a sheet row the
+ONE `raw` cell, read by the file alone and audited on every download — and
+lists whoever it cannot carry on the screen to be paid by hand. The register
+and the Tally journal (ledger names `hrms.payroll.journalLedgers`; a file to
+import, MahekOne posts nothing) are the same route. Payslips stay English only.
+Days off worked that the register decided as EXTRA-DAY PAY are a salary's
+compensation days: a run takes `extraDayPay` (or the maker's higher figure),
+and a salary prepared on its own takes it when Compensation days is left
+blank — the day counts once in attendance and is paid again as special
+allowance.
+
+**THE ATTENDANCE REGISTER, CORRECTIONS AND THE MONTH LOCK (Dec 2026, the
+canvas's Attendance screen).** Attendance → Register (`register`, a manager's
+or HR's tab; second because a screen opens on its own key) is HR's month,
+people × days: `services/attendance-register.ts` `registerMonth` reads the
+days, leave and holidays the way payroll does, and Paid days is
+`monthCounts`' own count (full + half ÷ 2 + holidays + paid leave − holidays
+inside leave; so far, in the running month). A weekly holiday (category
+`Weekly`) is drawn Off, never a holiday to announce. A RECORDED PUNCH IS NEVER
+LOST: `check_in`/`check_out` stay the day every reader uses, but every handler
+that changes a recorded time — check out late, check out on their behalf, set
+check-in, a help request written onto the day — writes
+`hrms_attendance_corrections` in the same transaction (what it said before,
+what it says now, who asked, who approved, why); the day's record shows "As
+punched" and each correction, and the register marks the cell. A new
+correcting handler must do the same. A DAY OFF WORKED is decided once, by the
+person's manager or HR, never by them (`register.decideOffDay`): comp-off
+writes a one-day `hand` credit in `hrms_leave_credits` (the Balances tab),
+extra-day pay is recorded for payroll (`extraDayPay`, which payroll reads as
+the salary's compensation days — paid as special allowance), or neither.
+THE MONTH LOCK (`hrms_attendance_locks`) is separate from the workday lock
+(that one is the screen lock before punch-in): HR or payroll locks a month
+from its last day, only when nothing is open company-wide — missed
+out-punches, attendance help requests, workday claims, undecided days off
+worked, waiting leave in the month (`openWords`). Once locked, `lockRefusal`
+refuses every write that would move it: attendance mark/edit/check-out/
+delete/import, help corrections, claim decisions, leave apply/approve/reject
+(bulk too), holiday add/import/delete. Only an HRMS administrator unlocks,
+with a reason kept on the row. A payroll run's own `attendance_locked_at`
+(per cycle) is shown on the register's banner but is not this lock.
+
+**THE CANVAS'S ADVANCES DESK AND EXIT SCREEN (Dec 2026, phase 3, 0426).**
+Pay → Salary advances (`advanceDesk`, custom, `_ui/advances-desk.tsx`, one
+read `services/advances-desk.ts`) is the three desks' screen; People → Exits
+is now drawn as the canvas (`_ui/exit-desk.tsx`, `services/exit-desk.ts`).
+Every button on both is the Advance requests / Exits module's OWN action
+spec run through `useErpUi().act` (`_ui/advances-actions.tsx`) — never a
+second handler. Rules: HR VERIFIES with the amount sanctioned (never more
+than asked; the cap rechecked on it), the monthly EMI, the first salary
+month and a confirmed signed deduction authorisation (required, server-side);
+paying writes the advance AND an `hrms_advance_emis` row. The EMI in force is
+`engines/advance.ts` `emiFor` (latest change from that month back; a pause
+that ended gives way to what was before); payroll runs read it through
+`runDefaults`, and the desk's "EMIs in the run" figure reads `runDefaults`
+too so the two cannot disagree. EMI changes and pauses are management's
+(`payroll`), always with a reason, and are ledger lines. "Send back" moves a
+request back one desk (to the person = `Returned`, a closed status). Old
+balances import as `hrms_advances.kind = 'opening'`, all or nothing, once a
+person. The cap calculator's clicked-through figures are a what-if only;
+verifying is judged on the person's real figures. On exits: management
+(`payroll`) now APPROVES the statement between HR and accounts (never the
+preparer); a new draft (`draft_no`) or a damage decision clears the
+approval. Damage is SHOWN until HR decides it — only "deduct" (signed
+authorisation) comes off the net; waived / insurance stay shown. Notice owed
+is recorded per exit (`notice_days`) and the unserved figure is only a
+suggestion for a shown line. HR may switch the sign-in off before payment
+(cancel turns it back on), records the experience letter (never held back)
+and the acknowledgement. A capped shortfall becomes a written undertaking
+only if accounts gives a due date at settlement; receipts count against the
+advance first (`advance_recovered_paise`). Not stored, so not drawn: uploads
+of the authorisation, payment proof or acknowledgement (HRMS attachments
+have no parent type for them), the request's channel ("from the app"), and
+an automatic statutory pay deadline (management sets an earlier date by
+hand). The Approvals inbox (`services/inbox.ts`) still says "Pay and settle"
+for a prepared exit; it should say "Approve" until management has.
+
+**The Approvals inbox (`services/inbox.ts`) only gathers; it never decides.**
+Each row links to the screen that owns the decision, and that screen's handler
+checks again. A row is shown only to someone that handler would let act: never
+their own request, never the step after one they took themselves (a verifier
+does not approve, and the preparer of a full and final neither approves nor
+pays it). A salary in a payroll RUN is one row for the run (Check by pay,
+Approve by payroll, Pay by pay); only a salary prepared on its own is listed
+alone. "Late" is `hrms.inbox.slaDays`. The HR desk's "Waiting on you" is the
+same list, cut to six.
+
+**A worked holiday is counted once.** `monthCounts` leaves out a worked day
+the register settled as comp-off or "no compensation". The person is still
+paid for it as a holiday, and so it would be counted twice. Extra-day pay
+leaves the day in, and `computeSalary` takes the second count back as
+compensation days paid on top.

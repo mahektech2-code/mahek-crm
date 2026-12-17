@@ -10,6 +10,7 @@ import { SALES_SCREENS } from "./sales";
 import { LOGISTICS_SCREENS } from "./logistics";
 import { COMPLAINT_SCREENS } from "./complaints";
 import { recipesScreen } from "./recipes";
+import { sfgProductsScreen } from "./sfg-products";
 import { alertsScreen } from "./alerts";
 import { inboxScreen } from "./inbox";
 import { UNIT_SCREENS } from "./units";
@@ -26,7 +27,7 @@ import { ORDER_HUB_SCREENS } from "./order-hub";
  * here is a screen the registry lists but that is not built yet.
  * ------------------------------------------------------------------------- */
 
-const ALL: ScreenModule[] = [...MASTER_SCREENS, ...PURCHASE_FLOW_SCREENS, ...PURCHASE_SCREENS, ...PRODUCTION_SCREENS, ...MOVEMENT_SCREENS, ...SALES_SCREENS, ...LOGISTICS_SCREENS, ...COMPLAINT_SCREENS, recipesScreen, alertsScreen, inboxScreen, ...UNIT_SCREENS, uomsScreen, ...STOCK_CHECK_SCREENS, ...SCRAP_SCREENS, ...RETURN_SCREENS, ...CAN_GROUP_SCREENS, ...MONEY_SCREENS, ...ORDER_HUB_SCREENS];
+const ALL: ScreenModule[] = [...MASTER_SCREENS, ...PURCHASE_FLOW_SCREENS, ...PURCHASE_SCREENS, ...PRODUCTION_SCREENS, ...MOVEMENT_SCREENS, ...SALES_SCREENS, ...LOGISTICS_SCREENS, ...COMPLAINT_SCREENS, recipesScreen, sfgProductsScreen, alertsScreen, inboxScreen, ...UNIT_SCREENS, uomsScreen, ...STOCK_CHECK_SCREENS, ...SCRAP_SCREENS, ...RETURN_SCREENS, ...CAN_GROUP_SCREENS, ...MONEY_SCREENS, ...ORDER_HUB_SCREENS];
 
 /* Every page's actions are marked against the person's Edit and Delete ticks
    as it loads (`action-ticks.ts`) — Purchase first, every ERP screen since

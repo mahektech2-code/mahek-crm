@@ -1,13 +1,16 @@
 import React from 'react';
-import { Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
 import { AppFrame, BackLink, useCameFrom } from '../src/components/shell/AppFrame';
 import { Card, T } from '../src/components/ui/primitives';
 import { CountUp, Stagger } from '../src/components/ui/motion';
 import { color as C, weight, tabular, type as typeScale } from '../src/theme/tokens';
-import { inrFromPaise, plural } from '../src/lib/format';
+import { dmy, inrFromPaise, plural } from '../src/lib/format';
 import { listSalary, type SalaryMonth } from '../src/data/salary';
-import { cachedMyHr, loadMyHr, type MyHr } from '../src/data/my-hr';
+import { cachedMyHr, loadMyHr, type MyPayslip } from '../src/data/my-hr';
+import { payslipShareAvailable, sharePayslip } from '../src/data/payslip-pdf';
+import { PillButton } from '../src/components/ui/v3';
+import { useStore } from '../src/state/store';
 import { GLYPH, Glyph, type GlyphShape } from '../src/components/me/kit';
 
 /**
@@ -38,9 +41,13 @@ const monthName = (period: string) =>
 
 export default function SalaryScreen() {
   const back = useCameFrom('more');
+  const notify = useStore((s) => s.notify);
   const [months, setMonths] = React.useState<SalaryMonth[] | null>(null);
-  /* The month's payslip, read off HRMS's own salary — online, the last answer kept. */
-  const [slip, setSlip] = React.useState<MyHr['payslip']>(cachedMyHr()?.payslip ?? null);
+  /* Paid payslips, newest first — HRMS's own, read online, the last answer kept. */
+  const [slips, setSlips] = React.useState<MyPayslip[]>(cachedMyHr()?.payslips ?? (cachedMyHr()?.payslip ? [cachedMyHr()!.payslip!] : []));
+  const [bank, setBank] = React.useState<string | null>(cachedMyHr()?.bank ?? null);
+  const [shown, setShown] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -49,7 +56,9 @@ export default function SalaryScreen() {
         if (live) setMonths(rows);
       });
       void loadMyHr().then((r) => {
-        if (live && r.me) setSlip(r.me.payslip);
+        if (!live || !r.me) return;
+        setSlips(r.me.payslips ?? (r.me.payslip ? [r.me.payslip] : []));
+        setBank(r.me.bank ?? null);
       });
       return () => {
         live = false;
@@ -57,61 +66,130 @@ export default function SalaryScreen() {
     }, []),
   );
 
+  const slip = slips.find((p) => p.month === shown) ?? slips[0] ?? null;
+  const tabs = slips.slice(0, 3).reverse();
   const current = months?.[0] ?? null;
   const hasFigures = current && (current.netSalaryPaise != null || current.employeeCode != null);
 
+  const savePdf = async () => {
+    if (!slip || saving) return;
+    setSaving(true);
+    try {
+      const r = await sharePayslip(slip.id, monthName(slip.month + '-01'));
+      if (!r.ok) notify(r.reason, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <AppFrame
-      title="Salary"
+      title="Payslips"
       activeTab={null}
       onBack={back.go}
       hero={
-        <View
-          accessible
-          accessibilityLabel="These figures come from the office. If something looks wrong, tell the office."
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}>
-          <Glyph shapes={OFFICE} size={14} color={C.lavenderMuted} />
-          <T style={{ fontSize: 12, lineHeight: 17, color: C.lavenderMuted, flex: 1 }}>
-            From the office. Looks wrong? Tell the office.
-          </T>
-        </View>
+        tabs.length > 1 ? (
+          <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
+            {tabs.map((p) => {
+              const on = p.month === slip?.month;
+              return (
+                <Pressable
+                  key={p.month}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => setShown(p.month)}
+                  style={{ height: 34, paddingHorizontal: 14, borderRadius: 17, justifyContent: 'center', backgroundColor: on ? C.navy : C.surface }}>
+                  <T style={[{ fontSize: 13, color: on ? C.lime : C.lavenderInk }, weight(700)]}>
+                    {on ? monthOnly(p.month) : monthOnly(p.month).slice(0, 3)}
+                  </T>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null
       }
-      contentStyle={{ padding: 14, paddingBottom: 24, gap: 12 }}>
+      contentStyle={{ padding: 16, paddingBottom: 28, gap: 14 }}>
       <BackLink label={back.label} onPress={back.go} />
 
-      {/* THREE ANSWERS, NOT TWO. The read being in flight, the table being
-          empty and the account being unmatched used to share one card — the
-          most accusing of the three — so a phone that simply had not pulled
-          since HR published told him to ring the office about an account fault
-          that did not exist, on the screen where a wrong statement is least
-          forgivable. And before the read landed there was nothing on screen at
-          all. */}
+      {slip ? (
+        <>
+          <Card style={{ borderRadius: 22 }}>
+            <T style={{ fontSize: 13, color: C.muted }}>
+              {slip.paidOn ? 'Reached your bank on ' + dmy(slip.paidOn) : monthName(slip.month + '-01') + ' · paid'}
+            </T>
+            <T style={[{ fontSize: 34, lineHeight: 40, color: C.ink, marginTop: 4, letterSpacing: -1 }, weight(800), tabular]}>{inrFromPaise(slip.inHandPaise)}</T>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {slip.daysInMonth ? <Chip text={`${num(slip.daysPaid)} of ${slip.daysInMonth} days paid`} /> : null}
+              {bank ? <Chip text={bank} /> : null}
+            </View>
+          </Card>
+
+          <Section title="You earned">
+            <Line label="Basic" paise={slip.basicPaise} />
+            <Line label="Conveyance" paise={slip.conveyancePaise} />
+            <Line label="Special allowance" paise={slip.specialPaise} />
+            <Line label="Incentive" paise={slip.incentivePaise} />
+            <Line label="Salary" paise={slip.grossPaise} strong />
+          </Section>
+
+          <Section title="Taken out">
+            <Line label="PF" note="your savings" paise={-slip.pfPaise} />
+            <Line label="ESIC" note="your health cover" paise={-slip.esicPaise} />
+            <Line label="Professional tax" paise={-slip.ptPaise} />
+            <Line label="Advance repayment" paise={-slip.advancePaise} />
+            <Line label="Late marks" paise={-slip.latePaise} />
+            {slip.pfPaise + slip.esicPaise + slip.ptPaise + slip.advancePaise + slip.latePaise === 0 ? (
+              <T style={{ fontSize: 13.5, color: C.muted, paddingVertical: 6 }}>Nothing taken out this month.</T>
+            ) : null}
+          </Section>
+
+          {slip.otherPaise ? (
+            <Section title="Paid back to you">
+              <Line label="Bills and other payments" note={monthOnly(slip.month).slice(0, 3)} paise={slip.otherPaise} plus />
+            </Section>
+          ) : null}
+
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <PillButton
+              label="Something wrong?"
+              variant="outline"
+              height={52}
+              onPress={() => router.push(`/talk-to-hr?from=salary&about=${encodeURIComponent('My ' + monthName(slip.month + '-01') + ' payslip: ')}`)}
+              style={{ flex: 1 }}
+            />
+            {payslipShareAvailable ? (
+              <PillButton label={saving ? 'Getting it…' : 'Save as PDF'} variant="navyLime" height={52} onPress={savePdf} disabled={saving} style={{ flex: 1 }} />
+            ) : null}
+          </View>
+        </>
+      ) : null}
+
+      {/* What the phone itself holds — the HR record's figure and each month
+          so far. The payslip above is the office's, online; these still show
+          without signal and before the first salary is paid. */}
       {!months ? (
-        <Card style={{ paddingHorizontal: 16, paddingVertical: 32 }} padded={false}>
-          <T s="small" style={{ color: C.muted, textAlign: 'center' }}>Loading…</T>
-        </Card>
+        slip ? null : (
+          <Card style={{ paddingHorizontal: 16, paddingVertical: 32 }} padded={false}>
+            <T s="small" style={{ color: C.muted, textAlign: 'center' }}>Loading…</T>
+          </Card>
+        )
       ) : months.length === 0 ? (
-        <Card style={{ paddingHorizontal: 16, paddingVertical: 32 }} padded={false}>
-          <T style={[{ fontSize: 16, color: C.ink, textAlign: 'center' }, weight(600)]}>
-            No salary on this phone yet
-          </T>
-          <T s="small" style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>
-            It comes with the next update from the office.
-          </T>
-        </Card>
+        slip ? null : (
+          <Card style={{ paddingHorizontal: 16, paddingVertical: 32 }} padded={false}>
+            <T style={[{ fontSize: 16, color: C.ink, textAlign: 'center' }, weight(600)]}>No salary on this phone yet</T>
+            <T s="small" style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>It comes with the next update from the office.</T>
+          </Card>
+        )
       ) : !hasFigures ? (
         <Card style={{ paddingHorizontal: 16, paddingVertical: 32 }} padded={false}>
-          <T style={[{ fontSize: 16, color: C.ink, textAlign: 'center' }, weight(600)]}>
-            Your employee record is not linked yet
-          </T>
+          <T style={[{ fontSize: 16, color: C.ink, textAlign: 'center' }, weight(600)]}>Your employee record is not linked yet</T>
           <T s="small" style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>
-            The office links your pay to your email or work number. Ask them to check both are
-            correct on your account.
+            The office links your pay to your email or work number. Ask them to check both are correct on your account.
           </T>
         </Card>
       ) : (
         <>
-          {slip ? <PayslipCard p={slip} /> : null}
+          <T style={[{ fontSize: 13, color: C.ink, marginHorizontal: 4, marginTop: 6 }, weight(700)]}>Month by month</T>
           <PayCard m={current!} />
           {months.map((m, i) => (
             <Stagger key={m.period} index={i}>
@@ -124,48 +202,41 @@ export default function SalaryScreen() {
   );
 }
 
-/**
- * THE LAST PAYSLIP — what actually reached his bank, from the salary HRMS
- * paid. Three lines, in his words: what he earned, what was taken out and
- * why, and what landed. Shown only once the office has marked it paid.
- */
-function PayslipCard({ p }: { p: NonNullable<MyHr['payslip']> }) {
-  const out = p.pfPaise + p.esicPaise + p.ptPaise + p.advancePaise + p.latePaise;
-  const parts = [
-    p.pfPaise ? 'PF ' + inrFromPaise(p.pfPaise) : '',
-    p.esicPaise ? 'ESIC ' + inrFromPaise(p.esicPaise) : '',
-    p.ptPaise ? 'PT ' + inrFromPaise(p.ptPaise) : '',
-    p.advancePaise ? 'advance ' + inrFromPaise(p.advancePaise) : '',
-    p.latePaise ? 'late marks ' + inrFromPaise(p.latePaise) : '',
-  ].filter(Boolean);
-  return (
-    <Card style={{ borderRadius: 22 }}>
-      <T style={[{ fontSize: 13, color: C.muted }, weight(700)]}>
-        {monthName(p.month + '-01')} payslip{p.paidOn ? ' · reached your bank ' + p.paidOn.split('-').reverse().join('/') : ''}
-      </T>
-      <T style={[{ fontSize: 32, lineHeight: 38, color: C.ink, marginTop: 4 }, weight(800), tabular]}>{inrFromPaise(p.inHandPaise)}</T>
-      <View style={{ marginTop: 10, gap: 8 }}>
-        <SlipLine label="You earned" value={inrFromPaise(p.grossPaise)} />
-        <SlipLine label="Taken out" value={'− ' + inrFromPaise(out)} sub={parts.join(' · ')} />
-        {p.otherPaise ? <SlipLine label="Paid besides salary" value={inrFromPaise(p.otherPaise)} /> : null}
-      </View>
-    </Card>
-  );
-}
+const monthOnly = (month: string) => new Date(month + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long' });
+const num = (n: number) => (n % 1 === 0 ? String(n) : n.toFixed(1));
 
-function SlipLine({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Chip({ text }: { text: string }) {
   return (
-    <View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <T style={{ fontSize: 14, color: C.body }}>{label}</T>
-        <T style={[{ fontSize: 14, color: C.ink }, weight(700), tabular]}>{value}</T>
-      </View>
-      {sub ? <T style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{sub}</T> : null}
+    <View style={{ height: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: C.canvas, justifyContent: 'center' }}>
+      <T style={[{ fontSize: 12, color: C.body }, weight(600)]}>{text}</T>
     </View>
   );
 }
 
-const OFFICE: GlyphShape[] = [{ p: 'M4 21V9l8-5 8 5v12M9 21v-6h6v6' }];
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <View>
+      <T style={[{ fontSize: 13, color: C.ink, marginHorizontal: 4, marginBottom: 8 }, weight(700)]}>{title}</T>
+      <Card style={{ borderRadius: 20, paddingVertical: 6 }}>{children}</Card>
+    </View>
+  );
+}
+
+/** One line of the payslip. A zero line is not drawn — a payslip lists what happened. */
+function Line({ label, note, paise, strong, plus }: { label: string; note?: string; paise: number; strong?: boolean; plus?: boolean }) {
+  if (!paise) return null;
+  const v = paise < 0 ? '− ' + inrFromPaise(-paise) : (plus ? '+ ' : '') + inrFromPaise(paise);
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 38, borderTopWidth: strong ? 1 : 0, borderColor: C.hairline, marginTop: strong ? 4 : 0 }}>
+      <T style={[{ flex: 1, fontSize: 14.5, color: strong ? C.ink : C.body }, weight(strong ? 700 : 400)]}>
+        {label}
+        {note ? <T style={{ fontSize: 12.5, color: C.muted }}>{' · ' + note}</T> : null}
+      </T>
+      <T style={[{ fontSize: 14.5, color: plus ? C.success : C.ink }, weight(strong ? 800 : 600), tabular]}>{v}</T>
+    </View>
+  );
+}
+
 const TICK: GlyphShape[] = [{ p: 'M5 12l5 5 9-10' }];
 
 function PayCard({ m }: { m: SalaryMonth }) {

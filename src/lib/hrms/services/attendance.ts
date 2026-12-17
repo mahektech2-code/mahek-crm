@@ -258,8 +258,15 @@ export function monthCounts(x: {
   days: DayRow[];
   approved: { employeeId: string; type: string; startDate: string; endDate: string; days: number; paid: number | null; unpaid: number | null }[];
   holidays: HolidayRef[];
+  /** "employeeId|date" of worked holidays settled as comp-off or no compensation. */
+  unpaidWork?: Set<string>;
 }) {
-  const mine = x.days.filter((d) => d.employeeId === x.employeeId && monthOf(d.date) === x.month);
+  /* A holiday they worked counts as worked AND as the holiday; extra-day pay
+     takes the second count back as compensation days and pays it on top
+     (`computeSalary`). A worked holiday settled as comp-off or "no
+     compensation" earns nothing extra, so it is not counted as worked — it
+     used to be counted twice and push the month past its days (Dec 2026). */
+  const mine = x.days.filter((d) => d.employeeId === x.employeeId && monthOf(d.date) === x.month && !x.unpaidWork?.has(`${d.employeeId}|${d.date}`));
   const full = new Set(mine.filter((d) => d.fig.workDay === "Full Day").map((d) => d.date)).size;
   const half = new Set(mine.filter((d) => d.fig.workDay === "Half Day").map((d) => d.date)).size;
   const pending = new Set(mine.filter((d) => !d.checkOut).map((d) => d.date)).size;

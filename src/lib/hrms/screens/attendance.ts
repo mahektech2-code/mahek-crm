@@ -1,19 +1,32 @@
 import "server-only";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, hrmsAttendance, hrmsLeaveRequests } from "@/db/schema";
+import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests } from "@/db/schema";
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import { parseCsv } from "@/lib/csv";
 import type { ActionSpec, ColSpec, Contact, FormSpec, ListRow, RowField, ToolSpec } from "@/lib/erp/ui";
-import { has, scopeOf, type HrmsContext, type Scope } from "../access";
+import { has, managesFor, scopeOf, type HrmsContext, type Scope } from "../access";
 import { hrmsAudit, hrmsId, inTx, refuse, stampLine, text, today, fieldErr, okVoid, err, ok, type HrmsScreenModule, type ScreenQuery } from "../server";
 import { allPeople, byId, isActive, markableStaff, staffInReach, timingMap, visibleIds, type Person } from "../services/people";
 import { attendanceCfg, attendanceRows, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
 import { minutesBetween, timeRemark } from "../engines/attendance";
 import { holidayApplies } from "../engines/leave";
-import { addDaysISO, distanceLabel, hm, tmin, weekdayOf, fdShort, datesBetween, nowHM } from "../time";
+import { addDaysISO, distanceLabel, hm, tmin, weekdayOf, fdShort, datesBetween, nowHM, daysIn, monthOf } from "../time";
 import { hrmsLink } from "../registry";
+import {
+  correctionLine,
+  correctionsFor,
+  lockRefusal,
+  monthLock,
+  monthWords,
+  OFF_DAY_WORDS,
+  openWords,
+  recordCorrection,
+  registerMonth,
+  type Correction,
+  type OffDayChoice,
+} from "../services/attendance-register";
 import type { HrmsExtras } from "../extras";
 
 /* ---------------------------------------------------------------------------
@@ -123,8 +136,11 @@ function actionsFor(ctx: HrmsContext, r: DayRow, t: string): ActionSpec[] {
   return a;
 }
 
-export function attendanceRow(ctx: HrmsContext, r: DayRow, p: Person | undefined, t: string): ListRow {
+export function attendanceRow(ctx: HrmsContext, r: DayRow, p: Person | undefined, t: string, corrections: Correction[] = []): ListRow {
   const name = p?.name ?? "";
+  /* A recorded punch is never lost: the day carries the time everybody reads,
+     and every change made to it is listed here beside what it said before. */
+  const mine = corrections.filter((c) => c.employeeId === r.employeeId && c.date === r.date);
   const fields: RowField[] = [
     { l: "Employee ID", v: p?.code ?? "" },
     { l: "Official in – out", v: r.officialIn ? `${r.officialIn} – ${r.officialOut ?? ""}` : "No timing set for this weekday" },
@@ -153,6 +169,12 @@ export function attendanceRow(ctx: HrmsContext, r: DayRow, p: Person | undefined
     },
     { l: "Check-in photo", v: r.inPhotoId ? "Attached" : "None" },
     { l: "Check-out photo", v: r.outPhotoId ? "Attached" : "None" },
+    ...(mine.length
+      ? [
+          { l: "As punched", v: `${mine[0].wasIn ?? "—"} – ${mine[0].wasOut ?? "—"}`, der: true },
+          ...mine.map((c, i) => ({ l: mine.length > 1 ? `Correction ${i + 1}` : "Correction", v: correctionLine(c), der: true })),
+        ]
+      : []),
   ];
   const contacts: Contact[] = [];
   if (r.lat != null && r.lng != null) contacts.push({ l: "Check-in location", href: `https://maps.google.com/?q=${r.lat},${r.lng}` });
@@ -270,7 +292,11 @@ const attendance: HrmsScreenModule = {
     const one = q.emp && (!visible || visible.has(q.emp)) ? people.find((p) => p.id === q.emp) : undefined;
     const ids = one ? new Set([one.id]) : visible;
     const from = q.from ?? addDaysISO(t, -cfg.defaultWindowDays);
-    const [rows, todays] = await Promise.all([attendanceRows({ employeeIds: ids ? [...ids] : null, from, to: q.to }), attendanceRows({ from: t, to: t })]);
+    const [rows, todays, corr] = await Promise.all([
+      attendanceRows({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
+      attendanceRows({ from: t, to: t }),
+      correctionsFor(ids ? [...ids] : null, from, q.to ?? t),
+    ]);
     const marked = new Set(todays.map((r) => `${r.employeeId}|${r.date}`));
     const pb = byId(people);
     const myPending = ctx.employee ? rows.filter((r) => r.employeeId === ctx.employee!.id && !r.checkOut && r.date < t).length : 0;
@@ -298,7 +324,7 @@ const attendance: HrmsScreenModule = {
         noDataLine: "No attendance in this window yet.",
         hrms: extras,
       },
-      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t)),
+      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr)),
     };
   },
   actions: {
@@ -307,7 +333,22 @@ const attendance: HrmsScreenModule = {
       if (!r || r.employeeId !== ctx.employee?.id) return err("That day is not yours.", "not_permitted");
       if (r.checkOut) return err(`You already checked out at ${r.checkOut} on ${fdShort(r.date)}`);
       if (minutesBetween(r.checkIn, v.out) == null) return fieldErr("out", `Check-out must be after your check-in at ${r.checkIn}`);
-      await db.update(hrmsAttendance).set({ checkOut: v.out, remark: text(v.remark), updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+      const locked = await lockRefusal([r.date]);
+      if (locked) return err(locked);
+      await db.transaction(async (tx) => {
+        await tx.update(hrmsAttendance).set({ checkOut: v.out, remark: text(v.remark), updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+        await recordCorrection(tx, {
+          employeeId: r.employeeId,
+          date: r.date,
+          attendanceId: id,
+          was: { in: r.checkIn, out: null },
+          now: { in: r.checkIn, out: v.out },
+          source: "self",
+          reason: text(v.remark) ?? "Checked out late",
+          askedBy: { id: ctx.user.id, name: ctx.user.name },
+          approvedBy: null,
+        });
+      });
       await hrmsAudit(ctx, "hrms.attendance.checkOut", "hrms_attendance", id, { checkOut: null }, { checkOut: v.out });
       return okVoid(`Checked out for ${fdShort(r.date)} at ${v.out}`);
     },
@@ -319,10 +360,23 @@ const attendance: HrmsScreenModule = {
       if (reach && !reach.has(r.employeeId)) return err("You can check out only your team and the staff of your office", "not_permitted");
       if (r.checkOut) return err(`Already checked out at ${r.checkOut} on ${fdShort(r.date)}`);
       if (minutesBetween(r.checkIn, v.out) == null) return fieldErr("out", `Check-out must be after the check-in at ${r.checkIn}`);
-      await db
-        .update(hrmsAttendance)
-        .set({ checkOut: v.out, remark: text(v.remark) ?? `Checked out by ${ctx.user.name}`, updatedAt: new Date(), updatedById: ctx.user.id })
-        .where(eq(hrmsAttendance.id, id));
+      const locked = await lockRefusal([r.date]);
+      if (locked) return err(locked);
+      const remark = text(v.remark) ?? `Checked out by ${ctx.user.name}`;
+      await db.transaction(async (tx) => {
+        await tx.update(hrmsAttendance).set({ checkOut: v.out, remark, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+        await recordCorrection(tx, {
+          employeeId: r.employeeId,
+          date: r.date,
+          attendanceId: id,
+          was: { in: r.checkIn, out: null },
+          now: { in: r.checkIn, out: v.out },
+          source: "officer",
+          reason: remark,
+          askedBy: { id: ctx.user.id, name: ctx.user.name },
+          approvedBy: { id: ctx.user.id, name: ctx.user.name },
+        });
+      });
       await hrmsAudit(ctx, "hrms.attendance.officerCheckOut", "hrms_attendance", id, null, { checkOut: v.out });
       return okVoid(`Checked out at ${v.out}`);
     },
@@ -332,7 +386,22 @@ const attendance: HrmsScreenModule = {
       const [r] = await db.select().from(hrmsAttendance).where(eq(hrmsAttendance.id, id));
       if (!r) return err("That day no longer exists.", "not_found");
       if (r.checkOut && minutesBetween(v.in, r.checkOut) == null) return fieldErr("in", `Check-in must be before the check-out at ${r.checkOut}`);
-      await db.update(hrmsAttendance).set({ checkIn: v.in, remark: text(v.remark), updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+      const locked = await lockRefusal([r.date]);
+      if (locked) return err(locked);
+      await db.transaction(async (tx) => {
+        await tx.update(hrmsAttendance).set({ checkIn: v.in, remark: text(v.remark), updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+        await recordCorrection(tx, {
+          employeeId: r.employeeId,
+          date: r.date,
+          attendanceId: id,
+          was: { in: r.checkIn, out: r.checkOut },
+          now: { in: v.in, out: r.checkOut },
+          source: "hr",
+          reason: text(v.remark) ?? "Check-in time set",
+          askedBy: { id: ctx.user.id, name: ctx.user.name },
+          approvedBy: { id: ctx.user.id, name: ctx.user.name },
+        });
+      });
       await hrmsAudit(ctx, "hrms.attendance.setIn", "hrms_attendance", id, { checkIn: r.checkIn }, { checkIn: v.in });
       return okVoid(`Check-in set to ${v.in}`);
     },
@@ -358,6 +427,8 @@ const attendance: HrmsScreenModule = {
       if (!has(ctx, "editAtt")) return err("Only someone who can edit attendance can delete it", "not_permitted");
       const [r] = await db.select().from(hrmsAttendance).where(eq(hrmsAttendance.id, id));
       if (!r) return err("That day no longer exists.", "not_found");
+      const locked = await lockRefusal([r.date]);
+      if (locked) return err(locked);
       const refusal = await confirmImpact("hrms-attendance-day", id, readConfirmation(values));
       if (refusal) return refusal;
       await db.transaction(async (tx) => {
@@ -386,6 +457,8 @@ const attendance: HrmsScreenModule = {
       const date = text(h.date);
       if (!date) return fieldErr("date", "Pick a date");
       if (date > today()) return fieldErr("date", `${fdShort(date)} is in the future`);
+      const locked = await lockRefusal([date]);
+      if (locked) return fieldErr("date", locked);
       if (tmin(h.in) == null) return fieldErr("in", "Enter the check-in time");
       if (h.out && minutesBetween(h.in, h.out) == null) return fieldErr("out", `Check-out must be after the check-in at ${h.in}`);
       const timings = await timingMap();
@@ -451,7 +524,15 @@ const attendance: HrmsScreenModule = {
       const timings = await timingMap();
       let added = 0;
       let skipped = 0;
+      let locked = 0;
+      const lockOf = new Map<string, boolean>();
       for (const l of lines) {
+        const m = monthOf(l.date);
+        if (!lockOf.has(m)) lockOf.set(m, !!(await lockRefusal([l.date])));
+        if (lockOf.get(m)) {
+          locked++;
+          continue;
+        }
         const p = byCode.get(l.code.toUpperCase())!;
         const tm = timings.get(`${p.id}|${weekdayOf(l.date)}`);
         const res = await db
@@ -477,8 +558,8 @@ const attendance: HrmsScreenModule = {
         if (res.length) added++;
         else skipped++;
       }
-      await hrmsAudit(ctx, "hrms.attendance.import", "hrms_attendance", null, null, { added, skipped });
-      return okVoid(`${added} rows imported${skipped ? ` · ${skipped} already had attendance that day` : ""}`);
+      await hrmsAudit(ctx, "hrms.attendance.import", "hrms_attendance", null, null, { added, skipped, locked });
+      return okVoid(`${added} rows imported${skipped ? ` · ${skipped} already had attendance that day` : ""}${locked ? ` · ${locked} in a month locked for payroll` : ""}`);
     },
   },
 };
@@ -492,11 +573,15 @@ const attendance: HrmsScreenModule = {
  */
 export async function correctDayFromHelp(
   ctx: HrmsContext,
-  x: { employeeId: string; date: string; inTime: string | null; outTime: string | null; type: string },
+  x: { employeeId: string; date: string; inTime: string | null; outTime: string | null; type: string; reason?: string | null },
 ): Promise<string> {
   const [p] = (await allPeople()).filter((e) => e.id === x.employeeId);
   if (!p) return "the person’s record is gone, so attendance was not changed";
+  const locked = await lockRefusal([x.date]);
+  if (locked) return `attendance was not changed: ${locked}`;
   const note = `From help request: ${x.type}`;
+  const asked = { id: null, name: p.name };
+  const approved = { id: ctx.user.id, name: ctx.user.name };
   const [row] = await db.select().from(hrmsAttendance).where(and(eq(hrmsAttendance.employeeId, x.employeeId), eq(hrmsAttendance.date, x.date))).limit(1);
   if (row) {
     const set: Partial<typeof hrmsAttendance.$inferInsert> = {};
@@ -504,10 +589,23 @@ export async function correctDayFromHelp(
     if (x.inTime && (!row.checkOut || minutesBetween(x.inTime, row.checkOut) != null)) set.checkIn = x.inTime;
     if (x.outTime && checkIn && minutesBetween(checkIn, x.outTime) != null) set.checkOut = x.outTime;
     if (!Object.keys(set).length) return "the times asked for do not fit that day’s attendance, so it was not changed";
-    await db
-      .update(hrmsAttendance)
-      .set({ ...set, remark: row.remark ? `${row.remark} · ${note}` : note, updatedAt: new Date(), updatedById: ctx.user.id })
-      .where(eq(hrmsAttendance.id, row.id));
+    await db.transaction(async (tx) => {
+      await tx
+        .update(hrmsAttendance)
+        .set({ ...set, remark: row.remark ? `${row.remark} · ${note}` : note, updatedAt: new Date(), updatedById: ctx.user.id })
+        .where(eq(hrmsAttendance.id, row.id));
+      await recordCorrection(tx, {
+        employeeId: x.employeeId,
+        date: x.date,
+        attendanceId: row.id,
+        was: { in: row.checkIn, out: row.checkOut },
+        now: { in: set.checkIn ?? row.checkIn, out: set.checkOut ?? row.checkOut },
+        source: "help",
+        reason: x.reason || note,
+        askedBy: asked,
+        approvedBy: approved,
+      });
+    });
     await hrmsAudit(ctx, "hrms.attendance.fromHelp", "hrms_attendance", row.id, { checkIn: row.checkIn, checkOut: row.checkOut }, set);
     return `${fdShort(x.date)} now reads ${set.checkIn ?? row.checkIn}–${set.checkOut ?? row.checkOut ?? "not checked out"}`;
   }
@@ -515,22 +613,37 @@ export async function correctDayFromHelp(
   if (x.outTime && minutesBetween(x.inTime, x.outTime) == null) return "the check-out asked for is before the check-in, so attendance was not changed";
   const tm = (await timingMap()).get(`${p.id}|${weekdayOf(x.date)}`);
   const id = hrmsId("hatt");
-  await db.insert(hrmsAttendance).values({
-    id,
-    employeeId: p.id,
-    date: x.date,
-    officeName: p.office,
-    method: "officer",
-    checkIn: x.inTime,
-    checkOut: x.outTime,
-    officialIn: tm?.inTime ?? null,
-    officialOut: tm?.outTime ?? null,
-    targetMin: tm ? minutesBetween(tm.inTime, tm.outTime) : null,
-    remark: note,
-    markedById: ctx.user.id,
-    markedByName: ctx.user.name,
-    reportToStamp: ctx.employee?.position ?? null,
-    createdById: ctx.user.id,
+  const inTime = x.inTime;
+  await db.transaction(async (tx) => {
+    await tx.insert(hrmsAttendance).values({
+      id,
+      employeeId: p.id,
+      date: x.date,
+      officeName: p.office,
+      method: "officer",
+      checkIn: inTime,
+      checkOut: x.outTime,
+      officialIn: tm?.inTime ?? null,
+      officialOut: tm?.outTime ?? null,
+      targetMin: tm ? minutesBetween(tm.inTime, tm.outTime) : null,
+      remark: note,
+      markedById: ctx.user.id,
+      markedByName: ctx.user.name,
+      reportToStamp: ctx.employee?.position ?? null,
+      createdById: ctx.user.id,
+    });
+    /* No punch at all: the correction says the day was nothing before. */
+    await recordCorrection(tx, {
+      employeeId: p.id,
+      date: x.date,
+      attendanceId: id,
+      was: { in: null, out: null },
+      now: { in: inTime, out: x.outTime },
+      source: "help",
+      reason: x.reason || note,
+      askedBy: asked,
+      approvedBy: approved,
+    });
   });
   await hrmsAudit(ctx, "hrms.attendance.fromHelp", "hrms_attendance", id, null, { employee: p.code, date: x.date, checkIn: x.inTime, checkOut: x.outTime });
   return `${fdShort(x.date)} is marked ${x.inTime}${x.outTime ? `–${x.outTime}` : ""}`;
@@ -547,6 +660,8 @@ const pendingOut: HrmsScreenModule = {
     if (ids && scope === "team" && has(ctx, "checkoutStaff")) for (const id of staffInReach(ctx, people, "checkoutStaff") ?? []) ids.add(id);
     const rows = (await attendanceRows({ employeeIds: ids ? [...ids] : null })).filter((r) => !r.checkOut);
     const pb = byId(people);
+    const oldest = rows.reduce((m, r) => (r.date < m ? r.date : m), t);
+    const corr = await correctionsFor(ids ? [...ids] : null, oldest, t);
     return {
       spec: {
         screen: "pendingOut",
@@ -565,7 +680,7 @@ const pendingOut: HrmsScreenModule = {
         noDataLine: "Nobody has a check-in without a check-out.",
         hrms: { scope: { current: scope, options } },
       },
-      rows: rows.map((r) => ({ ...attendanceRow(ctx, r, pb.get(r.employeeId), t), flags: r.date === t ? ["working"] : ["noOut"] })),
+      rows: rows.map((r) => ({ ...attendanceRow(ctx, r, pb.get(r.employeeId), t, corr), flags: r.date === t ? ["working"] : ["noOut"] })),
     };
   },
   actions: attendance.actions,
@@ -671,4 +786,134 @@ const attChart: HrmsScreenModule = {
   },
 };
 
-export const ATTENDANCE_SCREENS: HrmsScreenModule[] = [attendance, pendingOut, absentees, attChart];
+/**
+ * THE REGISTER (Dec 2026, the redesign canvas): HR's month, people × days,
+ * drawn by `app/hrms/_ui/attendance-register.tsx` from
+ * `services/attendance-register.ts`. This module is its writes — the monthly
+ * lock and the decision on a day off somebody worked — and a plain list of
+ * the month for anything that reads modules generically.
+ */
+export const canLockMonth = (ctx: HrmsContext) => has(ctx, "payroll") || has(ctx, "hr");
+export const decidesOffDayFor = (ctx: HrmsContext, employeeId: string) =>
+  employeeId !== ctx.employee?.id && (has(ctx, "hr") || has(ctx, "editAtt") || ctx.administrator || managesFor(ctx, employeeId));
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const lastOf = (month: string) => `${month}-${String(daysIn(month)).padStart(2, "0")}`;
+
+const register: HrmsScreenModule = {
+  key: "register",
+  async load(ctx, q) {
+    const t = today();
+    const month = MONTH_RE.test(q.month ?? "") ? q.month! : t.slice(0, 7);
+    const { scope, options } = scopeFor(ctx, q, "hr", "editAtt");
+    const ids = visibleIds(ctx, scope);
+    const people = (await allPeople()).filter((p) => !ids || ids.has(p.id));
+    const m = await registerMonth(people, month, t);
+    return {
+      spec: {
+        screen: "register",
+        cols: [
+          { k: "emp", l: "Employee", t: "b" },
+          { k: "office", l: "Office", t: "t" },
+          { k: "paid", l: "Paid days", t: "n" },
+          { k: "late", l: "Late", t: "n" },
+        ],
+        hidden: [],
+        sortDefault: ["emp", 1],
+        godownKey: "office",
+        readOnly: true,
+        noDataLine: "Nobody to show for this month.",
+        hrms: { scope: { current: scope, options } },
+      },
+      rows: m.rows.map((r) => ({ id: r.id, v: { emp: r.name, office: r.office ?? "", paid: r.paid, late: r.late }, flags: [], title: r.name, actions: [] })),
+    };
+  },
+  actions: {
+    /** Close a month for payroll: nothing may be left to settle, anywhere in the company. */
+    async lock(ctx, month) {
+      if (!canLockMonth(ctx)) return err("Only HR or someone who prepares salaries can lock a month", "not_permitted");
+      if (!MONTH_RE.test(month)) return err("Pick a month to lock.");
+      const t = today();
+      if (t < lastOf(month)) return err(`${monthWords(month)} can be locked from ${fdShort(lastOf(month))}, its last day.`);
+      const current = await monthLock(month);
+      if (current && !current.unlockedAt) return err(`${monthWords(month)} is already locked.`);
+      const open = openWords(await registerMonth(await allPeople(), month, t));
+      if (open.count) return err(`${open.words} in ${monthWords(month)} must be settled before it is locked.`);
+      const at = new Date();
+      await db
+        .insert(hrmsAttendanceLocks)
+        .values({ month, lockedAt: at, lockedById: ctx.user.id, lockedByName: ctx.user.name })
+        .onConflictDoUpdate({
+          target: hrmsAttendanceLocks.month,
+          set: { lockedAt: at, lockedById: ctx.user.id, lockedByName: ctx.user.name, unlockedAt: null, unlockedById: null, unlockedByName: null, unlockNote: null },
+        });
+      await hrmsAudit(ctx, "hrms.attendance.lockMonth", "hrms_attendance_locks", month, current, { month, locked: true });
+      return okVoid(`${monthWords(month)} is locked for payroll`);
+    },
+    /** Reopen a locked month — the HRMS administrator's, with the reason kept. */
+    async unlock(ctx, month, v) {
+      if (!has(ctx, "admin")) return err("Only an HRMS administrator can unlock a month", "not_permitted");
+      const note = text(v.note);
+      if (!note) return fieldErr("note", "Say why the month is being reopened");
+      const current = await monthLock(month);
+      if (!current || current.unlockedAt) return err(`${monthWords(month)} is not locked.`);
+      await db
+        .update(hrmsAttendanceLocks)
+        .set({ unlockedAt: new Date(), unlockedById: ctx.user.id, unlockedByName: ctx.user.name, unlockNote: note })
+        .where(eq(hrmsAttendanceLocks.month, month));
+      await hrmsAudit(ctx, "hrms.attendance.unlockMonth", "hrms_attendance_locks", month, current, { month, locked: false, note });
+      return okVoid(`${monthWords(month)} is open again · ${note}`);
+    },
+    /**
+     * A day off somebody worked: a comp-off (one day credited to their paid
+     * leave in that month), extra-day pay (for payroll), or neither. Decided
+     * once, by their manager or HR — never by the person.
+     */
+    async decideOffDay(ctx, id, v) {
+      const [employeeId, date] = id.split("|");
+      if (!employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) return err("That day could not be found. Open it from the register again.", "not_found");
+      if (!decidesOffDayFor(ctx, employeeId))
+        return err(employeeId === ctx.employee?.id ? "Somebody else decides your own days off" : "Only their manager or HR can decide this", "not_permitted");
+      const choice = v.choice as OffDayChoice;
+      if (!(choice in OFF_DAY_WORDS)) return fieldErr("choice", "Choose comp-off, extra-day pay or no compensation");
+      const locked = await lockRefusal([date]);
+      if (locked) return err(locked);
+      const person = (await allPeople()).find((p) => p.id === employeeId);
+      if (!person) return err("That person’s record is gone.", "not_found");
+      const t = today();
+      const m = await registerMonth([person], monthOf(date), t);
+      const cell = m.rows[0]?.cells.find((c) => c.date === date);
+      if (!cell || cell.kind !== "extra") return err(`${person.name} did not work a day off on ${fdShort(date)}.`);
+      if (date >= t) return err("Decide a day off worked once the day is over.");
+      const did = await inTx(async (tx) => {
+        const [already] = await tx
+          .select({ id: hrmsAttendanceDecisions.id })
+          .from(hrmsAttendanceDecisions)
+          .where(and(eq(hrmsAttendanceDecisions.employeeId, employeeId), eq(hrmsAttendanceDecisions.date, date), eq(hrmsAttendanceDecisions.kind, "off_day")));
+        if (already) return refuse(err(`${fdShort(date)} is already decided.`));
+        let creditId: string | null = null;
+        if (choice === "comp_off") {
+          creditId = hrmsId("hlc");
+          await tx.insert(hrmsLeaveCredits).values({ id: creditId, employeeId, month: monthOf(date), days: 1, source: "hand", createdById: ctx.user.id });
+        }
+        await tx.insert(hrmsAttendanceDecisions).values({
+          id: hrmsId("hadc"),
+          employeeId,
+          date,
+          kind: "off_day",
+          choice,
+          note: text(v.note),
+          leaveCreditId: creditId,
+          decidedById: ctx.user.id,
+          decidedByName: ctx.user.name,
+        });
+        return okVoid(
+          `${OFF_DAY_WORDS[choice]} for ${person.name} · ${fdShort(date)}${choice === "comp_off" ? " · a day of paid leave credited" : choice === "extra_pay" ? " · payroll adds the day" : ""}`,
+        );
+      });
+      if (did.ok) await hrmsAudit(ctx, "hrms.attendance.offDay", "hrms_attendance_decisions", `${employeeId}|${date}`, null, { employee: person.code, date, choice, note: text(v.note) });
+      return did;
+    },
+  },
+};
+
+export const ATTENDANCE_SCREENS: HrmsScreenModule[] = [attendance, pendingOut, absentees, attChart, register];

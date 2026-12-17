@@ -12,7 +12,7 @@ Purchase orders are the `purchaseOrders` screen module in `lib/erp/screens/purch
 | From a requirement | `src/lib/erp/screens/requirement-po.ts` | `createRequirementPo` (Create PO, Approved, the item's price, `values.also` for more items), `linkRequirementPo` / `unlinkRequirementPo` / `lookupRequirementPo` (Link PO, Sent), `createPoReady` |
 | From the Quotation manager | same | `orderFromQuote` (Purchase it writes the PO, Sent), `joinablePoNumber` (Add to PO-…), `purchaseChoices`, `syncQuotePoDrums`, `withdrawQuotePo` (undo) |
 | After a receipt | same | `refreshPurchaseOrder(tx, poId)` |
-| Print | `src/app/erp/po/[id]/page.tsx` | Refuses a leftover Pending approval or a Rejected PO; needs `viewPurchaseMoney` |
+| Print | `src/app/erp/po/[id]/page.tsx` | Refuses a leftover Pending approval or a Rejected PO. Without `viewPurchaseMoney` it prints with no rates, totals or amount in words. Letterhead, signatory and terms are the `erp.purchase.poCompany*`, `poSignatory*` and `poTerms` settings; `engines/po-print.ts` fills the terms and says the total in words, `po-print-data.ts` reads the supplier's and godown's address |
 | Share (pure) | `src/lib/erp/engines/po-share.ts` | `poRecipients`, `readShare`, `defaultPoMessage`, `itemsLine`, `withLink` |
 | Share | `src/lib/erp/po-share.ts` | `poShareSpecs` (the window, per row), `sharePo` (the action), `poShareToken`, `publicPoPdf`, `applyPoShareWatiEvent` |
 | PDF | `src/lib/erp/po-pdf.ts` | `renderPoPdf` — pdf-lib, the printed PO's figures |
@@ -126,7 +126,7 @@ A WhatsApp share goes through Wati only where `poWatiRoute` says so: the founder
 ## Permissions
 
 - **Module:** <ModuleRef k="erp.purchaseOrders" />. Receive goods also needs <ModuleRef k="erp.inward" /> (Goods in).
-- **Powers:** `viewPurchaseMoney` (New PO, Edit, print, share — Create PO on a requirement does not need it), `approvePurchaseOrder` (approve or send back a leftover Pending approval PO).
+- **Powers:** `viewPurchaseMoney` (New PO, Edit, share, and the money on a print — Create PO on a requirement does not need it), `approvePurchaseOrder` (approve or send back a leftover Pending approval PO).
 - Create PO on a requirement also checks the `purchaseOrders` screen; Link PO checks only that the requirement is visible to the person's department.
 
 ## Tests that pin this

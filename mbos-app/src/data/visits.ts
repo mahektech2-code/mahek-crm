@@ -583,3 +583,17 @@ export async function visitSendState(visitId: string): Promise<'sent' | 'waiting
   if (row.state === 'rejected' || row.state === 'failed' || row.state === 'blocked') return 'refused';
   return 'waiting';
 }
+
+/**
+ * When his last customer visit of a day ended — what the attendance fix shows
+ * his manager beside the finish time he asks for. Null when he checked out of
+ * no visit that day. `day` is an IST calendar date.
+ */
+export async function lastVisitEndedAt(userId: string, day: string): Promise<number | null> {
+  const start = Date.parse(day + 'T00:00:00+05:30');
+  const row = await one<{ at: number | null }>(
+    'SELECT MAX(checkOutAt) AS at FROM visits WHERE userId = ? AND checkOutAt >= ? AND checkOutAt < ?',
+    [userId, start, start + 86_400_000],
+  );
+  return row?.at ?? null;
+}

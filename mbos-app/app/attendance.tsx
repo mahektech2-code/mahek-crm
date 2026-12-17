@@ -1,64 +1,78 @@
 import React from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 
 import { AppFrame, BackLink, useCameFrom } from '../src/components/shell/AppFrame';
-import { Badge, ListCard, T } from '../src/components/ui/primitives';
+import { Card, T } from '../src/components/ui/primitives';
+import { BottomSheet } from '../src/components/ui/overlays';
+import { PillButton } from '../src/components/ui/v3';
+import { VoiceField } from '../src/components/ui/dictate';
+import { feedback } from '../src/components/ui/feedback';
 import { GLYPH, Glyph, type GlyphShape } from '../src/components/me/kit';
-import {
-  openSession,
-  recentDays,
-  requestRegularisation,
-  sessionsOf,
-  today as todayIso,
-  todayRow,
-  workedLabel,
-  workedMs,
-  type AttendanceDay,
-} from '../src/data/attendance';
-import { useTicker } from '../src/components/ui/use-ticker';
-import { PressableScale, Pulse, Stagger, Swap } from '../src/components/ui/motion';
-import { missedPunchOuts } from '../src/engines/punch-out';
+import { recentDays, requestRegularisation, today as todayIso, type AttendanceDay } from '../src/data/attendance';
+import { lastVisitEndedAt } from '../src/data/visits';
+import { cachedMyHr, loadMyHr } from '../src/data/my-hr';
 import { getConfig } from '../src/data/config';
 import { useStore } from '../src/state/store';
 import { useBoot } from '../src/state/boot';
 import { dmy, hhmm, monthName } from '../src/lib/format';
-import { color as C, weight, tabular, type BadgeTone } from '../src/theme/tokens';
+import { color as C, weight, tabular } from '../src/theme/tokens';
 
 /**
- * Attendance — what THIS HANDSET recorded, and the one way to argue with it.
+ * ATTENDANCE (HR redesign, Dec 2026) — the canvas's "Attendance + fix a punch":
+ * the month as a calendar of what this handset recorded, three counts above
+ * it, and a day with no punch-out fixed from a sheet that asks only what the
+ * manager needs — when he finished and why.
  *
- * The list is deliberately read-only. A day recorded wrong is a request to a
- * manager with a reason attached, never an edit made here: the whole point of
- * the record is that the person it describes cannot quietly change it.
+ * **IT IS STILL THE PHONE'S MEMORY.** `recentDays` is a local read and the
+ * server sends down only today's row, so a reinstalled handset holds nothing
+ * before it. A day with no row is drawn blank, never "absent", and the line
+ * under the calendar says the office keeps the full record.
  *
- * **IT IS A SLICE, AND THE SCREEN NOW SAYS SO.** `recentDays` is a purely
- * local read and the only attendance row the server ever sends down is
- * today's, so a reinstalled handset — which is what installing a new APK is —
- * rendered "Present 0 · of 0 working days" over an empty box. The record his
- * pay is read against told him he had never been present, with nothing saying
- * it was the phone's memory rather than his attendance. `days.length` is not
- * the working month and is no longer labelled as one; the empty case names
- * the office as the record.
- *
- * **THE CORRECTION IS ASKED ON THE ROW, and that is a fix rather than a
- * rearrangement.** One button at the foot of a thirty-day list raised the
- * request against `today.id` whichever day was wrong — so a man fixing last
- * Thursday typed his sentence and it was filed against today — and where he
- * had not checked in yet `today` was null and the sentence was thrown away
- * after the sheet had closed. A day carries its own id or it carries nothing.
- * `regularizationId` is what says one is already asked for, so the same
- * request cannot be filed five times.
+ * **NOTHING HERE EDITS A DAY.** A fix is an approval raised against that day's
+ * own id (`requestRegularisation`), with the finish time, the reason and the
+ * end of his last customer visit written into the one line his manager reads.
+ * `regularizationId` marks a day already asked about, so it is not asked twice.
  */
 
+const WEEK = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const REASONS = ['Phone was off', 'Forgot', 'No network', 'Something else'] as const;
 
+type Kind = 'present' | 'late' | 'leave' | 'fix' | 'asked' | 'off' | 'today' | 'none' | 'future';
 
-/** 5h 48m. Minutes are what the row stores; hours are what a person reads. */
-function hoursLabel(minutes: number | null): string {
-  if (minutes == null) return '';
-  return Math.floor(minutes / 60) + 'h ' + String(minutes % 60).padStart(2, '0') + 'm';
+function kindOf(d: AttendanceDay | undefined, iso: string, today: string): Kind {
+  if (iso === today) return 'today';
+  if (iso > today) return 'future';
+  if (!d) return new Date(iso + 'T00:00:00').getDay() === 0 ? 'off' : 'none';
+  if (d.checkInAt != null && d.checkOutAt == null) return d.regularizationId ? 'asked' : 'fix';
+  if (d.status === 'On Leave') return 'leave';
+  if (d.status === 'Weekly Off') return 'off';
+  if (d.status === 'Late') return 'late';
+  if (d.status === 'Present' || d.status === 'Half Day' || d.checkInAt != null) return 'present';
+  return 'none';
 }
+
+const CELL: Record<Kind, { bg: string; fg: string; border?: string }> = {
+  present: { bg: C.successBg, fg: C.success },
+  late: { bg: C.successBg, fg: C.warnInk },
+  leave: { bg: C.warnBg, fg: C.warnInk },
+  fix: { bg: C.surface, fg: C.danger, border: C.danger },
+  asked: { bg: C.warnBg, fg: C.warnInk, border: C.warnInk },
+  off: { bg: '#F7F9FC', fg: C.faint },
+  today: { bg: C.navy, fg: C.lime },
+  none: { bg: 'transparent', fg: C.muted },
+  future: { bg: 'transparent', fg: C.faint },
+};
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const isoOf = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
+/** Minutes after midnight IST of an instant. */
+const istMinutes = (ms: number) => {
+  const d = new Date(ms + 5.5 * 3600_000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+const clock = (min: number) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
 
 export default function AttendanceScreen() {
   const back = useCameFrom('more');
@@ -66,45 +80,56 @@ export default function AttendanceScreen() {
   const notify = useStore((s) => s.notify);
   const boot = useBoot();
   const userId = boot.session?.user.id ?? null;
+  const today = todayIso();
 
   const [days, setDays] = React.useState<AttendanceDay[]>([]);
-  const [today, setToday] = React.useState<AttendanceDay | null>(null);
-  /* Read, or still reading. An empty list and a list nobody has finished
-     fetching look identical and mean opposite things, and the terminal
-     sentence here is one about somebody's pay. */
   const [loaded, setLoaded] = React.useState(false);
   const [readFailed, setReadFailed] = React.useState(false);
-  const [windowDays, setWindowDays] = React.useState(30);
+  const [month, setMonth] = React.useState(today.slice(0, 7));
+  const [manager, setManager] = React.useState<string | null>(cachedMyHr()?.managerName ?? null);
+  const [fixing, setFixing] = React.useState<{ day: AttendanceDay; lastVisit: number | null } | null>(null);
 
   const load = React.useCallback(() => {
     if (!userId) return;
     void getConfig<number>('mbos.attendance.missedPunchOutWindowDays', 30)
-      /* One more row than the window, so a window longer than the old fixed
-         thirty is not silently cut short by the read under it. */
-      .then((w) => Promise.all([w, recentDays(userId, Math.max(30, w + 1)), todayRow(userId)]))
-      .then(([w, rows, t]) => {
-        setWindowDays(w);
+      /* Enough to page back a couple of months on a phone that has them. */
+      .then((w) => recentDays(userId, Math.max(93, w + 1)))
+      .then((rows) => {
         setDays(rows);
-        setToday(t);
         setReadFailed(false);
         setLoaded(true);
       })
       .catch(() => {
-        /* A spinner that never resolves reads as a broken handset. */
         setReadFailed(true);
         setLoaded(true);
       });
+    void loadMyHr().then((r) => {
+      if (r.me?.managerName !== undefined) setManager(r.me.managerName ?? null);
+    });
   }, [userId]);
-
   useFocusEffect(load);
 
-  /**
-   * Ask about ONE day, the one he pressed.
-   *
-   * A day already asked about answers in words rather than opening the sheet
-   * again: the approval is with his manager, and a second identical request
-   * is noise on the list they have to work through.
-   */
+  const byDay = React.useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
+  const [y, m] = month.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // Monday first
+  const cells: (string | null)[] = [...Array(lead).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => isoOf(y, m, i + 1))];
+  while (cells.length % 7) cells.push(null);
+
+  const inMonth = days.filter((d) => d.day.startsWith(month) && d.day <= today);
+  const kinds = inMonth.map((d) => kindOf(d, d.day, today));
+  const present = kinds.filter((k) => k === 'present' || k === 'late' || k === 'fix' || k === 'asked').length;
+  const late = kinds.filter((k) => k === 'late').length;
+  const toFix = kinds.filter((k) => k === 'fix').length;
+
+  const oldest = days.length ? days[days.length - 1].day.slice(0, 7) : month;
+  const canBack = month > oldest;
+  const canForward = month < today.slice(0, 7);
+  const shift = (by: number) => {
+    const d = new Date(y, m - 1 + by, 1);
+    setMonth(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`);
+  };
+
   const askCorrection = (d: AttendanceDay) => {
     if (d.regularizationId) {
       notify('You already asked your manager to fix ' + dmy(d.day) + '. Wait for their answer.', 'info');
@@ -112,19 +137,13 @@ export default function AttendanceScreen() {
     }
     askConfirm({
       title: 'Ask about ' + dmy(d.day) + '?',
-      body:
-        'Your manager sees ' +
-        dmy(d.day) +
-        ', what the app saved, and your reason. Nothing changes until they approve it.',
+      body: 'Your manager sees ' + dmy(d.day) + ', what the app saved, and your reason. Nothing changes until they approve it.',
       reasonLabel: 'What happened · needed',
       confirmLabel: 'Send to manager',
       tone: 'navy',
       placeholder: 'What happened that day',
       lead: { top: String(Number(d.day.slice(8, 10))), bottom: monthName(Number(d.day.slice(5, 7)) - 1).slice(0, 3) },
-      subtitle:
-        (d.checkInAt != null ? hhmm(d.checkInAt) : 'No punch-in') +
-        ' – ' +
-        (d.checkOutAt != null ? hhmm(d.checkOutAt) : 'no punch-out'),
+      subtitle: (d.checkInAt != null ? hhmm(d.checkInAt) : 'No punch-in') + ' – ' + (d.checkOutAt != null ? hhmm(d.checkOutAt) : 'no punch-out'),
       run: async (r) => {
         await requestRegularisation(d.id, r);
         load();
@@ -133,319 +152,264 @@ export default function AttendanceScreen() {
     });
   };
 
-  /* The clock ticks while he is on the road, so "so far" counts against now
-     rather than the last write — and it SUMS the sessions, because the day may
-     be two or three stretches with gaps that are not work.
-
-     Once a second WHILE A SESSION IS OPEN, and not at all otherwise: a closed
-     day is a finished number, and the ticker draws no timer when handed null.
-     It was a flat sixty seconds before, which is a counter that looks
-     identical to a frozen one for fifty-nine of them. */
-  const todaySessions = sessionsOf(today);
-  const running = openSession(todaySessions) != null;
-  const now = useTicker(running ? 1000 : null);
-  const workedSoFar = todaySessions.length ? workedMs(todaySessions, now) : null;
-
-  const present = days.filter((d) => d.status === 'Present').length;
-  const overrides = days.filter((d) => d.fieldVisitOverride === 1).length;
-  /* His own count of the habit his manager now sees as a column. Told to him
-     first, on his own screen, because a man who does not know the button is
-     there should find out from the app before he finds out from a review. */
-  const missed = missedPunchOuts(days, todayIso(), windowDays);
-
-  /* "of N working days" was a count of the days this phone happens to hold a
-     row for, so the ratio read N of N by construction and a fresh handset read
-     0 of 0. What these three actually describe is the phone's own memory, and
-     they say so. */
-  const stats: { l: string; v: string; s: string; long: string; icon: GlyphShape[]; tone?: 'amber' }[] = [
-    {
-      l: 'Present',
-      v: String(present),
-      s: 'Present · of ' + days.length + ' days on this phone',
-      long: 'Present, of ' + days.length + ' days on this phone',
-      icon: TICK,
-    },
-    { l: 'Away from base', v: String(overrides), s: 'Away from base · field visit', long: 'Away from base, field visit', icon: GLYPH.pin, tone: 'amber' },
-    {
-      l: 'No punch-out',
-      v: String(missed.missed),
-      s: missed.punched ? 'No punch-out · of ' + missed.punched + ', last ' + windowDays + ' d' : 'No punch-out · last ' + windowDays + ' d',
-      long: missed.punched
-        ? 'No punch-out, of ' + missed.punched + ' days, last ' + windowDays
-        : 'No punch-out, last ' + windowDays + ' days',
-      icon: CROSS,
-      tone: missed.missed ? 'amber' : undefined,
-    },
-  ];
+  const open = async (iso: string) => {
+    const d = byDay.get(iso);
+    const k = kindOf(d, iso, today);
+    if (k === 'future') return;
+    if (!d) {
+      notify('Nothing saved on this phone for ' + dmy(iso) + '. The office keeps your full record.', 'info');
+      return;
+    }
+    if (k === 'fix' && userId) {
+      setFixing({ day: d, lastVisit: await lastVisitEndedAt(userId, d.day).catch(() => null) });
+      return;
+    }
+    if (k === 'today') return;
+    askCorrection(d);
+  };
 
   return (
-    <AppFrame title="Attendance" activeTab={null} contentStyle={{ padding: 14, paddingBottom: 24, gap: 12 }}>
+    <AppFrame
+      title="Attendance"
+      activeTab={null}
+      onBack={back.go}
+      hero={<T style={{ fontSize: 12, color: C.lavenderMuted, marginTop: 2 }}>{monthName(m - 1)} · from your punches</T>}
+      contentStyle={{ padding: 16, paddingBottom: 28, gap: 14 }}>
       <BackLink label={back.label} onPress={back.go} />
 
-      <View style={{ backgroundColor: C.navy, borderRadius: 24, padding: 18 }}>
-        {/* Punched in, on a break, or not yet — three states of one day, and
-            the screen is often open on Home's way back from changing it. Keyed
-            on the state, never on the ticking figure, so the clock counting
-            does not re-settle the card every second. */}
-        <Swap id={today?.checkInAt == null ? 'out' : running ? 'on' : 'break'}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <T style={[{ flex: 1, fontSize: 13, color: C.onNavyMuted }, weight(700)]}>Today</T>
-            <View
-              style={{
-                minHeight: 28,
-                paddingVertical: 4,
-                paddingHorizontal: 10,
-                borderRadius: 14,
-                backgroundColor: today?.checkInAt != null ? C.limeOnNavy : C.navySoft,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-              }}>
-              {today?.checkInAt != null ? <Glyph shapes={TICK} size={13} color={C.lime} strokeWidth={2.2} /> : null}
-              <T style={[{ flexShrink: 1, fontSize: 12, color: today?.checkInAt != null ? C.lime : C.onNavyMuted }, weight(700)]}>
-                {today?.checkInAt != null ? 'Punched in ' + hhmm(today.checkInAt) : 'Not punched in'}
-              </T>
-            </View>
-          </View>
-          {workedSoFar != null ? (
-            <>
-              <T style={[{ fontSize: 34, lineHeight: 40, letterSpacing: -1, color: C.onNavy, marginTop: 8 }, weight(800), tabular]}>
-                {workedLabel(workedSoFar, running)}
-              </T>
-              <T style={{ marginTop: 4, fontSize: 12, color: C.onNavyMuted }}>so far</T>
-            </>
-          ) : (
-            <T style={{ fontSize: 15, lineHeight: 22, color: C.onNavyMuted, marginTop: 8 }}>Punch in from Home.</T>
-          )}
-        </Swap>
-
-        {/*
-          Each stretch of work, named. A day is not one check-in and one
-          check-out — there is lunch, and there are evening calls — and the
-          hours are the SUM of these, never the last time minus the first.
-        */}
-        {todaySessions.length > 0 ? (
-          <View style={{ marginTop: 14, gap: 8 }}>
-            {todaySessions.map((x, i) => {
-              const open = x.outAt == null;
-              return (
-                <Stagger key={i} index={i}>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 10,
-                      minHeight: 36,
-                      paddingHorizontal: 12,
-                      borderRadius: 18,
-                      backgroundColor: open ? 'rgba(198,255,52,0.12)' : 'rgba(255,255,255,0.06)',
-                    }}>
-                    <View
-                      style={{
-                        width: 22,
-                        height: 22,
-                        borderRadius: 11,
-                        backgroundColor: open ? C.lime : 'rgba(255,255,255,0.12)',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}>
-                      <T style={[{ fontSize: 11, color: open ? C.navy : C.onNavy }, weight(800)]}>{i + 1}</T>
-                    </View>
-                    <T style={{ flex: 1, fontSize: 12, color: open ? C.lime : C.onNavyMuted }}>{'Check-in ' + (i + 1)}</T>
-                    {/* The open stretch breathes: it is the one line on this
-                        screen that is still being written. */}
-                    <Pulse active={open}>
-                      <T style={[{ fontSize: 14, color: open ? C.lime : C.onNavy }, weight(700), tabular]}>
-                        {hhmm(x.inAt) + ' – ' + (open ? 'still on' : hhmm(x.outAt))}
-                      </T>
-                    </Pulse>
-                  </View>
-                </Stagger>
-              );
-            })}
-          </View>
-        ) : null}
-      </View>
-
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        {stats.map((x) => (
-          <View
-            key={x.l}
-            accessible
-            accessibilityLabel={x.v + ' ' + x.long}
-            style={{ flex: 1, minWidth: 0, backgroundColor: C.surface, borderRadius: 18, padding: 12 }}>
-            <Glyph shapes={x.icon} size={18} color={x.l === 'Present' ? C.success : C.warnInk} />
-            <T
-              style={[
-                { fontSize: 22, lineHeight: 28, marginTop: 6, color: x.tone === 'amber' ? C.warnInk : C.ink },
-                weight(800),
-                tabular,
-              ]}>
-              {x.v}
-            </T>
-            <T style={{ marginTop: 4, fontSize: 11, lineHeight: 15, color: C.muted }}>{x.s}</T>
-          </View>
-        ))}
+        <Stat n={present} label="Present" color={C.success} />
+        <Stat n={late} label="Late" color={C.warnInk} />
+        <Stat n={toFix} label="To fix" color={C.danger} />
       </View>
 
-      {missed.missed ? (
-        <View
-          accessible
-          accessibilityLabel={
-            (missed.missed === 1 ? 'One day was' : missed.missed + ' days were') +
-            ' closed by the system because you did not punch out. Your manager has to fix each one. Punch out from Home at the end of the day.'
-          }
-          style={{ backgroundColor: C.warnBg, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 10 }}>
-          <Glyph shapes={GLYPH.alert} size={18} color={C.warnInk} />
-          <T style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.warnInk }}>
-            {(missed.missed === 1 ? '1 day' : missed.missed + ' days') +
-              ' closed by the system — no punch-out. Your manager must fix each. Punch out from Today at day end.'}
+      <Card style={{ borderRadius: 20, paddingVertical: 14, paddingHorizontal: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+          <MonthArrow dir="back" on={canBack} onPress={() => shift(-1)} />
+          <T style={[{ flex: 1, textAlign: 'center', fontSize: 15, color: C.ink }, weight(700)]}>{monthName(m - 1) + ' ' + y}</T>
+          <MonthArrow dir="forward" on={canForward} onPress={() => shift(1)} />
+        </View>
+        <View style={{ flexDirection: 'row', marginBottom: 6 }}>
+          {WEEK.map((w, i) => (
+            <T key={i} style={[{ flex: 1, textAlign: 'center', fontSize: 11, color: C.faint }, weight(600)]}>
+              {w}
+            </T>
+          ))}
+        </View>
+        <View style={{ gap: 4 }}>
+          {Array.from({ length: cells.length / 7 }, (_, r) => (
+            <View key={r} style={{ flexDirection: 'row', gap: 4 }}>
+              {cells.slice(r * 7, r * 7 + 7).map((iso, c) => {
+                if (!iso) return <View key={c} style={{ flex: 1, height: 38 }} />;
+                const k = kindOf(byDay.get(iso), iso, today);
+                const s = CELL[k];
+                const n = Number(iso.slice(8, 10));
+                return (
+                  <Pressable
+                    key={iso}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${DAY_NAMES[new Date(iso + 'T00:00:00').getDay()]} ${dmy(iso)}, ${LABEL[k]}`}
+                    onPress={() => void open(iso)}
+                    style={({ pressed }) => ({
+                      flex: 1,
+                      height: 38,
+                      borderRadius: 12,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: s.bg,
+                      borderWidth: s.border ? 2 : 0,
+                      borderColor: s.border,
+                      opacity: pressed ? 0.7 : 1,
+                    })}>
+                    <T style={[{ fontSize: 13, color: s.fg }, weight(600), tabular]}>{n}</T>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      </Card>
+
+      {!loaded ? (
+        <T s="small" style={{ color: C.muted, paddingHorizontal: 4 }}>Loading…</T>
+      ) : readFailed ? (
+        <T s="small" style={{ color: C.ink, paddingHorizontal: 4 }}>Could not load. Open this screen again.</T>
+      ) : null}
+
+      {toFix ? (
+        <View style={{ backgroundColor: C.dangerBg, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 10 }}>
+          <Glyph shapes={GLYPH.alert} size={18} color={C.danger} />
+          <T style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.ink }}>
+            {(toFix === 1 ? '1 day has' : toFix + ' days have') + ' no punch out. Tap the red day to tell ' + (manager ? manager.split(' ')[0] : 'your manager') + ' when you finished.'}
           </T>
         </View>
       ) : null}
 
-      <T style={[{ fontSize: 17, lineHeight: 22, color: C.ink, paddingTop: 6, paddingHorizontal: 6 }, weight(800)]}>
-        Days saved on this phone
-      </T>
-
-      <ListCard style={{ borderRadius: 22 }}>
-        {!loaded ? (
-          <View style={{ paddingHorizontal: 16, paddingVertical: 20 }}>
-            <T s="small" style={{ color: C.muted }}>
-              Loading…
-            </T>
-          </View>
-        ) : readFailed ? (
-          <View style={{ paddingHorizontal: 16, paddingVertical: 20 }}>
-            <T s="small" style={{ color: C.ink }}>
-              Could not load. Open this screen again.
-            </T>
-          </View>
-        ) : days.length === 0 ? (
-          /* A bordered box with nothing in it was the whole of this case, on
-             the screen a salesman opens to check his own pay. */
-          <View style={{ paddingHorizontal: 16, paddingVertical: 20 }}>
-            <T style={[{ fontSize: 16, lineHeight: 22, color: C.ink }, weight(600)]}>
-              Nothing saved on this phone yet
-            </T>
-            <T s="small" style={{ color: C.muted, marginTop: 4 }}>
-              This list shows only what this phone saved. A new or reset phone starts empty. This is
-              not your full attendance. The office keeps that, and your pay is based on it. Ask your
-              manager if a day is missing.
-            </T>
-          </View>
-        ) : null}
-        {days.map((d, i) => {
-          /* A day punched in to and never out of has NO status — the verdict
-             is written by the punch-out, and there was none — so it fell
-             through to "Absent" on a day he plainly worked. It is its own
-             answer, and today's open session is not one of them. */
-          const noPunchOut = d.checkInAt != null && d.checkOutAt == null && d.day < todayIso();
-          const state = d.status ?? (noPunchOut ? 'No punch-out' : 'Absent');
-          const isPresent = state === 'Present' || state === 'Half Day' || noPunchOut;
-          /* An override is not lateness — it is a day that started away from
-             base, which is what a field salesman's day usually is. */
-          const flagged = d.fieldVisitOverride === 1;
-          const tone: BadgeTone = noPunchOut
-            ? 'amber'
-            : isPresent
-            ? flagged
-              ? 'amber'
-              : 'success'
-            : state === 'On Leave'
-              ? 'teal'
-              : 'neutral';
-          const asked = d.regularizationId != null;
-          const badgeWord = noPunchOut ? 'No punch-out' : flagged && isPresent ? 'Field' : state;
-          const [, mm, dd] = d.day.split('-').map(Number);
-          const sessions = sessionsOf(d).length;
-          return (
-            /* The ASK is on the row, because the row is the only thing that
-               knows which day it is. */
-            <Stagger key={d.id} index={i}>
-              <PressableScale
-                scaleTo={0.99}
-                accessibilityRole="button"
-                accessibilityLabel={'Ask about ' + dmy(d.day) + ', ' + badgeWord}
-                accessibilityHint={
-                  asked ? 'You already asked your manager to fix this day' : 'Ask your manager to fix this day'
-                }
-                onPress={() => askCorrection(d)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  minHeight: 60,
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
-                  borderTopWidth: i ? 1 : 0,
-                  borderTopColor: C.hairline,
-                }}>
-                <View style={{ width: 44, alignItems: 'center' }}>
-                  <T style={[{ fontSize: 17, lineHeight: 21, color: C.ink }, weight(800), tabular]}>{dd}</T>
-                  <T style={{ marginTop: 4, fontSize: 11, lineHeight: 14, color: C.muted }}>
-                    {MONTH_SHORT[mm - 1] + ' · ' + DAY_NAMES[new Date(d.day + 'T00:00:00').getDay()]}
-                  </T>
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <T style={[{ fontSize: 15, lineHeight: 20, color: isPresent ? C.ink : C.faint }, weight(600), tabular]}>
-                    {isPresent ? hhmm(d.checkInAt) + ' – ' + (noPunchOut ? 'no punch-out' : hhmm(d.checkOutAt)) : '—'}
-                  </T>
-                  {/* No hours on a day nobody closed: there is no end to count to,
-                      and the line below says why. */}
-                  {noPunchOut ? null : (
-                    <T style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>
-                      {isPresent
-                        ? hoursLabel(d.workedMinutes) + (sessions > 1 ? ` · punched in ${sessions} times` : '')
-                        : state}
-                    </T>
-                  )}
-                  {/* Said in words rather than left as "09:12 – —", which reads as
-                      a time nobody filled in rather than a punch-out that never
-                      happened. Not today's open session: that is still running.
-                      Once a fix is asked the line says so instead. */}
-                  {noPunchOut && !asked ? (
-                    <T style={{ fontSize: 12, lineHeight: 16, color: C.warnInk, marginTop: 1 }}>
-                      Closed by the system · tap to ask a fix
-                    </T>
-                  ) : null}
-                  {asked ? (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 }}>
-                      <Glyph shapes={GLYPH.clock} size={12} color={C.warnInk} strokeWidth={2.2} />
-                      <T style={{ flex: 1, fontSize: 12, lineHeight: 16, color: C.warnInk }}>
-                        {noPunchOut ? 'Closed by system · fix asked, waiting for manager' : 'Fix asked. Waiting for your manager.'}
-                      </T>
-                    </View>
-                  ) : null}
-                </View>
-                {tone === 'amber' && badgeWord === 'Field' ? (
-                  <View style={{ minHeight: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: C.warnBg, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Glyph shapes={[GLYPH.pin[0]]} size={12} color={C.warnInk} strokeWidth={2.4} />
-                    <T style={[{ flexShrink: 1, fontSize: 12, color: C.warnInk }, weight(700)]}>Field</T>
-                  </View>
-                ) : (
-                  <Badge tone={tone}>{badgeWord}</Badge>
-                )}
-              </PressableScale>
-            </Stagger>
-          );
-        })}
-      </ListCard>
-
-      <View
-        accessible
-        accessibilityLabel="A day recorded wrong? Tap it and ask your manager to correct that day. Nothing here can be edited — the record is only worth something because the person it describes cannot change it."
-        style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 6 }}>
+      <View accessible style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 4 }}>
         <Glyph shapes={LOCK} size={16} color={C.muted} />
         <T style={{ flex: 1, fontSize: 12, lineHeight: 17, color: C.muted }}>
-          Wrong day? Tap it to ask your manager. Nothing here can be edited — the record counts because you cannot change it.
+          Days this phone saved. The office keeps your full record and pays from it. A day wrong? Tap it to ask your manager — nothing here can be edited.
         </T>
       </View>
+
+      <BottomSheet open={fixing != null} onClose={() => setFixing(null)}>
+        {fixing ? (
+          <FixSheet
+            key={fixing.day.id}
+            day={fixing.day}
+            lastVisit={fixing.lastVisit}
+            manager={manager}
+            onSent={() => {
+              setFixing(null);
+              load();
+            }}
+          />
+        ) : null}
+      </BottomSheet>
     </AppFrame>
   );
 }
 
-const TICK: GlyphShape[] = [{ p: 'M5 12l5 5 9-10' }];
-const CROSS: GlyphShape[] = [{ c: [12, 12, 8] }, { p: 'M9 9l6 6M15 9l-6 6' }];
+const LABEL: Record<Kind, string> = {
+  present: 'present',
+  late: 'late',
+  leave: 'on leave',
+  fix: 'no punch out, tap to fix',
+  asked: 'fix asked, waiting for your manager',
+  off: 'off',
+  today: 'today',
+  none: 'nothing saved on this phone',
+  future: 'not yet',
+};
+
+function Stat({ n, label, color }: { n: number; label: string; color: string }) {
+  return (
+    <View accessible accessibilityLabel={`${n} ${label}`} style={{ flex: 1, backgroundColor: C.surface, borderRadius: 16, padding: 12 }}>
+      <T style={[{ fontSize: 22, lineHeight: 28, color }, weight(600), tabular]}>{n}</T>
+      <T style={{ fontSize: 12, color: C.muted }}>{label}</T>
+    </View>
+  );
+}
+
+function MonthArrow({ dir, on, onPress }: { dir: 'back' | 'forward'; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={dir === 'back' ? 'Previous month' : 'Next month'}
+      accessibilityState={{ disabled: !on }}
+      disabled={!on}
+      onPress={onPress}
+      hitSlop={8}
+      style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: C.wash, opacity: on ? 1 : 0.35 }}>
+      <Glyph shapes={[{ p: dir === 'back' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7' }]} size={18} color={C.ink} strokeWidth={2.4} />
+    </Pressable>
+  );
+}
+
+/**
+ * Fix a day with no punch out: when he finished, why, and — from his own
+ * visits — when his last customer visit ended. All three go into the reason
+ * his manager reads, so "that will be shown to Santosh" is true.
+ */
+function FixSheet({ day, lastVisit, manager, onSent }: { day: AttendanceDay; lastVisit: number | null; manager: string | null; onSent: () => void }) {
+  const notify = useStore((s) => s.notify);
+  const inMin = day.checkInAt != null ? istMinutes(day.checkInAt) : 9 * 60;
+  const visitMin = lastVisit != null ? istMinutes(lastVisit) : null;
+  /* Start from the last visit, rounded up to five minutes; else 18:30. Never
+     before the punch in. */
+  const start = Math.max(inMin + 5, visitMin != null ? Math.ceil(visitMin / 5) * 5 : 18 * 60 + 30);
+  const [finish, setFinish] = React.useState(Math.min(start, 23 * 60 + 55));
+  const [reason, setReason] = React.useState<(typeof REASONS)[number] | null>(null);
+  const [other, setOther] = React.useState('');
+  const [sending, setSending] = React.useState(false);
+  const who = manager ? manager.split(' ')[0] : 'your manager';
+  const weekday = DAY_NAMES[new Date(day.day + 'T00:00:00').getDay()];
+
+  const send = async () => {
+    if (sending) return;
+    if (!reason) {
+      feedback('warning');
+      return notify('Choose what happened.', 'error');
+    }
+    if (reason === 'Something else' && !other.trim()) {
+      feedback('warning');
+      return notify('Say what happened.', 'error');
+    }
+    setSending(true);
+    try {
+      const text = [
+        'Finished at ' + clock(finish),
+        reason === 'Something else' ? other.trim() : reason + (other.trim() ? ' — ' + other.trim() : ''),
+        visitMin != null ? 'last customer visit ended ' + clock(visitMin) : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      await requestRegularisation(day.id, text);
+      notify('Sent to ' + who + ' · ' + dmy(day.day) + ' · nothing changes until they approve');
+      onSent();
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const step = (by: number) => setFinish((f) => Math.min(23 * 60 + 55, Math.max(inMin + 5, f + by)));
+
+  return (
+    <View style={{ paddingHorizontal: 18, paddingBottom: 24, paddingTop: 4 }}>
+      <T style={[{ fontSize: 19, lineHeight: 25, color: C.ink }, weight(700)]}>{`${weekday} ${dmy(day.day)} — no punch out`}</T>
+      <T style={{ fontSize: 14, color: C.muted, marginTop: 2 }}>
+        {day.checkInAt != null ? 'You punched in at ' + hhmm(day.checkInAt) + '.' : 'No punch in was saved.'}
+      </T>
+
+      <T style={[{ fontSize: 13, color: C.ink, marginTop: 16, marginBottom: 8 }, weight(700)]}>When did you finish?</T>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, height: 64, borderRadius: 16, backgroundColor: '#F7F9FC', borderWidth: 1.5, borderColor: C.navy }}>
+        <StepButton label="−" a11y="Five minutes earlier" onPress={() => step(-5)} />
+        <T style={[{ fontSize: 28, color: C.ink, minWidth: 96, textAlign: 'center' }, weight(600), tabular]}>{clock(finish)}</T>
+        <StepButton label="+" a11y="Five minutes later" onPress={() => step(5)} />
+      </View>
+
+      <T style={[{ fontSize: 13, color: C.ink, marginTop: 16, marginBottom: 8 }, weight(700)]}>What happened?</T>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {REASONS.map((r) => {
+          const on = r === reason;
+          return (
+            <Pressable
+              key={r}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              onPress={() => setReason(r)}
+              style={{ height: 40, paddingHorizontal: 14, borderRadius: 20, justifyContent: 'center', borderWidth: 1, borderColor: on ? C.navy : C.hairline, backgroundColor: on ? C.navy : C.surface }}>
+              <T style={[{ fontSize: 14, color: on ? C.lime : C.ink }, weight(600)]}>{r}</T>
+            </Pressable>
+          );
+        })}
+      </View>
+      {reason === 'Something else' ? (
+        <View style={{ marginTop: 10 }}>
+          <VoiceField value={other} onChangeText={setOther} placeholder="What happened" />
+        </View>
+      ) : null}
+
+      <T style={{ fontSize: 12.5, lineHeight: 18, color: C.muted, marginTop: 14, marginBottom: 12 }}>
+        {visitMin != null
+          ? `Your last customer visit ended ${clock(visitMin)} — that will be shown to ${who}.`
+          : `${who[0].toUpperCase() + who.slice(1)} sees the time you give and why. Nothing changes until they approve it.`}
+      </T>
+      <PillButton label={sending ? 'Sending…' : 'Send to ' + who} variant="navyLime" height={56} block onPress={send} disabled={sending} />
+    </View>
+  );
+}
+
+function StepButton({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      onPress={onPress}
+      style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, backgroundColor: pressed ? C.wash : C.surface, alignItems: 'center', justifyContent: 'center' })}>
+      <T style={[{ fontSize: 20, color: C.ink }, weight(700)]}>{label}</T>
+    </Pressable>
+  );
+}
+
 const LOCK: GlyphShape[] = [{ r: [5, 11, 14, 10, 2] }, { p: 'M8 11V8a4 4 0 0 1 8 0v3' }];
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
