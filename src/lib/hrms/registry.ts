@@ -145,6 +145,7 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("payroll", "Salaries", "Salaries by month. Everyone sees their own payslips once paid."),
           t("expenses", "Expenses", "Claims and payments, with the month’s balance."),
           t("advances", "Advances", "Salary advances, and how much is still to be recovered."),
+          t("advanceRequests", "Advance requests", "Ask for a salary advance, and follow it: HR verifies, management approves, accounts pays."),
         ],
       }),
       /* The HR team keeps the expense policy here — the same policies, editor
@@ -177,6 +178,7 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("employees", "Directory", "Everyone, by status. Your own record is your profile."),
           t("idCards", "ID cards", "Every person’s ID card.", "list", hr("hr")),
           t("timings", "Working hours", "Each person’s start and finish time for every day of the week.", "list", hr("hr", "timings")),
+          t("exits", "Exits", "Leavers: notice, clearance and the full and final. HR prepares it, accounts pays it.", "list", hr("hr", "pay")),
         ],
       }),
       /* Its own screen, not a tab of People: moving a reporting line moves

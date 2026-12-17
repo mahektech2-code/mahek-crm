@@ -159,7 +159,12 @@ async function raisedBy(leadId: string, by: U, how: "desk" | "handset", level: L
 
 const convert = (customerId: string) =>
   convertLeadToProspect({ customerId, reasonCode: "regular_requirement", customerType: "manufacturer", gstin: "27ABCDE1234F1Z5", nextAction: "Call back with the price list", nextActionDate: NEXT_STEP_DAY });
-const verify = (customerId: string) =>
+/* The GST number is checked before a shop lead is verified. */
+const verify = async (customerId: string) => {
+  await db.update(customers).set({ gstVerified: true }).where(eq(customers.id, customerId));
+  return verifyUnchecked(customerId);
+};
+const verifyUnchecked = (customerId: string) =>
   verifyProspect({ customerId, outcome: "verified", answers: { current_product: "Asian Paints PU" }, corrections: [] });
 
 const asTele = () => { setTestWorkspace(null); setTestUser(tele); };

@@ -1749,13 +1749,13 @@ export async function recordLeadValidationCall(
          request that did not come through a form must not be able to say Yes to
          two next stages and leave the server to guess which. Checked before
          anything is written, so a refusal costs nothing. */
-      /* A shop lead may be ready for several things at once, and readiness does
-         not move it: verified is Qualified, and what happens next is chosen there. */
-      if (lead.leadSalesType !== "direct" && lead.leadSalesType !== "third_party") {
-        const reading = readReadiness(c.answers);
-        if (!reading.ok) return err(reading.error, "validation");
-        readinessChoice = reading.choice;
-      }
+      /* A shop lead may be ready for several things at once (the verification
+         page asks all three), so several is not a refusal there: it simply names
+         no single next stage and the lead stays Qualified. One answer still moves
+         it, as it always has. */
+      const reading = readReadiness(c.answers);
+      if (reading.ok) readinessChoice = reading.choice;
+      else if (lead.leadSalesType !== "direct" && lead.leadSalesType !== "third_party") return err(reading.error, "validation");
     }
 
     /* Only the DECLARED questions are stored — seventeen now, across four

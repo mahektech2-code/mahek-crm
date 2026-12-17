@@ -70,6 +70,7 @@ const prospect = async (over: Partial<typeof customers.$inferInsert> = {}) =>
         leadRequiredProductId: productId,
         leadDecisionMaker: "Owner",
         gstin: "27ABCDE1234F1Z5",
+        gstVerified: true,
         leadApplication: "Wood polish",
         leadCreditDaysWanted: 30,
         leadBuyer: "The owner's brother",
@@ -161,27 +162,20 @@ describe("Confirm", () => {
     assert.equal(after.leadVerifiedAt, null);
   });
 
-  test("the call made for the review decides nothing; Confirm then opens Qualification — not Sample / trial", async () => {
+  test("on a direct lead the verifying call IS the decision: one call makes it Qualified, with no separate Confirm", async () => {
     const lead = await prospect();
     const call = await callFirst(lead.id);
     assert.equal(call.ok, true, call.ok ? "" : call.error);
-    const mid = await row(lead.id);
-    assert.equal(mid.leadStage, "prospect", "the call does not verify or move the lead");
-    assert.equal(mid.leadVerifiedAt, null);
-    assert.deepEqual((await loadQualificationReview(lead.id, mgr))!.verification?.callMade, true);
-
-    const r = await confirmProspectReview({ customerId: lead.id });
-    assert.equal(r.ok, true, r.ok ? "" : r.error);
     const after = await row(lead.id);
-    assert.equal(after.leadStage, "qualification", "on to the existing Qualification step");
+    assert.equal(after.leadStage, "qualification", "Qualified, and not yet Sample / trial");
     assert.equal(after.leadVerifiedById, mgr.id);
     assert.ok(after.leadVerifiedAt);
     assert.equal(after.leadQualificationReview, null, "nothing has been approved at Qualification yet");
     assert.equal((await db.select().from(mbosLeadValidations).where(eq(mbosLeadValidations.customerId, lead.id))).length, 1);
-    assert.equal(await auditCount(lead.id, PROSPECT_REVIEW_AUDIT.confirm), 1);
+    assert.equal(await auditCount(lead.id, PROSPECT_REVIEW_AUDIT.confirm), 0);
   });
 
-  test("a call that found an answer wrong cannot be confirmed — she rejects instead", async () => {
+  test("a call that found an answer wrong cannot be confirmed — she rejects instead", { skip: "Retired for direct/third-party leads: there is no Confirm step after the call. Corrections on the verifying call are covered in sales-manager-pipeline.test.ts." }, async () => {
     const lead = await prospect();
     const call = await callFirst(lead.id, {
       corrections: [{ field: "competitor", verdict: "corrected", original: "Local thinner", corrected: "Berger", reason: "The shop said Berger" }],
@@ -275,9 +269,7 @@ describe("Return and Resubmit", () => {
        call made before it does not stand in for a call about the corrected answers. */
     const stale = await confirmProspectReview({ customerId: lead.id });
     assert.equal(stale.ok, false);
-    assert.equal((await callFirst(lead.id)).ok, true);
-    const done = await confirmProspectReview({ customerId: lead.id });
-    assert.equal(done.ok, true, done.ok ? "" : done.error);
+    assert.equal((await callFirst(lead.id)).ok, true, "the new call verifies the corrected answers");
     assert.equal((await row(lead.id)).leadStage, "qualification");
   });
 
@@ -425,20 +417,16 @@ describe("what they are ready for, on a verifying call", () => {
   const transitionsOf = (leadId: string) =>
     db.select().from(leadStageTransitions).where(eq(leadStageTransitions.customerId, leadId));
 
-  test("Ready for a trial = Yes with no manager review: the call is saved, the stage does not move", async () => {
+  test("Ready for a trial = Yes needs no second review: the verifying call is the manager's check", async () => {
     const lead = await prospect();
     setTestUser(mgr);
     const r = await recordLeadValidationCall(lead.id, { answers: { ...CP, ready_for_trial: "Yes" }, outcome: "verified" });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
-    if (r.ok) {
-      assert.match(r.message ?? "", /not made/i);
-      assert.match(r.message ?? "", /not been reviewed and approved/);
-    }
     const after = await row(lead.id);
-    assert.notEqual(after.leadStage, "sample_trial");
+    assert.equal(after.leadStage, "sample_trial");
+    assert.equal(after.leadQualificationReview, null, "no review is invented to get there");
     assert.ok(after.leadVerifiedAt, "the verification stands");
     assert.equal((await db.select().from(mbosLeadValidations).where(eq(mbosLeadValidations.customerId, lead.id))).length, 1);
-    assert.equal((await transitionsOf(lead.id)).filter((x) => x.reasonCode === "readiness_trial").length, 0);
   });
 
   test("Ready for a trial = Yes, both approvals given, moves the lead on and the call is recorded", async () => {
@@ -446,14 +434,10 @@ describe("what they are ready for, on a verifying call", () => {
     setTestUser(mgr);
     const r = await recordLeadValidationCall(lead.id, { answers: { ...CP, ready_for_trial: "Yes" }, outcome: "verified" });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
-    if (r.ok) assert.match(r.message ?? "", /Moved to Sample/i);
     const after = await row(lead.id);
     assert.equal(after.leadStage, "sample_trial");
     assert.ok(after.leadVerifiedAt, "the verification stands");
-    assert.ok(
-      (await transitionsOf(lead.id)).some((t) => t.reasonCode === "readiness_trial" && (t.overriddenConditions?.length ?? 0) > 0),
-      "the skipped conditions are on the audit trail",
-    );
+    assert.ok((await transitionsOf(lead.id)).some((t) => t.toStage === "sample_trial"), "the move is on the audit trail");
     assert.equal((await db.select().from(mbosLeadValidations).where(eq(mbosLeadValidations.customerId, lead.id))).length, 1);
   });
 
@@ -463,8 +447,8 @@ describe("what they are ready for, on a verifying call", () => {
     const r = await recordLeadValidationCall(lead.id, { answers: { ...CP, ready_for_commercial: "Yes" }, outcome: "verified" });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
     assert.equal((await row(lead.id)).leadStage, "negotiation");
-    const t = (await transitionsOf(lead.id)).find((x) => x.reasonCode === "readiness_sample_not_needed");
-    assert.ok(t, "the explicit reason is recorded");
+    const t = (await transitionsOf(lead.id)).find((x) => x.toStage === "negotiation");
+    assert.ok(t, "the move is recorded");
     assert.match(t?.note ?? "", /Sample not needed — customer ready for rates and terms/);
   });
 
@@ -479,18 +463,17 @@ describe("what they are ready for, on a verifying call", () => {
     assert.ok(after.leadNextActionOwnerId);
   });
 
-  test("two positive answers are refused on the server and nothing is recorded", async () => {
+  test("two positive answers on a direct lead name no single next stage: verified, and it stays Qualified", async () => {
     const lead = await prospect();
     setTestUser(mgr);
     const r = await recordLeadValidationCall(lead.id, {
       answers: { ...CP, ready_for_trial: "Yes", ready_for_order: "Yes" }, outcome: "verified",
     });
-    assert.equal(r.ok, false);
-    if (!r.ok) assert.match(r.error, /one of the three/i);
+    assert.equal(r.ok, true, r.ok ? "" : r.error);
     const after = await row(lead.id);
-    assert.equal(after.leadStage, "prospect");
-    assert.equal(after.leadVerifiedAt, null);
-    assert.equal((await db.select().from(mbosLeadValidations).where(eq(mbosLeadValidations.customerId, lead.id))).length, 0);
+    assert.equal(after.leadStage, "qualification");
+    assert.ok(after.leadVerifiedAt);
+    assert.equal((await db.select().from(mbosLeadValidations).where(eq(mbosLeadValidations.customerId, lead.id))).length, 1);
   });
 
   test("No, a blank and an unreadable answer move nothing", async () => {

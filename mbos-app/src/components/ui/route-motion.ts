@@ -42,6 +42,8 @@ export const ROUTE_MOTION: Record<string, ScreenMotion> = {
   holidays: 'deeper',
   'home-pin': 'deeper',
   salary: 'deeper',
+  advance: 'deeper',
+  'my-record': 'deeper',
   expenses: 'deeper',
   travel: 'deeper',
   performance: 'deeper',

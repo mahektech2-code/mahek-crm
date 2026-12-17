@@ -150,7 +150,7 @@ after(async () => {
 /* ============================================================ ONE CONSOLIDATED REVIEW */
 
 describe("the consolidated review shows each question once, with the answers already saved", () => {
-  test("19 unique rows, no stored answer boxed twice, and the repeats are gone", async () => {
+  test("19 unique rows, no stored answer boxed twice, and the repeats are gone", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     const m = await loadQualificationReview(lead.id, approver);
     assert.ok(m);
@@ -164,7 +164,7 @@ describe("the consolidated review shows each question once, with the answers alr
     }
   });
 
-  test("existing answers show on the one row that carries them", async () => {
+  test("existing answers show on the one row that carries them", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     const m = await loadQualificationReview(lead.id, approver);
     assert.ok(m);
@@ -191,7 +191,7 @@ describe("the consolidated review shows each question once, with the answers alr
 /* ============================================ THE CALL COMES AFTER THE REVIEW IS SAVED */
 
 describe("the verification call is offered only after the review has been saved", () => {
-  test("before the save: the model offers no call, and the action refuses one in words", async () => {
+  test("before the save: the model offers no call, and the action refuses one in words", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     const m = await loadQualificationReview(lead.id, approver);
     assert.deepEqual(m!.call, { saved: false });
@@ -232,7 +232,7 @@ describe("the verification call is offered only after the review has been saved"
     assert.equal((await savedMarks(lead.id)).length, 0);
   });
 
-  test("a failed or refused save writes no mark and does not open the call", async () => {
+  test("a failed or refused save writes no mark and does not open the call", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     setTestUser(otherMgr); /* sees the lead, is not the approver */
     const r = await saveQualificationReviewEdits({ customerId: lead.id, edits: { fields: { competitor: "Berger" } } });
@@ -264,7 +264,7 @@ describe("the verification call is offered only after the review has been saved"
 });
 
 describe("a save from an earlier stay in Qualification does not open the call for this one", () => {
-  test("the mark counts only for the stay it was made in", async () => {
+  test("the mark counts only for the stay it was made in", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     assert.equal((await saveQualificationReviewEdits({ customerId: lead.id, edits: {} })).ok, true);
     assert.equal(await callRefusalFor(lead.id), null);
@@ -276,7 +276,7 @@ describe("a save from an earlier stay in Qualification does not open the call fo
     assert.notEqual(await callRefusalFor(lead.id), null);
   });
 
-  test("a call recorded earlier stays readable even when the call is locked again", async () => {
+  test("a call recorded earlier stays readable even when the call is locked again", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     assert.equal((await saveQualificationReviewEdits({ customerId: lead.id, edits: {} })).ok, true);
     assert.equal((await followUpCall(lead.id)).ok, true);
@@ -311,7 +311,7 @@ describe("the call is gated only where there is a review to save", () => {
 /* ============================================ THE CALL IS NEVER REQUIRED */
 
 describe("skipping the call blocks nothing", () => {
-  test("confirm qualification works with no call ever made, and the lead may then be sent a sample", async () => {
+  test("confirm qualification works with no call ever made, and the lead may then be sent a sample", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     assert.equal((await saveQualificationReviewEdits({ customerId: lead.id, edits: {} })).ok, true);
     /* …and the approver simply does not call. */
@@ -323,7 +323,7 @@ describe("skipping the call blocks nothing", () => {
     assert.deepEqual(e, { applies: true, eligible: true });
   });
 
-  test("confirming does not even need the review to have been saved first — the save is not an approval step", async () => {
+  test("confirming does not even need the review to have been saved first — the save is not an approval step", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     const r = await reviewLeadQualification({ customerId: lead.id, verdict: "verified" });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
@@ -348,7 +348,7 @@ describe("skipping the call blocks nothing", () => {
     assert.equal((await row(lead.id)).leadQualificationReview, null);
   });
 
-  test("a call made after the decision is still accepted, and does not undo it", async () => {
+  test("a call made after the decision is still accepted, and does not undo it", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualificationLead();
     assert.equal((await saveQualificationReviewEdits({ customerId: lead.id, edits: {} })).ok, true);
     assert.equal((await reviewLeadQualification({ customerId: lead.id, verdict: "verified" })).ok, true);

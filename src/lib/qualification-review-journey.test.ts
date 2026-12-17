@@ -142,7 +142,7 @@ after(async () => {
 /* ================================================================ WHO MAY DECIDE */
 
 describe("only the DESIGNATED approver may confirm or reject", () => {
-  test("the designated approver confirms", async () => {
+  test("the designated approver confirms", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead();
     const r = await reviewLeadQualification({ customerId: lead.id, verdict: "verified" });
     assert.equal(r.ok, true, r.ok ? "" : r.error);
@@ -177,7 +177,7 @@ describe("only the DESIGNATED approver may confirm or reject", () => {
     assert.equal((await row(lead.id)).leadQualificationReview, null);
   });
 
-  test("an administrator IS the approver when the lead is theirs to review", async () => {
+  test("an administrator IS the approver when the lead is theirs to review", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead({ leadManagerId: admin.id });
     setTestUser(admin);
     const r = await reviewLeadQualification({ customerId: lead.id, verdict: "verified" });
@@ -201,7 +201,7 @@ describe("only the DESIGNATED approver may confirm or reject", () => {
     assert.equal((await reviewLeadQualification({ customerId: lead.id, verdict: "verified" })).ok, false);
   });
 
-  test("a Sales Manager seated on the lead is the approver, and the lead manager is not", async () => {
+  test("a Sales Manager seated on the lead is the approver, and the lead manager is not", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     await db.insert(appModuleAccess).values({ id: id("mod"), userId: otherMgr.id, app: "crm", module: "crm.sales-manager" });
     const lead = await answeredLead({ salesManagerId: otherMgr.id });
     assert.equal((await designatedQualificationApprover(lead.id))?.id, otherMgr.id);
@@ -212,7 +212,7 @@ describe("only the DESIGNATED approver may confirm or reject", () => {
     assert.equal(r.ok, true, r.ok ? "" : r.error);
   });
 
-  test("the person the review is HANDED TO is the person allowed to decide it (pinned to the hand-off)", async () => {
+  test("the person the review is HANDED TO is the person allowed to decide it (pinned to the hand-off)", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     for (const arrangement of ["leadManager", "salesManagerSeat"] as const) {
       await db.execute(sql`truncate table audit_log, notifications, timeline_events restart identity cascade`);
       if (arrangement === "salesManagerSeat") {
@@ -281,7 +281,7 @@ describe("confirm needs the required answers; reject needs a reason", () => {
     assert.equal((a.afterState as Record<string, unknown>).leadQualificationReviewNote, "Ask about credit.");
   });
 
-  test("after a rejection the existing correction and resubmission flow still works", async () => {
+  test("after a rejection the existing correction and resubmission flow still works", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead();
     await reviewLeadQualification({ customerId: lead.id, verdict: "clarification", note: "Which buyer?" });
     setTestUser(owner);
@@ -417,7 +417,7 @@ describe("the CRM's own division of labour: a Sales Manager reviews, the Salesma
     assert.equal((await auditFor(lead.id, REVIEW_EDIT_ACTION)).length, 0);
   });
 
-  test("the review draws those answers READ ONLY, with the reason", async () => {
+  test("the review draws those answers READ ONLY, with the reason", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await seatedLead();
     const m = (await loadQualificationReview(lead.id, otherMgr))!;
     assert.equal(m.viewer.canDecide, true);
@@ -457,7 +457,7 @@ describe("nobody else can edit from the review", () => {
 /* ================================================================ THE SCREEN'S MODEL */
 
 describe("the review model", () => {
-  test("every current question is present with its saved answer", async () => {
+  test("every current question is present with its saved answer", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead();
     const m = (await loadQualificationReview(lead.id, approver))!;
     assert.deepEqual(m.rows.filter((r) => r.section === "suspect").map((r) => r.id), DESK_FIELDS.map((f) => f.key));
@@ -478,7 +478,7 @@ describe("the review model", () => {
     assert.equal(f("suspect:requiredProductId", "requiredProductId").display, "PU Thinner - 20 Liter (Loose)");
   });
 
-  test("a complete lead reads complete by the gate, and is waiting for the approver", async () => {
+  test("a complete lead reads complete by the gate, and is waiting for the approver", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead();
     const m = (await loadQualificationReview(lead.id, approver))!;
     assert.deepEqual(m.blockers, []);
@@ -486,7 +486,7 @@ describe("the review model", () => {
     assert.equal(m.state, "pending");
   });
 
-  test("missing answers are flagged, and the gate's own words say what holds Confirm", async () => {
+  test("missing answers are flagged, and the gate's own words say what holds Confirm", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead({ leadQualification: {}, leadCompetitor: null });
     const m = (await loadQualificationReview(lead.id, approver))!;
     assert.equal(m.rows.find((r) => r.key === "suspect:competitor")!.answered, false);
@@ -504,7 +504,7 @@ describe("the review model", () => {
     assert.equal(m.people.verifierName, "Vikas Verifier");
   });
 
-  test("another manager, an admin and the owner see the same answers and NO edit control", async () => {
+  test("another manager, an admin and the owner see the same answers and NO edit control", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await answeredLead();
     for (const u of [otherMgr, owner, admin]) {
       const m = (await loadQualificationReview(lead.id, u))!;

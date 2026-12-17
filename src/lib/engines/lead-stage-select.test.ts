@@ -77,9 +77,14 @@ describe("stage selection from Qualification", () => {
 
   test("no review and no checklist answer is needed", () => {
     for (const review of [null, undefined, "incomplete", "clarification"] as const) {
-      const sel = stageSelection(ready({ qualificationReview: review, qualification: {}, creditDaysWanted: null }), opts);
+      const sel = stageSelection(ready({ verifiedAt: "2026-11-01", qualificationReview: review, qualification: {}, creditDaysWanted: null }), opts);
       assert.deepEqual(sel.entryMissing, [], String(review));
     }
+  });
+
+  test("a Qualified lead the manager never checked, and never reviewed, cannot skip ahead", () => {
+    const sel = stageSelection(ready({ verifiedAt: null, qualificationReview: null }), opts);
+    assert.ok(sel.entryMissing.some((c) => c.id === "manager_verified") || sel.choices.every((c) => !c.available));
   });
 
   test("a third-party shop with no distributor named is still blocked", () => {

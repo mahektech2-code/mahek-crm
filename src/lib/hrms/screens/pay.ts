@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { employees, hrmsAdvances, hrmsExpenses, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
+import { employees, hrmsAdvances, hrmsExits, hrmsExpenses, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { fdLong, inr, nf, type ActionSpec, type ColSpec, type FieldSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
 import { has, verifiesExpenseFor, type HrmsContext, type Scope } from "../access";
@@ -202,7 +202,15 @@ export async function advanceTotals(ids?: string[]): Promise<{ given: Map<string
       .where(ids ? inArray(hrmsSalaries.employeeId, ids) : undefined)
       .groupBy(hrmsSalaries.employeeId),
   ]);
-  return { given: new Map(g.map((r) => [r.emp, r.total])), deducted: new Map(d.map((r) => [r.emp, r.total])) };
+  /* A settled exit's full and final recovers advances too (`screens/exits.ts`). */
+  const x = await db
+    .select({ emp: hrmsExits.employeeId, total: sql<number>`coalesce(sum(${hrmsExits.advanceRecoveredPaise}), 0)`.mapWith(Number) })
+    .from(hrmsExits)
+    .where(and(eq(hrmsExits.status, "Settled"), ids ? inArray(hrmsExits.employeeId, ids) : undefined))
+    .groupBy(hrmsExits.employeeId);
+  const deducted = new Map(d.map((r) => [r.emp, r.total]));
+  for (const r of x) deducted.set(r.emp, (deducted.get(r.emp) ?? 0) + r.total);
+  return { given: new Map(g.map((r) => [r.emp, r.total])), deducted };
 }
 
 /** The advance still to recover from one employee, leaving out one salary's own deduction when it is being redone. */

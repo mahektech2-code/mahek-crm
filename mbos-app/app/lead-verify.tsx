@@ -117,7 +117,7 @@ export default function LeadVerify() {
         <Chips options={['Yes', 'No']} on={(o) => o === visited} pick={setVisited} />
         <Label>Did the Salesman explain Mahek properly?</Label>
         <Chips options={['Yes', 'No']} on={(o) => o === explained} pick={setExplained} />
-        <Label>Customer's impression of the Salesman</Label>
+        <Label>Customer&apos;s impression of the Salesman</Label>
         <TextInput value={impression} onChangeText={setImpression} placeholder="Optional" placeholderTextColor={C.faint} style={[box, weight(400)]} />
         <Label>Is the customer genuinely interested?</Label>
         <Chips options={['Yes', 'No', 'Follow-up Required']} on={(o) => o === interested} pick={setInterested} />

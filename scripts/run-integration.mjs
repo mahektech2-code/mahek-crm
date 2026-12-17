@@ -178,6 +178,12 @@ const files = [
   // worked as extra.
   "src/lib/hrms/integration/workday.test.ts",
   "src/lib/hrms/integration/row-gaps.test.ts",
+  // Salary advance requests: the limit by service, three desks each a
+  // different person, paying writes the advance; My HR reads it back.
+  "src/lib/hrms/integration/advances.test.ts",
+  // Exits: clearance from the asset register, HR prepares and accounts pays,
+  // shown recoveries never deducted, settling ends the employment; the nominee.
+  "src/lib/hrms/integration/exits.test.ts",
   // Hire: identity is the phone, gating is enforced, an override is a named
   // act, an interviewer's scope is narrow, and the record is append-only.
   "src/lib/hire/integration/core.test.ts",

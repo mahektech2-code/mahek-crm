@@ -1125,6 +1125,15 @@ export async function evaluateLeadStageMove(input: {
     return { ok: true, kind: "passed", overriddenConditions: [] };
   }
 
+  /* THE VERIFICATION OF A SHOP LEAD CANNOT BE OVERRIDDEN. It is the only check
+     between a Prospect and an order (the GST check is inside it), and a lead
+     moved past it by override would read as verified to every later gate,
+     conversion to a customer included. */
+  const unverified = missing.find((c) => c.id === "manager_verified");
+  if (unverified && (salesType === "direct" || salesType === "third_party")) {
+    return { ok: false, code: "gate_shut", message: `${stageLabel(to)} is not open yet. ${unverified.says}.`, missing };
+  }
+
   if (!input.override) {
     return {
       ok: false,

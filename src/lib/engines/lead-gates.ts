@@ -464,7 +464,6 @@ export function isShortFunnel(salesType: LeadSalesType | null | undefined): bool
  * for a verification it may have been given in another form.
  */
 const PAST_VERIFICATION: readonly LeadStage[] = [
-  "qualification",
   "sample_trial",
   "sample_received",
   "sample_review",
@@ -479,6 +478,10 @@ const PAST_VERIFICATION: readonly LeadStage[] = [
 /** The one thing the three doors out of Qualified ask. */
 function unverified(i: LeadGateInput): Condition[] {
   if (has(i.verifiedAt) || PAST_VERIFICATION.includes(i.stage)) return [];
+  /* Qualification itself is not in that list: before this rule a lead could be
+     moved there unverified, and the manager check it is still owed must not be
+     skipped. One the manager already reviewed under the old flow has had it. */
+  if (i.stage === "qualification" && i.qualificationReview === "verified") return [];
   return [{ id: "manager_verified", says: "Your sales manager must check this customer first" }];
 }
 

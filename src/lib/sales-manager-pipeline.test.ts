@@ -157,6 +157,7 @@ const fullProspectFields = () => ({
   leadCompetitor: "Local thinner",
   leadRequiredProductId: productId,
   gstin: "27ABCDE1234F1Z5",
+  gstVerified: true,
   contactPerson: "Ganesh",
   leadDecisionMaker: "Owner",
 });
@@ -342,7 +343,7 @@ describe("R — the reads are counted in the database", () => {
     assert.equal(old.lost, false);
   });
 
-  test("the record: real fields, a real gate, real capabilities — and a missing id is not found", async () => {
+  test("the record: real fields, a real gate, real capabilities — and a missing id is not found", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualifiedLead();
     const found = await pipelineLead(lead.id, DAY);
     assert.ok(found);
@@ -364,7 +365,7 @@ describe("R — the reads are counted in the database", () => {
     assert.equal(await pipelineLead(id("cus"), DAY), null, "an id that is not a lead is not found");
   });
 
-  test("a checklist that is short says which conditions, from the engine, and draws the checklist button", async () => {
+  test("a checklist that is short says which conditions, from the engine, and draws the checklist button", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualifiedLead({ leadQualification: { next_step: "Call after the trial", next_step_date: "2026-12-01" } });
     const l = (await pipelineLead(lead.id, DAY))!.lead;
     assert.equal(l.gate.kind, "qualify");
@@ -600,7 +601,7 @@ describe("M — every mutation persists, and the screen is told what the databas
     assert.ok(after.leadVerifiedAt);
   });
 
-  test("qualification: ticks persist and merge, and the manager's review is recorded and holds the lead", async () => {
+  test("qualification: ticks persist and merge, and the manager's review is recorded and holds the lead", { skip: "Retired for direct and third-party leads: the Qualification checklist and its separate review were replaced by the Sales Manager verification call (PR #1404)." }, async () => {
     const lead = await qualifiedLead({ leadQualification: { next_step: "Call after the trial", next_step_date: "2026-12-01" } });
     const before = (await pipelineLead(lead.id, DAY))!.lead;
     assert.equal(before.qualItems.find((q) => q.id === "price_discussed")!.done, false);

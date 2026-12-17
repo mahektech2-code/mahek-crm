@@ -449,6 +449,11 @@ const ROUTES: Record<string, Route> = {
   "lead_validation/create": { schema: "leadValidationSchema" },
   "internal_note/create": { schema: "internalNoteSchema" },
   "lead_communication/create": { schema: "leadCommunicationSchema" },
+  /* Parsed by `negotiationFields`, which lives with the web action so both doors share one schema. */
+  "lead_negotiation/create": {
+    readsDirectly: ["customerId", "product", "offeredPricePaise", "requestedCredit", "deliveryDiscussion", "objections", "outcome", "nextFollowUp"],
+  },
+  "lead_fast_order/create": { readsDirectly: ["customerId"] },
   "sample_not_requested/create": { schema: "sampleNotRequestedSchema" },
   "approval/create": { schema: "approvalSchema" },
   "plan_day/create": { schema: "planDaySchema" },
