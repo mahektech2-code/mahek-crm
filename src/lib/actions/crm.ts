@@ -783,7 +783,7 @@ const customerDetailSchema = z.object({
   creditBlocked: z.boolean().optional(),
   creditBlockReason: blankable(300),
   priceTag: blankable(120),
-  freightTerm: z.enum(["paid", "to_pay", ""]).optional(),
+  freightTerm: z.enum(["paid", "to_pay", "paid_by_customer", ""]).optional(),
   deliveryType: blankable(60),
   doNotContact: z.boolean().optional(),
   companyName: blankable(200),

@@ -1,4 +1,5 @@
 import "server-only";
+import { priceFreightTerm } from "@/lib/erp/engines/logistics";
 import { cache } from "react";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -772,7 +773,7 @@ export function toGeo(row: GeoRow): CustomerGeo {
     // it so a scope written from the sheet's own spelling still matches.
     stateKeys: keys(row.region, canonicalState(row.region), row.resolvedState, row.territoryRegion),
     customerType: row.customerType,
-    freightTerm: row.freightTerm === "paid" || row.freightTerm === "to_pay" ? row.freightTerm : null,
+    freightTerm: priceFreightTerm(row.freightTerm),
   };
 }
 
@@ -973,7 +974,7 @@ export async function customerPricing(customerId: string, todayIso: string): Pro
       name: row.name,
       city: row.city,
       region: row.region,
-      freightTerm: row.freightTerm === "paid" || row.freightTerm === "to_pay" ? row.freightTerm : null,
+      freightTerm: priceFreightTerm(row.freightTerm),
       priceTag: row.priceTag,
       salesmanName: row.salesmanName,
       kind: row.kind,

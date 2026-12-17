@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { erpContext } from "@/lib/erp/access";
 import { getConfig } from "@/lib/config/store";
 import { DELIVERY_STATUS_TONE, deliveryStatus } from "@/lib/erp/engines/transport-cost";
-import { PHASE_LABEL, shortDay, STAGE_SHORT, stageStep, STAGES, trackingLink } from "@/lib/erp/engines/logistics";
+import { freightWord, PHASE_LABEL, shortDay, STAGE_SHORT, stageStep, STAGES, trackingLink } from "@/lib/erp/engines/logistics";
 import { billLines, consignments, consignmentsOnLr, eventsFor, messages, routeSuggestions } from "@/lib/erp/logistics";
 import { today as businessToday } from "@/lib/erp/screens/common";
 import { erpTraceHref, orderTraceCode } from "@/lib/erp/trace-links";
@@ -91,7 +91,7 @@ export default async function ConsignmentPage({ params }: { params: Promise<{ id
               {fact("Left factory", c.billDate ? `${shortDay(c.billDate)}${c.godown ? ` · ${c.godown}` : ""}` : null)}
               {fact("Boxes", c.packages)}
               {fact("Litres", c.litres)}
-              {fact("Freight", c.paymentType)}
+              {fact("Freight", freightWord(c.paymentType))}
               {fact(
                 "Vehicle",
                 c.vehicleNo ? (

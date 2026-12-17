@@ -496,6 +496,7 @@ function Body({ onClose, onConverted, people, salesManagerPeople, canAssignSales
                 <option value="">Select</option>
                 <option value="paid">Paid</option>
                 <option value="to_pay">To pay</option>
+                <option value="paid_by_customer">Paid by customer</option>
               </Select>
             </Req>
             <Req label="Delivery" error={err("deliveryType")} linked={linked("deliveryType")}>
@@ -565,7 +566,7 @@ function Body({ onClose, onConverted, people, salesManagerPeople, canAssignSales
               </Line>
               <Line icon="rupee">{values.priceTag}</Line>
               <Line icon="arrowRight">
-                {values.freightTerm === "paid" ? "Paid" : "To pay"} · {values.deliveryType.replace(" Delivery", "")}
+                {values.freightTerm === "paid" ? "Paid" : values.freightTerm === "paid_by_customer" ? "Paid by customer" : "To pay"} · {values.deliveryType.replace(" Delivery", "")}
               </Line>
             </div>
           </div>

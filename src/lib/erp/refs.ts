@@ -44,7 +44,7 @@ export async function refValues(listKey: string): Promise<string[]> {
 
 export const RM_UNITS = ["Kg", "Litre", "Unit"];
 export const BOX_TYPES = ["Empty Box 1 Liter", "Empty Box 5 Liter", "Empty Box 10 Liter", "Empty Box 20 Liter", "Empty Drum"];
-export const PAYMENT_TYPES = ["Paid", "To Pay"];
+export const PAYMENT_TYPES = ["Paid", "To Pay", "Paid by customer"];
 export const DELIVERY_TYPES = ["Door Delivery", "Godown Delivery"];
 export const WEIGHT_TYPES = ["No Weight", "With Weight"];
 export const GRADES = ["A+", "A", "B+", "B", "C"];

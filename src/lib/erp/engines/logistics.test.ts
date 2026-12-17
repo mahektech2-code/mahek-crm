@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AT_TRANSPORT_STUCK_DAYS, attachRefusal, deliversDirect, directWho, pendingOf, callDue, cleanCities, cleanPlace, freightWord, isPaidFreight, lrRowHasAnything, lrUploadName, customerMessage, dueWord, MAX_CITIES_PER_UPDATE, packagesOf, phaseOf, plateIn, rankForLr, routeSentence, runningLate, customerExpectedDay, trackingLink, waLink, watiParams, type MessageFacts } from "./logistics";
+import { freightKey, priceFreightTerm } from "./logistics";
+import { lineEligibility, staleShares } from "./freight-bill";
+import { freightRecoveredPaise } from "./sales";
 
 test("the phase is the stage and the LR together, never stored", () => {
   assert.equal(phaseOf({ lrNo: null, materialStage: "Dispatched" }), "toTransport");
@@ -212,6 +215,35 @@ test("a tempo marked to deliver direct travels like our own vehicle and keeps it
   assert.equal(phaseOf({ lrNo: null, materialStage: "At transport", transporter: '"Name - Tempo"' }), "lrPending");
   assert.equal(directWho("Mahek Vehicle"), "Mahek Vehicle");
   assert.equal(directWho('"Name - Tempo"'), "Name - Tempo", "never drawn as Mahek Vehicle, and without the typed quotes");
+});
+
+/* "Paid by customer": we pay the transporter and bill the same freight to the shop. */
+
+test("paid by customer is our transporter bill to pay, and buys at To Pay rates", () => {
+  for (const v of ["paid_by_customer", "Paid by customer", " PAID-BY-CUSTOMER "]) {
+    assert.equal(freightKey(v), "paid_by_customer", v);
+    assert.equal(freightWord(v), "Paid by customer", v);
+    assert.ok(isPaidFreight(v), v);
+    assert.equal(priceFreightTerm(v), "to_pay", v);
+    assert.deepEqual(lineEligibility({ freightTerm: v, litres: 100, takenBy: null }), { ok: true });
+    assert.deepEqual(staleShares([{ orderId: "a", litres: 100 }], new Map([["a", { orderId: "a", litres: 100, freightTerm: v, gone: false }]])), []);
+  }
+  assert.equal(priceFreightTerm("paid"), "paid");
+  assert.equal(priceFreightTerm("to_pay"), "to_pay");
+  assert.equal(priceFreightTerm("TBB"), null);
+  assert.equal(priceFreightTerm(null), null);
+});
+
+test("freight a paid-by-customer line was charged is not our expense", () => {
+  const r = (freightTerm: string | null, chargedPaise: number | null, extraPaise: number | null) => freightRecoveredPaise({ freightTerm, chargedPaise, extraPaise });
+  assert.equal(r("paid_by_customer", 200_000, 200_000), 200_000);
+  assert.equal(r("paid_by_customer", 150_000, 200_000), 150_000, "charged less than we paid: the rest is ours");
+  assert.equal(r("paid_by_customer", 250_000, 200_000), 200_000, "never more than the cost booked");
+  assert.equal(r("paid_by_customer", 200_000, null), 0, "no transport bill entered yet");
+  assert.equal(r("paid_by_customer", 0, 200_000), 0);
+  assert.equal(r("paid", 200_000, 200_000), 0);
+  assert.equal(r("to_pay", 200_000, 200_000), 0);
+  assert.equal(r(null, 200_000, 200_000), 0);
 });
 
 test("the customer is told the calculated day only while it is still true to say", () => {

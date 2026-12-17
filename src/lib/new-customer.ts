@@ -93,7 +93,7 @@ export const newCustomerSchema = z
     creditTermDays: z.coerce.number().int().min(0, "Credit terms cannot be negative.").max(180, "Credit terms are at most 180 days.").default(30),
     creditLimitPaise: z.number().int().min(0).max(1_000_000_000_000).nullable().optional().default(null),
     priceTag: optionalText(120),
-    freightTerm: z.enum(["paid", "to_pay", ""]).optional().default(""),
+    freightTerm: z.enum(["paid", "to_pay", "paid_by_customer", ""]).optional().default(""),
     deliveryType: optionalText(60),
     /** Who carries this shop's goods — kept on the ERP profile, which fills an order's transporter from it. */
     transporter: optionalText(200),

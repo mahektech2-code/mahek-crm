@@ -217,7 +217,7 @@ export async function loadLeadForBypass(leadId: string): Promise<Result<BypassLe
         creditTermDays: credit === null || credit === undefined ? "" : String(credit),
         creditLimit: c.creditLimitPaise === null ? "" : String(Number(c.creditLimitPaise) / 100),
         priceTag: c.priceTag ?? "",
-        freightTerm: c.freightTerm === "paid" || c.freightTerm === "to_pay" ? c.freightTerm : "",
+        freightTerm: c.freightTerm === "paid" || c.freightTerm === "to_pay" || c.freightTerm === "paid_by_customer" ? c.freightTerm : "",
         deliveryType: c.deliveryType ?? "",
         sales: sales ?? "",
         backOffice: c.backOfficeAmId ?? "",
