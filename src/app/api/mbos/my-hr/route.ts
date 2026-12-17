@@ -6,7 +6,8 @@ import { authenticate } from "@/lib/services/mbos-service";
 import { myHr, setMyNominee } from "@/lib/hrms/services/my-hr";
 import { hrmsAudit } from "@/lib/hrms/server";
 import type { HrmsContext } from "@/lib/hrms/access";
-import { askForAdvance } from "@/lib/hrms/screens/advance-requests";
+import { advanceRequests, askForAdvance } from "@/lib/hrms/screens/advance-requests";
+import { ownRecordContext } from "@/lib/hrms/services/handset-context";
 
 /* ---------------------------------------------------------------------------
  * MY HR on the handset (Dec 2026): the same answer the HRMS home draws for an
@@ -74,4 +75,19 @@ export async function PUT(request: Request) {
   if (!res.ok) return NextResponse.json(res, { status: 422 });
   await hrmsAudit({ user, level: "associate" } as HrmsContext, "hrms.employee.editSelf", "employees", user.employeeId, null, { nominee: body?.name, from: "handset" });
   return NextResponse.json({ ok: true, message: "Nominee saved" });
+}
+
+/** Withdraw his own advance request: `?advance=<id>`. Only while HR or management still has it. */
+export async function DELETE(request: Request) {
+  const auth = await authenticate(request);
+  if (!auth.ok) return NextResponse.json({ ok: false, code: auth.code, error: auth.error }, { status: auth.status });
+  const user = auth.principal.user;
+  const [e] = user.employeeId ? await db.select().from(employees).where(eq(employees.id, user.employeeId)) : [];
+  if (!e) return unlinked();
+  const id = new URL(request.url).searchParams.get("advance") ?? "";
+  const withdraw = advanceRequests.actions?.withdraw;
+  if (!id || !withdraw) return NextResponse.json({ ok: false, error: "Which request?" }, { status: 400 });
+  const res = await withdraw(ownRecordContext(user, e, ["advanceRequests"]), id, {});
+  if (!res.ok) return NextResponse.json({ ok: false, error: res.error }, { status: 422 });
+  return NextResponse.json({ ok: true, message: "Request cancelled" });
 }

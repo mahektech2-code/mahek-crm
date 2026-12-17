@@ -1036,6 +1036,51 @@ export async function scanLead(
 }
 
 /**
+ * What MahekOne read off a bill photograph (`/api/mbos/bill-read`) — every
+ * field may be null and none is a guess. Money in paise.
+ */
+export type BillRead = {
+  amountPaise: number | null;
+  merchant: string | null;
+  place: string | null;
+  date: string | null;
+  billNumber: string | null;
+  category: string | null;
+};
+
+/**
+ * One bill photograph in, what is printed on it back — for "Claim a bill".
+ * NOT queued, for the card scan's reason: the answer is only worth anything
+ * while the claim is open. Without signal it fails and he types the amount.
+ * The uri is a file this phone has already compressed.
+ */
+export async function readBill(uri: string): Promise<({ ok: true } & BillRead) | { ok: false; error: string }> {
+  try {
+    const body = await authedForm<({ ok: true } & BillRead) | { ok: false; error?: string }>(
+      '/api/mbos/bill-read',
+      () => {
+        const form = new FormData();
+        form.append('image', filePart(uri, 'bill.jpg', 'image/jpeg'));
+        return form;
+      },
+      60_000,
+    );
+    if (!body || !body.ok) {
+      return { ok: false, error: (body as { error?: string } | null)?.error ?? 'No answer came back. Type the amount.' };
+    }
+    return body;
+  } catch (e) {
+    if (e instanceof NoAnswerError) {
+      return {
+        ok: false,
+        error: e.kind === 'timeout' ? 'Reading the bill took too long. Type the amount.' : 'No internet. Type the amount.',
+      };
+    }
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No answer came back. Type the amount.' };
+  }
+}
+
+/**
  * What MahekOne heard in a salesman's description of a shop — every answer on
  * the New lead form it could place, for him to check. See
  * `components/leads/lead-voice.tsx`.
@@ -1256,6 +1301,26 @@ export async function askAdvance(x: { amount: string; months: number; reason: st
 export async function saveNominee(x: { name: string; relation: string; mobile: string }): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
   try {
     return await request('/api/mbos/my-hr', { method: 'PUT', body: JSON.stringify(x), timeoutMs: 20_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };
+  }
+}
+
+/** Cancel his own advance request while HR or management still has it. */
+export async function cancelAdvance(id: string): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  try {
+    return await request(`/api/mbos/my-hr?advance=${encodeURIComponent(id)}`, { method: 'DELETE', timeoutMs: 20_000 });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
+    return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };
+  }
+}
+
+/** Talk to HR: a help request of the kind "Other", raised through HRMS's own handler. */
+export async function talkToHr(text: string): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  try {
+    return await request('/api/mbos/my-hr/help', { method: 'POST', body: JSON.stringify({ text }), timeoutMs: 20_000 });
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return { ok: false, error: 'MahekOne has not been updated for this yet.' };
     return { ok: false, error: e instanceof Error && e.message ? e.message : 'No connection to MahekOne' };

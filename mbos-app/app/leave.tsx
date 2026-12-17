@@ -1,97 +1,75 @@
 import React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { AppFrame, BackLink, useCameFrom } from '../src/components/shell/AppFrame';
 import { Badge, Card, T } from '../src/components/ui/primitives';
-import { GLYPH, Glyph, HeroPill, type GlyphShape } from '../src/components/me/kit';
+import { GLYPH, Glyph, type GlyphShape } from '../src/components/me/kit';
 import { VoiceField } from '../src/components/ui/dictate';
 import { BottomSheet, Calendar } from '../src/components/ui/overlays';
+import { PillButton } from '../src/components/ui/v3';
 import { Stagger, animateLayout, animateLayoutFor } from '../src/components/ui/motion';
 import { feedback } from '../src/components/ui/feedback';
 import { applyForLeave, leaveCalendar, listLeave, withdrawLeave, type LeaveRequest } from '../src/data/requests';
+import { listHolidays, type HolidayItem } from '../src/data/attendance';
 import { leaveDays, type LeaveCalendar } from '../src/engines/leave';
-import { dmy, isoDate, plural, todayIst } from '../src/lib/format';
+import { dmy, isoDate, monthName, plural, todayIst } from '../src/lib/format';
 import { useStore } from '../src/state/store';
 import { useBoot } from '../src/state/boot';
 import { color as C, weight, tabular, type BadgeTone } from '../src/theme/tokens';
 
 /**
- * Leave: ask for it, follow what happened to every request, and see how many
- * days have been taken this year.
+ * LEAVE (HR redesign, Dec 2026) — the canvas's "Ask for leave": two tabs, Ask
+ * and Mine. Ask is the form itself, on the screen rather than in a sheet:
+ * the kind, the days off a week strip, why, and a line saying what will be
+ * sent before it is.
  *
- * TAKEN, NEVER LEFT. The top card counts approved days this year, by kind,
- * off his own requests — what happened, which he can check against his own
- * memory. Allowances are kept in HRMS, and the office decides every request.
+ * NO BALANCE IS SHOWN, ANYWHERE. The canvas drew "3 days left" under each
+ * kind; Mahek decided (17 Dec 2026) that a salesman is not shown how many
+ * days of leave he has — whether a request is paid is the office's decision.
+ * Each kind says what it is for instead. The phone still holds
+ * `leave_balances` because `applyForLeave` records the snapshot the office
+ * reads, but nothing here draws a number from it.
  *
- * NO BALANCE IS SHOWN, ANYWHERE. Mahek does not show a salesman how many days
- * of leave he has; whether a request is paid is the office's decision. The
- * phone still holds `leave_balances` because `applyForLeave` records the
- * snapshot the office reads, but no screen draws a number from it.
+ * DAYS ARE COUNTED THE WAY THE OFFICE COUNTS THEM (`leaveDays` with the
+ * office's working week and holidays): a holiday inside the days is named
+ * and not counted.
  *
- * The types are the four the server records (`leaveTypeOf`), not the rows of
- * that table — so a phone the balances have not reached can still ask for
- * sick leave on the morning it is needed.
+ * The kinds are the four the server records (`leaveTypeOf`), so a phone the
+ * balances have not reached can still ask for sick leave on the morning it
+ * is needed.
  */
 
 const TYPES = ['Casual', 'Sick', 'Earned', 'Loss of pay'] as const;
 
-/** What each kind is FOR, in the words a salesman would use. */
-const TYPE_HELP: Record<(typeof TYPES)[number], string> = {
-  Casual: 'Personal work, a function, a family matter. Ask a few days before.',
-  Sick: 'You or your family are unwell. Ask on the day if you have to.',
-  Earned: 'Planned time off — a trip, a festival at home. Ask well before.',
-  'Loss of pay': 'Time off without pay, when you want it recorded that way.',
+/** What each kind is FOR — the line the canvas spent on a balance. */
+const TYPE_LINE: Record<(typeof TYPES)[number], string> = {
+  Casual: 'Personal work',
+  Sick: 'When unwell',
+  Earned: 'Planned time off',
+  'Loss of pay': 'Without pay',
 };
 
-const SPANS: [Draft['span'], string][] = [
-  ['half', 'Half day'],
-  ['one', 'One day'],
-  ['many', 'More than a day'],
+const HALVES: [string, string][] = [
+  ['Morning', 'First half'],
+  ['Afternoon', 'Second half'],
 ];
 
-const HALVES: [string, string, string][] = [
-  ['Morning', 'First half', '9:30 am – 1:30 pm'],
-  ['Afternoon', 'Second half', '1:30 pm – 6:00 pm'],
-];
+const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-type Draft = { type: string; span: 'half' | 'one' | 'many'; half: string; from: string; to: string; reason: string };
-
-const EMPTY: Draft = { type: 'Casual', span: 'one', half: 'Morning', from: '', to: '', reason: '' };
+type Draft = { type: string; from: string; to: string; half: string | null; reason: string };
+const EMPTY: Draft = { type: 'Casual', from: '', to: '', half: null, reason: '' };
 
 type RetakeParams = { retake?: string; kind?: string; fromDate?: string; toDate?: string; half?: string; reason?: string };
 
-/**
- * A REFUSED REQUEST ASKED AGAIN, from Not accepted: the form opens with what he
- * asked for the first time. Read once into the initial state — no effect — so
- * the form is his to change from there.
- */
+/** A refused request asked again, from Not accepted: the form opens with what he asked the first time. */
 function draftFrom(p: RetakeParams): Draft | null {
   if (p.retake !== '1' || !p.fromDate) return null;
-  const many = !!p.toDate && p.toDate !== p.fromDate;
-  return {
-    type: p.kind || EMPTY.type,
-    span: p.half ? 'half' : many ? 'many' : 'one',
-    half: p.half || EMPTY.half,
-    from: p.fromDate,
-    to: many ? p.toDate! : '',
-    reason: p.reason ?? '',
-  };
+  return { type: p.kind || EMPTY.type, from: p.fromDate, to: p.toDate || p.fromDate, half: p.half || null, reason: p.reason ?? '' };
 }
 
-const TONE: Record<string, BadgeTone> = {
-  Pending: 'amber',
-  Approved: 'success',
-  Rejected: 'danger',
-  Withdrawn: 'neutral',
-};
-
-const STATE_LABEL: Record<string, string> = {
-  Pending: 'Waiting',
-  Approved: 'Approved',
-  Rejected: 'Rejected',
-  Withdrawn: 'Withdrawn',
-};
+const TONE: Record<string, BadgeTone> = { Pending: 'amber', Approved: 'success', Rejected: 'danger', Withdrawn: 'neutral' };
+const STATE_LABEL: Record<string, string> = { Pending: 'Waiting', Approved: 'Approved', Rejected: 'Rejected', Withdrawn: 'Withdrawn' };
 
 /** "18 Aug – 19 Aug", or the single day with its half. */
 function whenOf(l: { fromDate: string; toDate: string; halfDay: string | null }): string {
@@ -104,43 +82,59 @@ function lengthOf(days: number): string {
   return days === 0.5 ? 'Half day' : plural(days, 'day');
 }
 
+/* Calendar days, in UTC so no zone moves them. */
+const addDays = (iso: string, n: number) => {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const mondayOf = (iso: string) => {
+  const dow = (new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  return addDays(iso, -dow);
+};
+/** "22–24 Dec", "30 Dec – 2 Jan", "22 Dec". */
+function span(from: string, to: string): string {
+  if (from === to) return dmy(from);
+  if (from.slice(0, 7) === to.slice(0, 7)) return Number(from.slice(8)) + '–' + dmy(to);
+  return dmy(from) + ' – ' + dmy(to);
+}
+
 export default function LeaveScreen() {
   const back = useCameFrom('more');
   const askConfirm = useStore((s) => s.askConfirm);
   const notify = useStore((s) => s.notify);
   const boot = useBoot();
+  const manager = boot.session?.user.reportsToName?.split(' ')[0] ?? null;
 
   const params = useLocalSearchParams<RetakeParams>();
   const [retaken] = React.useState(() => draftFrom(params));
+  const [tab, setTab] = React.useState<'ask' | 'mine'>('ask');
   const [rows, setRows] = React.useState<LeaveRequest[] | null>(null);
-  const [open, setOpen] = React.useState(retaken !== null);
   const [lv, setLv] = React.useState<Draft>(retaken ?? EMPTY);
-  const [err, setErr] = React.useState<'dates' | 'reason' | null>(null);
-  /** Which end of the range the calendar is picking, or null for closed. */
-  const [pick, setPick] = React.useState<'from' | 'to' | null>(null);
-  /* One request per press: the overlap guard reads the table before the first
-     insert commits, so it does not catch a double tap. */
+  const [err, setErr] = React.useState<'dates' | null>(null);
   const [sending, setSending] = React.useState(false);
-  /* The office's working week and holidays, so the count on the form is the
-     count the balance is debited by. Null until read, and the form then falls
-     back to calendar days rather than showing nothing. */
   const [calendar, setCalendar] = React.useState<LeaveCalendar | null>(null);
-  /* The year the "taken" card counts — read when the screen loads rather than
-     during render, which must not read the clock. */
-  const [year, setYear] = React.useState<string | null>(null);
-  const [guide, setGuide] = React.useState(false);
+  const [named, setNamed] = React.useState<Map<string, string>>(new Map());
+  /* Today and the week shown — read when the screen loads, never in render. */
+  const [today, setToday] = React.useState<string | null>(null);
+  const [week, setWeek] = React.useState<string | null>(retaken ? mondayOf(retaken.from) : null);
+  const [picking, setPicking] = React.useState(false);
 
   const load = React.useCallback(() => {
     let live = true;
-    setYear(todayIst().slice(0, 4));
+    const t = todayIst();
+    setToday(t);
+    setWeek((w) => w ?? mondayOf(t));
     void leaveCalendar()
       .then((c) => live && setCalendar(c))
+      .catch(() => {});
+    const year = Number(t.slice(0, 4));
+    void Promise.all([listHolidays(year), listHolidays(year + 1)])
+      .then(([a, b]: HolidayItem[][]) => live && setNamed(new Map([...a, ...b].map((h) => [h.onDate, h.name]))))
       .catch(() => {});
     void listLeave()
       .then((l) => {
         if (!live) return;
-        /* A request sent or withdrawn moves between the two lists; the cards
-           around it ease to their new places rather than jumping. */
         animateLayoutFor(l.length);
         setRows(l);
       })
@@ -149,7 +143,6 @@ export default function LeaveScreen() {
       live = false;
     };
   }, []);
-
   useFocusEffect(load);
 
   const patch = (p: Partial<Draft>) => {
@@ -157,55 +150,49 @@ export default function LeaveScreen() {
     setErr(null);
   };
 
-  /* WORKING DAYS, the way the office counts them — Friday to Monday is two,
-     not four, and the Sunday in the middle is not leave. */
-  const counted =
-    lv.from && lv.span === 'many' && lv.to
-      ? leaveDays({ span: 'range', from: lv.from, to: lv.to, half: null }, calendar ?? undefined)
-      : lv.from && lv.span !== 'many'
-        ? leaveDays(
-            { span: 'single', from: lv.from, to: lv.from, half: lv.span === 'half' ? 'first_half' : null },
-            calendar ?? undefined,
-          )
-        : null;
+  /* A tap picks a day; a second tap on another day makes the range between
+     them; a tap inside a range starts again from that day. */
+  const tapDay = (iso: string) => {
+    if (!lv.from || lv.from !== lv.to) return patch({ from: iso, to: iso, half: null });
+    if (iso === lv.from) return patch({ from: '', to: '', half: null });
+    return patch(iso < lv.from ? { from: iso, to: lv.from, half: null } : { to: iso, half: null });
+  };
+
+  const single = !!lv.from && lv.from === lv.to;
+  const counted = lv.from
+    ? leaveDays(
+        { span: single ? 'single' : 'range', from: lv.from, to: lv.to, half: single && lv.half ? 'first_half' : null },
+        calendar ?? undefined,
+      )
+    : null;
   const dayCount = counted?.days ?? 0;
 
-  /* A range cannot end before it starts; the calendar refuses it. */
-  const refuseTo = (iso: string) =>
-    pick === 'to' && !!lv.from && iso < lv.from ? 'Last day cannot be before the first day' : null;
+  /* Holidays inside the days asked for, by name — said, not counted. */
+  const holidaysInside: string[] = [];
+  if (lv.from) for (let d = lv.from; d <= lv.to; d = addDays(d, 1)) if (calendar?.holidays.has(d)) holidaysInside.push(d);
 
   const send = async () => {
-    /* The second press ANSWERS rather than doing nothing — `whyDisabled` keeps
-       the button pressable for exactly this. */
     if (sending) return notify('Sending this request. Please wait.', 'info');
-    /* Refused, with the reason under the field it names. */
-    if (!lv.from || (lv.span === 'many' && !lv.to) || dayCount <= 0) {
+    if (!lv.from || dayCount <= 0) {
       feedback('warning');
       return setErr('dates');
     }
-    if (!lv.reason.trim()) {
-      feedback('warning');
-      return setErr('reason');
-    }
-
     setSending(true);
     try {
       const outcome = await applyForLeave({
         userId: boot.session?.user.id ?? '',
         kind: lv.type,
-        span: lv.span,
+        span: single ? (lv.half ? 'half' : 'one') : 'many',
         fromDate: lv.from,
-        toDate: lv.span === 'many' ? lv.to : null,
-        half: lv.span === 'half' ? (lv.half as 'Morning' | 'Afternoon') : null,
+        toDate: single ? null : lv.to,
+        half: single && lv.half ? (lv.half as 'Morning' | 'Afternoon') : null,
         reason: lv.reason.trim(),
       });
-      /* An overlap is refused with a sentence naming the request it clashes with. */
       if (!outcome.ok) return notify(outcome.message, 'error');
-
-      setOpen(false);
       setLv(EMPTY);
       load();
-      notify('Leave request sent to your manager');
+      setTab('mine');
+      notify('Leave request sent to ' + (manager ?? 'your manager'));
     } finally {
       setSending(false);
     }
@@ -214,9 +201,7 @@ export default function LeaveScreen() {
   const withdraw = (l: LeaveRequest) =>
     askConfirm({
       title: neverWent(l) ? 'Remove this request?' : 'Withdraw this request?',
-      body:
-        l.kind + ' · ' + whenOf(l) +
-        (neverWent(l) ? '\n\nThe office never took it, so it is removed from this phone.' : ''),
+      body: l.kind + ' · ' + whenOf(l) + (neverWent(l) ? '\n\nThe office never took it, so it is removed from this phone.' : ''),
       confirmLabel: 'Withdraw',
       run: () => {
         void withdrawLeave(l.id)
@@ -228,143 +213,174 @@ export default function LeaveScreen() {
       },
     });
 
-  /* Approved days this year, by kind — a request is counted in the year it
-     starts, the way the office counts it. */
-  const takenThisYear = (rows ?? []).filter(
-    (r) => r.state === 'Approved' && year !== null && r.fromDate.slice(0, 4) === year,
-  );
-  const takenByKind = new Map<string, number>();
-  for (const r of takenThisYear) takenByKind.set(r.kind, (takenByKind.get(r.kind) ?? 0) + r.days);
-  const takenTotal = takenThisYear.reduce((n, r) => n + r.days, 0);
-
   const waiting = (rows ?? []).filter((r) => r.state === 'Pending');
   const history = (rows ?? []).filter((r) => r.state !== 'Pending');
-
-  const dateBtn = (active: boolean) => ({
-    minHeight: 60,
-    justifyContent: 'center' as const,
-    paddingHorizontal: 14,
-    borderWidth: active ? 2 : 1,
-    borderColor: active ? C.primary : err === 'dates' ? C.danger : C.border,
-    borderRadius: 20,
-    backgroundColor: active ? '#F7F4FF' : C.surface,
-  });
-
-  const hero = (
-    <View>
-      <T style={[{ fontSize: 12, color: C.lavenderMuted, marginTop: 16 }, weight(700)]}>
-        {year ? 'Taken in ' + year : 'Taken this year'}
-      </T>
-      <T style={[{ marginTop: 4, fontSize: takenTotal ? 36 : 28, lineHeight: takenTotal ? 42 : 34, letterSpacing: -1, color: C.lavenderInk }, weight(800), tabular]}>
-        {takenTotal ? lengthOf(takenTotal) : 'No leave yet'}
-      </T>
-      {takenByKind.size ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-          {[...takenByKind].map(([kind, d]) => (
-            <HeroPill key={kind} style={{ minHeight: 28 }}>
-              {kind + ' · ' + lengthOf(d)}
-            </HeroPill>
-          ))}
-        </View>
-      ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
-        {waiting.length ? <Glyph shapes={GLYPH.clock} size={14} color={C.warnInk} strokeWidth={2.2} /> : null}
-        <Text
-          accessibilityLabel={
-            waiting.length
-              ? plural(waiting.length, 'request') + ' waiting for your manager. Days count here once approved.'
-              : 'Only approved leave is counted here.'
-          }
-          style={[{ flex: 1, fontSize: 12, lineHeight: 17, color: waiting.length ? C.warnInk : C.lavenderMuted }, weight(400)]}>
-          {waiting.length
-            ? plural(waiting.length, 'request') + ' waiting · counts once approved'
-            : 'Only approved leave is counted here.'}
-        </Text>
-      </View>
-    </View>
-  );
+  const days = week ? Array.from({ length: 7 }, (_, i) => addDays(week, i)) : [];
+  const weekEnd = days[6] ?? '';
+  const weekTitle =
+    week && weekEnd
+      ? week.slice(0, 7) === weekEnd.slice(0, 7)
+        ? `${Number(week.slice(8))} – ${Number(weekEnd.slice(8))} ${monthName(Number(week.slice(5, 7)) - 1)}`
+        : `${dmy(week)} – ${dmy(weekEnd)}`
+      : '';
 
   return (
-    <AppFrame title="Leave" activeTab={null} onBack={back.go} hero={hero} contentStyle={{ padding: 14, paddingBottom: 24, gap: 12 }}>
+    <AppFrame
+      title="Leave"
+      activeTab={null}
+      onBack={back.go}
+      hero={
+        <T style={{ fontSize: 12, color: C.lavenderMuted, marginTop: 2 }}>
+          {(manager ?? 'Your manager') + ' decides first, then HR'}
+        </T>
+      }
+      contentStyle={{ padding: 16, paddingBottom: 28, gap: 14 }}>
       <BackLink label={back.label} onPress={back.go} />
 
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Apply for leave"
-          onPress={() => {
-            setLv(EMPTY);
-            setErr(null);
-            setOpen(true);
-          }}
-          style={({ pressed }) => [navyBtn, { flex: 1, opacity: pressed ? 0.9 : 1 }]}>
-          <Glyph shapes={GLYPH.plus} size={18} color={C.lime} strokeWidth={2.4} />
-          <T style={[{ fontSize: 17, color: C.onNavy }, weight(700)]}>Apply for leave</T>
-        </Pressable>
-        {/* ---------------------------------------------- how leave works */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={guide ? 'Hide how leave works' : 'How leave works'}
-          accessibilityState={{ expanded: guide }}
-          onPress={() => {
-            animateLayout();
-            setGuide((g) => !g);
-          }}
-          style={{ width: 60, height: 60, borderRadius: 30, backgroundColor: C.primaryTint, alignItems: 'center', justifyContent: 'center' }}>
-          <Glyph shapes={QUESTION} size={22} color={C.primaryDeep} />
-        </Pressable>
-      </View>
-
-      {guide ? (
-        <Card style={{ borderRadius: 22 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <T style={[{ flex: 1, fontSize: 15, color: C.ink }, weight(800)]}>How leave works</T>
+      <View accessibilityRole="tablist" style={{ flexDirection: 'row', backgroundColor: C.surface, borderRadius: 24, padding: 4 }}>
+        {(
+          [
+            ['ask', 'Ask'],
+            ['mine', 'Mine' + (rows?.length ? ' · ' + (waiting.length || rows.length) : '')],
+          ] as const
+        ).map(([k, label]) => {
+          const on = tab === k;
+          return (
             <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Hide how leave works"
-              hitSlop={12}
+              key={k}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
               onPress={() => {
                 animateLayout();
-                setGuide(false);
-              }}>
-              <T style={[{ fontSize: 12, color: C.primaryDeep }, weight(700)]}>Hide</T>
+                setTab(k);
+              }}
+              style={{ flex: 1, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? C.navy : 'transparent' }}>
+              <T style={[{ fontSize: 14, color: on ? C.lime : C.body }, weight(700)]}>{label}</T>
             </Pressable>
-          </View>
-          <View style={{ gap: 8, marginTop: 10 }}>
-            {[
-              'Press Apply for leave.',
-              'Pick the kind, and half a day, one day or more.',
-              'Pick dates and write why — your manager decides on the reason.',
-              'Send. It goes when the phone has signal.',
-              'The answer comes back here, with who decided.',
-            ].map((line, i) => (
-              <View key={line} style={{ flexDirection: 'row', gap: 10 }}>
-                <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: C.primaryTint, alignItems: 'center', justifyContent: 'center' }}>
-                  <T style={[{ fontSize: 11, color: C.primaryDeep }, weight(800)]}>{i + 1}</T>
-                </View>
-                <T style={{ flex: 1, fontSize: 13, lineHeight: 19, color: C.body }}>{line}</T>
-              </View>
-            ))}
-          </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-            {TYPES.map((k) => (
-              <View key={k} style={{ width: '48.5%', backgroundColor: C.canvas, borderRadius: 16, padding: 10 }}>
-                <T style={[{ fontSize: 13, color: C.ink }, weight(800)]}>{k}</T>
-                <T style={{ marginTop: 2, fontSize: 11, lineHeight: 15, color: C.muted }}>{TYPE_HELP[k]}</T>
-              </View>
-            ))}
-          </View>
-          <T style={{ fontSize: 12, lineHeight: 17, color: C.muted, marginTop: 10 }}>
-            {'Weekly days off and holidays inside your dates are not counted. You can withdraw a ' +
-              "request while it is still waiting. Whether it is approved is your manager's decision."}
-          </T>
-        </Card>
-      ) : null}
+          );
+        })}
+      </View>
 
-      {rows === null ? null : rows.length === 0 ? (
-        <T style={{ fontSize: 15, color: C.muted, textAlign: 'center', marginTop: 20 }}>
-          You have not applied for leave yet.
-        </T>
+      {tab === 'ask' ? (
+        <>
+          <View>
+            <T style={[label, weight(700)]}>What kind?</T>
+            <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {TYPES.map((k) => {
+                const on = lv.type === k;
+                return (
+                  <Pressable
+                    key={k}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={k + ', ' + TYPE_LINE[k]}
+                    onPress={() => patch({ type: k })}
+                    style={{
+                      width: '48.6%',
+                      padding: 12,
+                      borderRadius: 16,
+                      backgroundColor: C.surface,
+                      borderWidth: 2,
+                      borderColor: on ? C.primary : 'transparent',
+                    }}>
+                    <T style={[{ fontSize: 15, color: C.ink }, weight(700)]}>{k}</T>
+                    <T style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{TYPE_LINE[k]}</T>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View>
+            <T style={[label, weight(700)]}>Which days?</T>
+            <Card style={{ borderRadius: 20, padding: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <WeekArrow dir="back" onPress={() => week && setWeek(addDays(week, -7))} disabled={!week || !today || weekEnd < today} />
+                <T style={[{ flex: 1, fontSize: 15, color: C.ink }, weight(700)]}>{weekTitle}</T>
+                <Pressable accessibilityRole="button" onPress={() => setPicking(true)} hitSlop={8}>
+                  <T style={[{ fontSize: 13, color: C.primary }, weight(700)]}>Change week</T>
+                </Pressable>
+                <WeekArrow dir="forward" onPress={() => week && setWeek(addDays(week, 7))} />
+              </View>
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 12 }}>
+                {days.map((iso, i) => {
+                  const inRange = !!lv.from && iso >= lv.from && iso <= lv.to;
+                  const past = !!today && iso < today;
+                  const off = !!calendar && (calendar.holidays.has(iso) || !calendar.workingDays.includes(i + 1));
+                  return (
+                    <Pressable
+                      key={iso}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: inRange, disabled: past }}
+                      accessibilityLabel={`${DOW[i]} ${dmy(iso)}${named.get(iso) ? ', ' + named.get(iso) : off ? ', not a working day' : ''}`}
+                      disabled={past}
+                      onPress={() => tapDay(iso)}
+                      style={{
+                        flex: 1,
+                        height: 60,
+                        borderRadius: 14,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: inRange ? (off ? C.primaryTint : C.navy) : C.canvas,
+                        opacity: past ? 0.35 : 1,
+                      }}>
+                      <T style={{ fontSize: 11, color: inRange && !off ? C.onNavyMuted : C.muted }}>{DOW[i]}</T>
+                      <T style={[{ fontSize: 17, color: inRange && !off ? C.lime : off ? C.faint : C.ink, marginTop: 2 }, weight(700), tabular]}>
+                        {Number(iso.slice(8))}
+                      </T>
+                      {named.get(iso) ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: C.warnInk, marginTop: 2 }} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {(holidaysInside.length ? holidaysInside : days.filter((d) => named.has(d))).slice(0, 2).map((d) => (
+                <T key={d} style={{ fontSize: 12.5, color: C.warnInk, marginTop: 10 }}>
+                  {dmy(d) + ' is ' + named.get(d) + ' — a holiday, not counted.'}
+                </T>
+              ))}
+              {single ? (
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                  {([[null, 'Full day'], ...HALVES] as [string | null, string][]).map(([k, l]) => {
+                    const on = lv.half === k;
+                    return (
+                      <Pressable
+                        key={l}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: on }}
+                        onPress={() => patch({ half: k })}
+                        style={{ flex: 1, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? C.navy : C.canvas }}>
+                        <T style={[{ fontSize: 12.5, color: on ? C.lime : C.ink }, weight(700)]}>{l}</T>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {err === 'dates' || (counted && counted.days === 0) ? (
+                <T style={{ fontSize: 13, color: C.danger, marginTop: 8 }}>{counted && counted.days === 0 ? counted.sentence : 'Tap the days you want off.'}</T>
+              ) : null}
+            </Card>
+          </View>
+
+          <View>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginHorizontal: 4, marginBottom: 8 }}>
+              <T style={[{ fontSize: 13, color: C.ink }, weight(700)]}>Why?</T>
+              <T style={{ fontSize: 12, color: C.muted }}>optional · tap and speak</T>
+            </View>
+            <VoiceField value={lv.reason} onChangeText={(v) => patch({ reason: v })} placeholder="Sister's wedding in Amravati" />
+          </View>
+
+          {lv.from && dayCount > 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: C.primaryTint, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14 }}>
+              <T style={[{ flex: 1, fontSize: 14.5, color: C.ink }, weight(700)]}>
+                {lv.type + ' · ' + span(lv.from, lv.to) + (single && lv.half ? ' · ' + HALVES.find((h) => h[0] === lv.half)?.[1] : '')}
+              </T>
+              <T style={[{ fontSize: 14.5, color: C.primaryDeep }, weight(800), tabular]}>{lengthOf(dayCount)}</T>
+            </View>
+          ) : null}
+          <PillButton label={sending ? 'Sending…' : 'Send request'} variant="navyLime" height={56} block onPress={send} />
+        </>
+      ) : rows === null ? null : rows.length === 0 ? (
+        <T style={{ fontSize: 15, color: C.muted, textAlign: 'center', marginTop: 20 }}>You have not asked for leave yet.</T>
       ) : (
         <>
           {waiting.length ? (
@@ -377,7 +393,6 @@ export default function LeaveScreen() {
               ))}
             </View>
           ) : null}
-
           {history.length ? (
             <View style={{ gap: 12 }}>
               <T style={[sectionTitle, weight(800)]}>History</T>
@@ -391,205 +406,16 @@ export default function LeaveScreen() {
         </>
       )}
 
-      {/* ------------------------------------------------------ apply sheet */}
-      <BottomSheet open={open} onClose={() => setOpen(false)} scroll>
-        <T style={[{ fontSize: 20, lineHeight: 26, color: C.ink }, weight(800)]} >Apply for leave</T>
-
-        <View accessibilityRole="radiogroup" accessibilityLabel="Type" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-          {TYPES.map((k) => {
-            const on = lv.type === k;
-            return (
-              <Pressable
-                key={k}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={'Type: ' + k}
-                hitSlop={{ top: 6, bottom: 6 }}
-                onPress={() => patch({ type: k })}
-                style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: on ? C.navy : C.canvas, justifyContent: 'center' }}>
-                <T style={[{ fontSize: 13, color: on ? C.onNavy : C.ink }, weight(700)]}>{k}</T>
-              </Pressable>
-            );
-          })}
-        </View>
-        <T style={{ fontSize: 12, lineHeight: 17, color: C.muted, marginTop: 6 }}>
-          {TYPE_HELP[lv.type as (typeof TYPES)[number]] ?? ''}
-        </T>
-
-        <View
-          accessibilityRole="radiogroup"
-          accessibilityLabel="How long"
-          style={{ flexDirection: 'row', minHeight: 48, borderRadius: 24, backgroundColor: C.canvas, padding: 4, marginTop: 14 }}>
-          {SPANS.map(([k, label]) => {
-            const on = lv.span === k;
-            return (
-              <Pressable
-                key={k}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={'How long: ' + label}
-                onPress={() => {
-                  /* The span decides which fields exist — the halves row, the
-                     second date — so the sheet reshapes with it. */
-                  if (lv.span !== k) animateLayout();
-                  patch({ span: k, to: k === 'many' ? lv.to : '' });
-                }}
-                style={{ flex: k === 'many' ? 1.3 : 1, borderRadius: 20, backgroundColor: on ? C.surface : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                <T numberOfLines={1} style={[{ fontSize: 13, color: on ? C.primaryDeep : C.ink }, weight(on ? 800 : 700)]}>{label}</T>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {lv.span === 'half' ? (
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-            {HALVES.map(([k, label, hours]) => {
-              const on = lv.half === k;
-              return (
-                <Pressable
-                  key={k}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
-                  accessibilityLabel={label + ', ' + hours}
-                  onPress={() => patch({ half: k })}
-                  style={{
-                    flex: 1,
-                    minHeight: 64,
-                    borderRadius: 20,
-                    borderWidth: on ? 2 : 0,
-                    borderColor: C.primary,
-                    backgroundColor: on ? '#F7F4FF' : C.canvas,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    paddingHorizontal: 12,
-                  }}>
-                  <Glyph shapes={k === 'Morning' ? SUN : SUNSET} size={20} color={on ? C.primary : C.muted} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <T style={[{ fontSize: 14, color: C.ink }, weight(800)]}>{label}</T>
-                    <T style={{ marginTop: 2, fontSize: 11, lineHeight: 15, color: C.muted }}>{hours}</T>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
-
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: lv.span === 'half' ? 12 : 14 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={(lv.span === 'many' ? 'From' : 'Date') + ': ' + (lv.from ? dmy(lv.from) : 'Pick a date')}
-            onPress={() => setPick('from')}
-            style={[dateBtn(pick === 'from'), { flex: 1, minWidth: 0 }]}>
-            <T style={{ fontSize: 11, lineHeight: 14, color: C.muted }}>{lv.span === 'many' ? 'From' : 'Date'}</T>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              {lv.from ? <Glyph shapes={GLYPH.cal} size={14} color={C.primaryDeep} /> : null}
-              <T style={[{ flexShrink: 1, fontSize: 16, color: lv.from ? C.ink : C.faint }, weight(lv.from ? 800 : 700)]}>{lv.from ? dmy(lv.from) : 'Pick a date'}</T>
-            </View>
-          </Pressable>
-          {lv.span === 'many' ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={'To: ' + (lv.to ? dmy(lv.to) : 'Pick a date')}
-              onPress={() => setPick('to')}
-              style={[dateBtn(pick === 'to'), { flex: 1, minWidth: 0 }]}>
-              <T style={{ fontSize: 11, lineHeight: 14, color: C.muted }}>To</T>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                {lv.to ? <Glyph shapes={GLYPH.cal} size={14} color={C.primaryDeep} /> : null}
-                <T style={[{ flexShrink: 1, fontSize: 16, color: lv.to ? C.ink : C.faint }, weight(lv.to ? 800 : 700)]}>{lv.to ? dmy(lv.to) : 'Pick a date'}</T>
-              </View>
-            </Pressable>
-          ) : null}
-        </View>
-        {err === 'dates' ? (
-          <T style={{ fontSize: 13, color: C.danger, marginTop: 6 }}>
-            {counted && counted.days === 0
-              ? counted.sentence
-              : lv.span === 'many'
-                ? 'Pick both dates.'
-                : 'Pick the date.'}
-          </T>
-        ) : counted && (lv.span === 'many' || counted.days === 0) ? (
-          counted.days === 0 ? (
-            <T style={{ fontSize: 13, color: C.danger, marginTop: 6 }}>{counted.sentence}</T>
-          ) : (
-            <View style={{ alignSelf: 'flex-start', minHeight: 28, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14, backgroundColor: C.primaryTint, marginTop: 8, justifyContent: 'center' }}>
-              <T style={[{ fontSize: 12, color: C.primaryDeep }, weight(700)]}>
-                {lengthOf(dayCount) + (counted.note ? ` · ${counted.note}` : '')}
-              </T>
-            </View>
-          )
-        ) : null}
-
-        <T style={[{ fontSize: 13, color: C.ink, marginTop: 14, marginBottom: 6 }, weight(700)]}>
-          Why <T style={{ color: C.danger }}>*</T>
-        </T>
-        <VoiceField
-          value={lv.reason}
-          onChangeText={(v) => patch({ reason: v })}
-          invalid={err === 'reason'}
-          placeholder="Sister's wedding in Amravati"
-        />
-        {err === 'reason' ? (
-          <T style={{ fontSize: 12, color: C.danger, marginTop: 6 }}>
-            Your manager approves on the reason. Please write it.
-          </T>
-        ) : null}
-
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Cancel"
-            onPress={() => setOpen(false)}
-            style={({ pressed }) => [pillBtn, { flex: 1, backgroundColor: C.canvas, opacity: pressed ? 0.85 : 1 }]}>
-            <T style={[{ fontSize: 15, color: C.ink }, weight(700)]}>Cancel</T>
-          </Pressable>
-          {/* Stays pressable while sending: the second press ANSWERS in
-              `send` rather than doing nothing. */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={sending ? 'Sending' : 'Send'}
-            accessibilityState={{ busy: sending }}
-            onPress={send}
-            style={({ pressed }) => [pillBtn, { flex: 1.6, backgroundColor: C.navy, opacity: sending ? 0.7 : pressed ? 0.9 : 1 }]}>
-            <T style={[{ fontSize: 17, color: C.onNavy }, weight(700)]}>{sending ? 'Sending…' : 'Send'}</T>
-          </Pressable>
-        </View>
-      </BottomSheet>
-
-      {/* --------------------------------------------------- date calendar */}
-      <BottomSheet open={!!pick} onClose={() => setPick(null)}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <T style={[{ flex: 1, fontSize: 20, lineHeight: 26, color: C.ink }, weight(800)]}>
-            {pick === 'to' ? 'Last day' : lv.span === 'many' ? 'First day' : 'Date'}
-          </T>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Today"
-            hitSlop={{ top: 6, bottom: 6 }}
-            onPress={() => {
-              const iso = todayIst();
-              const refusal = refuseTo(iso);
-              if (refusal) return notify(refusal + '.', 'error');
-              if (pick === 'to') patch({ to: iso });
-              else patch({ from: iso, to: lv.to && iso > lv.to ? iso : lv.to });
-              setPick(null);
-            }}
-            style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: C.primaryTint, justifyContent: 'center' }}>
-            <T style={[{ fontSize: 13, color: C.primaryDeep }, weight(700)]}>Today</T>
-          </Pressable>
-        </View>
+      <BottomSheet open={picking} onClose={() => setPicking(false)}>
+        <T style={[{ fontSize: 20, lineHeight: 26, color: C.ink, marginBottom: 10 }, weight(800)]}>Go to a week</T>
         <Calendar
-          key={pick ?? 'from'}
-          selected={pick === 'to' ? lv.to : lv.from}
-          rangeFrom={lv.from}
-          rangeTo={lv.to}
-          disabledReason={refuseTo}
+          selected={lv.from}
+          rangeFrom={lv.from || undefined}
+          rangeTo={lv.to || undefined}
+          disabledReason={(iso) => (today && iso < today ? 'That day has passed.' : null)}
           onPick={(iso) => {
-            if (pick === 'to') patch({ to: iso });
-            /* A start after the end is not a range — carry the end with it. */
-            else patch({ from: iso, to: lv.to && iso > lv.to ? iso : lv.to });
-            setPick(null);
+            setWeek(mondayOf(iso));
+            setPicking(false);
           }}
         />
       </BottomSheet>
@@ -597,28 +423,29 @@ export default function LeaveScreen() {
   );
 }
 
-const QUESTION: GlyphShape[] = [{ c: [12, 12, 9] }, { p: 'M9.5 9.5a2.5 2.5 0 1 1 3 2.4c-.6.2-.5.8-.5 1.6M12 17h.01' }];
-const SUN: GlyphShape[] = [{ c: [12, 12, 4] }, { p: 'M12 3v2M12 19v2M3 12h2M19 12h2' }];
-const SUNSET: GlyphShape[] = [{ p: 'M3 18h18M7 18a5 5 0 0 1 10 0' }];
+const label = { fontSize: 13, color: C.ink, marginHorizontal: 4, marginBottom: 8 };
+
+function WeekArrow({ dir, onPress, disabled }: { dir: 'back' | 'forward'; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={dir === 'back' ? 'Previous week' : 'Next week'}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={8}
+      style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.canvas, opacity: disabled ? 0.35 : 1 }}>
+      <Glyph shapes={[{ p: dir === 'back' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7' }]} size={16} color={C.ink} strokeWidth={2.4} />
+    </Pressable>
+  );
+}
+
 const UNSENT: GlyphShape[] = [{ p: 'M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z' }, { p: 'M12 11v5M10 13l2-2 2 2' }];
 const BY: GlyphShape[] = [{ c: [12, 8, 4] }, { p: 'M4 21c0-4 4-6 8-6s8 2 8 6' }];
 
 const sectionTitle = { fontSize: 17, lineHeight: 22, color: C.ink, paddingTop: 4, paddingHorizontal: 6 };
 
-const pillBtn = {
-  minHeight: 60,
-  borderRadius: 30,
-  alignItems: 'center' as const,
-  justifyContent: 'center' as const,
-  paddingHorizontal: 12,
-};
 
-const navyBtn = {
-  ...pillBtn,
-  backgroundColor: C.navy,
-  flexDirection: 'row' as const,
-  gap: 8,
-};
 
 /** The office never took it: refused, or the phone gave up sending it. */
 function neverWent(l: LeaveRequest): boolean {
