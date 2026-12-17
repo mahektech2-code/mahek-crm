@@ -107,7 +107,7 @@ export type Consignment = {
   typedExpectedOn: string | null;
   /** The expected day the customer is told, or null where there is none to tell. See `customerExpectedDay`. */
   customerExpectedOn: string | null;
-  /** 0429 — worked out from past deliveries, one answer for the LR. See `delivery-estimate.ts`. */
+  /** 0430 — worked out from past deliveries, one answer for the LR. See `delivery-estimate.ts`. */
   avgDeliveryDays: number | null;
   expectedCalcOn: string | null;
   estimateBasis: string | null;
