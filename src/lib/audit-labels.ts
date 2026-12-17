@@ -38,6 +38,7 @@
 
 import { APPS as APP_REGISTRY } from "./apps";
 import { money, shortDate } from "./format";
+import { imageValueLabel } from "./config/image-value";
 
 /* ------------------------------------------------------------------ groups */
 
@@ -1869,6 +1870,8 @@ function valueWords(v: unknown, c: Ctx, key = ""): string {
     return v.toLocaleString("en-IN");
   }
   if (typeof v === "string") {
+    const image = imageValueLabel(v);
+    if (image) return image;
     if (/^usr_/.test(v)) return c.n.users[v] ?? "an account";
     if (/^cus_/.test(v)) return c.n.customers[v] ?? "a customer";
     if (/^emp_/.test(v)) return c.n.employees[v] ?? "an employee";

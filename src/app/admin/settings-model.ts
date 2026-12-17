@@ -1,3 +1,4 @@
+import { imageValueLabel } from "@/lib/config/image-value";
 /* ---------------------------------------------------------------------------
  * The value plumbing behind a rendered schema.
  *
@@ -55,6 +56,8 @@ export function dirtyFields(tab: SchemaTab | null, values: Values, drafts: Value
 
 /** Rendered flat, the way an audit line reads it. */
 export function readable(v: unknown): string {
+  const image = imageValueLabel(v);
+  if (image) return image;
   if (Array.isArray(v)) return v.join(", ");
   if (v && typeof v === "object") return Object.values(v as Record<string, unknown>).join(" / ");
   return String(v);
