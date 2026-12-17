@@ -92,8 +92,9 @@ export function verdictLine(v: AdvanceVerdict, money: (p: number) => string): st
 
 /** The stages an advance request moves through, in order. */
 export const ADVANCE_STAGES = ["Requested", "Verified", "Approved", "Paid"] as const;
-export const ADVANCE_CLOSED = ["Paid", "Declined", "Withdrawn"] as const;
-export type AdvanceStatus = (typeof ADVANCE_STAGES)[number] | "Declined" | "Withdrawn";
+/** Returned: HR sent it back to the person to change and ask again. */
+export const ADVANCE_CLOSED = ["Paid", "Declined", "Withdrawn", "Returned"] as const;
+export type AdvanceStatus = (typeof ADVANCE_STAGES)[number] | "Declined" | "Withdrawn" | "Returned";
 
 /** Still waiting on somebody — counted against the limit as already asked for. */
 export const advanceOpen = (status: string) => status === "Requested" || status === "Verified" || status === "Approved";
@@ -102,4 +103,89 @@ export const advanceOpen = (status: string) => status === "Requested" || status 
 export function monthlyRecovery(amountPaise: number, months: number): number {
   if (months <= 0) return amountPaise;
   return Math.ceil(amountPaise / months / 100) * 100;
+}
+
+/* ---------------------------------------------------------------------------
+ * THE ADVANCES DESK (Dec 2026 canvas). The cap calculator HR clicks through
+ * before verifying, and the monthly EMI the balance is recovered at.
+ * ------------------------------------------------------------------------- */
+
+/** One band of service the tiers make: "Under 6 mo" (no advance), "6–12 mo" (1×), "12 mo +" (2×). */
+export type TierBand = { fromMonths: number; toMonths: number | null; times: number; label: string; rule: string };
+
+export function tierBands(tiers: AdvanceTier[]): TierBand[] {
+  const sorted = [...tiers].sort((a, b) => a.fromMonths - b.fromMonths);
+  const steps = !sorted.length || sorted[0].fromMonths > 0 ? [{ fromMonths: 0, times: 0 }, ...sorted] : sorted;
+  return steps.map((t, i) => {
+    const next = steps[i + 1]?.fromMonths ?? null;
+    const label = next == null ? `${t.fromMonths} mo +` : t.fromMonths === 0 ? `Under ${next} mo` : `${t.fromMonths}–${next} mo`;
+    const rule =
+      t.times <= 0
+        ? t.fromMonths === 0 && next != null
+          ? `No advance in the first ${next} months`
+          : "No advance at this service"
+        : `Up to ${t.times === 1 ? "1 month’s" : `${t.times} months’`} gross`;
+    return { fromMonths: t.fromMonths, toMonths: next, times: Math.max(0, t.times), label, rule };
+  });
+}
+
+/** The band a number of months of service falls in. */
+export function bandIndex(months: number, bands: TierBand[]): number {
+  let at = 0;
+  bands.forEach((b, i) => {
+    if (months >= b.fromMonths) at = i;
+  });
+  return at;
+}
+
+export type CapCheck =
+  | { kind: "not_eligible"; capPaise: 0; roomPaise: 0 }
+  | { kind: "old_balance"; capPaise: number; roomPaise: 0 }
+  | { kind: "over"; capPaise: number; roomPaise: number; overPaise: number }
+  | { kind: "ok"; capPaise: number; roomPaise: number };
+
+/**
+ * The calculator's verdict on figures HR may be trying out: a cap, what is
+ * already outstanding, and the amount to sanction. The same arithmetic as
+ * `advanceVerdict`, without the dates, so a "what if" on the desk and the
+ * check when it is verified cannot disagree.
+ */
+export function capCheck(x: { capPaise: number; outstandingPaise: number; amountPaise: number }): CapCheck {
+  if (x.capPaise <= 0) return { kind: "not_eligible", capPaise: 0, roomPaise: 0 };
+  const room = x.capPaise - Math.max(0, x.outstandingPaise);
+  if (room <= 0) return { kind: "old_balance", capPaise: x.capPaise, roomPaise: 0 };
+  if (x.amountPaise > room) return { kind: "over", capPaise: x.capPaise, roomPaise: room, overPaise: x.amountPaise - room };
+  return { kind: "ok", capPaise: x.capPaise, roomPaise: room };
+}
+
+/** Months an EMI takes to clear a balance; null with no EMI. */
+export function monthsToClear(balancePaise: number, emiPaise: number): number | null {
+  if (emiPaise <= 0) return null;
+  return Math.max(0, Math.ceil(balancePaise / emiPaise));
+}
+
+/** A change to the EMI from a salary month on: a new EMI, or a pause until a month. */
+export type EmiPlan = { id: string; fromMonth: string; emiPaise: number; paused: boolean; untilMonth: string | null; reason: string; at: number };
+
+/**
+ * The EMI in force for a salary month: the latest change from that month or
+ * before, where a pause that has ended gives way to whatever was in force
+ * before it. Null when no EMI was ever set — the salary then defaults to the
+ * whole balance, the rule before EMIs existed.
+ */
+export function emiFor(plans: EmiPlan[], month: string): EmiPlan | null {
+  const live = plans.filter((p) => p.fromMonth <= month).sort((a, b) => b.fromMonth.localeCompare(a.fromMonth) || b.at - a.at);
+  for (const p of live) {
+    if (!p.paused) return p;
+    if (!p.untilMonth || month <= p.untilMonth) return p;
+  }
+  return null;
+}
+
+/** What a salary for `month` recovers by default: the EMI in force (nothing while paused), never more than is owed; the whole balance with no EMI. */
+export function defaultDeduction(plans: EmiPlan[], month: string, outstandingPaise: number): number {
+  const owed = Math.max(0, outstandingPaise);
+  const p = emiFor(plans, month);
+  if (!p) return owed;
+  return p.paused ? 0 : Math.min(owed, p.emiPaise);
 }

@@ -34,8 +34,9 @@ import { approvedLeave, attendanceCfg, attendanceRows, fieldLeave, holidayDatesF
 import { balances, checkApproval, checkRequest, holidaysInside, leaveDays, type Balances, type LeaveType } from "../engines/leave";
 import { monthlyFigures } from "../engines/monthly";
 import { minutesBetween } from "../engines/attendance";
-import { addDaysISO, daysBetweenISO, daysIn, fdShort, hm, monLabel, monthName, monthOf, prevMonth, weekdayOf } from "../time";
+import { addDaysISO, datesBetween, daysBetweenISO, daysIn, fdShort, hm, monLabel, monthName, monthOf, prevMonth, weekdayOf } from "../time";
 import { hrmsLink } from "../registry";
+import { lockRefusal } from "../services/attendance-register";
 import { runMonthlyLeaveCredit } from "../jobs";
 import { personFrom, personOption, scopeFor } from "./attendance";
 import { fromOld, HOLIDAY_CATEGORIES, LEAVE_WAITING } from "../values";
@@ -470,6 +471,8 @@ async function submitApply(ctx: HrmsContext, h: Values) {
   const d = readDates(h);
   if ("ok" in d) return d;
   const who = p;
+  const lockedApply = await lockRefusal(datesBetween(d.start, d.end));
+  if (lockedApply) return fieldErr("start", lockedApply);
   const id = hrmsId("hlr");
   const box = { reqNo: "" };
   const res = await inTx(async (tx) => {
@@ -569,7 +572,7 @@ async function lockLeaveOf(tx: Tx, employeeIds: string[]): Promise<void> {
   for (const e of [...new Set(employeeIds)].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`hrms:leave:${e}`}))`);
 }
 
-async function approveOne(ctx: HrmsContext, tx: Tx, id: string, paidWanted: number | "available"): Promise<Approved | { error: string; r?: Req }> {
+async function approveOne(ctx: HrmsContext, tx: Tx, id: string, paidWanted: number | "available"): Promise<Approved | { error: string; r?: Req; locked?: true }> {
   const [who] = await tx.select({ employeeId: hrmsLeaveRequests.employeeId }).from(hrmsLeaveRequests).where(eq(hrmsLeaveRequests.id, id));
   if (!who) return { error: "That request no longer exists." };
   await lockLeaveOf(tx, [who.employeeId]);
@@ -577,6 +580,9 @@ async function approveOne(ctx: HrmsContext, tx: Tx, id: string, paidWanted: numb
   if (!r) return { error: "That request no longer exists." };
   if (!decidesLeaveFor(ctx, r.employeeId)) return { error: "You decide leave for your own team only." };
   if (r.status === "Approved") return { error: `${r.reqNo} is already approved`, r };
+  /* Approving moves the month's paid days: refused once it is locked for payroll. */
+  const locked = await lockRefusal(datesBetween(r.startDate, r.endDate), tx);
+  if (locked) return { error: locked, locked: true };
   const book = await balBook([r.employeeId], tx);
   const bal = balOf(book, r.employeeId, r.startDate);
   const days = Number(r.days);
@@ -628,7 +634,7 @@ const LEAVE_ACTIONS: HrmsScreenModule["actions"] = {
     const box: { done?: Approved } = {};
     const res = await inTx(async (tx) => {
       const out = await approveOne(ctx, tx, id, paid);
-      if ("error" in out) return refuse(out.r ? fieldErr("paid", out.error) : err(out.error, "not_found"));
+      if ("error" in out) return refuse("locked" in out ? err(out.error) : out.r ? fieldErr("paid", out.error) : err(out.error, "not_found"));
       if (text(v.remark)) await tx.update(hrmsLeaveRequests).set({ officerRemark: text(v.remark) }).where(eq(hrmsLeaveRequests.id, id));
       box.done = out;
       return okVoid();
@@ -654,6 +660,10 @@ const LEAVE_ACTIONS: HrmsScreenModule["actions"] = {
     if (!r) return err("That request no longer exists.", "not_found");
     if (!decidesLeaveFor(ctx, r.employeeId)) return err("Only someone who decides this person’s leave can do this", "not_permitted");
     if (r.status === "Rejected") return err(`${r.reqNo} is already rejected`);
+    if (r.status === "Approved") {
+      const locked = await lockRefusal(datesBetween(r.startDate, r.endDate));
+      if (locked) return err(locked);
+    }
     await db.update(hrmsLeaveRequests).set(REJECTED(ctx, remark)).where(eq(hrmsLeaveRequests.id, id));
     await hrmsAudit(ctx, "hrms.leave.reject", "hrms_leave_requests", id, { status: r.status, paid: r.paid, unpaid: r.unpaid }, { status: "Rejected", remark });
     await tellEmployee(ctx, r, `Rejected · ${span(r)} · ${remark}`, "warn");
@@ -688,12 +698,14 @@ const LEAVE_BULK: HrmsScreenModule["bulk"] = {
   async approveBulk(ctx, ids) {
     if (!decidesLeave(ctx)) return err("Only someone who approves leave can do this", "not_permitted");
     const short: string[] = [];
+    let lockedN = 0;
     const decided: Approved[] = [];
     const res = await inTx(async (tx) => {
       if (ids.length) await lockLeaveOf(tx, (await tx.select({ e: hrmsLeaveRequests.employeeId }).from(hrmsLeaveRequests).where(inArray(hrmsLeaveRequests.id, ids))).map((x) => x.e));
       for (const id of ids) {
         const out = await approveOne(ctx, tx, id, "available");
         if ("error" in out) {
+          if ("locked" in out) lockedN++;
           if (out.r && out.r.status !== "Approved") short.push(out.r.employeeId);
           continue;
         }
@@ -708,13 +720,16 @@ const LEAVE_BULK: HrmsScreenModule["bulk"] = {
     }
     const people = byId(await allPeople());
     const names = [...new Set(short)].map((e) => first(people.get(e)?.name));
-    return okVoid(`${decided.length} approved${names.length ? ` · not approved for ${names.join(", ")}: not enough unpaid leave left this year` : ""}`);
+    return okVoid(`${decided.length} approved${names.length ? ` · not approved for ${names.join(", ")}: not enough unpaid leave left this year` : ""}${lockedN ? ` · ${lockedN} in a month locked for payroll` : ""}`);
   },
   async rejectBulk(ctx, ids, v) {
     if (!decidesLeave(ctx)) return err("Only someone who approves leave can do this", "not_permitted");
     if (!ids.length) return okVoid("Nothing selected");
     const remark = text(v.remark) ?? "Rejected in bulk";
-    const rows = (await db.select().from(hrmsLeaveRequests).where(inArray(hrmsLeaveRequests.id, ids))).filter((r) => r.status !== "Rejected" && decidesLeaveFor(ctx, r.employeeId));
+    const asked = (await db.select().from(hrmsLeaveRequests).where(inArray(hrmsLeaveRequests.id, ids))).filter((r) => r.status !== "Rejected" && decidesLeaveFor(ctx, r.employeeId));
+    /* An approved request in a month locked for payroll stays as it is. */
+    const rows: typeof asked = [];
+    for (const r of asked) if (r.status !== "Approved" || !(await lockRefusal(datesBetween(r.startDate, r.endDate)))) rows.push(r);
     if (!rows.length) return okVoid("0 rejected");
     await db
       .update(hrmsLeaveRequests)
@@ -1198,6 +1213,8 @@ const holidaysScreen: HrmsScreenModule = {
       if (!has(ctx, "admin")) return err("Only an HRMS administrator can delete a holiday", "not_permitted");
       const [h] = await db.select().from(hrmsHolidays).where(eq(hrmsHolidays.id, id));
       if (!h) return err("That holiday no longer exists.", "not_found");
+      const locked = await lockRefusal([h.date]);
+      if (locked) return err(locked);
       /* The person saw what this takes with it, and it is still true. */
       const refusal = await confirmImpact("holiday", id, readConfirmation(values));
       if (refusal) return refusal;
@@ -1240,6 +1257,8 @@ const holidaysScreen: HrmsScreenModule = {
         if (tagged !== NAMED) taken.push({ date, tagged });
         rows.push({ id: hrmsId("hhol"), date, category, name, tagged, taggedEmployeeIds: named, remark: text(l.remark), createdByName: ctx.user.name, createdById: ctx.user.id });
       }
+      const locked = await lockRefusal(rows.map((r) => r.date));
+      if (locked) return err(locked);
       await inTx(async (tx) => {
         await tx.insert(hrmsHolidays).values(rows);
         await mirrorToField(tx, rows.map((r) => ({ id: r.id!, date: r.date, name: r.name, tagged: r.tagged ?? EVERYONE })), ctx.user.id);
@@ -1273,6 +1292,8 @@ const holidaysScreen: HrmsScreenModule = {
       const lines = (await readHolidayCsv(v.csv ?? "")).filter((l) => !l.error);
       if (!lines.length) return okVoid("Nothing to import");
       const rows = lines.map((l) => ({ id: hrmsId("hhol"), date: l.date, category: l.category, name: l.name, tagged: l.tagged, remark: l.remark || null, createdByName: `Import by ${ctx.user.name}`, createdById: ctx.user.id }));
+      const locked = await lockRefusal(rows.map((r) => r.date));
+      if (locked) return err(locked);
       await inTx(async (tx) => {
         await tx.insert(hrmsHolidays).values(rows);
         await mirrorToField(tx, rows, ctx.user.id);

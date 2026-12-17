@@ -282,6 +282,11 @@ function employeeRow(ctx: HrmsContext, e: Employee, counts: Record<string, numbe
   if (e.idCardAttachmentId) contacts.push({ l: "ID card", href: attHref(e.idCardAttachmentId) });
 
   const actions: ActionSpec[] = [{ id: "edit", l: "Edit", primary: true, loadsForm: true, why: hr ? undefined : "Editing an employee needs the HR power" }];
+  /* The whole record — verified facts, documents, family, history — on its
+     own page: the HR team's for anybody, a manager's for their team. The page
+     checks the same thing again (`recordAccess`). */
+  if (hr || (!own && (ctx.level === "manager" || ctx.isHead) && ctx.team.has(e.id)))
+    actions.unshift({ id: "record", l: "Open record", href: `/hrms/employee/${e.id}` });
   if (own && !hr) actions.push({ id: "editSelf", l: "Edit my details", loadsForm: true });
   if (e.status !== "inactive")
     actions.push({
@@ -881,6 +886,10 @@ const employeesScreen: HrmsScreenModule = {
         .set({ ...cols, updatedAt: new Date() })
         .where(eq(employees.id, recordId));
       await hrmsAudit(ctx, "hrms.employee.editSelf", "employees", recordId, null, cols);
+      /* An address the person changed waits on their record for HR to verify
+         or send back (`services/employee-record-ops.ts`). */
+      const { recordAddressChanges } = await import("../services/employee-record-ops");
+      await recordAddressChanges(ctx, recordId, { address: e.address, permanentAddress: e.permanentAddress }, { address: cols.address, permanentAddress: cols.permanentAddress });
       if (sheetOwns) {
         await tellPowerHolders("hrms.employee.self_edited", "hr", ctx.user.id, "hr", {
           title: `${e.name} changed their details`,

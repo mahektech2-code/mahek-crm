@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, employees, hrmsAdvanceRequests, hrmsAdvances, hrmsSalaries, hrmsUserPowers, users } from "@/db/schema";
+import { appAccess, employees, hrmsAdvanceEmis, hrmsAdvanceRequests, hrmsAdvances, hrmsSalaries, hrmsUserPowers, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { hrmsContext } from "@/lib/hrms/access";
 import { hrmsScreenModule } from "@/lib/hrms/screens";
@@ -21,6 +21,10 @@ import { today } from "@/lib/hrms/server";
 import { addDaysISO } from "@/lib/hrms/time";
 import { myHr } from "@/lib/hrms/services/my-hr";
 import { advanceStanding } from "@/lib/hrms/services/advances";
+import { advanceDesk } from "@/lib/hrms/services/advances-desk";
+import { emiPlans } from "@/lib/hrms/services/advances-emi";
+import { emiFor } from "@/lib/hrms/engines/advance";
+import { monthOf } from "@/lib/hrms/time";
 import { testPhone } from "@/lib/test-phone";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
@@ -83,16 +87,20 @@ const yearsAgo = (n: number) => `${Number(today().slice(0, 4)) - n}${today().sli
 let sunita: typeof users.$inferSelect;
 let sunitaEmp: typeof employees.$inferSelect;
 let newbie: typeof users.$inferSelect;
+let newbieEmp: typeof employees.$inferSelect;
+let giver: typeof users.$inferSelect;
 let hrUser: typeof users.$inferSelect;
 let boss: typeof users.$inferSelect;
 let accounts: typeof users.$inferSelect;
 let both: typeof users.$inferSelect;
 
 before(async () => {
-  await db.execute(sql`truncate users, employees, hrms_advances, hrms_advance_requests, hrms_salaries, hrms_user_powers, notifications, audit_log restart identity cascade`);
+  await db.execute(sql`truncate users, employees, hrms_advances, hrms_advance_requests, hrms_advance_emis, hrms_salaries, hrms_user_powers, notifications, audit_log restart identity cascade`);
   sunitaEmp = await person("Sunita Kale", yearsAgo(2)); /* 12+ months: 2 × ₹20,000 */
   sunita = await account("Sunita Kale", sunitaEmp);
-  newbie = await account("Nikhil New", await person("Nikhil New", addDaysISO(today(), -60)));
+  newbieEmp = await person("Nikhil New", addDaysISO(today(), -60));
+  newbie = await account("Nikhil New", newbieEmp);
+  giver = await account("Gita Giver", null, ["advance"]);
   hrUser = await account("Hema HR", null, ["hr"]);
   boss = await account("Mohan Management", null, ["payroll"]);
   accounts = await account("Anil Accounts", null, ["pay"]);
@@ -142,7 +150,12 @@ describe("the three desks", () => {
     /* Her own request is never hers to move. */
     assert.equal((await mod().actions!.verify(await as(sunita), req.id, {})).ok, false);
 
-    assert.ok((await mod().actions!.verify(await as(both), req.id, {})).ok);
+    /* HR verifies only with the signed deduction authorisation on file, and never more than was asked. */
+    const noAuth = await mod().actions!.verify(await as(both), req.id, {});
+    assert.equal(!noAuth.ok ? noAuth.fieldErrors?.[0]?.field : "", "authorised");
+    const more = await mod().actions!.verify(await as(both), req.id, { amount: "16000", authorised: "Yes" });
+    assert.equal(!more.ok ? more.fieldErrors?.[0]?.field : "", "amount");
+    assert.ok((await mod().actions!.verify(await as(both), req.id, { amount: "15000", emi: "2500", authorised: "Yes" })).ok);
     /* Whoever verified may not also approve: maker and checker are two people. */
     const self = await mod().actions!.approve(await as(both), req.id, {});
     assert.equal(self.ok, false);
@@ -161,6 +174,11 @@ describe("the three desks", () => {
     const s = await advanceStanding(sunitaEmp.id);
     assert.equal(s?.owedPaise, 2300000, "₹8,000 old + ₹15,000 new");
     assert.equal(s?.pendingPaise, 0);
+    /* Paying it puts the EMI HR verified in force from its first month. */
+    const plan = emiFor((await emiPlans([sunitaEmp.id])).get(sunitaEmp.id) ?? [], monthOf(today()));
+    assert.equal(plan?.emiPaise, 250000);
+    assert.equal(paid.sanctionedPaise, 1500000);
+    assert.ok(paid.authorisedOn);
   });
 
   test("a decline needs a reason, and only the desk it waits on may give it", async () => {
@@ -204,5 +222,60 @@ describe("my HR", () => {
     assert.equal(me.requests.filter((r) => r.kind === "Advance").length, 3);
     assert.equal(me.requests.find((r) => r.status === "Paid")?.amountPaise, 1500000);
     assert.ok(!("paid" in me.leave), "no leave balance is ever part of the answer");
+  });
+});
+
+describe("the advances desk", () => {
+  test("HR sends a request back to the person, and management back to HR", async () => {
+    assert.ok((await mod().forms!.new(await as(sunita), { amount: "3000", months: "1", reason: "Phone repair" }, [])).ok);
+    const [req] = await db.select().from(hrmsAdvanceRequests).where(eq(hrmsAdvanceRequests.status, "Requested"));
+    assert.equal((await mod().actions!.sendBack(await as(hrUser), req.id, { remark: "" })).ok, false, "a reason is needed");
+    assert.ok((await mod().actions!.sendBack(await as(hrUser), req.id, { remark: "Attach the bill" })).ok);
+    const [back] = await db.select().from(hrmsAdvanceRequests).where(eq(hrmsAdvanceRequests.id, req.id));
+    assert.equal(back.status, "Returned");
+    assert.equal((await advanceStanding(sunitaEmp.id))?.pendingPaise, 0, "a returned request no longer counts against the limit");
+
+    assert.ok((await mod().forms!.new(await as(sunita), { amount: "2000", months: "1", reason: "Phone repair, bill attached" }, [])).ok);
+    const [again] = await db.select().from(hrmsAdvanceRequests).where(eq(hrmsAdvanceRequests.status, "Requested"));
+    assert.ok((await mod().actions!.verify(await as(hrUser), again.id, { authorised: "Yes" })).ok);
+    assert.ok((await mod().actions!.sendBack(await as(boss), again.id, { remark: "Check the EMI" })).ok);
+    const [toHr] = await db.select().from(hrmsAdvanceRequests).where(eq(hrmsAdvanceRequests.id, again.id));
+    assert.equal(toHr.status, "Requested");
+    assert.equal(toHr.verifiedById, null);
+  });
+
+  test("management pauses and changes the EMI, always with a reason; HR cannot", async () => {
+    const month = monthOf(today());
+    assert.equal((await mod().actions!.emi(await as(hrUser), sunitaEmp.id, { mode: "Pause", from: `x · ${month}`, until: `x · ${month}`, reason: "Festival" })).ok, false);
+    const noWhy = await mod().actions!.emi(await as(boss), sunitaEmp.id, { mode: "Pause", from: `x · ${month}`, until: `x · ${month}`, reason: "" });
+    assert.equal(!noWhy.ok ? noWhy.fieldErrors?.[0]?.field : "", "reason");
+    assert.ok((await mod().actions!.emi(await as(boss), sunitaEmp.id, { mode: "Pause", from: `x · ${month}`, until: `x · ${month}`, reason: "Festival month" })).ok);
+    assert.equal(emiFor((await emiPlans([sunitaEmp.id])).get(sunitaEmp.id) ?? [], month)?.paused, true);
+    const rows = await db.select().from(hrmsAdvanceEmis).where(eq(hrmsAdvanceEmis.employeeId, sunitaEmp.id));
+    assert.equal(rows.length, 2);
+  });
+
+  test("old balances import all or nothing, once a person", async () => {
+    const bad = await mod().forms!.importOld(await as(giver), { lines: `${newbieEmp.employeeCode}, 12000, 2026-04-01\nNOBODY, 100, 2026-04-01` }, []);
+    assert.equal(bad.ok, false);
+    assert.equal((await db.select().from(hrmsAdvances).where(eq(hrmsAdvances.kind, "opening"))).length, 0);
+    assert.equal((await mod().forms!.importOld(await as(hrUser), { lines: `${newbieEmp.employeeCode}, 12000, 2026-04-01` }, [])).ok, false, "needs the advances power");
+    assert.ok((await mod().forms!.importOld(await as(giver), { lines: `${newbieEmp.employeeCode}, 12000, 2026-04-01, 1500` }, [])).ok);
+    assert.equal((await advanceStanding(newbieEmp.id))?.owedPaise, 1200000);
+    assert.equal((await mod().forms!.importOld(await as(giver), { lines: `${newbieEmp.employeeCode}, 12000, 2026-04-01` }, [])).ok, false, "a second run changes nothing");
+  });
+
+  test("the desk reads the figures, the queue and the person's ledger", async () => {
+    const d = await advanceDesk(await as(hrUser), {});
+    assert.equal(d.figures.owingPeople, 2);
+    assert.equal(d.figures.outstandingPaise, 2300000 + 1200000);
+    assert.equal(d.figures.paused, 1);
+    assert.ok(d.figures.aboveCap >= 1, "Nikhil owes ₹12,000 with no advance allowed yet");
+    assert.ok(d.queue.some((q) => q.onMe), "the request back with HR waits on HR");
+    assert.ok(d.open);
+    assert.equal(d.open!.person.id, sunitaEmp.id);
+    assert.equal(d.open!.ledger.at(-1)?.balancePaise, 2300000, "the ledger ends on what is owed");
+    assert.ok(d.open!.ledger.some((l) => l.badge === "Paused"));
+    assert.equal(d.bands.length, 3);
   });
 });
