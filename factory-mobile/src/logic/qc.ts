@@ -1,6 +1,7 @@
 import type { QcLot } from "@/lib/factory/types";
 import { NotReceived, call } from "../api";
 import type { QcEntry } from "../model";
+import { listHasMoved } from "../qc-asks";
 import { get, set } from "../state/store";
 import { showToast } from "./floor";
 
@@ -45,8 +46,21 @@ export async function saveQc(verdict: "Approved" | "Rejected") {
       return;
     }
     setQc({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
+    if (listHasMoved(s.pick, s.tests, r.test)) void refreshPicked(s.pick.lot);
   } catch (e) {
     setQc({ saving: false, err: { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." } });
+    if (!(e instanceof NotReceived)) throw e;
+  }
+}
+
+/** The office changed this product's Testing list while the lot was open: fetch it again, keeping the answers, the note and the refusal on screen. */
+async function refreshPicked(lot: string) {
+  try {
+    const r = await call("qcKit");
+    if (!r.ok || get().qc?.pick?.lot !== lot) return;
+    const fresh = [...r.waiting, ...r.decided].find((l) => l.lot === lot);
+    setQc({ tests: r.tests, waiting: r.waiting, decided: r.decided, ...(fresh ? { pick: fresh } : {}) });
+  } catch (e) {
     if (!(e instanceof NotReceived)) throw e;
   }
 }
