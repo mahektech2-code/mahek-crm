@@ -3,6 +3,7 @@ import { nf } from "@/lib/factory/rules";
 import type { QcLot } from "@/lib/factory/types";
 import { loadQc, pickQc, qcBack, saveQc, setQc } from "../logic/qc";
 import type { QcEntry } from "../model";
+import { testsToAsk } from "../qc-asks";
 import { useApp } from "../state/store";
 import { Button, C, Card, Field, LongList, memoRow, Press, Scroller, Txt } from "../ui";
 import { AnswerCard, AnswerHead, Blank, Fact, Heading, HeadingRow, LotCard, page, PageTop, Problem } from "./page-parts";
@@ -50,9 +51,10 @@ function Answer({ test, r, on, onPress }: { test: string; r: Result; on: boolean
 }
 
 function Deciding({ s, p }: { s: QcEntry; p: QcLot }) {
-  const answered = s.tests.filter((t) => s.results[t]).length;
-  const allPass = s.tests.every((t) => s.results[t] === "Pass");
-  const anyFail = s.tests.some((t) => s.results[t] === "Fail");
+  const asks = testsToAsk(p, s.tests);
+  const answered = asks.filter((t) => s.results[t]).length;
+  const allPass = asks.every((t) => s.results[t] === "Pass");
+  const anyFail = asks.some((t) => s.results[t] === "Fail");
   const canApprove = allPass && !s.saving && p.status !== "Approved";
   const canReject = !!s.note.trim() && !s.saving && p.status !== "Rejected";
   const answer = (test: string, r: Result) => <Answer test={test} r={r} on={s.results[test] === r} onPress={() => setQc({ results: { ...s.results, [test]: r }, err: null })} />;
@@ -67,8 +69,8 @@ function Deciding({ s, p }: { s: QcEntry; p: QcLot }) {
         <Fact l="Now" v={statusWord(p.status)} c={TONE[p.status].fg} />
         {p.status !== "Pending" && !!p.by && <Fact l="Decided by" v={p.by} />}
       </Card>
-      <HeadingRow title="Tests" right={answered + " of " + s.tests.length + " answered"} />
-      {s.tests.map((test) => (
+      <HeadingRow title="Tests" right={answered + " of " + asks.length + " answered"} />
+      {asks.map((test) => (
         <Card key={test} style={st.test}>
           <Txt s={16} w={700}>{test}</Txt>
           <View style={st.two}>
@@ -77,7 +79,7 @@ function Deciding({ s, p }: { s: QcEntry; p: QcLot }) {
           </View>
         </Card>
       ))}
-      {!s.tests.length && (
+      {!asks.length && (
         <Card style={st.card}>
           <Txt s={15} lh={21} c={C.mute}>No tests are on the Testing list. The office sets them in ERP → Settings → Reference lists.</Txt>
         </Card>
