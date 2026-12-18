@@ -1,5 +1,6 @@
 "use server";
 
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { assertLeadInScope } from "@/lib/services/lead-scope";
 import { qualificationCollectorRefusal, requireLeadVerifier, requireQualificationApprover } from "@/lib/services/lead-verifier";
 import { assertDesignatedQualificationApprover } from "@/lib/services/qualification-approver";
@@ -1724,7 +1725,7 @@ export async function recordLeadValidationCall(
     let readinessChoice: ReadinessChoice | null = null;
     /* A shop lead has no review step after the call: a call that says Verified
        verifies the lead, whichever door the form was opened from. */
-    if (lead.leadSalesType === "direct" || lead.leadSalesType === "third_party") c.forReview = false;
+    if (isShortFunnel(lead.leadSalesType)) c.forReview = false;
 
     if (c.outcome === "verified") {
       const { requireProspectVerifier, prospectVerificationRefusal } = await import("../services/prospect-verifier");
@@ -1759,7 +1760,7 @@ export async function recordLeadValidationCall(
          it, as it always has. */
       const reading = readReadiness(c.answers);
       if (reading.ok) readinessChoice = reading.choice;
-      else if (lead.leadSalesType !== "direct" && lead.leadSalesType !== "third_party") return err(reading.error, "validation");
+      else if (!isShortFunnel(lead.leadSalesType)) return err(reading.error, "validation");
     }
 
     /* Only the DECLARED questions are stored — seventeen now, across four
@@ -2752,7 +2753,7 @@ export async function confirmFirstOrder(
 
     /* A QUALIFIED SHOP LEAD MAY ORDER DIRECTLY: no negotiation and no commitment
        first. It still has to be verified, which is the engine's own answer. */
-    const shopLead = row.salesType === "direct" || row.salesType === "third_party";
+    const shopLead = isShortFunnel(row.salesType);
     if (shopLead && row.stage) {
       const { gateTo } = await import("@/lib/engines/lead-gates");
       const unverified = gateTo(

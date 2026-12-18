@@ -17,7 +17,8 @@ import {
   type CarriedColumn,
   type ValidationScript,
 } from '../src/data/validations';
-import { VERIFICATION_SECTIONS } from '../src/engines/funnel/lead-labels';
+import { VERIFICATION_SECTIONS, type LeadSalesType } from '../src/engines/funnel/lead-labels';
+import { isShortFunnel } from '../src/engines/funnel/lead-gates';
 import { getLead, type Lead } from '../src/data/leads';
 import { callNumber } from '../src/lib/messaging';
 import { cleanDecimal, parseDecimal } from '../src/lib/decimal-input';
@@ -106,7 +107,7 @@ export default function ValidateLead() {
       if (!live) return;
       /* A shop lead is verified on the new screen, with the GST check on it. */
       const type = (l as { salesType?: string | null } | null)?.salesType;
-      if (type === 'direct' || type === 'third_party') {
+      if (isShortFunnel((type ?? null) as LeadSalesType | null)) {
         router.replace(`/lead-verify?id=${id}` + (params.taskId ? `&taskId=${params.taskId}` : ''));
         return;
       }

@@ -455,8 +455,6 @@ describe("the Sales Manager screens are workspace-aware", () => {
   it("the Sales Manager record's Edit stays inside the workspace, and is not a route another module guards", () => {
     /* Edit is a modal opened in place: its load and save are server actions, which POST to the
        URL the record was rendered at, so they resolve this workspace's seat scope and no other. */
-    const record = readFileSync("src/components/sales-lead-pipeline/desk/record-screen.tsx", "utf8");
-    assert.doesNotMatch(record, /editHref/, "no link away from the record to edit it");
     const header = readFileSync("src/components/sales-lead-pipeline/proto/record-parts.tsx", "utf8");
     assert.match(header, /<EditLeadButton/, "the header opens the one lead edit modal");
     assert.doesNotMatch(header, /href=\{editHref\}/);

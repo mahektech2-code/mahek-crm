@@ -1,5 +1,6 @@
 "use server";
 
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -108,7 +109,7 @@ export async function decideAfterQualification(input: {
     const access = qualificationAccess(lead.leadStage);
     if (!access.writable) return err(access.reason, "rule_violation");
     const salesType = lead.leadSalesType as LeadSalesType | null;
-    if (salesType !== "direct" && salesType !== "third_party") {
+    if (!isShortFunnel(salesType)) {
       return err("Sample / Trial is not asked on this lead's ladder.", "rule_violation");
     }
     /* WHO MAY SKIP THE TRIAL is settled first, because it changes who may ask: the

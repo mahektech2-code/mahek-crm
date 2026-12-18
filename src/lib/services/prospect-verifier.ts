@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -97,7 +98,7 @@ export async function gstCheckRefusal(customerId: string): Promise<string | null
     .from(customers)
     .where(eq(customers.id, customerId))
     .limit(1);
-  if (!row || (row.salesType !== "direct" && row.salesType !== "third_party")) return null;
+  if (!row || (!isShortFunnel(row.salesType))) return null;
   if (!row.gstin?.trim() || row.verified === true) return null;
   return "Check the GST number first. Press “It checks out” on the GST number, or “Refuse it” if it is wrong, then verify the lead.";
 }
