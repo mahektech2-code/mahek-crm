@@ -116,6 +116,11 @@ after(async () => {
   await db.$client.end();
 });
 
+/* Midday on a day the floor works, so "preparing" does not depend on when the tests run. */
+const WORKDAY = new Date(`${TODAY}T00:00:00Z`).getUTCDay() === 0 ? addDays(TODAY, 1) : TODAY;
+const NOON = new Date(`${WORKDAY}T12:00:00+05:30`);
+const noonOn = (day: string) => new Date(`${day}T12:00:00+05:30`);
+
 describe("customer order tracking", () => {
   test("from verification to delivery: one link, every step once, holds, documents and messages", async () => {
     const ctx = await as(admin);
@@ -145,8 +150,11 @@ describe("customer order tracking", () => {
     await T.syncOrderTracking([no]);
     assert.equal((await orderMessages(no)).length, 1, "a step saved again is not told again");
 
-    let page = (await T.publicOrderTracking(t.token))!;
+    let page = (await T.publicOrderTracking(t.token, NOON))!;
     assert.equal(page.status.label, "Preparing Your Order");
+    assert.equal(page.card.heading, "Preparing Your Order");
+    assert.equal((await T.publicOrderTracking(t.token, new Date(`${WORKDAY}T19:00:00+05:30`)))!.status.label, "Scheduled for Preparation", "after hours");
+    assert.equal(page.billNo, null, "no bill number before there is an invoice");
     assert.equal(page.billingParty, "Shree Paints", "the page says whose order it is");
     assert.equal(page.expectedOn, null, "no delivery date before anything says one");
     assert.deepEqual(page.products, [{ name: "ERPT Thinner", qty: 4, unit: "Cans", pack: "5 L can", measure: "20 Litre" }]);
@@ -193,6 +201,7 @@ describe("customer order tracking", () => {
     page = (await T.publicOrderTracking(t.token))!;
     assert.equal(page.status.label, "Invoice Available");
     assert.equal(page.documents.invoice.available, true);
+    assert.equal(page.billNo, `MMI/${tag}/1`);
     assert.deepEqual(await T.publicDocument(t.token, "invoice"), { id: pdf.id });
     assert.equal(await T.publicDocument(t.token, "lr"), null, "no LR yet");
     assert.equal((await orderMessages(no)).filter((m) => m.kind === "invoice").length, 1);
@@ -225,7 +234,8 @@ describe("customer order tracking", () => {
     page = (await T.publicOrderTracking(t.token))!;
     assert.equal(page.hold?.title, "Delivery Delayed");
     assert.match(page.hold?.text ?? "", /The transporter has reported a delay/);
-    assert.equal(page.expectedOn, addDays(TODAY, 6), "the revised date where one was given");
+    assert.equal(page.expectedOn, addDays(TODAY, 4), "the date first given stays");
+    assert.equal(page.card.revisedOn, addDays(TODAY, 6), "with the revised one beside it");
     assert.ok(!JSON.stringify(page).includes("drunk"));
     assert.ok((await L.clearIssue(ctx, [tr.id], "moving again")).ok);
     assert.equal((await T.publicOrderTracking(t.token))!.hold, null);
@@ -291,9 +301,12 @@ describe("customer order tracking", () => {
     const lrMessage = (await db.select().from(erpTransportMessages).where(sql`${tr.id} = any(${erpTransportMessages.transportIds}) and ${erpTransportMessages.kind} = 'lr'`))[0];
     assert.match(lrMessage?.body ?? "", /Expected delivery: /);
 
-    /* A delay is reported: the calculated day is no longer something to promise. */
+    /* A delay with no new date: the expected day stays, and the days past it are counted from the next one. */
     assert.ok((await L.raiseIssue(ctx, [tr.id], { issue: "Delayed", notify: false })).ok);
-    assert.equal((await T.publicOrderTracking(t.token))!.expectedOn, null);
+    const due = addDays(TODAY, 4);
+    assert.equal((await T.publicOrderTracking(t.token))!.expectedOn, due);
+    assert.equal((await T.publicOrderTracking(t.token, noonOn(due)))!.card.delayedDays, 0);
+    assert.equal((await T.publicOrderTracking(t.token, noonOn(addDays(due, 2))))!.card.delayedDays, 2);
   });
 
   test("a delivery party that is not the billing party gets its own link, which never shows the invoice", async () => {
@@ -307,6 +320,7 @@ describe("customer order tracking", () => {
     assert.equal(shop.view, "delivery");
     assert.equal(shop.documents.invoice.available, false);
     assert.equal(shop.documents.invoice.detail, "Sent to the party who placed the order.");
+    assert.equal(shop.billNo, null);
     /* The confirmation is the buyer's alone. */
     const out = await orderMessages(o.orderNo);
     assert.deepEqual(out.map((m) => m.customerId), ["cus_shree"]);
@@ -326,7 +340,7 @@ describe("customer order tracking", () => {
 
   test("an order already under way is backfilled quietly — a link and its steps, nobody messaged", async () => {
     const o = await takeOrder(9);
-    await db.execute(sql`update erp_orders set order_check = 'Verified', order_checked_at = now() - interval '3 days', accounts_check = 'Approved', accounts_checked_at = now() - interval '3 days' where order_no = ${o.orderNo}`);
+    await db.execute(sql`update erp_orders set order_check = 'Verified', order_checked_at = now() - interval '3 days', accounts_check = 'Approved', accounts_checked_at = now() - interval '3 days', production_check = 'Cleared' where order_no = ${o.orderNo}`);
     const r = await T.backfillOrderTracking();
     assert.ok(r.links >= 1);
     const t = await tokenOf(o.orderNo);

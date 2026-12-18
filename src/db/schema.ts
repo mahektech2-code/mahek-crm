@@ -14097,6 +14097,8 @@ export const erpOrders = pgTable(
     productionCheckedById: text("production_checked_by_id").references(() => users.id),
     productionCheckedAt: timestamp("production_checked_at", { withTimezone: true }),
     productionNote: text("production_note"),
+    /** under_process | scheduled — the choice made as the MRP check clears it. A cleared order left `scheduled` is not on the day's plan. */
+    productionMode: text("production_mode").notNull().default("under_process"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdById: text("created_by_id").references(() => users.id),
@@ -14107,6 +14109,7 @@ export const erpOrders = pgTable(
     index("erp_orders_billing_idx").on(t.billingCustomerId),
     uniqueIndex("erp_orders_source_ref_key").on(t.sourceRef).where(sql`${t.sourceRef} is not null`),
     check("erp_orders_source_check", sql`${t.source} in ('erp', 'sheet')`),
+    check("erp_orders_production_mode_check", sql`${t.productionMode} in ('under_process', 'scheduled')`),
   ],
 );
 
@@ -14543,6 +14546,8 @@ export const erpTransports = pgTable(
     lrId: text("lr_id"),
     /** The day the transporter expects it to reach the party. */
     expectedDeliveryOn: date("expected_delivery_on"),
+    /** The date the customer was first told, kept when a problem on the road replaces it. */
+    firstExpectedOn: date("first_expected_on"),
     /**
      * 0422 — the average days past deliveries took and the day that puts this
      * one, frozen as it went on the road. For our desk only: the customer is
@@ -14677,6 +14682,8 @@ export const erpTransportEvents = pgTable(
     /** 0296 — the city the goods were at: a `checkpoint` names one, and the godown a `dispatched` left from. */
     city: text("city"),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** When the team typed it. `at` is the day the goods were there; null on events from before this was stored. */
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).defaultNow(),
     byId: text("by_id").references(() => users.id),
   },
   (t) => [index("erp_transport_events_transport_idx").on(t.transportId, t.at)],

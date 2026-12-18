@@ -2976,6 +2976,13 @@
       "when": 1797400010000,
       "tag": "0432_hq_cost_calculator",
       "breakpoints": true
+    },
+    {
+      "idx": 426,
+      "version": "7",
+      "when": 1797500010000,
+      "tag": "0433_erp_order_preparation",
+      "breakpoints": true
     }
   ]
 }

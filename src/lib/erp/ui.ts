@@ -972,6 +972,7 @@ export const FLAG: Record<string, [string, Tone]> = {
   mrpPending: ["Waiting for MRP check", "warn"],
   mrpHold: ["On hold with production", "danger"],
   mrpShort: ["Material short", "danger"],
+  mrpScheduled: ["Scheduled for later", "neutral"],
   mrpInternal: ["Internal - not shown to the customer", "neutral"],
   orderCorrection: ["Order sent back for correction", "danger"],
   billRequested: ["Bill requested · waiting for Accounts", "warn"],
