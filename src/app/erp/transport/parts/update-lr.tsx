@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { ComboBox } from "@/components/ui/combo-box";
-import { Button, checkboxClass, cx, Input, SectionLabel, Textarea } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, checkboxClass, cx, Input, SectionLabel } from "@/components/ui/primitives";
 import { calendarDate } from "@/lib/business-date";
 import { erpLogisticsUpdate } from "@/lib/actions/erp-logistics";
 import { addDays, customerStageWords, directWho, MAX_CITIES_PER_UPDATE, ROAD_STAGES, routeSentence, shortDay, STAGE_SHORT, type Stage } from "@/lib/erp/engines/logistics";
@@ -305,7 +306,7 @@ export function UpdateLrDialog({ group, today, callEveryDays, notifyOn, suggesti
         </Labelled>
 
         <Labelled label={`What the ${talkingTo} said`}>
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Only for us — the customer never sees this." />
+          <VoiceTextarea value={note} onChange={(e) => setNote(e.target.value)} onDictate={setNote} rows={2} placeholder="Only for us — the customer never sees this." />
         </Labelled>
 
         {/* WHAT THE CUSTOMER GETS — shown before it is sent, or said plainly that nothing is. */}
