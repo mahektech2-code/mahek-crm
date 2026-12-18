@@ -126,12 +126,12 @@ A rejection is refused unless *anything else*, *price* or *compared with what th
 
 | Verdict | Effect on the trial | Effect on the lead |
 |---|---|---|
-| **Approved** | Closed; chases closed | A *Call about the order* task for the lead manager. From the **handset**, the lead is moved to **Negotiation** through its gate (if the gate refuses, the message says what is missing). From the **CRM**, the lead is not moved — press *Move to Negotiation* on the record; the gate now passes. |
+| **Approved** | Closed; chases closed | A *Call about the order* task for the lead manager. The lead is not moved: press *Move to Negotiation* on the record if price is to be discussed. |
 | **Rejected** | Closed with the reason | Salesman and lead manager told why |
 | **More testing** | Closed as reviewed | No move — the trial has not finished saying anything |
 
-<Callout kind="why" title="Why approval opens Negotiation">
-The sample review is what authorises a commercial conversation — not the salesman deciding he is ready for one. Negotiation's gate requires a sample sent, feedback written and the trial approved, so the gate and the thing that opens it are one mechanism.
+<Callout kind="why" title="Why approval does not move the lead">
+Negotiation is optional. An approved trial makes it possible; a person decides whether it happens.
 </Callout>
 
 ## Calling a sample off
@@ -158,6 +158,5 @@ The sample review is what authorises a commercial conversation — not the sales
 
 ## Where the code and the intent disagree today
 
-- **An approved verdict opens Negotiation only from the handset.** AGENTS.md says an approved sample opens negotiation; the CRM's `recordSampleFeedback` raises the order-call task and does not move the lead (`actions/lead-samples.ts`), while the handset's `afterSampleVerdict` does (`actions/mbos.ts`).
-- **Two review triggers.** A receipt confirmed on the handset raises one *Sample review* task <Setting k="mbos.samples.reviewAfterDays" /> days out (`actions/mbos.ts`); the hourly chase ladder (`mbos-jobs.ts` `chaseSampleReviews`) also asks from day one of <Setting k="leads.sampleReviewChaseDays" />, so a handset-received sample can carry both.
+- **One review task.** The receipt and the hourly chase ladder ask the same question, so only one such task is open at a time.
 - **The handset review task is dated by adding milliseconds to now**, then taking the calendar date, rather than by working days (`actions/mbos.ts`, the sample-review task).

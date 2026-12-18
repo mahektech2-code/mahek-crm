@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/overlays";
 import { useToast } from "@/components/ui/toast";
+import { ProductField } from "@/components/products/product-field";
 import { cleanWhole, money, parseRupees, shortDate } from "@/lib/format";
 import { commitmentSizeLabel } from "@/lib/lead-commitment";
 import { confirmFirstOrder } from "@/lib/actions/leads";
@@ -79,7 +80,7 @@ export function ConfirmOrderPanel({
   const [value, setValue] = React.useState("");
   const [reference, setReference] = React.useState("");
   const [cans, setCans] = React.useState(expectedOrderCans ? String(expectedOrderCans) : "");
-  const [product, setProduct] = React.useState("");
+  const [productId, setProductId] = React.useState<string | null>(null);
   const [price, setPrice] = React.useState("");
   const [credit, setCredit] = React.useState("");
   const [instructions, setInstructions] = React.useState("");
@@ -103,7 +104,7 @@ export function ConfirmOrderPanel({
         valuePaise: paise ?? 0,
         reference: reference.trim(),
         cans: parseCans(cans) ?? undefined,
-        product: product.trim() || undefined,
+        productId: productId ?? undefined,
         unitPricePaise: parseRupees(price) ?? undefined,
         creditDays: credit === "" ? undefined : Number(credit),
         deliveryInstructions: instructions.trim() || undefined,
@@ -249,19 +250,13 @@ export function ConfirmOrderPanel({
               never priced — nothing in MahekOne can value a can yet.
             </span>
           </label>
-          <label className="block sm:col-span-2">
+          <div className="sm:col-span-2">
             <span className="mb-1 block text-[13px] font-medium text-ink">Product and packing size</span>
-            <input
-              value={product}
-              onChange={(e) => setProduct(e.target.value)}
-              placeholder="Nano Thinner - 20 Liter (Loose)"
-              maxLength={200}
-              className="h-9 w-full rounded-[4px] border border-line bg-surface px-2.5 text-sm text-ink outline-none focus:border-brand"
-            />
+            <ProductField customerId={customerId} productId={productId} productName={null} disabled={busy} onPick={setProductId} />
             <span className="mt-1 block text-[12px] text-muted">
               With a quantity, this is saved as the order&rsquo;s line.
             </span>
-          </label>
+          </div>
           <label className="block">
             <span className="mb-1 block text-[13px] font-medium text-ink">Selling price per can, rupees</span>
             <input

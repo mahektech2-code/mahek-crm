@@ -732,6 +732,12 @@ export async function raiseNurtureTasks(
       ),
     );
   const held = new Set(existing.map((r) => r.sourceId).filter(Boolean) as string[]);
+  /* The handset raises its own review task on receipt. One per sample. */
+  for (const c of candidates) {
+    if (!c.sourceId.startsWith("sample_received:")) continue;
+    const sampleId = c.sourceId.slice(c.sourceId.lastIndexOf(":") + 1);
+    if ((await openSampleReviewTaskIds(tx, sampleId)).length) held.add(c.sourceId);
+  }
 
   const owners = await nurtureOwners(tx, input.customerId);
   const rows = candidates
@@ -830,6 +836,54 @@ export async function openNurtureTaskIdsFor(
       ),
     );
   return rows.map((r) => r.sourceId).filter((s): s is string => Boolean(s));
+}
+
+/** The task types a sample raises outside the nurture sequence: the handset's. */
+const HANDSET_SAMPLE_TASKS = ["sample_review", "sample_in_transit"];
+
+/**
+ * The sample is settled — close every open task raised for it, whichever app
+ * raised it. One door's verdict used to leave the other door's tasks open.
+ */
+export async function closeSampleTasks(tx: NurtureWriter, sampleId: string, reason: string): Promise<void> {
+  await closeNurtureTasks(tx, await openNurtureTaskIdsFor(tx, sampleId), reason);
+  await tx
+    .update(mbosTasks)
+    .set({ status: "cancelled", completionNote: reason, completedAt: new Date(), updatedAt: new Date() })
+    .where(
+      and(
+        inArray(mbosTasks.sourceType, HANDSET_SAMPLE_TASKS),
+        eq(mbosTasks.sourceId, sampleId),
+        inArray(mbosTasks.status, ["open", "in_progress"]),
+      ),
+    );
+}
+
+/**
+ * Every open "ask them how the trial went" task for one sample, under all three
+ * spellings: the handset's receipt, the sequence's row and the chase ladder.
+ * There is to be one such task at a time.
+ */
+export async function openSampleReviewTaskIds(tx: NurtureWriter, sampleId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ id: mbosTasks.id })
+    .from(mbosTasks)
+    .where(
+      and(
+        inArray(mbosTasks.status, ["open", "in_progress"]),
+        or(
+          and(eq(mbosTasks.sourceType, "sample_review"), eq(mbosTasks.sourceId, sampleId)),
+          and(
+            eq(mbosTasks.sourceType, NURTURE_SOURCE_TYPE),
+            or(
+              sql`(left(${mbosTasks.sourceId}, 16) = 'sample_received:' and right(${mbosTasks.sourceId}, ${sampleId.length + 1}) = ${`:${sampleId}`})`,
+              sql`strpos(${mbosTasks.sourceId}, ${`sample_review:${sampleId}:`}) = 1`,
+            ),
+          ),
+        ),
+      ),
+    );
+  return rows.map((r) => r.id);
 }
 
 /** The window the pass looks back over. See `runNurturePass`. */
@@ -1232,6 +1286,13 @@ export async function chaseSampleReviews(): Promise<Counted> {
     );
     if (!due) continue;
     if (await isLeadDead(s.customerId)) continue;
+    /* A lost or parked lead is not being chased for anything. */
+    const [lead] = await db
+      .select({ stage: customers.leadStage })
+      .from(customers)
+      .where(eq(customers.id, s.customerId))
+      .limit(1);
+    if (lead?.stage === "lost" || lead?.stage === "on_hold") continue;
 
     const owners = await nurtureOwners(db, s.customerId);
     const assignee = owners.lead_manager ?? owners.salesman;
@@ -1247,6 +1308,23 @@ export async function chaseSampleReviews(): Promise<Counted> {
           and(eq(mbosTasks.sourceType, due.sourceType), eq(mbosTasks.sourceId, due.sourceId)),
         );
       if (existing) return;
+
+      /* One ask on the list at a time. The first ask may already be there, raised
+         by the receipt; a later one replaces the unanswered one before it. */
+      const open = await openSampleReviewTaskIds(tx, s.id);
+      if (open.length && due.chaseNumber === 1) {
+        await tx
+          .update(mbosSamples)
+          .set({ reviewChaseCount: 1, lastReviewChaseAt: new Date(), updatedAt: new Date() })
+          .where(eq(mbosSamples.id, s.id));
+        return;
+      }
+      if (open.length) {
+        await tx
+          .update(mbosTasks)
+          .set({ status: "cancelled", completionNote: "Asked again.", completedAt: new Date(), updatedAt: new Date() })
+          .where(inArray(mbosTasks.id, open));
+      }
 
       await tx.insert(mbosTasks).values({
         id: `mbos_task_${randomUUID().slice(0, 12)}`,
