@@ -5,10 +5,8 @@ You can take an order at the counter with no signal. You pick the products and t
 <Wireframe url="MBOS · Order" caption="Taking an order inside a visit">
   <WfTitle sub="Billed to Customer A · Deliver to Customer A">ORDER FOR THIS VISIT</WfTitle>
   <Hotspot n={1} />
-  <WfCard title="Their usual products">
-    <WfBar><WfPill>Nano Thinner – 20 Liter (Loose)</WfPill><WfPill>PU Sealer – 4 Liter (4 Can/Box)</WfPill><Hotspot n={2} /></WfBar>
-  </WfCard>
-  <WfInput placeholder="Search product, pack size or code…" wide />
+  <WfInput placeholder="Name, pack size or code" wide />
+  <WfBar><WfPill>Usual (2)</WfPill><WfPill>All products</WfPill><WfPill>Order (2)</WfPill><Hotspot n={2} /></WfBar>
   <WfTable columns={["Product", "Cans", ""]} rows={[["Nano Thinner – 20 Liter (Loose)", "6", "120 L"], ["PU Sealer – 4 Liter (4 Can/Box)", "8", "2 boxes · 32 L"]]} />
   <Hotspot n={3} />
   <WfCard title="Credit"><WfText>Within the credit limit.</WfText><Hotspot n={4} /></WfCard>
@@ -17,8 +15,8 @@ You can take an order at the counter with no signal. You pick the products and t
 
 <Hotspots items={[
   <span key="1"><b>Who is billed and where it goes.</b> Usually the same shop. For a shop we deliver to and bill someone else for, the bill goes to that account.</span>,
-  <span key="2"><b>Their usual products.</b> What this shop buys most, or our best sellers for a new shop. Tap to add.</span>,
-  <span key="3"><b>The lines.</b> Quantities are always in cans. Litres and boxes are worked out for you.</span>,
+  <span key="2"><b>Search and tabs.</b> <i>Usual</i> is what this shop buys most (best sellers for a new shop), <i>All products</i> has best sellers and your search results, <i>Order</i> is what is on this order.</span>,
+  <span key="3"><b>The products.</b> Press + or type the number of cans. Litres and boxes are worked out for you. The bottom bar counts items, cans and litres; a dash for litres means a pack has no size recorded.</span>,
   <span key="4"><b>The credit check.</b> Whether the order fits the customer's credit, worked out from what they owe.</span>,
   <span key="5"><b>Submit.</b> Reads <i>Send for approval</i> when the order is over the credit limit.</span>,
 ]} />
@@ -33,7 +31,7 @@ Inside a visit, pick **Order** and press **Take order**. Or press **+ → Punch 
 For a third-party shop, the bill goes to the account that serves it — the screen says *The office bills this shop to …*. You can change it if the customer asks.
 </Step>
 <Step title="Add products">
-Tap a usual product, or search by name, pack size or code. Set the number of cans on each line.
+Press **+** beside a usual product, or search by name, pack size or code. The search box stays above the keyboard. Open **Order** to read the order back or take a line off.
 </Step>
 <Step title="Read the credit line">
 See the table below for what it says and what happens.
@@ -105,6 +103,6 @@ Cans are what the customer counts and says. The app works out litres and boxes f
 Not on the phone yet. The office records delivery.
 </Faq>
 
-<Faq q="The order total says the office has not turned on order value yet.">
-The office has not chosen where prices come from. The order is still taken; accounts value it.
+<Faq q="There is no order value on the screen.">
+The office has not chosen where prices come from, and this shop's price list does not have a rate for every line. The order is still taken; accounts value it.
 </Faq>

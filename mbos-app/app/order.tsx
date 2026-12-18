@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, View, Pressable, Text, TextInput, type TextProps } from 'react-native';
+import { Linking, View, Pressable, RefreshControl, ScrollView, Text, TextInput, type TextProps } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AppFrame, BackLink, useCameFrom } from '../src/components/shell/AppFrame';
 import { Input } from '../src/components/ui/primitives';
@@ -8,6 +8,10 @@ import { GLYPH, Glyph, type GlyphShape } from '../src/components/me/kit';
 import { Icon } from '../src/components/ui/Icon';
 import { Appear, CountUp, FillBar, Presence, animateLayout } from '../src/components/ui/motion';
 import { feedback } from '../src/components/ui/feedback';
+import { useKeyboardHeight, useRevealFocusedField } from '../src/components/ui/keyboard';
+import { refreshEverything } from '../src/native/refresh';
+import { derivedQuantities } from '../src/engines/order';
+import { litresLabel, orderTotals } from '../src/lib/order-totals';
 import { isOnline } from '../src/sync/engine';
 import { orderDuplicateCheck, orderSameAsReport, type OrderDuplicate, type OrderDuplicateShape } from '../src/sync/api';
 import { DuplicateSheet } from '../src/components/duplicate-sheet';
@@ -43,8 +47,14 @@ import { getConfig } from '../src/data/config';
 import { useCustomer, useStore } from '../src/state/store';
 import { useBoot } from '../src/state/boot';
 
+type Tab = 'usual' | 'all' | 'order';
+
 /**
  * The order screen.
+ *
+ * The search box and the three tabs stay at the top while the list scrolls
+ * under them, and the shop card steps aside while he is searching, so what he
+ * types and what it finds are both above the keyboard.
  *
  * Two things here are the whole point. The frequent strip is what makes an
  * order takeable while the customer is talking — his usual three products are
@@ -412,6 +422,33 @@ export default function OrderScreen() {
 
   const query = (oQ || '').trim();
 
+  /* ------------------------------------------- the list and the keyboard */
+  /* A draft or an order being changed opens on its own lines; an empty one on
+     what the shop usually buys. */
+  const [tab, setTab] = React.useState<Tab>(() =>
+    changingId || retakeId || Object.keys(useStore.getState().cart).length ? 'order' : 'usual',
+  );
+  const activeTab: Tab = query ? 'all' : tab;
+  const keyboardHeight = useKeyboardHeight();
+  const reveal = useRevealFocusedField(keyboardHeight);
+  const [searchFocused, setSearchFocused] = React.useState(false);
+  /* Searching with the keys up: only the box, the tabs, the results and the totals. */
+  const compact = searchFocused && keyboardHeight > 0;
+  /* A new answer starts at its top, never half-way down the last one. */
+  React.useEffect(() => {
+    reveal.ref.current?.scrollTo({ y: 0, animated: false });
+  }, [query, tab, compact, reveal.ref]);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const pullRefresh = async () => {
+    feedback('tap');
+    setRefreshing(true);
+    try {
+      notify((await refreshEverything()).summary, 'info');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   /* The search runs in the database. An empty box is not a search — it is the
      starter list, which is already on screen. Whether the answer on screen is
      the answer to what is typed is DERIVED from the two strings rather than
@@ -482,6 +519,7 @@ export default function OrderScreen() {
           onPick={(id) => {
             /* Setting a different shop clears the draft — see `draftMovedShop`. */
             set({ custId: id });
+            setTab(Object.keys(useStore.getState().cart).length ? 'order' : 'usual');
             setPicking(false);
           }}
         />
@@ -533,7 +571,8 @@ export default function OrderScreen() {
 
   const usual = suggested?.usual ?? [];
   const starter = suggested?.starter ?? [];
-  const totalCans = inCart.reduce((n, l) => n + l.cans, 0);
+  const totals = orderTotals(inCart);
+  const totalCans = totals.cans;
 
   /* This account's own list rate, summed — a SEPARATE figure from "Order
      value" above, which stays tied to products.priceSource and reads "Not
@@ -558,6 +597,7 @@ export default function OrderScreen() {
         ' Check quantities before sending.',
       'warn',
     );
+    setTab('order');
   };
 
   /* Collect against the BILLER's bills — where the money owed actually is. */
@@ -602,10 +642,16 @@ export default function OrderScreen() {
        drawn on the button. */
     if (busyRef.current) return notify('Still sending the last order…', 'info');
     if (!inCart.length) return notify('Add a product first', 'error');
-    if (blank) return notify('Set a quantity on every line', 'error');
+    if (blank) {
+      setTab('order');
+      return notify('Set a quantity on every line', 'error');
+    }
     if (!assessment || blocked) return notify(assessment?.blockReason ?? 'You cannot take an order for this customer', 'error');
     if (refusal) return notify(refusal.reason, 'error');
-    if (notSold.length) return notify(`${notSold[0].productName} is not sold to this account. Take it off the order.`, 'error');
+    if (notSold.length) {
+      setTab('order');
+      return notify(`${notSold[0].productName} is not sold to this account. Take it off the order.`, 'error');
+    }
     /* Lines the edited or refused order had that cannot come across are said
        and confirmed, never dropped quietly. */
     if (lostLines.length && !lostOk.current) {
@@ -644,7 +690,10 @@ export default function OrderScreen() {
 
     if (changingId) {
       if (!changing) return notify('Still reading the order…', 'info');
-      if (changeId && changeNote.trim().length < 3) return notify('Say why it needs to change. Accounts decide on that.', 'error');
+      if (changeId && changeNote.trim().length < 3) {
+        setTab('order');
+        return notify('Say why it needs to change. Accounts decide on that.', 'error');
+      }
       busyRef.current = true;
       setBusy(true);
       try {
@@ -814,79 +863,52 @@ export default function OrderScreen() {
         paddingTop: 18,
         paddingBottom: 16,
       }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Tx style={{ fontSize: 12, lineHeight: 16, color: C.onNavyMuted }}>Order value</Tx>
-          {/* An unvalued order is not an order worth nothing. Until a rate
-              source is confirmed the screen says so rather than showing a
-              confident zero. The total runs to its new figure as cans are
-              stepped, so the eye sees the order grow with each tap rather
-              than a number replaced. Not from zero — opening the screen is
-              not news. */}
-          {valueUnavailable ? (
-            <Tx style={[{ fontSize: 24, lineHeight: 30, letterSpacing: -0.48, color: '#FFFFFF' }, weight(800)]}>
-              Not known yet
-            </Tx>
-          ) : (
-            <CountUp
-              value={assessment?.valuePaise ?? 0}
-              format={(n) => inrFromPaise(Math.round(n))}
-              duration={320}
-              style={[{ fontSize: 28, lineHeight: 34, letterSpacing: -0.56, color: '#FFFFFF' }, weight(800), tabular]}
-            />
-          )}
-          {/* A second, narrower figure: this account's own `mbos_price_list`
-              rate, summed. It is not the office's order value above — that
-              one waits on products.priceSource — but it is real, and it is
-              the only value most of this screen will show until that
-              switch is flipped. */}
-          {listValuePaise != null ? (
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap' }}>
-              <Tx style={{ fontSize: 13, lineHeight: 18, color: C.onNavyMuted }}>
-                {'List value' + (priceTag ? ' · ' + priceTag : '') + ' · '}
-              </Tx>
-              <CountUp
-                value={listValuePaise}
-                format={(n) => inrFromPaise(Math.round(n))}
-                duration={320}
-                style={[{ fontSize: 13, lineHeight: 18, color: '#FFFFFF' }, weight(700), tabular]}
-              />
-            </View>
-          ) : null}
-        </View>
-        {limit != null ? (
-          <View
-            accessible
-            accessibilityLabel={overLimit ? 'Over the credit limit' : needsApproval ? 'Needs approval' : 'Inside the credit limit'}
-            style={{
-              minHeight: 30,
-              paddingVertical: 4,
-              paddingHorizontal: 10,
-              borderRadius: 15,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
-              backgroundColor: overLimit ? 'rgba(255,107,94,0.16)' : needsApproval ? 'rgba(253,243,220,0.14)' : C.limeOnNavy,
-            }}>
-            <Icon
-              name="shield"
-              size={14}
-              color={overLimit ? '#FF8A7E' : needsApproval ? '#FCE3A6' : C.lime}
-              strokeWidth={2.2}
-            />
-            <Tx style={[{ fontSize: 12, lineHeight: 17, color: overLimit ? '#FF8A7E' : needsApproval ? '#FCE3A6' : C.lime }, weight(700)]}>
-              {overLimit ? 'Over limit' : needsApproval ? 'Needs approval' : 'In limit'}
-            </Tx>
-          </View>
-        ) : null}
-      </View>
+      <Totals totals={totals} a11y={plural(totals.items, 'product') + ' · ' + plural(totalCans, 'can') + ' · for ' + c.name} />
+
+      {/* A value only where there is one: an order with no rate source shows
+          no money at all rather than a zero. The list value is this account's
+          own `mbos_price_list` rate and waits on no switch. */}
+      {!valueUnavailable ? (
+        <ValueLine label="Order value" paise={assessment?.valuePaise ?? 0} />
+      ) : null}
+      {listValuePaise != null ? (
+        <ValueLine label={'List value' + (priceTag ? ' · ' + priceTag : '')} paise={listValuePaise} />
+      ) : null}
 
       {limit != null ? (
         <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 12 }}>
+            <Tx style={[{ flexShrink: 1, fontSize: 12, lineHeight: 16, color: C.onNavyMuted }, tabular]}>
+              {inr(shownBalance) + ' of ' + inr(limit) + ' credit'}
+            </Tx>
+            <View
+              accessible
+              accessibilityLabel={overLimit ? 'Over the credit limit' : needsApproval ? 'Needs approval' : 'Inside the credit limit'}
+              style={{
+                minHeight: 26,
+                paddingVertical: 3,
+                paddingHorizontal: 10,
+                borderRadius: 13,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                backgroundColor: overLimit ? 'rgba(255,107,94,0.16)' : needsApproval ? 'rgba(253,243,220,0.14)' : C.limeOnNavy,
+              }}>
+              <Icon
+                name="shield"
+                size={14}
+                color={overLimit ? '#FF8A7E' : needsApproval ? '#FCE3A6' : C.lime}
+                strokeWidth={2.2}
+              />
+              <Tx style={[{ fontSize: 12, lineHeight: 17, color: overLimit ? '#FF8A7E' : needsApproval ? '#FCE3A6' : C.lime }, weight(700)]}>
+                {overLimit ? 'Over limit' : needsApproval ? 'Needs approval' : 'In limit'}
+              </Tx>
+            </View>
+          </View>
           {/* The credit track eases to what the order would bring the balance
               to, so stepping a line up visibly eats into the limit. A row, so
               FillBar's flex takes the width. */}
-          <View style={{ flexDirection: 'row', marginTop: 12 }}>
+          <View style={{ flexDirection: 'row', marginTop: 6 }}>
             <FillBar
               pct={limit > 0 ? Math.round((wouldBe / limit) * 100) : 100}
               height={8}
@@ -894,33 +916,7 @@ export default function OrderScreen() {
               fill={needsApproval ? '#FF6B5E' : '#8F6BFF'}
             />
           </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginTop: 6 }}>
-            <Tx style={[{ flexShrink: 1, fontSize: 12, lineHeight: 16, color: C.onNavyMuted }, tabular]}>
-              {inr(shownBalance) + ' of ' + inr(limit) + ' credit'}
-            </Tx>
-            {inCart.length ? (
-              <Tx
-                accessibilityLabel={plural(inCart.length, 'product') + ' · ' + plural(totalCans, 'can') + ' · for ' + c.name}
-                style={[{ fontSize: 12, lineHeight: 16, color: C.onNavyMuted }, tabular]}>
-                {plural(inCart.length, 'product') + ' · ' + plural(totalCans, 'can')}
-              </Tx>
-            ) : null}
-          </View>
         </>
-      ) : inCart.length ? (
-        <Tx style={{ fontSize: 12, lineHeight: 16, color: C.onNavyMuted, marginTop: 6 }}>
-          {plural(inCart.length, 'product') + ' · ' + plural(totalCans, 'can') + ' · for ' + c.name}
-        </Tx>
-      ) : null}
-
-      {valueUnavailable && inCart.length ? (
-        <Tx style={{ fontSize: 12, lineHeight: 17, color: C.onNavyMuted, marginTop: 8 }}>
-          {listValuePaise != null
-            ? 'The office has not turned on order value yet. See List value above for what this account pays.'
-            : priceTag
-              ? `Some lines have no rate for ${priceTag} yet. So no value can be shown.`
-              : 'This account has no price list yet. So there are no rates to check.'}
-        </Tx>
       ) : null}
 
       {/* The approval note opens in place as the order crosses the line,
@@ -956,6 +952,42 @@ export default function OrderScreen() {
     </View>
   );
 
+  const usualRows = (rows: OrderSuggestions['usual'] | OrderSuggestions['starter'], history: boolean) => (
+    <RowsCard>
+      {rows.map((k, i) => (
+        <ProductRow
+          key={k.id}
+          p={k}
+          first={i === 0}
+          qty={cart[k.id]}
+          onQty={(v) => setQty(k.id, v)}
+          onDrop={() => removeLine(k.id)}
+          onAdd={() => addLine(k.id)}
+          ordered={
+            history && 'orderCount' in k
+              ? { count: k.orderCount as number, last: k.lastPurchaseDate ? shortDate(k.lastPurchaseDate as string) : null }
+              : undefined
+          }
+          notSold={unoffered.has(k.id)}
+        />
+      ))}
+    </RowsCard>
+  );
+  const note = (text: string) => (
+    <Tx style={{ fontSize: 13, lineHeight: 18, color: C.muted, marginTop: 14, paddingHorizontal: 6 }}>{text}</Tx>
+  );
+  const nothingSuggested = suggested
+    ? suggested.fresh
+      ? 'Nothing to suggest for this shop yet — search for the product above.'
+      : 'Suggestions arrive the first time this shop is opened with signal. Search above meanwhile.'
+    : '';
+  const found = searching ? '' : ' (' + shown.length + (shown.length >= SEARCH_LIMIT ? '+' : '') + ')';
+  const tabs: { key: Tab; label: string }[] = [
+    { key: 'usual', label: 'Usual (' + usual.length + ')' },
+    { key: 'all', label: 'All products' + (query ? found : '') },
+    { key: 'order', label: 'Order (' + inCart.length + ')' },
+  ];
+
   return (
     <AppFrame
       tone="canvas"
@@ -963,381 +995,428 @@ export default function OrderScreen() {
       activeTab={null}
       onBack={back.go}
       showTitle={false}
-      heroTop={<HeadTitle title={title} sub={sub} warn={!!changingId} />}
+      heroTop={<HeadTitle title={title} sub={compact ? c.name + ' · ' + owingLine : sub} warn={!!changingId} />}
+      scroll={false}
       footerBg={C.canvas}
       footerInsetBg={C.navy}
-      footer={blocked ? undefined : dock}
-      contentStyle={{ paddingHorizontal: 14, paddingTop: 14, paddingBottom: 24 }}>
-      <BackLink label={back.label} onPress={back.go} />
+      /* While the keys are up the dock would sit behind them; the totals strip
+         below stands in for it. */
+      footer={blocked || keyboardHeight > 0 ? undefined : dock}>
+      <ScrollView
+        ref={reveal.ref}
+        onScroll={reveal.onScroll}
+        scrollEventThrottle={16}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 16 }}
+        stickyHeaderIndices={[1]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void pullRefresh()}
+            colors={[C.primary]}
+            tintColor={C.primary}
+            progressBackgroundColor={C.surface}
+          />
+        }>
+        {/* ALWAYS DRAWN, even when empty: the sticky block below is found by
+            its position, and a remounted search box would drop the keyboard. */}
+        <View style={{ paddingHorizontal: 14 }}>
+          {compact ? null : (
+            <View style={{ paddingTop: 14 }}>
+              <BackLink label={back.label} onPress={back.go} />
 
-      {changeId ? (
-        <View
-          style={{
-            marginBottom: 10,
-            backgroundColor: C.warnBg,
-            borderRadius: 20,
-            paddingHorizontal: 14,
-            paddingVertical: 12,
-            flexDirection: 'row',
-            gap: 10,
-          }}>
-          <Icon name="alert" size={18} color={C.warnInk} strokeWidth={2} />
-          <Tx
-            accessibilityLabel="Accounts already approved this order, so you cannot change it directly. Make the order as it should be and say why. Accounts will accept or decline. You will see their answer in Your orders."
-            style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.warnInk }}>
-            Already approved, so this goes to accounts as a request with your reason. They accept or decline; the answer
-            shows on Your orders.
-          </Tx>
-        </View>
-      ) : null}
-
-      {/* ------------------------------------------ the shop, and who pays
-          The owing figure is the BILLER's, so it is named. Reading "nothing
-          owing" under a shop's name while the distributor paying for it is
-          over their limit is the misreading this card exists to prevent. */}
-      <View style={{ backgroundColor: C.surface, borderRadius: 22, padding: 16 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            {changingId ? null : inVisit ? (
-              <Pill text="For this visit" bg={C.primaryTint} fg={C.primaryDeep} style={{ alignSelf: 'flex-start', marginBottom: 8 }} />
-            ) : (
-              <Tx style={[{ fontSize: 11, lineHeight: 15, color: C.muted, marginBottom: 2 }, weight(700)]}>Order for</Tx>
-            )}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Tx style={[{ flex: 1, fontSize: 18, lineHeight: 24, color: C.ink }, weight(800)]} numberOfLines={2}>
-                {c.name}
-              </Tx>
-              {c.isLead ? <Pill text="Lead" icon="person" bg={C.primaryTint} fg={C.primaryDeep} /> : null}
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
-              <Glyph shapes={GLYPH.pin} size={13} color={C.muted} strokeWidth={2.2} />
-              <Tx style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.muted }} numberOfLines={1}>
-                {[c.area, c.city].filter(Boolean).join(', ') || 'No town saved'}
-              </Tx>
-            </View>
-            {showsBilling ? null : <OwingRow text={owingLine} a11y={owingA11y} owes={!!dues} />}
-          </View>
-          {/* A visit's order belongs to the visit's shop; anywhere else the
-              shop can be changed, and changing it clears the draft. */}
-          {canChangeShop ? (
-            <Pressable
-              onPress={() => setPicking(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Change the shop"
-              hitSlop={4}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                paddingVertical: 8,
-                paddingHorizontal: 16,
-                borderRadius: 22,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: C.primaryTint,
-                opacity: pressed ? 0.85 : 1,
-              })}>
-              <Tx style={[{ fontSize: 13, lineHeight: 18, color: C.primaryDeep }, weight(700)]}>Change</Tx>
-            </Pressable>
-          ) : null}
-        </View>
-
-        {editId ? (
-          <Tx style={{ fontSize: 12, lineHeight: 17, color: C.muted, marginTop: 10 }}>
-            Accounts have not decided on this order yet. Your changes will replace it.
-          </Tx>
-        ) : null}
-
-        {/* --------------------------------------------- who pays, who receives
-            Drawn ONLY where the two differ or there is somebody else in the
-            arrangement. On an ordinary direct customer both answers are the
-            customer whose screen this is, and a row restating that twice is
-            furniture.
-
-            IT USED TO ASK HOW MANY OF THEM WERE ON HIS BOOK, and that is the
-            case it most needed to be drawn for: `billingChoicesFor` always
-            appends the shop itself with `onBook: true`, so a third-party shop
-            whose only distributor belongs to somebody else fell straight through
-            to billing the shop — one on-book option, no card, no chooser, and
-            the red sentence inside written for exactly that case can never fire
-            because `biller` is never null. He raised an invoice against a shop
-            the office says we deliver to and do not bill, with nothing anywhere
-            on the screen saying so. */}
-        {showsBilling && billingOptions ? (
-          <View
-            accessibilityLabel="Who gets the bill"
-            style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: C.hairline, paddingTop: 12, gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <View accessible accessibilityRole="image" accessibilityLabel="Bill to">
-                <Glyph shapes={G.receipt} size={18} color={biller ? C.ink : C.danger} />
-              </View>
-              <Tx
-                accessibilityLabel={'Bill to ' + (biller?.name ?? 'no one in your list')}
-                style={[{ flex: 1, fontSize: 14, lineHeight: 19, color: biller ? C.ink : C.danger }, weight(700)]}>
-                {biller?.name ?? 'No one in your list'}
-                {biller && !deliverTo ? <Tx style={[{ fontSize: 14, lineHeight: 20, color: C.muted }, weight(500)]}> · delivered to them</Tx> : null}
-              </Tx>
-              {/* Opened on the whole arrangement rather than on the choosable
-                  half of it. Where the only other party is off his book there is
-                  nothing here to pick, and the list is still the one place the
-                  screen says who the office has invoicing this shop. */}
-              {billingOptions.length > 1 ? (
-                <Pressable
-                  onPress={() => setPickingBiller((v) => !v)}
-                  accessibilityRole="button"
-                  accessibilityLabel={pickingBiller ? 'Done choosing who gets the bill' : 'Change who gets the bill'}
-                  hitSlop={8}
-                  style={({ pressed }) => ({
-                    minHeight: 32,
-                    paddingVertical: 4,
-                    paddingHorizontal: 12,
-                    borderRadius: 16,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: pickingBiller ? C.navy : C.primaryTint,
-                    opacity: pressed ? 0.85 : 1,
-                  })}>
-                  <Tx style={[{ fontSize: 12, lineHeight: 17, color: pickingBiller ? '#FFFFFF' : C.primaryDeep }, weight(700)]}>
-                    {pickingBiller ? 'Done' : 'Change'}
+              {changeId ? (
+                <View
+                  style={{
+                    marginBottom: 10,
+                    backgroundColor: C.warnBg,
+                    borderRadius: 20,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    flexDirection: 'row',
+                    gap: 10,
+                  }}>
+                  <Icon name="alert" size={18} color={C.warnInk} strokeWidth={2} />
+                  <Tx
+                    accessibilityLabel="Accounts already approved this order, so you cannot change it directly. Make the order as it should be and say why. Accounts will accept or decline. You will see their answer in Your orders."
+                    style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.warnInk }}>
+                    Already approved, so this goes to accounts as a request with your reason. They accept or decline; the answer
+                    shows on Your orders.
                   </Tx>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {deliverTo || !biller ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View accessible accessibilityRole="image" accessibilityLabel="Deliver to">
-                  <Glyph shapes={G.truck} size={18} color={C.muted} />
                 </View>
-                <Tx
-                  accessibilityLabel={'Deliver to ' + (deliverTo ?? c).name}
-                  style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.muted }}>
-                  {(deliverTo ?? c).name}
-                </Tx>
+              ) : null}
+
+              {/* ------------------------------------------ the shop, and who pays
+                  The owing figure is the BILLER's, so it is named. Reading "nothing
+                  owing" under a shop's name while the distributor paying for it is
+                  over their limit is the misreading this card exists to prevent. */}
+              <View style={{ backgroundColor: C.surface, borderRadius: 22, padding: 16 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    {changingId ? null : inVisit ? (
+                      <Pill text="For this visit" bg={C.primaryTint} fg={C.primaryDeep} style={{ alignSelf: 'flex-start', marginBottom: 8 }} />
+                    ) : (
+                      <Tx style={[{ fontSize: 11, lineHeight: 15, color: C.muted, marginBottom: 2 }, weight(700)]}>Order for</Tx>
+                    )}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Tx style={[{ flex: 1, fontSize: 18, lineHeight: 24, color: C.ink }, weight(800)]} numberOfLines={2}>
+                        {c.name}
+                      </Tx>
+                      {c.isLead ? <Pill text="Lead" icon="person" bg={C.primaryTint} fg={C.primaryDeep} /> : null}
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
+                      <Glyph shapes={GLYPH.pin} size={13} color={C.muted} strokeWidth={2.2} />
+                      <Tx style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.muted }} numberOfLines={1}>
+                        {[c.area, c.city].filter(Boolean).join(', ') || 'No town saved'}
+                      </Tx>
+                    </View>
+                    {showsBilling ? null : <OwingRow text={owingLine} a11y={owingA11y} owes={!!dues} />}
+                  </View>
+                  {/* A visit's order belongs to the visit's shop; anywhere else the
+                      shop can be changed, and changing it clears the draft. */}
+                  {canChangeShop ? (
+                    <Pressable
+                      onPress={() => setPicking(true)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Change the shop"
+                      hitSlop={4}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        paddingVertical: 8,
+                        paddingHorizontal: 16,
+                        borderRadius: 22,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: C.primaryTint,
+                        opacity: pressed ? 0.85 : 1,
+                      })}>
+                      <Tx style={[{ fontSize: 13, lineHeight: 18, color: C.primaryDeep }, weight(700)]}>Change</Tx>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {editId ? (
+                  <Tx style={{ fontSize: 12, lineHeight: 17, color: C.muted, marginTop: 10 }}>
+                    Accounts have not decided on this order yet. Your changes will replace it.
+                  </Tx>
+                ) : null}
+
+                {/* --------------------------------------------- who pays, who receives
+                    Drawn ONLY where the two differ or there is somebody else in the
+                    arrangement. On an ordinary direct customer both answers are the
+                    customer whose screen this is, and a row restating that twice is
+                    furniture.
+
+                    IT USED TO ASK HOW MANY OF THEM WERE ON HIS BOOK, and that is the
+                    case it most needed to be drawn for: `billingChoicesFor` always
+                    appends the shop itself with `onBook: true`, so a third-party shop
+                    whose only distributor belongs to somebody else fell straight through
+                    to billing the shop — one on-book option, no card, no chooser, and
+                    the red sentence inside written for exactly that case can never fire
+                    because `biller` is never null. He raised an invoice against a shop
+                    the office says we deliver to and do not bill, with nothing anywhere
+                    on the screen saying so. */}
+                {showsBilling && billingOptions ? (
+                  <View
+                    accessibilityLabel="Who gets the bill"
+                    style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: C.hairline, paddingTop: 12, gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <View accessible accessibilityRole="image" accessibilityLabel="Bill to">
+                        <Glyph shapes={G.receipt} size={18} color={biller ? C.ink : C.danger} />
+                      </View>
+                      <Tx
+                        accessibilityLabel={'Bill to ' + (biller?.name ?? 'no one in your list')}
+                        style={[{ flex: 1, fontSize: 14, lineHeight: 19, color: biller ? C.ink : C.danger }, weight(700)]}>
+                        {biller?.name ?? 'No one in your list'}
+                        {biller && !deliverTo ? <Tx style={[{ fontSize: 14, lineHeight: 20, color: C.muted }, weight(500)]}> · delivered to them</Tx> : null}
+                      </Tx>
+                      {/* Opened on the whole arrangement rather than on the choosable
+                          half of it. Where the only other party is off his book there is
+                          nothing here to pick, and the list is still the one place the
+                          screen says who the office has invoicing this shop. */}
+                      {billingOptions.length > 1 ? (
+                        <Pressable
+                          onPress={() => setPickingBiller((v) => !v)}
+                          accessibilityRole="button"
+                          accessibilityLabel={pickingBiller ? 'Done choosing who gets the bill' : 'Change who gets the bill'}
+                          hitSlop={8}
+                          style={({ pressed }) => ({
+                            minHeight: 32,
+                            paddingVertical: 4,
+                            paddingHorizontal: 12,
+                            borderRadius: 16,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: pickingBiller ? C.navy : C.primaryTint,
+                            opacity: pressed ? 0.85 : 1,
+                          })}>
+                          <Tx style={[{ fontSize: 12, lineHeight: 17, color: pickingBiller ? '#FFFFFF' : C.primaryDeep }, weight(700)]}>
+                            {pickingBiller ? 'Done' : 'Change'}
+                          </Tx>
+                        </Pressable>
+                      ) : null}
+                    </View>
+
+                    {deliverTo || !biller ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <View accessible accessibilityRole="image" accessibilityLabel="Deliver to">
+                          <Glyph shapes={G.truck} size={18} color={C.muted} />
+                        </View>
+                        <Tx
+                          accessibilityLabel={'Deliver to ' + (deliverTo ?? c).name}
+                          style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.muted }}>
+                          {(deliverTo ?? c).name}
+                        </Tx>
+                      </View>
+                    ) : null}
+
+                    <OwingRow text={owingLine} a11y={owingA11y} owes={!!dues} big />
+
+                    {pickingBiller ? (
+                      <View style={{ marginTop: 2, gap: 6 }}>
+                        {billingOptions.map((o) => {
+                          const on = o.id === billing;
+                          return (
+                            <Pressable
+                              key={o.id}
+                              disabled={!o.onBook}
+                              onPress={() => {
+                                setBilling(o.id);
+                                setPickingBiller(false);
+                              }}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: on, disabled: !o.onBook }}
+                              style={{
+                                minHeight: 52,
+                                borderRadius: 16,
+                                borderWidth: on ? 2 : 1,
+                                borderColor: on ? C.primary : C.border,
+                                backgroundColor: !o.onBook ? '#F4F6FA' : on ? '#F7F4FF' : C.surface,
+                                paddingHorizontal: 14,
+                                paddingVertical: 8,
+                                justifyContent: 'center',
+                              }}>
+                              <Tx style={[{ fontSize: 14, lineHeight: 19, color: o.onBook ? C.ink : C.faint }, weight(700)]}>
+                                {o.name}
+                              </Tx>
+                              <Tx style={{ fontSize: 12, lineHeight: 16, color: o.onBook ? C.muted : C.faint }}>
+                                {!o.onBook
+                                  ? 'Not in your list. You cannot bill them'
+                                  : o.id === c.id
+                                    ? 'Bill the shop direct'
+                                    : o.isPrimary
+                                      ? 'Usually bills this shop'
+                                      : 'Also bills this shop'}
+                              </Tx>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+
+                    {/* A shop the office calls one we deliver to and do not bill, about
+                        to be billed. It is a legitimate thing to do — a third-party shop
+                        that starts buying direct is a good day — and it is not a thing
+                        to do without noticing, so it is said rather than refused. The
+                        commonest way in is not a deliberate pick at all: his only
+                        distributor is somebody else's account, and the choice falls
+                        through to the shop on its own. */}
+                    {!!c.thirdParty && biller?.id === c.id ? (
+                      <RedNote>
+                        {'The office bills this shop to ' +
+                          (billingOptions.find((o) => o.id !== c.id)?.name ?? 'someone else') +
+                          '. This order bills the shop itself. Ask the office if that is wrong.'}
+                      </RedNote>
+                    ) : null}
+
+                    {/* The dead end, said plainly. His shop is billed to somebody whose
+                        account he does not hold, so this order cannot be written — and
+                        he needs to know that now, not when it is refused at sync. */}
+                    {!biller ? (
+                      <RedNote>
+                        {'Billed to ' +
+                          (billingOptions[0]?.name ?? 'someone') +
+                          ', who is not in your list. Ask the office to move the account, or bill the shop direct.'}
+                      </RedNote>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
-            ) : null}
 
-            <OwingRow text={owingLine} a11y={owingA11y} owes={!!dues} big />
+            </View>
+          )}
+        </View>
 
-            {pickingBiller ? (
-              <View style={{ marginTop: 2, gap: 6 }}>
-                {billingOptions.map((o) => {
-                  const on = o.id === billing;
+        {/* ---------------------------------- search and tabs, held at the top */}
+        <View style={{ backgroundColor: C.canvas, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 10 }}>
+          {blocked ? null : (
+            <>
+              <View
+                style={{
+                  minHeight: 48,
+                  borderRadius: 24,
+                  backgroundColor: C.surface,
+                  borderWidth: 2,
+                  borderColor: query || searchFocused ? C.primary : C.surface,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingLeft: 14,
+                  paddingRight: 4,
+                }}>
+                <Icon name="search" size={18} color={C.muted} strokeWidth={2} />
+                <TextInput
+                  value={oQ}
+                  onChangeText={(v) => set({ oQ: v })}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  placeholder="Name, pack size or code"
+                  placeholderTextColor={C.faint}
+                  accessibilityLabel="Search product by name, pack size or code"
+                  returnKeyType="search"
+                  style={[{ flex: 1, minHeight: 44, fontSize: 15, color: C.ink, paddingVertical: 0 }, weight(400)]}
+                />
+                {oQ ? (
+                  <Pressable
+                    onPress={() => set({ oQ: '' })}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search"
+                    style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="close" size={16} color={C.muted} strokeWidth={2.2} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {tabs.map((t) => {
+                  const on = t.key === activeTab;
                   return (
                     <Pressable
-                      key={o.id}
-                      disabled={!o.onBook}
+                      key={t.key}
                       onPress={() => {
-                        setBilling(o.id);
-                        setPickingBiller(false);
+                        setTab(t.key);
+                        /* A search is its own list under All products; choosing
+                           another tab ends it. */
+                        if (t.key !== 'all') set({ oQ: '' });
                       }}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: on, disabled: !o.onBook }}
-                      style={{
-                        minHeight: 52,
-                        borderRadius: 16,
-                        borderWidth: on ? 2 : 1,
-                        borderColor: on ? C.primary : C.border,
-                        backgroundColor: !o.onBook ? '#F4F6FA' : on ? '#F7F4FF' : C.surface,
-                        paddingHorizontal: 14,
-                        paddingVertical: 8,
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: on }}
+                      style={({ pressed }) => ({
+                        flexGrow: 1,
+                        minHeight: 40,
+                        paddingHorizontal: 8,
+                        borderRadius: 20,
+                        alignItems: 'center',
                         justifyContent: 'center',
-                      }}>
-                      <Tx style={[{ fontSize: 14, lineHeight: 19, color: o.onBook ? C.ink : C.faint }, weight(700)]}>
-                        {o.name}
-                      </Tx>
-                      <Tx style={{ fontSize: 12, lineHeight: 16, color: o.onBook ? C.muted : C.faint }}>
-                        {!o.onBook
-                          ? 'Not in your list. You cannot bill them'
-                          : o.id === c.id
-                            ? 'Bill the shop direct'
-                            : o.isPrimary
-                              ? 'Usually bills this shop'
-                              : 'Also bills this shop'}
+                        backgroundColor: on ? C.primary : C.surface,
+                        opacity: pressed ? 0.85 : 1,
+                      })}>
+                      <Tx numberOfLines={1} style={[{ fontSize: 13, lineHeight: 18, color: on ? '#FFFFFF' : C.ink }, weight(700), tabular]}>
+                        {t.label}
                       </Tx>
                     </Pressable>
                   );
                 })}
               </View>
-            ) : null}
-
-            {/* A shop the office calls one we deliver to and do not bill, about
-                to be billed. It is a legitimate thing to do — a third-party shop
-                that starts buying direct is a good day — and it is not a thing
-                to do without noticing, so it is said rather than refused. The
-                commonest way in is not a deliberate pick at all: his only
-                distributor is somebody else's account, and the choice falls
-                through to the shop on its own. */}
-            {!!c.thirdParty && biller?.id === c.id ? (
-              <RedNote>
-                {'The office bills this shop to ' +
-                  (billingOptions.find((o) => o.id !== c.id)?.name ?? 'someone else') +
-                  '. This order bills the shop itself. Ask the office if that is wrong.'}
-              </RedNote>
-            ) : null}
-
-            {/* The dead end, said plainly. His shop is billed to somebody whose
-                account he does not hold, so this order cannot be written — and
-                he needs to know that now, not when it is refused at sync. */}
-            {!biller ? (
-              <RedNote>
-                {'Billed to ' +
-                  (billingOptions[0]?.name ?? 'someone') +
-                  ', who is not in your list. Ask the office to move the account, or bill the shop direct.'}
-              </RedNote>
-            ) : null}
-          </View>
-        ) : null}
-      </View>
-
-      {/* The one hard block. The sentence is the office's own, not this
-          screen's — accounts stopped this customer and said why. Nothing else
-          is drawn while it stands: no products, no cart, no button. */}
-      {blocked ? (
-        <View style={{ marginTop: 10, backgroundColor: C.dangerBg, borderRadius: 22, padding: 18, flexDirection: 'row', gap: 12 }}>
-          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.danger, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="lock" size={20} color="#FFFFFF" strokeWidth={2} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Tx accessibilityRole="header" style={[{ fontSize: 16, lineHeight: 21, color: C.danger }, weight(800)]}>
-              You cannot take an order here
-            </Tx>
-            <Tx style={{ fontSize: 13, lineHeight: 19, color: C.ink, marginTop: 4 }}>
-              {assessment?.blockReason ?? assessment?.reason ?? ''}
-            </Tx>
-            {/* What he can do from here: ring accounts, or collect what is
-                owed — the two things that lift a block. */}
-            <StopActions accountsPhone={accountsPhone} onCollect={collectHere} />
-          </View>
+            </>
+          )}
         </View>
-      ) : null}
 
-      {!blocked ? (
-        <>
-          {/* Only offered on an EMPTY cart — reordering onto lines already
-              being built would silently overwrite what he just typed, and
-              there is no honest way to merge "put the last order back" with
-              "add three more of these" as one tap. */}
-          {lastOrder.length > 0 && inCart.length === 0 && !changingId ? (
-            <Pressable
-              onPress={() => void reorder()}
-              accessibilityRole="button"
-              accessibilityLabel={'Repeat the last order, ' + plural(lastOrder.length, 'line') + '. Check quantities before sending. Add all'}
-              style={({ pressed }) => ({
-                marginTop: 10,
-                minHeight: 56,
-                borderRadius: 18,
-                borderWidth: 1.5,
-                borderStyle: 'dashed',
-                borderColor: '#B9A6FF',
-                backgroundColor: '#F7F4FF',
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 16,
-                paddingVertical: 8,
-                opacity: pressed ? 0.85 : 1,
-              })}>
-              <Icon name="reorder" size={18} color={C.primaryDeep} strokeWidth={2} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Tx style={[{ fontSize: 14, lineHeight: 19, color: C.primaryDeep }, weight(700)]}>Repeat last order</Tx>
-                <Tx style={{ marginTop: 2, fontSize: 12, lineHeight: 16, color: C.muted }}>
-                  {plural(lastOrder.length, 'line') + ' · check quantities before sending'}
-                </Tx>
+        <View style={{ paddingHorizontal: 14 }}>
+          {/* The one hard block. The sentence is the office's own, not this
+              screen's — accounts stopped this customer and said why. Nothing else
+              is drawn while it stands: no products, no cart, no button. */}
+          {blocked ? (
+            <View style={{ marginTop: 10, backgroundColor: C.dangerBg, borderRadius: 22, padding: 18, flexDirection: 'row', gap: 12 }}>
+              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.danger, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="lock" size={20} color="#FFFFFF" strokeWidth={2} />
               </View>
-              <Tx style={[{ fontSize: 14, lineHeight: 20, color: C.primaryDeep }, weight(700)]}>Add all</Tx>
-            </Pressable>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Tx accessibilityRole="header" style={[{ fontSize: 16, lineHeight: 21, color: C.danger }, weight(800)]}>
+                  You cannot take an order here
+                </Tx>
+                <Tx style={{ fontSize: 13, lineHeight: 19, color: C.ink, marginTop: 4 }}>
+                  {assessment?.blockReason ?? assessment?.reason ?? ''}
+                </Tx>
+                {/* What he can do from here: ring accounts, or collect what is
+                    owed — the two things that lift a block. */}
+                <StopActions accountsPhone={accountsPhone} onCollect={collectHere} />
+              </View>
+            </View>
           ) : null}
 
-          {/* WHAT TO OFFER BEFORE ANYTHING IS TYPED. The office's answer — this
-              shop's own history, then the best sellers for a shop with none —
-              remembered per shop, so it is there with no signal. Hidden while a
-              search is open: one list at a time. */}
-          {!query && usual.length > 0 ? (
+          {!blocked && activeTab === 'usual' ? (
             <>
-              <SectionHead glyph={G.star} glyphFill={C.primary} label="Usual" a11y="What they usually buy" />
-              <RowsCard>
-                {usual.map((k, i) => (
-                  <ProductRow
-                    key={k.id}
-                    p={k}
-                    first={i === 0}
-                    on={!!cart[k.id]}
-                    qty={cart[k.id]}
-                    onQty={(v) => setQty(k.id, v)}
-                    onDrop={() => removeLine(k.id)}
-                    ordered={{ count: k.orderCount, last: k.lastPurchaseDate ? shortDate(k.lastPurchaseDate) : null }}
-                    onAdd={() => addLine(k.id)}
-                    notSold={unoffered.has(k.id)}
-                  />
-                ))}
-              </RowsCard>
+              {/* Only offered on an EMPTY cart — reordering onto lines already
+                  being built would silently overwrite what he just typed, and
+                  there is no honest way to merge "put the last order back" with
+                  "add three more of these" as one tap. */}
+              {lastOrder.length > 0 && inCart.length === 0 && !changingId ? (
+                <Pressable
+                  onPress={() => void reorder()}
+                  accessibilityRole="button"
+                  accessibilityLabel={'Repeat the last order, ' + plural(lastOrder.length, 'line') + '. Check quantities before sending. Add all'}
+                  style={({ pressed }) => ({
+                    marginTop: 10,
+                    minHeight: 56,
+                    borderRadius: 18,
+                    borderWidth: 1.5,
+                    borderStyle: 'dashed',
+                    borderColor: '#B9A6FF',
+                    backgroundColor: '#F7F4FF',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 16,
+                    paddingVertical: 8,
+                    opacity: pressed ? 0.85 : 1,
+                  })}>
+                  <Icon name="reorder" size={18} color={C.primaryDeep} strokeWidth={2} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Tx style={[{ fontSize: 14, lineHeight: 19, color: C.primaryDeep }, weight(700)]}>Repeat last order</Tx>
+                    <Tx style={{ marginTop: 2, fontSize: 12, lineHeight: 16, color: C.muted }}>
+                      {plural(lastOrder.length, 'line') + ' · check quantities before sending'}
+                    </Tx>
+                  </View>
+                  <Tx style={[{ fontSize: 14, lineHeight: 20, color: C.primaryDeep }, weight(700)]}>Add all</Tx>
+                </Pressable>
+              ) : null}
+
+              {usual.length ? (
+                usualRows(usual, true)
+              ) : starter.length ? (
+                <>
+                  <SectionHead glyph={G.trend} label="Best sellers — nothing on record for this shop yet" />
+                  {usualRows(starter, false)}
+                </>
+              ) : (
+                note(nothingSuggested)
+              )}
             </>
           ) : null}
 
-          {!query && starter.length > 0 ? (
+          {!blocked && activeTab === 'all' && !query ? (
             <>
-              <SectionHead
-                glyph={G.trend}
-                label={usual.length ? 'Best sellers' : 'Best sellers — nothing on record for this shop yet'}
-              />
-              <RowsCard>
-                {starter.map((k, i) => (
-                  <ProductRow
-                    key={k.id}
-                    p={k}
-                    first={i === 0}
-                    on={!!cart[k.id]}
-                    qty={cart[k.id]}
-                    onQty={(v) => setQty(k.id, v)}
-                    onDrop={() => removeLine(k.id)}
-                    onAdd={() => addLine(k.id)}
-                    notSold={unoffered.has(k.id)}
-                  />
-                ))}
-              </RowsCard>
+              {starter.length ? (
+                <>
+                  <SectionHead glyph={G.trend} label="Best sellers" />
+                  {usualRows(starter, false)}
+                  {note('Search above for any other product.')}
+                </>
+              ) : (
+                note('Search above by name, pack size or code.')
+              )}
             </>
           ) : null}
 
-          {!query && suggested && !usual.length && !starter.length ? (
-            <Tx style={{ fontSize: 13, lineHeight: 18, color: C.muted, marginTop: 14, paddingHorizontal: 6 }}>
-              {suggested.fresh
-                ? 'Nothing to suggest for this shop yet — search for the product below.'
-                : 'Suggestions arrive the first time this shop is opened with signal. Search below meanwhile.'}
-            </Tx>
-          ) : null}
-
-          <View
-            style={{
-              marginTop: 14,
-              minHeight: 48,
-              borderRadius: 24,
-              backgroundColor: C.surface,
-              borderWidth: 2,
-              borderColor: query ? C.primary : C.surface,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 10,
-              paddingHorizontal: 14,
-            }}>
-            <Icon name="search" size={18} color={C.muted} strokeWidth={2} />
-            <TextInput
-              value={oQ}
-              onChangeText={(v) => set({ oQ: v })}
-              placeholder="Name, pack size or code"
-              placeholderTextColor={C.faint}
-              accessibilityLabel="Search product by name, pack size or code"
-              returnKeyType="search"
-              style={[{ flex: 1, minHeight: 44, fontSize: 15, color: C.ink, paddingVertical: 0 }, weight(400)]}
-            />
-          </View>
-
-          {query ? (
-            <RowsCard style={{ marginTop: 10 }}>
+          {!blocked && activeTab === 'all' && query ? (
+            <RowsCard>
               {shown.map((k, i) => (
                 <ProductRow
                   key={k.id}
                   p={k}
                   first={i === 0}
-                  on={!!cart[k.id]}
                   qty={cart[k.id]}
                   onQty={(v) => setQty(k.id, v)}
                   onDrop={() => removeLine(k.id)}
@@ -1345,242 +1424,238 @@ export default function OrderScreen() {
                   notSold={unoffered.has(k.id)}
                 />
               ))}
-              {/* Three different empty states, and they must never look alike:
-                  still looking, nothing matched, nothing offered yet. */}
-              {shown.length === 0 ? (
-                <View style={{ paddingVertical: 22 }}>
-                  <Tx style={{ fontSize: 14, lineHeight: 19, color: C.muted, textAlign: 'center' }}>
-                    {searching ? 'Searching…' : 'No product found. Try the pack size or the code.'}
-                  </Tx>
-                </View>
-              ) : null}
-              {/* A full page is a list that is probably CUT, and a cut list
-                  nobody is told about reads as the whole catalogue. */}
-              {shown.length >= SEARCH_LIMIT ? (
-                <View
-                  accessible
-                  accessibilityLabel={'Showing the first ' + SEARCH_LIMIT + '. Add the pack size or code to find more.'}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.hairline }}>
-                  <Glyph shapes={GLYPH.info} size={14} color={C.muted} />
-                  <Tx style={{ flex: 1, fontSize: 12, lineHeight: 16, color: C.muted }}>
-                    {'First ' + SEARCH_LIMIT + ' shown. Add pack size or code for more.'}
-                  </Tx>
-                </View>
-              ) : null}
+                  {/* Three different empty states, and they must never look alike:
+                      still looking, nothing matched, nothing offered yet. */}
+                  {shown.length === 0 ? (
+                    <View style={{ paddingVertical: 22 }}>
+                      <Tx style={{ fontSize: 14, lineHeight: 19, color: C.muted, textAlign: 'center' }}>
+                        {searching ? 'Searching…' : 'No product found. Try the pack size or the code.'}
+                      </Tx>
+                    </View>
+                  ) : null}
+                  {/* A full page is a list that is probably CUT, and a cut list
+                      nobody is told about reads as the whole catalogue. */}
+                  {shown.length >= SEARCH_LIMIT ? (
+                    <View
+                      accessible
+                      accessibilityLabel={'Showing the first ' + SEARCH_LIMIT + '. Add the pack size or code to find more.'}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.hairline }}>
+                      <Glyph shapes={GLYPH.info} size={14} color={C.muted} />
+                      <Tx style={{ flex: 1, fontSize: 12, lineHeight: 16, color: C.muted }}>
+                        {'First ' + SEARCH_LIMIT + ' shown. Add pack size or code for more.'}
+                      </Tx>
+                    </View>
+                  ) : null}
             </RowsCard>
           ) : null}
 
-          <SectionHead
-            glyph={G.cart}
-            glyphColor={C.ink}
-            label="On this order"
-            right={
-              inCart.length ? (
+          {!blocked && activeTab === 'order' ? (
+            <View style={{ gap: 10 }}>
+              {inCart.length === 0 ? (
+                <View
+                  style={{
+                    borderWidth: 1.5,
+                    borderStyle: 'dashed',
+                    borderColor: '#C7D0DE',
+                    borderRadius: 20,
+                    paddingHorizontal: 16,
+                    paddingVertical: 22,
+                  }}>
+                  <Tx
+                    accessibilityLabel="Add cans under Usual or All products, or search for a product."
+                    style={{ fontSize: 13, lineHeight: 18, color: C.muted, textAlign: 'center' }}>
+                    Add cans under Usual or All products, or search.
+                  </Tx>
+                </View>
+              ) : null}
+
+              {lostLines.length ? (
                 <View
                   accessible
-                  accessibilityLabel={plural(inCart.length, 'product')}
-                  style={{ minHeight: 26, paddingVertical: 2, minWidth: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: C.navy, alignItems: 'center', justifyContent: 'center' }}>
-                  <Tx style={[{ fontSize: 12, lineHeight: 17, color: '#FFFFFF' }, weight(700), tabular]}>{inCart.length}</Tx>
+                  accessibilityLabel={'Not on this order: ' + lostLines.map((l) => l.productName).join(', ') + '. They are not sold any more.'}
+                  style={{ marginBottom: 10, backgroundColor: C.warnBg, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
+                  <Tx style={[{ fontSize: 13, lineHeight: 18, color: C.warnInk }, weight(700)]}>
+                    {plural(lostLines.length, 'line') + ' from the order cannot come across'}
+                  </Tx>
+                  {lostLines.map((l, i) => (
+                    <Tx key={i} style={{ fontSize: 12.5, lineHeight: 17, color: C.warnInk }}>
+                      {'· ' + l.productName + ' · ' + plural(l.cans, 'can')}
+                    </Tx>
+                  ))}
+                  <Tx style={{ fontSize: 12, lineHeight: 16, color: C.warnInk }}>Not sold any more. Tell the shop; saving asks first.</Tx>
                 </View>
-              ) : (
-                <Tx accessibilityLabel="Nothing added yet" style={{ fontSize: 12, lineHeight: 17, color: C.muted }}>Nothing yet</Tx>
-              )
-            }
-          />
+              ) : null}
 
-          {inCart.length === 0 ? (
-            <View
-              style={{
-                borderWidth: 1.5,
-                borderStyle: 'dashed',
-                borderColor: '#C7D0DE',
-                borderRadius: 20,
-                paddingHorizontal: 16,
-                paddingVertical: 22,
-              }}>
-              <Tx
-                accessibilityLabel="Tap a product they usually buy, or search for it."
-                style={{ fontSize: 13, lineHeight: 18, color: C.muted, textAlign: 'center' }}>
-                Tap a usual product, or search.
-              </Tx>
-            </View>
-          ) : null}
-
-          {lostLines.length ? (
-            <View
-              accessible
-              accessibilityLabel={'Not on this order: ' + lostLines.map((l) => l.productName).join(', ') + '. They are not sold any more.'}
-              style={{ marginBottom: 10, backgroundColor: C.warnBg, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
-              <Tx style={[{ fontSize: 13, lineHeight: 18, color: C.warnInk }, weight(700)]}>
-                {plural(lostLines.length, 'line') + ' from the order cannot come across'}
-              </Tx>
-              {lostLines.map((l, i) => (
-                <Tx key={i} style={{ fontSize: 12.5, lineHeight: 17, color: C.warnInk }}>
-                  {'· ' + l.productName + ' · ' + plural(l.cans, 'can')}
-                </Tx>
-              ))}
-              <Tx style={{ fontSize: 12, lineHeight: 16, color: C.warnInk }}>Not sold any more. Tell the shop; saving asks first.</Tx>
-            </View>
-          ) : null}
-
-          <View style={{ gap: 10 }}>
-            {inCart.map((line) => {
-              const priced = assessment?.lines.find((p) => p.line.productId === line.productId);
-              const qty = line.cans;
-              const listRatePaise = listRates.get(line.productId) ?? null;
-              /* Cans are what he counts; boxes and litres are derived from
-                 the SKU's own packing, never stored. The list rate is shown
-                 only where the CRM's own valuation has nothing to say — two
-                 figures on one line would read as a disagreement, not as a
-                 fallback.
-                 LITRES were what that sentence claimed and the line never
-                 printed: `derivedQuantities` returns them and the orders
-                 list already renders them, and this is the only screen where
-                 the number is still editable. Pack sizes run half a litre to
-                 210, so litres beside the cans is the one figure that catches
-                 a customer who said "two hundred litres" against a salesman
-                 typing 200 into a cans box.
-                 And BOXES are dropped where there are none rather than
-                 printed as zero: `boxes` is whole boxes, so a loose SKU, a
-                 drum and any quantity under one box all derive 0, and "6 cans
-                 · 0 boxes" reads as a fault rather than as a pack with no box
-                 to count. `Math.ceil` was a no-op on an integer. */
-              const counts = [
-                plural(qty, 'can'),
-                /* One decimal: a 0.5 L pack times three is 1.5 L, and rounding
-                   it to 2 L is a figure nobody ordered. */
-                priced?.litres != null ? litresLabel(priced.litres) : null,
-                priced && priced.boxes > 0 ? plural(priced.boxes, 'box', 'boxes') : null,
-              ]
-                .filter(Boolean)
-                .join(' · ');
-              const value =
-                priced?.valuePaise != null
-                  ? inrFromPaise(priced.valuePaise)
-                  : listRatePaise != null
-                    ? inrFromPaise(qty * listRatePaise)
-                    : null;
-              const atList = priced?.valuePaise == null && listRatePaise != null;
-              /* THE CART LINE LEADS ON THE SKU, as every row on this screen
-                 does — see `src/lib/sku-lines.ts`. This is the list a salesman
-                 reads back at a counter before saving, and two packs of one
-                 liquid have to read as two different lines. A SCHEME NOTE still
-                 wins the caption where there is one — it is a live statement
-                 about this line's price and outranks a restatement of what the
-                 line is. */
-              const row = skuLines({ name: line.productName, formulation: known[line.productId]?.formulation });
-              return (
-                /* The new line settles in where the layout animation has
-                   opened room for it — the card arriving, not appearing. */
-                <Appear key={line.productId}>
-                  <View
-                    style={{
-                      backgroundColor: C.surface,
-                      borderRadius: 20,
-                      borderWidth: 2,
-                      borderColor: qty && !unoffered.has(line.productId) ? C.primary : C.danger,
-                      paddingTop: 14,
-                      paddingBottom: 14,
-                      paddingLeft: 16,
-                      paddingRight: 12,
-                    }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <SkuChip sku={known[line.productId]?.sku} />
-                        <Tx style={[{ fontSize: 15, lineHeight: 20, color: C.ink }, weight(700)]}>{row.lead}</Tx>
-                        {priced?.schemeNote ? (
-                          <Pill
-                            text={priced.schemeNote}
-                            bg={C.successBg}
-                            fg={C.success}
-                            style={{ alignSelf: 'flex-start', marginTop: 6 }}
-                          />
-                        ) : row.detail ? (
-                          <Tx style={{ fontSize: 12, lineHeight: 16, color: C.muted, marginTop: 2 }}>{row.detail}</Tx>
-                        ) : null}
-                      </View>
-                      <Pressable
-                        onPress={() => removeLine(line.productId)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Remove this line"
-                        /* A mis-tap deletes a line off an order, so the drawing
-                           is 40 and the thumb gets 48. */
-                        hitSlop={4}
-                        style={({ pressed }) => ({
-                          width: 40,
-                          height: 40,
+              <View style={{ gap: 10 }}>
+                {inCart.map((line) => {
+                  const priced = assessment?.lines.find((p) => p.line.productId === line.productId);
+                  const qty = line.cans;
+                  const listRatePaise = listRates.get(line.productId) ?? null;
+                  /* Cans are what he counts; boxes and litres are derived from
+                     the SKU's own packing, never stored. The list rate is shown
+                     only where the CRM's own valuation has nothing to say — two
+                     figures on one line would read as a disagreement, not as a
+                     fallback.
+                     LITRES were what that sentence claimed and the line never
+                     printed: `derivedQuantities` returns them and the orders
+                     list already renders them, and this is the only screen where
+                     the number is still editable. Pack sizes run half a litre to
+                     210, so litres beside the cans is the one figure that catches
+                     a customer who said "two hundred litres" against a salesman
+                     typing 200 into a cans box.
+                     And BOXES are dropped where there are none rather than
+                     printed as zero: `boxes` is whole boxes, so a loose SKU, a
+                     drum and any quantity under one box all derive 0, and "6 cans
+                     · 0 boxes" reads as a fault rather than as a pack with no box
+                     to count. `Math.ceil` was a no-op on an integer. */
+                  const counts = [
+                    plural(qty, 'can'),
+                    /* One decimal: a 0.5 L pack times three is 1.5 L, and rounding
+                       it to 2 L is a figure nobody ordered. */
+                    priced?.litres != null ? litresLabel(priced.litres) : null,
+                    priced && priced.boxes > 0 ? plural(priced.boxes, 'box', 'boxes') : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  const value =
+                    priced?.valuePaise != null
+                      ? inrFromPaise(priced.valuePaise)
+                      : listRatePaise != null
+                        ? inrFromPaise(qty * listRatePaise)
+                        : null;
+                  const atList = priced?.valuePaise == null && listRatePaise != null;
+                  /* THE CART LINE LEADS ON THE SKU, as every row on this screen
+                     does — see `src/lib/sku-lines.ts`. This is the list a salesman
+                     reads back at a counter before saving, and two packs of one
+                     liquid have to read as two different lines. A SCHEME NOTE still
+                     wins the caption where there is one — it is a live statement
+                     about this line's price and outranks a restatement of what the
+                     line is. */
+                  const row = skuLines({ name: line.productName, formulation: known[line.productId]?.formulation });
+                  return (
+                    /* The new line settles in where the layout animation has
+                       opened room for it — the card arriving, not appearing. */
+                    <Appear key={line.productId}>
+                      <View
+                        style={{
+                          backgroundColor: C.surface,
                           borderRadius: 20,
-                          backgroundColor: C.canvas,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          opacity: pressed ? 0.8 : 1,
-                        })}>
-                        <Icon name="close" size={16} color={C.muted} strokeWidth={2.2} />
-                      </Pressable>
-                    </View>
+                          borderWidth: 2,
+                          borderColor: qty && !unoffered.has(line.productId) ? C.primary : C.danger,
+                          paddingTop: 14,
+                          paddingBottom: 14,
+                          paddingLeft: 16,
+                          paddingRight: 12,
+                        }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <SkuChip sku={known[line.productId]?.sku} />
+                            <Tx style={[{ fontSize: 15, lineHeight: 20, color: C.ink }, weight(700)]}>{row.lead}</Tx>
+                            {priced?.schemeNote ? (
+                              <Pill
+                                text={priced.schemeNote}
+                                bg={C.successBg}
+                                fg={C.success}
+                                style={{ alignSelf: 'flex-start', marginTop: 6 }}
+                              />
+                            ) : row.detail ? (
+                              <Tx style={{ fontSize: 12, lineHeight: 16, color: C.muted, marginTop: 2 }}>{row.detail}</Tx>
+                            ) : null}
+                          </View>
+                          <Pressable
+                            onPress={() => removeLine(line.productId)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Remove this line"
+                            /* A mis-tap deletes a line off an order, so the drawing
+                               is 40 and the thumb gets 48. */
+                            hitSlop={4}
+                            style={({ pressed }) => ({
+                              width: 40,
+                              height: 40,
+                              borderRadius: 20,
+                              backgroundColor: C.canvas,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              opacity: pressed ? 0.8 : 1,
+                            })}>
+                            <Icon name="close" size={16} color={C.muted} strokeWidth={2.2} />
+                          </Pressable>
+                        </View>
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
-                      {!qty ? (
-                        <Tx style={[{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 17, color: C.danger }, weight(700)]}>
-                          Set the quantity
-                        </Tx>
-                      ) : (
-                        <Tx
-                          accessibilityLabel={counts + (value ? ' · ' + value + (atList ? ' at list rate' : '') : '')}
-                          style={[{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 18, color: C.muted }, weight(600)]}>
-                          {counts}
-                          {value ? (
-                            <>
-                              {' · '}
-                              <Tx style={[{ fontSize: 14, lineHeight: 20, color: C.ink }, weight(800), tabular]}>{value}</Tx>
-                              {atList ? ' at list rate' : ''}
-                            </>
-                          ) : null}
-                        </Tx>
-                      )}
-                      <Stepper
-                        size={44}
-                        value={cart[line.productId] || ''}
-                        n={qty}
-                        inputLabel={'Cans of ' + line.productName}
-                        /* A line is never at nought: one less than one takes it
-                           off the order, the same as the cross above it. */
-                        minusLabel={qty <= 1 ? 'Take off the order' : 'One less'}
-                        onMinus={() => stepQty(line.productId, qty - 1)}
-                        onPlus={() => stepQty(line.productId, qty + 1)}
-                        onChangeText={(v) => setQty(line.productId, cleanWhole(v))}
-                        /* Empty is allowed while he types a new number; left at
-                           nought or empty, the line comes off the order. A
-                           point typed into it stays as "1." until here, so
-                           "1.5" never runs together into 15 cans. */
-                        onEndEditing={() => {
-                          const n = parseWhole(useStore.getState().cart[line.productId] ?? '') ?? 0;
-                          if (!(n > 0)) removeLine(line.productId);
-                          else setQty(line.productId, String(n));
-                        }}
-                      />
-                    </View>
-                  </View>
-                </Appear>
-              );
-            })}
-          </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
+                          {!qty ? (
+                            <Tx style={[{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 17, color: C.danger }, weight(700)]}>
+                              Set the quantity
+                            </Tx>
+                          ) : (
+                            <Tx
+                              accessibilityLabel={counts + (value ? ' · ' + value + (atList ? ' at list rate' : '') : '')}
+                              style={[{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 18, color: C.muted }, weight(600)]}>
+                              {counts}
+                              {value ? (
+                                <>
+                                  {' · '}
+                                  <Tx style={[{ fontSize: 14, lineHeight: 20, color: C.ink }, weight(800), tabular]}>{value}</Tx>
+                                  {atList ? ' at list rate' : ''}
+                                </>
+                              ) : null}
+                            </Tx>
+                          )}
+                          <Stepper
+                            size={44}
+                            value={cart[line.productId] || ''}
+                            n={qty}
+                            inputLabel={'Cans of ' + line.productName}
+                            /* A line is never at nought: one less than one takes it
+                               off the order, the same as the cross above it. */
+                            minusLabel={qty <= 1 ? 'Take off the order' : 'One less'}
+                            onMinus={() => stepQty(line.productId, qty - 1)}
+                            onPlus={() => stepQty(line.productId, qty + 1)}
+                            onChangeText={(v) => setQty(line.productId, cleanWhole(v))}
+                            /* Empty is allowed while he types a new number; left at
+                               nought or empty, the line comes off the order. A
+                               point typed into it stays as "1." until here, so
+                               "1.5" never runs together into 15 cans. */
+                            onEndEditing={() => {
+                              const n = parseWhole(useStore.getState().cart[line.productId] ?? '') ?? 0;
+                              if (!(n > 0)) removeLine(line.productId);
+                              else setQty(line.productId, String(n));
+                            }}
+                          />
+                        </View>
+                      </View>
+                    </Appear>
+                  );
+                })}
+              </View>
 
-          {changeId ? (
-            <>
-              <SectionHead glyph={G.note} label="Why it needs to change" />
-              <Input
-                value={changeNote}
-                onChangeText={setChangeNote}
-                placeholder="Shop wants 10 more cans of the 20 L — rang this morning"
-                multiline
-                style={{ minHeight: 84, textAlignVertical: 'top', borderRadius: 20, borderWidth: 0, fontSize: 15 }}
-              />
-            </>
+              {changeId ? (
+                <>
+                  <SectionHead glyph={G.note} label="Why it needs to change" />
+                  <Input
+                    value={changeNote}
+                    onChangeText={setChangeNote}
+                    placeholder="Shop wants 10 more cans of the 20 L — rang this morning"
+                    multiline
+                    style={{ minHeight: 84, textAlignVertical: 'top', borderRadius: 20, borderWidth: 0, fontSize: 15 }}
+                  />
+                </>
+              ) : null}
+            </View>
           ) : null}
+        </View>
+      </ScrollView>
+      {keyboardHeight > 0 ? (
+        <>
+          {compact && !blocked ? (
+            <View style={{ backgroundColor: C.navy, paddingHorizontal: 20, paddingVertical: 8 }}>
+              <Totals totals={totals} a11y={plural(totals.items, 'product') + ' · ' + plural(totalCans, 'can')} small />
+            </View>
+          ) : null}
+          {/* Android runs edge-to-edge and does not resize for the keys. */}
+          <View style={{ height: keyboardHeight }} />
         </>
       ) : null}
-      <View style={{ height: 8 }} />
       <DuplicateSheet
         key={dup?.found.match.id ?? 'none'}
         found={dup?.found ?? null}
@@ -1604,12 +1679,51 @@ function Tx({ style, ...rest }: TextProps) {
 const G = {
   receipt: [{ p: 'M6 3h12v18l-3-2-3 2-3-2-3 2z' }, { p: 'M9 8h6M9 12h6' }],
   truck: [{ p: 'M3 6h11v10H3zM14 10h4l3 3v3h-7' }, { c: [7, 18, 2] }, { c: [17, 18, 2] }],
-  star: [{ p: 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z' }],
   trend: [{ p: 'M4 18l6-6 4 4 6-8' }],
-  cart: [{ p: 'M4 5h2l2 11h10l2-8H7' }, { c: [10, 20, 1] }, { c: [17, 20, 1] }],
   note: [{ p: 'M5 4h14v16H5z' }, { p: 'M8 9h8M8 13h8M8 17h5' }],
-  repeat: [{ p: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6' }],
 } satisfies Record<string, GlyphShape[]>;
+
+/** Products, cans and litres. A dash where a pack on the order has no size. */
+function Totals({
+  totals,
+  a11y,
+  small = false,
+}: {
+  totals: ReturnType<typeof orderTotals>;
+  a11y: string;
+  small?: boolean;
+}) {
+  const cells: [string, string][] = [
+    ['Items', String(totals.items)],
+    ['Cans', String(totals.cans)],
+    ['Litres', totals.litres == null ? '—' : litresLabel(totals.litres)],
+  ];
+  return (
+    <View accessible accessibilityLabel={a11y + ' · ' + (totals.litres == null ? 'litres not known' : litresLabel(totals.litres))} style={{ flexDirection: 'row', gap: 10 }}>
+      {cells.map(([label, value]) => (
+        <View key={label} style={{ flex: 1, flexDirection: small ? 'row' : 'column', alignItems: small ? 'baseline' : 'flex-start', justifyContent: small ? 'center' : 'flex-start', gap: small ? 5 : 0 }}>
+          <Tx style={{ fontSize: 12, lineHeight: 16, color: C.onNavyMuted }}>{label}</Tx>
+          <Tx style={[{ fontSize: small ? 15 : 22, lineHeight: small ? 20 : 28, color: '#FFFFFF' }, weight(800), tabular]}>{value}</Tx>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A sum on the dock; it runs to its new figure as cans are stepped. */
+function ValueLine({ label, paise }: { label: string; paise: number }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginTop: 8 }}>
+      <Tx style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: C.onNavyMuted }}>{label}</Tx>
+      <CountUp
+        value={paise}
+        format={(n) => inrFromPaise(Math.round(n))}
+        duration={320}
+        style={[{ fontSize: 17, lineHeight: 23, color: '#FFFFFF' }, weight(800), tabular]}
+      />
+    </View>
+  );
+}
 
 /** The hero's title row: the screen's name and where it came from. */
 function HeadTitle({ title, sub, warn = false }: { title: string; sub: string; warn?: boolean }) {
@@ -1696,8 +1810,11 @@ function Stepper({
   onPlus,
   onChangeText,
   onEndEditing,
+  minusOff = false,
 }: {
   size: 40 | 44;
+  /** Nothing to take away: the row is not on the order. */
+  minusOff?: boolean;
   value: string;
   n: number;
   inputLabel: string;
@@ -1713,14 +1830,16 @@ function Stepper({
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
       <Pressable
         onPress={onMinus}
+        disabled={minusOff}
         accessibilityRole="button"
         accessibilityLabel={minusLabel}
+        accessibilityState={{ disabled: minusOff }}
         /* It sits flush against a text field, so a thumb that misses would
            open a keyboard over the line he was reading: the drawing stays,
            the thumb gets the area. */
         hitSlop={4}
         style={({ pressed }) => [round, { backgroundColor: C.canvas, opacity: pressed ? 0.8 : 1 }]}>
-        <Tx style={[glyph, { color: C.ink }]}>−</Tx>
+        <Tx style={[glyph, { color: minusOff ? C.faint : C.ink }]}>−</Tx>
       </Pressable>
       <TextInput
         value={value}
@@ -1806,12 +1925,6 @@ function shortDate(iso: string): string {
 }
 
 /** One product to add: the SKU, the liquid, the pack, and one tap. */
-/** "1.5 L", "20 L" — one decimal where there is one. */
-function litresLabel(litres: number): string {
-  const r = Math.round(litres * 10) / 10;
-  return (Number.isInteger(r) ? String(r) : r.toFixed(1)) + ' L';
-}
-
 /**
  * WHAT TO DO WHEN AN ORDER CANNOT GO: ring accounts, or collect what is owed.
  * The block used to be a red box and nothing else — a dead end in the shop.
@@ -1858,7 +1971,6 @@ function StopActions({ accountsPhone, onCollect, onNavy = false }: { accountsPho
 
 function ProductRow({
   p,
-  on,
   first,
   ordered,
   qty,
@@ -1868,47 +1980,50 @@ function ProductRow({
   notSold = false,
 }: {
   p: Product;
-  on: boolean;
   first: boolean;
   /** The biller's list prints a dash for it: listed, and not sold to this account. */
   notSold?: boolean;
   /** How often this shop has ordered it, and when last. */
   ordered?: { count: number; last: string | null };
-  /** What is on the order for it, as typed. Drawn as a stepper once added. */
+  /** What is on the order for it, as typed. Undefined where it is not on it. */
   qty?: string;
   onAdd: () => void;
-  onQty?: (v: string) => void;
-  onDrop?: () => void;
+  onQty: (v: string) => void;
+  onDrop: () => void;
 }) {
+  const on = qty !== undefined;
   const n = parseInt(qty ?? '', 10) || 0;
   const row = skuLines({ name: p.name, formulation: p.formulation ?? p.brand });
-  const orderedText = ordered ? ordered.count + '×' + (ordered.last ? ' · ' + ordered.last : '') : null;
-  const orderedA11y = ordered ? 'Ordered ' + plural(ordered.count, 'time') + (ordered.last ? ' · last ' + ordered.last : '') : null;
+  const orderedText = ordered ? 'Ordered ' + ordered.count + '×' + (ordered.last ? ' · ' + ordered.last : '') : null;
   const facts = [row.detail, p.sellingPricePaise != null ? inrFromPaise(p.sellingPricePaise) + '/can' : null].filter(
     (x): x is string => !!x,
   );
+  const derived = n > 0 ? derivedQuantities(n, p.cansPerBox ?? 1, p.millilitresPerCan ?? null) : null;
+  const counted = derived
+    ? [
+        plural(n, 'can'),
+        derived.litres != null ? litresLabel(derived.litres) : null,
+        derived.boxes > 0 ? plural(derived.boxes, 'box', 'boxes') : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
   return (
-    <Pressable
-      onPress={() => {
-        if (!on && !notSold) onAdd();
-      }}
-      disabled={on || notSold}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: on || notSold }}
-      accessibilityLabel={
-        notSold
-          ? p.name + '. Not sold to this account on its price list.'
-          : (on ? 'Added: ' : 'Add ') + p.name + (orderedA11y ? '. ' + orderedA11y : '')
-      }
-      style={({ pressed }) => ({
+    <View
+      style={{
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
         paddingVertical: 10,
+        /* The tint of a chosen row runs to the card's edges. */
+        marginLeft: -16,
+        marginRight: -12,
+        paddingLeft: 16,
+        paddingRight: 12,
+        backgroundColor: on ? '#F7F4FF' : 'transparent',
         borderTopWidth: first ? 0 : 1,
         borderTopColor: C.hairline,
-        opacity: pressed ? 0.85 : 1,
-      })}>
+      }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <SkuChip sku={p.sku} />
         <Tx style={[{ fontSize: 14, lineHeight: 19, color: notSold ? C.faint : C.ink }, weight(700)]}>{row.lead}</Tx>
@@ -1917,57 +2032,50 @@ function ProductRow({
             Not sold to this account — its price list has no rate
           </Tx>
         ) : null}
-        {facts.length || orderedText ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 2, marginTop: 2 }}>
-            {facts.length ? (
-              <Tx style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>{facts.join(' · ')}</Tx>
-            ) : null}
-            {orderedText ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                <Glyph shapes={G.repeat} size={12} color={C.muted} strokeWidth={2.4} />
-                <Tx style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>{orderedText}</Tx>
-              </View>
-            ) : null}
-          </View>
+        {facts.length ? (
+          <Tx style={{ fontSize: 12, lineHeight: 16, color: C.muted, marginTop: 2 }}>{facts.join(' · ')}</Tx>
+        ) : null}
+        {orderedText ? <Tx style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>{orderedText}</Tx> : null}
+        {counted ? (
+          <Tx style={[{ fontSize: 12, lineHeight: 16, color: C.primaryDeep, marginTop: 2 }, weight(700), tabular]}>{counted}</Tx>
         ) : null}
       </View>
-      {/* THE QUANTITY ON THE ROW, once it is on the order — the CRM's order
-          form takes it on the product card itself, and sending him down to
-          the cart to say how many is a scroll per product. The cart below
-          stays the place to read the whole order back. */}
-      {on && onQty ? (
+      {/* A row already on the order keeps its stepper even where the account is
+          not sold it, so it can be taken off. */}
+      {notSold && !on ? (
+        <Icon name="lock" size={18} color={C.faint} strokeWidth={2} />
+      ) : (
         <Stepper
-          size={40}
+          size={44}
           value={qty ?? ''}
           n={n}
           inputLabel={'Cans of ' + p.name}
           minusLabel={n <= 1 ? 'Take it off the order' : 'One less'}
+          minusOff={!on}
           onMinus={() => {
             feedback('select');
-            if (n <= 1) onDrop?.();
+            if (n <= 1) onDrop();
             else onQty(String(n - 1));
           }}
           onPlus={() => {
             feedback('select');
-            onQty(String(n + 1));
+            if (!on) onAdd();
+            else onQty(String(n + 1));
           }}
-          onChangeText={(v) => onQty(cleanWhole(v))}
+          onChangeText={(v) => {
+            const clean = cleanWhole(v);
+            if (on || clean) onQty(clean);
+          }}
           onEndEditing={() => {
-            const whole = parseWhole(qty ?? '');
-            if (whole && qty !== String(whole)) onQty(String(whole));
+            const typed = useStore.getState().cart[p.id];
+            if (typed === undefined) return;
+            const whole = parseWhole(typed) ?? 0;
+            if (!(whole > 0)) onDrop();
+            else if (typed !== String(whole)) onQty(String(whole));
           }}
         />
-      ) : on ? (
-        <Tx style={[{ fontSize: 13, lineHeight: 18, color: C.primaryDeep }, weight(700)]}>✓ Added</Tx>
-      ) : notSold ? (
-        <Icon name="lock" size={18} color={C.faint} strokeWidth={2} />
-      ) : (
-        <View
-          style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.primaryTint, alignItems: 'center', justifyContent: 'center' }}>
-          <Tx style={[{ fontSize: 20, lineHeight: 22, color: C.primaryDeep }, weight(700)]}>+</Tx>
-        </View>
       )}
-    </Pressable>
+    </View>
   );
 }
 
