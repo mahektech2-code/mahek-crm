@@ -1,5 +1,6 @@
 "use client";
 
+import { DELIVERED_BY_WORD, deliveredByOf, type DeliveredBy } from "@/lib/delivered-by";
 import { accountTypeLabel } from "@/lib/account-types";
 import * as React from "react";
 import Link from "next/link";
@@ -43,6 +44,7 @@ type Record_ = {
   priceTag: string | null;
   freightTerm: string | null;
   deliveryType: string | null;
+  deliveredBy: string | null;
   relationshipOwnerName: string | null;
   deactivationReason: string | null;
   lastOrderValue: number | null;
@@ -200,6 +202,7 @@ export function CustomerRecord({
               ["Price list", r.priceTag],
               ["Freight", r.freightTerm ? (FREIGHT_WORD[r.freightTerm] ?? r.freightTerm) : null],
               ["Delivery", r.deliveryType],
+              ["Delivered by", DELIVERED_BY_WORD[deliveredByOf(r.deliveredBy, profile?.transporter) as DeliveredBy] ?? null],
             ]}
           />
         </Section>

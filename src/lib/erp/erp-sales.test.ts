@@ -829,6 +829,25 @@ describe("an order starts from the party's saved city and usual transporter", ()
     assert.deepEqual([h.deliveredBy, h.transporter], ["Transporter", "VRL"]);
   });
 
+  test("a party that decides for itself leaves Delivered by empty, and no order saves until it is chosen", async () => {
+    const ctx = await as(admin);
+    await db.insert(customers).values({ id: "cus_af_ask", name: "AF Asks First", city: "Pune", phone: "9876500106", kind: "customer", deliveredBy: "customer_decides" });
+    await db.insert(erpCustomerProfiles).values({ customerId: "cus_af_ask", transporter: "VRL" });
+    await db.execute(sql`insert into erp_transporters (id, name, active) values ('etrp_mahek_vehicle', 'Mahek Vehicle', true) on conflict do nothing`);
+    const form = await orderForm(ctx);
+    let h = pick(form, { ...form.init! }, "billing", "AF Asks First");
+    assert.equal(h.deliveredBy, "");
+    assert.match(h.deliveryAsk, /Decide by customer/);
+    h = pick(form, h, "billing", "AF Billing");
+    assert.deepEqual([h.deliveredBy, h.deliveryAsk], ["Transporter", ""]);
+
+    const head = { source: "Phone", date: TODAY, godown: "Bhiwandi", billing: "AF Asks First" };
+    const refused = await mod("orders").forms!.new(ctx, head, [{ sku: LOOSE, qty: "63", rate: "300" }]);
+    assert.ok(!refused.ok && refused.fieldErrors?.[0]?.field === "deliveredBy", JSON.stringify(refused));
+    const made = await mod("orders").forms!.new(ctx, { ...head, deliveredBy: "Mahek Vehicle" }, [{ sku: LOOSE, qty: "63", rate: "300" }]);
+    assert.ok(made.ok, JSON.stringify(made));
+  });
+
   test("a saved transporter the list does not carry is shown, and says so", async () => {
     const form = await orderForm(await as(admin));
     const h = pick(form, { ...form.init! }, "billing", "AF Unlisted");

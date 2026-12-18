@@ -1,5 +1,6 @@
 "use server";
 
+import { DELIVERED_BY, transporterFor } from "@/lib/delivered-by";
 import { COMPLAINT_DESKS } from "@/lib/complaint-labels";
 import { resolveCustomerPick } from "@/lib/customer-place";
 import { placePickSchema } from "@/lib/customer-place-schema";
@@ -785,6 +786,7 @@ const customerDetailSchema = z.object({
   priceTag: blankable(120),
   freightTerm: z.enum(["paid", "to_pay", "paid_by_customer", ""]).optional(),
   deliveryType: blankable(60),
+  deliveredBy: z.enum([...DELIVERED_BY, ""]).optional(),
   doNotContact: z.boolean().optional(),
   companyName: blankable(200),
   /* The dispatch side, kept on `erp_customer_profiles` — the ERP reads them on every order and slip. */
@@ -981,6 +983,7 @@ export async function updateCustomer(
     put("priceTag", blank(d.priceTag));
     put("freightTerm", d.freightTerm === undefined ? undefined : d.freightTerm || null);
     put("deliveryType", blank(d.deliveryType));
+    put("deliveredBy", d.deliveredBy === undefined ? undefined : d.deliveredBy || null);
     put("doNotContact", d.doNotContact);
     put("companyName", blank(d.companyName));
     const whatsappDestAfter = d.whatsappDest ?? existing.whatsappDest;
@@ -993,11 +996,14 @@ export async function updateCustomer(
 
     /* The transporter is picked from the Transporters list; the one already on the record stands as it is spelled. */
     let carrier: string | null | undefined;
-    if (d.transporter !== undefined) {
+    if (d.transporter !== undefined || d.deliveredBy !== undefined) {
       const [had] = await db.select({ t: erpCustomerProfiles.transporter }).from(erpCustomerProfiles).where(eq(erpCustomerProfiles.customerId, customerId));
-      const listed = await listedTransporterName(db, d.transporter, had?.t);
-      if (!listed.ok) return err(listed.error, "validation", [{ field: "transporter", message: listed.error }]);
-      carrier = listed.name;
+      const wanted = transporterFor(d.deliveredBy, d.transporter, had?.t);
+      if (wanted !== undefined) {
+        const listed = await listedTransporterName(db, wanted, had?.t);
+        if (!listed.ok) return err(listed.error, "validation", [{ field: "transporter", message: listed.error }]);
+        carrier = listed.name;
+      }
     }
 
     /* A CHANGED GSTIN IS NOT THE NUMBER ANYBODY VALIDATED — here as everywhere it

@@ -133,6 +133,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         priceTag: customer.priceTag,
         freightTerm: customer.freightTerm,
         deliveryType: customer.deliveryType,
+        deliveredBy: customer.deliveredBy,
         relationshipOwnerName: customer.relationshipOwnerName,
         deactivationReason: customer.deactivationReason,
         lastOrderValue: customer.lastOrderValue === null ? null : Number(customer.lastOrderValue),
