@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditLog,
@@ -18,6 +18,9 @@ import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
 import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import {
   DRUM_CATEGORY,
+  PLASTIC_DRUM_CATEGORY,
+  drumTypeOfCategory,
+  isDrumCategory,
   DRUM_STATUS_LABEL,
   OWNERSHIP_LABEL,
   RETURNABLE_NOT_FOR_SALE,
@@ -36,9 +39,14 @@ import {
   weightRefusal,
   type DrumOwnership,
   type DrumStatus,
+  type DrumType,
+  DRUM_TYPE_LABEL,
 } from "./engines/drums";
 import { erpId, nextNumber } from "./server";
-import { cancelScrapMoney, editScrapMoney, recordScrapMoney } from "./money";
+import { drumGolive, reclaimLent, syncDrumStock } from "./drum-stock";
+import { CHEMICAL_SCRAP } from "./engines/returns";
+import { returnSplit } from "./engines/drum-ledger";
+import { cancelScrapMoney, editScrapMoney, moneyAccounts, recordScrapMoney } from "./money";
 
 /* ---------------------------------------------------------------------------
  * EMPTY DRUMS, SCRAP SALE, VENDOR RETURNS AND SCRAP RECEIVABLES — the writes
@@ -155,6 +163,7 @@ export async function findDrumLot(code: string): Promise<DrumLot | null> {
     select d.id, d.drum_no as "drumNo", d.seq, d.status, d.actual_kg::float8 as kg, d.recorded_at::text as at, u.name as by
       from erp_empty_drums d left join users u on u.id = d.recorded_by_id
      where d.purchase_id = ${p.id} and d.status <> 'cancelled'
+       and not (d.source = 'consumption' and d.actual_kg is null)
      order by d.recorded_at, d.drum_no`);
   // A lot decided by a person (kept from the first version of this module) wins.
   const ownership = ownershipOf(p.pOwn ?? p.iOwn, p.sOwn);
@@ -237,6 +246,7 @@ export async function recordEmptyDrum(actor: Actor, input: EmptyDrumInput, opts:
       if (view) return ok({ ...view, replay: true }, `${view.label} was already saved`);
     }
   }
+  await syncDrumStock();
   const lot = await findDrumLot(input.code);
   if (!lot) return refusal({ kind: "notFound", message: "This label is not a lot in the purchase register. Ask the Production Head — do not record the drum without its label." });
   const lr = lotRefusal(lot);
@@ -268,12 +278,24 @@ export async function recordEmptyDrum(actor: Actor, input: EmptyDrumInput, opts:
   const reasons: string[] = [];
   if (!ownership) reasons.push("Ownership is not recorded on the GRN or the supplier");
   if (lot.drums == null) reasons.push("The GRN records no drum count, so a second scan of the same drum cannot be told apart");
-  const status: DrumStatus = reasons.length ? "review" : statusOnEmpty(ownership);
+  /* Once stock is counted, weighing a drum consumption has not emptied yet adds nothing to stock. */
+  const status: DrumStatus = (await drumGolive()) ? "weighed" : reasons.length ? "review" : statusOnEmpty(ownership);
   const godownId = input.godownId || lot.godownId;
 
   const saved = await inTx<{ id: string }>(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:drum:" + lot.purchaseId}))`);
     const taken = await q<{ seq: number }>(tx, sql`select seq from erp_empty_drums where purchase_id = ${lot.purchaseId} and status <> 'cancelled' and seq is not null`);
+    /* Already in stock from consumption and not yet weighed: the weight goes on that drum. */
+    const [unweighed] = await q<{ id: string }>(tx, sql`
+      select id from erp_empty_drums where purchase_id = ${lot.purchaseId} and source = 'consumption' and actual_kg is null and status <> 'cancelled'
+       order by seq limit 1 for update`);
+    if (unweighed) {
+      await tx.update(erpEmptyDrums)
+        .set({ actualKg: kg, clientKey: input.clientKey ?? null, weightException: wr ? `${exception} (approved by ${actor.name})` : null, recordedById: actor.id, updatedAt: new Date() })
+        .where(eq(erpEmptyDrums.id, unweighed.id));
+      await event(tx, unweighed.id, "weighed", null, null, actor.id, wr ? `Weight outside limits accepted: ${exception}` : null, { kg, source: input.source });
+      return ok({ id: unweighed.id });
+    }
     const seq = nextDrumSeq(lot.drums, taken.map((t) => Number(t.seq)));
     if (seq == null) refuse({ ...fieldErr("code", `All ${lot.drums} drums of lot ${lot.lotNo} are already recorded empty.`), refusal: { kind: "lot", message: `All ${lot.drums} drums of lot ${lot.lotNo} are already recorded empty.`, existing: lot.registered } } as Result<unknown>);
     const id = erpId("drum");
@@ -354,8 +376,35 @@ async function lockDrum(tx: Tx, id: string) {
   return d ?? null;
 }
 
+/**
+ * A GRN's owner is one decision: once stock is counted it is kept on the lot,
+ * so every drum of it — waiting for review now or emptied later — follows.
+ */
+export async function classifyLot(actor: Actor, purchaseId: string, ownership: DrumOwnership, note: string): Promise<Result> {
+  if (note.trim().length < 10) return fieldErr("note", "Say how you know (10 characters or more).");
+  if (!(await drumGolive())) return err("A whole GRN is classified once the go-live drum count is loaded.", "rule_violation");
+  const r = await inTx(async (tx) => {
+    const done = await q<{ lot: string }>(tx, sql`
+      update erp_purchases set drum_ownership = ${ownership}, drum_ownership_set_by_id = ${actor.id}, drum_ownership_set_at = now()
+       where id = ${purchaseId} and drum_ownership is null returning lot_no as lot`);
+    if (!done.length) return err("This GRN already has an owner. Change a drum's owner from its record.", "conflict");
+    const to = statusOnEmpty(ownership);
+    const drums = await q<{ id: string }>(tx, sql`
+      update erp_empty_drums set ownership = ${ownership}, status = ${to}, review_reason = null, updated_at = now()
+       where purchase_id = ${purchaseId} and status = 'review' returning id`);
+    for (const x of drums) await event(tx, x.id, "classified", "review", to, actor.id, note.trim(), { ownership });
+    return okVoid(`Lot ${done[0].lot} · ${OWNERSHIP_LABEL[ownership]}${drums.length ? ` · ${drums.length} drum${drums.length === 1 ? "" : "s"} moved out of review` : ""}`);
+  });
+  if (r.ok) await audit(actor, "erp.drum.classify", "erp_purchase", purchaseId, { ownership, note });
+  return r;
+}
+
 /** The Production Head answers whose a drum in review is. Not for a drum already classified — that is an ownership change, which needs approval. */
 export async function classifyDrum(actor: Actor, id: string, ownership: DrumOwnership, note: string): Promise<Result> {
+  const [own] = await q<{ purchaseId: string | null }>(db, sql`
+    select d.purchase_id as "purchaseId" from erp_empty_drums d join erp_purchases p on p.id = d.purchase_id
+     where d.id = ${id} and d.status = 'review' and p.drum_ownership is null`);
+  if (own?.purchaseId && (await drumGolive())) return classifyLot(actor, own.purchaseId, ownership, note);
   if (note.trim().length < 10) return fieldErr("note", "Say how you know whose drum this is (10 characters or more).");
   const r = await inTx(async (tx) => {
     const d = await lockDrum(tx, id);
@@ -377,7 +426,7 @@ export async function correctDrumWeight(actor: Actor, id: string, kg: number, re
   const r = await inTx(async (tx) => {
     const d = await lockDrum(tx, id);
     if (!d) return err("That drum is gone.", "not_found");
-    if (!LIVE.includes(d.status)) return err(`${drumLabel(d.drumNo)} is ${DRUM_STATUS_LABEL[d.status].toLowerCase()}; its record is closed.`, "rule_violation");
+    if (d.status !== "weighed" && !LIVE.includes(d.status)) return err(`${drumLabel(d.drumNo)} is ${DRUM_STATUS_LABEL[d.status].toLowerCase()}; its record is closed.`, "rule_violation");
     if (d.source === "opening") return err("An opening-stock drum was never weighed.", "rule_violation");
     await tx.update(erpEmptyDrums).set({ actualKg: r3(kg), updatedAt: new Date() }).where(eq(erpEmptyDrums.id, id));
     await event(tx, id, "weight", d.status, d.status, actor.id, reason.trim(), { from: d.kg, to: r3(kg) });
@@ -392,6 +441,8 @@ export async function cancelDrumEntry(actor: Actor, id: string, reason: string):
   if (reason.trim().length < 10) return fieldErr("reason", "Say why this entry is wrong (10 characters or more).");
   const r = await inTx(async (tx) => {
     const d = await lockDrum(tx, id);
+    if (d?.source === "consumption") return err("This drum was worked out from consumption. Correct the consumption entry, or write the drum off.", "rule_violation");
+    if (d?.source === "purchase") return err("This drum was bought on a GRN. Correct the GRN, or write the drum off.", "rule_violation");
     if (!d) return err("That drum is gone.", "not_found");
     if (!LIVE.includes(d.status)) return err(`${drumLabel(d.drumNo)} is ${DRUM_STATUS_LABEL[d.status].toLowerCase()}; cancel the sale or return first.`, "rule_violation");
     await tx.update(erpEmptyDrums).set({ status: "cancelled", updatedAt: new Date() }).where(eq(erpEmptyDrums.id, id));
@@ -518,6 +569,7 @@ export type ScrapStock = { category: string; unit: string; godownId: string | nu
 
 /** Mahek-owned empty drums available, optionally at one godown. */
 export async function availableDrums(ex: Ex = db, godownId?: string | null): Promise<number> {
+  if (ex === db) await syncDrumStock();
   const [r] = await q<{ n: number }>(ex, sql`select count(*)::int as n from erp_empty_drums where status = 'available' and (${godownId ?? null}::text is null or godown_id = ${godownId ?? null})`);
   return Number(r?.n ?? 0);
 }
@@ -528,7 +580,7 @@ export async function scrapStock(ex: Ex = db): Promise<ScrapStock[]> {
     with ins as (
       select category, unit, godown_id, sum(quantity)::float8 as q from erp_scrap_entries where status = 'active' group by 1, 2, 3
     ), outs as (
-      select category, unit, godown_id, sum(quantity)::float8 as q from erp_scrap_sales where status = 'confirmed' and category <> ${DRUM_CATEGORY} group by 1, 2, 3
+      select category, unit, godown_id, sum(quantity)::float8 as q from erp_scrap_sales where status = 'confirmed' and category not in (${DRUM_CATEGORY}, ${PLASTIC_DRUM_CATEGORY}) group by 1, 2, 3
     )
     select coalesce(i.category, o.category) as category, coalesce(i.unit, o.unit) as unit, coalesce(i.godown_id, o.godown_id) as "godownId",
            coalesce(i.q, 0) as "inQty", coalesce(o.q, 0) as "outQty"
@@ -552,7 +604,7 @@ export function scrapLeft(stock: ScrapStock[], category: string, unit: string, g
 }
 
 export async function recordScrapEntry(actor: Actor, e: { date: string; category: string; godownId: string; quantity: number; unit: "Kg" | "Pcs"; note: string | null }): Promise<Result> {
-  if (e.category === DRUM_CATEGORY) return fieldErr("category", "Empty drums are recorded one at a time from their label, on Empty drum entry.");
+  if (isDrumCategory(e.category)) return fieldErr("category", "Empty drums are recorded one at a time from their label, on Empty drum entry.");
   if (!(e.quantity > 0)) return fieldErr("quantity", "Enter the quantity.");
   const id = erpId("scr");
   await db.insert(erpScrapEntries).values({ id, entryDate: e.date, category: e.category, godownId: e.godownId, quantity: r3(e.quantity), unit: e.unit, note: e.note, createdById: actor.id });
@@ -592,43 +644,93 @@ export type SaleInput = {
   godownId: string | null;
   /** Particular drums to sell (a drum's own "Sell as scrap"). Absent: oldest first. */
   drumIds?: string[];
+  /** The Tally bill's or delivery challan's date. */
+  refDate?: string | null;
+  /** Saved without its document: no stock moves and nothing is owed. */
+  draft?: boolean;
 };
 
+/** Once stock is counted, a confirmed sale names its Tally bill or delivery challan. */
+function documentRefusal(live: boolean, d: { refKind: string; externalRef: string | null; refDate?: string | null }): Result<never> | null {
+  if (!live) return null;
+  if (d.refKind === "none") return fieldErr("refKind", "Choose Tally Bill or Delivery Challan.") as Result<never>;
+  if (!d.externalRef) return fieldErr("externalRef", "Enter the bill or challan number.") as Result<never>;
+  if (!d.refDate) return fieldErr("refDate", "Enter the bill or challan date.") as Result<never>;
+  return null;
+}
+
+/** Chemical scrap is still held in stock before it is sold; once counted, other non-drum scrap is not. */
+const needsScrapStock = (live: boolean, category: string) => !live || category === CHEMICAL_SCRAP;
+
+/**
+ * Takes a confirmed sale's drums, or checks its scrap stock. Chosen drums must
+ * be Mahek's own and in stock; otherwise the oldest, of the category's type
+ * once stock is counted.
+ */
+async function drawStock(tx: Tx, live: boolean, s: { category: string; unit: string; quantity: number; godownId: string | null; drumIds?: string[] }): Promise<string[]> {
+  if (!isDrumCategory(s.category)) {
+    if (!needsScrapStock(live, s.category)) return [];
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:scrap:" + s.category + ":" + s.unit}))`);
+    const have = scrapLeft(await scrapStock(tx), s.category, s.unit, s.godownId);
+    if (s.quantity > have + 1e-9) refuse(fieldErr("quantity", `Only ${r3(have)} ${s.unit} of ${s.category} is recorded${s.godownId ? " at this godown" : ""} — you entered ${s.quantity}.`));
+    return [];
+  }
+  const type = live ? drumTypeOfCategory(s.category) : null;
+  if (s.drumIds?.length) {
+    const rows = await q<{ id: string; drumNo: number; status: DrumStatus; ownership: DrumOwnership | null; type: DrumType }>(tx, sql`
+      select id, drum_no as "drumNo", status, ownership, drum_type as type from erp_empty_drums where id in ${sql`(${sql.join(s.drumIds.map((i) => sql`${i}`), sql`, `)})`} for update`);
+    for (const d of rows) {
+      if (d.ownership === "returnable" || d.status === "returnable") refuse(err(RETURNABLE_NOT_FOR_SALE, "rule_violation"));
+      if (d.status !== "available") refuse(err(`${drumLabel(Number(d.drumNo))} is ${DRUM_STATUS_LABEL[d.status].toLowerCase()} and cannot be sold.`, "rule_violation"));
+      if (type && d.type !== type) refuse(fieldErr("category", `${drumLabel(Number(d.drumNo))} is a ${DRUM_TYPE_LABEL[d.type]}.`));
+    }
+    if (rows.length !== s.drumIds.length) refuse(err("A drum on this sale no longer exists.", "conflict"));
+    if (rows.length !== s.quantity) refuse(fieldErr("quantity", `You picked ${rows.length} drum${rows.length === 1 ? "" : "s"}; the quantity must match.`));
+    return rows.map((d) => d.id);
+  }
+  const pool = await q<{ id: string; drumNo: number; recordedAt: string }>(tx, sql`
+    select id, drum_no as "drumNo", recorded_at::text as "recordedAt" from erp_empty_drums
+     where status = 'available' and (${s.godownId}::text is null or godown_id = ${s.godownId}) and (${type}::text is null or drum_type = ${type})
+     order by recorded_at, drum_no for update`);
+  const pick = fifoPick(pool.map((p) => ({ ...p, drumNo: Number(p.drumNo) })), s.quantity, `Mahek-owned empty ${type ? DRUM_TYPE_LABEL[type].toLowerCase() : "drum"}`);
+  if (!pick.ok) refuse(fieldErr("quantity", pick.error));
+  return (pick as { ok: true; picked: { id: string }[] }).picked.map((d) => d.id);
+}
+
+async function markSold(tx: Tx, ids: string[], saleId: string, label: string, by: string, picked: boolean) {
+  if (!ids.length) return;
+  await tx.update(erpEmptyDrums).set({ status: "sold", scrapSaleId: saleId, updatedAt: new Date() }).where(inArray(erpEmptyDrums.id, ids));
+  for (const d of ids) await event(tx, d, "sold", "available", "sold", by, null, { sale: label, allocation: picked ? "picked" : "fifo" });
+}
+
 export async function sellScrap(actor: Actor, s: SaleInput): Promise<Result<{ id: string; saleNo: number; drums: string[] }>> {
-  const isDrum = s.category === DRUM_CATEGORY;
+  const isDrum = isDrumCategory(s.category);
   if (!(s.quantity > 0)) return fieldErr("quantity", "Enter the quantity sold.");
   if (isDrum && !Number.isInteger(s.quantity)) return fieldErr("quantity", "Drums are sold whole: enter a whole number.");
   if (!(s.ratePaise >= 0)) return fieldErr("rate", "Enter the rate.");
-  if (s.refKind !== "none" && !s.externalRef) return fieldErr("externalRef", s.refKind === "invoice" ? "Enter the external invoice number." : "Enter the challan or reference number.");
-  if (s.refKind === "none" && s.externalRef) return fieldErr("externalRef", "A sale with no external invoice carries no invoice number — leave it empty.");
+  const live = !!(await drumGolive());
+  if (s.category === PLASTIC_DRUM_CATEGORY && !live) return fieldErr("category", "Plastic drums are sold once the go-live drum count is loaded.");
+  if (s.draft && !live) return fieldErr("saveAs", "Drafts start once the go-live drum count is loaded.");
+  if (!s.draft) {
+    const doc = documentRefusal(live, s);
+    if (doc) return doc;
+    if (s.refKind !== "none" && !s.externalRef) return fieldErr("externalRef", s.refKind === "invoice" ? "Enter the external invoice number." : "Enter the challan or reference number.");
+    if (s.refKind === "none" && s.externalRef) return fieldErr("externalRef", "A sale with no external invoice carries no invoice number — leave it empty.");
+  }
   if (s.dueDate && s.dueDate < s.date) return fieldErr("dueDate", "The due date cannot be before the sale.");
+  await syncDrumStock();
+  const unit = isDrum ? "Pcs" : s.unit;
   const r = await inTx<{ id: string; saleNo: number; drums: string[] }>(async (tx) => {
-    let drums: string[] = [];
-    if (isDrum) {
-      if (s.drumIds?.length) {
-        const rows = await q<{ id: string; drumNo: number; status: DrumStatus; ownership: DrumOwnership | null }>(tx, sql`
-          select id, drum_no as "drumNo", status, ownership from erp_empty_drums where id in ${sql`(${sql.join(s.drumIds.map((i) => sql`${i}`), sql`, `)})`} for update`);
-        for (const d of rows) {
-          if (d.ownership === "returnable" || d.status === "returnable") refuse(err(RETURNABLE_NOT_FOR_SALE, "rule_violation"));
-          if (d.status !== "available") refuse(err(`${drumLabel(Number(d.drumNo))} is ${DRUM_STATUS_LABEL[d.status].toLowerCase()} and cannot be sold.`, "rule_violation"));
-        }
-        if (rows.length !== s.drumIds.length) refuse(err("A drum on this sale no longer exists.", "conflict"));
-        if (rows.length !== s.quantity) refuse(fieldErr("quantity", `You picked ${rows.length} drum${rows.length === 1 ? "" : "s"}; the quantity must match.`));
-        drums = rows.map((d) => d.id);
-      } else {
-        const pool = await q<{ id: string; drumNo: number; recordedAt: string }>(tx, sql`
-          select id, drum_no as "drumNo", recorded_at::text as "recordedAt" from erp_empty_drums
-           where status = 'available' and (${s.godownId}::text is null or godown_id = ${s.godownId})
-           order by recorded_at, drum_no for update`);
-        const pick = fifoPick(pool.map((p) => ({ ...p, drumNo: Number(p.drumNo) })), s.quantity, "Mahek-owned empty drum");
-        if (!pick.ok) refuse(fieldErr("quantity", pick.error));
-        drums = (pick as { ok: true; picked: { id: string }[] }).picked.map((d) => d.id);
-      }
-    } else {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:scrap:" + s.category + ":" + s.unit}))`);
-      const have = scrapLeft(await scrapStock(tx), s.category, s.unit, s.godownId);
-      if (s.quantity > have + 1e-9) refuse(fieldErr("quantity", `Only ${r3(have)} ${s.unit} of ${s.category} is recorded${s.godownId ? " at this godown" : ""} — you entered ${s.quantity}.`));
+    if (live) {
+      /* A form sent twice is one sale. */
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:scrap-sale:" + s.buyerId}))`);
+      const [twin] = await q<{ no: number }>(tx, sql`
+        select sale_no as no from erp_scrap_sales where buyer_id = ${s.buyerId} and category = ${s.category} and quantity = ${r3(s.quantity)} and unit = ${unit}
+           and rate_paise = ${s.ratePaise} and sale_date = ${s.date} and status <> 'cancelled' and created_by_id = ${actor.id}
+           and coalesce(external_ref, '') = ${s.draft ? "" : (s.externalRef ?? "")} and created_at > now() - interval '1 minute' limit 1`);
+      if (twin) refuse(err(`This sale was just saved as ${scrapSaleLabel(Number(twin.no))}. To sell the same again, wait a minute.`, "conflict"));
     }
+    const drums = s.draft ? [] : await drawStock(tx, live, { ...s, unit });
     const id = erpId("ssale");
     const saleNo = await nextNumber(tx, "scrapSale");
     await tx.insert(erpScrapSales).values({
@@ -639,23 +741,78 @@ export async function sellScrap(actor: Actor, s: SaleInput): Promise<Result<{ id
       category: s.category,
       godownId: s.godownId,
       quantity: r3(s.quantity),
-      unit: isDrum ? "Pcs" : s.unit,
+      unit,
       ratePaise: s.ratePaise,
       amountPaise: saleAmount(s.quantity, s.ratePaise),
-      refKind: s.refKind,
-      externalRef: s.refKind === "none" ? null : s.externalRef,
+      refKind: s.draft ? "none" : s.refKind,
+      externalRef: s.draft || s.refKind === "none" ? null : s.externalRef,
+      refDate: s.draft || s.refKind === "none" ? null : (s.refDate ?? null),
       dueDate: s.dueDate,
       remark: s.remark,
+      status: s.draft ? "draft" : "confirmed",
       createdById: actor.id,
     });
-    if (drums.length) {
-      await tx.update(erpEmptyDrums).set({ status: "sold", scrapSaleId: id, updatedAt: new Date() }).where(inArray(erpEmptyDrums.id, drums));
-      for (const d of drums) await event(tx, d, "sold", "available", "sold", actor.id, null, { sale: scrapSaleLabel(saleNo), allocation: s.drumIds?.length ? "picked" : "fifo" });
-    }
+    await markSold(tx, drums, id, scrapSaleLabel(saleNo), actor.id, !!s.drumIds?.length);
     return ok({ id, saleNo, drums });
   });
   if (r.ok) await audit(actor, "erp.scrap.sale", "erp_scrap_sale", r.data.id, { ...s, drums: r.data.drums.length });
-  return r.ok ? ok(r.data, `${scrapSaleLabel(r.data.saleNo)} saved${isDrum ? ` · ${r.data.drums.length} drums allocated oldest first` : ""}`) : r;
+  return r.ok ? ok(r.data, `${scrapSaleLabel(r.data.saleNo)} saved${s.draft ? " as a draft" : isDrum ? ` · ${r.data.drums.length} drums allocated oldest first` : ""}`) : r;
+}
+
+/** A draft becomes a sale: its document is entered, and only now does stock move and money fall due. */
+export async function confirmScrapSale(actor: Actor, id: string, d: { refKind: "invoice" | "challan"; externalRef: string | null; refDate: string | null }): Promise<Result> {
+  const doc = documentRefusal(true, d);
+  if (doc) return doc;
+  await syncDrumStock();
+  const live = !!(await drumGolive());
+  const r = await inTx(async (tx) => {
+    const [s] = await tx.select().from(erpScrapSales).where(eq(erpScrapSales.id, id)).for("update");
+    if (!s) return err("That sale is gone.", "not_found");
+    if (s.status !== "draft") return err(s.status === "confirmed" ? "Already confirmed." : "A cancelled sale cannot be confirmed.", "conflict");
+    const drums = await drawStock(tx, live, { category: s.category, unit: s.unit, quantity: Number(s.quantity), godownId: s.godownId });
+    await tx.update(erpScrapSales).set({ status: "confirmed", refKind: d.refKind, externalRef: d.externalRef, refDate: d.refDate }).where(eq(erpScrapSales.id, id));
+    await markSold(tx, drums, id, scrapSaleLabel(s.saleNo), actor.id, false);
+    return okVoid(`${scrapSaleLabel(s.saleNo)} confirmed${drums.length ? ` · ${drums.length} drums allocated oldest first` : ""}`);
+  });
+  if (r.ok) await audit(actor, "erp.scrap.sale.confirm", "erp_scrap_sale", id, d);
+  return r;
+}
+
+/**
+ * CASH FROM A SCRAP BUYER counts at once: the receipt, its one Petty Cash
+ * entry and its match to the sale are written together, or not at all.
+ */
+export async function recordScrapCash(actor: Actor, saleId: string, x: { amountPaise: number; date: string; collectedBy: string }): Promise<Result> {
+  if (!(x.amountPaise > 0)) return fieldErr("amount", "Enter the amount received.");
+  if (!x.date) return fieldErr("date", "Enter the date it was received.");
+  if (!x.collectedBy.trim()) return fieldErr("collectedBy", "Say who collected it.");
+  const account = (await moneyAccounts()).find((a) => a.kind === "cash" && a.active);
+  if (!account) return err("There is no active cash account in Petty Cash to receive it.", "rule_violation");
+  const r = await inTx<{ id: string; said: string }>(async (tx) => {
+    await tx.execute(sql`select id from erp_scrap_sales where id = ${saleId} for update`);
+    const sl = await saleOwed(tx, saleId);
+    if (!sl) return err("That sale is gone.", "not_found");
+    if (sl.status !== "confirmed") return err("Cash is taken against a confirmed sale.", "rule_violation");
+    const owed = outstanding(sl.amount, sl.matched);
+    if (x.amountPaise > owed) return fieldErr("amount", `Only ₹${(owed / 100).toLocaleString("en-IN")} is outstanding on this sale.`);
+    const [twin] = await q<{ no: number }>(tx, sql`
+      select r.receipt_no as no from erp_cash_receipts r join erp_scrap_allocations a on a.receipt_id = r.id and a.voided_at is null
+       where a.sale_id = ${saleId} and r.status = 'active' and r.amount_paise = ${x.amountPaise} and r.receipt_date = ${x.date}
+         and r.collected_by = ${x.collectedBy.trim()} and r.created_at > now() - interval '1 minute' limit 1`);
+    if (twin) return err(`This cash was just recorded as ${receiptLabel(Number(twin.no))}.`, "conflict");
+    const id = erpId("rcpt");
+    const receiptNo = await nextNumber(tx, "cashReceipt");
+    const [buyer] = await q<{ name: string }>(tx, sql`select name from erp_scrap_buyers where id = ${sl.buyerId}`);
+    const note = `${scrapSaleLabel(sl.saleNo)} · collected by ${x.collectedBy.trim()}`;
+    await tx.insert(erpCashReceipts).values({ id, receiptNo, receiptDate: x.date, mode: "Cash", amountPaise: x.amountPaise, buyerId: sl.buyerId, payer: null, reference: null, note, collectedBy: x.collectedBy.trim(), createdById: actor.id });
+    const money = await recordScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: "Cash", amountPaise: x.amountPaise, accountName: account.name, payer: buyer?.name ?? "Scrap buyer", reference: null, note, createdById: actor.id });
+    if (!money.ok) return refuse(money);
+    await tx.insert(erpScrapAllocations).values({ id: erpId("salloc"), receiptId: id, saleId, amountPaise: x.amountPaise, byId: actor.id });
+    return ok({ id, said: `${receiptLabel(receiptNo)} · ₹${(x.amountPaise / 100).toLocaleString("en-IN")} received · ₹${((owed - x.amountPaise) / 100).toLocaleString("en-IN")} still owed` });
+  });
+  if (!r.ok) return r;
+  await audit(actor, "erp.scrap.cash", "erp_cash_receipt", r.data.id, { saleId, ...x });
+  return okVoid(r.data.said);
 }
 
 /** A sale made in error: only while nothing has been matched to it. Its drums go back to stock. */
@@ -664,7 +821,7 @@ export async function cancelScrapSale(actor: Actor, id: string, reason: string):
   const r = await inTx(async (tx) => {
     const [s] = await tx.select().from(erpScrapSales).where(eq(erpScrapSales.id, id)).for("update");
     if (!s) return err("That sale is gone.", "not_found");
-    if (s.status !== "confirmed") return err("Already cancelled.", "conflict");
+    if (s.status === "cancelled") return err("Already cancelled.", "conflict");
     const [m] = await q<{ n: number }>(tx, sql`select count(*)::int as n from erp_scrap_allocations where sale_id = ${id} and voided_at is null`);
     if (Number(m?.n) > 0) return err("Money is matched to this sale. The accountant undoes the match first.", "rule_violation");
     await tx.update(erpScrapSales).set({ status: "cancelled", cancelReason: reason.trim(), cancelledById: actor.id, cancelledAt: new Date() }).where(eq(erpScrapSales.id, id));
@@ -686,6 +843,7 @@ export type SaleEdit = {
   externalRef: string | null;
   dueDate: string | null;
   remark: string | null;
+  refDate?: string | null;
 };
 
 /**
@@ -701,12 +859,16 @@ export async function editScrapSale(actor: Actor, id: string, x: SaleEdit): Prom
   if (!(x.ratePaise >= 0)) return fieldErr("rate", "Enter the rate.");
   if (x.refKind !== "none" && !x.externalRef) return fieldErr("externalRef", x.refKind === "invoice" ? "Enter the external invoice number." : "Enter the challan or reference number.");
   if (x.refKind === "none" && x.externalRef) return fieldErr("externalRef", "A sale with no external invoice carries no invoice number — leave it empty.");
+  const live = !!(await drumGolive());
+  const doc = documentRefusal(live, x);
+  if (doc) return doc;
   if (x.dueDate && x.dueDate < x.date) return fieldErr("dueDate", "The due date cannot be before the sale.");
   const r = await inTx<{ before: Record<string, unknown>; saleNo: number; moved: string }>(async (tx) => {
     const [s] = await tx.select().from(erpScrapSales).where(eq(erpScrapSales.id, id)).for("update");
     if (!s) return err("That sale is gone.", "not_found");
-    if (s.status !== "confirmed") return err("A cancelled sale cannot be changed.", "rule_violation");
-    const isDrum = s.category === DRUM_CATEGORY;
+    if (s.status !== "confirmed") return err(s.status === "draft" ? "A draft is confirmed or cancelled, not edited." : "A cancelled sale cannot be changed.", "rule_violation");
+    const isDrum = isDrumCategory(s.category);
+    const type = live ? drumTypeOfCategory(s.category) : null;
     const qty = r3(x.quantity);
     const oldQty = Number(s.quantity);
     if (isDrum && !Number.isInteger(qty)) return fieldErr("quantity", "Drums are sold whole: enter a whole number.");
@@ -718,7 +880,7 @@ export async function editScrapSale(actor: Actor, id: string, x: SaleEdit): Prom
     if (isDrum && qty > oldQty) {
       const pool = await q<{ id: string; drumNo: number; recordedAt: string }>(tx, sql`
         select id, drum_no as "drumNo", recorded_at::text as "recordedAt" from erp_empty_drums
-         where status = 'available' and (${s.godownId}::text is null or godown_id = ${s.godownId})
+         where status = 'available' and (${s.godownId}::text is null or godown_id = ${s.godownId}) and (${type}::text is null or drum_type = ${type})
          order by recorded_at, drum_no for update`);
       const pick = fifoPick(pool.map((p) => ({ ...p, drumNo: Number(p.drumNo) })), qty - oldQty, "Mahek-owned empty drum");
       if (!pick.ok) return fieldErr("quantity", pick.error);
@@ -734,7 +896,7 @@ export async function editScrapSale(actor: Actor, id: string, x: SaleEdit): Prom
       await tx.update(erpEmptyDrums).set({ status: "available", scrapSaleId: null, updatedAt: new Date() }).where(inArray(erpEmptyDrums.id, back.map((d) => d.id)));
       for (const d of back) await event(tx, d.id, "sale_reduced", "sold", "available", actor.id, null, { sale: label });
       moved = ` · ${back.length} drum${back.length === 1 ? "" : "s"} back in stock`;
-    } else if (!isDrum && qty > oldQty) {
+    } else if (!isDrum && qty > oldQty && needsScrapStock(live, s.category)) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:scrap:" + s.category + ":" + s.unit}))`);
       /* What is on hand already has this sale taken off it, so the sale may grow by what is left. */
       const have = scrapLeft(await scrapStock(tx), s.category, s.unit, s.godownId);
@@ -748,6 +910,7 @@ export async function editScrapSale(actor: Actor, id: string, x: SaleEdit): Prom
       amountPaise: saleAmount(qty, x.ratePaise),
       refKind: x.refKind,
       externalRef: x.refKind === "none" ? null : x.externalRef,
+      refDate: x.refKind === "none" ? null : (x.refDate ?? s.refDate),
       dueDate: x.dueDate,
       remark: x.remark,
     };
@@ -762,37 +925,79 @@ export async function editScrapSale(actor: Actor, id: string, x: SaleEdit): Prom
 
 /* ============================================================ vendor returns */
 
-export async function returnDrums(actor: Actor, x: { supplierId: string; date: string; quantity: number; challanRef: string | null; remark: string | null }): Promise<Result<{ id: string; returnNo: number }>> {
+export async function returnDrums(actor: Actor, x: { supplierId: string; date: string; quantity: number; challanRef: string | null; remark: string | null; drumType?: DrumType | null; godownId?: string | null }): Promise<Result<{ id: string; returnNo: number }>> {
   if (!Number.isInteger(x.quantity) || x.quantity <= 0) return fieldErr("quantity", "Enter how many drums, a whole number above 0.");
+  await syncDrumStock();
+  const live = await drumGolive();
+  const type = x.drumType ?? null;
+  const godownId = x.godownId ?? null;
+  let fromMahek = 0;
   const r = await inTx<{ id: string; returnNo: number }>(async (tx) => {
-    const pool = await q<{ id: string; drumNo: number; recordedAt: string }>(tx, sql`
-      select id, drum_no as "drumNo", recorded_at::text as "recordedAt" from erp_empty_drums
-       where status = 'returnable' and supplier_id = ${x.supplierId}
-       order by recorded_at, drum_no for update`);
-    const pick = fifoPick(pool.map((p) => ({ ...p, drumNo: Number(p.drumNo) })), x.quantity);
-    if (!pick.ok) return fieldErr("quantity", x.quantity > pool.length ? `Only ${pool.length} of this supplier's drums ${pool.length === 1 ? "is" : "are"} waiting to be returned — you entered ${x.quantity}.` : pick.error);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('erp:drum-stock'))`);
+    if (live) {
+      const [twin] = await q<{ no: number }>(tx, sql`
+        select return_no as no from erp_drum_returns where supplier_id = ${x.supplierId} and quantity = ${x.quantity} and return_date = ${x.date}
+           and coalesce(challan_ref, '') = ${x.challanRef ?? ""} and status = 'confirmed' and created_by_id = ${actor.id} and created_at > now() - interval '1 minute' limit 1`);
+      if (twin) return err(`This return was just saved as ${drumReturnLabel(Number(twin.no))}. To send the same again, wait a minute.`, "conflict");
+    }
+    const take = (where: ReturnType<typeof sql>) =>
+      q<{ id: string; drumNo: number; recordedAt: string }>(tx, sql`
+        select id, drum_no as "drumNo", recorded_at::text as "recordedAt" from erp_empty_drums
+         where ${where}
+           and (${type}::text is null or drum_type = ${type}) and (${godownId}::text is null or godown_id = ${godownId})
+         order by recorded_at, drum_no for update`);
+    const pool = await take(sql`status = 'returnable' and supplier_id = ${x.supplierId}`);
+    const only = `Only ${pool.length} of this supplier's drums ${pool.length === 1 ? "is" : "are"} waiting to be returned — you entered ${x.quantity}.`;
+    const short = x.quantity - pool.length;
+    let mahek: { id: string; drumNo: number; recordedAt: string }[] = [];
+    if (short > 0) {
+      /* Mahek's own cover the excess, once stock is counted — and only of one type from one godown. */
+      if (!live) return fieldErr("quantity", only);
+      if (!type) return fieldErr("drumType", `${only} Choose the drum type to send Mahek's own for the other ${short}.`);
+      if (!godownId) return fieldErr("godown", `${only} Choose the godown to take Mahek's own from for the other ${short}.`);
+      mahek = await take(sql`status = 'available'`);
+      const split = returnSplit(x.quantity, pool.length, mahek.length);
+      if (!split.ok) return fieldErr("quantity", split.error);
+      mahek = mahek.slice(0, split.fromMahek);
+    }
     const id = erpId("dret");
     const returnNo = await nextNumber(tx, "drumReturn");
     await tx.insert(erpDrumReturns).values({ id, returnNo, supplierId: x.supplierId, returnDate: x.date, quantity: x.quantity, challanRef: x.challanRef, remark: x.remark, createdById: actor.id });
-    const ids = pick.picked.map((d) => d.id);
-    await tx.update(erpEmptyDrums).set({ status: "returned", returnId: id, updatedAt: new Date() }).where(inArray(erpEmptyDrums.id, ids));
-    for (const d of ids) await event(tx, d, "returned", "returnable", "returned", actor.id, null, { return: drumReturnLabel(returnNo) });
+    const theirs = pool.slice(0, x.quantity).map((d) => d.id);
+    const detail = { return: drumReturnLabel(returnNo) };
+    if (theirs.length) {
+      await tx.update(erpEmptyDrums).set({ status: "returned", returnId: id, updatedAt: new Date() }).where(inArray(erpEmptyDrums.id, theirs));
+      for (const d of theirs) await event(tx, d, "returned", "returnable", "returned", actor.id, null, detail);
+    }
+    if (mahek.length) {
+      const ids = mahek.map((d) => d.id);
+      await tx.update(erpEmptyDrums).set({ status: "returned", returnId: id, lentToSupplierId: x.supplierId, updatedAt: new Date() }).where(inArray(erpEmptyDrums.id, ids));
+      for (const d of ids) await event(tx, d, "returned", "available", "returned", actor.id, "Mahek's own, sent for the excess", detail);
+    }
+    fromMahek = mahek.length;
     return ok({ id, returnNo });
   });
-  if (r.ok) await audit(actor, "erp.drum.return", "erp_drum_return", r.data.id, x);
-  return r.ok ? ok(r.data, `${drumReturnLabel(r.data.returnNo)} saved · ${x.quantity} drums returned`) : r;
+  if (r.ok) await audit(actor, "erp.drum.return", "erp_drum_return", r.data.id, { ...x, fromMahek });
+  return r.ok ? ok(r.data, `${drumReturnLabel(r.data.returnNo)} saved · ${x.quantity} drums returned${fromMahek ? `, ${fromMahek} of them Mahek's own` : ""}`) : r;
 }
 
 export async function cancelDrumReturn(actor: Actor, id: string, reason: string): Promise<Result> {
   if (reason.trim().length < 10) return fieldErr("reason", "Say why (10 characters or more).");
   const r = await inTx(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('erp:drum-stock'))`);
     const [x] = await tx.select().from(erpDrumReturns).where(eq(erpDrumReturns.id, id)).for("update");
     if (!x) return err("That return is gone.", "not_found");
     if (x.status !== "confirmed") return err("Already cancelled.", "conflict");
     await tx.update(erpDrumReturns).set({ status: "cancelled", cancelReason: reason.trim(), cancelledById: actor.id, cancelledAt: new Date() }).where(eq(erpDrumReturns.id, id));
-    const back = await tx.update(erpEmptyDrums).set({ status: "returnable", returnId: null, updatedAt: new Date() }).where(and(eq(erpEmptyDrums.returnId, id), eq(erpEmptyDrums.status, "returned"))).returning({ id: erpEmptyDrums.id });
-    for (const d of back) await event(tx, d.id, "return_cancelled", "returned", "returnable", actor.id, reason.trim(), { return: drumReturnLabel(x.returnNo) });
-    return okVoid(`${drumReturnLabel(x.returnNo)} cancelled · ${back.length} drums waiting again`);
+    const mine = and(eq(erpEmptyDrums.returnId, id), eq(erpEmptyDrums.status, "returned"));
+    /* Mahek's own go back to Mahek's stock; the supplier's wait again. */
+    const lent = await tx.update(erpEmptyDrums).set({ status: "available", returnId: null, lentToSupplierId: null, updatedAt: new Date() }).where(and(mine, isNotNull(erpEmptyDrums.lentToSupplierId))).returning({ id: erpEmptyDrums.id });
+    const back = await tx.update(erpEmptyDrums).set({ status: "returnable", returnId: null, updatedAt: new Date() }).where(mine).returning({ id: erpEmptyDrums.id });
+    const detail = { return: drumReturnLabel(x.returnNo) };
+    for (const d of lent) await event(tx, d.id, "return_cancelled", "returned", "available", actor.id, reason.trim(), detail);
+    for (const d of back) await event(tx, d.id, "return_cancelled", "returned", "returnable", actor.id, reason.trim(), detail);
+    await reclaimLent(tx);
+    return okVoid(`${drumReturnLabel(x.returnNo)} cancelled · ${back.length + lent.length} drums back`);
   });
   if (r.ok) await audit(actor, "erp.drum.return.cancel", "erp_drum_return", id, { reason });
   return r;
@@ -956,6 +1161,7 @@ export type SaleRow = {
   dueDate: string | null;
   remark: string | null;
   status: string;
+  refDate: string | null;
   godown: string | null;
   by: string | null;
   createdAt: string;
@@ -965,7 +1171,7 @@ export type SaleRow = {
 export async function saleRows(): Promise<SaleRow[]> {
   const rows = await q<Record<string, unknown>>(db, sql`
     select s.id, s.sale_no as "saleNo", s.sale_date::text as date, s.buyer_id as "buyerId", b.name as buyer, s.category, s.quantity::float8 as quantity, s.unit,
-           s.rate_paise::float8 as rate, s.amount_paise::float8 as amount, s.ref_kind as "refKind", s.external_ref as "externalRef", s.due_date::text as "dueDate",
+           s.rate_paise::float8 as rate, s.amount_paise::float8 as amount, s.ref_kind as "refKind", s.external_ref as "externalRef", s.due_date::text as "dueDate", s.ref_date::text as "refDate",
            s.remark, s.status, g.name as godown, u.name as by, s.created_at::text as "createdAt", s.cancel_reason as "cancelReason",
            coalesce((select sum(a.amount_paise) from erp_scrap_allocations a where a.sale_id = s.id and a.voided_at is null), 0)::float8 as matched
       from erp_scrap_sales s join erp_scrap_buyers b on b.id = s.buyer_id
@@ -978,7 +1184,7 @@ export async function saleRows(): Promise<SaleRow[]> {
       quantity: Number(r.quantity), unit: String(r.unit), ratePaise: Number(r.rate), amountPaise: amount, matchedPaise: matched,
       outstandingPaise: r.status === "confirmed" ? outstanding(amount, matched) : 0,
       refKind: String(r.refKind), externalRef: (r.externalRef as string) ?? null, dueDate: (r.dueDate as string) ?? null, remark: (r.remark as string) ?? null,
-      status: String(r.status), godown: (r.godown as string) ?? null, by: (r.by as string) ?? null, createdAt: String(r.createdAt), cancelReason: (r.cancelReason as string) ?? null,
+      status: String(r.status), refDate: (r.refDate as string) ?? null, godown: (r.godown as string) ?? null, by: (r.by as string) ?? null, createdAt: String(r.createdAt), cancelReason: (r.cancelReason as string) ?? null,
     };
   });
 }
@@ -1023,15 +1229,18 @@ export type DrumRow = {
   emptiedOn: string;
   by: string | null;
   saleId: string | null; saleNo: number | null; returnId: string | null; returnNo: number | null;
+  drumType: DrumType; lentTo: string | null; reclaimedFrom: string | null; fillInwardId: string | null; purchaseId: string | null;
 };
 
 export async function drumRows(): Promise<DrumRow[]> {
+  await syncDrumStock();
   const rows = await q<Record<string, unknown>>(db, sql`
     select d.id, d.drum_no as "drumNo", d.seq, coalesce(p.drums, i.drums) as drums, d.lot_no as "lotNo", d.pr_number as "prNumber", d.supplier_id as "supplierId", s.name as supplier,
            m.name as material, d.godown_id as "godownId", g.name as godown, d.ownership, d.status, d.source, d.declared_tare_kg::float8 as tare, d.actual_kg::float8 as kg,
            d.review_reason as "reviewReason", d.weight_exception as "weightException", d.recorded_at::text as "recordedAt",
            (d.recorded_at at time zone ${APP_TIMEZONE})::date::text as "emptiedOn", u.name as by,
-           d.scrap_sale_id as "saleId", ss.sale_no as "saleNo", d.return_id as "returnId", rt.return_no as "returnNo"
+           d.scrap_sale_id as "saleId", ss.sale_no as "saleNo", d.return_id as "returnId", rt.return_no as "returnNo",
+           d.fill_inward_id as "fillInwardId", d.purchase_id as "purchaseId", d.drum_type as "drumType", d.lent_to_supplier_id as "lentTo", d.reclaimed_from_supplier_id as "reclaimedFrom"
       from erp_empty_drums d
       join erp_godowns g on g.id = d.godown_id
       left join erp_purchases p on p.id = d.purchase_id
@@ -1049,6 +1258,7 @@ export async function drumRows(): Promise<DrumRow[]> {
     declaredTareKg: r.tare == null ? null : Number(r.tare), actualKg: r.kg == null ? null : Number(r.kg), reviewReason: (r.reviewReason as string) ?? null,
     weightException: (r.weightException as string) ?? null, recordedAt: String(r.recordedAt), emptiedOn: String(r.emptiedOn), by: (r.by as string) ?? null,
     saleId: (r.saleId as string) ?? null, saleNo: r.saleNo == null ? null : Number(r.saleNo), returnId: (r.returnId as string) ?? null, returnNo: r.returnNo == null ? null : Number(r.returnNo),
+    fillInwardId: (r.fillInwardId as string) ?? null, purchaseId: (r.purchaseId as string) ?? null, drumType: r.drumType as DrumType, lentTo: (r.lentTo as string) ?? null, reclaimedFrom: (r.reclaimedFrom as string) ?? null,
   }));
 }
 
@@ -1074,6 +1284,9 @@ export type InUseLot = {
 
 export async function drumsInUse(): Promise<InUseLot[]> {
   const from = (await getConfig())["erp.drums.inUseFrom"];
+  await syncDrumStock();
+  /* After go-live a lot's full drums are less those empty at the count, less those emptied since. */
+  const live = await drumGolive();
   const rows = await q<{
     id: string; lotNo: string; pr: number; supplierId: string; supplier: string; material: string; godownId: string; godown: string;
     on: string; drums: number; recorded: number; sOwn: string | null; iOwn: string | null; pOwn: string | null;
@@ -1081,7 +1294,9 @@ export async function drumsInUse(): Promise<InUseLot[]> {
     select p.id, p.lot_no as "lotNo", p.pr_number as pr, p.supplier_id as "supplierId", s.name as supplier, m.name as material,
            p.godown_id as "godownId", g.name as godown, coalesce(i.received_date, p.purchase_date)::text as on,
            coalesce(p.drums, i.drums)::int as drums, s.drum_ownership as "sOwn", i.drum_ownership as "iOwn", p.drum_ownership as "pOwn",
-           (select count(*) from erp_empty_drums d where d.purchase_id = p.id and d.status <> 'cancelled')::int as recorded
+           ((select count(*) from erp_empty_drums d where d.purchase_id = p.id and d.status not in ('cancelled', 'weighed')
+               and (${live?.loadedAt ?? null}::timestamptz is null or d.recorded_at >= ${live?.loadedAt ?? null}::timestamptz))
+            + coalesce((select b.emptied from erp_drum_lot_baselines b where b.purchase_id = p.id), 0))::int as recorded
       from erp_purchases p
       join erp_suppliers s on s.id = p.supplier_id
       join erp_raw_materials m on m.id = p.raw_material_id
@@ -1121,13 +1336,23 @@ export async function drumHistories(drumIds: string[]): Promise<Map<string, Drum
   for (const r of rows) {
     const d = r.detail ?? {};
     const text =
-      r.kind === "emptied" ? `Recorded empty at ${d.kg ?? "?"} kg`
+      r.kind === "emptied" ? (d.kg == null ? "Emptied — worked out from consumption" : `Recorded empty at ${d.kg} kg`)
+      : r.kind === "reclaimed" ? "Became Mahek's, in place of a drum sent to this supplier"
+      : r.kind === "reclaim_reversed" ? "Back to the supplier's: the return was cancelled"
+      : r.kind === "type_corrected" ? `Drum type corrected to ${String(d.to ?? "")}`
+      : r.kind === "bought" ? "Bought empty on a GRN"
+      : r.kind === "purchase_reversed" ? "Taken out: the purchase was reduced or voided"
+      : r.kind === "weighed" ? `Weighed empty at ${d.kg} kg`
+      : r.kind === "naked_filled" ? "Filled with a Naked delivery"
+      : r.kind === "naked_emptied" ? "Empty again"
+      : r.kind === "replaced_by_count" ? "Replaced by the go-live count"
+      : r.kind === "consumption_reversed" ? "Taken back: less of the lot is recorded as used"
       : r.kind === "sold" ? `Sold on ${String(d.sale ?? "")}${d.allocation === "fifo" ? " (allocated oldest first)" : ""}`
       : r.kind === "returned" ? `Returned to the supplier on ${String(d.return ?? "")} (allocated oldest first)`
       : r.kind === "weight" ? `Weight corrected ${d.from ?? "?"} kg → ${d.to ?? "?"} kg`
       : r.kind === "ownership" ? `Owner changed to ${OWNERSHIP_LABEL[d.to as DrumOwnership] ?? "?"}, approved by ${String(d.approvedBy ?? "")}`
       : r.kind === "classified" ? `Classified as ${OWNERSHIP_LABEL[d.ownership as DrumOwnership] ?? "?"}`
-      : r.kind === "opening" ? `Added as opening stock, approved by ${String(d.approvedBy ?? "")}`
+      : r.kind === "opening" ? (d.approvedBy ? `Added as opening stock, approved by ${String(d.approvedBy)}` : "Counted as opening stock")
       : r.kind === "write_off" ? `Written off, approved by ${String(d.approvedBy ?? "")}`
       : r.kind === "sale_cancelled" ? `${String(d.sale ?? "Sale")} cancelled — back in stock`
       : r.kind === "sale_reduced" ? `${String(d.sale ?? "Sale")} corrected to fewer drums — back in stock`

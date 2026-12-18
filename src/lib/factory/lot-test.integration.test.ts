@@ -82,7 +82,7 @@ async function receiveToluene() {
   setTestUser(admin);
   const po = await approvedPo("Asian Solvents", [{ item: "Toluene", quantity: 100000 }], { godown: godown.name });
   const r = await screenModule("inward")!.forms!.new(await erpContext(), { date: TODAY, godown: godown.name, po: po.po, transportMode: "No Transport Charges" }, [
-    { type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drums: "2", qty: "360", poLine: po.lines["Toluene"] },
+    { type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "2", qty: "360", poLine: po.lines["Toluene"] },
   ]);
   assert.ok(r.ok, JSON.stringify(r));
 }

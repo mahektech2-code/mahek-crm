@@ -125,6 +125,7 @@ const isNaked = (l: Record<string, string>) => l.type === "Chemical" && l.drumOw
 const byScale = (l: Record<string, string>, data: Record<string, unknown>) => ((map(data, "qtyBy")[l.item] ?? []) as string[]).includes("scale");
 
 registerCalc("inward.hasDrums", ({ l }) => (l.type === "Chemical" && !isNaked(l) ? "yes" : ""));
+registerCalc("inward.isNaked", ({ l }) => (isNaked(l) ? "yes" : ""));
 registerCalc("inward.scaled", ({ l, data }) => (byScale(l, data) && !isNaked(l) ? "yes" : ""));
 registerCalc("inward.typed", ({ l, data }) => {
   const by = (map(data, "qtyBy")[l.item] ?? []) as string[];
@@ -259,4 +260,10 @@ registerCalc("inward.landing", ({ h, data }) => {
   const total = c.transport + c.other;
   if (!total) return "No transport or other cost — landing cost is the material cost.";
   return `₹${fmt(total / 100)} to add to the material cost, shared across the items by value once their rates are in.`;
+});
+
+/* What a scrap sale comes to, shown before it is saved; the server works it out again. */
+registerCalc("scrap.total", ({ h }) => {
+  const q = n(h.quantity), r = n(h.rate);
+  return q == null || r == null || Number.isNaN(q) || Number.isNaN(r) ? "" : `₹${fmt(q * r)}`;
 });

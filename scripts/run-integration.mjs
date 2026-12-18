@@ -138,6 +138,8 @@ const files = [
   // tests — FIFO allocation, strict separation, receivables matched from
   // Petty Cash/Bank, corrections approved by somebody else.
   "src/lib/erp/erp-scrap.test.ts",
+  "src/lib/erp/erp-drum-stock.test.ts",
+  "src/lib/erp/erp-drum-acceptance.test.ts",
   "src/lib/erp/erp-returns.test.ts",
   // Can photos and look-alike can groups: grouping by name never moves a can
   // somebody placed, photos are capped and taken off without deleting.

@@ -85,7 +85,7 @@ const SCREEN_ICON: Record<string, string> = {
   vendorReturns: "upload",
   customerReturns: "dl",
   emptyDrums: "bin",
-  drumReturns: "truck",
+  drumWeight: "flask",
   scrapSales: "wallet",
   expenses: "rupee",
   videos: "play",
