@@ -68,7 +68,7 @@ import type { RtGroup } from "@/lib/factory/types";
 import { openDirections, watchFix, type GeoWatch } from "./geo";
 import { addDays } from "@/lib/business-date";
 import type { Me } from "@/lib/actions/factory";
-import { call, NotReceived, PAGE_BUILD, watchBuild } from "./api";
+import { trouble, call, NotReceived, PAGE_BUILD, watchBuild } from "./api";
 import { art, ic, qr } from "./art";
 import { avStyle, btn, card, initials, mono, msg, MsgBox, Pill, artWell, type Msg } from "./kit";
 import { buzz, CameraScanner, GunInput, ScanField, shrinkPhoto } from "./camera";
@@ -807,8 +807,8 @@ export class FactoryApp extends Component<Props, State> {
           const seen = r.existing?.length ? " Recorded: " + r.existing.map((e) => e.label + (e.seq ? " (drum " + e.seq + ")" : "")).join(", ") + "." : "";
           this.setState({ scan: { ...sc, res: { ok: false, code, title: r.title, text: r.text + seen, fix: r.fix } } });
         }
-      } catch {
-        this.setState({ scan: { ...sc, res: { ok: false, code, title: "No network", text: "We could not check this label.", fix: "Check the Wi-Fi, then scan again. Nothing was saved." } } });
+      } catch (e) {
+        this.setState({ scan: { ...sc, res: trouble(e, { ok: false, code, title: "No network", text: "We could not check this label.", fix: "Check the Wi-Fi, then scan again. Nothing was saved." }) } });
       }
       return;
     }
@@ -820,8 +820,8 @@ export class FactoryApp extends Component<Props, State> {
           : { ok: false, code, title: "This badge does not work", text: "This badge is old.", fix: "Ask HR for a new badge. Or type your mobile number." };
         if (r.ok) this.setState({ pinFor: r.who });
         this.setState({ scan: { ...sc, res } });
-      } catch {
-        this.setState({ scan: { ...sc, res: { ok: false, code, title: "No network", text: "We could not check the badge.", fix: "Check the Wi-Fi, or type your mobile number." } } });
+      } catch (e) {
+        this.setState({ scan: { ...sc, res: trouble(e, { ok: false, code, title: "No network", text: "We could not check the badge.", fix: "Check the Wi-Fi, or type your mobile number." }) } });
       }
       return;
     }
@@ -1021,7 +1021,7 @@ export class FactoryApp extends Component<Props, State> {
     } catch (e) {
       this.setLorry({ busy: false });
       if (!(e instanceof NotReceived)) throw e;
-      this.setLorry({ res: { tone: "bad", code, title: "No network", text: "This label is not counted yet.", fix: "Check the Wi-Fi, then scan the same label again. It will not be counted twice." } });
+      this.setLorry({ res: trouble(e, { tone: "bad", code, title: "No network", text: "This label is not counted yet.", fix: "Check the Wi-Fi, then scan the same label again. It will not be counted twice." }) });
     }
   }
 
@@ -1402,7 +1402,7 @@ export class FactoryApp extends Component<Props, State> {
       if (r.ok) this.setQc({ loading: false, tests: r.tests, waiting: r.waiting, decided: r.decided });
       else this.setQc({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setQc({ loading: false, err: { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A quality decision needs the network — it is checked against the Testing list the moment it arrives." } });
+      this.setQc({ loading: false, err: trouble(e, { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A quality decision needs the network — it is checked against the Testing list the moment it arrives." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1425,7 +1425,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setQc({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setQc({ saving: false, err: { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." } });
+      this.setQc({ saving: false, err: trouble(e, { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1487,7 +1487,7 @@ export class FactoryApp extends Component<Props, State> {
       if (r.ok) this.setRt({ loading: false, kit: r });
       else this.setRt({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setRt({ loading: false, err: { title: "No network", text: "The bills could not be loaded.", fix: "Check the network and tap Try again. Marking reached needs the network — the office sees it the moment you press." } });
+      this.setRt({ loading: false, err: trouble(e, { title: "No network", text: "The bills could not be loaded.", fix: "Check the network and tap Try again. Marking reached needs the network — the office sees it the moment you press." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1542,7 +1542,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setRt({ saving: false, refused: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setRt({ saving: false, refused: { title: "No network", text: "Nothing is marked yet.", fix: "Check the network and press again. Pressing twice never marks twice." } });
+      this.setRt({ saving: false, refused: trouble(e, { title: "No network", text: "Nothing is marked yet.", fix: "Check the network and press again. Pressing twice never marks twice." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1571,7 +1571,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setRt({ saving: false, refused: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setRt({ saving: false, refused: { title: "No network", text: "It is not sent yet.", fix: "Check the network and press again." } });
+      this.setRt({ saving: false, refused: trouble(e, { title: "No network", text: "It is not sent yet.", fix: "Check the network and press again." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1600,7 +1600,7 @@ export class FactoryApp extends Component<Props, State> {
       if (r.ok) this.setState((st) => (st.lt ? { lt: { ...st.lt, loading: false, kit: r, tab: st.lt.kit ? st.lt.tab : !r.toTest.length && r.toVerify.length ? "toVerify" : "toTest" } } : null));
       else this.setLt({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setLt({ loading: false, err: { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. Lot testing needs the network — it is saved straight into the ERP." } });
+      this.setLt({ loading: false, err: trouble(e, { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. Lot testing needs the network — it is saved straight into the ERP." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1633,7 +1633,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setLt({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setLt({ saving: false, err: { title: "No network", text: "The test is not saved yet.", fix: "Check the Wi-Fi and press Save again." } });
+      this.setLt({ saving: false, err: trouble(e, { title: "No network", text: "The test is not saved yet.", fix: "Check the Wi-Fi and press Save again." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1651,7 +1651,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setLt({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setLt({ saving: false, err: { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." } });
+      this.setLt({ saving: false, err: trouble(e, { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -1954,7 +1954,7 @@ export class FactoryApp extends Component<Props, State> {
       if (r.ok) this.setState((st) => (st.req ? { req: { ...st.req, loading: false, kit: r, dept: st.req.dept ?? r.depts[0]?.key ?? null } } : null));
       else this.setReq({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setReq({ loading: false, err: { title: "No network", text: "The requirements could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A requirement needs the network, so it is never raised twice." } });
+      this.setReq({ loading: false, err: trouble(e, { title: "No network", text: "The requirements could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A requirement needs the network, so it is never raised twice." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -2026,7 +2026,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setReq({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setReq({ saving: false, err: { title: "No network", text: "The requirement is not sent yet. It is still on this screen.", fix: "Check the Wi-Fi and press Raise requirement again — it will not be raised twice." } });
+      this.setReq({ saving: false, err: trouble(e, { title: "No network", text: "The requirement is not sent yet. It is still on this screen.", fix: "Check the Wi-Fi and press Raise requirement again — it will not be raised twice." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -2632,7 +2632,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       else this.setStock({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setStock({ loading: false, err: { title: "No network", text: "The stock list could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A stock check needs the network — your count is compared with the book the moment it arrives." } });
+      this.setStock({ loading: false, err: trouble(e, { title: "No network", text: "The stock list could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A stock check needs the network — your count is compared with the book the moment it arrives." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -2667,7 +2667,7 @@ export class FactoryApp extends Component<Props, State> {
       }
       this.setStock({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
     } catch (e) {
-      this.setStock({ saving: false, err: { title: "No network", text: "The count is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — it will not be saved twice." } });
+      this.setStock({ saving: false, err: trouble(e, { title: "No network", text: "The count is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — it will not be saved twice." }) });
       if (!(e instanceof NotReceived)) throw e;
     }
   }
@@ -2910,7 +2910,7 @@ export class FactoryApp extends Component<Props, State> {
       this.setState({ drum: { ...now, saving: false, err: { title: r.title, text: r.text, fix: r.fix } } });
     } catch (e) {
       const now = this.state.drum ?? d;
-      this.setState({ drum: { ...now, saving: false, err: { title: "No network", text: "The drum is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — the drum will not be counted twice." } } });
+      this.setState({ drum: { ...now, saving: false, err: trouble(e, { title: "No network", text: "The drum is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — the drum will not be counted twice." }) } });
       if (!(e instanceof NotReceived)) throw e;
     }
   }

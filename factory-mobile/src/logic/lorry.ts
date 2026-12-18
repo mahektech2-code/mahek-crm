@@ -8,7 +8,7 @@ import { hhmm } from "@/lib/factory/time";
 import { isLorryTask } from "@/lib/factory/rules";
 import { type Flow, LORRY0, type LorryOut, type LorryUi, type Missed, load, mintKey, save, scanId } from "../model";
 import { LANG_SPEECH, LORRY_BATCH, NEW_LORRY } from "./constants";
-import { NotReceived, call } from "../api";
+import { NotReceived, trouble, call } from "../api";
 import { beep } from "../beep";
 import { buzz } from "../camera";
 import { fed, refreshSoon } from "./scan";
@@ -365,7 +365,7 @@ export async function lorryScanOne(code: string) {
   } catch (e) {
     setLorry({ busy: false });
     if (!(e instanceof NotReceived)) throw e;
-    setLorry({ res: { tone: "bad", code, title: "No network", text: "This label is not counted yet.", fix: "Check the Wi-Fi, then scan the same label again. It will not be counted twice." } });
+    setLorry({ res: trouble(e, { tone: "bad", code, title: "No network", text: "This label is not counted yet.", fix: "Check the Wi-Fi, then scan the same label again. It will not be counted twice." }) });
   }
 }
 
