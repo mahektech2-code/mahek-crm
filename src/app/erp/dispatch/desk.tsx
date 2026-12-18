@@ -7,7 +7,8 @@ import type { DispatchBoard, PickableBox } from "@/lib/erp/dispatch";
 import type { ScanVerdict } from "@/lib/erp/engines/trace";
 import { erpTraceHref } from "@/lib/erp/trace-links";
 import { erpDispatchDecideOverride, erpDispatchRequestOverride, erpDispatchScan, erpDispatchUnscan, erpDispatchVerify } from "@/lib/actions/erp-trace";
-import { Button, Card, cx, Input, Textarea } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, Card, cx, Input } from "@/components/ui/primitives";
 import { fd, nf } from "@/lib/erp/ui";
 import { useErpUi } from "../_ui/erp-ui";
 import { Badge } from "../_ui/badge";
@@ -267,7 +268,8 @@ export function DispatchDesk({ board, boxes, me, canDecide, administrator, canVe
                     <div className="mt-3 border-t border-divider pt-3">
                       <SubTitle className="mb-1">Request an override</SubTitle>
                       <div className="mb-2 text-meta text-muted">Only somebody else holding the dispatch-override power can approve it. Once approved, scan the box again.</div>
-                      <Textarea
+                      <VoiceTextarea
+                        onDictate={setReason}
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
                         rows={2}

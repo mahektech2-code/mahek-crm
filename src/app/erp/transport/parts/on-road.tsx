@@ -5,7 +5,8 @@ import { erpLink } from "@/lib/erp/registry";
 import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { FilterPills } from "@/components/ui/overlays";
-import { Button, Card, cx, Field, Input, Select, Textarea } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, Card, cx, Field, Input, Select } from "@/components/ui/primitives";
 import { Badge } from "../../_ui/badge";
 import { DialogBody, DialogFooter, DialogHeader, ErpDialog, DialogTitle } from "../../_ui/dialog";
 import { linkClass, SubTitle } from "../../_ui/look";
@@ -405,7 +406,7 @@ function ActionDialog({ dialog, today, notifyOn, onClose }: { dialog: { kind: "i
           </div>
         ) : null}
         <Field label="Note">
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+          <VoiceTextarea onDictate={setNote} value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
         </Field>
         <NotifyToggle value={notify} onChange={setNotify} disabled={!notifyOn} />
       </DialogBody>
@@ -562,7 +563,7 @@ function SignedDeliveredDialog({ group, today, notifyOn, waiting, onClose }: { g
           </Field>
         </div>
         <Field label="Note">
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+          <VoiceTextarea onDictate={setNote} value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
         </Field>
         <NotifyToggle value={notify} onChange={setNotify} disabled={!notifyOn} />
       </DialogBody>

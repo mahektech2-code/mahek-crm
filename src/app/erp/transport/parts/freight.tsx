@@ -4,7 +4,8 @@ import { calendarDate } from "@/lib/business-date";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NavLink } from "@/components/shell/nav-link";
-import { Button, checkboxClass, cx, Field, Input, MoneyInput, Select, Td, Textarea, Th, Tr } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, checkboxClass, cx, Field, Input, MoneyInput, Select, Td, Th, Tr } from "@/components/ui/primitives";
 import { CardGrid } from "@/components/ui/card-grid";
 import { RowMenu, type MenuItem } from "@/components/ui/overlays";
 import { Badge } from "../../_ui/badge";
@@ -462,7 +463,7 @@ function EditAmountDialog({ bill, onClose }: { bill: FreightBillView; onClose: (
         </CardGrid>
 
         <Field label="Reason for the change" required hint="Required. Saved in the bill's history with your name, the old and new amount." hintShown>
-          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="e.g. Keyed ₹600 by mistake; the transporter's bill says ₹480" />
+          <VoiceTextarea onDictate={setReason} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="e.g. Keyed ₹600 by mistake; the transporter's bill says ₹480" />
         </Field>
         <p className="rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-meta text-warn-ink">
           {stale ? "A dispatch on this bill changed since it was split, so the amount cannot be corrected yet. Open the bill and save the new split first." : "The old split is kept in the bill's history. Payment has not been made, so nothing paid is affected."}
@@ -1889,7 +1890,7 @@ function AddBillDialog({
               </div>
             ) : null}
             <Field label="Remarks" optional>
-              <Textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} rows={2} placeholder="e.g. includes ₹100 hamali" />
+              <VoiceTextarea onDictate={setRemarks} value={remarks} onChange={(e) => setRemarks(e.target.value)} rows={2} placeholder="e.g. includes ₹100 hamali" />
             </Field>
           </>
         ) : null}
