@@ -230,6 +230,7 @@ export type CustomerEditorData = {
     priceTag: string | null;
     freightTerm: string | null;
     deliveryType: string | null;
+    deliveredBy: string | null;
     doNotContact: boolean;
     companyName: string | null;
     /* From the ERP profile; all blank where the customer has none yet. */
@@ -298,6 +299,7 @@ export async function loadCustomerEditor(customerId: string): Promise<Result<Cus
         priceTag: c.priceTag,
         freightTerm: c.freightTerm,
         deliveryType: c.deliveryType,
+        deliveredBy: c.deliveredBy,
         doNotContact: c.doNotContact,
         companyName: c.companyName,
         transporter: p?.transporter ?? null,

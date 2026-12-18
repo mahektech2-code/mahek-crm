@@ -6,6 +6,7 @@ import { eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, customers, erpCustomerProfiles } from "@/db/schema";
 import { canFor, requireCapability, resolveScope } from "@/lib/access-control";
+import { transporterFor } from "@/lib/delivered-by";
 import { listedTransporterName } from "@/lib/erp/transporter-rename";
 import type { PlaceOption } from "@/lib/erp/transporter-godowns";
 import { resolveCustomerPick } from "@/lib/customer-place";
@@ -159,7 +160,7 @@ export async function createDirectCustomer(
     }
 
     /* Picked from the Transporters list, never added by typing it here. */
-    const carrier = await listedTransporterName(db, v.transporter);
+    const carrier = await listedTransporterName(db, transporterFor(v.deliveredBy, v.transporter));
     if (!carrier.ok) return err(carrier.error, "validation", [{ field: "transporter", message: carrier.error }]);
 
     /* --- the row --------------------------------------------------------- */
@@ -196,6 +197,7 @@ export async function createDirectCustomer(
         priceTag: v.priceTag || null,
         freightTerm: v.freightTerm || null,
         deliveryType: v.deliveryType || null,
+        deliveredBy: v.deliveredBy || null,
         cycleDays: 30,
         cycleIsDefault: true,
 

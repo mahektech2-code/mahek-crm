@@ -7,6 +7,8 @@ import { useToast } from "@/components/ui/toast";
 import { createDirectCustomer, listCustomerFormChoices } from "@/lib/actions/customer-create";
 import { CustomerPlacePicker } from "@/components/customers/customer-place-picker";
 import { resolveCustomerPick, rungNameOf } from "@/lib/customer-place";
+import { DELIVERED_BY, DELIVERED_BY_WORD, transporterFor } from "@/lib/delivered-by";
+import { isMahekVehicle } from "@/lib/erp/engines/logistics";
 import type { PlaceOption, PlacePick } from "@/lib/erp/transporter-godowns";
 import type { PlaceKind } from "@/lib/place-parse";
 import { NEW_CUSTOMER_TAB, newCustomerSchema, seatFromPick, type NewCustomerInput } from "@/lib/new-customer";
@@ -44,6 +46,7 @@ const EMPTY = {
   priceTag: "",
   freightTerm: "",
   deliveryType: "",
+  deliveredBy: "",
   transporter: "",
   sales: "",
   backOffice: "",
@@ -88,6 +91,7 @@ function toInput(v: Values, allowSameName: boolean, pick: PlacePick, tree: Place
     priceTag: v.priceTag,
     freightTerm: v.freightTerm as NewCustomerInput["freightTerm"],
     deliveryType: v.deliveryType,
+    deliveredBy: v.deliveredBy as NewCustomerInput["deliveredBy"],
     transporter: v.transporter,
     sales: seatFromPick(v.sales),
     backOffice: seatFromPick(v.backOffice),
@@ -148,7 +152,11 @@ function AddCustomerBody({
 
   const set = (k: keyof Values) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const value = e.target.value;
-    setValues((v) => ({ ...v, [k]: value }));
+    setValues((v) => ({
+      ...v,
+      [k]: value,
+      ...(k === "deliveredBy" ? { transporter: transporterFor(value, undefined, v.transporter) ?? v.transporter } : {}),
+    }));
     if (errors[k]) setErrors((e) => without(e, k));
     if (k === "name") {
       setSameNameWarning(null);
@@ -377,16 +385,28 @@ function AddCustomerBody({
                 <option value="Godown Delivery">Godown delivery</option>
               </Select>
             </Field>
-            <Field label="Transporter" hint="Who carries their goods. The ERP fills each order's transporter from this.">
-              <Select value={values.transporter} onChange={set("transporter")} disabled={transporters === null}>
-                <option value="">{transporters === null ? "Loading transporters…" : "Not stated"}</option>
-                {(transporters ?? []).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+            <Field label="Delivered by">
+              <Select value={values.deliveredBy} onChange={set("deliveredBy")}>
+                <option value="">Not stated</option>
+                {DELIVERED_BY.map((v) => (
+                  <option key={v} value={v}>
+                    {DELIVERED_BY_WORD[v]}
                   </option>
                 ))}
               </Select>
             </Field>
+            {values.deliveredBy === "transporter" || values.deliveredBy === "customer_decides" ? (
+              <Field label="Transporter" hint="Who carries their goods. The ERP fills each order's transporter from this.">
+                <Select value={values.transporter} onChange={set("transporter")} disabled={transporters === null}>
+                  <option value="">{transporters === null ? "Loading transporters…" : "Not stated"}</option>
+                  {(transporters ?? []).filter((t) => !isMahekVehicle(t)).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
           </div>
         ) : null}
 

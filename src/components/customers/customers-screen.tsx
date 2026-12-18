@@ -36,6 +36,8 @@ import {
 import { CustomerContactsPanel } from "@/components/customers/customer-contacts-panel";
 import { CustomerPlacePicker } from "@/components/customers/customer-place-picker";
 import { customerPick, resolveCustomerPick, samePick } from "@/lib/customer-place";
+import { DELIVERED_BY, DELIVERED_BY_WORD, deliveredByOf, transporterFor } from "@/lib/delivered-by";
+import { isMahekVehicle } from "@/lib/erp/engines/logistics";
 import type { PlacePick } from "@/lib/erp/transporter-godowns";
 import type { PlaceKind } from "@/lib/place-parse";
 import { birthdaySentence, type UpcomingBirthday } from "@/lib/customer-contacts";
@@ -2258,6 +2260,7 @@ type DetailValues = {
   priceTag: string;
   freightTerm: string;
   deliveryType: string;
+  deliveredBy: string;
   companyName: string;
   transporter: string;
   weightType: string;
@@ -2287,6 +2290,7 @@ export function detailValuesOf(c: CustomerEditorData["customer"]): DetailValues 
     priceTag: c.priceTag ?? "",
     freightTerm: c.freightTerm ?? "",
     deliveryType: c.deliveryType ?? "",
+    deliveredBy: deliveredByOf(c.deliveredBy, c.transporter),
     companyName: c.companyName ?? "",
     transporter: c.transporter ?? "",
     weightType: c.weightType ?? "",
@@ -2438,7 +2442,15 @@ function CustomerFormBody({
   const setD =
     (k: keyof DetailValues) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
-      setDetail((d) => (d ? { ...d, [k]: e.target.value } : d));
+      setDetail((d) =>
+        d
+          ? {
+              ...d,
+              [k]: e.target.value,
+              ...(k === "deliveredBy" ? { transporter: transporterFor(e.target.value, undefined, d.transporter) ?? d.transporter } : {}),
+            }
+          : d,
+      );
   const setFlag = (k: "creditBlocked") => (on: boolean) =>
     setDetail((d) => (d ? { ...d, [k]: on } : d));
   const changes = editor && detail ? detailChanges(detailValuesOf(editor.customer), detail) : {};
@@ -2762,20 +2774,32 @@ function CustomerFormBody({
                 ) : null}
               </Select>
             </Field>
-            <Field label="Transporter" hint="Who carries their goods. The ERP fills each order's transporter from this.">
-              <Select value={detail.transporter} onChange={setD("transporter")}>
+            <Field label="Delivered by">
+              <Select value={detail.deliveredBy} onChange={setD("deliveredBy")}>
                 <option value="">Not stated</option>
-                {/* A saved spelling the list lacks is offered first, so Save never blanks it. */}
-                {detail.transporter && !editor.options.transporters.includes(detail.transporter) ? (
-                  <option value={detail.transporter}>{detail.transporter}</option>
-                ) : null}
-                {editor.options.transporters.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {DELIVERED_BY.map((v) => (
+                  <option key={v} value={v}>
+                    {DELIVERED_BY_WORD[v]}
                   </option>
                 ))}
               </Select>
             </Field>
+            {detail.deliveredBy === "transporter" || detail.deliveredBy === "customer_decides" ? (
+              <Field label="Transporter" hint="Who carries their goods. The ERP fills each order's transporter from this.">
+                <Select value={detail.transporter} onChange={setD("transporter")}>
+                  <option value="">Not stated</option>
+                  {/* A saved spelling the list lacks is offered first, so Save never blanks it. */}
+                  {detail.transporter && !editor.options.transporters.includes(detail.transporter) ? (
+                    <option value={detail.transporter}>{detail.transporter}</option>
+                  ) : null}
+                  {editor.options.transporters.filter((t) => !isMahekVehicle(t)).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             <div className="col-span-2 rounded-[4px] border border-line px-3 py-2.5">
               <Checkbox
                 label="Stop supply to this customer"
