@@ -4,7 +4,8 @@
 
 **ONE LINK PER ORDER, FROM CONFIRMATION TO DELIVERY** (the Customer Order
 Tracking PRD). `/t/<token>` is the customer's page — no sign-in, sections in the
-PRD's order: header, hold notice, current status, products, journey, documents.
+page's order: branded header, current status card, transport, journey,
+products, documents.
 It replaced the consignment link (`/track/<token>`), which now redirects to its
 order's page. Rules are pure in `lib/erp/engines/order-tracking.ts`; the wiring
 is `lib/erp/order-tracking.ts`; the staff side is the order record's
@@ -12,13 +13,31 @@ is `lib/erp/order-tracking.ts`; the staff side is the order record's
 
 **A STEP IS A FACT SOMEBODY ALREADY RECORDED, never typed.** `deriveSteps`
 reads the order and its consignments: confirmed = every live line verified by
-the back office and no party waiting on Accounts; preparing = the same moment
-(verification is what hands it to production — the floor has no per-order
-"started" mark); ready = every live line Ready; invoice = billed and the check
+the back office and no party waiting on Accounts; preparing = the MRP check
+cleared the order; ready = every live line Ready; invoice = billed and the check
 approved (never while rejected); dispatched; then Logistics' own steps. The two
 optional transport steps (destination office, out for delivery) are ticked only
 when reported, and named in a line when they were not. `lr` is a document, not a
 stage. Only `source = 'erp'` lines are tracked.
+
+**PREPARING IS A MATTER OF THE CLOCK, NOT A STATUS.** The MRP check clears an
+order as Under Process or Scheduled for Preparation (`erp_orders.production_mode`).
+The page reads "Preparing Your Order" only for an Under Process order, on a
+working day less company holidays, between `erp.tracking.preparingFromHour` and
+`preparingUntilHour` (10 and 19, India time); otherwise "Scheduled for
+Preparation". It is worked out as the page is opened (`preparationNow`), so no
+job runs at those hours, no message goes, and the ERP status never moves. The
+journey has ONE preparation row, relabelled.
+
+**THE CARD SAYS ONLY WHAT WAS RECORDED** (`statusCard`, pure). The expected day
+shows from In Transit on, past or not; the delay counts from the next day and
+from the FIRST date told (`erp_transports.first_expected_on`, kept when a
+reported problem replaces it), with the new one beside it as revised.
+`customerExpectedDay`, which hides a past date, still governs Logistics'
+messages. "Last updated" counts when the team RECORDED a road update
+(`erp_transport_events.recorded_at`), not only the day the goods were there.
+Steps are drawn in journey order, never by time, so a late LR upload stays above
+In Transit.
 
 **EACH STEP IS WRITTEN ONCE, AND WITHDRAWN RATHER THAN DELETED.**
 `erp_order_milestones` keeps one LIVE row per order per step (partial unique
@@ -61,6 +80,11 @@ message no longer has its facts.
 its distributor's prices. Old consignment links, which went to both parties,
 open the delivery view where the two differ. Regenerating a link (an ERP
 manager) revokes the row and retires every older consignment link with it.
+
+**THE TWO DESK HOLDS ARE OPPOSITES.** An MRP check hold is always on the page,
+in fixed words per reason with the order number (`mrpHoldText`) that nobody
+types or edits, and its release note is staff's and is never shown. It sends no
+WhatsApp. An Accounts hold is never on the page, before or after approval.
 
 **A HOLD IS THE ORDER'S, AND IT SAYS WHY IN TWO VOICES.** `erp_order_holds`:
 a reason code from `HOLD_REASONS`, the sentence the customer reads (filled from

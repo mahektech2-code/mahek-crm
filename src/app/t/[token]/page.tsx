@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import { notFound } from "next/navigation";
+import { Icon } from "@/components/shell/icons";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { publicOrderTracking, type OrderTrackingView } from "@/lib/erp/order-tracking";
 import { longDay } from "@/lib/erp/engines/order-tracking";
@@ -9,9 +11,8 @@ import { longDay } from "@/lib/erp/engines/order-tracking";
  * every message after it. No sign-in: the token is the key. It shows the order,
  * where it is, what has happened with the time of each step, and the invoice
  * and LR once they exist — never prices on the page, call notes, staff names
- * or an internal hold note, because a WhatsApp link gets forwarded. Sections in
- * the PRD's order: header → hold notice → current status → products →
- * journey → documents.
+ * or an internal hold note, because a WhatsApp link gets forwarded. Sections: header →
+ * current status card → transport → journey → products → documents.
  */
 export const dynamic = "force-dynamic";
 
@@ -33,23 +34,18 @@ export default async function OrderTrackingPage({ params }: { params: Promise<{ 
 }
 
 function TrackView({ v }: { v: OrderTrackingView }) {
-  const done = v.status.delivered;
-  /* The one sentence at the top: where it is, and what we are waiting for if anything. */
-  const lead = v.hold && !done ? v.hold.title : v.status.label;
-  const more =
-    v.hold && !done
-      ? `${v.hold.text}${v.hold.revisedOn ? ` New expected delivery: ${day(v.hold.revisedOn)}.` : v.hold.nextUpdateOn ? ` Next update by ${day(v.hold.nextUpdateOn)}.` : ""}`
-      : done
-        ? `Delivered${v.deliveredOn ? ` on ${day(v.deliveredOn)}` : ""}${v.receivedBy ? `, received by ${v.receivedBy}` : ""}.`
-        : v.expectedOn
-          ? `Expected ${v.pickup ? "ready to collect" : "delivery"} ${day(v.expectedOn)}.`
-          : "";
   return (
     <main className="min-h-screen bg-canvas">
       <header className="bg-ink px-5 pt-6 pb-5 text-white">
         <div className="mx-auto max-w-[560px]">
-          <div className="text-xs text-white/70">Mahek Marketing India</div>
-          <h1 className="mt-1 text-2xl leading-tight font-semibold tabular-nums">Order {v.orderNo}</h1>
+          <div className="flex items-center gap-3">
+            <Image src="/brand/mahek-logo.png" alt="" width={48} height={48} className="rounded-full bg-surface p-0.5" />
+            <div className="text-xl leading-tight font-semibold uppercase">Mahek Marketing India</div>
+          </div>
+          <h1 className="mt-3 text-base leading-tight font-semibold tabular-nums">
+            Order {v.orderNo}
+            {v.billNo ? <span className="font-normal text-white/80"> | Bill No. {v.billNo}</span> : null}
+          </h1>
           <div className="mt-1 text-sm text-white/80">
             {v.billingParty} · placed {day(v.orderDate)}
           </div>
@@ -57,10 +53,8 @@ function TrackView({ v }: { v: OrderTrackingView }) {
       </header>
 
       <div className="mx-auto grid max-w-[560px] gap-3 px-4 py-4">
-        <section role="status" className={`rounded-card px-4 py-3 text-sm ${done ? "bg-success-soft text-success" : v.hold ? "bg-warn-soft text-warn-ink" : "bg-warn-soft text-warn-ink"}`}>
-          <span className="font-semibold">{lead}.</span>
-          {more ? <span className="text-ink"> {more}</span> : null}
-        </section>
+        <CurrentStatus v={v} />
+        <Transport v={v} />
 
         <section className="rounded-card border border-line bg-surface px-4 py-3">
           <ol className="grid">
@@ -86,6 +80,7 @@ function TrackView({ v }: { v: OrderTrackingView }) {
                       {pending ? <span className="sr-only"> — pending</span> : null}
                     </div>
                     {e.words && !(pending && !e.optional) ? <div className="text-xs text-body">{e.words}</div> : null}
+                    {e.type === "step" && e.step === "in_transit" && !pending ? <Route v={v} /> : null}
                     {e.at ? <div className="text-xs text-muted">{whenShort(e.at)}</div> : null}
                   </div>
                 </li>
@@ -117,32 +112,6 @@ function TrackView({ v }: { v: OrderTrackingView }) {
           </section>
         ) : null}
 
-        {v.route.length ? (
-          <section className="rounded-card border border-line bg-surface px-4 py-3">
-            <h2 className="mb-2 text-sm font-semibold text-ink">
-              On the way{v.transporter ? ` · ${v.transporter}` : ""}
-              {v.lrNo ? ` · LR ${v.lrNo}` : ""}
-            </h2>
-            <ol className="grid gap-1.5">
-              {v.route.map((r, i) => (
-                <li key={`${r.at}${r.city}`} className="grid grid-cols-[14px_1fr_auto] items-baseline gap-2 text-sm">
-                  <span aria-hidden className={`mt-1 h-2.5 w-2.5 rounded-full ${i === v.route.length - 1 ? "bg-brand" : "bg-success"}`} />
-                  <span className={i === v.route.length - 1 ? "font-semibold text-ink" : "text-body"}>{r.from ? `Dispatched from ${r.city}` : `Reached ${r.city}`}</span>
-                  <span className="text-xs text-muted">{dayShort(r.at)}</span>
-                </li>
-              ))}
-              {v.destination && v.route.at(-1)!.city.toLowerCase() !== v.destination.toLowerCase() && !done ? (
-                <li className="grid grid-cols-[14px_1fr_auto] items-baseline gap-2 text-sm">
-                  <span aria-hidden className="mt-1 h-2.5 w-2.5 rounded-full border-2 border-line-strong" />
-                  <span className="text-muted">Going to {v.destination}</span>
-                  <span />
-                </li>
-              ) : null}
-            </ol>
-            <p className="mt-2 text-xs text-muted">Last updated {when(v.status.lastUpdated) || "—"}</p>
-          </section>
-        ) : null}
-
         {v.documents.invoice.available || v.documents.lr.available ? (
           <section className="rounded-card border border-line bg-surface px-4 py-3">
             <h2 className="mb-1 text-sm font-semibold text-ink">Documents</h2>
@@ -154,6 +123,76 @@ function TrackView({ v }: { v: OrderTrackingView }) {
         <p className="text-xs text-muted">Updates on this page are entered by our team. It does not show the vehicle&apos;s live location. Questions? Reply to our WhatsApp message.</p>
       </div>
     </main>
+  );
+}
+
+/** Where the order stands, above everything: readable without the timeline. */
+function CurrentStatus({ v }: { v: OrderTrackingView }) {
+  const c = v.card;
+  const tone = v.status.delivered ? "bg-success-soft text-success" : "bg-warn-soft text-warn-ink";
+  return (
+    <section role="status" className="grid grid-cols-[44px_1fr] gap-3 rounded-card border border-line bg-surface px-4 py-4">
+      <span aria-hidden className={`flex h-11 w-11 items-center justify-center rounded-full ${tone}`}>
+        <Icon name={c.icon} size={24} />
+      </span>
+      <div className="min-w-0">
+        <h2 className="text-lg leading-6 font-semibold text-ink">{c.heading}</h2>
+        {c.text ? <p className="mt-1 text-sm text-body">{c.text}</p> : null}
+        {c.notice ? <p className="mt-1 text-sm text-warn-ink">{c.notice}</p> : null}
+        {c.expectedOn ? (
+          <p className="mt-2 text-sm font-semibold text-ink">
+            Expected {v.pickup ? "ready to collect" : "Delivery"}: {day(c.expectedOn)}
+          </p>
+        ) : null}
+        {c.revisedOn ? <p className="text-sm text-ink">Revised Expected Delivery: {day(c.revisedOn)}</p> : null}
+        {c.delayedDays ? (
+          <p className="mt-1 text-sm font-semibold text-danger">
+            Delivery Delayed — {c.delayedDays} {c.delayedDays === 1 ? "Day" : "Days"}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/** Who is carrying it and where it has got to — only what Logistics recorded, and nothing before it leaves us. */
+function Transport({ v }: { v: OrderTrackingView }) {
+  if (!v.transporter && !v.route.length && !v.destination) return null;
+  const reached = v.route.filter((r) => !r.from).at(-1);
+  const blocks = [
+    ["Transporter", v.transporter],
+    ["LR No.", v.lrNo],
+    ["Reached", reached?.city ?? null],
+    ["Going To", v.destination],
+  ].filter((b): b is [string, string] => !!b[1]);
+  if (!blocks.length) return null;
+  return (
+    <section className="rounded-card border border-line bg-surface px-4 py-3">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+        {blocks.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted">{label}</dt>
+            <dd className="text-sm font-semibold break-words text-ink">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {v.status.lastUpdated ? <p className="mt-2 text-xs text-muted">Last updated {when(v.status.lastUpdated)}</p> : null}
+    </section>
+  );
+}
+
+/** The cities the goods have passed, under In Transit on the timeline. */
+function Route({ v }: { v: OrderTrackingView }) {
+  if (!v.route.length && !v.destination) return null;
+  return (
+    <ul className="mt-0.5 text-xs text-body">
+      {v.route.map((r) => (
+        <li key={`${r.at}${r.city}`}>
+          {r.from ? `Dispatched from ${r.city}` : `Reached ${r.city}`} — {dayShort(r.at)}
+        </li>
+      ))}
+      {v.destination ? <li className="text-muted">Going to {v.destination}</li> : null}
+    </ul>
   );
 }
 
