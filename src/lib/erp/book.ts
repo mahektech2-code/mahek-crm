@@ -59,6 +59,8 @@ type LineRow = {
   status: string;
   partyStatus: string | null;
   accountsCheck: string;
+  accountsCheckedById: string | null;
+  accountsCheckedAt: Date | string | null;
   qtyCans: number;
   ratePaise: number | null;
   discountBp: number | null;
@@ -96,7 +98,8 @@ async function linesOf(orderNos: number[]): Promise<LineRow[]> {
   const rows = (await db.execute(sql`
     select o.id, o.order_no as "orderNo", o.order_date::text as "orderDate",
            o.billing_customer_id as billing, o.delivery_customer_id as delivery,
-           o.status, o.party_status as "partyStatus", o.accounts_check as "accountsCheck", o.qty_cans as "qtyCans",
+           o.status, o.party_status as "partyStatus", o.accounts_check as "accountsCheck", o.accounts_checked_by_id as "accountsCheckedById",
+           o.accounts_checked_at as "accountsCheckedAt", o.qty_cans as "qtyCans",
            o.rate_paise as "ratePaise", o.discount_bp as "discountBp",
            o.transport_cost_paise as "transportCostPaise", o.tally_bill_no as "tallyBillNo",
            o.dispatch_on::text as "dispatchOn", o.created_by_id as "createdById",
@@ -241,6 +244,22 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
     cancelledAt: status === "cancelled" ? new Date() : null,
     updatedAt: new Date(),
   };
+  /* ACCOUNTS' APPROVAL TRAVELS WITH THE ORDER. An order punched in the ERP has
+     no call or handset order behind it to carry the mark, so it is read off the
+     lines: every live one approved by a named person. Without it the order had
+     its SON and the lead stayed a lead. */
+  const approvedLine =
+    status !== "pending_approval" && status !== "cancelled" && status !== "declined" && !existing?.approvedAt &&
+    live.every((l) => l.accountsCheck === "Approved" && l.accountsCheckedById)
+      ? live[0]
+      : undefined;
+  if (approvedLine) {
+    Object.assign(values, {
+      approvedById: approvedLine.accountsCheckedById,
+      approvedAt: approvedLine.accountsCheckedAt ? new Date(approvedLine.accountsCheckedAt) : new Date(),
+    });
+  }
+
   let orderId = existing?.id;
   if (existing) await db.update(orders).set(values).where(eq(orders.id, existing.id));
   else {

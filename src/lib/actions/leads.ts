@@ -19,7 +19,11 @@ import {
   mbosTasks,
   orders,
   users,
+  products,
 } from "@/db/schema";
+import { fieldErr } from "@/lib/result";
+import { createIntake } from "@/lib/erp/order-hub";
+import { ratesForCustomer } from "@/lib/services/price-list-service";
 import {
   canAny,
   requireCapability,
@@ -2676,6 +2680,8 @@ export async function confirmFirstOrder(
     cans?: number;
     /** The product and packing size as the customer ordered it. */
     product?: string;
+    /** The catalogue product. Required once the ERP takes the orders: a temporary order is made of SKUs. */
+    productId?: string;
     /** PAISE per can. Stored on the order's line beside the quantity. */
     unitPricePaise?: number;
     /** Credit days agreed for THIS order. Absent keeps the account's own term. */
@@ -2706,6 +2712,7 @@ export async function confirmFirstOrder(
           .max(64),
         cans: z.number().int().positive().optional(),
         product: z.string().trim().max(200).optional(),
+        productId: z.string().max(60).optional(),
         unitPricePaise: z.number().int().positive().optional(),
         creditDays: z.number().int().min(0).max(365).optional(),
         deliveryInstructions: z.string().trim().max(1000).optional(),
@@ -2819,6 +2826,28 @@ export async function confirmFirstOrder(
     const config = await getConfig();
     const creditDays = p.creditDays ?? row.creditDays ?? config["customers.defaultCreditDays"];
     const orderId = gen("ord");
+
+    /* The catalogue names the product where one was picked. */
+    let productName = p.product;
+    if (p.productId) {
+      const [sku] = await db.select({ name: products.name, active: products.active }).from(products).where(eq(products.id, p.productId));
+      if (!sku?.active) return fieldErr("productId", "That product is not in the catalogue any more.");
+      productName = sku.name;
+    }
+
+    /* With the ERP taking the orders, every order is a temporary order first:
+       no TO means no order number and nothing to dispatch. */
+    const hubLive = config["erp.orders.live"] === true;
+    let listRate: number | null = null;
+    let ratePaise: number | null = null;
+    if (hubLive) {
+      if (!p.productId || !p.cans) {
+        return fieldErr("productId", "Pick the product from the catalogue and say how many cans.");
+      }
+      listRate = (await ratesForCustomer(customerId, [p.productId], day))[p.productId]?.rateExGstPaise ?? null;
+      ratePaise = p.unitPricePaise ?? listRate;
+      if (!ratePaise) return fieldErr("unitPricePaise", "This product has no list price for them. Type the price per can.");
+    }
     /* 09:00 IST on the day it is FOR, the convention every CRM-captured order
        follows: the clock part is filler and the screens that know it print the
        date alone. The zone is named because a bare local midnight is read in
@@ -2845,11 +2874,11 @@ export async function confirmFirstOrder(
         creditDays,
         paymentDueDate: addDays(p.orderedOn, creditDays),
         deliveryInstructions: p.deliveryInstructions || null,
-        ...(p.product && p.cans
+        ...(productName && p.cans
           ? {
               lineItems: [
                 {
-                  product: p.product,
+                  product: productName,
                   quantity: p.cans,
                   unitPrice: p.unitPricePaise ?? 0,
                   amount: (p.unitPricePaise ?? 0) * p.cans,
@@ -2858,6 +2887,28 @@ export async function confirmFirstOrder(
             }
           : {}),
       });
+
+      if (hubLive) {
+        const made = await createIntake(
+          ctx.user.id,
+          {
+            origin: "crm",
+            originOrderId: orderId,
+            orderSource: "TeleCRM",
+            orderDate: p.orderedOn,
+            godownId: null,
+            billingId: customerId,
+            deliveryId: customerId,
+            /* The customer's reference: approval renames the order to its ERP number. */
+            remark: [`Ref ${p.reference}`, p.deliveryInstructions].filter(Boolean).join(" · "),
+            takenById: ctx.user.id,
+            lines: [{ skuId: p.productId!, qtyCans: p.cans!, ratePaise, listRatePaise: listRate, discountBp: null }],
+          },
+          tx as never,
+          { onDuplicate: "flag" },
+        );
+        await tx.update(orders).set({ orderNo: `TO-${made.toNo}` }).where(eq(orders.id, orderId));
+      }
 
       /* `last_order_date` moves on CAPTURE and not on approval — it is what
          stops the Call Log chasing somebody who ordered this morning, and a

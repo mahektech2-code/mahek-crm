@@ -67,6 +67,9 @@ import {
 import { latestReopen } from "../services/lead-reopen-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "../lead-review-void";
 import { convertLeadOnSecondOrder } from "../services/lead-conversion-service";
+import { moveLeadForSample } from "../services/sample-stage";
+import { canDecideProspect, prospectVerificationRefusal } from "../services/prospect-verifier";
+import { closeSampleTasks, openSampleReviewTaskIds } from "../mbos-jobs";
 import { orderCountsSql } from "../order-status";
 import { ratesForCustomer } from "../services/price-list-service";
 import { judgeFieldOrderPrices, pricedFromList, type OfficeRate } from "../engines/order-price-authority";
@@ -4502,6 +4505,7 @@ async function handleSampleUpdate(
      * there together saying opposite things about the same sample.
      */
     await closeTransitChase(existing.id, principal.user.id).catch(() => {});
+    await moveLeadForSample(customer.id, "sample_review", { userId: principal.user.id, hat: null, sourceApp: "mbos" });
     await afterSampleReceived(principal, existing.id, customer.id, customer.name).catch(
       () => {},
     );
@@ -4675,6 +4679,8 @@ async function afterSampleReceived(
    */
   const due = calendarDate(new Date(Date.now() + days * 86_400_000));
 
+  if ((await openSampleReviewTaskIds(db, sampleId)).length) return;
+
   await db
     .insert(mbosTasks)
     .values({
@@ -4722,59 +4728,6 @@ async function afterSampleReceived(
  * shop. Notifying only one of them is how a salesman turns up to a shop that
  * turned us down last week.
  */
-/**
- * Move a lead to `negotiation` because its sample came through — or say why
- * it cannot move yet. See `afterSampleVerdict`.
- *
- * The legacy ladder has no gates and no sample rungs, so a legacy lead at
- * `qualified` moves straight up as it always did. A funnel lead goes through
- * `evaluateLeadStageMove` exactly as a press of the button would, and only a
- * lead standing BELOW negotiation on a ladder that has it is touched at all —
- * a lead already past it, or a distributor with no such rung, is left alone
- * and nothing is promised.
- */
-async function openNegotiation(
-  customerId: string,
-  salesmanId: string,
-): Promise<{ opened: boolean; missing: string | null }> {
-  const [row, gate] = await Promise.all([leadRow(customerId), leadGateInput(customerId)]);
-  if (!row || row.kind !== "lead") return { opened: false, missing: null };
-
-  const salesType = row.leadSalesType as LeadSalesType | null;
-  const ladder = ladderFor(salesType);
-  /* Folded: a lead stored at a retired sample rung is inside Sample / Trial. */
-  const here = ladder.indexOf(foldStage(row.leadStage as LeadStage));
-  const there = ladder.indexOf("negotiation");
-  if (there < 0 || here < 0 || here >= there) return { opened: false, missing: null };
-
-  if (!salesType) {
-    await db
-      .update(customers)
-      .set({ leadStage: "negotiation", leadStageSince: await today(), updatedAt: new Date() })
-      .where(and(eq(customers.id, customerId), eq(customers.leadStage, "qualified")));
-    return { opened: row.leadStage === "qualified", missing: null };
-  }
-
-  if (!gate) return { opened: false, missing: null };
-  const decision = await evaluateLeadStageMove({
-    lead: row,
-    gate,
-    to: "negotiation",
-    override: null,
-    canOverride: false,
-  });
-  if (!decision.ok) {
-    return { opened: false, missing: decision.missing.map((c) => c.says).join("; ") || null };
-  }
-  await applyLeadStageMove({ userId: salesmanId, hat: null, sourceApp: "mbos" }, row, "negotiation", {
-    decision,
-    note: "The sample came through.",
-    nextAction: null,
-    day: await today(),
-  });
-  return { opened: true, missing: null };
-}
-
 async function afterSampleVerdict(
   sampleId: string,
   customerId: string,
@@ -4792,22 +4745,12 @@ async function afterSampleVerdict(
   const approved = outcome === "approved";
 
   /*
-   * §L — AN APPROVED SAMPLE OPENS NEGOTIATION, ON EVERY LADDER.
-   *
-   * This used to move the lead only where it stood on the LEGACY `qualified`
-   * rung — so a funnel lead at `sample_trial`, `sample_received` or
-   * `sample_review` was told "Negotiation is open" and handed a negotiation
-   * visit, and stayed exactly where it was, with the "Move up to Negotiation"
-   * button still asking for the review he had just recorded.
-   *
-   * A funnel lead is moved through the SAME gate a person pressing the button
-   * would meet, by `applyLeadStageMove`, so the transition row and the audit
-   * are the ones every other move writes. Where the gate refuses, nothing is
-   * announced as open: the sentence below says what is still missing instead
-   * of promising a conversation the ladder will not allow.
+   * The verdict is the end of the asking, whichever app the tasks came from. It
+   * does NOT move the lead to Negotiation: that is optional and a person's call,
+   * and the website never did it.
    */
-  let negotiation: { opened: boolean; missing: string | null } = { opened: false, missing: null };
-  if (approved) negotiation = await openNegotiation(customerId, salesmanId);
+  await closeSampleTasks(db, sampleId, "The customer has given their verdict.").catch(() => {});
+
   /*
    * THREE VERDICTS, because §15 gave the outcome a third value.
    *
@@ -4824,11 +4767,7 @@ async function afterSampleVerdict(
       ? "A sample needs more testing"
       : "A sample was rejected";
   const body = approved
-    ? negotiation.opened
-      ? `${customerName} is happy with the trial. Negotiation is open — price, discount, credit and delivery are on the table now.`
-      : `${customerName} is happy with the trial.${
-          negotiation.missing ? ` Before negotiation opens: ${negotiation.missing}.` : ""
-        }`
+    ? `${customerName} is happy with the trial. Talk price, or take the order.`
     : moreTesting
       ? `${customerName} tried it and wants to test it again${reason ? `: ${reason}` : ""}. The sample is not settled either way yet.`
       : `${customerName} turned the sample down: ${reason ?? "no reason recorded"}.`;
@@ -4838,46 +4777,6 @@ async function afterSampleVerdict(
     to: { salesman: salesmanId, leadManager: lead?.leadManagerId },
   }).catch(() => {});
 
-  /*
-   * §L — an approved sample OPENS negotiation, which is what unlocks the order
-   * gate in `handleOrder`. It is the sample review that authorises a commercial
-   * conversation, not the salesman deciding he is ready for one.
-   */
-  if (approved && negotiation.opened) {
-    await writeTimeline(db, {
-      customerId,
-      eventType: MBOS_EVENT.negotiation,
-      sourceRecordId: sampleId,
-      occurredAt: new Date(),
-      actorUserId: salesmanId,
-      summary: "Negotiation opened — the sample came through",
-    }).catch(() => {});
-
-    /*
-     * And the visit that spends it. A stage that opens and no work attached to
-     * it is a lead that sits at `negotiation` for a month — the salesman was
-     * told he may negotiate and nothing told him to go.
-     */
-    const day = await today();
-    await db
-      .insert(mbosTasks)
-      .values({
-        id: gen("mbos_task"),
-        title: `Negotiation visit — ${customerName}`,
-        description:
-          "The sample came through, so price, discount, credit and delivery are open now. Anything past your approved discount goes up as an approval before you agree it.",
-        assignedToUserId: salesmanId,
-        priority: "high",
-        dueDate: day,
-        customerId,
-        status: "open",
-        sourceType: "negotiation_visit",
-        sourceId: sampleId,
-        createdById: salesmanId,
-        updatedById: salesmanId,
-      })
-      .onConflictDoNothing();
-  }
 }
 
 async function handleSample(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
@@ -5003,6 +4902,9 @@ async function handleSample(principal: MbosPrincipal, item: SyncItem): Promise<H
   /* The delivery proof went up naming `pending` when the camera closed before
      the sample existed — filed here, or nobody could open it. */
   await bindMbosMedia(p.deliveryPhotoId, "mbos_sample", item.entityId, principal.user.id);
+
+  /* The same move the sample desk makes. A refusal leaves the sample recorded. */
+  await moveLeadForSample(customer.id, "sample_trial", { userId: principal.user.id, hat: null, sourceApp: "mbos" });
 
   return { kind: "accepted", value: { serverId: item.entityId } };
 }
@@ -7055,6 +6957,20 @@ async function handleLeadValidation(
         value: reject("validation", `${customer.name}'s GST number has not been checked yet. Check it in the CRM first, then approve this lead.`),
       };
     }
+  }
+
+  /* THE SAME CHECKS THE WEBSITE MAKES before it confirms anybody: the person the
+     lead is waiting on, and its Prospect answers. "What are they using now?" is not asked here: the phone's approval
+     form has no box for it, and refusing would refuse every phone approval. */
+  if (p.verdict === "confirmed") {
+    if (!(await canDecideProspect(principal.user, customer.id))) {
+      return {
+        kind: "rejected",
+        value: reject("not_permitted", `${customer.name} is waiting on somebody else to verify it, so your approval was not saved.`),
+      };
+    }
+    const refusal = await prospectVerificationRefusal(customer.id);
+    if (refusal) return { kind: "rejected", value: reject("validation", refusal) };
   }
 
   const calledAt = p.calledAt ? new Date(p.calledAt) : new Date(item.clientCreatedAt);
