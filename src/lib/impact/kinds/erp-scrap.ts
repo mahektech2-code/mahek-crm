@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { allocationRows, scrapLeft, scrapStock } from "@/lib/erp/drums";
 import {
-  DRUM_CATEGORY,
+  isDrumCategory,
   DRUM_STATUS_LABEL,
   drumLabel,
   drumReturnLabel,
@@ -47,7 +47,7 @@ function stockOf(status: DrumStatus, supplier: string | null): string {
 /* ======================================================= one drum's entry */
 
 /** Every screen that lists drums with their own Cancel entry. */
-const DRUM_SCREENS = ["emptyDrums", "drumReturnable", "drumReview", "drumRegister"];
+const DRUM_SCREENS = ["emptyDrums", "drumReturnable", "drumReview", "drumRegister", "drumWeights", "drumMahek"];
 
 export const drumEntryImpact: ImpactSource = {
   authorize: async () => {
@@ -139,7 +139,7 @@ export const drumReturnImpact: ImpactSource = {
 
 export const scrapSaleImpact: ImpactSource = {
   authorize: async () => {
-    await erpMayDelete(["scrapSales", "scrapReceivables"], holds("scrapApprove"));
+    await erpMayDelete(["scrapSales", "scrapReceivables", "scrapHistory"], holds("scrapApprove"));
   },
 
   async report(id) {
@@ -155,11 +155,11 @@ export const scrapSaleImpact: ImpactSource = {
     const label = scrapSaleLabel(Number(s.no));
     const amount = Number(s.amount);
     const blockers: string[] = [];
-    if (s.status !== "confirmed") blockers.push("Already cancelled.");
+    if (s.status === "cancelled") blockers.push("Already cancelled.");
     else if (Number(s.live) > 0) blockers.push("Money is matched to this sale. The accountant undoes the match first.");
 
     const items: ImpactItem[] = [];
-    if (s.category === DRUM_CATEGORY) {
+    if (isDrumCategory(s.category)) {
       const drums = await db.execute<{ no: number }>(sql`
         select drum_no as no from erp_empty_drums where scrap_sale_id = ${id} and status = 'sold' order by drum_no`);
       items.push({

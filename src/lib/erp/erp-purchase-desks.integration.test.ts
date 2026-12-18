@@ -120,8 +120,8 @@ describe("lot testing", () => {
 
   test("a line routed to testing is To test before any test row exists, and Record test opens the form on it", async () => {
     await receive("Asian Solvents", [
-      { type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drums: "2", qty: "360" },
-      { type: "Chemical", item: "Xylene", drumOwner: "Mahek owned", drums: "1", qty: "180" },
+      { type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "2", qty: "360" },
+      { type: "Chemical", item: "Xylene", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "1", qty: "180" },
     ]);
     const lines = await db.select().from(erpInward);
     tolLine = lines.find((l) => l.rawMaterialId === "rm_tol")!.id;
@@ -178,7 +178,7 @@ describe("lot testing", () => {
   });
 
   test("To test and To verify ignore the period; Verified and Failed follow it", async () => {
-    await receive("Asian Solvents", [{ type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drums: "1", qty: "180" }]);
+    await receive("Asian Solvents", [{ type: "Chemical", item: "Toluene", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "1", qty: "180" }]);
     const ctx = await as(admin);
     const { rows } = await mod("testing").load(ctx, PAST);
     assert.equal(byBucket(rows, "toTest").length, 1, "the new lot is waiting, whatever the period");
@@ -259,8 +259,8 @@ describe("drum labels", () => {
   let lot: string;
 
   test("a chemical lot never printed is To print, at every godown the person works", async () => {
-    await receive("Asian Solvents", [{ type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "3", qty: "540" }]);
-    await receive("Asian Solvents", [{ type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drums: "2", qty: "360" }], {}, "Ambernath");
+    await receive("Asian Solvents", [{ type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "3", qty: "540" }]);
+    await receive("Asian Solvents", [{ type: "Chemical", item: "MEK", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "2", qty: "360" }], {}, "Ambernath");
     const [p] = await db.select().from(erpPurchases).where(sql`${erpPurchases.drums} = 3`);
     lot = p.id;
     const ctx = await as(admin);
@@ -322,9 +322,9 @@ describe("Bills · Party → PR → lots, and the supplier's invoice date", () =
 
   before(async () => {
     await db.execute(sql`truncate erp_inward, erp_tests, erp_purchases, erp_rm_entries restart identity cascade`);
-    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drums: "1", qty: "100" }], { MEK: 9000 });
+    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "1", qty: "100" }], { MEK: 9000 });
     await receive("Kaveri Packaging", [{ item: "Carton 12", qty: "10" }], { "Carton 12": 500 });
-    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drums: "1", qty: "200" }], { MEK: 9000 });
+    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "1", qty: "200" }], { MEK: 9000 });
     ids = (await db.select().from(erpPurchases)).sort((a, b) => a.prNumber - b.prNumber).map((p) => p.id);
   });
 
@@ -426,9 +426,9 @@ describe("Bills · Name on bill (0407), kept once per bill", () => {
 
   before(async () => {
     await db.execute(sql`truncate erp_inward, erp_tests, erp_purchases, erp_rm_entries, erp_purchase_bill_names restart identity cascade`);
-    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drums: "1", qty: "100" }], { MEK: 9000 });
+    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "1", qty: "100" }], { MEK: 9000 });
     await receive("Kaveri Packaging", [{ item: "Carton 12", qty: "10" }], { "Carton 12": 500 });
-    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drums: "1", qty: "200" }], { MEK: 9000 });
+    await receive("Asian Solvents", [{ item: "MEK", drumOwner: "Mahek owned", drumType: "Plastic Drum", drums: "1", qty: "200" }], { MEK: 9000 });
     ids = (await db.select().from(erpPurchases)).sort((a, b) => a.prNumber - b.prNumber).map((p) => p.id);
     /* Two Asian Solvents lots on one bill, and Kaveri's lot on a bill with the SAME number — a different bill. */
     await db.update(erpPurchases).set({ billReceived: "Received", billNumber: "AS/77", billDate: DAY, status: "Invoice Received" });
