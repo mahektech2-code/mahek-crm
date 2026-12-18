@@ -190,6 +190,27 @@ describe("reached transporter on the factory phone", () => {
     assert.equal(g.lat, where.lat);
   });
 
+  test("a godown ALREADY on the list but with no pin takes the loader's position — the one the field picks by name", async () => {
+    /* Picking "Naraya (nagpur)" rather than "Another godown" sends its id. That path updated the row with a Date
+       parameter, which the driver throws on, and the phone showed the 500 as "No network". */
+    await db.insert(erpTransporters).values({ id: "etr_nar", name: "Narayan Transport" });
+    await db.insert(erpTransporterGodowns).values({ id: "etg_nar_ngp", transporterId: "etr_nar", label: "Nagpur", sortOrder: 0 });
+    const b = await bill("Narayan Transport", 10700);
+    const fc = await place(loader, ["reach"]);
+    const nar = okKit(await reachKit(fc)).groups.find((g) => g.key === "narayan transport")!;
+    assert.ok(nar, "listed");
+    const where = { lat: 21.1458, lng: 79.0882, accuracyM: 8 };
+    const r = await markReached(fc, { transporter: nar.key, ids: [b], fix: where, pin: { godownId: "etg_nar_ngp", label: null } });
+    assert.ok(r.ok && r.pinned && r.marked === 1 && r.godown === "Nagpur", JSON.stringify(r));
+    const [g] = await db.select().from(erpTransporterGodowns).where(eq(erpTransporterGodowns.id, "etg_nar_ngp"));
+    assert.equal(g.lat, where.lat);
+    assert.equal(g.pinFrom, "factory");
+    assert.equal(g.pinById, loader.id);
+    assert.ok(g.pinAt instanceof Date && Math.abs(g.pinAt.getTime() - Date.now()) < 60_000, "pin time saved");
+    const [t] = await db.select().from(erpTransports).where(eq(erpTransports.id, b));
+    assert.notEqual(t.materialStage, "Dispatched", "the bill moved on");
+  });
+
   test("saving the transporter form afterwards keeps who set the pin; moving it makes it the office's", async () => {
     setTestUser(admin);
     const ctx = await erpContext();

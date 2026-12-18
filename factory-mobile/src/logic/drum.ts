@@ -1,4 +1,4 @@
-import { NotReceived, call } from "../api";
+import { NotReceived, trouble, call } from "../api";
 import { get, set } from "../state/store";
 import { openKp } from "./job";
 import { openScan } from "./scan";
@@ -35,7 +35,7 @@ export async function saveDrum(different?: boolean) {
     set({ drum: { ...now, saving: false, err: { title: r.title, text: r.text, fix: r.fix } } });
   } catch (e) {
     const now = get().drum ?? d;
-    set({ drum: { ...now, saving: false, err: { title: "No network", text: "The drum is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — the drum will not be counted twice." } } });
+    set({ drum: { ...now, saving: false, err: trouble(e, { title: "No network", text: "The drum is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — the drum will not be counted twice." }) } });
     if (!(e instanceof NotReceived)) throw e;
   }
 }

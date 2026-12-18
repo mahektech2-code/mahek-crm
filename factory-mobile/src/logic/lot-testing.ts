@@ -1,7 +1,7 @@
 import * as ImagePicker from "expo-image-picker";
 import type { LtLot } from "@/lib/factory/types";
 import type { LtEntry } from "../model";
-import { NotReceived, call, uploadPhoto } from "../api";
+import { NotReceived, trouble, call, uploadPhoto } from "../api";
 import { get, set } from "../state/store";
 import { showToast } from "./floor";
 import { shrinkPhoto } from "../camera";
@@ -29,7 +29,7 @@ export async function loadLt() {
     if (r.ok) set((st) => (st.lt ? { lt: { ...st.lt, loading: false, kit: r, tab: st.lt.kit ? st.lt.tab : !r.toTest.length && r.toVerify.length ? "toVerify" : "toTest" } } : null));
     else setLt({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setLt({ loading: false, err: { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. Lot testing needs the network — it is saved straight into the ERP." } });
+    setLt({ loading: false, err: trouble(e, { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. Lot testing needs the network — it is saved straight into the ERP." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -62,7 +62,7 @@ export async function saveLt() {
     }
     setLt({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setLt({ saving: false, err: { title: "No network", text: "The test is not saved yet.", fix: "Check the Wi-Fi and press Save again." } });
+    setLt({ saving: false, err: trouble(e, { title: "No network", text: "The test is not saved yet.", fix: "Check the Wi-Fi and press Save again." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -80,7 +80,7 @@ export async function decideLt(verdict: "verify" | "unverify") {
     }
     setLt({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setLt({ saving: false, err: { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." } });
+    setLt({ saving: false, err: trouble(e, { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }

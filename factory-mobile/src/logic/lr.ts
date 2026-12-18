@@ -1,7 +1,7 @@
 import * as ImagePicker from "expo-image-picker";
 import { LR_PICK_MAX } from "@/lib/factory/types";
 import type { LrEntry } from "../model";
-import { NotReceived, type PhotoSend, call, sendPhoto } from "../api";
+import { NotReceived, trouble, type PhotoSend, call, sendPhoto } from "../api";
 import { calendarDay, photoProblem } from "./constants";
 import { get, set } from "../state/store";
 import { showToast } from "./floor";
@@ -117,7 +117,7 @@ export async function lrSendTray() {
     const left = get().lr?.tray.filter((t) => !t.fileId || !ids.includes(t.fileId)) ?? [];
     setLr((l) => ({ ...l, batchBusy: false, recent: r.recent, batchMsg: left.length ? r.msg : null, sent: left.length ? null : { n: r.stored + r.already, kind: l.kind, msg: r.msg }, tray: l.tray.filter((t) => !t.fileId || !ids.includes(t.fileId)).map((t) => ({ ...t, state: "failed" as const })) }));
   } catch (e) {
-    setLr((l) => ({ ...l, batchBusy: false, err: { title: "No network", text: "The photos are uploaded but not yet saved as LRs.", fix: "Press Upload again — nothing will be saved twice." } }));
+    setLr((l) => ({ ...l, batchBusy: false, err: trouble(e, { title: "No network", text: "The photos are uploaded but not yet saved as LRs.", fix: "Press Upload again — nothing will be saved twice." }) }));
     if (!(e instanceof NotReceived)) throw e;
   }
 }

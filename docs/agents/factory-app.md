@@ -585,3 +585,13 @@ itself (Mahek's ask, Dec 2026). It needs the network, like Quality check: a
 reach is judged when it arrives, so it is not queued. The ops are
 `reachKit`, `reachMark` and `reachAsk`; the screens reach the floor with a
 Factory APK release (the native app also needs the new location permission).
+
+**A SERVER FAULT IS NOT "NO NETWORK".** Every screen used to answer any
+`NotReceived` with "No network — check the Wi-Fi", and `call()` threw it for a
+5xx too. On 18 December 2026 saving an existing godown's pin crashed (a JS
+`Date` passed to raw SQL, which the driver throws on under Node 25+ — see
+mbos-sync-wire.md) and a loader at Narayan Transport, Nagpur was told to check
+a network that was fine. `NotReceived.server` now says whose fault it was, and
+a screen's message goes through `trouble(e, {...})` in both `factory-mobile/src/api.ts`
+and `src/app/factory/_ui/api.ts`, which says "The server had a problem" instead.
+A new catch writes `trouble(e, …)` too, never a bare "No network".
