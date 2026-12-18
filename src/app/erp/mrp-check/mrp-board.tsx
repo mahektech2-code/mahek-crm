@@ -124,7 +124,7 @@ function MrpScheduled({ rows, tabs, readOnly }: { rows: MrpScheduledRow[]; tabs:
                 <span className="block text-sm font-semibold text-ink">{r.title}</span>
                 <span className="block text-meta whitespace-pre-line text-body">{r.goods}</span>
                 <span className="block text-meta text-muted">
-                  {r.due ? `due ${fd(r.due)} · ` : ""}cleared {r.cleared}
+                  {[r.due ? `due ${fd(r.due)}` : "", r.cleared ? `cleared ${r.cleared}` : ""].filter(Boolean).join(" · ")}
                 </span>
               </span>
               {r.start && !readOnly ? (
