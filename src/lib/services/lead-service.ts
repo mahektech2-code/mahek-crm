@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { canonicalState, stateKey, stateVariants } from "@/lib/india-states";
 import { matchesTerritory, type TerritoryKind } from "@/lib/territory-rules";
 import { treeNamesFor } from "@/lib/place-tree";
@@ -1130,7 +1131,7 @@ export async function evaluateLeadStageMove(input: {
      moved past it by override would read as verified to every later gate,
      conversion to a customer included. */
   const unverified = missing.find((c) => c.id === "manager_verified");
-  if (unverified && (salesType === "direct" || salesType === "third_party")) {
+  if (unverified && isShortFunnel(salesType)) {
     return { ok: false, code: "gate_shut", message: `${stageLabel(to)} is not open yet. ${unverified.says}.`, missing };
   }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import type { OwnerPerson } from "@/components/leads/owner-options";
 import * as React from "react";
 import Link from "next/link";
@@ -264,7 +265,7 @@ export function RecordScreen({
           </div>
         </Callout>
       ) : null}
-      {!lead.lost && phase === "qualification" && (lead.salesType === "direct" || lead.salesType === "third_party") ? (
+      {!lead.lost && phase === "qualification" && isShortFunnel(lead.salesType) ? (
         <Callout tone="brand">
           <div>
             <b>Qualified.</b> A sample, a negotiation or the first order can come next, whichever the customer is ready for.
@@ -319,7 +320,7 @@ export function RecordScreen({
                 Message
               </Button>
             ) : null}
-            {!lead.lost && phase === "qualification" && canWork && (lead.salesType === "direct" || lead.salesType === "third_party") ? (
+            {!lead.lost && phase === "qualification" && canWork && isShortFunnel(lead.salesType) ? (
               <Link
                 href={`/crm/leads/${lead.id}`}
                 className="inline-flex h-8 items-center rounded-[4px] bg-brand px-3 text-[13px] font-medium text-white no-underline hover:no-underline"
@@ -327,7 +328,7 @@ export function RecordScreen({
                 Sample, negotiate or order
               </Link>
             ) : null}
-            {!lead.lost && phase === "qualification" && canWork && lead.salesType !== "direct" && lead.salesType !== "third_party" && !(lead.qualificationComplete && lead.qualificationReview !== "verified" && lead.qualificationReview !== "incomplete" && lead.qualificationReview !== "clarification") ? (
+            {!lead.lost && phase === "qualification" && canWork && !isShortFunnel(lead.salesType) && !(lead.qualificationComplete && lead.qualificationReview !== "verified" && lead.qualificationReview !== "incomplete" && lead.qualificationReview !== "clarification") ? (
               <Link
                 href={lead.qualificationReview === "verified" ? `/crm/leads/${lead.id}?tab=samples` : `/crm/leads/${lead.id}/qualify`}
                 className="inline-flex h-8 items-center rounded-[4px] bg-brand px-3 text-[13px] font-medium text-white no-underline hover:no-underline"
@@ -528,7 +529,7 @@ export function RecordScreen({
                 onOpenCalls={() => setTab("calls")}
               />
               <VerificationCard lead={lead} prospectReasons={prospectReasons} />
-              {lead.salesType === "direct" || lead.salesType === "third_party" ? null : <QualificationCard lead={lead} />}
+              {isShortFunnel(lead.salesType) ? null : <QualificationCard lead={lead} />}
               <SampleCard lead={lead} sampleReasons={sampleReasons} />
               <OrderCard lead={lead} orderBlockers={orderBlockers} />
             </div>

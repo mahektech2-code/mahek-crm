@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { canVerifyLeadById } from "@/lib/services/lead-verifier";
 import { leadRow } from "@/lib/services/lead-service";
 import Link from "next/link";
@@ -152,7 +153,7 @@ export async function Body({
   const detail =
     [record.companyName, record.city].filter(Boolean).join(" · ") || record.mobile || "";
 
-  if (record.salesType === "direct" || record.salesType === "third_party") {
+  if (isShortFunnel(record.salesType)) {
     const typeLabel = reported.customer_type;
     return (
       <ShopVerifyScreen

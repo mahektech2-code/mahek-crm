@@ -446,16 +446,14 @@ function missingFrom(
 /* ----------------------------------------- the short funnel: verified = Qualified */
 
 /**
- * A SHOP LEAD IS QUALIFIED BY THE MANAGER'S VERIFICATION AND NOTHING ELSE.
- *
- * Mahek's decision: no Qualification checklist and no second review. From
- * Qualified a sample and a negotiation are both optional, in either order, and
- * a first order can be taken directly. Direct and third-party leads only: a
- * distributor, and a lead raised before the funnel (no sales type), keep the
- * rules they already had.
+ * THE ONE LEAD FLOW: Suspect, Prospect, manager verification, Qualified, an
+ * optional sample or negotiation, and the first approved order makes a
+ * customer. Every lead follows it, one with no sales type included. A
+ * distributor is the only exception: it needs an appointment to be approved.
+ * Ask this function; never write the comparison out again.
  */
 export function isShortFunnel(salesType: LeadSalesType | null | undefined): boolean {
-  return salesType === "direct" || salesType === "third_party";
+  return salesType !== "distributor";
 }
 
 /**
@@ -728,10 +726,6 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
 
     /* --------------------------------------------------------- §17 §9 §16 */
     case "negotiation": {
-      /* On the legacy ladder this rung has no gate at all, which is how it
-         behaved before the funnel existed and how it must go on behaving for
-         every lead raised before it. */
-      if (!i.salesType) return out;
       /* Negotiation does not wait for a sample: it can come first, or alone. */
       if (isShortFunnel(i.salesType)) return unverified(i);
       /* The two halves used to disagree about what a MISSING sample meant: no

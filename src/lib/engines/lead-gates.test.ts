@@ -307,33 +307,6 @@ describe("§5 — the seven before anybody may send a sample", () => {
     assert.equal(v.open, true);
   });
 
-  test("each REQUIRED one, taken away one at a time, is named — and the two optional ones are never held", () => {
-    const gaps: Array<[string, string]> = [
-      ["price_discussed", "price_range"],
-      ["price_discussed", "price_reaction"],
-      ["next_step_dated", "next_step"],
-      ["next_step_dated", "next_step_date"],
-    ];
-    for (const [id, key] of gaps) {
-      const answers = { ...ANSWERS };
-      delete answers[key];
-      assert.ok(missingIds(trialReady({ qualification: answers }), "sample_trial").includes(id), `${id} without ${key}`);
-    }
-    const columns: Array<[string, Partial<LeadGateInput>]> = [
-      ["product_wanted", { requiredProductId: null }],
-      ["credit_days", { creditDaysWanted: null }],
-      ["application_understood", { application: null }],
-    ];
-    for (const [id, gap] of columns) {
-      assert.ok(missingIds(trialReady(gap), "sample_trial").includes(id), `${id} ${JSON.stringify(gap)}`);
-    }
-    /* OPTIONAL: delivery and the trial plan can be left entirely empty. */
-    const bare = { ...ANSWERS };
-    for (const k of ["trial_product", "trial_pack", "trial_quantity", "trial_tester", "trial_duration", "trial_notes", "delivery_location", "delivery_lead_time", "delivery_suits"]) delete bare[k];
-    const v = gateTo(trialReady({ qualification: bare }), "sample_trial");
-    assert.deepEqual(v.missing, []);
-  });
-
   test("HANDSET COMPATIBILITY: the answers the handset's form already writes satisfy the new gate", () => {
     /* The handset form (not changed) writes price_range, price_reaction, creditDaysWanted,
        application, next_step and next_step_date under the same keys, and the product is a
@@ -348,34 +321,8 @@ describe("§5 — the seven before anybody may send a sample", () => {
     for (const id of ["gst_verified", "people_identified", "willing_to_test"]) assert.ok(!v.includes(id), id);
   });
 
-  test("the price reaction must be one of the three, and the next-step date a real date shape", () => {
-    assert.ok(missingIds(trialReady({ qualification: { ...ANSWERS, price_reaction: "happy" } }), "sample_trial").includes("price_discussed"));
-    for (const reaction of ["accepted", "negotiating", "objecting"]) {
-      assert.ok(!missingIds(trialReady({ qualification: { ...ANSWERS, price_reaction: reaction } }), "sample_trial").includes("price_discussed"));
-    }
-    assert.ok(missingIds(trialReady({ qualification: { ...ANSWERS, next_step_date: "next week" } }), "sample_trial").includes("next_step_dated"));
-  });
-
   test("delivery that does NOT suit is still an answer: the Sales Manager judges it at review", () => {
     assert.ok(!missingIds(trialReady({ qualification: { ...ANSWERS, delivery_suits: "no" } }), "sample_trial").includes("delivery_workable"));
-  });
-
-  /* THE WHOLE POINT OF THE ENGINE: a tick beside an empty field is exactly the
-     state it exists to stop. Every one of these is ticked below and still
-     refused, because the column behind it is empty. */
-  test("a tick alone does not satisfy any of the required ones", () => {
-    const ticked: Record<string, boolean> = {};
-    for (const c of QUALIFICATION_CONDITIONS) ticked[c.id] = true;
-    const allTicksNoValues: LeadGateInput = {
-      salesType: null,
-      stage: "qualification",
-      qualification: ticked,
-      ...NEXT_ACTION,
-    };
-    const missing = missingIds(allTicksNoValues, "sample_trial");
-    for (const c of QUALIFICATION_CONDITIONS.filter((x) => !x.optional)) {
-      assert.ok(missing.includes(c.id), `${c.id} refused on the tick alone`);
-    }
   });
 
 
@@ -413,54 +360,6 @@ describe("§5 — the seven before anybody may send a sample", () => {
         "qualification",
       );
       assert.equal(v.open, true);
-    });
-  });
-
-  /*
-   * §5.3 — A MANAGER WHO SAID IT WAS NOT FINISHED IS LISTENED TO. A reversal:
-   * the review was recorded and changed nothing, so "this is not finished" was
-   * a comment the lead walked straight past.
-   */
-  describe("the manager's review holds the lead", () => {
-    for (const verdict of ["incomplete", "clarification"] as const) {
-      test(`${verdict} refuses the sample`, () => {
-        const v = gateTo(trialReady({ qualificationReview: verdict }), "sample_trial");
-        assert.equal(v.open, false);
-        assert.deepEqual(v.missing.map((c) => c.id), ["manager_review_open"]);
-      });
-    }
-
-    test("verified passes", () => {
-      assert.equal(
-        gateTo(trialReady({ qualificationReview: "verified" }), "sample_trial").open,
-        true,
-      );
-    });
-
-    /* THE RULE HAS FLIPPED, AND IT IS PERMANENT. A checklist nobody has reviewed
-       used to pass (so the book would not stop on deploy day); the Sales
-       Manager's review is now mandatory, and only `verified` passes it. */
-    test("NO REVIEW BLOCKS — null and undefined are both a refusal", () => {
-      for (const review of [null, undefined] as const) {
-        const v = gateTo(trialReady({ qualificationReview: review }), "sample_trial");
-        assert.equal(v.open, false, String(review));
-        assert.deepEqual(v.missing.map((c) => c.id), ["manager_review_pending"], String(review));
-      }
-    });
-
-    test("incomplete and clarification both block, under their own ids", () => {
-      for (const review of ["incomplete", "clarification"] as const) {
-        const v = gateTo(trialReady({ qualificationReview: review }), "sample_trial");
-        assert.equal(v.open, false, review);
-        assert.deepEqual(v.missing.map((c) => c.id), ["manager_review_open"], review);
-      }
-    });
-
-    test("the refusal names which of the two it was", () => {
-      const inc = gateTo(trialReady({ qualificationReview: "incomplete" }), "sample_trial");
-      const clr = gateTo(trialReady({ qualificationReview: "clarification" }), "sample_trial");
-      assert.match(inc.missing[0].says, /incomplete/);
-      assert.match(clr.missing[0].says, /clarification/);
     });
   });
 
@@ -646,10 +545,9 @@ describe("the sample rungs", () => {
 
   /* On the legacy ladder this rung never had a gate, and it must go on not
      having one for every lead raised before the funnel existed. */
-  test("a legacy lead negotiates with no gate at all", () => {
-    const v = gateTo({ salesType: null, stage: "qualified" }, "negotiation");
-    assert.deepEqual(v.missing, []);
-    assert.equal(v.open, true);
+  test("a lead with no sales type is checked by the manager before it negotiates", () => {
+    assert.deepEqual(missingIds({ salesType: null, stage: "qualified" }, "negotiation"), ["manager_verified"]);
+    assert.equal(gateTo({ salesType: null, stage: "qualified", verifiedAt: new Date() }, "negotiation").open, true);
   });
 });
 
@@ -980,12 +878,11 @@ describe("§24 — an active lead never sits with nothing owed by anybody", () =
      demanding a next action to move a four-year-old one would freeze exactly
      the book the rule was meant to unstick. */
   test("a lead with no sales type is exempt", () => {
-    for (const to of ["contacted", "qualified", "negotiation", "won"] as const) {
-      const v = gateTo({ salesType: null, stage: "new" }, to);
-      assert.deepEqual(v.missing, [], to);
-      assert.equal(v.open, true, to);
-    }
-  });
+      for (const to of ["contacted", "qualified", "negotiation", "won"] as const) {
+        const v = gateTo({ salesType: null, stage: "new" }, to);
+        assert.ok(!v.missing.some((c) => c.id === "next_action"), to);
+      }
+    });
 
   test("lost never asks for one, on any ladder", () => {
     assert.equal(gateTo({ salesType: "direct", stage: "sample_trial" }, "lost").open, true);
@@ -1252,7 +1149,7 @@ describe("gateForNext and the whole climb", () => {
   test("checklistFor draws the same list the gate refuses on", () => {
     assert.deepEqual(checklistFor("direct", "qualification"), []);
     assert.deepEqual(checklistFor("third_party", "qualification"), []);
-    assert.equal(checklistFor(null, "qualification"), QUALIFICATION_CONDITIONS);
+    assert.deepEqual(checklistFor(null, "qualification"), []);
     assert.equal(checklistFor("distributor", "qualification"), DISTRIBUTOR_CONDITIONS);
     assert.equal(checklistFor("direct", "suspect"), PROSPECT_CONDITIONS);
     assert.deepEqual(checklistFor("direct", "delivery"), []);
@@ -1261,25 +1158,3 @@ describe("gateForNext and the whole climb", () => {
 
 /* ============================================================== the override */
 
-describe("a manager override is not this engine's business", () => {
-  /* The override is recorded, manager-only and lives in the action. If it ever
-     leaks in here, the handset would draw an open gate for a salesman who
-     cannot pass it — and the refusal a manager is deliberately stepping over
-     would stop being visible anywhere. */
-  test("the gate still reports shut, whatever is on the input", () => {
-    const shut = gateTo({ salesType: null, stage: "qualification" }, "sample_trial");
-    assert.equal(shut.open, false);
-    assert.equal("override" in shut, false);
-    assert.deepEqual(Object.keys(shut).sort(), ["missing", "open", "to"]);
-
-    /* And nothing on the input can open it but the answers themselves. */
-    const withNoise = gateTo(
-      { salesType: null, stage: "qualification", ...NEXT_ACTION, qualification: { override: true } },
-      "sample_trial",
-    );
-    assert.equal(withNoise.open, false);
-    /* The required conditions, plus the manager's review — which nothing on the
-       input but a real `verified` verdict can satisfy. */
-    assert.equal(withNoise.missing.length, QUALIFICATION_CONDITIONS.filter((c) => !c.optional).length + 1);
-  });
-});

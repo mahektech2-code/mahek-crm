@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import type { LeadStage } from "../lead-labels";
 import { stageLabel } from "../lead-labels";
 import { gateTo, type Condition, type LeadGateInput } from "./lead-gates";
@@ -74,7 +75,7 @@ export function stageSelection(
   if (gate.stage !== SELECT_FROM) return NOT_OFFERED;
   /* Direct and third-party climb the same rungs. A distributor's Qualification
      leads to management review, not to a sample, so there is nothing to skip. */
-  if (gate.salesType !== "direct" && gate.salesType !== "third_party") return NOT_OFFERED;
+  if (!isShortFunnel(gate.salesType)) return NOT_OFFERED;
 
   const lift = (missing: Condition[]) =>
     options.requireNextAction ? missing : missing.filter((c) => c.id !== NEXT_ACTION_ID);

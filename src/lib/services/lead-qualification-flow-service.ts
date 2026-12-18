@@ -217,7 +217,7 @@ export async function settleQualificationState(
   try {
     const lead = await leadRow(customerId);
     if (!lead || lead.leadStage !== "qualification") return { handedTo: null };
-    if (!lead.leadSalesType || lead.leadSalesType === "distributor") return { handedTo: null };
+    if (lead.leadSalesType === "distributor") return { handedTo: null };
     /* Nothing to complete and nothing to review on the short funnel. */
     if (isShortFunnel(lead.leadSalesType as LeadSalesType)) return { handedTo: null };
 
@@ -599,12 +599,12 @@ export type SampleEligibility =
  * WHERE IT APPLIES: a lead on a funnel ladder that has a Sample/Trial rung
  * (direct and third-party) and is standing BELOW it. A lead already at Sample /
  * Trial or beyond has been through the gate — a second sample after "more
- * testing" is not asking to enter it again — and a legacy lead (no sales type)
- * or a distributor has no such rung. Their behaviour is unchanged.
+ * testing" is not asking to enter it again — and a distributor has no such
+ * rung. A lead with no sales type is gated like any other.
  */
 export async function sampleEligibility(customerId: string): Promise<SampleEligibility> {
   const lead = await leadRow(customerId);
-  if (!lead || !lead.leadStage || !lead.leadSalesType || lead.leadSalesType === "distributor") {
+  if (!lead || !lead.leadStage || lead.leadSalesType === "distributor") {
     return { applies: false };
   }
   const ladder = ladderFor(lead.leadSalesType as LeadSalesType);

@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
 import { createHash, randomUUID } from "node:crypto";
@@ -6950,7 +6951,7 @@ async function handleLeadValidation(
       .from(customers)
       .where(eq(customers.id, customer.id))
       .limit(1);
-    const shop = gst?.salesType === "direct" || gst?.salesType === "third_party";
+    const shop = isShortFunnel(gst?.salesType);
     if (shop && gst?.gstin?.trim() && gst.verified !== true) {
       return {
         kind: "rejected",

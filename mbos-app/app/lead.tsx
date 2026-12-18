@@ -59,6 +59,7 @@ import {
   bandOf,
   findingLabel,
   gateTo,
+  isShortFunnel,
   isParked,
   isTerminal,
   labelOf,
@@ -489,7 +490,7 @@ export default function LeadRecord() {
   const sampleGate = gateTo(input, 'sample_trial');
   /* A shop lead is Qualified by the manager's verification: no checklist, and a
      first order can be taken straight away. */
-  const shopLead = salesType === 'direct' || salesType === 'third_party';
+  const shopLead = isShortFunnel(salesType);
   const canOrderNow =
     shopLead && !gateTo(input, 'first_order').missing.some((c) => c.id === 'manager_verified');
   const alert = cfg ? leadAlert(lead, today, cfg) : null;
