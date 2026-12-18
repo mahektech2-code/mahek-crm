@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, checkboxClass, cx, Field, Input, SectionLabel, Select, Td, Textarea, Th, Tr } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, checkboxClass, cx, Field, Input, SectionLabel, Select, Td, Th, Tr } from "@/components/ui/primitives";
 import { erpLogisticsCallHistory, erpLogisticsLogCall } from "@/lib/actions/erp-logistics";
 import { addDays, ROAD_STAGES, shortDay, STAGE_SHORT, type Stage } from "@/lib/erp/engines/logistics";
 import { lrChange, OUTCOME_LABEL, OUTCOME_TAG, outcomesFor, SOURCE_LABEL, type CallOutcome, type CallSource } from "@/lib/erp/engines/transporter-calls";
@@ -309,7 +310,7 @@ export function CallTransporterDialog({
               </Field>
               <div className="col-span-2">
                 <Field label="Note" optional>
-                  <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={outcome === "update" ? "Anything else they said — kept with the call, not sent to the customer" : ""} />
+                  <VoiceTextarea onDictate={setNote} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={outcome === "update" ? "Anything else they said — kept with the call, not sent to the customer" : ""} />
                 </Field>
               </div>
             </div>
