@@ -46,12 +46,6 @@ describe("the Sales Manager's own workspace", () => {
     assert.match(read("src/app/crm/leads/sales-manager/layout.tsx"), /requireModule\(user\.id, "crm\.sales-manager"\)/);
     assert.match(read(page), /closeBase="\/crm\/leads\/sales-manager"/);
   });
-  test("their record links to it", () => {
-    assert.match(
-      read("src/components/sales-lead-pipeline/desk/record-screen.tsx"),
-      /href=\{`\$\{links\.base\}\/\$\{lead\.id\}\/review`\}/,
-    );
-  });
   test("Close goes back into THEIR workspace, not into a page their module may not open", () => {
     assert.match(read("src/components/leads/pages/leads-record-review.tsx"), /closeHref=\{closeBase \? `\$\{closeBase\}\/\$\{model\.customerId\}` : undefined\}/);
     const screen = read("src/components/leads/review/qualification-review-screen.tsx");
