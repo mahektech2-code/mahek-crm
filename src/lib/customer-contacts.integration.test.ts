@@ -302,6 +302,21 @@ describe("E — the full edit form", () => {
     assert.equal(after.potentialEstimatedById, admin.id);
   });
 
+  test("choosing our own vehicle saves it as the transporter, and leaving it clears it", async () => {
+    await db.execute(sql`insert into erp_transporters (id, name, active) values ('etrp_mahek_vehicle', 'Mahek Vehicle', true) on conflict do nothing`);
+    const c = await makeCustomer();
+    const stored = async () => ({
+      by: (await record(c.id)).deliveredBy,
+      carrier: (await db.select().from(erpCustomerProfiles).where(eq(erpCustomerProfiles.customerId, c.id)))[0]?.transporter ?? null,
+    });
+    let r = await updateCustomer(c.id, { deliveredBy: "mahek_vehicle" });
+    assert.ok(r.ok, r.ok ? "" : r.error);
+    assert.deepEqual(await stored(), { by: "mahek_vehicle", carrier: "Mahek Vehicle" });
+    r = await updateCustomer(c.id, { deliveredBy: "customer_decides" });
+    assert.ok(r.ok, r.ok ? "" : r.error);
+    assert.deepEqual(await stored(), { by: "customer_decides", carrier: null });
+  });
+
   test("the dispatch fields save onto the ERP profile, and the company name onto the customer", async () => {
     const c = await makeCustomer();
     const r = await updateCustomer(c.id, {

@@ -3018,6 +3018,13 @@
       "when": 1797400070000,
       "tag": "0438_erp_order_preparation",
       "breakpoints": true
+    },
+    {
+      "idx": 432,
+      "version": "7",
+      "when": 1797400080000,
+      "tag": "0439_customer_delivered_by",
+      "breakpoints": true
     }
   ]
 }

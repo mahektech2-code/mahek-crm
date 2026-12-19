@@ -809,6 +809,8 @@ export type CustomerRow = {
   priceTag: string | null;
   freightTerm: string | null;
   deliveryType: string | null;
+  /** Accounts' "Delivered by" — read through `lib/delivered-by.ts`. */
+  deliveredBy: string | null;
   companyName: string | null;
   /** The name the sheets know it by, kept when somebody renamed it (customer-rename). */
   sheetName: string | null;
@@ -853,6 +855,7 @@ export async function loadCustomers(where?: ReturnType<typeof and>, opts?: { any
       priceTag: customers.priceTag,
       freightTerm: customers.freightTerm,
       deliveryType: customers.deliveryType,
+      deliveredBy: customers.deliveredBy,
       companyName: customers.companyName,
       sheetName: customers.sheetName,
       status: customers.status,

@@ -2648,6 +2648,8 @@ export const customers = pgTable(
     freightTerm: text("freight_term"),
     /** "Door Delivery" or "Godown Delivery", as the party sheet spells it. Mirrored, never typed. */
     deliveryType: text("delivery_type"),
+    /** Who takes the goods — `lib/delivered-by.ts`. Null until somebody is asked. */
+    deliveredBy: text("delivered_by"),
     /* The HRMS Sales desk's own fields for a customer (spec §14.1): how
        valuable the back office rates it, its segment, what to remember when
        calling, and the salesman tagged to it beside the one who sells. */
