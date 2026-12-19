@@ -133,7 +133,7 @@ function SubtabRow({ tabs, counts, value, onPick, segmented }: { tabs: { id: str
  * list (HRMS Settings' rules), and that page draws the same strip so moving
  * between the two does not change the furniture under somebody's thumb.
  */
-export function ListTabs({ label, tabs, toggle, segmented }: { label: string; tabs: ListTab[]; toggle?: { label: string; href: string } | null; segmented?: boolean }) {
+export function ListTabs({ label, tabs, toggle, segmented }: { label: string; tabs: ListTab[]; toggle?: { label: string; href: string }[] | null; segmented?: boolean }) {
   /* The ERP's layout (`isFlowLayout`) draws a screen's tabs as the segmented
      control Purchase's sub-tabs are: a grey track, the open tab a raised white
      pill. Still links — each tab is its own server read — and still wrapping. */
@@ -157,11 +157,11 @@ export function ListTabs({ label, tabs, toggle, segmented }: { label: string; ta
           ))}
         </div>
         <span className="flex-1" />
-        {toggle ? (
-          <NavLink href={toggle.href} className={linkClass("brand", "px-2 py-2 text-meta")}>
-            {toggle.label}
+        {toggle?.map((t) => (
+          <NavLink key={t.href} href={t.href} className={linkClass("brand", "px-2 py-2 text-meta")}>
+            {t.label}
           </NavLink>
-        ) : null}
+        ))}
       </nav>
     );
   return (
@@ -186,11 +186,11 @@ export function ListTabs({ label, tabs, toggle, segmented }: { label: string; ta
         </NavLink>
       ))}
       <span className="flex-1" />
-      {toggle ? (
-        <NavLink href={toggle.href} className={linkClass("brand", "px-2 py-2.5 text-meta")}>
-          {toggle.label}
-        </NavLink>
-      ) : null}
+      {toggle?.map((t) => (
+          <NavLink key={t.href} href={t.href} className={linkClass("brand", "px-2 py-2.5 text-meta")}>
+            {t.label}
+          </NavLink>
+        ))}
     </nav>
   );
 }
@@ -412,7 +412,7 @@ export function ListScreen({
   /** Sub-modules above the tabs, where the screen has two levels. */
   sections?: ListTab[] | null;
   /** The current tab's second list (every entry behind the available stock), and the way back. */
-  toggle?: { label: string; href: string } | null;
+  toggle?: { label: string; href: string }[] | null;
   /** Drawn between the header and the list: a calendar, a chart, a scope switch. */
   above?: React.ReactNode;
   /**

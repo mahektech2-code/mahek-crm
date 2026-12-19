@@ -1,89 +1,69 @@
-**Empty drums & scrap** follows a drum from the day it is emptied to the day it leaves the factory — sold as Mahek's scrap, or sent back to the supplier who owns it — and follows the money from a scrap sale until the accountant matches it on Scrap sales → Receipts.
+**Empty Drum & Scrap** counts Mahek's drums and suppliers' drums, records their empty weight, sells scrap and collects what is owed. It has three screens with ten tabs.
 
-<Flow caption="Two kinds of drum, two ways out" chart={`
-flowchart LR
-  G[Existing GRN and lot label] --> E[Drum used up]
-  E --> S[Scan the label and weigh the empty drum]
-  S --> O{Who owns it?}
-  O -- Mahek --> M[Mahek empty drum stock]
-  O -- Supplier --> V[Supplier returnable stock]
-  O -- Not recorded --> R[Needs review by the Production Head]
-  M --> SS[Scrap sale by quantity, oldest first]
-  SS --> RV[Scrap receivable]
-  RV --> PB[Receipt matched on Scrap sales]
-  V --> RO[Returnable drum outward, oldest first]
-`} />
-
-## Recording an empty drum
-
-The designated production person does this **when the drum becomes empty**, while its label can still be read. Afterwards the label may tear or fall off — that no longer matters, because the record carries the GRN, supplier, material and lot.
-
-<Steps>
-<Step title="Open Empty drum entry">
-On the factory phone: your name → **Empty drum entry**. In the ERP: **Empty drums → New empty drum**.
-</Step>
-<Step title="Scan the drum's GRN label">
-The phone shows the material, the supplier, the GRN (PR number), which drum of the lot this is — "drum 3 of 4" — who owns it and the empty weight the supplier declared.
-</Step>
-<Step title="Weigh the completely empty drum and enter the weight">
-In kg. A weight outside the expected range is not saved: weigh it again, or ask the Production Head, who can save it from the ERP with a sentence saying why it is right.
-</Step>
-<Step title="Save">
-The drum is added to Mahek stock or to the supplier's returnable stock straight away. If another drum of the same lot was recorded a moment ago the phone asks **"Is this a different drum?"** — say yes only if it is.
-</Step>
-</Steps>
-
-<Callout kind="warn">
-A torn or missing label: keep the drum aside and tell the Production Head. Never record a drum without its label — there is no way to link it to its GRN afterwards.
+<Callout kind="info">
+The new counting and selling rules start on the day the **go-live drum count** is loaded. Until then drums are recorded by scanning them empty, and sales work as they did before.
 </Callout>
 
-## The Empty drums screen
+<Flow caption="Where a drum goes" chart={`
+flowchart LR
+  G[GRN with drum type] --> U[Material used in SFG batches]
+  U --> E[Drum counted as empty]
+  E --> O{Who owns it?}
+  O -- Mahek --> M[Sell as scrap, or fill again for a Naked delivery]
+  O -- Supplier --> V[Return to the supplier]
+  O -- Not recorded --> R[Needs Review]
+`} />
 
-<Wireframe url="/erp/empty-drums" nav={["Dashboard", "#Empty drums & scrap", "Empty drums", "Returnable drum outward", "Scrap sales"]} active="Empty drums" caption="Empty drums → Mahek stock">
-  <WfBar>
-    <WfTitle sub="Every emptied drum, weighed and linked to its GRN.">Empty drums</WfTitle>
-    <WfSpacer />
-    <WfButton>Sell as scrap</WfButton>
-    <WfButton primary>New empty drum</WfButton>
-  </WfBar>
-  <WfTabs items={["Mahek stock", "Supplier returnable", "Needs review", "Tare variance", "Corrections", "All drums"]} active="Mahek stock" />
-  <WfTable
-    highlight={0}
-    columns={["Drum", "Material", "Supplier", "Lot", "Actual empty", "Variance", "Emptied"]}
-    rows={[
-      ["DRM-12", <b key="a">Material A</b>, "Supplier A", "SUPA-TOL-31", "10 kg", <span key="b">+2 kg <Hotspot n={1} /></span>, "3 Oct"],
-      ["DRM-13", <b key="c">Material A</b>, "Supplier A", "SUPA-TOL-31", "8.2 kg", "+0.2 kg", "3 Oct"],
-    ]}
-  />
-</Wireframe>
+## Loading the go-live count
 
-<Hotspots items={[
-  <span key="1"><b>Variance.</b> Actual empty weight minus the empty weight the supplier declared on the GRN. Beyond the limits it is flagged, listed on Tare variance and raises an alert. The GRN's own figure is never changed.</span>,
-]} />
+Do this once, on the day you count the yard. Open **Empty Drum → Mahek Own Stock → Count & corrections → Drum correction**, choose **Go-live drum count (once)**, and enter the date, the godown, Mahek's empty plastic and MS drums, and any supplier you still owe empty drums to.
 
-| Tab | What it lists |
+Count only empty drums. The count replaces every empty drum recorded before it. It needs the **Approve drum corrections** permission.
+
+## Receiving goods
+
+Every chemical GRN line needs a **Drum type**: Plastic Drum or MS / Metal Drum. For a **Naked** delivery (material that came without drums), also enter **Mahek drums filled**. Those drums leave the empty stock at once; if there are not enough the GRN is refused. They come back as the material is used.
+
+## New Empty Drum Weight
+
+| Tab | What it is for |
 |---|---|
-| **Mahek stock** | Mahek-owned drums in the factory. Empty ones can be sold as scrap; drums still full are listed from the day their GRN is saved as **In use – not yet emptied**, with **Record empty**. |
-| **Supplier returnable** | Every supplier drum in the factory. A returnable lot's drums are listed from the day its GRN is saved as **In use – not yet emptied**, each with **Record empty**. Once recorded empty, a drum waits here to go back, with how long it has waited. They are never sold. |
-| **Needs review** | Drums whose GRN and supplier say nothing about who owns them. Empty ones are classified by the Production Head; full ones are listed as in use until somebody sets **Their drums are** on the supplier or **Drums belong to** on the GRN line. |
-| **Tare variance** | Declared tare against actual empty weight, by supplier, material, GRN and lot. |
-| **Corrections** | Opening stock, write-offs and changes of owner, each asked for by one person and approved by another. |
-| **All drums** | Every drum ever recorded, with its status: available, returnable, sold, returned, adjusted or cancelled — and every drum still in use. |
+| **Empty Drum Weight Entry** | Lots with drums still to weigh. Press **Enter weight**, or scan the label. Weighing adds no stock. |
+| **Drum / Tare Variation** | Measured average against the supplier's declared weight, stretched over the whole lot. Below 30% of drums weighed it says Low Confidence; with none weighed it says Unknown. It is an estimate, not proof of anything taken. |
+| **All Drums — Weight Entry History** | Every weighing, with **Correct weight** for those allowed. |
 
-## Selling scrap
+## Empty Drum
 
-**Scrap sales → New scrap sale.** Pick the buyer and the category. For **Empty Metal Drum** enter only **how many** were sold — the system takes the oldest Mahek-owned drums in stock and keeps, in the background, which GRN, supplier and lot each came from. Nobody has to find each physical drum. Plastic, cardboard and other scrap are sold in kg or pieces from what was recorded on **Scrap stock**.
+| Tab | What it is for |
+|---|---|
+| **Mahek Own Stock Empty Drum** | Each GRN: total, filled, empty, sold and balance. **Drum by drum** opens the individual drums; **Count & corrections** holds the go-live count and write-offs. |
+| **Supplier Returnable Empty Drum** | Each supplier: received, returned and balance. **Return drums** records what went back. |
+| **Needs Review** | Drums whose owner nobody recorded. |
+| **All Drums — Master Inventory** | Every GRN's drums in one read-only list. |
 
-Say whether an **external invoice** was issued. If none was, choose **No external invoice**: the sale is traced by its own number (SCR-12) and no invoice number is made up for it.
+### Returning more than the supplier's own
 
-Drums that go back to a supplier never appear in a scrap sale, and their tab offers no **Sell as scrap**. A sale that names one anyway is refused: *"This drum goes back to its supplier. Use Return drums instead."*
+A return takes the supplier's own empty drums first. Any extra comes from Mahek's empty drums of the drum type and godown you choose, and the balance goes negative. As that supplier's later drums empty, the same number becomes Mahek's.
 
-## Returning a supplier's drums
+## Scrap Sale
 
-**Returnable drum outward → Return drums.** Pick the supplier and enter how many went back, with the challan number if there is one. The oldest of that supplier's waiting drums are taken. **Pending by supplier** shows what is still owed back to each supplier and how long it has waited, and beside it how many of their drums are still in use. Only emptied drums can be returned: a supplier whose drums are all still in use has nothing to return yet.
+| Tab | What it is for |
+|---|---|
+| **New Scrap Sale** | Today's sales and drafts, and **New scrap sale**. **Scrap buyers** adds a buyer. |
+| **Pending Payments** | What is still owed. **Record cash** or match a bank receipt; **Receipts** lists the money. |
+| **Sale History** | Every sale, with filters. |
 
-## Getting paid
+1. Choose the buyer and one category. Drums are sold per drum, from Plastic or Metal stock; cardboard, plastic wrapping and other scrap by weight.
+2. Save as **Confirm the sale** with the **Tally Bill** or **Delivery Challan** number and date, or as a **Draft** until the document is ready. A draft moves no stock and nothing is owed.
+3. Collect the money. **Record cash** counts at once and goes into Petty Cash. Bank money is recorded on **Receipts** and matched to the sale by the accountant.
 
-A scrap sale stays outstanding until the **accountant** matches money to it. When the buyer pays, the accountant records the money on **Scrap sales → Receipts** with **Record receipt** — including **Received into**, the Petty Cash account it landed in (cash goes to Cash in Hand) — and presses **Match to a sale** (or **Match oldest due first**). The same receipt is written once into [Petty Cash](/docs/erp/petty-cash), so that account's balance includes it. One receipt can pay several sales, and several receipts one sale. **Scrap sales → Receivables & ageing** lists what is still owed, by days past due; **Scrap buyers** opens each buyer's ledger.
+A sale with money matched to it is cancelled only after the match is undone.
 
-Production cannot mark a sale paid — selling the scrap is not the same as the money reaching the bank.
+## Who can do what
+
+| Job | Needs |
+|---|---|
+| Weigh drums | the **New Empty Drum Weight** screen, or the factory phone |
+| Sell, return drums, record cash, classify a drum | **Sell scrap and return vendor drums** |
+| Record bank receipts and match them | **Record scrap buyers' receipts and match them to scrap sales** |
+| Go-live count, write-offs, owner changes, cancellations | **Approve drum corrections and adjustments** (one person) |

@@ -282,7 +282,7 @@ export const MODULE_SINCE: Readonly<Record<string, string>> = {
   "erp.vendorReturns": "2026-10-11",
   "erp.customerReturns": "2026-10-11",
   "erp.emptyDrums": "2026-10-11",
-  "erp.drumReturns": "2026-10-11",
+  "erp.drumWeight": "2026-12-18",
   "erp.scrapSales": "2026-10-11",
   "erp.expenses": "2026-09-27",
   "erp.videos": "2026-09-27",

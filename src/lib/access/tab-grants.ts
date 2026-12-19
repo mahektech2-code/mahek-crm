@@ -1,4 +1,4 @@
-import { ERP_SCREENS } from "../erp/registry";
+import { altsOf, ERP_SCREENS } from "../erp/registry";
 
 /* ---------------------------------------------------------------------------
  * TABS AS GRANTS — the third level of the Manage access dialog.
@@ -48,7 +48,7 @@ export const PAGE_TABS: ReadonlyMap<string, readonly TabDef[]> = new Map(
       key: `erp.${s.key}.${v.key}`,
       view: v.key,
       label: v.section ? `${v.section} › ${v.label}` : v.label,
-      alsoOpens: v.alt ? [v.alt.key] : [],
+      alsoOpens: altsOf(v).map((a) => a.key),
     })),
   ]),
 );
