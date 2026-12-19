@@ -1386,7 +1386,11 @@ export async function raiseIssue(
   if (!ts.length) return err("Nothing here is still on the road.", "rule_violation");
   const expected = day(input.expectedOn);
   let eventId = "";
+  /* The date they were first told survives the revised one, so the customer's page can show both. */
+  const before = expected ? await consignments({ ids: ts.map((t) => t.id) }) : [];
   await db.transaction(async (tx) => {
+    for (const c of before)
+      if (c.expectedOn && c.expectedOn !== expected) await tx.update(erpTransports).set({ firstExpectedOn: sql`coalesce(${erpTransports.firstExpectedOn}, ${c.expectedOn}::date)` }).where(eq(erpTransports.id, c.id));
     await tx
       .update(erpTransports)
       .set({ issue: input.issue, issueNote: note, issueAt: new Date(), ...(expected ? { expectedDeliveryOn: expected } : {}), reminderDate: today(), updatedAt: new Date(), updatedById: ctx.user.id })

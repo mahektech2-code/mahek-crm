@@ -2,10 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Button, Input, Th, Td, Tr, buttonClass, checkboxClass, cx } from "@/components/ui/primitives";
+import { Button, Input, Th, Td, Tr, buttonClass, cx } from "@/components/ui/primitives";
 import { fd, nf } from "@/lib/erp/ui";
 import type { MrpBoardOrder } from "@/lib/erp/screens/order-hub";
 import { clock } from "@/lib/format";
+import { PRODUCTION_MODES, type ProductionMode } from "@/lib/erp/engines/order-hub";
 import { BoardHeader, BoardTabs, Pill } from "../_ui/board";
 import type { ActionSpec } from "@/lib/erp/ui";
 import { useErpUi } from "../_ui/erp-ui";
@@ -24,8 +25,14 @@ const SCREEN = "mrpCheck";
 /** An order on the MRP check's On hold tab. Release clears it straight to Under Process. */
 export type MrpHoldRow = { id: string; title: string; reason: string; note: string | null; held: string; internal: boolean; release: ActionSpec | null };
 
+/** A cleared order left for later, on the Scheduled tab. */
+export type MrpScheduledRow = { id: string; title: string; goods: string; due: string | null; cleared: string; start: ActionSpec | null };
+
+type MrpTab = "pending" | "scheduled" | "hold";
+
 export function MrpBoard({
   orders,
+  scheduled,
   holds,
   initialTab,
   initialOpen,
@@ -34,8 +41,9 @@ export function MrpBoard({
   readOnly,
 }: {
   orders: MrpBoardOrder[];
+  scheduled: MrpScheduledRow[];
   holds: MrpHoldRow[];
-  initialTab: "pending" | "hold";
+  initialTab: MrpTab;
   initialOpen: string | null;
   orderLinks: Record<number, string>;
   toHoldHref: string;
@@ -43,18 +51,20 @@ export function MrpBoard({
 }) {
   const [openId, setOpenId] = React.useState<string | null>(initialOpen ?? orders.find((o) => !o.held)?.id ?? orders[0]?.id ?? null);
   const open = orders.find((o) => o.id === openId) ?? null;
-  const [tab, setTab] = React.useState<"pending" | "hold">(initialTab);
+  const [tab, setTab] = React.useState<MrpTab>(initialTab);
   const tabs = (
-    <BoardTabs<"pending" | "hold">
+    <BoardTabs<MrpTab>
       value={tab}
       onChange={setTab}
       tabs={[
         { key: "pending", label: "Pending checks", count: orders.length },
+        { key: "scheduled", label: "Scheduled", count: scheduled.length },
         { key: "hold", label: "On hold", count: holds.length },
       ]}
     />
   );
   if (tab === "hold") return <MrpHolds holds={holds} tabs={tabs} readOnly={readOnly} />;
+  if (tab === "scheduled") return <MrpScheduled rows={scheduled} tabs={tabs} readOnly={readOnly} />;
   return (
     <div className="flex min-h-full flex-col">
       <div className="px-6 pt-6">{tabs}</div>
@@ -101,6 +111,38 @@ export function MrpBoard({
   );
 }
 
+function MrpScheduled({ rows, tabs, readOnly }: { rows: MrpScheduledRow[]; tabs: React.ReactNode; readOnly: boolean }) {
+  const ui = useErpUi();
+  return (
+    <div className="px-6 pt-6 pb-10">
+      {tabs}
+      {rows.length ? (
+        <ul className="divide-y divide-divider rounded-card border border-line bg-surface">
+          {rows.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-ink">{r.title}</span>
+                <span className="block text-meta whitespace-pre-line text-body">{r.goods}</span>
+                <span className="block text-meta text-muted">
+                  {[r.due ? `due ${fd(r.due)}` : "", r.cleared ? `cleared ${r.cleared}` : ""].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              {r.start && !readOnly ? (
+                <Button variant="success" size="sm" disabled={!!r.start.why} title={r.start.why || undefined} onClick={() => ui.act("mrpScheduled", r.start!, r.id)}>
+                  Move to Under Process
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="rounded-card border border-line bg-surface px-5 py-10 text-center text-sm text-muted">Nothing scheduled for later.</p>
+      )}
+      <p className="mt-3 text-meta text-muted">These stay off the day&apos;s production plan until you move them to Under Process.</p>
+    </div>
+  );
+}
+
 function MrpHolds({ holds, tabs, readOnly }: { holds: MrpHoldRow[]; tabs: React.ReactNode; readOnly: boolean }) {
   const ui = useErpUi();
   return (
@@ -137,7 +179,7 @@ function MrpHolds({ holds, tabs, readOnly }: { holds: MrpHoldRow[]; tabs: React.
 function MrpDetail({ o, orderHref, toHoldHref, readOnly }: { o: MrpBoardOrder; orderHref: string; toHoldHref: string; readOnly: boolean }) {
   const ui = useErpUi();
   const kit = useKit();
-  const [capacity, setCapacity] = React.useState(false);
+  const [mode, setMode] = React.useState<ProductionMode | null>(null);
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const clear = o.actions.find((a) => a.id === "clear");
@@ -146,7 +188,7 @@ function MrpDetail({ o, orderHref, toHoldHref, readOnly }: { o: MrpBoardOrder; o
   async function doClear() {
     setBusy(true);
     try {
-      const res = await kit.runAction(SCREEN, "clear", o.id, { capacity: capacity ? "Yes" : "", note });
+      const res = await kit.runAction(SCREEN, "clear", o.id, { capacity: mode ?? "", note });
       if (res.ok) ui.toast(res.message ?? "Cleared");
       else ui.toast(res.fieldErrors?.[0]?.message ?? res.error, "error");
     } finally {
@@ -247,13 +289,19 @@ function MrpDetail({ o, orderHref, toHoldHref, readOnly }: { o: MrpBoardOrder; o
           <div className="grid gap-4 md:grid-cols-2">
             <div className="rounded-card border border-line bg-surface px-4 py-3.5">
               <Eyebrow className="mb-2 flex items-center gap-2">
-                {o.materials.length ? "3" : "2"} · Capacity <Pill tone="brand">New</Pill>
+                {o.materials.length ? "3" : "2"} · Capacity
               </Eyebrow>
-              <label className="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
-                <input type="checkbox" className={checkboxClass} checked={capacity} onChange={(e) => setCapacity(e.target.checked)} />
-                The floor can make this{o.dispatchOn ? ` by ${fd(o.dispatchOn)}` : " in time"}
-              </label>
-              <p className="mt-2 text-meta text-muted">Your call. MahekOne does not know the floor&apos;s capacity.</p>
+              <div role="radiogroup" aria-label="Capacity" className="grid gap-2">
+                {PRODUCTION_MODES.map((m) => (
+                  <label key={m.code} className="flex cursor-pointer items-start gap-2.5 text-sm text-ink">
+                    <input type="radio" name={`mode-${o.id}`} className="mt-1 accent-brand" checked={mode === m.code} onChange={() => setMode(m.code)} />
+                    <span>
+                      <span className="block font-semibold">{m.label}</span>
+                      <span className="block text-meta text-muted">{m.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
             </div>
             <div className="rounded-card border border-line bg-surface px-4 py-3.5">
               <Eyebrow className="mb-2">Note</Eyebrow>
@@ -269,7 +317,7 @@ function MrpDetail({ o, orderHref, toHoldHref, readOnly }: { o: MrpBoardOrder; o
                 </Button>
               ) : null}
               {clear ? (
-                <Button variant="success" disabled={busy || !capacity || !!clear.why} title={clear.why || (!capacity ? "Tick that the floor can make it first" : undefined)} onClick={doClear}>
+                <Button variant="success" disabled={busy || !mode || !!clear.why} title={clear.why || (!mode ? "Pick when the floor can start" : undefined)} onClick={doClear}>
                   {busy ? "Clearing…" : "Clear"}
                 </Button>
               ) : null}

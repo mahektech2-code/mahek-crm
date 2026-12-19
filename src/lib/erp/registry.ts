@@ -210,6 +210,7 @@ export const ERP_GROUPS: ErpGroup[] = [
       ], { step: 1 }),
       s("mrpCheck", "mrp-check", "MRP check", "Orders Accounts approved, checked against materials and capacity before production.", true, [
         v("mrpCheck", "Pending checks"),
+        v("mrpScheduled", "Scheduled"),
         v("mrpHold", "On hold"),
       ], { step: 2 }),
       s("orders", "orders", "Orders", "From the order to the bill leaving the godown, one step per tab.", true, [

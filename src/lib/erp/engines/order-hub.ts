@@ -161,16 +161,34 @@ export const PRODUCTION_HOLD_REASONS = [
   { code: "other", label: "Other" },
 ] as const;
 
+/** How a cleared order will be prepared; the Production Head picks one as they clear it. */
+export const PRODUCTION_MODES = [
+  { code: "under_process", label: "Under Process", hint: "The floor can start preparing this order now." },
+  { code: "scheduled", label: "Scheduled for Preparation", hint: "The order will be prepared later." },
+] as const;
+export type ProductionMode = (typeof PRODUCTION_MODES)[number]["code"];
+export const productionModeOf = (value: string | null | undefined): ProductionMode | null => PRODUCTION_MODES.find((m) => m.code === value || m.label === value)?.code ?? null;
+
+/** What the customer reads for an MRP hold: fixed words per reason, never typed or edited. */
+const MRP_HOLD_BECAUSE: Record<string, string> = {
+  material_shortage: " due to raw material unavailability",
+  packing_shortage: " due to packaging material unavailability",
+  capacity: " due to high production demand",
+  quality_check: " pending quality clearance",
+};
+export function mrpHoldText(code: string, orderNo: number): string {
+  const because = MRP_HOLD_BECAUSE[code];
+  return because
+    ? `Your order #${orderNo} is temporarily on hold${because}. We will dispatch your order as soon as possible.`
+    : `Your order #${orderNo} is temporarily on hold. Our team is working to resolve the issue. We will dispatch your order as soon as possible.`;
+}
+
 /** A reason the customer may read, for each desk's codes — never the staff remark. */
 export const HOLD_CUSTOMER_TEXT: Record<string, string> = {
   over_credit_limit: "Your order is waiting for a payment to be confirmed. We will update you as soon as it moves.",
   overdue_bills: "Your order is waiting for a payment to be confirmed. We will update you as soon as it moves.",
   payment_pending: "Your order is temporarily on hold because payment confirmation is pending.",
   customer_requested: "Your order is on hold as you requested. Let us know when you would like us to continue.",
-  material_shortage: "Your order is delayed because one or more required materials are currently unavailable. We will update you when preparation can continue.",
-  packing_shortage: "Your order is delayed because one or more required materials are currently unavailable. We will update you when preparation can continue.",
-  capacity: "Preparation of your order is taking longer than planned. We will update you when it is ready.",
-  quality_check: "Your order is undergoing an additional quality check. We will update you as soon as it is cleared.",
   other: "Your order is temporarily on hold. We will update you as soon as it moves.",
 };
 

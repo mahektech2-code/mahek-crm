@@ -340,6 +340,8 @@ export async function underProcessLines(godownId: string | null): Promise<Demand
        -- day's plan carried orders still waiting for Accounts, held there, or
        -- held or uncleared at the MRP check (found 2026-11-17).
        and o.accounts_check = 'Approved' and o.production_check = 'Cleared'
+       -- cleared but left for later at the MRP check: not on the floor's sheet until moved to Under Process.
+       and o.production_mode <> 'scheduled'
        and ${godownId ? sql`o.godown_id = ${godownId}` : sql`true`}
   `)) as unknown as DemandLine[];
 }

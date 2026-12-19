@@ -16,6 +16,9 @@ import {
   holdRefusal,
   holdTitle,
   longDay,
+  preparationNow,
+  statusCard,
+  type StatusCard,
   productRows,
   reasonLabel,
   sentenceFor,
@@ -36,6 +39,7 @@ import {
   type TransportFacts,
 } from "./engines/order-tracking";
 import { today } from "./screens/common";
+import { APP_TIMEZONE, calendarDate, isWorkingDay, type BusinessDate, type WorkingDayConfig } from "@/lib/business-date";
 import { deliversDirect } from "./engines/logistics";
 import { directNames } from "./direct-delivery";
 import { erpAudit, erpId } from "./server";
@@ -87,6 +91,7 @@ async function readOrders(orderNos: number[]): Promise<Map<number, OrderBasics>>
     select o.id, o.order_no as "orderNo", o.order_date::text as "orderDate", o.status, o.order_check as "orderCheck",
            o.order_checked_at as "orderCheckedAt", o.party_status as "partyStatus", o.created_at as "createdAt", o.updated_at as "updatedAt",
            o.accounts_check as "accountsCheck", o.accounts_checked_at as "accountsCheckedAt",
+           o.production_check as "productionCheck", o.production_checked_at as "productionCheckedAt", o.production_mode as "productionMode",
            o.billing_customer_id as "billingId", o.delivery_customer_id as "deliveryId", bc.name as "billingName", dc.name as "deliveryName",
            dc.city as "deliveryCity", o.qty_cans as "qtyCans", o.tally_bill_no as "invoiceNo", o.invoice_date::text as "invoiceDate",
            p.name as sku, fg.name as good, p.millilitres_per_can as ml, p.cans_per_box as cpb, coalesce(pk.box_type, '') as "boxType",
@@ -133,6 +138,9 @@ async function readOrders(orderNos: number[]): Promise<Map<number, OrderBasics>>
       partyStatus: str(r.partyStatus),
       accountsCheck: str(r.accountsCheck),
       accountsCheckedAt: iso(r.accountsCheckedAt),
+      productionCheck: str(r.productionCheck),
+      productionCheckedAt: iso(r.productionCheckedAt),
+      productionMode: str(r.productionMode),
       createdAt: iso(r.createdAt)!,
       updatedAt: iso(r.updatedAt)!,
       billed: !!r.billed,
@@ -158,6 +166,9 @@ async function readOrders(orderNos: number[]): Promise<Map<number, OrderBasics>>
 /** 0296 — a place on the way the customer may see: the godown it left from, or a city it reached. */
 export type TrackingStop = { city: string; at: string; from: boolean };
 
+/** The events that are news to the customer. A consignment being opened or a package count is not. */
+const ROAD_UPDATES = new Set(["at_transport", "lr", "stage", "dispatched", "checkpoint", "issue", "issue_cleared", "delivered"]);
+
 type TransportRow = TransportFacts & {
   id: string;
   orderNo: number;
@@ -169,6 +180,11 @@ type TransportRow = TransportFacts & {
   expectedOn: string | null;
   /** A day a person entered; the one that may still be shown beside an open delay. */
   typedExpectedOn: string | null;
+  /** Typed or calculated, past or not: what the customer's page counts a delay from. */
+  currentExpectedOn: string | null;
+  firstExpectedOn: string | null;
+  /** When the team recorded each update the customer can read. */
+  updates: string[];
   deliveredOn: string | null;
   receivedBy: string | null;
   billingId: string;
@@ -183,7 +199,7 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
   if (!orderNos.length) return out;
   const direct = await directNames();
   const rows = (await db.execute(sql`
-    select t.id, t.order_no as "orderNo", t.material_stage as stage, t.at_transport_at as "atTransportAt", t.lr_no as "lrNo",
+    select t.id, t.order_no as "orderNo", t.material_stage as stage, t.at_transport_at as "atTransportAt", t.lr_no as "lrNo", t.first_expected_on::text as "firstExpectedOn",
            l.lr_date::text as "lrDate", l.file_id as "lrFileId", l.assigned_at as "lrAttachedAt", coalesce(t.transporter, l.transporter) as transporter,
            t.delivered_on::text as "deliveredOn", t.received_by as "receivedBy",
            t.billing_customer_id as "billingId", sc.file_id as "signedCopyFileId",
@@ -191,7 +207,7 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
            coalesce((select json_agg(json_build_object('kind', e.kind, 'city', e.city, 'at', e.at) order by e.at)
                        from erp_transport_events e where e.transport_id = t.id and e.shared and e.city is not null and (e.kind = 'checkpoint' or e.id = (select min(d.id) from erp_transport_events d where d.transport_id = t.id and d.kind = 'dispatched' and d.city = t.dispatched_from))), '[]'::json) as route,
            (select min(e.at) from erp_transport_events e where e.transport_id = t.id and e.kind = 'delivered') as "deliveredAt",
-           coalesce((select json_agg(json_build_object('kind', e.kind, 'stage', e.stage, 'at', e.at) order by e.at)
+           coalesce((select json_agg(json_build_object('kind', e.kind, 'stage', e.stage, 'at', e.at, 'recordedAt', e.recorded_at) order by e.at)
                        from erp_transport_events e where e.transport_id = t.id and e.shared), '[]'::json) as events
       from erp_transports t
       left join erp_lrs l on l.id = t.lr_id
@@ -206,7 +222,7 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
     const no = Number(r.orderNo);
     const stage = String(r.stage);
     const delivered = stage === "Close - Received to Party";
-    const evs = (Array.isArray(r.events) ? r.events : []) as { kind: string; stage: string | null; at: string }[];
+    const evs = (Array.isArray(r.events) ? r.events : []) as { kind: string; stage: string | null; at: string; recordedAt: string | null }[];
     out.set(no, [
       ...(out.get(no) ?? []),
       {
@@ -226,6 +242,9 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
         transporter: str(r.transporter),
         expectedOn: dates.get(String(r.id))?.customerExpectedOn ?? null,
         typedExpectedOn: dates.get(String(r.id))?.typedExpectedOn ?? null,
+        currentExpectedOn: dates.get(String(r.id))?.expectedOn ?? null,
+        firstExpectedOn: str(r.firstExpectedOn),
+        updates: evs.filter((e) => ROAD_UPDATES.has(e.kind)).map((e) => iso(e.recordedAt ?? e.at)!),
         deliveredOn: str(r.deliveredOn),
         receivedBy: str(r.receivedBy),
         billingId: String(r.billingId),
@@ -542,7 +561,7 @@ export async function tellHold(holdId: string, userId: string | null, notify: bo
   if (!o || !t) return null;
   return sendTrackMessage(o, t, resolved ? "resolved" : "hold", {
     userId,
-    hold: { id: h.id, kind: h.kind as "hold" | "delay", text: h.customerText, nextUpdateOn: h.nextUpdateOn, revisedOn: h.revisedDeliveryOn, resolution: h.resolutionText },
+    hold: { id: h.id, kind: h.kind as "hold" | "delay", text: h.customerText, nextUpdateOn: h.nextUpdateOn, revisedOn: h.revisedDeliveryOn, resolution: h.department === "production" ? null : h.resolutionText },
   });
 }
 
@@ -668,6 +687,9 @@ export type OrderTrackingView = {
   /** Who placed the order and is billed for it — said on both views, so a shop a distributor delivers to knows whose order it is. */
   billingParty: string;
   status: { label: string; current: Step | null; lastUpdated: string | null; delivered: boolean };
+  card: StatusCard;
+  /** The sales bill's number, once there is an invoice — never on the delivery party's view. */
+  billNo: string | null;
   expectedOn: string | null;
   deliveredOn: string | null;
   receivedBy: string | null;
@@ -686,7 +708,21 @@ export type OrderTrackingView = {
   token: string;
 };
 
-async function viewOf(t: Tracking, view: "full" | "delivery", token: string): Promise<OrderTrackingView | null> {
+/** Is this moment one the floor works: the working week, less company-wide holidays. */
+async function workingNow(now: Date, workingDays: number[]): Promise<{ workingDay: boolean; hour: number }> {
+  const day = calendarDate(now);
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: APP_TIMEZONE, hour: "2-digit", hourCycle: "h23" }).format(now));
+  if (!isWorkingDay(day as string as BusinessDate, { workingDays } as WorkingDayConfig)) return { workingDay: false, hour };
+  const [holiday] = (await db.execute(sql`
+    select 1 from mbos_holidays where on_date = ${day} and level = 'company'
+     union all
+    select 1 from hrms_holidays where date = ${day} and tagged = 'All employees' and jsonb_array_length(tagged_employee_ids) = 0
+     limit 1
+  `)) as unknown as unknown[];
+  return { workingDay: !holiday, hour };
+}
+
+async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now: Date = new Date()): Promise<OrderTrackingView | null> {
   const no = t.orderNo;
   const [orders, transports, recorded, holds, cfg] = await Promise.all([
     readOrders([no]),
@@ -699,6 +735,8 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string): Pr
   if (!o) return null;
   const ts = transports.get(no) ?? [];
   const holdRecords: HoldRecord[] = holds
+    /* An Accounts hold is internal: it happened before the order was confirmed to them, and stays out of its history. */
+    .filter((h) => h.department !== "accounts")
     .sort((a, b) => a.raisedAt.getTime() - b.raisedAt.getTime())
     .map((h) => ({
       kind: h.kind as "hold" | "delay",
@@ -708,12 +746,21 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string): Pr
       nextUpdateOn: h.nextUpdateOn,
       revisedDeliveryOn: h.revisedDeliveryOn,
       resolvedAt: h.resolvedAt ? h.resolvedAt.toISOString() : null,
-      resolutionText: h.resolutionText,
+      /* A production release note is staff's own words. */
+      resolutionText: h.department === "production" ? null : h.resolutionText,
       customerVisible: h.customerVisible,
     }));
   const rec: Recorded[] = recorded.map((r) => ({ step: r.step as Step, at: r.at.toISOString(), note: r.note }));
   const ownVehicle = ts.length > 0 && ts.every((x) => x.ownVehicle);
-  const journey = buildJourney(rec, holdRecords, reasonLabel, { ownVehicle });
+  const floor = await workingNow(now, cfg["workingDay.workingDays"]);
+  const scheduledNow =
+    preparationNow({
+      scheduled: o.lines.some((l) => l.productionMode === "scheduled"),
+      ...floor,
+      from: cfg["erp.tracking.preparingFromHour"],
+      until: cfg["erp.tracking.preparingUntilHour"],
+    }) === "scheduled";
+  const journey = buildJourney(rec, holdRecords, reasonLabel, { ownVehicle, scheduledNow, updates: ts.flatMap((x) => x.updates) });
   const delivered = journey.current === "delivered";
   const latest = ts.at(-1) ?? null;
   const hold = journey.openHold;
@@ -724,14 +771,32 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string): Pr
   /* Our own vehicle's proof is the copy the customer signed — shown once the delivery is confirmed. */
   const signedFile = ownVehicle && delivered && cfg["erp.tracking.showLr"] ? ts.find((x) => x.signedCopyFileId)?.signedCopyFileId ?? null : null;
   const dispatched = rec.some((r) => r.step === "dispatched");
+  const last = dispatched ? latest?.route.at(-1) : undefined;
+  const card = statusCard({
+    current: journey.current,
+    hold: hold ? { kind: hold.kind, text: hold.customerText } : null,
+    scheduledNow,
+    ownVehicle,
+    stage: latest?.stage ?? null,
+    reached: last && !last.from ? { city: last.city, on: calendarDate(new Date(last.at)) } : null,
+    goingTo: latest?.destination ?? null,
+    firstExpectedOn: latest?.firstExpectedOn ?? null,
+    expectedOn: latest?.currentExpectedOn ?? null,
+    revisedOn: hold?.kind === "delay" ? hold.revisedDeliveryOn : null,
+    deliveredOn: latest?.deliveredOn ?? null,
+    receivedBy: latest?.receivedBy ?? null,
+    today: calendarDate(now),
+  });
   return {
+    card,
+    billNo: view === "full" && invoiceLive ? o.invoiceNo : null,
     orderNo: no,
     orderDate: o.orderDate,
     view,
     deliverTo: [o.deliveryName, o.deliveryCity].filter(Boolean).join(", "),
     billingParty: o.billingName,
     status: { label: journey.currentLabel, current: journey.current, lastUpdated: journey.lastUpdated, delivered },
-    expectedOn: dispatched && !delivered ? (hold ? (hold.revisedDeliveryOn ?? latest?.typedExpectedOn ?? null) : (latest?.expectedOn ?? null)) : null,
+    expectedOn: card.expectedOn,
     deliveredOn: delivered ? (latest?.deliveredOn ?? null) : null,
     receivedBy: delivered ? (latest?.receivedBy ?? null) : null,
     transporter: dispatched ? (latest?.transporter ?? null) : null,
@@ -775,7 +840,7 @@ async function byToken(token: string): Promise<{ t: Tracking; view: "full" | "de
 }
 
 /** The customer's page, read through the link. Counts the open; shows nothing internal. */
-export async function publicOrderTracking(token: string): Promise<OrderTrackingView | null> {
+export async function publicOrderTracking(token: string, now: Date = new Date()): Promise<OrderTrackingView | null> {
   const hit = await byToken(token);
   if (!hit) return null;
   await db
@@ -783,7 +848,7 @@ export async function publicOrderTracking(token: string): Promise<OrderTrackingV
     .set({ opens: sql`${erpOrderTracking.opens} + 1`, lastOpenedAt: new Date() })
     .where(eq(erpOrderTracking.id, hit.t.id))
     .catch(() => undefined);
-  return viewOf(hit.t, hit.view, token);
+  return viewOf(hit.t, hit.view, token, now);
 }
 
 /**

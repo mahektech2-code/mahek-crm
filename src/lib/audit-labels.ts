@@ -509,6 +509,7 @@ const DESCRIBE: Record<string, Describer> = {
   "erp.order.deskHold": () => ["held an order at Accounts or the MRP check"],
   "erp.order.deskRelease": () => ["released an order held at Accounts or the MRP check"],
   "erp.order.mrpClear": () => ["cleared an order for production after the MRP check"],
+  "erp.order.startPreparing": () => ["moved a scheduled order to Under Process"],
   "erp.order.editWhole": () => ["edited a whole order before it was billed"],
   "order.hold": () => ["put an order on hold with Accounts"],
   "order.release": () => ["released an order held by Accounts"],
