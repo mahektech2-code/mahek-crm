@@ -97,7 +97,7 @@ describe("the content contract", () => {
     }
   });
   it("a menu link is a path, an address, mailto or tel — with no spaces", () => {
-    for (const ok of ["/", "/products", "https://example.com/x", "http://example.com", "mailto:a@b.com", "tel:+918108106253"]) assert.ok(hrefField.safeParse(ok).success, ok);
+    for (const ok of ["/", "/products", "https://example.com/x", "http://example.com", "mailto:a@b.com", "tel:+917208114573"]) assert.ok(hrefField.safeParse(ok).success, ok);
     for (const bad of ["", "products", "//x.com", "/a b", "javascript:alert(1)", "ftp://x.com"]) assert.equal(hrefField.safeParse(bad).success, false, bad);
   });
   it("a page's blocks must match their type and not be blank", () => {
@@ -114,7 +114,7 @@ describe("the content contract", () => {
   });
   it("settings and menus validate the values the public site depends on", () => {
     const settings = {
-      company: { name: "Mahek Marketing India", tagline: "t", phoneDisplay: "+91 81081 06253", phoneHref: "tel:+918108106253", whatsappDisplay: "+91 81081 06253", whatsappHref: "https://wa.me/918108106253", email: "info@mahekindia.com", officeAddress: "Mumbai", plantAddress: "Ambernath", workingHours: "Mon–Sat" },
+      company: { name: "Mahek Marketing India", tagline: "t", phoneDisplay: "+91 72081 14573", phoneHref: "tel:+917208114573", whatsappDisplay: "+91 72081 14573", whatsappHref: "https://wa.me/917208114573", email: "info@mahekindia.com", officeAddress: "Mumbai", plantAddress: "Ambernath", workingHours: "Mon–Sat" },
       stats: [{ value: 1190, suffix: "+", label: "Happy Customers", shortLabel: "Customers" }, { value: 15, suffix: " T", label: "Daily Production", shortLabel: "Daily Output" }],
       social: [{ label: "LinkedIn", href: null }, { label: "Facebook", href: "https://facebook.com/x" }],
       analyticsId: "G-9QL6FEYDRC",
