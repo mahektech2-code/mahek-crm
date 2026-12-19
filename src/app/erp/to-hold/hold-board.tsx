@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Button, Textarea, Th, Td, Tr, checkboxClass, cx } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, Th, Td, Tr, checkboxClass, cx } from "@/components/ui/primitives";
 import { fd } from "@/lib/erp/ui";
 import type { HoldBoardRow } from "@/lib/erp/screens/order-hub";
 import type { HoldDepartment } from "@/lib/erp/engines/order-hub";
@@ -185,7 +186,7 @@ function ReleaseDialog({ row, now, onClose }: { row: HoldBoardRow; now: number; 
         <div className="rounded-card bg-warn-soft px-4 py-3 text-sm text-warn-ink">Goes {row.releaseTo} to be checked again. It does not skip ahead.</div>
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-medium text-ink">What changed</span>
-          <Textarea rows={3} value={what} onChange={(e) => setWhat(e.target.value)} />
+          <VoiceTextarea onDictate={setWhat} rows={3} value={what} onChange={(e) => setWhat(e.target.value)} />
         </label>
         {row.kind === "order" ? (
           <label className="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
