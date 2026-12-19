@@ -56,10 +56,10 @@ type Reader = Pick<typeof db, "select">;
 /**
  * MAY THIS LEAD BECOME A CUSTOMER NOW — the whole of the conversion rule.
  *
- * A direct or third-party lead becomes one on its FIRST order that Accounts has
- * APPROVED (`approved_at` set and the order still counting), so nothing converts
- * on capture. A distributor, and a lead raised before the funnel, keep the older
- * rule described above: they convert once they have ordered before.
+ * Every lead except a distributor, one with no sales type included, becomes one
+ * on its FIRST order that Accounts has APPROVED (`approved_at` set and the order
+ * still counting), so nothing converts on capture. A distributor keeps the older
+ * rule described above: it converts once it has ordered before.
  *
  * The name is kept because every conversion door already asks through it.
  *
@@ -355,7 +355,7 @@ export async function convertLeadOnSecondOrder(
 ): Promise<boolean> {
   if (lead.kind !== "lead") return false;
   /* Which order converts is `hasOrderedBefore`'s to say: the first approved one
-     for a shop lead, the second for a distributor or a legacy lead. */
+     for every lead but a distributor, whose second does. */
   if (!(await hasOrderedBefore(tx, lead.id, placedOrderId))) return false;
 
   const columns = conversionColumns(lead, orderedOn);

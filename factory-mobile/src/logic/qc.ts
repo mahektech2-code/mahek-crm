@@ -1,5 +1,5 @@
 import type { QcLot } from "@/lib/factory/types";
-import { NotReceived, call } from "../api";
+import { NotReceived, trouble, call } from "../api";
 import type { QcEntry } from "../model";
 import { listHasMoved } from "../qc-asks";
 import { get, set } from "../state/store";
@@ -24,7 +24,7 @@ export async function loadQc() {
     if (r.ok) setQc({ loading: false, tests: r.tests, waiting: r.waiting, decided: r.decided });
     else setQc({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setQc({ loading: false, err: { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A quality decision needs the network — it is checked against the Testing list the moment it arrives." } });
+    setQc({ loading: false, err: trouble(e, { title: "No network", text: "The lots could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A quality decision needs the network — it is checked against the Testing list the moment it arrives." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -48,7 +48,7 @@ export async function saveQc(verdict: "Approved" | "Rejected") {
     setQc({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
     if (listHasMoved(s.pick, s.tests, r.test)) void refreshPicked(s.pick.lot);
   } catch (e) {
-    setQc({ saving: false, err: { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." } });
+    setQc({ saving: false, err: trouble(e, { title: "No network", text: "The decision is not saved yet.", fix: "Check the Wi-Fi and press the button again." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }

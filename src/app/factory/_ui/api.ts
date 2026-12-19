@@ -56,7 +56,21 @@ type Ops = {
   lorryFind: typeof Actions.factoryLorryFind;
 };
 
-export class NotReceived extends Error {}
+/** The answer never came back usable; `server` is true when the server itself failed rather than the network (factory-mobile/src/api.ts). */
+export class NotReceived extends Error {
+  readonly server: boolean;
+  constructor(why: string, server = false) {
+    super(why);
+    this.server = server;
+  }
+}
+
+/** A screen's "No network" message, unless the server is what failed — then it says so, and does not send a worker to check Wi-Fi that is fine. */
+export function trouble<const T extends { title: string; text: string; fix: string }>(e: unknown, net: T): T {
+  if (e instanceof NotReceived && e.server)
+    return { ...net, title: "The server had a problem", fix: "It is not your network. Try again in a minute — nothing is saved twice. If it keeps happening, tell the office." };
+  return net;
+}
 
 /** The build this page was made from — compared with the one the server answers in. */
 export const PAGE_BUILD = process.env.FACTORY_BUILD ?? "dev";
@@ -88,12 +102,13 @@ export async function call<K extends keyof Ops>(op: K, ...args: Parameters<Ops[K
   }
   const build = r.headers.get("x-factory-build");
   if (build && build !== PAGE_BUILD && onBuild) onBuild(build);
-  if (r.status >= 500 || r.status === 408 || r.status === 429) throw new NotReceived("server " + r.status);
+  if (r.status >= 500) throw new NotReceived("server " + r.status, true);
+  if (r.status === 408 || r.status === 429) throw new NotReceived("server " + r.status);
   let j: { value?: unknown; error?: string };
   try {
     j = await r.json();
   } catch {
-    throw new NotReceived("unreadable");
+    throw new NotReceived("unreadable", true);
   }
   if (!r.ok) throw new NotReceived(j.error ?? "status " + r.status);
   return j.value as Awaited<ReturnType<Ops[K]>>;

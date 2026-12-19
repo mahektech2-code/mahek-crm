@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isKnownState } from "@/lib/india-states";
+import { DELIVERED_BY } from "@/lib/delivered-by";
 import { checkGstin } from "@/lib/engines/lead-scan";
 import { placePickSchema } from "@/lib/customer-place-schema";
 
@@ -95,6 +96,7 @@ export const newCustomerSchema = z
     priceTag: optionalText(120),
     freightTerm: z.enum(["paid", "to_pay", "paid_by_customer", ""]).optional().default(""),
     deliveryType: optionalText(60),
+    deliveredBy: z.enum([...DELIVERED_BY, ""]).optional().default(""),
     /** Who carries this shop's goods — kept on the ERP profile, which fills an order's transporter from it. */
     transporter: optionalText(200),
 
@@ -147,6 +149,7 @@ export const NEW_CUSTOMER_TAB: Record<string, "details" | "address" | "commercia
   priceTag: "commercial",
   freightTerm: "commercial",
   deliveryType: "commercial",
+  deliveredBy: "commercial",
   transporter: "commercial",
   sales: "managers",
   backOffice: "managers",

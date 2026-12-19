@@ -165,10 +165,10 @@ export const SETTINGS_FIELDS: FieldDef[] = [
     fields: [
       { type: "text", path: "company.name", label: "Company name", maxLength: 120 },
       { type: "textarea", path: "company.tagline", label: "Tagline", rows: 3, counter: 600 },
-      { type: "text", path: "company.phoneDisplay", label: "Phone (as shown)", placeholder: "+91 81081 06253" },
-      { type: "text", path: "company.phoneHref", label: "Phone link", hint: "What tapping the number dials, e.g. tel:+918108106253.", placeholder: "tel:+918108106253" },
+      { type: "text", path: "company.phoneDisplay", label: "Phone (as shown)", placeholder: "+91 72081 14573" },
+      { type: "text", path: "company.phoneHref", label: "Phone link", hint: "What tapping the number dials, e.g. tel:+917208114573.", placeholder: "tel:+917208114573" },
       { type: "text", path: "company.whatsappDisplay", label: "WhatsApp (as shown)" },
-      { type: "text", path: "company.whatsappHref", label: "WhatsApp link", placeholder: "https://wa.me/918108106253" },
+      { type: "text", path: "company.whatsappHref", label: "WhatsApp link", placeholder: "https://wa.me/917208114573" },
       { type: "text", path: "company.email", label: "Email", placeholder: "info@mahekindia.com" },
       { type: "text", path: "company.officeAddress", label: "Office address", maxLength: 300 },
       { type: "text", path: "company.plantAddress", label: "Plant address", maxLength: 300 },

@@ -18,12 +18,17 @@ import { readConfirmation } from "@/lib/impact/types";
 import {
   AGE_BUCKETS,
   DRUM_CATEGORY,
+  PLASTIC_DRUM_CATEGORY,
+  WEIGHT_SCRAP,
+  isDrumCategory,
   DRUM_STATUS_LABEL,
+  DRUM_TYPE_LABEL,
   OWNERSHIP_LABEL,
   RETURNABLE_NOT_FOR_SALE,
   RETURN_BUCKETS,
   drumLabel,
   drumReturnLabel,
+  drumTypeByLabel,
   ownershipByLabel,
   paymentState,
   receiptLabel,
@@ -44,7 +49,10 @@ import {
   cancelDrumReturn,
   cancelScrapEntry,
   cancelScrapSale,
+  confirmScrapSale,
+  recordScrapCash,
   classifyDrum,
+  classifyLot,
   correctDrumWeight,
   decideDrumAdjustment,
   withdrawDrumAdjustment,
@@ -69,11 +77,15 @@ import {
   voidAllocation,
   voidReceipt,
   type Actor,
+  type AdjustmentInput,
   type DrumHistoryLine,
   type DrumRow,
   type InUseLot,
   type SaleRow,
 } from "../drums";
+import { DRUM_GRN_SCREENS, weightScreens } from "./drum-tabs";
+import { CHEMICAL_SCRAP } from "../engines/returns";
+import { drumGolive, loadDrumCount, type CountLine } from "../drum-stock";
 
 /* ---------------------------------------------------------------------------
  * EMPTY DRUMS AND SCRAP — the ERP screens.
@@ -194,6 +206,7 @@ function drumCols(extra: ColSpec[] = []): ColSpec[] {
   return [
     { k: "drum", l: "Drum", t: "mono" },
     { k: "material", l: "Material", t: "b" },
+    { k: "type", l: "Drum type", t: "t" },
     ...extra,
     { k: "kg", l: "Actual empty", t: "n", u: " kg" },
     { k: "variance", l: "Variance", t: "n", u: " kg" },
@@ -211,7 +224,8 @@ function drumValues(d: DrumRow) {
   const v = tareVariance(d.actualKg, d.declaredTareKg);
   return {
     drum: drumLabel(d.drumNo),
-    material: d.material ?? (d.source === "opening" ? "Opening stock" : "—"),
+    material: d.material ?? (d.source === "opening" ? "Opening stock" : d.source === "purchase" ? "Bought empty" : "—"),
+    type: DRUM_TYPE_LABEL[d.drumType],
     supplier: d.supplier,
     lot: d.lotNo,
     kg: d.actualKg,
@@ -282,7 +296,7 @@ function drumRow(ctx: ErpContext, d: DrumRow, limits: { alertKg: number; alertPe
       ...(d.weightException ? [{ l: "Weight outside limits", v: d.weightException }] : []),
       ...(d.saleNo ? [{ l: "Sold on", v: scrapSaleLabel(d.saleNo) }] : []),
       ...(d.returnNo ? [{ l: "Returned on", v: drumReturnLabel(d.returnNo) }] : []),
-      { l: "How it was recorded", v: d.source === "scan" ? "Scanned on the factory phone" : d.source === "desk" ? "Entered in the ERP" : "Opening stock" },
+      { l: "How it was recorded", v: d.source === "scan" ? "Scanned on the factory phone" : d.source === "desk" ? "Entered in the ERP" : d.source === "consumption" ? "Counted from what was used" : d.source === "purchase" ? "Bought empty on a GRN" : "Opening stock" },
     ],
     actions,
     by: stampLine(d.by, d.recordedAt),
@@ -339,11 +353,28 @@ function inUseRows(lots: InUseLot[], record?: (l: InUseLot) => ActionSpec): List
 /** The Record empty a still-full drum offers: the entry form, its lot already filled in. */
 const recordEmpty = (form: FormSpec) => (l: InUseLot): ActionSpec => ({ id: "empty", l: "Record empty", primary: true, why: "", form: { ...form, init: { ...form.init, code: l.lotNo } } });
 
+/** ONE PERSON: somebody who approves corrections makes theirs as they save it; anybody else still asks. */
+async function adjust(ctx: ErpContext, a: AdjustmentInput): Promise<Result> {
+  const asked = await requestDrumAdjustment(actorOf(ctx), a);
+  if (!asked.ok || !can(ctx, "scrapApprove")) return asked;
+  const [mine] = await db
+    .select({ id: erpDrumAdjustments.id })
+    .from(erpDrumAdjustments)
+    .where(sql`${erpDrumAdjustments.requestedById} = ${ctx.user.id} and ${erpDrumAdjustments.status} = 'pending'`)
+    .orderBy(sql`${erpDrumAdjustments.requestedAt} desc`)
+    .limit(1);
+  if (!mine) return asked;
+  const done = await decideDrumAdjustment(actorOf(ctx), mine.id, true, "", { administrator: true });
+  /* Not applied (too few drums, say): leave nothing waiting for a second person who is not part of this. */
+  if (!done.ok) await withdrawDrumAdjustment(actorOf(ctx), mine.id, done.error);
+  return done;
+}
+
 const drumActions: ScreenModule["actions"] = {
   async owner(ctx, id, v) {
     const own = ownershipByLabel(v.ownership);
     if (!own) return fieldErr("ownership", "Choose who the drum belongs to.");
-    return requestDrumAdjustment(actorOf(ctx), { kind: "ownership", drumId: id, newOwnership: own, reason: v.reason ?? "" });
+    return adjust(ctx, { kind: "ownership", drumId: id, newOwnership: own, reason: v.reason ?? "" });
   },
   async weight(ctx, id, v) {
     if (!can(ctx, "scrapApprove")) return refused("scrapApprove");
@@ -361,6 +392,12 @@ const drumActions: ScreenModule["actions"] = {
     if (!own) return fieldErr("ownership", "Choose who the drum belongs to.");
     return classifyDrum(actorOf(ctx), id, own, v.note ?? "");
   },
+  async classifyLot(ctx, id, v) {
+    if (!can(ctx, "scrapSale") && !can(ctx, "scrapApprove")) return refused("scrapSale");
+    const own = ownershipByLabel(v.ownership);
+    if (!own) return fieldErr("ownership", "Choose who the drums belong to.");
+    return classifyLot(actorOf(ctx), id.split(":")[1] ?? "", own, v.note ?? "");
+  },
   /** Test 7: a returnable drum is never sold, whatever button was pressed. */
   async sellReturnable() {
     return err(RETURNABLE_NOT_FOR_SALE, "rule_violation");
@@ -370,26 +407,41 @@ const drumActions: ScreenModule["actions"] = {
 /* ============================================================ selling scrap */
 
 const REF_KIND = { invoice: "External invoice", challan: "Challan / other genuine reference", none: "No external invoice" } as const;
-const refKindByLabel = (l: string | undefined) => (Object.entries(REF_KIND).find(([, v]) => v === l)?.[0] ?? null) as keyof typeof REF_KIND | null;
+/* Once the drums are counted a sale names one of these two, and nothing else. */
+const DOC_KIND = { invoice: "Tally Bill", challan: "Delivery Challan" } as const;
+const refKindByLabel = (l: string | undefined) => ([...Object.entries(REF_KIND), ...Object.entries(DOC_KIND)].find(([, v]) => v === l)?.[0] ?? null) as keyof typeof REF_KIND | null;
+const SAVE_CONFIRM = "Confirm the sale";
+const SAVE_DRAFT = "Draft — document to follow";
+
+/** What New Scrap Sale offers. Chemical Scrap is not here once counted: it is sold from Scrap stock. */
+async function saleCategories(live: boolean): Promise<string[]> {
+  const refs = await refValues("scrapCategory");
+  if (!live) return [DRUM_CATEGORY, ...refs.filter((c) => !isDrumCategory(c))];
+  const custom = refs.filter((c) => !isDrumCategory(c) && c !== CHEMICAL_SCRAP && !WEIGHT_SCRAP.includes(c));
+  return [DRUM_CATEGORY, PLASTIC_DRUM_CATEGORY, ...WEIGHT_SCRAP, ...custom];
+}
 
 async function buyerOptions(): Promise<{ id: string; name: string }[]> {
   return db.select({ id: erpScrapBuyers.id, name: erpScrapBuyers.name }).from(erpScrapBuyers).where(eq(erpScrapBuyers.active, true)).orderBy(asc(erpScrapBuyers.name));
 }
 
-async function saleForm(ctx: ErpContext): Promise<FormSpec> {
-  const [buyers, cats, gds, have] = await Promise.all([buyerOptions(), refValues("scrapCategory"), godownOptions(ctx, { lost: false }), availableDrums()]);
+async function saleForm(ctx: ErpContext, only?: string): Promise<FormSpec> {
+  const live = !!(await drumGolive());
+  const [buyers, all, gds, have] = await Promise.all([buyerOptions(), only ? Promise.resolve([only]) : saleCategories(live), godownOptions(ctx, { lost: false }), availableDrums()]);
+  const cats = all.filter((c) => !isDrumCategory(c));
+  const drumCats = all.filter(isDrumCategory);
   return {
     screen: "scrapSales",
     id: "new",
     title: "New scrap sale",
     sub: `Enter how many were sold — empty drums are allocated oldest first (${have} Mahek-owned empty drum${have === 1 ? "" : "s"} available). Drums that go back to a supplier are never offered.`,
     submit: "Save sale",
-    init: { date: today(), category: "", quantity: "", refKind: REF_KIND.invoice, unit: "Kg" },
+    init: { date: today(), category: "", quantity: "", refKind: live ? DOC_KIND.invoice : REF_KIND.invoice, unit: "Kg", ...(live ? { saveAs: SAVE_CONFIRM } : {}) },
     header: [
       { k: "date", l: "Sale date", t: "date", req: true, sec: "Sale" },
       { k: "buyer", l: "Scrap buyer", t: "select", req: true, opts: buyers.map((b) => b.name), hint: buyers.length ? undefined : "Add the buyer on Scrap buyers first." },
-      { k: "category", l: "Scrap category", t: "select", req: true, opts: [DRUM_CATEGORY, ...cats] },
-      { k: "godown", l: "From godown (optional)", t: "select", opts: gds.map((g) => g.name), hint: "Empty it to take drums or scrap from any godown." },
+      { k: "category", l: "Scrap category", t: "select", req: true, opts: all },
+      { k: "godown", l: live ? "From godown" : "From godown (optional)", t: "select", req: live, opts: gds.map((g) => g.name), hint: live ? "Stock is checked and taken at this godown." : "Empty it to take drums or scrap from any godown." },
       {
         k: "quantity",
         l: "Quantity sold",
@@ -400,15 +452,25 @@ async function saleForm(ctx: ErpContext): Promise<FormSpec> {
         qtyUnit: {
           by: ["category", "unit"],
           map: Object.fromEntries([
-            ...["", "Kg", "Pcs"].map((u) => [`${DRUM_CATEGORY}|${u}`, "drums"]),
+            ...drumCats.flatMap((d) => ["", "Kg", "Pcs"].map((u) => [`${d}|${u}`, "drums"])),
             ...cats.flatMap((c) => [[`${c}|Kg`, "Kg"], [`${c}|Pcs`, "Pcs"]]),
           ]),
         },
       },
       { k: "unit", l: "Unit", t: "select", opts: ["Kg", "Pcs"], when: { k: "category", in: cats } },
       { k: "rate", l: "Rate (₹ per drum, kg or piece)", t: "num", req: true, min: 0 },
-      { k: "refKind", l: "Invoice / external reference", t: "select", req: true, sec: "Invoice and payment", opts: Object.values(REF_KIND), hint: "A sale with no external invoice is recorded by its own sale number. No invoice number is made up for it." },
-      { k: "externalRef", l: "Invoice / external reference no.", t: "text", when: { k: "refKind", in: [REF_KIND.invoice, REF_KIND.challan] }, reqWhen: { k: "refKind", in: [REF_KIND.invoice, REF_KIND.challan] } },
+      { k: "total", l: "Total amount", t: "derived", calc: "scrap.total" },
+      ...(live
+        ? ([
+            { k: "saveAs", l: "Save as", t: "select", req: true, sec: "Bill or challan", opts: [SAVE_CONFIRM, SAVE_DRAFT], hint: "A draft moves no stock and creates nothing owed until it is confirmed." },
+            { k: "refKind", l: "Document", t: "select", req: true, opts: Object.values(DOC_KIND), when: { k: "saveAs", eq: SAVE_CONFIRM } },
+            { k: "externalRef", l: "Bill / challan number", t: "text", when: { k: "saveAs", eq: SAVE_CONFIRM }, reqWhen: { k: "saveAs", eq: SAVE_CONFIRM } },
+            { k: "refDate", l: "Bill / challan date", t: "date", when: { k: "saveAs", eq: SAVE_CONFIRM }, reqWhen: { k: "saveAs", eq: SAVE_CONFIRM } },
+          ] as FieldSpec[])
+        : ([
+            { k: "refKind", l: "Invoice / external reference", t: "select", req: true, sec: "Invoice and payment", opts: Object.values(REF_KIND), hint: "A sale with no external invoice is recorded by its own sale number. No invoice number is made up for it." },
+            { k: "externalRef", l: "Invoice / external reference no.", t: "text", when: { k: "refKind", in: [REF_KIND.invoice, REF_KIND.challan] }, reqWhen: { k: "refKind", in: [REF_KIND.invoice, REF_KIND.challan] } },
+          ] as FieldSpec[])),
       { k: "dueDate", l: "Payment due by (optional)", t: "date" },
       { k: "remark", l: "Remarks", t: "area", mic: true },
     ],
@@ -424,20 +486,23 @@ function oneDrumSale(base: FormSpec, d: DrumRow): FormSpec {
     recordId: d.id,
     title: `Sell ${drumLabel(d.drumNo)} as scrap`,
     sub: "This one drum is sold. Its GRN, supplier and lot stay linked to the sale.",
-    init: { ...base.init, category: DRUM_CATEGORY, quantity: "1" },
+    /* The drum's own type, where the form offers both. */
+    init: { ...base.init, category: d.drumType === "plastic" && base.header.find((f) => f.k === "category")?.opts?.includes(PLASTIC_DRUM_CATEGORY) ? PLASTIC_DRUM_CATEGORY : DRUM_CATEGORY, quantity: "1" },
     header: base.header.map((f) => (f.k === "category" || f.k === "quantity" ? { ...f, readOnly: true } : f)),
   };
 }
 
-async function saveSale(ctx: ErpContext, h: Record<string, string>, drumId?: string): Promise<Result> {
+async function saveSale(ctx: ErpContext, h: Record<string, string>, drumId?: string, only?: string): Promise<Result> {
   if (!can(ctx, "scrapSale")) return refused("scrapSale");
   const buyers = await buyerOptions();
   const buyer = buyers.find((b) => b.name === h.buyer);
   if (!buyer) return fieldErr("buyer", "Choose the scrap buyer.");
-  const category = drumId ? DRUM_CATEGORY : (text(h.category) ?? "");
-  const cats = await refValues("scrapCategory");
-  if (category !== DRUM_CATEGORY && !cats.includes(category)) return fieldErr("category", "Choose a scrap category.");
-  const kind = refKindByLabel(h.refKind);
+  const live = !!(await drumGolive());
+  const category = text(h.category) ?? (drumId ? DRUM_CATEGORY : "");
+  if (!(only ? [only] : await saleCategories(live)).includes(category)) return fieldErr("category", category === CHEMICAL_SCRAP ? "Chemical scrap is sold from Scrap stock, not here." : "Choose a scrap category.");
+  if (live && !text(h.godown)) return fieldErr("godown", "Choose the godown.");
+  const draft = live && h.saveAs === SAVE_DRAFT;
+  const kind = draft ? "none" : refKindByLabel(h.refKind);
   if (!kind) return fieldErr("refKind", "Say whether an external invoice was issued.");
   const ratePaise = paise(h.rate);
   if (ratePaise == null) return fieldErr("rate", "Enter the rate.");
@@ -447,10 +512,12 @@ async function saveSale(ctx: ErpContext, h: Record<string, string>, drumId?: str
     buyerId: buyer.id,
     category,
     quantity: drumId ? 1 : (num(h.quantity) ?? 0),
-    unit: category === DRUM_CATEGORY ? "Pcs" : h.unit === "Pcs" ? "Pcs" : "Kg",
+    unit: isDrumCategory(category) ? "Pcs" : h.unit === "Pcs" ? "Pcs" : "Kg",
     ratePaise,
     refKind: kind,
     externalRef: kind === "none" ? null : text(h.externalRef),
+    refDate: kind === "none" ? null : text(h.refDate),
+    draft,
     dueDate: text(h.dueDate),
     remark: text(h.remark),
     godownId,
@@ -460,7 +527,7 @@ async function saveSale(ctx: ErpContext, h: Record<string, string>, drumId?: str
 }
 
 /** Why a sale's Edit is locked, or "" — the row and the loader say the same. */
-const saleEditWhy = (ctx: ErpContext, s: SaleRow) => (s.status !== "confirmed" ? "The sale is cancelled" : why(ctx, "scrapSale"));
+const saleEditWhy = (ctx: ErpContext, s: SaleRow) => (s.status === "draft" ? "Confirm or cancel the draft" : s.status !== "confirmed" ? "The sale is cancelled" : why(ctx, "scrapSale"));
 
 /**
  * Edit opens the sale's own form, filled in. Category, unit and godown decide
@@ -470,7 +537,7 @@ const saleEditWhy = (ctx: ErpContext, s: SaleRow) => (s.status !== "confirmed" ?
 async function saleEditForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
   const s = (await saleRows()).find((x) => x.id === id);
   if (!s || s.status !== "confirmed") return null;
-  const base = await saleForm(ctx);
+  const base = await saleForm(ctx, s.category === CHEMICAL_SCRAP ? CHEMICAL_SCRAP : undefined);
   const matched = s.matchedPaise > 0;
   const fixed = new Set(["category", "unit", "godown", ...(matched ? ["buyer", "quantity", "rate"] : [])]);
   return {
@@ -480,7 +547,7 @@ async function saleEditForm(ctx: ErpContext, id: string): Promise<FormSpec | nul
     title: `Edit ${scrapSaleLabel(s.saleNo)}`,
     sub: matched
       ? `${inr(s.matchedPaise)} is matched to it, so the buyer, quantity and rate stay until the accountant undoes the match. Category and godown decide the stock it drew — to change those, cancel it and sell again.`
-      : s.category === DRUM_CATEGORY
+      : isDrumCategory(s.category)
         ? "More drums are allocated oldest first; fewer puts the most recently recorded back in stock. Category and godown stay — to change those, cancel it and sell again."
         : "Category, unit and godown decide the stock it drew and stay — to change those, cancel it and sell again.",
     submit: "Save changes",
@@ -492,12 +559,16 @@ async function saleEditForm(ctx: ErpContext, id: string): Promise<FormSpec | nul
       quantity: String(s.quantity),
       unit: s.unit,
       rate: rupeesField(s.ratePaise),
-      refKind: REF_KIND[s.refKind as keyof typeof REF_KIND] ?? REF_KIND.invoice,
+      /* A sale from before the count may name neither; the form then asks. */
+      refKind: base.header.find((f) => f.k === "refKind")?.opts?.includes(DOC_KIND.invoice) ? (s.refKind === "none" ? "" : DOC_KIND[s.refKind as keyof typeof DOC_KIND]) : (REF_KIND[s.refKind as keyof typeof REF_KIND] ?? REF_KIND.invoice),
+      refDate: s.refDate ?? "",
       externalRef: s.externalRef ?? "",
       dueDate: s.dueDate ?? "",
       remark: s.remark ?? "",
     },
-    header: base.header.map((f) => {
+    header: base.header.filter((f) => f.k !== "saveAs").map((f0) => {
+      /* Editing a confirmed sale: its document is always asked. */
+      const f: FieldSpec = f0.when && "k" in f0.when && f0.when.k === "saveAs" ? { ...f0, when: undefined, reqWhen: undefined, req: true } : f0;
       /* A retired buyer is still this sale's buyer. */
       const g = f.k === "buyer" && f.opts && !f.opts.includes(s.buyer) ? { ...f, opts: [s.buyer, ...f.opts] } : f;
       return fixed.has(f.k) ? { ...g, readOnly: true } : g;
@@ -524,6 +595,7 @@ async function saveSaleEdit(ctx: ErpContext, h: Record<string, string>, _l: unkn
     ratePaise,
     refKind: kind,
     externalRef: kind === "none" ? null : text(h.externalRef),
+    refDate: text(h.refDate),
     dueDate: text(h.dueDate),
     remark: text(h.remark),
   });
@@ -666,79 +738,28 @@ const drumReview: ScreenModule = {
           row.v.reason = d.reviewReason;
           return row;
         }),
-        ...inUseRows(inUse.filter((l) => l.ownership == null), recordEmpty(form)),
+        ...inUseRows(inUse.filter((l) => l.ownership == null), recordEmpty(form)).map((row) => ({
+          ...row,
+          actions: [
+            ...(row.actions ?? []),
+            {
+              id: "classifyLot",
+              l: "Set GRN's owner",
+              why: w,
+              prompt: {
+                title: "Whose are this GRN's drums?",
+                sub: "Decided once for the whole GRN, from the purchase terms or the supplier.",
+                submit: "Save",
+                fields: [{ k: "ownership", l: "They belong to", t: "select" as const, req: true, opts: [OWNERSHIP_LABEL.mahek, OWNERSHIP_LABEL.returnable] }, { k: "note", l: "How you know", t: "area" as const, req: true }],
+              },
+            },
+          ],
+        })),
       ],
     };
   },
   forms: { empty: saveEmpty },
   actions: drumActions,
-};
-
-const drumVariance: ScreenModule = {
-  key: "drumVariance",
-  async load() {
-    const [all, limits] = await Promise.all([drumRows(), varianceLimits()]);
-    const rows = all.filter((d) => d.actualKg != null && d.status !== "cancelled");
-    const cols: ColSpec[] = [
-      { k: "drum", l: "Drum", t: "mono" },
-      { k: "supplier", l: "Supplier", t: "b" },
-      { k: "material", l: "Material", t: "t" },
-      { k: "grn", l: "GRN (PR)", t: "mono" },
-      { k: "lot", l: "Lot", t: "mono" },
-      { k: "declared", l: "Declared tare", t: "n", u: " kg" },
-      { k: "kg", l: "Actual empty", t: "n", u: " kg" },
-      { k: "variance", l: "Variance", t: "n", u: " kg" },
-      { k: "pct", l: "Variance %", t: "n", u: "%" },
-      { k: "verdict", l: "Verdict", t: "s" },
-      { k: "emptied", l: "Emptied", t: "d" },
-    ];
-    return {
-      spec: {
-        screen: "drumVariance",
-        cols,
-        hidden: [],
-        groups: ["supplier", "material", "grn", "lot"],
-        agg: { k: "variance", l: "kg average variance", t: "avg" },
-        chips: "verdict",
-        stats: [
-          { l: "Weighed drums" },
-          { l: "Suppliers", kind: "distinct", k: "supplier" },
-          { l: "Average variance", kind: "avg", k: "variance", missing: "with no declared tare" },
-          { l: "Above limit", where: { k: "verdict", in: ["Above limit"] }, tone: "danger" },
-          { l: "No declared tare", where: { k: "verdict", in: ["No declared tare"] }, tone: "warn" },
-        ],
-        filters: ["supplier", "material", "variance", "pct"],
-        readOnly: true,
-        download: true,
-        sortDefault: ["variance", -1],
-        noDataLine: "No weighed empty drums yet.",
-      },
-      rows: rows.map((d) => {
-        const v = tareVariance(d.actualKg, d.declaredTareKg);
-        const high = varianceIsHigh(v, limits);
-        return {
-          id: d.id,
-          v: {
-            drum: drumLabel(d.drumNo),
-            supplier: d.supplier,
-            material: d.material,
-            grn: d.prNumber == null ? null : `PR ${d.prNumber}`,
-            lot: d.lotNo,
-            declared: d.declaredTareKg,
-            kg: d.actualKg,
-            variance: v?.kg ?? null,
-            pct: v?.pct ?? null,
-            verdict: !v ? "No declared tare" : high ? "Above limit" : "Within limit",
-            emptied: d.emptiedOn,
-          },
-          flags: high ? ["drumVariance"] : [],
-          title: `${drumLabel(d.drumNo)} · ${d.supplier ?? ""}`,
-          header: v ? `${signedKg(v.kg)} against ${kgText(d.declaredTareKg)} declared` : "The GRN declared no empty-drum weight",
-          fields: [{ l: "Limits", v: `${limits.alertKg} kg or ${limits.alertPercent}% either way` }],
-        };
-      }),
-    };
-  },
 };
 
 const drumRegister: ScreenModule = {
@@ -767,13 +788,21 @@ const drumRegister: ScreenModule = {
         download: true,
         noDataLine: "No drums recorded empty yet.",
       },
-      rows: [...all.map((d) => drumRow(ctx, d, limits, hist)), ...inUseRows(lots)],
+      rows: [...all.filter((d) => d.status !== "weighed").map((d) => drumRow(ctx, d, limits, hist)), ...inUseRows(lots)],
     };
   },
   actions: drumActions,
 };
 
 /* ------------------------------------------------------------ corrections */
+
+const GOLIVE_KIND = "Go-live drum count (once)";
+const COUNT_FIELDS = [
+  { k: "plastic", type: "plastic", mahek: true },
+  { k: "ms", type: "ms", mahek: true },
+  { k: "supPlastic", type: "plastic", mahek: false },
+  { k: "supMs", type: "ms", mahek: false },
+] as const;
 
 const ADJ_KIND = { opening: "Opening stock (drums already here)", write_off: "Write off (drums gone or damaged)", ownership: "Change of owner" } as const;
 
@@ -800,19 +829,33 @@ const drumAdjustments: ScreenModule = {
     const drumNos = new Map(
       ((await db.execute(sql`select id, drum_no as n from erp_empty_drums where id in (select drum_id from erp_drum_adjustments where drum_id is not null)`)) as unknown as { id: string; n: number }[]).map((r) => [r.id, Number(r.n)]),
     );
+    const approver = can(ctx, "scrapApprove");
+    const counting = approver && !(await drumGolive());
+    const isCorrection = { k: "kind", in: [ADJ_KIND.opening, ADJ_KIND.write_off] };
+    const isCount = { k: "kind", eq: GOLIVE_KIND };
     const form: FormSpec = {
       screen: "drumAdjustments",
       id: "new",
-      title: "Ask for a drum correction",
-      sub: "Opening stock or a write-off. Somebody else approves it before any drum moves.",
-      submit: "Ask for approval",
+      title: approver ? "Drum correction" : "Ask for a drum correction",
+      sub: approver ? "Opening stock or a write-off. It is made when you save, with your name and reason." : "Opening stock or a write-off. Somebody who approves drum corrections applies it.",
+      submit: approver ? "Save" : "Ask for approval",
       header: [
-        { k: "kind", l: "What", t: "select", req: true, opts: [ADJ_KIND.opening, ADJ_KIND.write_off] },
-        { k: "ownership", l: "Whose drums", t: "select", req: true, opts: [OWNERSHIP_LABEL.mahek, OWNERSHIP_LABEL.returnable] },
+        { k: "kind", l: "What", t: "select", req: true, opts: [...(counting ? [GOLIVE_KIND] : []), ADJ_KIND.opening, ADJ_KIND.write_off] },
+        ...(counting
+          ? ([
+              { k: "countedOn", l: "Counted on", t: "date", req: true, when: isCount, hint: "Load it the day you count. From then on, empty drums are worked out from what is used." },
+              { k: "plastic", l: "Mahek · empty plastic drums", t: "num", min: 0, when: isCount },
+              { k: "ms", l: "Mahek · empty MS drums", t: "num", min: 0, when: isCount },
+              { k: "countSupplier", l: "Supplier still owed empty drums (optional)", t: "select", opts: sups.map((s) => s.name), when: isCount },
+              { k: "supPlastic", l: "Their empty plastic drums", t: "num", min: 0, when: isCount },
+              { k: "supMs", l: "Their empty MS drums", t: "num", min: 0, when: isCount },
+            ] as FieldSpec[])
+          : []),
+        { k: "ownership", l: "Whose drums", t: "select", req: true, when: isCorrection, opts: [OWNERSHIP_LABEL.mahek, OWNERSHIP_LABEL.returnable] },
         { k: "supplier", l: "Supplier they belong to", t: "select", opts: sups.map((s) => s.name), when: { k: "ownership", eq: OWNERSHIP_LABEL.returnable }, reqWhen: { k: "ownership", eq: OWNERSHIP_LABEL.returnable } },
-        { k: "godown", l: "Godown", t: "select", opts: gds.map((g) => g.name), reqWhen: { k: "kind", eq: ADJ_KIND.opening }, hint: "For a write-off, empty takes the oldest drums anywhere." },
-        { k: "quantity", l: "How many drums", t: "num", req: true, min: 1, qtyUnit: { base: "drums" } },
-        reasonField("Why"),
+        { k: "godown", l: "Godown", t: "select", opts: gds.map((g) => g.name), reqWhen: { k: "kind", in: [ADJ_KIND.opening, GOLIVE_KIND] }, hint: "For a write-off, empty takes the oldest drums anywhere." },
+        { k: "quantity", l: "How many drums", t: "num", req: true, min: 1, when: isCorrection, qtyUnit: { base: "drums" } },
+        { ...reasonField("Why"), req: false, reqWhen: isCorrection },
       ],
     };
     return {
@@ -877,13 +920,32 @@ const drumAdjustments: ScreenModule = {
   },
   forms: {
     async new(ctx, h) {
+      if (h.kind === GOLIVE_KIND) {
+        if (!can(ctx, "scrapApprove")) return refused("scrapApprove");
+        const godownId = await godownIdByName(text(h.godown));
+        if (!godownId) return fieldErr("godown", "Choose the godown counted.");
+        const countedOn = text(h.countedOn);
+        if (!countedOn || countedOn > today()) return fieldErr("countedOn", "Enter the day the drums were counted.");
+        const sup = text(h.countSupplier) ? (await supplierNames()).find((s) => s.name === h.countSupplier) : null;
+        const lines: CountLine[] = [];
+        for (const f of COUNT_FIELDS) {
+          const count = num(h[f.k]) ?? 0;
+          if (count < 0) return fieldErr(f.k, "A count cannot be below 0.");
+          if (!f.mahek && count > 0 && !sup) return fieldErr("countSupplier", "Choose whose drums these are.");
+          lines.push({ supplierId: f.mahek ? null : (sup?.id ?? null), type: f.type, count });
+        }
+        const r = await loadDrumCount(ctx.user.id, { countedOn, godownId, lines });
+        if ("error" in r) return err(r.error, "rule_violation");
+        await erpAudit(ctx, "erp.drum.golive", "erp_drum_golive", "golive", null, { countedOn, lines: lines.filter((l) => l.count), ...r });
+        return okVoid(`${r.loaded} drums loaded${r.replaced ? ` · ${r.replaced} earlier records replaced by the count` : ""}`);
+      }
       const kind = h.kind === ADJ_KIND.opening ? "opening" : h.kind === ADJ_KIND.write_off ? "write_off" : null;
       if (!kind) return fieldErr("kind", "Choose what this is.");
       const own = ownershipByLabel(h.ownership);
       if (!own) return fieldErr("ownership", "Choose whose drums.");
       const sup = (await supplierNames()).find((s) => s.name === h.supplier);
       const qty = int(h.quantity);
-      return requestDrumAdjustment(actorOf(ctx), { kind, ownership: own, supplierId: sup?.id ?? null, godownId: await godownIdByName(text(h.godown)), quantity: qty ?? 0, reason: h.reason ?? "" });
+      return adjust(ctx, { kind, ownership: own, supplierId: sup?.id ?? null, godownId: await godownIdByName(text(h.godown)), quantity: qty ?? 0, reason: h.reason ?? "" });
     },
   },
   actions: {
@@ -901,14 +963,14 @@ const drumAdjustments: ScreenModule = {
 
 /* ------------------------------------------------------------ vendor returns */
 
-type SupplierDrums = { id: string; name: string; pending: number; oldest: string | null; buckets: Record<string, number>; returned: number; inUse: number };
+type SupplierDrums = { id: string; name: string; pending: number; oldest: string | null; buckets: Record<string, number>; returned: number; inUse: number; lent: number; repaid: number };
 
 async function pendingBySupplier(): Promise<SupplierDrums[]> {
   const day = today();
   const [all, lots] = await Promise.all([drumRows(), returnableInUse()]);
-  const drums = all.filter((d) => d.supplierId && (d.status === "returnable" || d.status === "returned"));
+  const drums = all.filter((d) => d.supplierId && !d.lentTo && (d.status === "returnable" || d.status === "returned"));
   const sups = new Map<string, SupplierDrums>();
-  const blank = (id: string, name: string): SupplierDrums => ({ id, name, pending: 0, oldest: null, buckets: Object.fromEntries(RETURN_BUCKETS.map((b) => [b, 0])), returned: 0, inUse: 0 });
+  const blank = (id: string, name: string): SupplierDrums => ({ id, name, pending: 0, oldest: null, buckets: Object.fromEntries(RETURN_BUCKETS.map((b) => [b, 0])), returned: 0, inUse: 0, lent: 0, repaid: 0 });
   /* Still full in the factory: owed back once emptied, but not returnable yet. */
   for (const l of lots) {
     const s = sups.get(l.supplierId) ?? blank(l.supplierId, l.supplier);
@@ -926,22 +988,40 @@ async function pendingBySupplier(): Promise<SupplierDrums[]> {
     }
     sups.set(s.id, s);
   }
+  /* Mahek drums this supplier holds or was repaid for: what is still owed to Mahek. */
+  const names = new Map((await supplierNames()).map((s) => [s.id, s.name]));
+  for (const d of all) {
+    const to = d.lentTo ?? d.reclaimedFrom;
+    if (!to || d.status === "cancelled") continue;
+    const s = sups.get(to) ?? blank(to, names.get(to) ?? "");
+    s.lent += d.lentTo ? 1 : -1;
+    if (d.reclaimedFrom) s.repaid++;
+    sups.set(to, s);
+  }
   return [...sups.values()];
 }
 
 async function returnForm(ctx: ErpContext, supplier?: string): Promise<FormSpec> {
-  const pend = (await pendingBySupplier()).filter((s) => s.pending > 0);
+  const [all, live, gds] = await Promise.all([pendingBySupplier(), drumGolive(), godownOptions(ctx, { lost: false })]);
+  /* Once counted, Mahek's own can cover a supplier's excess, so any supplier who sends drums can be picked. */
+  const pend = all.filter((s) => s.pending > 0 || (live && (s.inUse > 0 || s.returned > 0 || s.lent > 0)));
   return {
     screen: "drumReturns",
     id: "new",
     title: "Returnable drum outward",
-    sub: "How many drums went back. The oldest waiting drums are taken first.",
+    sub: live ? "How many drums went back. The supplier's oldest empties are taken first; any more come from Mahek's own of the type and godown chosen." : "How many drums went back. The oldest waiting drums are taken first.",
     submit: "Save outward",
-    init: { date: today(), supplier: supplier ?? "" },
+    init: { date: today(), supplier: supplier ?? "", drumType: "", godown: ctx.workingGodown?.name ?? "" },
     header: [
       { k: "supplier", l: "Supplier", t: "select", req: true, opts: pend.map((s) => s.name), hint: pend.length ? pend.map((s) => `${s.name}: ${s.pending} waiting`).join(" · ") : "No supplier has drums waiting to be returned." },
       { k: "date", l: "Return date", t: "date", req: true },
       { k: "quantity", l: "Drums returned", t: "num", req: true, min: 1, qtyUnit: { base: "drums" } },
+      ...(live
+        ? ([
+            { k: "drumType", l: "Drum type", t: "select", opts: [DRUM_TYPE_LABEL.plastic, DRUM_TYPE_LABEL.ms], hint: "Needed when more go back than the supplier has empty." },
+            { k: "godown", l: "From godown", t: "select", opts: gds.map((g) => g.name) },
+          ] as FieldSpec[])
+        : []),
       { k: "challan", l: "Challan / return reference no.", t: "text" },
       { k: "remark", l: "Remarks", t: "area", mic: true },
     ],
@@ -952,7 +1032,7 @@ async function saveReturn(ctx: ErpContext, h: Record<string, string>): Promise<R
   if (!can(ctx, "scrapSale")) return refused("scrapSale");
   const sup = (await supplierNames()).find((s) => s.name === h.supplier);
   if (!sup) return fieldErr("supplier", "Choose the supplier.");
-  const r = await returnDrums(actorOf(ctx), { supplierId: sup.id, date: text(h.date) ?? today(), quantity: int(h.quantity) ?? 0, challanRef: text(h.challan), remark: text(h.remark) });
+  const r = await returnDrums(actorOf(ctx), { supplierId: sup.id, date: text(h.date) ?? today(), quantity: int(h.quantity) ?? 0, challanRef: text(h.challan), remark: text(h.remark), drumType: drumTypeByLabel(text(h.drumType)), godownId: await godownIdByName(text(h.godown)) });
   return r.ok ? okVoid(r.message) : r;
 }
 
@@ -1031,7 +1111,7 @@ const drumReturns: ScreenModule = {
             kind: "scrap",
             data: {
               figures: [{ l: "Drums", v: String(r.quantity) }],
-              sections: [{ title: "Drums allocated (oldest first)", empty: "None — the outward is cancelled.", lines: mine.map((d) => ({ text: `${drumLabel(d.drumNo)} · ${d.material ?? ""}`, sub: `${d.lotNo ?? ""} · PR ${d.prNumber ?? "—"} · emptied ${fd(d.emptiedOn)}` })) }],
+              sections: [{ title: "Drums allocated (oldest first)", empty: "None — the outward is cancelled.", lines: mine.map((d) => ({ text: `${drumLabel(d.drumNo)} · ${d.lentTo ? "Mahek's own" : (d.material ?? "")}`, sub: `${d.lotNo ?? ""} · PR ${d.prNumber ?? "—"} · emptied ${fd(d.emptiedOn)}` })) }],
               note: "Allocated by the system, oldest first, for traceability — not a record that each drum was checked at the gate.",
             } satisfies ScrapPanel,
           },
@@ -1057,10 +1137,50 @@ const drumReturns: ScreenModule = {
   },
 };
 
+/** A supplier's running account of drums: what was counted, what each GRN brought, what went back. */
+async function supplierStatements(balances: SupplierDrums[]): Promise<Map<string, ScrapPanel>> {
+  const from = (await getConfig())["erp.drums.inUseFrom"];
+  const entries = (await db.execute(sql`
+    select supplier_id as "supplierId", coalesce(min(recorded_at), now())::date::text as on, 0 as ord, 'Opening count' as what, count(*)::int as n
+      from erp_empty_drums where source = 'opening' and supplier_id is not null and status <> 'cancelled' group by supplier_id
+    union all
+    select p.supplier_id, coalesce(i.received_date, p.purchase_date)::text, 1, 'PR ' || p.pr_number || ' · lot ' || p.lot_no || ' received',
+           (coalesce(p.drums, i.drums) - coalesce((select b.emptied from erp_drum_lot_baselines b where b.purchase_id = p.id), 0))::int
+      from erp_purchases p join erp_suppliers s on s.id = p.supplier_id left join erp_inward i on i.id = p.inward_id
+     where coalesce(p.drum_ownership, i.drum_ownership, s.drum_ownership) = 'returnable' and coalesce(p.drums, i.drums, 0) > 0
+       and (coalesce(i.received_date, p.purchase_date) >= ${from}::date or exists (select 1 from erp_empty_drums d where d.purchase_id = p.id))
+    union all
+    select supplier_id, return_date::text, 2, 'RET-' || return_no || ' returned' || coalesce(' · ' || challan_ref, ''), -quantity
+      from erp_drum_returns where status = 'confirmed'
+    order by 1, 2, 3`)) as unknown as { supplierId: string; on: string; what: string; n: number }[];
+  return new Map(
+    balances.map((s) => {
+      const mine = Array.from(entries).filter((e) => e.supplierId === s.id && Number(e.n) !== 0);
+      const opening = mine.filter((e) => e.what === "Opening count").reduce((t, e) => t + Number(e.n), 0);
+      const closing = s.pending + s.inUse - s.lent;
+      let bal = 0;
+      const lines = mine.map((e) => {
+        bal += Number(e.n);
+        return { text: `${Number(e.n) > 0 ? "+" : ""}${e.n} · ${e.what}`, sub: `${fd(e.on)} · balance ${bal}`, tone: Number(e.n) < 0 ? ("success" as const) : undefined };
+      });
+      if (closing !== bal) lines.push({ text: `${closing - bal > 0 ? "+" : ""}${closing - bal} · Corrections and write-offs`, sub: `balance ${closing}`, tone: undefined });
+      return [
+        s.id,
+        {
+          figures: [{ l: "Opening balance", v: String(opening) }, { l: "Closing balance", v: String(closing) }, { l: "Ready to return", v: String(s.pending) }],
+          sections: [{ title: "Receipts and returns", empty: "Nothing yet.", lines }],
+          note: closing < 0 ? "Below zero: more has been returned than received. It is set against what arrives next." : undefined,
+        } satisfies ScrapPanel,
+      ];
+    }),
+  );
+}
+
 const drumPending: ScreenModule = {
   key: "drumPending",
   async load(ctx) {
     const sups = await pendingBySupplier();
+    const statements = await supplierStatements(sups);
     return {
       spec: {
         screen: "drumPending",
@@ -1070,7 +1190,10 @@ const drumPending: ScreenModule = {
           { k: "inUse", l: "In use, not yet emptied", t: "n" },
           { k: "oldest", l: "Oldest waiting since", t: "d" },
           ...RETURN_BUCKETS.map((b, i) => ({ k: `b${i}`, l: b, t: "n" as const })),
+          { k: "received", l: "Received", t: "n" },
           { k: "returned", l: "Returned so far", t: "n" },
+          { k: "lent", l: "Owed to Mahek", t: "n" },
+          { k: "balance", l: "Balance", t: "n" },
         ],
         hidden: [],
         agg: { k: "pending", l: "waiting" },
@@ -1090,8 +1213,9 @@ const drumPending: ScreenModule = {
       rows: await Promise.all(
         sups.map(async (s) => ({
           id: s.id,
-          v: { supplier: s.name, pending: s.pending, inUse: s.inUse, oldest: s.oldest, ...Object.fromEntries(RETURN_BUCKETS.map((b, i) => [`b${i}`, s.buckets[b]])), returned: s.returned },
+          v: { supplier: s.name, pending: s.pending, inUse: s.inUse, oldest: s.oldest, ...Object.fromEntries(RETURN_BUCKETS.map((b, i) => [`b${i}`, s.buckets[b]])), received: s.pending + s.inUse + s.returned + s.repaid, returned: s.returned + s.repaid + s.lent, lent: s.lent, balance: s.pending + s.inUse - s.lent },
           flags: s.buckets["90+ days"] > 0 ? ["late"] : [],
+          panel: { kind: "scrap" as const, data: statements.get(s.id)! },
           title: `${s.name} · ${s.pending} drums waiting${s.inUse ? ` · ${s.inUse} still in use` : ""}`,
           actions: [{ id: "return", l: "Return drums", primary: true, why: s.pending ? why(ctx, "scrapSale") : s.inUse ? "Its drums are still in use. Record them empty first" : "Nothing waiting", form: await returnForm(ctx, s.name) }],
         })),
@@ -1138,6 +1262,7 @@ const saleCols: ColSpec[] = [
   { k: "state", l: "Payment", t: "s" },
   { k: "date", l: "Date", t: "d" },
   { k: "category", l: "Category", t: "t" },
+  { k: "godown", l: "Godown", t: "t" },
   { k: "qty", l: "Quantity", t: "n" },
   { k: "received", l: "Received", t: "m" },
   { k: "rate", l: "Rate", t: "m" },
@@ -1151,12 +1276,13 @@ function saleValues(s: SaleRow) {
     date: s.date,
     buyer: s.buyer,
     category: s.category,
-    qty: `${nf(s.quantity)} ${s.category === DRUM_CATEGORY ? "drums" : s.unit}`,
+    godown: s.godown,
+    qty: `${nf(s.quantity)} ${isDrumCategory(s.category) ? "drums" : s.unit}`,
     rate: s.ratePaise,
     amount: s.amountPaise,
     received: s.matchedPaise,
     outstanding: s.outstandingPaise,
-    state: s.status === "cancelled" ? "Cancelled" : paymentState(s.amountPaise, s.matchedPaise),
+    state: s.status === "cancelled" ? "Cancelled" : s.status === "draft" ? "Draft" : paymentState(s.amountPaise, s.matchedPaise) === "Unpaid" ? "Pending" : paymentState(s.amountPaise, s.matchedPaise),
     ref: s.refKind === "none" ? "No external invoice" : s.externalRef,
     due: s.dueDate,
   };
@@ -1171,18 +1297,19 @@ const receiptOption = (r: { receiptNo: number; date: string; mode: string; leftP
 async function saleRowsFor(ctx: ErpContext, rows: SaleRow[]): Promise<ListRow[]> {
   const [allocs, drums] = await Promise.all([allocationRows(), drumRows()]);
   const day = today();
+  const live = !!(await drumGolive());
   return Promise.all(
     rows.map(async (s) => {
       const open = s.status === "confirmed" && s.outstandingPaise > 0;
       const receipts = open && can(ctx, "scrapAccounts") ? await openReceiptsFor(s.buyerId) : [];
-      const matchWhy = !open ? (s.status === "cancelled" ? "The sale is cancelled" : "Nothing outstanding") : why(ctx, "scrapAccounts") || (receipts.length ? "" : "No unmatched receipt from this buyer — record it on Scrap sales → Receipts first");
+      const matchWhy = !open ? (s.status === "cancelled" ? "The sale is cancelled" : s.status === "draft" ? "Confirm the draft first" : "Nothing outstanding") : why(ctx, "scrapAccounts") || (receipts.length ? "" : "No unmatched receipt from this buyer — record it on Scrap sales → Receipts first");
       const hasMatches = allocs.some((a) => a.saleId === s.id && !a.voidedAt);
       return {
         id: s.id,
         v: { ...saleValues(s), bucket: open ? receivableBucket(s.dueDate, s.date, day) : null },
         flags: open && receivableBucket(s.dueDate, s.date, day) !== "Current" ? ["late"] : [],
         title: `${scrapSaleLabel(s.saleNo)} · ${s.buyer} · ${inr(s.amountPaise)}`,
-        header: s.status === "cancelled" ? `Cancelled — ${s.cancelReason}` : `${paymentState(s.amountPaise, s.matchedPaise)} · ${inr(s.outstandingPaise)} outstanding`,
+        header: s.status === "cancelled" ? `Cancelled — ${s.cancelReason}` : s.status === "draft" ? "Draft — no stock has moved and nothing is owed" : `${paymentState(s.amountPaise, s.matchedPaise)} · ${inr(s.outstandingPaise)} outstanding`,
         fields: [
           { l: "Category", v: s.category },
           { l: "Quantity × rate", v: `${nf(s.quantity)} ${s.unit} × ${inr(s.ratePaise)}`, der: true },
@@ -1191,6 +1318,45 @@ async function saleRowsFor(ctx: ErpContext, rows: SaleRow[]): Promise<ListRow[]>
           { l: "Remarks", v: s.remark ?? "—" },
         ],
         actions: [
+          ...(s.status === "draft"
+            ? [
+                {
+                  id: "confirm",
+                  l: "Confirm sale",
+                  primary: true,
+                  why: why(ctx, "scrapSale"),
+                  prompt: {
+                    title: `Confirm ${scrapSaleLabel(s.saleNo)}`,
+                    sub: "Enter the Tally bill or delivery challan. Stock moves and the amount falls due.",
+                    submit: "Confirm",
+                    fields: [
+                      { k: "refKind", l: "Document", t: "select" as const, req: true, opts: Object.values(DOC_KIND) },
+                      { k: "externalRef", l: "Bill / challan number", t: "text" as const, req: true },
+                      { k: "refDate", l: "Bill / challan date", t: "date" as const, req: true },
+                    ],
+                  },
+                },
+              ]
+            : []),
+          ...(live && open
+            ? [
+                {
+                  id: "cash",
+                  l: "Record cash",
+                  why: can(ctx, "scrapSale") || can(ctx, "scrapAccounts") ? "" : why(ctx, "scrapSale"),
+                  prompt: {
+                    title: `Cash for ${scrapSaleLabel(s.saleNo)}`,
+                    sub: `${inr(s.outstandingPaise)} outstanding. It counts at once and goes into Petty Cash.`,
+                    submit: "Record cash",
+                    fields: [
+                      { k: "amount", l: "Amount (₹)", t: "num" as const, req: true, min: 0.01, max: s.outstandingPaise / 100 },
+                      { k: "date", l: "Received on", t: "date" as const, req: true },
+                      { k: "collectedBy", l: "Collected by", t: "text" as const, req: true },
+                    ],
+                  },
+                },
+              ]
+            : []),
           { id: "edit", l: "Edit", loadsForm: true, why: saleEditWhy(ctx, s) },
           {
             id: "match",
@@ -1210,8 +1376,8 @@ async function saleRowsFor(ctx: ErpContext, rows: SaleRow[]): Promise<ListRow[]>
           {
             id: "cancel",
             l: "Cancel sale",
-            why: s.status !== "confirmed" ? "Already cancelled" : hasMatches ? "Money is matched to it — the accountant undoes the match first" : why(ctx, "scrapApprove"),
-            prompt: { title: `Cancel ${scrapSaleLabel(s.saleNo)}?`, sub: s.category === DRUM_CATEGORY ? "Its drums go back to Mahek stock." : "Its quantity goes back to scrap stock.", submit: "Cancel sale", fields: [reasonField()] },
+            why: s.status === "cancelled" ? "Already cancelled" : hasMatches ? "Money is matched to it — the accountant undoes the match first" : why(ctx, "scrapApprove"),
+            prompt: { title: `Cancel ${scrapSaleLabel(s.saleNo)}?`, sub: s.status === "draft" ? "The draft is kept, marked cancelled." : isDrumCategory(s.category) ? "Its drums go back to Mahek stock." : "Its quantity goes back to scrap stock.", submit: "Cancel sale", fields: [reasonField()] },
             impact: { kind: "erp-scrap-sale", id: s.id },
           },
         ],
@@ -1223,6 +1389,18 @@ async function saleRowsFor(ctx: ErpContext, rows: SaleRow[]): Promise<ListRow[]>
 }
 
 const saleActions: ScreenModule["actions"] = {
+  async confirm(ctx, id, v) {
+    if (!can(ctx, "scrapSale")) return refused("scrapSale");
+    const kind = refKindByLabel(v.refKind);
+    if (kind !== "invoice" && kind !== "challan") return fieldErr("refKind", "Choose Tally Bill or Delivery Challan.");
+    return confirmScrapSale(actorOf(ctx), id, { refKind: kind, externalRef: text(v.externalRef), refDate: text(v.refDate) });
+  },
+  async cash(ctx, id, v) {
+    if (!can(ctx, "scrapSale") && !can(ctx, "scrapAccounts")) return refused("scrapSale");
+    const amount = paise(v.amount);
+    if (amount == null) return fieldErr("amount", "Enter the amount.");
+    return recordScrapCash(actorOf(ctx), id, { amountPaise: amount, date: text(v.date) ?? "", collectedBy: text(v.collectedBy) ?? "" });
+  },
   async match(ctx, id, v) {
     if (!can(ctx, "scrapAccounts")) return refused("scrapAccounts");
     const no = Number(/^RCPT-(\d+)/.exec(v.receipt ?? "")?.[1]);
@@ -1243,7 +1421,7 @@ const saleActions: ScreenModule["actions"] = {
 const scrapSales: ScreenModule = {
   key: "scrapSales",
   async load(ctx) {
-    const rows = await saleRows();
+    const rows = (await saleRows()).filter((s) => s.status === "draft" || calendarDate(new Date(s.createdAt)) === today());
     return {
       spec: {
         screen: "scrapSales",
@@ -1264,12 +1442,41 @@ const scrapSales: ScreenModule = {
         download: true,
         newForm: can(ctx, "scrapSale") ? await saleForm(ctx) : undefined,
         newLabel: "New scrap sale",
-        noDataLine: "No scrap sold yet.",
+        noDataLine: "No drafts, and nothing sold today. Every sale is under Sale History.",
       },
       rows: await saleRowsFor(ctx, rows),
     };
   },
   forms: { new: (ctx, h) => saveSale(ctx, h), edit: saveSaleEdit },
+  formLoaders: { edit: saleEditForm },
+  actions: saleActions,
+};
+
+const scrapHistory: ScreenModule = {
+  key: "scrapHistory",
+  async load(ctx) {
+    const rows = (await saleRows()).filter((s) => s.status !== "draft");
+    return {
+      spec: {
+        screen: "scrapHistory",
+        cols: saleCols,
+        hidden: [],
+        groups: ["buyer", "category", "state"],
+        agg: { k: "amount", l: "sold" },
+        chips: "state",
+        stats: [
+          { l: "Sales" },
+          { l: "Sold", kind: "sum", k: "amount" },
+          { l: "Received", kind: "sum", k: "received", tone: "success" },
+          { l: "Outstanding", kind: "sum", k: "outstanding", tone: "warn" },
+        ],
+        filters: ["buyer", "category", "state", "ref", "date"],
+        download: true,
+        noDataLine: "No scrap sold yet.",
+      },
+      rows: await saleRowsFor(ctx, rows),
+    };
+  },
   formLoaders: { edit: saleEditForm },
   actions: saleActions,
 };
@@ -1319,6 +1526,7 @@ const scrapStockScreen: ScreenModule = {
     const gName = new Map(gds.map((g) => [g.id, g.name]));
     const cats = await refValues("scrapCategory");
     const gOpts = await godownOptions(ctx, { lost: false });
+    const chemicalForm = (await drumGolive()) ? await saleForm(ctx, CHEMICAL_SCRAP) : null;
     const rows: ListRow[] = [
       ...drumsAt.map((d) => ({
         id: `drum:${d.godown}`,
@@ -1336,6 +1544,9 @@ const scrapStockScreen: ScreenModule = {
           flags: s.available < 0 ? ["below"] : [],
           title: `${s.category} · ${s.godownId ? gName.get(s.godownId) : "Any"}`,
           header: "Recorded, less what was sold.",
+          ...(chemicalForm && s.category === CHEMICAL_SCRAP
+            ? { actions: [{ id: "sellChemical", l: "Sell chemical scrap", primary: true, why: why(ctx, "scrapSale"), form: { ...chemicalForm, screen: "scrapStock", id: "sellChemical", title: "Sell chemical scrap", init: { ...chemicalForm.init, category: CHEMICAL_SCRAP, unit: s.unit, godown: s.godownId ? (gName.get(s.godownId) ?? "") : "" } } }] }
+            : {}),
         })),
     ];
     return {
@@ -1379,6 +1590,7 @@ const scrapStockScreen: ScreenModule = {
     };
   },
   forms: {
+    sellChemical: (ctx, h) => saveSale(ctx, h, undefined, CHEMICAL_SCRAP),
     async new(ctx, h) {
       const godownId = await godownIdByName(text(h.godown));
       if (!godownId) return fieldErr("godown", "Choose the godown.");
@@ -1848,10 +2060,12 @@ export async function describeLot(code: string): Promise<string> {
 }
 
 export const SCRAP_SCREENS: ScreenModule[] = [
+  ...weightScreens({ emptyForm, saveEmpty, drumActions, mayCorrect: (ctx) => why(ctx, "scrapApprove") }),
+  ...DRUM_GRN_SCREENS,
+  scrapHistory,
   emptyDrums,
   drumReturnable,
   drumReview,
-  drumVariance,
   drumAdjustments,
   drumRegister,
   drumReturns,

@@ -195,8 +195,9 @@ export async function markReached(fc: FactoryCtx, input: RtMarkInput): Promise<R
       const now = new Date();
       if (target) {
         /* Only a godown still without a pin is written: two loaders pinning the same godown at once, the first wins. */
+        /* A raw parameter is a string, never a Date: the driver throws on a Date under Node 25+, and that 500 read on the phone as "No network" (mbos-sync-wire.md). */
         const done = (await db.execute(sql`
-          update erp_transporter_godowns set lat = ${fix.lat}, lng = ${fix.lng}, pin_from = 'factory', pin_by_id = ${fc.user.id}, pin_at = ${now}, pin_accuracy_m = ${fix.accuracyM}
+          update erp_transporter_godowns set lat = ${fix.lat}, lng = ${fix.lng}, pin_from = 'factory', pin_by_id = ${fc.user.id}, pin_at = ${now.toISOString()}::timestamptz, pin_accuracy_m = ${fix.accuracyM}
            where id = ${target.id} and lat is null
           returning id`)) as unknown as { id: string }[];
         if (done.length) {

@@ -38,6 +38,14 @@ Sample / trial and Delivery, Payment and the second order are steps of First
 order (`stepsOf`). The record's bar, the board's columns and the funnel's rows
 all draw the seven. The gates still ask per rung — nothing about §28 moved.
 
+**ONE FLOW, NOT ONLY ONE LADDER (Dec 2026).** A lead with no sales type now takes
+the short funnel's GATES as well: manager verification before anything past
+Prospect, no Qualification checklist, and the first order Accounts APPROVE makes
+it a customer (it was the second). A distributor is the only exception.
+`isShortFunnel()` in `lead-gates.ts` is the one place that says so — never
+compare `lead_sales_type` with "direct" and "third_party" again; in SQL it is
+`is distinct from 'distributor'`, because the column is nullable.
+
 **`bandOf` is why seventeen new rungs moved no figure.** The console funnel
 draws four bands and the owner's cohort conversion counts by them, both reading
 `lead_stage`. Adding rungs without mapping them would have dropped every lead on

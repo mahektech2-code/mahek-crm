@@ -928,9 +928,14 @@ describe("Sample / Trial: only a reviewed Qualification is eligible", () => {
     assert.equal((await samplesOf(lead.id))[0].state, "approved");
   });
 
-  test("a legacy lead is unchanged: no sales type, no such rung, no such rule", async () => {
-    const lead = await makeLead({ leadStage: "qualified", leadSalesType: null });
-    assert.deepEqual(await sampleEligibility(lead.id), { applies: false });
+  test("a lead with no sales type follows the same rule: no sample until the manager has verified it", async () => {
+    const unverified = await answered({ leadSalesType: null, leadVerifiedAt: null, leadVerifiedById: null });
+    const refused = await sampleEligibility(unverified.id);
+    assert.ok(refused.applies && !refused.eligible);
+    assert.deepEqual(refused.missing.map((m) => m.id), ["manager_verified"]);
+
+    const verified = await answered({ leadSalesType: null });
+    assert.deepEqual(await sampleEligibility(verified.id), { applies: true, eligible: true });
   });
 
   describe("the handset's sample handover obeys the same gate", () => {

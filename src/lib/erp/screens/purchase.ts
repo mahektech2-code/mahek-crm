@@ -69,7 +69,8 @@ import { type Col, godownField, godownIdByName, godownOptions, has, inTx, refuse
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import { EXTRA_OPTS, RECEIVABLE_PO, SHORT_OPTS, correctionFor, normalisePoNo, poLabel, poName, receiptGap } from "../engines/purchase-flow";
-import { DRUM_ANSWER_LABEL, drumAnswerByLabel, type DrumAnswer } from "../engines/drums";
+import { DRUM_ANSWER_LABEL, DRUM_TYPE_LABEL, drumAnswerByLabel, drumTypeByLabel, type DrumAnswer, type DrumType } from "../engines/drums";
+import { DrumShortfall, reconcileNakedLine, syncDrumStock } from "../drum-stock";
 import { STOCK_WORDS, testBucket, waitedTooLong, waitingText } from "../engines/lot-testing";
 import { MAX_COPIES as MAX_LABEL_COPIES } from "../engines/labels";
 
@@ -77,6 +78,9 @@ import { MAX_COPIES as MAX_LABEL_COPIES } from "../engines/labels";
 const DRUM_OWNER_MASTER = "As the supplier's master says";
 const DRUM_OWNER_OPTS = [DRUM_OWNER_MASTER, DRUM_ANSWER_LABEL.mahek, DRUM_ANSWER_LABEL.returnable, DRUM_ANSWER_LABEL.naked];
 const DRUM_OWNER_REQ = "Choose whose the drums are, or Naked if the goods came loose";
+const DRUM_TYPE_OPTS = [DRUM_TYPE_LABEL.plastic, DRUM_TYPE_LABEL.ms];
+const DRUM_TYPE_REQ = "Choose Plastic Drum or MS / Metal Drum";
+const NAKED_DRUMS_REQ = "Enter how many of Mahek's drums were filled";
 import { sortPoLines, type GrnItem, type GrnPoLine } from "../engines/grn-pick";
 import { poOption, purchaseOrderViews, refreshPurchaseOrder, type PoView } from "./purchase-flow";
 import { deliveryWords } from "../engines/purchase-flow";
@@ -524,7 +528,9 @@ async function inwardForm(ctx: ErpContext, init?: Record<string, string>, opts: 
       { k: "pending", l: "Against the PO", t: "derived", calc: "inward.pending", when: { k: "poLine", notEmpty: true } },
       /* Whose the drums are decides where they go once emptied: our scrap, or back to the supplier. Naked has none, so it asks for none. */
       { k: "drumOwner", l: "Drums belong to", t: "select", req: true, opts: DRUM_OWNER_OPTS, when: { k: "type", eq: "Chemical" }, hint: "Returnable drums go back to the supplier once empty and are never sold as scrap. Naked: the goods came loose, without drums." },
+      { k: "drumType", l: "Drum type", t: "select", req: true, opts: DRUM_TYPE_OPTS, when: { k: "type", in: ["Chemical", "Drum"] }, hint: "For a Naked line, the type of Mahek drum filled." },
       { k: "drums", l: "Drums", t: "num", req: true, min: 0, when: { calc: "inward.hasDrums" }, qtyUnit: { base: "drums" } },
+      { k: "nakedDrums", l: "Mahek drums filled", t: "num", req: true, min: 1, when: { calc: "inward.isNaked" }, qtyUnit: { base: "drums" } },
       /* A kg item is weighed on the drum; a litre item is measured, so the gross weight is optional there. */
       { k: "weight", l: "Weight with drum (kg)", t: "num", min: 0, when: { calc: "inward.hasDrums" }, reqWhen: { k: "item", map: "unitIs", has: "Kg" } },
       { k: "emptyDrum", l: "Empty drum weight (kg, per drum)", t: "num", qtyUnit: { base: "Kg" }, min: 0, when: { calc: "inward.hasDrums" }, reqWhen: { k: "item", map: "unitIs", has: "Kg" } },
@@ -563,7 +569,7 @@ export async function inwardFormForPo(ctx: ErpContext, poId: string): Promise<Fo
  * ------------------------------------------------------------------------- */
 
 type InwardRow = typeof erpInward.$inferSelect;
-type InwardChange = Pick<InwardRow, "receivedDate" | "godownId" | "drums" | "weightWithDrum" | "emptyDrumWeight" | "quantity" | "drumOwnership" | "remark">;
+type InwardChange = Pick<InwardRow, "receivedDate" | "godownId" | "drums" | "weightWithDrum" | "emptyDrumWeight" | "quantity" | "drumOwnership" | "drumType" | "nakedDrums" | "remark">;
 
 async function writeInwardChange(tx: Tx, ctx: ErpContext, r: InwardRow, next: InwardChange): Promise<void> {
   const moved = <K extends keyof InwardChange>(k: K) => (next[k] ?? null) !== (r[k] ?? null);
@@ -597,6 +603,25 @@ async function writeInwardChange(tx: Tx, ctx: ErpContext, r: InwardRow, next: In
     await syncPurchaseEntry(tx, lot.id);
   }
   if (moved("quantity")) await refreshPurchaseOrder(tx, r.poId);
+  if (r.drumOwnership === "naked" || next.drumOwnership === "naked") await reconcileNakedLine(tx, r.id, ctx.user.id);
+}
+
+/** The drums still here follow a corrected type; what was sold or returned stays as it went. */
+async function retypeDrums(tx: Tx, inwardId: string, type: DrumType, by: string, reason: string): Promise<void> {
+  const moved = (await tx.execute(sql`
+    update erp_empty_drums set drum_type = ${type}, updated_at = now()
+     where status in ('available', 'returnable', 'review', 'weighed') and drum_type <> ${type}
+       and (inward_id = ${inwardId} or bought_purchase_id in (select id from erp_purchases where inward_id = ${inwardId}))
+    returning id`)) as unknown as { id: string }[];
+  for (const d of moved) {
+    await tx.execute(sql`insert into erp_drum_events (id, drum_id, kind, note, detail, by_id) values (${erpId("dre")}, ${d.id}, 'type_corrected', ${reason}, ${JSON.stringify({ to: DRUM_TYPE_LABEL[type] })}::jsonb, ${by})`);
+  }
+}
+
+/** Too few empty drums for a Naked line is an answer to the person, not a crash. */
+function shortOfDrums(e: unknown) {
+  if (e instanceof DrumShortfall) return err(e.message, "rule_violation");
+  throw e;
 }
 
 /* ---------------------------------------------------------------------------
@@ -871,6 +896,7 @@ async function voidInward(ctx: ErpContext, id: string, values: Record<string, st
       if (row.poId) await tx.update(erpPurchaseOrders).set({ revision: sql`${erpPurchaseOrders.revision} + 1`, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(erpPurchaseOrders.id, row.poId));
     }
     await tx.delete(erpInward).where(eq(erpInward.id, id));
+    if (row.drumOwnership === "naked") await reconcileNakedLine(tx, id, ctx.user.id);
     await refreshPurchaseOrder(tx, row.poId);
     return okVoid(`PR ${row.prNumber} · ${p.item} voided${lotIds.length ? ` · lot ${p.lots.map((l) => l.lotNo).join(", ")} taken out of stock` : ""}`);
   });
@@ -910,6 +936,8 @@ async function inwardEditForm(ctx: ErpContext, id: string): Promise<FormSpec | n
       weight: x.r.weightWithDrum == null ? "" : String(x.r.weightWithDrum),
       emptyDrum: x.r.emptyDrumWeight == null ? "" : String(x.r.emptyDrumWeight),
       drumOwner: own ? DRUM_ANSWER_LABEL[own] : "",
+      drumType: x.r.drumType ? DRUM_TYPE_LABEL[x.r.drumType as DrumType] : "",
+      nakedDrums: x.r.nakedDrums == null ? "" : String(x.r.nakedDrums),
       qty: String(x.r.quantity),
       remark: x.r.remark ?? "",
     },
@@ -929,10 +957,14 @@ async function inwardEditForm(ctx: ErpContext, id: string): Promise<FormSpec | n
       { k: "pending", l: "Against the PO", t: "derived", calc: "register.pending", when: { k: "poLine", notEmpty: true } },
       { k: "date", l: "Date received", t: "date", req: true },
       godownField(gds),
+      ...(x.r.materialType === "Drum" ? ([{ k: "drumType", l: "Drum type", t: "select", req: true, opts: DRUM_TYPE_OPTS }] as FieldSpec[]) : []),
+      ...(x.r.drumType ? ([{ k: "drumTypeReason", l: "If the drum type changes, why", t: "area", hint: "The Production Head or an administrator may correct it." }] as FieldSpec[]) : []),
       ...(chemical
         ? ([
             { k: "drumOwner", l: "Drums belong to", t: "select", req: true, opts: DRUM_OWNER_OPTS },
+            { k: "drumType", l: "Drum type", t: "select", req: true, opts: DRUM_TYPE_OPTS },
             { k: "drums", l: "Drums", t: "num", req: true, min: 0, when: withDrums, qtyUnit: { base: "drums" } },
+            { k: "nakedDrums", l: "Mahek drums filled", t: "num", req: true, min: 1, when: { k: "drumOwner", eq: DRUM_ANSWER_LABEL.naked }, qtyUnit: { base: "drums" } },
             { k: "weight", l: "Weight with drum (kg)", t: "num", min: 0, req: scale, when: withDrums, hint: scale ? "The quantity is worked out from this, less the empty drums." : undefined },
             { k: "emptyDrum", l: "Empty drum weight (kg, per drum)", t: "num", min: 0, req: scale, when: withDrums, qtyUnit: { base: "Kg" } },
             /* A naked kg line has no scale to net off, so its quantity is typed. */
@@ -955,7 +987,8 @@ function inwardBulkPrompt(form: FormSpec): PromptSpec {
     fields: [
       { k: "date", l: "Date received", t: "date" },
       { k: "godown", l: "Godown", t: "select", opts: godowns },
-      { k: "drumOwner", l: "Drums belong to", t: "select", opts: DRUM_OWNER_OPTS, hint: "Applies to chemical lines only." },
+      { k: "drumOwner", l: "Drums belong to", t: "select", opts: DRUM_OWNER_OPTS.filter((o) => o !== DRUM_ANSWER_LABEL.naked), hint: "Applies to chemical lines only." },
+      { k: "drumType", l: "Drum type", t: "select", opts: DRUM_TYPE_OPTS, hint: "Applies to chemical lines only." },
       { k: "remark", l: "Remark", t: "area", mic: true },
     ],
   };
@@ -1376,6 +1409,8 @@ const inward: ScreenModule = {
           if (why) return fieldErr(`l${i}.drumOwner`, why);
         }
         const naked = answer === "naked";
+        if ((m.materialType === "Chemical" || m.materialType === "Drum") && !drumTypeByLabel(l.drumType)) return fieldErr(`l${i}.drumType`, DRUM_TYPE_REQ);
+        if (naked && !(int(l.nakedDrums)! > 0)) return fieldErr(`l${i}.nakedDrums`, NAKED_DRUMS_REQ);
         /* Loose goods have no drums: whatever was typed before Naked was chosen is not stored. */
         if (naked) Object.assign(l, { drums: "", weight: "", emptyDrum: "" });
         if (m.materialType === "Chemical" && !naked && (int(l.drums) == null || int(l.drums)! < 0)) return fieldErr(`l${i}.drums`, "Drums is required");
@@ -1438,7 +1473,9 @@ const inward: ScreenModule = {
       const [sup] = await db.select({ partyCode: erpSuppliers.partyCode }).from(erpSuppliers).where(eq(erpSuppliers.id, po.po.supplierId));
       /* What each line became, for the receipt's What's next. */
       const saved: SavedGrnLine[] = [];
-      await db.transaction(async (tx) => {
+      /* What is free must include everything consumption has emptied by now. */
+      await syncDrumStock();
+      const short = await db.transaction(async (tx) => {
         if (fixed != null) pr = fixed;
         else {
           pr = await nextNumber(tx, "pr");
@@ -1466,6 +1503,8 @@ const inward: ScreenModule = {
             emptyDrumWeight: m.materialType === "Chemical" ? num(l.emptyDrum) : null,
             /* Copied from the supplier at save unless the line says otherwise; unknown stays unknown. */
             drumOwnership: m.materialType === "Chemical" ? await drumOwnerNamed(l.drumOwner, po.po.supplierId, tx) : null,
+            drumType: m.materialType === "Chemical" || m.materialType === "Drum" ? drumTypeByLabel(l.drumType) : null,
+            nakedDrums: m.materialType === "Chemical" && drumAnswerByLabel(l.drumOwner) === "naked" ? int(l.nakedDrums) : null,
             quantity: qty,
             unit,
             remark: text(l.remark),
@@ -1476,6 +1515,7 @@ const inward: ScreenModule = {
             createdById: ctx.user.id,
             updatedById: ctx.user.id,
           });
+          if (drumAnswerByLabel(l.drumOwner) === "naked") await reconcileNakedLine(tx, inwardId, ctx.user.id);
           if (correction) {
             /* Under the line it corrects, at that line's own rate and GST; the line itself is never edited. */
             await tx.insert(erpPoCorrections).values({
@@ -1527,7 +1567,9 @@ const inward: ScreenModule = {
           }
         }
         for (const id of poIds) await refreshPurchaseOrder(tx, id);
-      });
+        return null;
+      }).catch(shortOfDrums);
+      if (short) return short;
       await erpAudit(ctx, "erp.inward.create", "erp_inward", String(pr), null, { lines: parsed.length, po: poNames.join(", "), supplier: po.supplier, ...sent, corrected });
       const where = [sent.testing ? `${sent.testing} to testing` : "", sent.register ? `${sent.register} in the register` : ""].filter(Boolean).join(", ");
       const godownName = (await db.select({ name: erpGodowns.name }).from(erpGodowns).where(eq(erpGodowns.id, godownId)))[0]?.name ?? "";
@@ -1593,6 +1635,15 @@ const inward: ScreenModule = {
         if (why) return fieldErr("drumOwner", why);
       }
       const scale = chemical && m?.unit === "Kg" && !naked;
+      const drumType = chemical || r.materialType === "Drum" ? drumTypeByLabel(h.drumType) : null;
+      if (chemical && was.materialType === "Chemical" && !drumType) return fieldErr("drumType", DRUM_TYPE_REQ);
+      const nakedDrums = naked ? int(h.nakedDrums) : null;
+      /* A stated type is corrected, never silently rewritten: who may, and why. */
+      const retyped = !!was.drumType && !!drumType && was.drumType !== drumType;
+      if (retyped && !ctx.administrator && !ctx.powers.has("scrapSale")) return fieldErr("drumType", "Only the Production Head or an administrator corrects a Drum Type.");
+      const typeReason = text(h.drumTypeReason);
+      if (retyped && (typeReason?.length ?? 0) < 10) return fieldErr("drumTypeReason", "Say why the drum type changes (10 characters or more).");
+      if (naked && !(nakedDrums! > 0)) return fieldErr("nakedDrums", NAKED_DRUMS_REQ);
       const drums = chemical && !naked ? int(h.drums) : null;
       if (chemical && !naked && (drums == null || drums < 0)) return fieldErr("drums", "Drums is required");
       const weight = chemical && !naked ? num(h.weight) : null;
@@ -1616,18 +1667,22 @@ const inward: ScreenModule = {
         emptyDrumWeight: empty,
         quantity,
         drumOwnership: chemical ? await drumOwnerNamed(h.drumOwner, r.supplierId) : null,
+        drumType,
+        nakedDrums,
         remark: text(h.remark),
       };
+      if (naked || was.drumOwnership === "naked") await syncDrumStock();
       const res = await inTx(async (tx) => {
         const touched = target ? await retargetReceipt(tx, ctx, { inwardId: id }, target) : [];
         /* Read back after the move, so the change below is measured against what the line now says. */
         const [now] = await tx.select().from(erpInward).where(eq(erpInward.id, id));
         if (target && now.materialType === "Chemical" && next.drumOwnership == null) next.drumOwnership = await drumOwnerNamed(h.drumOwner, now.supplierId, tx);
         await writeInwardChange(tx, ctx, now, next);
+        if (retyped) await retypeDrums(tx, id, drumType!, ctx.user.id, typeReason!);
         for (const poId of touched) await refreshPurchaseOrder(tx, poId);
         return okVoid(`PR ${was.prNumber} line saved${target ? " · moved to the PO item picked" : ""}`);
-      });
-      if (res.ok) await erpAudit(ctx, "erp.inward.edit", "erp_inward", id, was, { ...next, ...(target ? { moved: target } : {}) });
+      }).catch(shortOfDrums);
+      if (res.ok) await erpAudit(ctx, "erp.inward.edit", "erp_inward", id, was, { ...next, ...(target ? { moved: target } : {}), ...(retyped ? { drumTypeReason: typeReason } : {}) });
       return res;
     },
     /* A PR's transport and other cost, recorded or corrected after the inward. */
@@ -1666,43 +1721,53 @@ const inward: ScreenModule = {
       const date = text(values.date);
       const godownName = text(values.godown);
       const owner = text(values.drumOwner);
+      const drumType = drumTypeByLabel(text(values.drumType));
       const naked = owner === DRUM_ANSWER_LABEL.naked;
       const remark = text(values.remark);
-      if (!date && !godownName && !owner && !remark) return err("Fill in at least one box. Blank keeps what each line has.", "rule_violation");
+      /* Choosing Naked needs a drum count, which is one line's own figure. */
+      /* A drum already recorded empty is the stronger reason, and the one worth saying first. */
+      if (naked) {
+        const held = await nakedRefusal(ids);
+        if (held) return fieldErr("drumOwner", held);
+      }
+      if (naked) return fieldErr("drumOwner", "Set Naked on the line itself, with Edit, where the number of drums filled is entered.");
+      if (!date && !godownName && !owner && !drumType && !remark) return err("Fill in at least one box. Blank keeps what each line has.", "rule_violation");
       const godownId = godownName ? await godownIdByName(godownName) : null;
       if (godownName && !godownId) return fieldErr("godown", "Pick a godown from the list");
       const rows = await db.select().from(erpInward).where(inArray(erpInward.id, ids));
       if (!rows.length) return err("Those lines no longer exist.", "not_found");
+      if (drumType && rows.some((r) => r.drumType && r.drumType !== drumType)) return fieldErr("drumType", "Correct a Drum Type on the line itself, with Edit, where the reason is recorded.");
       if (owner) {
         const chem = rows.filter((r) => r.materialType === "Chemical");
-        if (naked) {
-          const why = await nakedRefusal(chem.map((r) => r.id));
+        const loose = chem.filter((r) => r.drumOwnership === "naked");
+        if (loose.length) return fieldErr("drumOwner", `PR ${[...new Set(loose.map((r) => r.prNumber))].join(", ")} was received Naked. Open Edit on the line, where the drums and weights can be entered.`);
+        for (const supplierId of new Set(chem.map((r) => r.supplierId))) {
+          const why = await masterRefusal(owner, supplierId);
           if (why) return fieldErr("drumOwner", why);
-        } else {
-          const loose = chem.filter((r) => r.drumOwnership === "naked");
-          if (loose.length) return fieldErr("drumOwner", `PR ${[...new Set(loose.map((r) => r.prNumber))].join(", ")} was received Naked. Open Edit on the line, where the drums and weights can be entered.`);
-          for (const supplierId of new Set(chem.map((r) => r.supplierId))) {
-            const why = await masterRefusal(owner, supplierId);
-            if (why) return fieldErr("drumOwner", why);
-          }
         }
       }
       /* All of them or none: half a selection changed is harder to put right than a failure. */
-      await db.transaction(async (tx) => {
+      await syncDrumStock();
+      const short = await db.transaction(async (tx) => {
         for (const r of rows) {
           await writeInwardChange(tx, ctx, r, {
             receivedDate: date ?? r.receivedDate,
             godownId: godownId ?? r.godownId,
-            drums: naked && r.materialType === "Chemical" ? null : r.drums,
-            weightWithDrum: naked && r.materialType === "Chemical" ? null : r.weightWithDrum,
-            emptyDrumWeight: naked && r.materialType === "Chemical" ? null : r.emptyDrumWeight,
+            drums: r.drums,
+            weightWithDrum: r.weightWithDrum,
+            emptyDrumWeight: r.emptyDrumWeight,
+            drumType: drumType && r.materialType === "Chemical" ? drumType : r.drumType,
+            /* A line moved off Naked carries no filled-drum count. */
+            nakedDrums: owner && r.materialType === "Chemical" ? null : r.nakedDrums,
             quantity: r.quantity,
             drumOwnership: owner && r.materialType === "Chemical" ? await drumOwnerNamed(owner, r.supplierId, tx) : r.drumOwnership,
             remark: remark ?? r.remark,
           });
         }
-      });
-      await erpAudit(ctx, "erp.inward.edit", "erp_inward", rows.map((r) => r.id).join(","), null, { date, godown: godownName, drumOwner: owner, remark });
+        return null;
+      }).catch(shortOfDrums);
+      if (short) return short;
+      await erpAudit(ctx, "erp.inward.edit", "erp_inward", rows.map((r) => r.id).join(","), null, { date, godown: godownName, drumOwner: owner, drumType, remark });
       const skipped = owner ? rows.filter((r) => r.materialType !== "Chemical").length : 0;
       return okVoid(`${rows.length} line${rows.length > 1 ? "s" : ""} saved${skipped ? ` · drum owner not set on ${skipped} that carry no drums` : ""}`);
     },

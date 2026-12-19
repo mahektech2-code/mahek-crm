@@ -600,31 +600,6 @@ export function nextActionKindOf(text: string | null | undefined): NextActionKin
   return /^\s*call\s*\d/i.test(text) ? "call" : "message";
 }
 
-/**
- * The next action's TYPE, as the panel says it.
- *
- * Decided by where the lead STANDS first and by the sentence only where the
- * phase leaves it open — "Call 2" written on a lead that is Ready is not a
- * phone call, it is stale text, and reading the type off the text alone drew
- * "Phone call" against a lead whose next act is asking for the Prospect.
- *
- *   ready / returned        Follow-up            (the desk has to act on it)
- *   requested / followup    Verification review  (it is with the manager)
- *   a working phase         Phone call, or Message (no call used)
- *   anything further on     the sentence decides, defaulting to Follow-up
- */
-export function nextActionTypeLabel(
-  phase: DeskPhase,
-  kind: NextActionKind | null,
-): string {
-  if (phase === "ready" || phase === "returned") return "Follow-up";
-  if (phase === "requested" || phase === "followup") return "Verification review";
-  if (isWorking(phase) || phase === "exhausted") {
-    return kind === "call" ? "Phone call" : "Message (no call used)";
-  }
-  return kind === "call" ? "Phone call" : "Follow-up";
-}
-
 /* ------------------------------------------------------------------ the desk's lists and tiles */
 
 /**

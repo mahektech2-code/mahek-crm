@@ -360,7 +360,7 @@ describe("once the ERP takes the orders", () => {
     await db.delete(sheetSyncRuns).where(eq(sheetSyncRuns.id, run));
   });
 
-  test("a lead that orders through the ERP becomes a customer on its second ERP order", async () => {
+  test("a lead that orders through the ERP becomes a customer when Accounts approve its first ERP order", async () => {
     const rahul = await makeUser(`Rahul Field ${tag}`, "associate", "accounts");
     const ctx = await as(admin);
     /* A lead from Lead Management, owned by its salesman — the ERP no longer opens parties itself. */
@@ -369,14 +369,15 @@ describe("once the ERP takes the orders", () => {
     const [lead] = await db.select().from(customers).where(eq(customers.id, leadId));
     assert.ok((await mod("customers").actions!.activate(ctx, lead.id, {})).ok);
 
-    await take(`Desk Party ${tag}`, 21);
-    const [afterOne] = await db.select().from(customers).where(eq(customers.id, lead.id));
-    assert.equal(afterOne.kind, "lead", "a first order is the tail of a trial, not a relationship");
+    const o = await take(`Desk Party ${tag}`, 21);
+    const [afterTaken] = await db.select().from(customers).where(eq(customers.id, lead.id));
+    assert.equal(afterTaken.kind, "lead", "an order nobody has approved converts nobody");
 
-    await take(`Desk Party ${tag}`, 22);
-    const [afterTwo] = await db.select().from(customers).where(eq(customers.id, lead.id));
-    assert.equal(afterTwo.kind, "customer");
-    assert.equal(afterTwo.salesAmId, rahul.id, "the sales seat is the salesperson's");
+    setTestUser(ledger);
+    assert.ok((await approveOrder((await book(o.orderNo)).id)).ok);
+    const [after] = await db.select().from(customers).where(eq(customers.id, lead.id));
+    assert.equal(after.kind, "customer");
+    assert.equal(after.salesAmId, rahul.id, "the sales seat is the salesperson's");
     const audit = await db.select().from(auditLog).where(eq(auditLog.entityId, lead.id));
     assert.ok(audit.some((a) => a.action === "customer.convertedFromLead"));
   });
@@ -482,20 +483,21 @@ describe("the Order Hub's gates after the order number", () => {
     const officeHeld = (await mod("mrpCheck").load(adminCtx)).rows.find((x) => x.id === o.id);
     assert.equal(officeHeld?.v.status, "On hold", "an office hold reads as held at the MRP check");
     assert.deepEqual(officeHeld?.actions?.map((a) => a.id), ["toHold"], "no hold or clear on an order already held");
-    assert.match(msg(await mod("mrpCheck").actions!.clear(adminCtx, o.id, { capacity: "OK" })), /on hold/);
+    assert.match(msg(await mod("mrpCheck").actions!.clear(adminCtx, o.id, { capacity: "under_process" })), /on hold/);
     assert.ok((await mod("orders").actions!.resolveHold(adminCtx, o.id, { resolution: "Material arrived.", notify: "No" })).ok);
     assert.equal((await mod("mrpCheck").load(adminCtx)).rows.find((x) => x.id === o.id)?.v.status, "Waiting for MRP check");
 
-    /* Clearing asks for the capacity tick. */
-    assert.match(msg(await mod("mrpCheck").actions!.clear(adminCtx, row!.id, {})), /capacity|floor|required/i);
+    /* Clearing asks which of the two it is. */
+    assert.match(msg(await mod("mrpCheck").actions!.clear(adminCtx, row!.id, {})), /capacity|floor|required|Under Process/i);
 
-    /* A production hold moves it to the On hold tab, kept off the customer's
-       page unless ticked; releasing it CLEARS the check, straight to Under Process. */
+    /* A production hold moves it to the On hold tab and is on the customer's
+       page in fixed words; releasing it CLEARS the check, straight to Under Process. */
     assert.ok((await mod("mrpCheck").actions!.hold(adminCtx, row!.id, { reason: PRODUCTION_HOLD_REASONS[0].label, note: "Xylene short" })).ok);
     assert.ok(!(await mod("mrpCheck").load(adminCtx)).rows.some((x) => x.id === row!.id), "held, it leaves Pending checks");
     const onHold = (await mod("mrpHold").load(adminCtx)).rows.find((x) => x.v.order === `Order ${o.orderNo}`);
     assert.ok(onHold, "the production hold is on the On hold tab");
-    assert.deepEqual(onHold!.flags, ["mrpInternal"], "not ticked: an internal hold");
+    assert.deepEqual(onHold!.flags, [], "a production hold is the customer's to read");
+    assert.ok(JSON.stringify(onHold!.fields).includes(`Your order #${o.orderNo} is temporarily on hold due to raw material unavailability.`));
     assert.ok(((await erpNavCounts(adminCtx)).mrpHold ?? 0) >= 1);
     assert.ok((await mod("toHold").load(adminCtx)).rows.some((x) => String(x.id).startsWith(`production:${o.orderNo}`)), "and on To Hold");
     assert.ok((await mod("mrpHold").actions!.release(adminCtx, onHold!.id, {})).ok);
@@ -504,6 +506,15 @@ describe("the Order Hub's gates after the order number", () => {
     assert.equal(cleared.productionCheck, "Cleared", "released, it is cleared with no second check");
     assert.ok(!(await mod("mrpCheck").load(adminCtx)).rows.some((x) => x.id === row!.id));
     assert.ok((await underProcessLines(null)).some((l) => l.orderNo === o.orderNo), "cleared, it joins the day's plan");
+    /* Cleared for later: off the day's plan, on the Scheduled tab, until moved to Under Process. */
+    await db.update(erpOrders).set({ productionCheck: "Pending" }).where(eq(erpOrders.id, o.id));
+    assert.ok((await mod("mrpCheck").actions!.clear(adminCtx, o.id, { capacity: "Scheduled for Preparation" })).ok);
+    assert.ok(!(await underProcessLines(null)).some((l) => l.orderNo === o.orderNo), "scheduled: not on the floor's sheet");
+    assert.ok((await mod("mrpScheduled").load(adminCtx)).rows.some((x) => x.id === o.id));
+    assert.ok((await mod("mrpScheduled").actions!.start(adminCtx, o.id, {})).ok);
+    assert.ok((await underProcessLines(null)).some((l) => l.orderNo === o.orderNo));
+    assert.ok(!(await mod("mrpScheduled").load(adminCtx)).rows.some((x) => x.id === o.id));
+    assert.match(msg(await mod("mrpScheduled").actions!.start(adminCtx, o.id, {})), /not waiting/);
     assert.ok((await mod("orders").actions!.ready(adminCtx, o.id, {})).ok);
     await db.delete(erpOrders).where(eq(erpOrders.id, o.id));
   });

@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { deliveredByOf } from "@/lib/delivered-by";
 import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
@@ -592,6 +593,7 @@ function lineFlags(l: OrderLine): string[] {
     else if (l.o.orderCheck !== "Verified") f.push("orderToVerify");
   }
   if (l.o.status === "Under Process") f.push("underProcess");
+  if (l.o.status === "Under Process" && l.o.productionCheck === "Cleared" && l.o.productionMode === "scheduled") f.push("mrpScheduled");
   if (l.o.status === "Ready" && l.o.entryStatus !== "Done") f.push(l.allocation === "Done" ? "readyAlloc" : "readyShort");
   if (!l.inDetails && l.o.ratePaise == null) f.push("billMissing");
   if (!l.inDetails && l.o.status !== "Cancel" && isOpenRequest(l.billRequest?.status)) f.push(l.billRequest!.status === "in_progress" ? "billInTally" : "billRequested");
@@ -725,6 +727,27 @@ async function reopenInvoiceCheck(ctx: ErpContext, orderNo: number, before: Invo
 
 /* ============================================================== forms */
 
+/**
+ * ACCOUNTS SAID THE CUSTOMER DECIDES how these goods travel, so no order may
+ * assume it: "Delivered by" opens empty and has to be chosen.
+ */
+function customerDecides(p: CustomerRow): boolean {
+  return deliveredByOf(p.deliveredBy, p.p?.transporter) === "customer_decides";
+}
+
+/** "Delivered by" as an order already written opens: its own transporter answers it, else the party may have to. */
+function deliveredByInit(transporter: string | null | undefined, party: CustomerRow): string {
+  if (isMahekVehicle(transporter)) return MAHEK_VEHICLE;
+  return !transporter?.trim() && customerDecides(party) ? "" : "Transporter";
+}
+
+function deliveryChoiceRefusal(h: Record<string, string>, party: CustomerRow) {
+  if (!customerDecides(party) || (DELIVERED_BY as readonly string[]).includes((h.deliveredBy ?? "").trim())) return null;
+  return fieldErr("deliveredBy", `${party.name} decides how the goods travel. Ask them, then pick Transporter or ${MAHEK_VEHICLE}.`);
+}
+
+const ASK_THE_CUSTOMER = "Decide by customer — ask them, then pick below";
+
 export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date: string; godown: string; billing: string; delivery: string; transporter: string; source: string }, keepSkuIds: string[] = []): Promise<FormSpec> {
   const [gds, parties, shops, skus, carriers] = await Promise.all([godownOptions(ctx, { lost: false }), loadCustomers(), thirdPartyShops(), skuCatalogue(), transporterChoices()]);
   const active = parties.filter((p) => partyStatus(p) !== "Deactive");
@@ -745,6 +768,12 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
   const listed = new Map(carriers.map((c) => [c.trim().toLowerCase(), c]));
   const ownDefault: Record<string, string> = {};
   const usual: Record<string, string> = {};
+  const ask: Record<string, string> = {};
+  for (const p of [...shops, ...active])
+    if (customerDecides(p)) {
+      ask[p.name] = ASK_THE_CUSTOMER;
+      ownDefault[p.name] = "";
+    }
   const notListed: Record<string, string> = {};
   const noteUnlisted = (name: string) => {
     if (name && !isMahekVehicle(name) && !listed.has(name.trim().toLowerCase())) notListed[name] = `${name} — Not on the list`;
@@ -802,6 +831,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
       { k: "delivery", l: "Delivery party", t: "select", opts: deliveryNames, hint: "Blank delivers to the billing party. Third-party shops are listed too.", readOnly: !!fixed },
       { k: "city", l: "City", t: "derived", calc: "order.city" },
       { k: "si", l: "Standing instructions", t: "derived", calc: "order.si" },
+      { k: "deliveryAsk", l: "Customer's choice", t: "text", readOnly: true, untagged: true, wide: true, when: { k: "deliveryAsk", notEmpty: true }, fillBy: { ...byReceiver, map: ask, otherwise: "" } },
       {
         k: "deliveredBy",
         l: "Delivered by",
@@ -896,7 +926,7 @@ export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeL
       godown: godownName,
       billing,
       delivery,
-      deliveredBy: isMahekVehicle(intake.transporter) ? MAHEK_VEHICLE : "Transporter",
+      deliveredBy: deliveredByInit(intake.transporter, parties.find((x) => x.id === (intake.deliveryCustomerId ?? intake.billingCustomerId)) ?? parties.find((x) => x.id === intake.billingCustomerId)!),
       transporter,
       dispatchOn: intake.dispatchOn ?? "",
     },
@@ -969,7 +999,7 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
       dispatchOn: l.o.dispatchOn ?? "",
       delivery: l.delivery.name,
       transporter: isMahekVehicle(l.o.transporter) ? "" : (l.o.transporter ?? ""),
-      deliveredBy: isMahekVehicle(l.o.transporter) ? MAHEK_VEHICLE : "Transporter",
+      deliveredBy: deliveredByInit(l.o.transporter, l.delivery),
       qty: String(l.o.qtyCans),
       rate: rupeesField(l.o.ratePaise),
       discount: l.o.discountBp == null ? "" : String(l.o.discountBp / 100),
@@ -3080,6 +3110,8 @@ export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: 
   /* One order number is fixed once made: nothing is added to it (the Order Hub). */
   if (int(h.orderFixed) != null) return err("This order has its order number, so it can no longer be changed. Take a new order for these goods.", "rule_violation");
   const date = text(h.date) ?? today();
+  const unchosen = deliveryChoiceRefusal(h, delivery);
+  if (unchosen) return unchosen;
   const carrier = await listedTransporterName(db, text(carrierOf(h)), delivery.p?.transporter);
   if (!carrier.ok) return fieldErr("transporter", carrier.error);
   const intakeLines = parsed.map((p) => ({
@@ -3200,7 +3232,7 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
       billing: first.billing.name,
       delivery: first.delivery.id !== first.billing.id ? first.delivery.name : "",
       transporter: isMahekVehicle(first.o.transporter) ? "" : (first.o.transporter ?? ""),
-      deliveredBy: isMahekVehicle(first.o.transporter) ? MAHEK_VEHICLE : "Transporter",
+      deliveredBy: deliveredByInit(first.o.transporter, first.delivery),
     },
     header: base.header.map((f) =>
       f.k === "billing" || f.k === "delivery" || f.k === "dispatchOn" || f.k === "transporter" || f.k === "deliveredBy" ? { ...f, readOnly: false } : f,
@@ -3248,6 +3280,8 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
   if (!named.ok) return named;
   const delivery = named.data;
   /* What may be saved unlisted: the order's own, or the receiving party's usual, which the form fills in. */
+  const unchosen = deliveryChoiceRefusal(h, delivery);
+  if (unchosen) return unchosen;
   const typed = text(carrierOf(h));
   const usual = delivery.p?.transporter;
   const carrier = await listedTransporterName(db, typed, typed && usual?.trim().toLowerCase() === typed.toLowerCase() ? usual : head.o.transporter);
@@ -3501,6 +3535,8 @@ async function saveEdit(ctx: ErpContext, h: Record<string, string>, id?: string)
     const short = (await stockShortfalls([{ l, need }])).get(l.o.id);
     if (short) return fieldErr("status", `Stock is not there: ${short}`);
   }
+  const unchosen = deliveryChoiceRefusal(h, l.delivery);
+  if (unchosen) return unchosen;
   const transporter = await listedTransporterName(db, text(carrierOf(h)), l.o.transporter);
   if (!transporter.ok) return fieldErr("transporter", transporter.error);
   const values: Partial<typeof erpOrders.$inferInsert> = {

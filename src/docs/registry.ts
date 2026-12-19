@@ -997,10 +997,10 @@ export const DOC_APPS: DocApp[] = [
       },
       {
         slug: "empty-drums-scrap",
-        title: "Empty drums, scrap sale and vendor returns",
-        summary: "Drums recorded empty off their GRN label and weighed; Mahek's sold as scrap oldest first, suppliers' returned; scrap receipts recorded on Scrap sales and written into Petty Cash.",
+        title: "Empty Drum & Scrap",
+        summary: "Empty drums counted from what is used, weighed against the declared tare, sold as scrap or returned to suppliers, with sales, payments and history.",
         group: "Money",
-        modules: ["erp.emptyDrums", "erp.drumReturns", "erp.scrapSales"],
+        modules: ["erp.drumWeight", "erp.emptyDrums", "erp.scrapSales"],
         written: ALL,
       },
       {

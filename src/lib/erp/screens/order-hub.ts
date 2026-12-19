@@ -18,7 +18,7 @@ import {
   HOLD_CUSTOMER_TEXT,
   INTAKE_STATUS_LABEL,
   ORIGIN_SOURCE,
-  PRODUCTION_HOLD_REASONS,
+  PRODUCTION_MODES, productionModeOf, mrpHoldText, PRODUCTION_HOLD_REASONS,
   RELEASE_TO,
   intakeEditable,
   type HoldDepartment,
@@ -290,7 +290,8 @@ function hubModule(key: "orderHub" | "hubCorrection" | "hubDone"): ScreenModule 
 /* ONE screen, two tabs: Pending checks (`mrpCheck`) — approved by Accounts,
    waiting for the Production Head's one check — and On hold (`mrpHold`), the
    production holds. Releasing a production hold IS the check: it clears the
-   order straight to Under Process. */
+   order straight to Under Process. Scheduled (`mrpScheduled`): cleared but
+   left for later, until moved to Under Process. */
 
 type GateLine = {
   id: string;
@@ -348,23 +349,14 @@ const isProductionHead = (ctx: ErpContext) => ctx.powers.has("productionCheck") 
 /** The reason a production hold was given, in the MRP check's own words. */
 const productionReason = (code: string) => PRODUCTION_HOLD_REASONS.find((r) => r.code === code)?.label ?? reasonLabel(code);
 
-/** The MRP check's hold: the reason, staff remarks, and - only where ticked - what the customer reads. */
-const TELL_CUSTOMER = "Tell the customer (shown on their tracking page)";
+/** The MRP check's hold: the reason and staff remarks. The customer reads fixed words for the reason (`mrpHoldText`). */
 const holdPrompt = (no: number): PromptSpec => ({
   title: `Hold order ${no}`,
-  sub: "It moves to the On hold tab. Release clears it.",
+  sub: "It moves to the On hold tab, and the customer's tracking page shows it on hold with the reason. Release clears it.",
   submit: "Put on hold",
   fields: [
     { k: "reason", l: "Reason", t: "select", req: true, opts: PRODUCTION_HOLD_REASONS.map((r) => r.label) },
     { k: "note", l: "Remarks", t: "area", mic: true, hint: "Staff only. Never reaches the customer." },
-    { k: "tell", l: "Customer", t: "multi", untagged: true, opts: [TELL_CUSTOMER] },
-    {
-      k: "customerText",
-      l: "What the customer reads",
-      t: "area",
-      when: { k: "tell", notEmpty: true },
-      fillBy: { by: ["reason"], map: Object.fromEntries(PRODUCTION_HOLD_REASONS.map((r) => [r.label, HOLD_CUSTOMER_TEXT[r.code] ?? HOLD_CUSTOMER_TEXT.other])) },
-    },
   ],
 });
 
@@ -386,10 +378,10 @@ function mrpActions(no: number, short: boolean, sentence: string, held: boolean,
           why: decider ? "" : "Only the Production Head clears an order",
           prompt: {
             title: `Clear order ${no}`,
-            sub: short ? `${sentence}. Clear it only if you know the material will arrive in time; that is recorded.` : "It goes to Under Process and the day's production plan.",
+            sub: short ? `${sentence}. Clear it only if you know the material will arrive in time; that is recorded.` : "Under Process goes on the day's production plan; Scheduled waits on the Scheduled tab.",
             submit: "Clear",
             fields: [
-              { k: "capacity", l: "Capacity", t: "select", req: true, opts: ["OK"], hint: "The floor can make it in time." },
+              { k: "capacity", l: "Capacity", t: "select", req: true, opts: PRODUCTION_MODES.map((m) => m.label), hint: "Under Process: the floor can start now. Scheduled for Preparation: it will be prepared later." },
               { k: "note", l: "Note", t: "area", mic: true },
             ],
           },
@@ -490,21 +482,22 @@ export const mrpCheckScreen: ScreenModule = {
     async clear(ctx, id, v) {
       if (!isProductionHead(ctx)) return err("Only the Production Head clears an order.", "not_permitted");
       const capacity = text(v.capacity);
-      if (capacity !== "OK" && capacity !== "Yes") return fieldErr("capacity", "Confirm the floor can make it");
+      const mode = productionModeOf(capacity);
+      if (!mode) return fieldErr("capacity", "Pick Under Process or Scheduled for Preparation");
       const [l] = await db.select({ no: erpOrders.orderNo }).from(erpOrders).where(eq(erpOrders.id, id));
       if (!l) return err("That order no longer exists.", "not_found");
       const open = (await openHolds([l.no])).get(l.no);
       if (open) return err(`Order ${l.no} is on hold (${reasonLabel(open.reason)}). Release it in To Hold first.`, "conflict");
       const done = await db
         .update(erpOrders)
-        .set({ productionCheck: "Cleared", productionCheckedById: ctx.user.id, productionCheckedAt: new Date(), productionNote: text(v.note), updatedAt: new Date(), updatedById: ctx.user.id })
+        .set({ productionCheck: "Cleared", productionMode: mode, productionCheckedById: ctx.user.id, productionCheckedAt: new Date(), productionNote: text(v.note), updatedAt: new Date(), updatedById: ctx.user.id })
         .where(and(eq(erpOrders.orderNo, l.no), eq(erpOrders.productionCheck, "Pending"), eq(erpOrders.accountsCheck, "Approved")))
         .returning({ id: erpOrders.id });
       if (!done.length) return err(`Order ${l.no} is not waiting for the MRP check.`, "conflict");
-      await erpAudit(ctx, "erp.order.mrpClear", "erp_order", String(l.no), null, { note: text(v.note) });
+      await erpAudit(ctx, "erp.order.mrpClear", "erp_order", String(l.no), null, { mode, note: text(v.note) });
       const { syncBookOrders } = await import("../book");
       await syncBookOrders([l.no]);
-      return okVoid(`Order ${l.no} cleared · it is in Under Process and the day's plan`);
+      return okVoid(mode === "scheduled" ? `Order ${l.no} cleared · scheduled for preparation` : `Order ${l.no} cleared · it is in Under Process and the day's plan`);
     },
     async hold(ctx, id, v) {
       if (!isProductionHead(ctx)) return err("Only the Production Head holds an order here.", "not_permitted");
@@ -512,8 +505,75 @@ export const mrpCheckScreen: ScreenModule = {
       if (!reason) return fieldErr("reason", "Pick the reason");
       const [l] = await db.select({ no: erpOrders.orderNo }).from(erpOrders).where(eq(erpOrders.id, id));
       if (!l) return err("That order no longer exists.", "not_found");
-      const tell = !!text(v.tell);
-      return holdOrder(ctx.user.id, l.no, "production", reason.code, text(v.note), tell ? text(v.customerText) : null, ctx, { customerVisible: tell });
+      return holdOrder(ctx.user.id, l.no, "production", reason.code, text(v.note), null, ctx);
+    },
+  },
+};
+
+/** Cleared, left for later, and still in production: the MRP check's Scheduled tab. */
+export const mrpScheduledScreen: ScreenModule = {
+  key: "mrpScheduled",
+  async load(ctx) {
+    const orders = (await db.execute(sql`
+      select o.order_no as "orderNo", min(o.id) as id, min(bc.name) as party,
+             string_agg(p.name || ' × ' || o.qty_cans, E'\n' order by o.created_at) as goods,
+             min(o.dispatch_on)::text as "dispatchOn", max(o.production_checked_at) as "clearedAt"
+        from erp_orders o
+        join products p on p.id = o.sku_id
+        join customers bc on bc.id = o.billing_customer_id
+       where o.source = 'erp' and o.status = 'Under Process' and o.entry_status <> 'Done'
+         and o.production_check = 'Cleared' and o.production_mode = 'scheduled'
+       group by o.order_no
+       order by min(o.dispatch_on) nulls last, o.order_no
+       limit 1000
+    `)) as unknown as { orderNo: number; id: string; party: string; goods: string; dispatchOn: string | null; clearedAt: Date | string | null }[];
+    const decider = isProductionHead(ctx);
+    return {
+      spec: {
+        screen: "mrpScheduled",
+        cols: [
+          { k: "order", l: "Order", t: "b" },
+          { k: "party", l: "Party", t: "t" },
+          { k: "goods", l: "Goods", t: "t", w: 240 },
+          { k: "due", l: "Dispatch on", t: "t" },
+          { k: "cleared", l: "Cleared", t: "t" },
+        ],
+        hidden: [],
+        stats: [{ l: "Scheduled" }],
+        filters: [],
+        noDataLine: "Nothing scheduled for later.",
+      },
+      rows: orders.map(
+        (o): ListRow => ({
+          id: o.id,
+          v: { order: `Order ${o.orderNo}`, party: o.party, goods: o.goods, due: o.dispatchOn, cleared: o.clearedAt ? stamp(new Date(o.clearedAt)) : "" },
+          flags: [],
+          title: `Order ${o.orderNo} · ${o.party}`,
+          header: "Scheduled for Preparation",
+          fields: [{ l: "Goods", v: o.goods }],
+          actions: [
+            { id: "start", l: "Move to Under Process", primary: true, why: decider ? "" : "Only the Production Head moves it" },
+            { id: "open", l: `Open order ${o.orderNo}`, href: erpLink("orders", { fl: `Order ${o.orderNo}` }) },
+          ],
+        }),
+      ),
+    };
+  },
+  actions: {
+    async start(ctx, id) {
+      if (!isProductionHead(ctx)) return err("Only the Production Head moves it.", "not_permitted");
+      const [l] = await db.select({ no: erpOrders.orderNo }).from(erpOrders).where(eq(erpOrders.id, id));
+      if (!l) return err("That order no longer exists.", "not_found");
+      const done = await db
+        .update(erpOrders)
+        .set({ productionMode: "under_process", updatedAt: new Date(), updatedById: ctx.user.id })
+        .where(and(eq(erpOrders.orderNo, l.no), eq(erpOrders.productionMode, "scheduled"), eq(erpOrders.productionCheck, "Cleared")))
+        .returning({ id: erpOrders.id });
+      if (!done.length) return err(`Order ${l.no} is not waiting as scheduled.`, "conflict");
+      await erpAudit(ctx, "erp.order.startPreparing", "erp_order", String(l.no), { mode: "scheduled" }, { mode: "under_process" });
+      const { syncBookOrders } = await import("../book");
+      await syncBookOrders([l.no]);
+      return okVoid(`Order ${l.no} is in Under Process`);
     },
   },
 };
@@ -612,8 +672,8 @@ async function tellTaker(key: "erp.order.mrp_hold" | "erp.order.mrp_released", o
  * row with its department, and the lines' own check moved to Hold so the
  * order leaves that desk's queue. The lines' status is not touched — they were
  * never in production. The customer is not messaged: an order is confirmed to
- * them only once Accounts approve it. `customerVisible: false` keeps the hold
- * off the customer's tracking page altogether (an internal hold).
+ * them only once Accounts approve it. An Accounts hold is internal and never on
+ * the tracking page; an MRP check hold always is, in fixed words.
  */
 export async function holdOrder(
   userId: string,
@@ -623,10 +683,10 @@ export async function holdOrder(
   note: string | null,
   customerText: string | null,
   ctx?: ErpContext,
-  opts: { customerVisible?: boolean; nextUpdateOn?: string | null } = {},
+  opts: { nextUpdateOn?: string | null } = {},
 ): Promise<Result<unknown>> {
-  const sentence = customerText?.trim() || HOLD_CUSTOMER_TEXT[reason] || HOLD_CUSTOMER_TEXT.other;
-  const customerVisible = opts.customerVisible ?? true;
+  const sentence = department === "production" ? mrpHoldText(reason, orderNo) : customerText?.trim() || HOLD_CUSTOMER_TEXT[reason] || HOLD_CUSTOMER_TEXT.other;
+  const customerVisible = department === "production";
   const column = department === "accounts" ? erpOrders.accountsCheck : erpOrders.productionCheck;
   try {
     await db.transaction(async (tx) => {
@@ -671,7 +731,7 @@ export async function releaseOrderHold(userId: string, orderNo: number, departme
       .set(
         department === "accounts"
           ? { accountsCheck: "Pending", updatedAt: now, updatedById: userId }
-          : { productionCheck: "Cleared", productionCheckedById: userId, productionCheckedAt: now, productionNote: resolution, updatedAt: now, updatedById: userId },
+          : { productionCheck: "Cleared", productionMode: "under_process", productionCheckedById: userId, productionCheckedAt: now, productionNote: resolution, updatedAt: now, updatedById: userId },
       )
       .where(and(eq(erpOrders.orderNo, orderNo), eq(department === "accounts" ? erpOrders.accountsCheck : erpOrders.productionCheck, "Hold")));
   });
@@ -799,7 +859,7 @@ function holdActions(ctx: ErpContext, r: HoldRow): ActionSpec[] {
           { k: "note", l: "Remarks (staff only)", t: "area", mic: true },
           ...(r.kind === "order"
             ? ([
-                { k: "customerText", l: "What the customer sees on the tracking link", t: "area" },
+                ...(r.department === "production" ? [] : [{ k: "customerText", l: "What the customer sees on the tracking link", t: "area" }]),
                 { k: "nextUpdateOn", l: "Look at it again on", t: "date" },
               ] as FieldSpec[])
             : []),
@@ -899,7 +959,7 @@ export const toHoldScreen: ScreenModule = {
       if (why) return err(`${why}.`, "not_permitted");
       const h = (await openHolds([Number(no)])).get(Number(no));
       if (!h) return err(`Order ${no} is not on hold.`, "conflict");
-      const res = await updateHoldWords(h.id, { note: text(v.note), customerText: text(v.customerText), nextUpdateOn: text(v.nextUpdateOn) });
+      const res = await updateHoldWords(h.id, { note: text(v.note), customerText: department === "production" ? null : text(v.customerText), nextUpdateOn: text(v.nextUpdateOn) });
       if (res.ok) await erpAudit(ctx, "erp.order.holdEdit", "erp_order", no, null, { note: text(v.note), customerText: text(v.customerText), nextUpdateOn: text(v.nextUpdateOn) });
       return res;
     },
@@ -968,7 +1028,7 @@ export async function orderHubCounts(): Promise<{ orderHub: number; hubCorrectio
   };
 }
 
-export const ORDER_HUB_SCREENS: ScreenModule[] = [hubModule("orderHub"), hubModule("hubCorrection"), hubModule("hubDone"), mrpCheckScreen, mrpHoldScreen, toHoldScreen];
+export const ORDER_HUB_SCREENS: ScreenModule[] = [hubModule("orderHub"), hubModule("hubCorrection"), hubModule("hubDone"), mrpCheckScreen, mrpHoldScreen, mrpScheduledScreen, toHoldScreen];
 
 /* The Accounts app's hold dialog offers these. */
 export { ACCOUNTS_HOLD_REASONS };
