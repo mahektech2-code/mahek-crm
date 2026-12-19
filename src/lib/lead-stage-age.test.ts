@@ -73,8 +73,7 @@ describe("stage age — Next Action band", () => {
     assert.match(src, /In stage/);
   });
 
-  test("both CRM record screens still render the one ProtoNextAction", () => {
-    assert.match(text("src/components/sales-lead-pipeline/desk/record-screen.tsx"), /<ProtoNextAction /);
+  test("the pipeline record screen still renders the one ProtoNextAction", () => {
     assert.match(text("src/components/sales-lead-pipeline/lead-record-screen.tsx"), /<ProtoNextAction /);
   });
 

@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { WEB_ENTRY_VERIFIED } from "@/lib/web-gate";
 import { notConverted } from "../lead-action-window";
@@ -361,7 +362,7 @@ export async function leadBoard(
          two and it belongs beside the other one — see the report. */
       prospectReasonRecorded: Boolean(r.stageSince) && r.stage !== "suspect",
       verifiedAt:
-        asDate(r.verifiedAt) ?? (r.salesType === "direct" || r.salesType === "third_party" ? null : WEB_ENTRY_VERIFIED),
+        asDate(r.verifiedAt) ?? (isShortFunnel(r.salesType as LeadSalesType | null) ? null : WEB_ENTRY_VERIFIED),
       thirdParty: Boolean(r.thirdParty),
       distributorCount: Number(r.distributorCount ?? 0),
       sample,

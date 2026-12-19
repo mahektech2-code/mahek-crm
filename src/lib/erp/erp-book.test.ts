@@ -360,23 +360,26 @@ describe("once the ERP takes the orders", () => {
     await db.delete(sheetSyncRuns).where(eq(sheetSyncRuns.id, run));
   });
 
-  test("a lead that orders through the ERP becomes a customer on its second ERP order", async () => {
+  test("a lead that orders through the ERP becomes a customer when Accounts approve its first ERP order", async () => {
     const rahul = await makeUser(`Rahul Field ${tag}`, "associate", "accounts");
-    const ctx = await as(admin);
     /* A lead from Lead Management, owned by its salesman — the ERP no longer opens parties itself. */
     const leadId = id("cus");
     await db.insert(customers).values({ id: leadId, name: `Desk Party ${tag}`, city: "Thane", phone: "9876500077", kind: "lead", ownerId: rahul.id, creditDays: 30 } as typeof customers.$inferInsert);
+    await db.insert(erpCustomerProfiles).values({ customerId: leadId, pendingActivation: true });
     const [lead] = await db.select().from(customers).where(eq(customers.id, leadId));
-    assert.ok((await mod("customers").actions!.activate(ctx, lead.id, {})).ok);
 
-    await take(`Desk Party ${tag}`, 21);
-    const [afterOne] = await db.select().from(customers).where(eq(customers.id, lead.id));
-    assert.equal(afterOne.kind, "lead", "a first order is the tail of a trial, not a relationship");
+    const o = await take(`Desk Party ${tag}`, 21);
+    const [afterTaken] = await db.select().from(customers).where(eq(customers.id, lead.id));
+    assert.equal(afterTaken.kind, "lead", "an order nobody has approved converts nobody");
 
-    await take(`Desk Party ${tag}`, 22);
-    const [afterTwo] = await db.select().from(customers).where(eq(customers.id, lead.id));
-    assert.equal(afterTwo.kind, "customer");
-    assert.equal(afterTwo.salesAmId, rahul.id, "the sales seat is the salesperson's");
+    setTestUser(ledger);
+    const placed = await book(o.orderNo);
+    assert.equal(placed.status, "pending_approval", "a new party waits for Accounts");
+    const approved = await approveOrder(placed.id);
+    assert.ok(approved.ok, JSON.stringify(approved));
+    const [after] = await db.select().from(customers).where(eq(customers.id, lead.id));
+    assert.equal(after.kind, "customer");
+    assert.equal(after.salesAmId, rahul.id, "the sales seat is the salesperson's");
     const audit = await db.select().from(auditLog).where(eq(auditLog.entityId, lead.id));
     assert.ok(audit.some((a) => a.action === "customer.convertedFromLead"));
   });

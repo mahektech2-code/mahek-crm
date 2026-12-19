@@ -55,13 +55,13 @@ const opts = { requireNextAction: true };
 const choice = (sel: ReturnType<typeof stageSelection>, to: string) => sel.choices.find((c) => c.to === to)!;
 
 describe("stage selection from Qualification", () => {
-  test("is offered at Qualification on the direct and third-party ladders only", () => {
+  test("is offered at Qualification on every ladder but the distributor one", () => {
     assert.equal(stageSelection(ready(), opts).applies, true);
     assert.equal(stageSelection(ready({ salesType: "third_party", distributorCount: 1 }), opts).applies, true);
     assert.equal(stageSelection(ready({ stage: "prospect" }), opts).applies, false);
     assert.equal(stageSelection(ready({ stage: "sample_trial" }), opts).applies, false);
     assert.equal(stageSelection(ready({ salesType: "distributor" }), opts).applies, false);
-    assert.equal(stageSelection(ready({ salesType: null }), opts).applies, false);
+    assert.equal(stageSelection(ready({ salesType: null }), opts).applies, true);
   });
 
   test("a verified, complete Qualification opens Sample / Trial and Negotiation, and Negotiation skips the sample rungs", () => {

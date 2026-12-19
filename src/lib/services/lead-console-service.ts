@@ -1,3 +1,4 @@
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { WEB_ENTRY_VERIFIED } from "@/lib/web-gate";
 import { sql } from "drizzle-orm";
@@ -67,7 +68,7 @@ const STILL_WORKING = OPEN_LEAD;
  */
 export function awaitingManagerCheckSql() {
   return sql`(c.lead_verified_at is null and (c.lead_stage = 'prospect'
-    or (c.lead_stage = 'qualification' and c.lead_sales_type in ('direct', 'third_party')
+    or (c.lead_stage = 'qualification' and c.lead_sales_type is distinct from 'distributor'
         and c.lead_qualification_review is distinct from 'verified')))`;
 }
 
@@ -1357,7 +1358,7 @@ export async function leadRecord(customerId: string, day: string): Promise<LeadR
              where te.customer_id = c.id and te.event_type = 'lead_created'
              order by te.occurred_at asc limit 1) as "createdByName",
 
-           case when c.lead_sales_type in ('direct', 'third_party') then 'verified' else c.lead_qualification_review::text end as "qualificationReview",
+           case when c.lead_sales_type is distinct from 'distributor' then 'verified' else c.lead_qualification_review::text end as "qualificationReview",
            c.lead_qualification_review_note as "qualificationReviewNote",
            c.lead_qualification_reviewed_at as "qualificationReviewedAt",
            qr.name as "qualificationReviewedByName",
@@ -1623,7 +1624,7 @@ export function gateInputFor(record: LeadRecord, freshDays: number): LeadGateInp
        transitions rather than a column is what keeps the two in step. */
     prospectReasonRecorded: Boolean(record.stageSince) && record.stage !== "suspect",
     verifiedAt:
-      record.verifiedAt ?? (record.salesType === "direct" || record.salesType === "third_party" ? null : WEB_ENTRY_VERIFIED),
+      record.verifiedAt ?? (isShortFunnel(record.salesType) ? null : WEB_ENTRY_VERIFIED),
     /* §5.3 — and the gate refuses on the two negatives. It was absent from this
        assembler while `lead-service.ts` passed it, so the handset was blocked
        and the console screen drawing the same checklist was not: two readings

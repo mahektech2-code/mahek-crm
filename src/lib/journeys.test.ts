@@ -4777,11 +4777,9 @@ describe("Who the Call Log puts in front of a telecaller", () => {
     setTestUser(priya);
   });
 
-  test("a lead becomes a customer on its SECOND order, never its first", async () => {
-    /* The client's own correction. A first order from a shop that has just
-       finished a trial is a few cans to try in their own booth — the end of
-       the trial rather than the start of a relationship, and it routinely does
-       not repeat. Promoting on it counts those shops as conversions for ever. */
+  test("a lead becomes a customer when Accounts approve its first order, not when it is taken", async () => {
+    /* One flow for every lead except a distributor: the first APPROVED order
+       converts. Taking one is the customer saying yes; the business has not. */
     const lead = await makeCustomer(priya.id, {
       kind: "lead",
       leadSource: "Walk-in",
@@ -4790,49 +4788,37 @@ describe("Who the Call Log puts in front of a telecaller", () => {
     });
     const [product] = await db.select().from(productsTable).limit(1);
 
-    const order = async () =>
-      saveInteraction({
-        customerId: lead.id,
-        interactionType: "outbound_call",
-        outcome: "order_taken",
-        productQuantities: { [product.id]: 4 },
-        idempotencyKey: randomUUID(),
-      });
+    const taken = await saveInteraction({
+      customerId: lead.id,
+      interactionType: "outbound_call",
+      outcome: "order_taken",
+      productQuantities: { [product.id]: 4 },
+      idempotencyKey: randomUUID(),
+    });
+    assert.ok(taken.ok, JSON.stringify(taken));
 
-    const first = await order();
-    assert.ok(first.ok, JSON.stringify(first));
-
-    const [afterFirst] = await db
+    const [afterTaken] = await db
       .select()
       .from(customers)
       .where(eq(customers.id, lead.id));
-    assert.equal(afterFirst.kind, "lead", "one order is a trial, not a relationship");
+    assert.equal(afterTaken.kind, "lead", "an order nobody has approved converts nobody");
     assert.equal(
       (await db.select().from(mbosDeletions).where(eq(mbosDeletions.entityId, lead.id))).length,
       0,
       "a lead still climbing stays on the handsets that hold it",
     );
 
-    /* Accounts accept the first one. Until they do it is the customer saying
-       yes rather than the business, and `lib/order-status.ts` is what says so:
-       a declined order must never promote anybody. */
-    await db
-      .update(orders)
-      .set({ status: "confirmed" })
-      .where(eq(orders.customerId, lead.id));
-
-    const second = await order();
-    assert.ok(second.ok, JSON.stringify(second));
+    const [placed] = await db.select().from(orders).where(eq(orders.customerId, lead.id));
+    setTestUser(deepa);
+    const approved = await approveOrder(placed.id);
+    assert.ok(approved.ok, JSON.stringify(approved));
+    setTestUser(priya);
 
     const [after] = await db
       .select()
       .from(customers)
       .where(eq(customers.id, lead.id));
-    assert.equal(
-      after.kind,
-      "customer",
-      "coming back for a second order IS the definition of a customer",
-    );
+    assert.equal(after.kind, "customer", "the first approved order is the conversion");
     assert.equal(
       after.salesAmId,
       priya.id,

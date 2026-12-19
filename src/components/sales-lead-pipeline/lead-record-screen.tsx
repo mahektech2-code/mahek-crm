@@ -1,5 +1,6 @@
 "use client";
 
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import * as React from "react";
 import Link from "next/link";
 import { Badge, Button, Callout, Card, cx, type Tone } from "@/components/ui/primitives";
@@ -756,7 +757,7 @@ export function NegotiationTab({ lead }: { lead: Lead }) {
   const c = lead.commitment;
   const counting = lead.orders.some((o) => !["declined", "cancelled"].includes(o.status));
   /* A Qualified shop lead can negotiate or order straight away, in either order. */
-  const shopLead = lead.salesType === "direct" || lead.salesType === "third_party";
+  const shopLead = isShortFunnel(lead.salesType);
   const canRecord =
     (lead.stage === "negotiation" ||
       (shopLead && ["qualification", "sample_trial", "sample_received", "sample_review"].includes(lead.stage))) &&

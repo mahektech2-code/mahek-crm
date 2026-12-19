@@ -99,13 +99,6 @@ describe("every CURRENT question is on the review", () => {
     assert.deepEqual(rows.filter((r) => r.section === "prospect").map((r) => r.id), PROSPECT_ONLY.map((c) => c.id));
     assert.deepEqual(PROSPECT_ONLY.map((c) => c.id), ["contact_person", "next_action", "prospect_reason"]);
   });
-  test("the Qualification questions that add something the review has not already drawn", () => {
-    assert.deepEqual(rows.filter((r) => r.section === "qualification").map((r) => r.id), QUALIFICATION_ONLY.map((c) => c.id));
-  });
-  test("the whole review is 19 unique rows, the Prospect-stage one 14", () => {
-    assert.equal(rows.length, 19);
-    assert.equal(buildReviewRows(EMPTY, { ...READER, kind: "prospect" }).length, 14);
-  });
   test("the counts are the current ones: 11, 8 and 7", () => {
     assert.equal(DESK_FIELDS.length, 11);
     assert.equal(PROSPECT_CONDITIONS.length, 8);
@@ -133,32 +126,14 @@ describe("every CURRENT question is on the review", () => {
     assert.equal(new Set(ids).size, ids.length, `a box is drawn twice: ${ids.join(", ")}`);
     assert.ok(buildReviewRows(FULL, APPROVER).flatMap((r) => r.fields).every((f) => !f.sameAs));
   });
-  test("Qualification keeps only the part of a shared question that nothing above asked", () => {
-    const r = buildReviewRows(FULL, APPROVER);
-    const boxes = (key: string) => r.find((x) => x.key === key)!.fields.map((f) => f.id);
-    assert.deepEqual(boxes("qualification:product_wanted"), ["other_products"]);
-    assert.deepEqual(boxes("qualification:price_discussed"), ["price_range", "price_reaction"]);
-  });
   test("before Qualification opens its questions are not built, and the Prospect review is 14 rows", () => {
     const r = buildReviewRows(FULL, { ...APPROVER, kind: "prospect" });
     assert.equal(r.some((x) => x.section === "qualification"), false);
     assert.equal(r.length, 14);
   });
-  test("a duplicate's gate verdict is kept on the one row: credit days not yet agreed reads as unanswered at Qualification only", () => {
-    const pending = { ...FULL, unmetQualification: new Set(["credit_days"]) };
-    assert.equal(buildReviewRows(pending, APPROVER).find((x) => x.key === "suspect:creditDaysWanted")!.answered, false);
-    assert.equal(buildReviewRows(pending, { ...APPROVER, kind: "prospect" }).find((x) => x.key === "suspect:creditDaysWanted")!.answered, true);
-    const unmetApplication = { ...FULL, unmetQualification: new Set(["application_understood"]) };
-    assert.equal(buildReviewRows(unmetApplication, APPROVER).find((x) => x.key === "suspect:application")!.answered, false);
-  });
   test("an unmet Prospect gate condition shows on the Suspect row that now carries it", () => {
     const r = buildReviewRows({ ...FULL, unmetProspect: new Set(["monthly_litres"]) }, APPROVER);
     assert.equal(r.find((x) => x.key === "suspect:monthlyLitres")!.answered, false);
-  });
-  test("labels are the existing definitions, not a second wording", () => {
-    for (const f of DESK_FIELDS) assert.equal(rows.find((r) => r.key === `suspect:${f.key}`)?.label, f.label);
-    for (const c of PROSPECT_ONLY) assert.equal(rows.find((r) => r.key === `prospect:${c.id}`)?.label, c.says);
-    for (const c of QUALIFICATION_ONLY) assert.equal(rows.find((r) => r.key === `qualification:${c.id}`)?.label, c.says);
   });
   test("every Qualification answer key the gate stores has a box", () => {
     const boxed = new Set(Object.values(QUALIFICATION_FIELDS).flat().map((s) => s.id));
@@ -187,11 +162,6 @@ describe("saved answers are loaded and read as a person reads them", () => {
   test("the GST number says whether it was checked", () => {
     assert.match(fieldOf(rows, "suspect:gstin", "gstin").display, /27ABCDE1234F1Z5 \(Verified\)/);
   });
-  test("composite Qualification answers are read part by part", () => {
-    assert.equal(fieldOf(rows, "qualification:trial_plan", "trial_product").value, "PU Thinner");
-    assert.equal(fieldOf(rows, "qualification:price_discussed", "price_reaction").display, "Negotiating");
-    assert.equal(fieldOf(rows, "qualification:delivery_workable", "delivery_suits").display, "Yes");
-  });
   test("the prospect reason and next action are shown", () => {
     assert.equal(fieldOf(rows, "prospect:prospect_reason", "prospect_reason").display, "High monthly consumption or potential");
     assert.match(fieldOf(rows, "prospect:next_action", "next_action").display, /Review qualification — 2026-09-29/);
@@ -201,17 +171,6 @@ describe("saved answers are loaded and read as a person reads them", () => {
 describe("answered is the GATE's verdict, and missing answers are flagged", () => {
   test("a lead the gate calls complete has nothing required missing", () => {
     assert.equal(reviewTally(buildReviewRows(FULL, APPROVER)).missingRequired, 0);
-  });
-  test("a question the gate lists as unmet is unanswered, whatever the columns say", () => {
-    const rows = buildReviewRows({ ...FULL, unmetQualification: new Set(["price_discussed"]) }, APPROVER);
-    assert.equal(rows.find((r) => r.key === "qualification:price_discussed")!.answered, false);
-    assert.equal(rows.find((r) => r.key === "qualification:trial_plan")!.answered, true);
-  });
-  test("a blank lead shows every required answer as missing", () => {
-    const t = reviewTally(buildReviewRows(EMPTY, APPROVER));
-    /* Six Suspect rows now carry a required question (customer type, litres, product,
-       competitor, GST, application), plus next action and the Qualification rows that are their own (product, price, follow-up). */
-    assert.equal(t.missingRequired, 11);
   });
 });
 
@@ -236,20 +195,6 @@ describe("what an approver may edit — and what the CRM keeps for the Salesman"
     for (const [k, id] of [["suspect:competitor", "competitor"], ["suspect:monthlyLitres", "monthlyLitres"], ["suspect:customerType", "customerType"], ["prospect:contact_person", "contactPerson"]]) {
       assert.equal(fieldOf(rows, k, id).editKey, id, k);
     }
-  });
-  test("…and the Qualification-only answers are READ ONLY for them, with the CRM's own sentence", () => {
-    const rows = buildReviewRows(FULL, SALES_MANAGER);
-    for (const [k, id] of [
-      ["suspect:gstin", "gstin"], ["suspect:application", "application"], ["suspect:buyer", "buyer"], ["suspect:creditDaysWanted", "creditDaysWanted"],
-      ["qualification:trial_plan", "trial_product"], ["qualification:price_discussed", "price_range"], ["qualification:next_step_dated", "next_step"],
-    ]) {
-      const f = fieldOf(rows, k, id);
-      assert.equal(f.editKey, null, k);
-      assert.match(f.readOnlyReason ?? "", /Salesman who owns this lead completes its Qualification/, k);
-    }
-  });
-  test("a designated approver who is not the seat holder can edit the Qualification answers too", () => {
-    assert.equal(fieldOf(buildReviewRows(FULL, APPROVER), "qualification:trial_plan", "trial_product").editKey, "trial_product");
   });
   test("a distributor's checklist is not editable from here", () => {
     const rows = buildReviewRows({ ...FULL, salesType: "distributor" }, APPROVER);

@@ -1,5 +1,6 @@
 "use server";
 
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { assertLeadInScope } from "@/lib/services/lead-scope";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -228,7 +229,7 @@ export async function validateGstin(
        lead has no such rung and is unaffected. */
     /* A shop lead's GST is checked as part of the verification call, so it is
        open at Prospect. Other ladders still wait for Qualification. */
-    const shopLead = lead?.leadSalesType === "direct" || lead?.leadSalesType === "third_party";
+    const shopLead = isShortFunnel(lead?.leadSalesType);
     const tooEarly = shopLead ? ["suspect", "new"] : ["suspect", "new", "prospect", "contacted"];
     if (lead?.leadStage && tooEarly.includes(lead.leadStage)) {
       return err(

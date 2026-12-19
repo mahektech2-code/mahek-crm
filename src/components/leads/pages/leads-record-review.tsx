@@ -1,3 +1,5 @@
+import type { LeadSalesType } from "@/lib/lead-labels";
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { notFound, redirect } from "next/navigation";
 import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { requireUser } from "@/lib/auth";
@@ -26,7 +28,7 @@ export async function Body({
   if (!model) notFound();
   /* A shop lead has no review screen: the verification call is the whole check.
      Every old link here lands on the call, or on the lead once it is past it. */
-  if (model.salesType === "direct" || model.salesType === "third_party") {
+  if (isShortFunnel(model.salesType as LeadSalesType | null)) {
     redirect(leadHref(workspace, model.stage === "prospect" ? `leads/${id}/verify` : `leads/${id}`));
   }
   /* Keyed on the lead, so moving between two remounts with fresh draft state. */

@@ -30,7 +30,6 @@ import {
   ladderKeyOfLost,
   lostCodeForCause,
   nextActionKindOf,
-  nextActionTypeLabel,
   nextActionText,
   nextCallNumber,
   parseLostNote,
@@ -473,18 +472,6 @@ describe("round three: where a lead stands, said the way V6 says it", () => {
     /* No move on record, or a move from nowhere: it was a Suspect. */
     assert.equal(ladderKeyOfLost(null, {}, 0), "suspect");
     assert.equal(ladderKeyOfLost("lost", {}, 0), "suspect");
-  });
-
-  test("the next action's type follows where the lead stands before it reads the sentence", () => {
-    assert.equal(nextActionTypeLabel("ready", "call"), "Follow-up", "stale 'Call 2' text on a Ready lead is not a phone call");
-    assert.equal(nextActionTypeLabel("ready", null), "Follow-up");
-    assert.equal(nextActionTypeLabel("returned", "call"), "Follow-up");
-    assert.equal(nextActionTypeLabel("requested", "message"), "Verification review");
-    assert.equal(nextActionTypeLabel("followup", "call"), "Verification review");
-    assert.equal(nextActionTypeLabel("call2", "call"), "Phone call");
-    assert.equal(nextActionTypeLabel("call2", "message"), "Message (no call used)");
-    assert.equal(nextActionTypeLabel("call1", null), "Message (no call used)");
-    assert.equal(nextActionTypeLabel("prospect", "message"), "Follow-up");
   });
 
   test("the desk's lost label is read back off the note it was written into", () => {

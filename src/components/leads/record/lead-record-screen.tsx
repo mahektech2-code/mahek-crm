@@ -572,7 +572,7 @@ export function LeadRecordScreen({
   /* "Complete qualification" opens its dialog on THIS page for whoever may write the
      Qualification here and now; everybody else keeps the link to the screen. */
   const [completing, setCompleting] = React.useState(false);
-  const canCompleteHere = canWork && !qualifyBarred && record.stage === "qualification" && record.salesType !== "distributor" && record.salesType !== "direct" && record.salesType !== "third_party";
+  const canCompleteHere = canWork && !qualifyBarred && record.stage === "qualification" && !isShortFunnel(record.salesType) && record.salesType !== "distributor";
   const deskCalls = callLead
     ? {
         calls: callLead.calls,
@@ -996,7 +996,7 @@ export function LeadRecordScreen({
               canVerify={canVerify}
               callLockedReason={callLockedReason ?? null}
               onStart={() =>
-                record.salesType === "direct" || record.salesType === "third_party"
+                isShortFunnel(record.salesType)
                   ? window.location.assign(`${base}/verify`)
                   : setVerifying(true)
               }
@@ -1016,7 +1016,7 @@ export function LeadRecordScreen({
           ) : null}
 
           {here === "overview" &&
-          (record.salesType === "direct" || record.salesType === "third_party") &&
+          isShortFunnel(record.salesType) &&
           ["qualification", "qualified", "sample_trial", "sample_received", "sample_review", "negotiation"].includes(record.stage) ? (
             <div className="order-first">
               <QualifiedActions
@@ -1034,7 +1034,7 @@ export function LeadRecordScreen({
           ) : null}
 
           {here === "overview" &&
-          (record.salesType === "direct" || record.salesType === "third_party") &&
+          isShortFunnel(record.salesType) &&
           record.stage === "prospect" ? (
             <FastOrderCard customerId={record.customerId} canWork={canWork} />
           ) : null}
@@ -1048,7 +1048,7 @@ export function LeadRecordScreen({
                 expectedOrderValuePaise={record.expectedOrderValuePaise}
                 countingOrderCount={record.countingOrderCount}
                 directOrder={
-                  (record.salesType === "direct" || record.salesType === "third_party") &&
+                  isShortFunnel(record.salesType) &&
                   (Boolean(record.verifiedAt) ||
                     ["qualification", "sample_trial", "sample_received", "sample_review", "negotiation"].includes(record.stage))
                 }
@@ -1533,7 +1533,7 @@ function QualificationPanel({
 }) {
   const conditions = checklistFor(record.salesType, "qualification");
   /* A shop lead is qualified by the manager's verification: there is no checklist to draw. */
-  if (record.salesType === "direct" || record.salesType === "third_party") return null;
+  if (isShortFunnel(record.salesType)) return null;
   /* What each condition SHOWS beside it. Display only: it decides nothing. */
   const said = (key: string) => {
     const v = record.qualification?.[key];
