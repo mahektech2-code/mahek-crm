@@ -75,6 +75,11 @@ export type LineFacts = {
   /** Accounts' check of an order the Order Hub made; absent or Approved on every older line. */
   accountsCheck?: string | null;
   accountsCheckedAt?: string | null;
+  /** The MRP check; absent or Cleared on every line from before it. */
+  productionCheck?: string | null;
+  productionCheckedAt?: string | null;
+  /** under_process | scheduled, chosen as the MRP check cleared the order. */
+  productionMode?: string | null;
   createdAt: string;
   updatedAt: string;
   billed: boolean;
@@ -138,8 +143,9 @@ export function isConfirmed(lines: LineFacts[]): boolean {
  * it first saw it.
  *
  * - confirmed — every live line verified, no party waiting on approval.
- * - preparing — the same moment: verification is what hands the order to
- *   production (the floor has no per-order "started" mark to read earlier).
+ * - preparing — the MRP check cleared every line (verification itself, on a
+ *   line that never met that check). Whether it READS as preparing or as
+ *   scheduled right now is `preparationNow`, a matter of the clock.
  * - ready — every live line Ready, billed or gone.
  * - invoice — billed and the check approved; or dispatched with the check not
  *   rejected (the check is optional, and goods leave with their invoice). A
@@ -158,7 +164,7 @@ export function deriveSteps(f: OrderFacts): Map<Step, string | null> {
      change stands for it. */
   const confirmedAt = max([...live.map((l) => l.orderCheckedAt), ...live.map((l) => l.accountsCheckedAt), ...live.filter((l) => l.partyStatus === "Approved By Admin").map((l) => l.updatedAt)]);
   out.set("confirmed", confirmedAt);
-  out.set("preparing", confirmedAt);
+  if (live.every((l) => (l.productionCheck ?? "Cleared") === "Cleared")) out.set("preparing", max([confirmedAt, ...live.map((l) => l.productionCheckedAt)]));
 
   const anyDispatched = live.some((l) => l.dispatched);
   if (live.every((l) => l.status === "Ready" || l.billed || l.dispatched)) out.set("ready", null);
@@ -212,6 +218,21 @@ export function deriveSteps(f: OrderFacts): Map<Step, string | null> {
   return out;
 }
 
+/* ============================================================ preparation */
+
+export const SCHEDULED_LABEL = "Scheduled for Preparation";
+export const SCHEDULED_WORDS = "Your order is confirmed and scheduled for preparation. We will notify you once your order is ready.";
+
+/**
+ * An order in preparation reads "Preparing Your Order" only while the floor
+ * could be on it: not left for later, on a working day, between the two hours
+ * (`from` inclusive, `until` exclusive). Otherwise "Scheduled for
+ * Preparation". The order's own status is never changed by this.
+ */
+export function preparationNow(f: { scheduled: boolean; workingDay: boolean; hour: number; from: number; until: number }): "preparing" | "scheduled" {
+  return !f.scheduled && f.workingDay && f.hour >= f.from && f.hour < f.until ? "preparing" : "scheduled";
+}
+
 /* ============================================================ the journey */
 
 export type Recorded = { step: Step; at: string; note?: string | null };
@@ -261,7 +282,13 @@ export function holdTitle(kind: "hold" | "delay"): string {
  * resolutions among them by time, the current step marked, and what is still
  * to come as pending. Nothing is ticked that was not recorded.
  */
-export function buildJourney(recorded: Recorded[], allHolds: HoldRecord[], reasonLabel: (code: string) => string = (c) => c, opts: { ownVehicle?: boolean } = {}): TrackingView {
+export function buildJourney(
+  recorded: Recorded[],
+  allHolds: HoldRecord[],
+  reasonLabel: (code: string) => string = (c) => c,
+  /** `scheduledNow`: preparation reads as scheduled just now. `updates`: when the team recorded each road update. */
+  opts: { ownVehicle?: boolean; scheduledNow?: boolean; updates?: string[] } = {},
+): TrackingView {
   const holds = customerHolds(allHolds);
   const byStep = new Map<Step, Recorded>();
   for (const r of recorded) if (!byStep.has(r.step) || byStep.get(r.step)!.at > r.at) byStep.set(r.step, r);
@@ -271,19 +298,26 @@ export function buildJourney(recorded: Recorded[], allHolds: HoldRecord[], reaso
   const dispatched = byStep.has("dispatched");
   const curRank = current ? STAGES.indexOf(current) : -1;
 
+  const waiting = current === "preparing" && !!opts.scheduledNow;
+  const currentLabel = waiting ? SCHEDULED_LABEL : current ? STEP_LABEL[current] : "Order received — being checked";
+  /* Steps stand in journey order, whenever each was recorded: an LR uploaded late still sits above In Transit. */
   const timed: JourneyEntry[] = [];
   for (const s of STEPS) {
     const r = byStep.get(s);
     if (!r) continue;
-    timed.push({ type: "step", step: s, label: STEP_LABEL[s], state: s === current && !delivered ? "current" : "done", at: r.at, words: r.note ?? STEP_WORDS[s], optional: OPTIONAL.has(s) });
+    const scheduled = waiting && s === "preparing";
+    timed.push({ type: "step", step: s, label: scheduled ? SCHEDULED_LABEL : STEP_LABEL[s], state: s === current && !delivered ? "current" : "done", at: r.at, words: r.note ?? (scheduled ? SCHEDULED_WORDS : STEP_WORDS[s]), optional: OPTIONAL.has(s) });
   }
+  /* A hold, and its end, slot in by time: after the last entry that had happened by then. */
+  const slot = (entry: JourneyEntry & { at: string }) => {
+    let i = timed.length;
+    while (i > 0 && (timed[i - 1].at ?? "") > entry.at) i--;
+    timed.splice(i, 0, entry);
+  };
   for (const h of holds) {
-    timed.push({ type: "hold", label: `${holdTitle(h.kind)} · ${reasonLabel(h.reason)}`, at: h.raisedAt, words: h.customerText });
-    if (h.resolvedAt) timed.push({ type: "resolved", label: h.kind === "hold" ? "Hold resolved" : "Delay resolved", at: h.resolvedAt, words: h.resolutionText });
+    slot({ type: "hold", label: `${holdTitle(h.kind)} · ${reasonLabel(h.reason)}`, at: h.raisedAt, words: h.customerText });
+    if (h.resolvedAt) slot({ type: "resolved", label: h.kind === "hold" ? "Hold resolved" : "Delay resolved", at: h.resolvedAt, words: h.resolutionText });
   }
-  /* Steps in journey order; a hold slots in by time. Order by time, keeping journey order for a tie. */
-  const order = (e: JourneyEntry) => (e.type === "step" ? STEPS.indexOf(e.step) : 99);
-  timed.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? "") || order(a) - order(b));
   if (delivered && timed.length) {
     const last = timed.findLast((e) => e.type === "step" && e.step === "delivered");
     if (last && last.type === "step") last.state = "done";
@@ -303,16 +337,105 @@ export function buildJourney(recorded: Recorded[], allHolds: HoldRecord[], reaso
     }
   }
   const open = holds.find((h) => !h.resolvedAt) ?? null;
-  const times = [...recorded.map((r) => r.at), ...holds.flatMap((h) => [h.raisedAt, h.resolvedAt])].filter((x): x is string => !!x).sort();
+  const times = [...recorded.map((r) => r.at), ...holds.flatMap((h) => [h.raisedAt, h.resolvedAt]), ...(opts.updates ?? [])].filter((x): x is string => !!x).sort();
   return {
     current,
-    currentLabel: current ? STEP_LABEL[current] : "Order received — being checked",
+    currentLabel,
     lastUpdated: times.at(-1) ?? null,
     openHold: open,
     unreported: delivered ? STAGES.filter((s) => OPTIONAL.has(s) && !byStep.has(s) && s !== ALTERNATIVE && !(s === "out_for_delivery" && byStep.has(ALTERNATIVE)) && !(opts.ownVehicle && OWN_VEHICLE_SKIPS.has(s))) : [],
     entries: [...timed, ...pending],
     folded,
   };
+}
+
+/* ======================================================== the status card */
+
+export type StatusCard = {
+  icon: string;
+  heading: string;
+  text: string;
+  /** A delay or a hold's own sentence, under the description. */
+  notice: string | null;
+  expectedOn: string | null;
+  revisedOn: string | null;
+  delayedDays: number;
+  deliveredOn: string | null;
+};
+
+const STEP_ICON: Record<Step, string> = {
+  confirmed: "clipboard",
+  preparing: "flask",
+  ready: "box",
+  invoice: "doc",
+  dispatched: "truck",
+  at_transport: "warehouse",
+  lr: "doc",
+  in_transit: "truck",
+  at_destination: "warehouse",
+  out_for_delivery: "truck",
+  ready_for_pickup: "warehouse",
+  delivered: "checkCircle",
+};
+
+export type StatusCardFacts = {
+  current: Step | null;
+  hold: { kind: "hold" | "delay"; text: string } | null;
+  scheduledNow: boolean;
+  ownVehicle: boolean;
+  /** The Logistics stage of the latest consignment, and the newest city on its route. */
+  stage: string | null;
+  reached: { city: string; on: string } | null;
+  goingTo: string | null;
+  /** The first date the customer was told, and the one that stands now. */
+  firstExpectedOn: string | null;
+  expectedOn: string | null;
+  revisedOn: string | null;
+  deliveredOn: string | null;
+  receivedBy: string | null;
+  today: string;
+};
+
+const daysAfter = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
+
+/** What the customer reads at the top of the page. Nothing in it is inferred: a part with no record is left out. */
+export function statusCard(f: StatusCardFacts): StatusCard {
+  const none = { notice: null, expectedOn: null, revisedOn: null, delayedDays: 0, deliveredOn: null };
+  const step = f.current;
+  if (step === "delivered") {
+    const words = f.deliveredOn ? `Delivered on ${longDay(f.deliveredOn)}${f.receivedBy ? `, received by ${f.receivedBy}` : ""}.` : STEP_WORDS.delivered;
+    return { ...none, icon: STEP_ICON.delivered, heading: STEP_LABEL.delivered, text: words, deliveredOn: f.deliveredOn };
+  }
+  /* Held before it left: no date and nothing about the road. */
+  if (f.hold?.kind === "hold") return { ...none, icon: "pause", heading: "Order on Hold", text: f.hold.text };
+  if (!step) return { ...none, icon: "clipboard", heading: "Order received — being checked", text: "" };
+
+  const near = step === "in_transit" && f.stage === "On the way to Destination area";
+  const reachedAt = f.reached ? `${f.reached.city} on ${longDay(f.reached.on)}` : null;
+  const to = f.goingTo ? ` to ${f.goingTo}` : "";
+  let icon = STEP_ICON[step];
+  let heading = STEP_LABEL[step];
+  let text = STEP_WORDS[step];
+  if (step === "preparing" && f.scheduledNow) [icon, heading, text] = ["calendar", SCHEDULED_LABEL, SCHEDULED_WORDS];
+  else if (near) {
+    [icon, heading] = ["pin", "Near Destination"];
+    text = reachedAt ? `Your shipment is approaching its destination. It has reached ${reachedAt} and is on its way${to}.` : "Your shipment is approaching its destination.";
+  } else if (step === "in_transit") {
+    if (reachedAt) text = `Your shipment has reached ${reachedAt} and is on its way${to}.`;
+    else if (!f.ownVehicle) text = "Your shipment has departed from the transporter's warehouse and is on its way.";
+  } else if (step === "at_destination") text = "Your shipment has reached the destination transport office.";
+  else if (step === "out_for_delivery") text = "Your shipment is out for delivery.";
+  else if (step === "ready_for_pickup") text = "Your shipment is ready for collection from the destination transport office.";
+
+  const card: StatusCard = { ...none, icon, heading, text, notice: f.hold?.text ?? null };
+  if (STAGES.indexOf(step) >= STAGES.indexOf("in_transit")) {
+    const original = f.firstExpectedOn ?? f.expectedOn ?? null;
+    const now = f.revisedOn ?? f.expectedOn;
+    card.expectedOn = original;
+    card.revisedOn = original && now && now !== original ? now : null;
+    card.delayedDays = original && f.today > original ? daysAfter(original, f.today) : 0;
+  }
+  return card;
 }
 
 /* ============================================================ holds */

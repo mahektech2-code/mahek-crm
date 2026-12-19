@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mrpHoldText, productionModeOf } from "./order-hub";
 import { bothChecked, duplicateOf, gateRefusal, gateStage, intakeEditable, lineCleared, nextCheck, type Checker } from "./order-hub";
 import { HOLD_REASONS, reasonsFor } from "./order-tracking";
 import { ACCOUNTS_HOLD_REASONS, PRODUCTION_HOLD_REASONS } from "./order-hub";
@@ -66,4 +67,15 @@ test("every desk's hold reason is a hold reason, and none of them is offered on 
   const office = reasonsFor("hold").map((r) => r.code);
   for (const r of [...ACCOUNTS_HOLD_REASONS, ...PRODUCTION_HOLD_REASONS]) assert.ok(HOLD_REASONS.some((h) => h.code === r.code), r.code);
   for (const desk of ["over_credit_limit", "overdue_bills", "packing_shortage", "capacity"]) assert.ok(!office.includes(desk), desk);
+});
+
+test("each MRP hold reason has its fixed sentence, with the order number", () => {
+  assert.equal(mrpHoldText("capacity", 125), "Your order #125 is temporarily on hold due to high production demand. We will dispatch your order as soon as possible.");
+  assert.match(mrpHoldText("other", 125), /Our team is working to resolve the issue/);
+});
+
+test("clearing takes one of exactly two answers", () => {
+  assert.equal(productionModeOf("Scheduled for Preparation"), "scheduled");
+  assert.equal(productionModeOf("under_process"), "under_process");
+  assert.equal(productionModeOf("OK"), null);
 });

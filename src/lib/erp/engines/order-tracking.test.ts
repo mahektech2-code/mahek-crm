@@ -8,7 +8,10 @@ import {
   holdRefusal,
   isConfirmed,
   itemsLine,
+  preparationNow,
   productRows,
+  statusCard,
+  type StatusCardFacts,
   sentenceFor,
   stepForStage,
   trackMessage,
@@ -271,5 +274,83 @@ describe("the items a template prints", () => {
     const shown = line.split("; ").length - 1;
     assert.ok(line.length < 520);
     assert.ok(line.endsWith(`; and ${40 - shown} more`));
+  });
+});
+
+describe("preparing, or scheduled for preparation", () => {
+  const at = (over: Partial<Parameters<typeof preparationNow>[0]> = {}) => preparationNow({ scheduled: false, workingDay: true, hour: 12, from: 10, until: 19, ...over });
+
+  test("10 AM to before 7 PM on a working day, and never for an order left for later", () => {
+    assert.deepEqual([9, 10, 18, 19].map((hour) => at({ hour })), ["scheduled", "preparing", "preparing", "scheduled"]);
+    assert.equal(at({ workingDay: false }), "scheduled");
+    assert.equal(at({ scheduled: true }), "scheduled");
+  });
+
+  test("preparing waits for the MRP check", () => {
+    assert.deepEqual([...deriveSteps({ lines: [line({ productionCheck: "Pending" })], transports: [] }).keys()], ["confirmed"]);
+    assert.equal(deriveSteps({ lines: [line({ productionCheck: "Cleared", productionCheckedAt: "2026-10-29T06:00:00.000Z" })], transports: [] }).get("preparing"), "2026-10-29T06:00:00.000Z");
+  });
+
+  test("the one preparation step is relabelled, not doubled", () => {
+    const v = buildJourney([{ step: "confirmed", at: "2026-10-28T09:30:00.000Z" }, { step: "preparing", at: "2026-10-28T09:30:00.000Z" }], [], (c) => c, { scheduledNow: true });
+    assert.equal(v.currentLabel, "Scheduled for Preparation");
+    assert.equal(v.entries.filter((e) => e.type === "step" && e.step === "preparing").length, 1);
+  });
+});
+
+describe("the journey's order and its last update", () => {
+  test("an LR uploaded late still sits above In Transit, and a city report moves Last Updated", () => {
+    const v = buildJourney(
+      [
+        { step: "dispatched", at: "2026-11-01T06:00:00.000Z" },
+        { step: "in_transit", at: "2026-11-02T06:00:00.000Z" },
+        { step: "lr", at: "2026-11-05T06:00:00.000Z" },
+      ],
+      [],
+      (c) => c,
+      { updates: ["2026-11-09T08:00:00.000Z"] },
+    );
+    assert.deepEqual(v.entries.filter((e) => e.type === "step" && e.state !== "pending").map((e) => (e.type === "step" ? e.step : "")), ["dispatched", "lr", "in_transit"]);
+    assert.equal(v.lastUpdated, "2026-11-09T08:00:00.000Z");
+  });
+});
+
+describe("the status card", () => {
+  const facts = (over: Partial<StatusCardFacts> = {}): StatusCardFacts => ({
+    current: "in_transit",
+    hold: null,
+    scheduledNow: false,
+    ownVehicle: false,
+    stage: "In Transit",
+    reached: { city: "Mangoli", on: "2026-12-17" },
+    goingTo: "Puri",
+    firstExpectedOn: null,
+    expectedOn: "2026-12-21",
+    revisedOn: null,
+    deliveredOn: null,
+    receivedBy: null,
+    today: "2026-12-21",
+    ...over,
+  });
+
+  test("says where the goods are, leaving out what nobody recorded", () => {
+    assert.equal(statusCard(facts()).text, "Your shipment has reached Mangoli on 17 Dec 2026 and is on its way to Puri.");
+    assert.equal(statusCard(facts({ goingTo: null })).text, "Your shipment has reached Mangoli on 17 Dec 2026 and is on its way.");
+    assert.match(statusCard(facts({ reached: null })).text, /has departed/);
+    assert.equal(statusCard(facts({ stage: "On the way to Destination area" })).heading, "Near Destination");
+  });
+
+  test("a delay starts the day after, counts from the first date, and keeps it beside a revised one", () => {
+    assert.equal(statusCard(facts()).delayedDays, 0);
+    assert.equal(statusCard(facts({ today: "2026-12-23" })).delayedDays, 2);
+    const revised = statusCard(facts({ firstExpectedOn: "2026-12-21", expectedOn: "2026-12-26", today: "2026-12-22" }));
+    assert.deepEqual([revised.expectedOn, revised.revisedOn, revised.delayedDays], ["2026-12-21", "2026-12-26", 1]);
+    assert.equal(statusCard(facts({ current: "delivered", deliveredOn: "2026-12-24", today: "2026-12-30" })).delayedDays, 0);
+  });
+
+  test("no date before In Transit, nor while held", () => {
+    assert.equal(statusCard(facts({ current: "at_transport" })).expectedOn, null);
+    const held = statusCard(facts({ current: "preparing", hold: { kind: "hold", text: "On hold." } }));
+    assert.deepEqual([held.heading, held.expectedOn], ["Order on Hold", null]);
   });
 });

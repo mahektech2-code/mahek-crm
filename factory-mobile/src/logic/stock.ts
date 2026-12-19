@@ -1,5 +1,5 @@
 import type { CheckStage } from "@/lib/factory/types";
-import { NotReceived, call } from "../api";
+import { NotReceived, trouble, call } from "../api";
 import { type StockEntry, mintCheckKey } from "../model";
 import { UNIT_WORD } from "./constants";
 import { get, set } from "../state/store";
@@ -29,7 +29,7 @@ export async function loadStock() {
     }
     else setStock({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setStock({ loading: false, err: { title: "No network", text: "The stock list could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A stock check needs the network — your count is compared with the book the moment it arrives." } });
+    setStock({ loading: false, err: trouble(e, { title: "No network", text: "The stock list could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A stock check needs the network — your count is compared with the book the moment it arrives." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -64,7 +64,7 @@ export async function saveStock() {
     }
     setStock({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setStock({ saving: false, err: { title: "No network", text: "The count is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — it will not be saved twice." } });
+    setStock({ saving: false, err: trouble(e, { title: "No network", text: "The count is not saved yet.", fix: "Check the Wi-Fi and press Save again. It is safe — it will not be saved twice." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }

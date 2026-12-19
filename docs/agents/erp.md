@@ -683,6 +683,12 @@ the newest lot as a visible negative. `rmLevelAvailable` reads that stock as it
 stands — subtracting again would count every can twice — and a packing batch is
 refused on its first line when its empty boxes are not at the godown.
 
+**THE MRP CHECK CLEARS AN ORDER AS UNDER PROCESS OR SCHEDULED FOR
+PREPARATION.** Neither is preselected. A scheduled order is still "Under
+Process" on its lines, but it is left off the day's production plan until the
+Production Head moves it on the MRP check's Scheduled tab. Releasing a
+production hold makes it Under Process.
+
 **UNDER PROCESS IS THE DAY'S PLAN ON PAPER, AND IT MOVES NO STOCK.**
 Sales → Under Process (`erp.underProcess`, beside Orders and the Dispatch desk; carried by the Production Head
 designation) is one plan per day (`erp_production_plans.plan_date` is unique)

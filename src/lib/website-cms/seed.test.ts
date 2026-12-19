@@ -40,7 +40,7 @@ describe("the website's content export", () => {
     assert.equal(Object.keys(seed.blockDefinitions).length, 10);
     assert.ok((seed.staticMedia.length ?? 0) >= 50);
     assert.equal(seed.settings?.company.name, "Mahek Marketing India", "the real company, not 'Mahek Chemicals'");
-    assert.equal(seed.settings?.company.phoneDisplay, "+91 81081 06253");
+    assert.equal(seed.settings?.company.phoneDisplay, "+91 72081 14573");
   });
 
   it("imports with no problems: every record satisfies the contract and every reference resolves", () => {

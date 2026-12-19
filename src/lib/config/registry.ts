@@ -6798,6 +6798,26 @@ export const SETTINGS = [
     default: true,
   },
   {
+    key: "erp.tracking.preparingFromHour",
+    type: "integer",
+    category: "erp",
+    label: "Order tracking · preparing shows from",
+    description: "The hour (0 to 23, India time) from which an order in Under Process reads \"Preparing Your Order\" on a working day. Before it, the customer reads \"Scheduled for Preparation\".",
+    default: 10,
+    min: 0,
+    max: 23,
+  },
+  {
+    key: "erp.tracking.preparingUntilHour",
+    type: "integer",
+    category: "erp",
+    label: "Order tracking · preparing shows until",
+    description: "The hour (1 to 24) at which it goes back to \"Scheduled for Preparation\". Days outside the working week and company holidays read as scheduled all day.",
+    default: 19,
+    min: 1,
+    max: 24,
+  },
+  {
     key: "erp.logistics.callEveryDays",
     type: "integer",
     category: "erp",
@@ -9190,6 +9210,8 @@ export type Config = {
   "erp.tracking.holdMessages": Record<string, string>;
   "erp.tracking.showInvoice": boolean;
   "erp.tracking.showLr": boolean;
+  "erp.tracking.preparingFromHour": number;
+  "erp.tracking.preparingUntilHour": number;
   "erp.logistics.callEveryDays": number;
   "erp.logistics.avgDeliverySample": number;
   "erp.logistics.avgDeliveryMaxDays": number;

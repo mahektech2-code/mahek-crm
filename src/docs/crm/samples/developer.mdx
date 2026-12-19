@@ -12,7 +12,7 @@ Samples are rows in `mbos_samples` — the same table the handset writes — wor
 | Engine (pure) | `src/lib/engines/lead-ladder.ts` | `sampleReadyStage`, `qualifiedForSample` |
 | Flow | `src/lib/services/lead-qualification-flow-service.ts` | `sampleEligibility` — Qualification complete and verified |
 | Job | `src/lib/mbos-jobs.ts` | `chaseSampleReviews`, inside `mbosHourly` |
-| Handset paths | `src/lib/actions/mbos.ts` | Dispatch transit chase, receipt review task, `afterSampleVerdict` (opens Negotiation) |
+| Handset paths | `src/lib/actions/mbos.ts` | Dispatch transit chase, receipt review task, `afterSampleVerdict` (notifies and closes tasks) |
 | Vocabulary | `src/lib/lead-labels.ts` | `SampleState`, `FEEDBACK_FIELDS`, `SAMPLE_REASONS`, `SAMPLE_CANCEL_REASONS`, `SAMPLE_CANCEL_PROBLEM` |
 
 ## Recording a verdict, end to end
@@ -112,7 +112,7 @@ If you change which fields feed `rejection_reason`, change the validation with i
 
 | Gap | Where |
 |---|---|
-| CRM approval does not move the lead to Negotiation; the handset's does | `actions/lead-samples.ts` `recordSampleFeedback`; `actions/mbos.ts` `afterSampleVerdict` |
-| Handset receipt raises a single `mbos.samples.reviewAfterDays` task as well as the hourly chase ladder | `actions/mbos.ts` (sample review task); `mbos-jobs.ts` `chaseSampleReviews` |
+| An approved trial moves no lead to Negotiation, from either app | `actions/lead-samples.ts` `recordSampleFeedback`; `actions/mbos.ts` `afterSampleVerdict` |
+| One open review task per sample, whichever app raised it | `mbos-jobs.ts` `openSampleReviewTaskIds` |
 | The handset review task's due date is `now + days × 86 400 000 ms`, not working days | `actions/mbos.ts` |
 | `chaseSampleReviews` skips a sample with neither a lead manager nor a salesman, silently | `mbos-jobs.ts` |

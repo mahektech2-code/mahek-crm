@@ -95,8 +95,8 @@ describe("stage date stays in step with the stage", () => {
     assert.doesNotMatch(mbos, /leadStage: suspectDecisionRung\(/);
   });
 
-  test("an approved sample dates negotiation", () => {
-    assert.match(mbos, /leadStage: "negotiation", leadStageSince: await today\(\)/);
+  test("an approved sample writes no stage of its own: negotiation is a person's move", () => {
+    assert.doesNotMatch(mbos, /leadStage: "negotiation"/);
   });
 
   test("no handset write puts a stage on a lead without asking the gate (one ladder)", () => {

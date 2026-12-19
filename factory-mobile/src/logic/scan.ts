@@ -8,7 +8,7 @@ import { type ScanMoment, scanTone } from "../scan-sound";
 import { allocateLot, scanBoxLabel } from "./boxes";
 import { beep } from "../beep";
 import { buzz } from "../camera";
-import { call } from "../api";
+import { trouble, call } from "../api";
 import { floor, myDept, myTasks, showToast } from "./floor";
 import { get, set } from "../state/store";
 import { lorryFindCode, lorryIntake, lorryScanCode, setLorry } from "./lorry";
@@ -244,8 +244,8 @@ export async function readScan(code: string, manual?: boolean) {
         const seen = r.existing?.length ? " Recorded: " + r.existing.map((e) => e.label + (e.seq ? " (drum " + e.seq + ")" : "")).join(", ") + "." : "";
         set({ scan: { ...sc, res: { ok: false, code, title: r.title, text: r.text + seen, fix: r.fix } } });
       }
-    } catch {
-      set({ scan: { ...sc, res: { ok: false, code, title: "No network", text: "We could not check this label.", fix: "Check the Wi-Fi, then scan again. Nothing was saved." } } });
+    } catch (e) {
+      set({ scan: { ...sc, res: trouble(e, { ok: false, code, title: "No network", text: "We could not check this label.", fix: "Check the Wi-Fi, then scan again. Nothing was saved." }) } });
     }
     return;
   }
@@ -258,8 +258,8 @@ export async function readScan(code: string, manual?: boolean) {
         : { ok: false, code, title: "This badge does not work", text: "This badge is old.", fix: "Ask HR for a new badge. Or type your mobile number." };
       if (r.ok) set({ pinFor: r.who });
       set({ scan: { ...sc, res } });
-    } catch {
-      set({ scan: { ...sc, res: { ok: false, code, title: "No network", text: "We could not check the badge.", fix: "Check the Wi-Fi, or type your mobile number." } } });
+    } catch (e) {
+      set({ scan: { ...sc, res: trouble(e, { ok: false, code, title: "No network", text: "We could not check the badge.", fix: "Check the Wi-Fi, or type your mobile number." }) } });
     }
     return;
   }

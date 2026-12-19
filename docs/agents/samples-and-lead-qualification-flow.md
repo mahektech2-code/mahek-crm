@@ -36,19 +36,20 @@ salesman recorded was refused as "no reason" while his screen said Saved, and
 the trial stayed pending in the office. `handleSampleUpdate` now derives the
 reason from those three boxes, in that order, and stores it.
 
-**AN APPROVED SAMPLE OPENS NEGOTIATION, and that is what unlocks the order.**
-§L follows §K deliberately: the sample review is what authorises a commercial
-conversation, not the salesman deciding he is ready for one. `afterSampleVerdict`
-moves the lead to `negotiation`, which is the stage `handleOrder` requires — so
-the gate and the thing that opens it are one mechanism rather than two.
+**AN APPROVED SAMPLE DOES NOT MOVE THE LEAD TO NEGOTIATION (Dec 2026).** The
+handset used to and the website never did. Negotiation is optional, so a person
+moves the lead; the verdict notifies and closes the sample's open tasks.
 
-**ON EVERY LADDER, THROUGH THE GATE.** The move used to fire only for a lead
-on the legacy `qualified` rung, so a funnel lead at `sample_review` was told
-"Negotiation is open", handed a negotiation visit, and stayed where it was.
-`openNegotiation` moves a funnel lead with `evaluateLeadStageMove` and
-`applyLeadStageMove` — the same gate and the same transition row a press of the
-button writes — and where the gate refuses, the notification says what is still
-missing instead of promising a conversation the ladder will not allow.
+**A SAMPLE MOVES THE STAGE THE SAME WAY FROM EVERY DOOR.** Asking for one moves
+the lead to Sample / trial and confirmed receipt to Sample received & review,
+forward only, through the ordinary gate, with no override
+(`services/sample-stage.ts`). A refusal leaves the sample recorded.
+
+**ONE OPEN SAMPLE REVIEW TASK PER SAMPLE.** The handset receipt, the nurture row
+and the chase ladder all ask `openSampleReviewTaskIds` first, and a later chase
+replaces the unanswered one. A verdict, refusal or cancel closes every sample
+task (`closeSampleTasks`). A sample approval is keyed `mbos_samples` by the desk
+and `sample` by the handset; the desk reads both.
 
 **QUALIFYING A LEAD IS WHAT STARTS THE WORKFLOW.** `qualifyLead` fills the Lead
 Manager seat from the ORG CHART — the same `managerNameByEmployeeName` that

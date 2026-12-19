@@ -1,4 +1,5 @@
 import "server-only";
+import { syncDrumStock } from "./drum-stock";
 import { isOpenRequest } from "./engines/bill-request";
 import { drumsInUse } from "./drums";
 import { sql } from "drizzle-orm";
@@ -449,6 +450,7 @@ export async function dashboardSections(ctx: ErpContext, godownName: string | nu
 
   /* ================================================= empty drums and scrap */
   if (has("emptyDrums") || has("drumReturns") || has("scrapSales")) {
+    await syncDrumStock();
     const scrap: Tile[] = [];
     const drums = await q(sql`select id, status, godown, supplier, recorded_on as on from (
       select d.id, d.status, g.name as godown, s.name as supplier, (d.recorded_at at time zone ${APP_TIMEZONE})::date::text as recorded_on

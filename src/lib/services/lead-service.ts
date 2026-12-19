@@ -842,7 +842,7 @@ export async function evaluateLeadStageMove(input: {
    * compiles, and it is what lets a PARKED lead be resumed: where the lead is
    * on `on_hold` and an id is given, the rung it was parked from is read.
    */
-  lead: Pick<LeadRow, "leadStage" | "leadSalesType"> & { id?: string };
+  lead: Pick<LeadRow, "leadStage" | "leadSalesType"> & { id?: string; kind?: LeadRow["kind"] };
   gate: LeadGateInput;
   to: LeadStage;
   reasonCode?: string | null;
@@ -1132,6 +1132,18 @@ export async function evaluateLeadStageMove(input: {
   const unverified = missing.find((c) => c.id === "manager_verified");
   if (unverified && (salesType === "direct" || salesType === "third_party")) {
     return { ok: false, code: "gate_shut", message: `${stageLabel(to)} is not open yet. ${unverified.says}.`, missing };
+  }
+
+  /* NOBODY BECOMES A CUSTOMER BY OVERRIDE. A stage that puts the account on the
+     book converts it, and conversion is earned by an approved order. Accounts'
+     own "convert directly" is a separate, audited action and does not pass here. */
+  if (input.override && lead.kind !== "customer" && isOnTheBookAt(to, salesType)) {
+    return {
+      ok: false,
+      code: "gate_shut",
+      message: `${stageLabel(to)} makes this lead a customer, so it cannot be passed by override. ${missing.map((c) => c.says).join("; ")}.`,
+      missing,
+    };
   }
 
   if (!input.override) {

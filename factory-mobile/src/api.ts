@@ -90,7 +90,30 @@ type Ops = {
   lotDecide: (id: string, verdict: "verify" | "unverify") => LtSave;
 };
 
-export class NotReceived extends Error {}
+/**
+ * The answer never came back usable. `server` says WHOSE fault: true when the
+ * server itself failed (a 5xx, or a page that is not our JSON), false when
+ * nothing answered at all. A crash while saving a godown's pin read on the
+ * loader's phone as "No network" for a server bug (Dec 2026) — `trouble()`
+ * below is how a screen tells them apart.
+ */
+export class NotReceived extends Error {
+  readonly server: boolean;
+  constructor(why: string, server = false) {
+    super(why);
+    this.server = server;
+  }
+}
+
+/**
+ * A screen's "No network" message, unless the server is what failed — then
+ * it says so, and does not send a worker to check Wi-Fi that is fine.
+ */
+export function trouble<const T extends { title: string; text: string; fix: string }>(e: unknown, net: T): T {
+  if (e instanceof NotReceived && e.server)
+    return { ...net, title: "The server had a problem", fix: "It is not your network. Try again in a minute — nothing is saved twice. If it keeps happening, tell the office." };
+  return net;
+}
 
 const SESSION_KEY = "session";
 let session: string | null = kvGet(SESSION_KEY);
@@ -122,12 +145,13 @@ export async function call<K extends keyof Ops>(op: K, ...args: Parameters<Ops[K
     session = next || null;
     kvSet(SESSION_KEY, session);
   }
-  if (r.status >= 500 || r.status === 408 || r.status === 429) throw new NotReceived("server " + r.status);
+  if (r.status >= 500) throw new NotReceived("server " + r.status, true);
+  if (r.status === 408 || r.status === 429) throw new NotReceived("server " + r.status);
   let j: { value?: unknown; error?: string };
   try {
     j = await r.json();
   } catch {
-    throw new NotReceived("unreadable");
+    throw new NotReceived("unreadable", true);
   }
   if (!r.ok) throw new NotReceived(j.error ?? "status " + r.status);
   return j.value as ReturnType<Ops[K]>;

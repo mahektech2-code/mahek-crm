@@ -3,7 +3,7 @@
 import { assertLeadInScope } from "@/lib/services/lead-scope";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -11,6 +11,7 @@ import {
   customers,
   mbosApprovals,
   mbosSamples,
+  mbosTasks,
   products,
   sampleFeedback,
 } from "@/db/schema";
@@ -33,10 +34,12 @@ import {
 } from "@/lib/lead-labels";
 import {
   closeNurtureTasks,
+  closeSampleTasks,
   openNurtureTaskIdsFor,
   raiseNurtureTasks,
 } from "@/lib/mbos-jobs";
 import { today } from "@/lib/recompute";
+import { moveLeadForSample } from "@/lib/services/sample-stage";
 import { sampleEligibility } from "@/lib/services/lead-qualification-flow-service";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { writeTimelineEvent, MBOS_EVENT } from "@/lib/timeline";
@@ -94,6 +97,9 @@ const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
  * by asking a colleague to click the button — the combination is allowed and the
  * audit row names the hat that carried it.
  */
+
+/** The desk writes `mbos_samples` and the handset writes `sample` — one approval either way. */
+const SAMPLE_APPROVAL_SUBJECTS = ["mbos_samples", "sample"] as const;
 
 function refresh() {
   try {
@@ -443,11 +449,16 @@ export async function requestSample(
       });
     });
 
+    const stuck = await moveLeadForSample(
+      customerId,
+      "sample_trial",
+      { userId: ctx.user.id, hat: ctx.authorisedBy ? { role: ctx.authorisedBy, app: ctx.authorisedIn } : null, sourceApp: "crm" },
+    );
     refresh();
     return ok(
       { id: sampleId },
       qualified
-        ? "Sample requested. It is waiting for approval."
+        ? "Sample requested. It is waiting for approval." + (stuck ? ` The stage did not move yet: ${stuck}` : "")
         : /* Said back the way the form said it before the button was pressed,
              so the salesman is not told something new AFTER committing. He was
              warned, he asked anyway, and this confirms that is what happened
@@ -596,7 +607,7 @@ export async function decideSample(
         .where(
           and(
             eq(mbosApprovals.type, "sample"),
-            eq(mbosApprovals.subjectType, "mbos_samples"),
+            inArray(mbosApprovals.subjectType, [...SAMPLE_APPROVAL_SUBJECTS]),
             eq(mbosApprovals.subjectId, sampleId),
             eq(mbosApprovals.state, "pending"),
           ),
@@ -655,8 +666,7 @@ export async function decideSample(
         /* Nothing left to chase. The tasks raised when it was asked for are
            cancelled rather than left to come due against a sample that is
            never going anywhere. */
-        const open = await openNurtureTaskIdsFor(tx, sampleId);
-        await closeNurtureTasks(tx, open, "The sample request was refused.");
+        await closeSampleTasks(tx, sampleId, "The sample request was refused.");
       }
 
       await tx.insert(auditLog).values({
@@ -878,6 +888,17 @@ export async function confirmSampleReceived(
         "The sample arrived.",
       );
 
+      await tx
+        .update(mbosTasks)
+        .set({ status: "done", completedAt: now, updatedById: ctx.user.id, updatedAt: now })
+        .where(
+          and(
+            eq(mbosTasks.sourceType, "sample_in_transit"),
+            eq(mbosTasks.sourceId, sampleId),
+            eq(mbosTasks.status, "open"),
+          ),
+        );
+
       await raiseNurtureTasks(tx, {
         customerId: loaded.customer.id,
         events: [{ trigger: "sample_received", sourceId: sampleId, on: arrivedOn }],
@@ -887,8 +908,13 @@ export async function confirmSampleReceived(
       });
     });
 
+    const stuck = await moveLeadForSample(
+      loaded.customer.id,
+      "sample_review",
+      { userId: ctx.user.id, hat: ctx.authorisedBy ? { role: ctx.authorisedBy, app: ctx.authorisedIn } : null, sourceApp: "crm" },
+    );
     refresh();
-    return ok(null, "Marked as delivered.");
+    return ok(null, "Marked as delivered." + (stuck ? ` The stage did not move yet: ${stuck}` : ""));
   } catch (e) {
     return fromThrown(e);
   }
@@ -1071,8 +1097,7 @@ export async function recordSampleFeedback(
       });
 
       /* The asking is over, whatever the answer was. */
-      const chasing = await openNurtureTaskIdsFor(tx, sampleId);
-      await closeNurtureTasks(tx, chasing, "The customer has given their verdict.");
+      await closeSampleTasks(tx, sampleId, "The customer has given their verdict.");
 
       /* §13's "Call about the order" hangs off the customer approving, not the
          office approving. They liked it; ask what they want and when. */
@@ -1232,7 +1257,7 @@ export async function cancelSample(
         .where(
           and(
             eq(mbosApprovals.type, "sample"),
-            eq(mbosApprovals.subjectType, "mbos_samples"),
+            inArray(mbosApprovals.subjectType, [...SAMPLE_APPROVAL_SUBJECTS]),
             eq(mbosApprovals.subjectId, sampleId),
             eq(mbosApprovals.state, "pending"),
           ),
@@ -1252,8 +1277,7 @@ export async function cancelSample(
         summary: `Sample cancelled: ${chosenLabel}${said ? ` — ${said.slice(0, 120)}` : ""}`,
       });
 
-      const open = await openNurtureTaskIdsFor(tx, sampleId);
-      await closeNurtureTasks(tx, open, "The sample was cancelled.");
+      await closeSampleTasks(tx, sampleId, "The sample was cancelled.");
 
       await tx.insert(auditLog).values({
         id: id("aud"),
@@ -1408,7 +1432,7 @@ export async function editSampleRequest(
         .where(
           and(
             eq(mbosApprovals.type, "sample"),
-            eq(mbosApprovals.subjectType, "mbos_samples"),
+            inArray(mbosApprovals.subjectType, [...SAMPLE_APPROVAL_SUBJECTS]),
             eq(mbosApprovals.subjectId, sampleId),
             eq(mbosApprovals.state, "pending"),
           ),

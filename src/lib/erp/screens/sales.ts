@@ -593,6 +593,7 @@ function lineFlags(l: OrderLine): string[] {
     else if (l.o.orderCheck !== "Verified") f.push("orderToVerify");
   }
   if (l.o.status === "Under Process") f.push("underProcess");
+  if (l.o.status === "Under Process" && l.o.productionCheck === "Cleared" && l.o.productionMode === "scheduled") f.push("mrpScheduled");
   if (l.o.status === "Ready" && l.o.entryStatus !== "Done") f.push(l.allocation === "Done" ? "readyAlloc" : "readyShort");
   if (!l.inDetails && l.o.ratePaise == null) f.push("billMissing");
   if (!l.inDetails && l.o.status !== "Cancel" && isOpenRequest(l.billRequest?.status)) f.push(l.billRequest!.status === "in_progress" ? "billInTally" : "billRequested");

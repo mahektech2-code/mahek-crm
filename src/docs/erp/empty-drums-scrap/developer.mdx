@@ -1,4 +1,4 @@
-One pure engine, one service that both the ERP screens and the factory phone call, one screen module with fourteen lists, and a `scrap` record panel. Stock and receivables are counts and sums over records — there is no balance column to keep right.
+One pure engine, one service that both the ERP screens and the factory phone call, screen modules for ten tabs and the lists behind them, and a `scrap` record panel. Stock and receivables are counts and sums over records — there is no balance column to keep right.
 
 ## Map of the code
 
@@ -6,7 +6,9 @@ One pure engine, one service that both the ERP screens and the factory phone cal
 |---|---|---|
 | Rules (pure) | `src/lib/erp/engines/drums.ts` | `ownershipOf`, `statusOnEmpty`, `tareVariance`, `varianceIsHigh`, `weightRefusal`, `nextDrumSeq`, `fifoPick`, `outstanding`, `paymentState`, `receivableBucket`, `returnBucket`, `allocationRefusal`, `suggestAllocation`, the labels |
 | Service | `src/lib/erp/drums.ts` | `findDrumLot`, `recordEmptyDrum`, `classifyDrum`, `correctDrumWeight`, `cancelDrumEntry`, `requestDrumAdjustment`, `decideDrumAdjustment`, `sellScrap`, `cancelScrapSale`, `returnDrums`, `cancelDrumReturn`, `recordReceipt`, `allocateReceipt`, `voidAllocation`, `voidReceipt`, the reads |
-| Screens | `src/lib/erp/screens/scrap.ts` | `emptyDrums`, `drumReturnable`, `drumReview`, `drumVariance`, `drumAdjustments`, `drumRegister`, `drumReturns`, `drumPending`, `scrapSales`, `scrapReceivables`, `scrapStock`, `scrapEntries`, `scrapBuyers`, `cashReceipts` |
+| Stock from consumption | `src/lib/erp/drum-stock.ts`, `src/lib/erp/engines/drum-ledger.ts` | `syncDrumStock`, `reconcileNakedLine`, `loadDrumCount`, `reclaimLent` |
+| GRN-wise tabs | `src/lib/erp/screens/drum-tabs.ts` | `drumMahek`, `drumMaster`, `drumWeighEntry`, `drumVariance`, `drumWeights` |
+| Screens | `src/lib/erp/screens/scrap.ts` | `emptyDrums`, `drumReturnable`, `drumReview`, `drumAdjustments`, `drumRegister`, `drumReturns`, `drumPending`, `scrapSales`, `scrapReceivables`, `scrapStock`, `scrapEntries`, `scrapBuyers`, `cashReceipts` |
 | Record panel | `src/app/erp/_ui/panels/scrap.tsx` | the `scrap` panel |
 | Phone | `src/lib/actions/factory.ts`, `src/app/factory/_ui/factory-app.tsx`, `factory-mobile/src/screens/drum.tsx`, `factory-mobile/src/logic/drum.ts` | ops `drumLookup` and `emptyDrum`; the `drum` route |
 | GRN and supplier | `src/lib/erp/screens/purchase.ts`, `src/lib/erp/screens/masters.ts` | `erp_inward.drum_ownership`, `erp_suppliers.drum_ownership` |
@@ -16,7 +18,7 @@ One pure engine, one service that both the ERP screens and the factory phone cal
 
 <ModuleRef k="erp.emptyDrums" />
 
-<ModuleRef k="erp.drumReturns" />
+<ModuleRef k="erp.drumWeight" />
 
 <ModuleRef k="erp.scrapSales" />
 

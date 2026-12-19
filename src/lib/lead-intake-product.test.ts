@@ -196,7 +196,7 @@ describe("ProductField keeps working for the screens that already use it", () =>
     for (const [file, count] of [
       ["src/components/leads/calling-desk/dialogs.tsx", 1],
       ["src/components/leads/record/qualify/qualify-screen.tsx", 1],
-      ["src/components/sales-lead-pipeline/modals.tsx", 2],
+      ["src/components/sales-lead-pipeline/modals.tsx", 3],
       ["src/components/samples/request-sample.tsx", 1],
     ] as const) {
       const src = readFileSync(file, "utf8");

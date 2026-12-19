@@ -58,11 +58,14 @@ export function QualifiedActions({
   customerId,
   base,
   productName,
+  creditDays,
   canWork,
 }: {
   customerId: string;
   base: string;
   productName: string | null;
+  /** Already asked at Prospect or Qualification, so it is not typed again. */
+  creditDays: number | null;
   canWork: boolean;
 }) {
   const toast = useToast();
@@ -73,7 +76,7 @@ export function QualifiedActions({
   const [f, setF] = React.useState({
     product: productName ?? "",
     price: "",
-    credit: "",
+    credit: creditDays == null ? "" : `${creditDays} days`,
     delivery: "",
     objections: "",
     outcome: OUTCOMES[0],

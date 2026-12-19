@@ -1,6 +1,8 @@
 "use server";
 
 import { DELIVERED_BY, transporterFor } from "@/lib/delivered-by";
+import { phoneAlreadyOnTheBook } from "@/lib/services/lead-intake-service";
+import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import { COMPLAINT_DESKS } from "@/lib/complaint-labels";
 import { resolveCustomerPick } from "@/lib/customer-place";
 import { placePickSchema } from "@/lib/customer-place-schema";
@@ -817,12 +819,9 @@ export async function createCustomer(
       ]);
     }
 
-    // Duplicate detection: the phone number is the natural key in this trade.
-    const [duplicate] = await db
-      .select({ id: customers.id, name: customers.name })
-      .from(customers)
-      .where(eq(customers.phone, parsed.data.phone))
-      .limit(1);
+    // Duplicate detection: the phone number is the natural key in this trade,
+    // asked the same way the desk and the importer ask it.
+    const duplicate = await phoneAlreadyOnTheBook(parsed.data.phone);
     if (duplicate) {
       return err(
         `${duplicate.name} already uses that telephone number.`,
@@ -857,6 +856,16 @@ export async function createCustomer(
       customerSince: null,
       createdById: ctx.user.id,
       updatedById: ctx.user.id,
+    });
+    /* The same creation event the desk writes: "who raised this lead" is read off it. */
+    await writeTimelineEvent(db, {
+      customerId,
+      eventType: MBOS_EVENT.leadCreated,
+      sourceApp: "crm",
+      sourceRecordId: customerId,
+      occurredAt: new Date(),
+      actorUserId: ctx.user.id,
+      summary: `Lead raised${parsed.data.leadSource ? ` from ${parsed.data.leadSource}` : ""}`,
     });
     await placeShopsNow([customerId]);
 

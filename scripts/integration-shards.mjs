@@ -36,6 +36,8 @@ export const WEIGHTS = {
   "src/lib/erp/erp-stock-check.test.ts": 3,
   "src/lib/erp/erp-stock-adjust.test.ts": 1,
   "src/lib/erp/erp-scrap.test.ts": 2,
+  "src/lib/erp/erp-drum-stock.test.ts": 2,
+  "src/lib/erp/erp-drum-acceptance.test.ts": 2,
   "src/lib/erp/erp-returns.test.ts": 3,
   "src/lib/erp/erp-can-groups.test.ts": 2,
   "src/lib/erp/erp-uoms.test.ts": 2,

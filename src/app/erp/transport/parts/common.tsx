@@ -5,7 +5,8 @@ import { erpBillRoadHref } from "@/lib/erp/trace-links";
 import { useState } from "react";
 import { phoneDisplay } from "@/lib/format";
 import { Icon } from "../../_ui/icons";
-import { Button, checkboxClass, cx, Textarea } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, checkboxClass, cx } from "@/components/ui/primitives";
 import { Badge } from "../../_ui/badge";
 import { DialogBody, DialogFooter, DialogHeader, ErpDialog, DialogTitle } from "../../_ui/dialog";
 import { insetClass, linkClass } from "../../_ui/look";
@@ -253,7 +254,7 @@ export function ReasonDialog({
       </DialogHeader>
       <DialogBody className="gap-2">
         <p className="text-sm text-body">{body}</p>
-        <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder={placeholder} />
+        <VoiceTextarea onDictate={setReason} value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder={placeholder} />
       </DialogBody>
       <DialogFooter>
         <Button onClick={onClose}>{keepLabel}</Button>
