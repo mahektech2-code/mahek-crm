@@ -24,6 +24,9 @@
  *      the one place read scope and write scope disagree — reported here as a
  *      test rather than fixed, because the brief forbids changing either.
  */
+import { getConfig } from "@/lib/config/store";
+import { appSettings } from "@/db/schema";
+import { erpOrderIntakes } from "@/db/schema";
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -770,7 +773,7 @@ describe("M — every mutation persists, and the screen is told what the databas
     const lead = await qualifiedLead();
     await requestSample(lead.id, { productId, sendingDate: "2099-12-31", sendingMode: "courier" });
     const waiting = (await pipelineLead(lead.id, DAY))!.lead;
-    assert.equal(waiting.stage, "qualification", "the raw request writes the sample and leaves the rung");
+    assert.equal(waiting.stage, "sample_trial", "every door that asks for a sample moves the rung the same way");
     assert.equal(waiting.gate.kind, "approveSample", "a request in flight is never offered a second request");
     const s = (await db.select().from(mbosSamples).where(eq(mbosSamples.customerId, lead.id)))[0];
     const early = await dispatchSample(s.id, { courierName: "DTDC", trackingNumber: "X1", expectedDeliveryDate: NEXT_WEEK });
@@ -810,6 +813,37 @@ describe("M — every mutation persists, and the screen is told what the databas
     assert.equal(rec.orders.length, 1);
     assert.equal(rec.orders[0].status, "pending_approval");
     assert.equal(rec.orders[0].amountPaise, 4_500_000);
+  });
+
+  test("no override makes a lead a customer", async () => {
+    const lead = await qualifiedLead({ leadStage: "payment" });
+    const reason = (await getConfig())["leads.overrideReasons"][0].code;
+    const r = await advanceLeadStage({ customerId: lead.id, to: "second_order", override: { reasonCode: reason } });
+    assert.equal(r.ok, false);
+    assert.match(r.ok ? "" : r.error, /cannot be passed by override/);
+    assert.equal((await row(lead.id)).kind, "lead");
+  });
+
+  test("with the ERP taking orders, Confirm order opens a temporary order", async () => {
+    await db
+      .insert(appSettings)
+      .values({ key: "erp.orders.live", value: true, valueType: "boolean", category: "erp", label: "The ERP takes the orders" })
+      .onConflictDoUpdate({ target: appSettings.key, set: { value: true } });
+    invalidateConfig();
+    try {
+      const lead = await qualifiedLead({ leadStage: "negotiation" });
+      const bare = await confirmFirstOrder(lead.id, { orderedOn: DAY, valuePaise: 600_000, reference: "PO-1", cans: 20 });
+      assert.equal(bare.ok, false, "a temporary order needs a catalogue product");
+      const placed = await confirmFirstOrder(lead.id, { orderedOn: DAY, valuePaise: 600_000, reference: "PO-1", cans: 20, productId, unitPricePaise: 30_000 });
+      assert.equal(placed.ok, true, placed.ok ? "" : placed.error);
+      const [order] = await db.select().from(orders).where(eq(orders.customerId, lead.id));
+      const [to] = await db.select().from(erpOrderIntakes).where(eq(erpOrderIntakes.originOrderId, order.id));
+      assert.ok(to, "a TO stands behind the order");
+      assert.equal(order.orderNo, `TO-${to.toNo}`);
+    } finally {
+      await db.execute(sql`delete from app_settings where key = 'erp.orders.live'`);
+      invalidateConfig();
+    }
   });
 
   test("a day with no size is recorded as an expected order and not called a commitment", async () => {

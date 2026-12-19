@@ -27,7 +27,7 @@ import {
   stageLabel,
   type LeadStage,
   type SampleState, historicalStageLabel } from "@/lib/lead-labels";
-import { checklistFor, type GateVerdict } from "@/lib/engines/lead-gates";
+import { checklistFor, isShortFunnel, type GateVerdict } from "@/lib/engines/lead-gates";
 import type {
   HandoverCandidate,
   LeadOrderRow,
@@ -734,15 +734,6 @@ export function LeadRecordScreen({
               />
             ) : null}
             <MoreMenu>
-              <ReassignLead
-                customerId={record.customerId}
-                name={record.name}
-                currentId={record.salesmanId}
-                currentName={record.salesmanName}
-                assignees={assignees}
-                canReassign={canReassign}
-                viaSalesManager={canReassignSalesman}
-              />
               <ActivityMenuItems customerId={record.customerId} leadName={record.name} canWork={canWork} />
               {canEditBasics ? <EditDetails customerId={record.customerId} /> : null}
               {/* §2 — not on a distributor (`MigrateDistributor` is that path)
@@ -1032,6 +1023,7 @@ export function LeadRecordScreen({
                 customerId={record.customerId}
                 base={base}
                 productName={record.requiredProductName}
+                creditDays={record.creditDaysWanted}
                 canWork={canWork}
               />
             </div>
@@ -1577,6 +1569,7 @@ function QualificationPanel({
       hint={`What has to be known before anybody gives them a sample. ${answered.length} of ${conditions.length} answered — the same list the gate refuses on, so ticking to the bottom cannot leave you refused.`}
       action={
         <div className="flex flex-col items-end gap-1.5">
+          {isShortFunnel(record.salesType) ? null : (
           <Link
             href={`${base}/review`}
             title="Every Suspect, Prospect and Qualification answer on one page, with the approver's decision"
@@ -1584,6 +1577,7 @@ function QualificationPanel({
           >
             Open the review
           </Link>
+          )}
           <Link
             href={`${base}/qualify`}
             title={
@@ -1869,6 +1863,7 @@ function VerificationPanel({
               Full screen
             </Link>
           )}
+          {isShortFunnel(record.salesType) ? null : (
           <Link
             href={`${base}/review`}
             title="Every Suspect, Prospect and Qualification answer on one page"
@@ -1876,6 +1871,7 @@ function VerificationPanel({
           >
             See all answers
           </Link>
+          )}
           <Button
             size="sm"
             tone={record.verifiedAt ? "default" : "primary"}

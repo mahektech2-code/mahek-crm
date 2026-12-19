@@ -196,6 +196,21 @@ describe("Accounts decide the TO", () => {
     assert.ok(!(await approveIntake(ledger.id, t.id, null)).ok, "approved once");
   });
 
+  test("a verified lead whose ERP-punched TO Accounts approve becomes a customer", async () => {
+    await db.insert(customers).values({
+      id: "cus_oha_lead", name: `OHA Lead ${tag}`, city: "Pune", phone: "9876511009", kind: "lead", ownerId: taker.id, creditDays: 30,
+      leadStage: "qualification", leadSalesType: "direct", leadVerifiedAt: new Date(), leadVerifiedById: admin.id,
+    } as typeof customers.$inferInsert);
+    await db.insert(erpCustomerProfiles).values({ customerId: "cus_oha_lead" });
+    const t = await createIntake(taker.id, intake([{ skuId: skuA, qtyCans: 2 }], { billingId: "cus_oha_lead" }));
+    const r = await approveIntake(ledger.id, t.id, null);
+    assert.ok(r.ok, JSON.stringify(r));
+    const [b] = await db.select().from(orders).where(eq(orders.externalRef, `ERP-${r.data.orderNo}`));
+    assert.equal(b.approvedById, ledger.id, "Accounts' approval travels with the order");
+    const [after] = await db.select().from(customers).where(eq(customers.id, "cus_oha_lead"));
+    assert.equal(after.kind, "customer");
+  });
+
   test("a Pending customer's TO is approved by the same press", async () => {
     const t = await createIntake(taker.id, intake([{ skuId: skuA, qtyCans: 1 }], { billingId: "cus_oha_new" }));
     const r = await approveIntake(ledger.id, t.id, null);

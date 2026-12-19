@@ -431,7 +431,7 @@ export async function sampleDetail(sampleId: string) {
     .where(
       and(
         eq(mbosApprovals.type, "sample"),
-        eq(mbosApprovals.subjectType, "mbos_samples"),
+        inArray(mbosApprovals.subjectType, ["mbos_samples", "sample"]),
         eq(mbosApprovals.subjectId, sampleId),
       ),
     )
