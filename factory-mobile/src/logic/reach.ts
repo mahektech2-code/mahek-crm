@@ -1,5 +1,5 @@
 import type { RtGroup } from "@/lib/factory/types";
-import { NotReceived, call } from "../api";
+import { NotReceived, trouble, call } from "../api";
 import type { RtEntry } from "../model";
 import { get, set } from "../state/store";
 import { rt } from "../state/runtime";
@@ -42,7 +42,7 @@ export async function loadRt() {
     if (r.ok) setRt({ loading: false, kit: r });
     else setRt({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setRt({ loading: false, err: { title: "No network", text: "The bills could not be loaded.", fix: "Check the network and tap Try again. Marking reached needs the network — the office sees it the moment you press." } });
+    setRt({ loading: false, err: trouble(e, { title: "No network", text: "The bills could not be loaded.", fix: "Check the network and tap Try again. Marking reached needs the network — the office sees it the moment you press." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -97,7 +97,7 @@ export async function markRt(pin: boolean) {
     }
     setRt({ saving: false, refused: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setRt({ saving: false, refused: { title: "No network", text: "Nothing is marked yet.", fix: "Check the network and press again. Pressing twice never marks twice." } });
+    setRt({ saving: false, refused: trouble(e, { title: "No network", text: "Nothing is marked yet.", fix: "Check the network and press again. Pressing twice never marks twice." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -126,7 +126,7 @@ export async function askRt() {
     }
     setRt({ saving: false, refused: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setRt({ saving: false, refused: { title: "No network", text: "It is not sent yet.", fix: "Check the network and press again." } });
+    setRt({ saving: false, refused: trouble(e, { title: "No network", text: "It is not sent yet.", fix: "Check the network and press again." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }

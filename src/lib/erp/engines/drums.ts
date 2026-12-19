@@ -14,7 +14,7 @@
  * ------------------------------------------------------------------------- */
 
 export type DrumOwnership = "mahek" | "returnable";
-export type DrumStatus = "available" | "returnable" | "review" | "sold" | "returned" | "adjusted" | "cancelled";
+export type DrumStatus = "available" | "returnable" | "review" | "weighed" | "filled" | "sold" | "returned" | "adjusted" | "cancelled";
 
 export const OWNERSHIP_LABEL: Record<DrumOwnership, string> = {
   mahek: "Mahek owned",
@@ -39,6 +39,8 @@ export const DRUM_STATUS_LABEL: Record<DrumStatus, string> = {
   available: "Empty – available",
   returnable: "Empty – returnable to supplier",
   review: "Needs review",
+  filled: "Filled with Naked material",
+  weighed: "Weighed — still in use",
   sold: "Sold",
   returned: "Returned to supplier",
   adjusted: "Adjusted",
@@ -47,6 +49,13 @@ export const DRUM_STATUS_LABEL: Record<DrumStatus, string> = {
 
 /** The category every empty metal drum is sold under; the rest are a reference list. */
 export const DRUM_CATEGORY = "Empty Metal Drum";
+/** Sold from Mahek's plastic drums, once stock is counted. */
+export const PLASTIC_DRUM_CATEGORY = "Empty Plastic Drum";
+/** Sold by weight, with no stock to hold first. */
+export const WEIGHT_SCRAP = ["Plastic Wrapping / Plastic Scrap", "Cardboard Scrap", "Other Non-Chemical Scrap"];
+
+export const isDrumCategory = (c: string): boolean => c === DRUM_CATEGORY || c === PLASTIC_DRUM_CATEGORY;
+export const drumTypeOfCategory = (c: string): "plastic" | "ms" | null => (c === DRUM_CATEGORY ? "ms" : c === PLASTIC_DRUM_CATEGORY ? "plastic" : null);
 
 export const ownershipByLabel = (label: string | null | undefined): DrumOwnership | null =>
   label === OWNERSHIP_LABEL.mahek || label === "mahek" ? "mahek" : label === OWNERSHIP_LABEL.returnable || label === "returnable" || label === "Vendor returnable" /* what an older page or phone sends */ ? "returnable" : null;
@@ -206,3 +215,12 @@ export const receiptLabel = (n: number) => `RCPT-${n}`;
 
 /** The one sentence a returnable drum offered for sale is refused with. */
 export const RETURNABLE_NOT_FOR_SALE = "This drum goes back to its supplier. Use Return drums instead.";
+
+/* ------------------------------------------------------------ drum type */
+
+export type DrumType = "plastic" | "ms";
+
+export const DRUM_TYPE_LABEL: Record<DrumType, string> = { plastic: "Plastic Drum", ms: "MS / Metal Drum" };
+
+export const drumTypeByLabel = (label: string | null | undefined): DrumType | null =>
+  label === DRUM_TYPE_LABEL.plastic || label === "plastic" ? "plastic" : label === DRUM_TYPE_LABEL.ms || label === "ms" ? "ms" : null;

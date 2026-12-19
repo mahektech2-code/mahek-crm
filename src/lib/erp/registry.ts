@@ -41,6 +41,8 @@ export type ErpView = {
    * entry log behind an "available stock" tab. Drawn as a toggle.
    */
   alt?: { key: string; label: string; back: string };
+  /** Further lists behind the same tab, each a link like `alt`. */
+  more?: { key: string; label: string; back: string }[];
   /**
    * The sub-module a tab sits under, where a screen has two levels — Petty
    * Cash is one screen with four sub-modules across the top (Overview,
@@ -89,6 +91,8 @@ const s = (key: string, slug: string, label: string, sub: string, built = false,
 });
 
 const v = (key: string, label: string, alt?: ErpView["alt"], section?: string): ErpView => ({ key, label, ...(alt ? { alt } : {}), ...(section ? { section } : {}) });
+/** Every other list a tab opens. */
+export const altsOf = (view: ErpView): NonNullable<ErpView["alt"]>[] => [...(view.alt ? [view.alt] : []), ...(view.more ?? [])];
 /** A tab under a sub-module (`ErpView.section`). */
 const sv = (section: string, key: string, label: string): ErpView => v(key, label, undefined, section);
 
@@ -287,27 +291,24 @@ export const ERP_GROUPS: ErpGroup[] = [
   },
   {
     id: "scrap",
-    label: "Empty drums & scrap",
+    label: "Empty Drum & Scrap",
     icon: "can",
     screens: [
-      s("emptyDrums", "empty-drums", "Empty drums", "Every emptied drum, weighed and linked to its GRN.", true, [
-        v("emptyDrums", "Mahek stock"),
-        v("drumReturnable", "Supplier returnable"),
-        v("drumReview", "Needs review"),
-        v("drumVariance", "Tare variance"),
-        v("drumAdjustments", "Corrections"),
-        v("drumRegister", "All drums"),
+      s("drumWeight", "drum-weight", "New Empty Drum Weight", "Weigh empty drums and see how they compare with what the supplier declared.", true, [
+        v("drumWeighEntry", "Empty Drum Weight Entry"),
+        v("drumVariance", "Drum / Tare Variation"),
+        v("drumWeights", "All Drums — Weight Entry History"),
       ]),
-      s("drumReturns", "drum-returns", "Returnable drum outward", "Supplier-owned drums sent back, oldest first.", true, [
-        v("drumReturns", "Outwards"),
-        v("drumPending", "Pending by supplier"),
+      s("emptyDrums", "empty-drums", "Empty Drum", "Mahek's own drums, the ones owed to suppliers, and every drum in one place.", true, [
+        { key: "drumMahek", label: "Mahek Own Stock Empty Drum", alt: { key: "emptyDrums", label: "Drum by drum", back: "By GRN" }, more: [{ key: "drumAdjustments", label: "Count & corrections", back: "Stock" }] },
+        { key: "drumPending", label: "Supplier Returnable Empty Drum", alt: { key: "drumReturns", label: "Return drums", back: "Supplier ledger" }, more: [{ key: "drumReturnable", label: "Drum by drum", back: "Supplier ledger" }] },
+        v("drumReview", "Needs Review"),
+        v("drumMaster", "All Drums — Master Inventory", { key: "drumRegister", label: "Drum by drum", back: "By GRN" }),
       ]),
-      s("scrapSales", "scrap-sales", "Scrap sales", "Drums and other scrap sold, and what each buyer still owes.", true, [
-        v("scrapSales", "Sales"),
-        v("scrapReceivables", "Receivables & ageing"),
-        v("scrapStock", "Scrap stock", { key: "scrapEntries", label: "Entries", back: "On hand" }),
-        v("scrapBuyers", "Scrap buyers"),
-        v("cashReceipts", "Receipts"),
+      s("scrapSales", "scrap-sales", "Scrap Sale", "Sell scrap, collect what is owed and look back at every sale.", true, [
+        { key: "scrapSales", label: "New Scrap Sale", alt: { key: "scrapBuyers", label: "Scrap buyers", back: "New sale" }, more: [{ key: "scrapStock", label: "Scrap stock", back: "New sale" }, { key: "scrapEntries", label: "Scrap entries", back: "New sale" }] },
+        v("scrapReceivables", "Pending Payments", { key: "cashReceipts", label: "Receipts", back: "Pending payments" }),
+        v("scrapHistory", "Sale History"),
       ]),
     ],
   },
@@ -396,7 +397,7 @@ export function erpPlace(key: string): { screen: ErpScreen; view: string | null 
   if (own) return { screen: own, view: own.views?.some((x) => x.key === key) && own.views[0].key !== key ? key : null };
   for (const screen of ERP_SCREENS)
     for (const view of screen.views ?? [])
-      if (view.key === key || view.alt?.key === key) return { screen, view: key === screen.views![0].key ? null : key };
+      if (view.key === key || altsOf(view).some((a) => a.key === key)) return { screen, view: key === screen.views![0].key ? null : key };
   return undefined;
 }
 
@@ -416,7 +417,7 @@ export function erpListLabel(key: string): string {
   const place = erpPlace(key);
   if (!place) return key;
   if (!place.view) return place.screen.label;
-  const view = place.screen.views?.find((x) => x.key === place.view || x.alt?.key === place.view);
+  const view = place.screen.views?.find((x) => x.key === place.view || altsOf(x).some((a) => a.key === place.view));
   return view ? `${place.screen.label} · ${view.label}` : place.screen.label;
 }
 
@@ -424,7 +425,7 @@ export function erpListLabel(key: string): string {
 export function erpKeysOf(screen: ErpScreen): string[] {
   /* A screen's own key is usually one of its tabs too (Transport's "All
      bills" is `transport`); listed twice, a badge would count it twice. */
-  return [...new Set([screen.key, ...(screen.views ?? []).flatMap((x) => [x.key, ...(x.alt ? [x.alt.key] : [])])])];
+  return [...new Set([screen.key, ...(screen.views ?? []).flatMap((x) => [x.key, ...altsOf(x).map((a) => a.key)])])];
 }
 
 export function erpGroupOf(key: string): ErpGroup | undefined {

@@ -2176,14 +2176,16 @@ export async function resolveReachRequest(ctx: ErpContext, id: string, decision:
  * ------------------------------------------------------------------------- */
 
 function estimateBasis(c: Consignment): string {
-  return [dispatchDay(c) ?? "", transporterKey(c.transporter), c.deliveryPartyId, cityKey(c.destination)].join("|");
+  /* `bill:` marks a figure matched on the BILLING party. One worked out on the
+     delivery shop carries no mark, so it reads as stale and is done again. */
+  return [dispatchDay(c) ?? "", transporterKey(c.transporter), `bill:${c.partyId}`, cityKey(c.destination)].join("|");
 }
 
 async function pastDeliveries(): Promise<PastDelivery[]> {
-  /* One row per shipment: an LR carrying five bills is one delivery, as is one trip of ours to one shop. */
+  /* One row per shipment and billing party: an LR carrying five bills of one party is one delivery, as is one trip of ours to one shop. */
   const rows = (await db.execute(sql`
-    select distinct on (coalesce(t.lr_id, t.trip_id || '|' || coalesce(o.delivery_id, t.billing_customer_id), t.id))
-           coalesce(o.delivery_id, t.billing_customer_id) as "partyId",
+    select distinct on (coalesce(t.lr_id, t.trip_id || '|' || coalesce(o.delivery_id, t.billing_customer_id), t.id), t.billing_customer_id)
+           t.billing_customer_id as "partyId",
            coalesce(t.transporter, l.transporter) as transporter,
            ${directSql(sql`coalesce(t.transporter, l.transporter)`)} as direct,
            coalesce(t.destination, l.destination, dc.city) as city,
@@ -2195,7 +2197,7 @@ async function pastDeliveries(): Promise<PastDelivery[]> {
       left join lateral (select min(o.delivery_customer_id) as delivery_id from erp_orders o where o.order_no = t.order_no) o on true
       left join customers dc on dc.id = coalesce(o.delivery_id, t.billing_customer_id)
      where t.material_stage = ${CLOSED} and t.delivered_on is not null and coalesce(l.status, '') <> 'void'
-     order by coalesce(t.lr_id, t.trip_id || '|' || coalesce(o.delivery_id, t.billing_customer_id), t.id), t.delivered_on desc, t.bill_date
+     order by coalesce(t.lr_id, t.trip_id || '|' || coalesce(o.delivery_id, t.billing_customer_id), t.id), t.billing_customer_id, t.delivered_on desc, t.bill_date
   `)) as unknown as Row[];
   return rows.map((r) => ({
     partyId: String(r.partyId),
@@ -2226,7 +2228,7 @@ export async function freezeDeliveryEstimates(rows: Consignment[]): Promise<numb
     const kept = (await db.execute(sql`
       select lr_id as "lrId", estimate_basis as basis, avg_delivery_days as avg, expected_calc_on::text as "on"
         from erp_transports
-       where lr_id in ${lrIds} and estimate_basis is not null
+       where lr_id in ${lrIds} and split_part(estimate_basis, '|', 3) like 'bill:%'
        order by bill_date nulls last, id
     `)) as unknown as { lrId: string; basis: string; avg: number | null; on: string | null }[];
     for (const k of kept) if (!frozen.has(lrKey(k.lrId, k.basis))) frozen.set(lrKey(k.lrId, k.basis), { avg: k.avg, on: k.on });
@@ -2238,7 +2240,7 @@ export async function freezeDeliveryEstimates(rows: Consignment[]): Promise<numb
     let answer = key0 ? frozen.get(key0) : undefined;
     if (!answer) {
       const e = estimateDelivery(
-        { partyId: c.deliveryPartyId, transporter: c.transporter, city: c.destination ?? cities.get(c.deliveryPartyId) ?? null, dispatchedOn: dispatchDay(c) },
+        { partyId: c.partyId, transporter: c.transporter, city: c.destination ?? cities.get(c.deliveryPartyId) ?? null, dispatchedOn: dispatchDay(c) },
         history,
         { sample: cfg["erp.logistics.avgDeliverySample"], maxDays: cfg["erp.logistics.avgDeliveryMaxDays"] },
       );

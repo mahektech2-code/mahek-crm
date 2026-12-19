@@ -1659,6 +1659,27 @@ describe("average delivery days", () => {
     assert.equal(c.expectedOn, "2026-06-01");
   });
 
+  test("the history is the billing party's, whichever shop the goods went to", async () => {
+    const r = await road("Billed");
+    const [shop] = await db.select().from(erpOrders).limit(1);
+    assert.ok(shop, "an order to copy");
+    const sendTo = async (transportId: string) => {
+      const [t] = await db.select().from(erpTransports).where(eq(erpTransports.id, transportId));
+      const [other] = await db.insert(customers).values({ id: id("cus"), name: `Elsewhere ${t.orderNo} ${tag}`, city: `Far${t.orderNo}${tag}`, phone: testPhone(), kind: "customer" }).returning();
+      await db.insert(erpOrders).values({ ...shop, id: id("eor"), orderNo: t.orderNo, billingCustomerId: r.customerId, deliveryCustomerId: other.id });
+    };
+    await sendTo(await r.past("2026-01-01", "2026-01-05"));
+    const open = await r.bill(await r.lr("2026-06-01"), null);
+    await sendTo(open);
+    let [c] = await r.settle([open]);
+    assert.equal(c.avgDeliveryDays, 4);
+
+    /* A figure frozen under the old delivery-shop rule is worked out again, not kept or copied. */
+    await db.execute(sql`update erp_transports set avg_delivery_days = 9, estimate_basis = replace(estimate_basis, 'bill:', '') where id = ${open}`);
+    [c] = await r.settle([open]);
+    assert.equal(c.avgDeliveryDays, 4);
+  });
+
   test("Delivery Pending Confirmation and Running late agree on a calculated day", async () => {
     const { runningLate } = await import("@/lib/erp/engines/logistics");
     const { deliveryStatus } = await import("@/lib/erp/engines/transport-cost");

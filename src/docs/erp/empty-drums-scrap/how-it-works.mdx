@@ -1,58 +1,38 @@
-Drums are the one kind of scrap that must stay traceable one by one, because each came in on a GRN with a declared empty weight and some of them are not ours. So a drum gets a record the moment it is empty, and everything after that — the sale, the return, the variance, the receivable — is read off those records. Nothing holds a balance that could drift.
+Each drum is one record. Every figure on the screens is a count of those records, so nothing holds a balance that could drift.
 
 ## The rules
 
-<Rule title="A drum is registered when it is empty, never at the gate">
-The GRN is not changed. The record starts when production scans the drum's existing lot label and weighs it. It copies the GRN, the supplier, the material, the lot and the declared empty weight from the purchase, and keeps them whatever happens to the label.
+<Rule title="A drum is empty when its share of the lot has been used">
+A lot's quantity divided by its drums is one drum's share. SFG batches use the lot; each whole share used is one empty drum, rounded down. Correcting a batch takes the drum back. Transfers and returns to the supplier are not use.
+</Rule>
+
+<Rule title="Weighing never adds stock">
+A drum weighed before its consumption is recorded waits as **Weighed — still in use** and is the first to become stock.
+</Rule>
+
+<Rule title="A Naked delivery fills Mahek's own drums">
+The same records are marked filled and come back as the material is used. No new drum is created.
 </Rule>
 
 <Rule title="Ownership is read, never guessed">
-The GRN line says who owns the drums (**Drums belong to**, chosen by whoever receives the goods — including *As the supplier's master says*, which copies the supplier's answer), else the supplier's master (**Their drums are**). A line marked **Naked** came loose, so there are no drums of it to track. Where neither says, the drum goes to **Needs review** and the Production Head decides — with a sentence on how they know.
+The GRN line, else the supplier's master. Where neither says, the drum goes to **Needs Review**.
 </Rule>
 
-<Rule title="Each drum of a lot is registered once">
-A label names a lot, and a lot brings a number of drums. Each emptied drum takes the next drum number of its lot — drum 1, 2, 3 of 4 — and a fifth is refused as a duplicate, showing the four already recorded. A second drum of the same lot within <Setting k="erp.drums.sameLotMinutes" /> minutes is saved only after the person says it is a different drum.
+<Rule title="Mahek's drums and a supplier's are separate">
+A sale draws only Mahek's, oldest first and of its own type. A supplier's drum is never sold.
 </Rule>
 
-<Rule title="The weight must be believable">
-Between <Setting k="erp.drums.minEmptyKg" /> and <Setting k="erp.drums.maxEmptyKg" /> kg. Outside that, the drum is not saved unless somebody who approves drum corrections writes why the weight is right.
+<Rule title="Outstanding is the sale less what was matched">
+Never typed. A match can never exceed what is left of the receipt or what is owed.
 </Rule>
 
-<Rule title="Variance is calculated, the GRN is not changed">
-Actual empty weight − declared tare. Beyond <Setting k="erp.drums.varianceAlertKg" /> kg or <Setting k="erp.drums.varianceAlertPercent" />% either way, the drum is flagged and an alert is raised for review.
+<Rule title="Every change leaves a line">
+Each drum keeps its history, which cannot be edited.
 </Rule>
 
-<Rule title="Drums are counted from the GRN">
-A Chemical lot lists each of its drums as in use from the day its GRN is saved, until it is recorded empty: Mahek's on Mahek stock, a supplier's on Supplier returnable, and ones whose owner nobody recorded on Needs review. Nothing is stored for them: the count is the GRN's drums less the drums already recorded, so a full drum is never sold or returned. Lots received before <Setting k="erp.drums.inUseFrom" /> came in before drums were tracked and are listed only once recorded empty or added as opening stock.
-</Rule>
-
-<Rule title="Mahek's drums and a supplier's drums never mix">
-They are separate stocks. A scrap sale draws only from Mahek's; a returnable outward only from that supplier's. The server refuses a returnable drum in a sale whatever button was pressed.
-</Rule>
-
-<Rule title="Sale and return are by quantity, allocated oldest first">
-The person enters how many. The system picks the oldest eligible drum records and stores which ones — a system allocation for traceability, not a claim that each was checked at the gate. A quantity above what is available is refused, and a drum can be allocated to only one sale or return.
-</Rule>
-
-<Rule title="Outstanding is the sale less what the accountant matched">
-Never typed, never stored. A match can never exceed what is left of the receipt or what is owed on the sale. Undoing a match keeps it, marked undone, and the sale is outstanding again.
-</Rule>
-
-<Rule title="Corrections leave a trail">
-Opening stock, write-offs and owner changes are asked for by one person and approved by another who holds **Approve drum corrections**. Weight corrections and cancelled entries need that power and a reason. Every change is a line in the drum's history, which cannot be edited.
-</Rule>
-
-## Who does what
-
-| Job | Needs |
-|---|---|
-| Record an empty drum | the **Empty drums** screen (ERP), or a factory department named in <Setting k="erp.drums.factoryDepartments" /> or a supervisor (phone) |
-| Sell scrap, return drums, classify a drum in review | **Sell scrap and return vendor drums** (`scrapSale`) |
-| Record receipts and match them | **Record scrap buyers' receipts and match them to scrap sales** (`scrapAccounts`) |
-| Approve corrections, cancel a sale or outward | **Approve drum corrections and adjustments** (`scrapApprove`) |
+The weight must be between <Setting k="erp.drums.minEmptyKg" /> and <Setting k="erp.drums.maxEmptyKg" /> kg. A second drum of one lot within <Setting k="erp.drums.sameLotMinutes" /> minutes is confirmed first. Before the go-live count, lots received from <Setting k="erp.drums.inUseFrom" /> are listed as in use, and the factory phone's entry is open to <Setting k="erp.drums.factoryDepartments" />. A tare difference past <Setting k="erp.drums.varianceAlertKg" /> kg or <Setting k="erp.drums.varianceAlertPercent" />% raises an alert.
 
 ## Where the code and the intent disagree today
 
-- The PRD asks for attachments on sales and outwards. Remarks are stored; files are not yet attached to either.
-- Receipts are recorded on Scrap sales → Receipts, into one of the Petty Cash accounts; each is also a receipt in Petty Cash, so the account balances include it.
-- On the phone, Empty drum entry needs the network: a drum is saved the moment it is weighed, not queued for later.
+- Supplier rating does not exist in the ERP yet. Drum / Tare Variation only says which figures would count.
+- Attachments are not yet taken on sales or returns.

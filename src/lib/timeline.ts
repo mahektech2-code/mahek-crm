@@ -206,8 +206,6 @@ export const MBOS_EVENT = {
   sampleReceived: "sample_received",
   sampleReview: "sample_review",
 
-  /* The commercial half. */
-  negotiation: "negotiation",
   delivery: "delivery",
 
   /** Where a shop actually is, recorded the first time somebody stood in it. */

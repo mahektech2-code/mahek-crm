@@ -284,33 +284,6 @@ export async function markLeadLost(input: z.input<typeof lostSchema>): Promise<R
 
 /* ══════════════════════════════════════════════════════ the sample's two steps */
 
-/**
- * SAMPLE / TRIAL IS ONE RUNG WITH TWO STEPS, and only the first moves the lead.
- *
- * `requestSample`, `confirmSampleReceived` and `recordSampleFeedback` write the
- * SAMPLE; none of them touches `lead_stage`. Asking for a sample is what puts
- * the lead on the Sample / Trial rung, so Step 1 presses the action and then
- * that move. Step 2 (received, then reviewed) happens INSIDE the rung and moves
- * nothing: the next rung is Negotiation, it is reached by its own explicit
- * "Move to Negotiation", and the gate engine decides it from the approved
- * verdict. There used to be a Sample Received and a Sample Review rung here and
- * each of those two actions pressed a move onto them; neither exists on the
- * ladder any more.
- *
- * THE MOVE IS BEST-EFFORT AND THE GATE DECIDES IT. If the engine refuses, the
- * sample step still stands — it is a real event that happened — and the message
- * names why the rung stayed. Nothing is forced, and no override is passed.
- */
-async function thenMoveTo(
-  customerId: string,
-  to: "sample_trial" | "sample_review",
-  done: string,
-): Promise<Result<null>> {
-  const moved = await advanceLeadStage({ customerId, to });
-  refresh();
-  return moved.ok ? ok(null, done) : ok(null, `${done} The rung did not move yet: ${moved.error}`, [moved.error]);
-}
-
 const requestSchema = z.object({
   customerId: z.string().min(1),
   productId: z.string().min(1),
@@ -329,7 +302,7 @@ export async function declineSampleForLead(input: { customerId: string }): Promi
   }
 }
 
-/** §15 — ask for the sample, then put the lead at Sample / Trial if its gate allows it. */
+/** §15 — ask for the sample. The request itself moves the lead where its gate allows. */
 export async function requestSampleForLead(input: z.input<typeof requestSchema>): Promise<Result<null>> {
   try {
     const parsed = requestSchema.safeParse(input);
@@ -337,18 +310,20 @@ export async function requestSampleForLead(input: z.input<typeof requestSchema>)
     const { customerId, ...rest } = parsed.data;
     const asked = await requestSample(customerId, rest);
     if (!asked.ok) return asked;
-    return thenMoveTo(customerId, "sample_trial", "Sample requested — it now waits for approval.");
+    refresh();
+    return ok(null, asked.message ?? "Sample requested — it now waits for approval.");
   } catch (e) {
     return fromThrown(e);
   }
 }
 
-/** The shop has it. Confirms receipt, then puts the lead on Sample received & review if its gate allows it. */
+/** The shop has it. Confirming receipt moves the lead on where its gate allows. */
 export async function receiveSampleForLead(input: { customerId: string; sampleId: string }): Promise<Result<null>> {
   try {
     const got = await confirmSampleReceived(input.sampleId, {});
     if (!got.ok) return got;
-    return thenMoveTo(input.customerId, "sample_review", "Receipt recorded. The review questions are open.");
+    refresh();
+    return ok(null, got.message ?? "Receipt recorded. The review questions are open.");
   } catch (e) {
     return fromThrown(e);
   }

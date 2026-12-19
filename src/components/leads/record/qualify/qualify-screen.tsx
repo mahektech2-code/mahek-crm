@@ -13,7 +13,7 @@ import { decideAfterQualification } from "@/lib/actions/lead-qualification-decis
 import { NOT_READY_REASONS } from "@/lib/qualification-decision";
 import { VoiceTextarea } from "@/components/ui/dictate";
 import { salesTypeLabel, stageLabel, type LeadStage } from "@/lib/lead-labels";
-import type { Condition, GateVerdict } from "@/lib/engines/lead-gates";
+import { isShortFunnel, type Condition, type GateVerdict } from "@/lib/engines/lead-gates";
 import { saveLeadQualification, saveProspectFields } from "@/lib/actions/leads";
 import { validateGstin } from "@/lib/actions/lead-gst";
 import { confirmLeadFigures } from "@/lib/actions/lead-figures";
@@ -515,7 +515,7 @@ export function QualifyScreen({
         }
         actions={
           <span className="inline-flex items-center gap-2">
-            {editable && !distributor && stage === "qualification" ? (
+            {editable && !distributor && !isShortFunnel(salesType) && stage === "qualification" ? (
               <Button tone="primary" onClick={() => setCompleting(true)} data-testid="complete-qualification">
                 Complete Qualification
               </Button>
@@ -532,8 +532,12 @@ export function QualifyScreen({
 
       {conditions.length === 0 ? (
         <Empty
-          title="Nothing to qualify on this ladder"
-          body="This lead was raised before the funnel existed, so it climbs the six rungs it was raised on and no checklist applies to it. Nothing backfills a sales type — guessing which of three ladders somebody was on is a decision dressed up as a migration, and the ladder is what decides which gates apply."
+          title="No checklist for this lead"
+          body={
+            isShortFunnel(salesType)
+              ? "A direct or third-party lead is qualified by the Sales Manager's verification. There are no further questions to answer here."
+              : "This lead was raised before the funnel existed, so no checklist applies to it."
+          }
           action={
             <Link
               href={leadHref(workspace, `leads/${customerId}`)}

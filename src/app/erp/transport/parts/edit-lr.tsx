@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, cx, Field, Input, Select, Textarea } from "@/components/ui/primitives";
+import { VoiceTextarea } from "@/components/ui/dictate";
+import { Button, cx, Field, Input, Select } from "@/components/ui/primitives";
 import { DialogBody, DialogFooter, DialogHeader, ErpDialog, DialogTitle } from "../../_ui/dialog";
 import { ErpImpactDialog } from "../../_ui/impact-confirm";
 import { Icon } from "../../_ui/icons";
@@ -193,7 +194,7 @@ function EditForm({ lr, group, today, transporters, notifyOn, onClose }: { lr: U
               </Field>
               <div className="col-span-2">
                 <Field label="Note">
-                  <Textarea value={v.note} onChange={set("note")} rows={2} />
+                  <VoiceTextarea onDictate={(x) => setV((p) => ({ ...p, note: x }))} value={v.note} onChange={set("note")} rows={2} />
                 </Field>
               </div>
             </div>

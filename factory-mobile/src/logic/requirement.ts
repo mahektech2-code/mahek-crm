@@ -1,5 +1,5 @@
 import type { ReqItem, ReqLine } from "@/lib/factory/types";
-import { NotReceived, call } from "../api";
+import { NotReceived, trouble, call } from "../api";
 import { type ReqEntry, mintReqKey } from "../model";
 import { get, set } from "../state/store";
 import { showToast } from "./floor";
@@ -27,7 +27,7 @@ export async function loadReq() {
     if (r.ok) set((st) => (st.req ? { req: { ...st.req, loading: false, kit: r, dept: st.req.dept ?? r.depts[0]?.key ?? null } } : null));
     else setReq({ loading: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setReq({ loading: false, err: { title: "No network", text: "The requirements could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A requirement needs the network, so it is never raised twice." } });
+    setReq({ loading: false, err: trouble(e, { title: "No network", text: "The requirements could not be loaded.", fix: "Check the Wi-Fi and tap Try again. A requirement needs the network, so it is never raised twice." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }
@@ -99,7 +99,7 @@ export async function sendReq() {
     }
     setReq({ saving: false, err: { title: r.title, text: r.text, fix: r.fix } });
   } catch (e) {
-    setReq({ saving: false, err: { title: "No network", text: "The requirement is not sent yet. It is still on this screen.", fix: "Check the Wi-Fi and press Raise requirement again — it will not be raised twice." } });
+    setReq({ saving: false, err: trouble(e, { title: "No network", text: "The requirement is not sent yet. It is still on this screen.", fix: "Check the Wi-Fi and press Raise requirement again — it will not be raised twice." }) });
     if (!(e instanceof NotReceived)) throw e;
   }
 }

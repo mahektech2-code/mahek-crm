@@ -13216,6 +13216,10 @@ export const erpInward = pgTable(
     remark: text("remark"),
     /** mahek | returnable | null — who owns these drums, copied from the supplier at save and editable on the line. */
     drumOwnership: text("drum_ownership"),
+    /** plastic | ms — compulsory on a chemical line saved since 0433. */
+    drumType: text("drum_type"),
+    /** A Naked line only: how many of Mahek's own drums were filled. Never added to `drums`. */
+    nakedDrums: integer("naked_drums"),
     /** Decided at save from the item's testing list; kept because the list can change later. */
     testingRequired: boolean("testing_required").notNull(),
     /** The PO this delivery was received against. Null only on lines from before POs were compulsory. */
@@ -15691,6 +15695,8 @@ export const erpScrapSales = pgTable(
     /** invoice | challan | none. */
     refKind: text("ref_kind").notNull(),
     externalRef: text("external_ref"),
+    /** The Tally bill's or delivery challan's own date. */
+    refDate: date("ref_date"),
     dueDate: date("due_date"),
     remark: text("remark"),
     /** confirmed | cancelled. */
@@ -15805,7 +15811,17 @@ export const erpEmptyDrums = pgTable(
     declaredTareKg: numeric("declared_tare_kg", { precision: 10, scale: 3, mode: "number" }),
     actualKg: numeric("actual_kg", { precision: 10, scale: 3, mode: "number" }),
     status: text("status").notNull(),
-    /** scan (the factory phone) | desk (the ERP) | opening (an approved opening adjustment). */
+    /** plastic | ms. */
+    drumType: text("drum_type").notNull().default("plastic"),
+    /** The purchase an empty drum was bought on. No key: voiding the GRN takes the drum out. */
+    boughtPurchaseId: text("bought_purchase_id"),
+    /** A Mahek drum sent to this supplier because their own empties ran short. */
+    lentToSupplierId: text("lent_to_supplier_id").references(() => erpSuppliers.id),
+    /** A supplier's drum that became Mahek's in place of one lent to them. */
+    reclaimedFromSupplierId: text("reclaimed_from_supplier_id").references(() => erpSuppliers.id),
+    /** The Naked GRN line this Mahek drum is filled with, while it is. */
+    fillInwardId: text("fill_inward_id"),
+    /** scan (the factory phone) | desk (the ERP) | opening (a count or approved opening) | consumption (worked out from what was used). */
     source: text("source").notNull(),
     reviewReason: text("review_reason"),
     /** Why a weight outside the configured limits was accepted, and by whom it was approved. */
@@ -15889,6 +15905,8 @@ export const erpCashReceipts = pgTable(
   {
     id: text("id").primaryKey(),
     receiptNo: integer("receipt_no").notNull(),
+    /** Who took the cash, where a sale's cash was recorded by the person who collected it. */
+    collectedBy: text("collected_by"),
     receiptDate: date("receipt_date").notNull(),
     /** Cash | Bank transfer | UPI | Cheque. */
     mode: text("mode").notNull(),
@@ -21860,3 +21878,17 @@ export const costCalculationVersions = pgTable(
     index("cost_calculation_versions_created_idx").on(t.createdAt),
   ],
 );
+
+/** One row, once: the day the drums in the yard were counted and stock started to be worked out from consumption. */
+export const erpDrumGolive = pgTable("erp_drum_golive", {
+  id: text("id").primaryKey(),
+  countedOn: date("counted_on").notNull(),
+  loadedAt: timestamp("loaded_at", { withTimezone: true }).notNull().defaultNow(),
+  loadedById: text("loaded_by_id").references(() => users.id),
+});
+
+/** How many of a lot's drums were already empty at go-live — inside the physical count, never counted again. */
+export const erpDrumLotBaselines = pgTable("erp_drum_lot_baselines", {
+  purchaseId: text("purchase_id").primaryKey(),
+  emptied: integer("emptied").notNull(),
+});

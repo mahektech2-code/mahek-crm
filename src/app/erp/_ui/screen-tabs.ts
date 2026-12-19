@@ -1,7 +1,7 @@
 import "server-only";
 import type { ErpContext } from "@/lib/erp/access";
 import { erpCountsFor } from "@/lib/erp/counts";
-import { erpHref, type ErpScreen, type ErpView } from "@/lib/erp/registry";
+import { altsOf, erpHref, type ErpScreen, type ErpView } from "@/lib/erp/registry";
 import type { ListTab } from "./list-screen";
 
 /**
@@ -26,7 +26,7 @@ export async function screenTabs(
   ctx: ErpContext,
   screen: ErpScreen,
   activeKey: string,
-): Promise<{ tabs: ListTab[]; toggle: { label: string; href: string } | null; at: (key: string) => string; sections: ListTab[] | null }> {
+): Promise<{ tabs: ListTab[]; toggle: { label: string; href: string }[] | null; at: (key: string) => string; sections: ListTab[] | null }> {
   const views = heldViews(ctx, screen);
   const base = erpHref(screen);
   const at = (k: string) => (k === views[0]?.key ? base : `${base}?view=${k}`);
@@ -36,11 +36,15 @@ export async function screenTabs(
     key: v.key,
     label: v.label,
     href: at(v.key),
-    active: v.key === activeKey || v.alt?.key === activeKey,
+    active: v.key === activeKey || altsOf(v).some((a) => a.key === activeKey),
     count: counts[v.key] || undefined,
   }));
-  const current = views.find((v) => v.key === activeKey || v.alt?.key === activeKey);
-  const toggle = current?.alt ? (current.alt.key === activeKey ? { label: current.alt.back, href: at(current.key) } : { label: current.alt.label, href: at(current.alt.key) }) : null;
+  const current = views.find((v) => v.key === activeKey || altsOf(v).some((a) => a.key === activeKey));
+  const others = current ? altsOf(current) : [];
+  const open = others.find((a) => a.key === activeKey);
+  /* On one of the other lists: the way back, then the rest. */
+  const links = current && others.length ? [...(open ? [{ label: open.back, href: at(current.key) }] : []), ...others.filter((a) => a !== open).map((a) => ({ label: a.label, href: at(a.key) }))] : [];
+  const toggle = links.length ? links : null;
   /* Two levels (Petty Cash): the sub-modules across the top, and only the
      current sub-module's tabs under them. A sub-module's count is its tabs'. */
   if (!views.some((v) => v.section)) return { tabs, toggle, at, sections: null };

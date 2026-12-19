@@ -112,7 +112,7 @@ export async function refOptions(listKey: string): Promise<string[]> {
  */
 export const REF_RULE_SPELLINGS: Record<string, readonly string[]> = {
   materialType: ["Chemical", "Can", "Box", "Drum"],
-  scrapCategory: ["Chemical Scrap", "Empty Metal Drum"],
+  scrapCategory: ["Chemical Scrap", "Empty Metal Drum", "Empty Plastic Drum"],
   expenseCategory: ["Bank charges"],
 };
 

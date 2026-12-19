@@ -3,9 +3,11 @@
  *
  * Average days from dispatch to delivery over the newest `sample` deliveries,
  * from the first of these that has any:
- *   1. the same shop, by the same transporter
+ *   1. the same billing party, by the same transporter
  *   2. the same city, by the same transporter
- *   3. the same shop, by any transporter
+ *   3. the same billing party, by any transporter
+ * The party is who is BILLED, not the shop the goods are delivered to; the city
+ * is still where they are going.
  * A delivery that took more than `maxDays` is left out — usually it was marked
  * Delivered weeks after it arrived — and so is one that had not been delivered
  * before the shipment being estimated left. So is a transporter's LR "delivered"

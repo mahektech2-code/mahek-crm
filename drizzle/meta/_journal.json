@@ -2980,8 +2980,43 @@
     {
       "idx": 426,
       "version": "7",
-      "when": 1797500010000,
-      "tag": "0433_erp_order_preparation",
+      "when": 1797400020000,
+      "tag": "0433_erp_grn_drum_type",
+      "breakpoints": true
+    },
+    {
+      "idx": 427,
+      "version": "7",
+      "when": 1797400030000,
+      "tag": "0434_erp_drum_stock",
+      "breakpoints": true
+    },
+    {
+      "idx": 428,
+      "version": "7",
+      "when": 1797400040000,
+      "tag": "0435_erp_drum_supplier_lend",
+      "breakpoints": true
+    },
+    {
+      "idx": 429,
+      "version": "7",
+      "when": 1797400050000,
+      "tag": "0436_erp_scrap_sale_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 430,
+      "version": "7",
+      "when": 1797400060000,
+      "tag": "0437_erp_drum_screens",
+      "breakpoints": true
+    },
+    {
+      "idx": 431,
+      "version": "7",
+      "when": 1797400070000,
+      "tag": "0438_erp_order_preparation",
       "breakpoints": true
     }
   ]

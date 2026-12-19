@@ -1230,6 +1230,7 @@ function ConfirmOrderModal({ lead, onClose }: ModalProps) {
   const [value, setValue] = React.useState("");
   const [ref, setRef] = React.useState("");
   const [cans, setCans] = React.useState(lead.commitment?.cans ? String(lead.commitment.cans) : "");
+  const [productId, setProductId] = React.useState<string | null>(null);
   const paise = rupeesToPaise(value);
   const canCount = cans ? wholeNumber(cans) : undefined;
 
@@ -1249,11 +1250,14 @@ function ConfirmOrderModal({ lead, onClose }: ModalProps) {
           onClose={onClose}
           label="Create order for approval"
           disabled={!paise || !ref.trim() || !orderedOn || !lead.caps.canCaptureOrder}
-          onSave={() => void doConfirmOrder({ orderedOn, valuePaise: paise!, reference: ref.trim(), cans: canCount || undefined })}
+          onSave={() => void doConfirmOrder({ orderedOn, valuePaise: paise!, reference: ref.trim(), cans: canCount || undefined, productId: productId ?? undefined })}
         />
       }
     >
       <FormError />
+      <Field label="Product">
+        <ProductField customerId={lead.id} productId={productId} productName={null} disabled={false} onPick={setProductId} />
+      </Field>
       <Callout tone="warn">
         This creates a <b>real order</b> at &ldquo;pending approval&rdquo; and sends it to Accounts. It counts as a sale — and moves the rung — only when Accounts accept it.
         The commitment on file
