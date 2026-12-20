@@ -2,6 +2,8 @@ import { requireUser } from "@/lib/auth";
 import { calendarDate } from "@/lib/business-date";
 import { expenseTotals, type ExpenseApp, MY_EXPENSES_PATH } from "@/lib/engines/expense-entries";
 import { expenseDesk, expenseDetail, expenseFormKit, expenseList, expenseRules, hasExpenseTeam, returnedToMe, type ExpenseFilter } from "@/lib/services/expense-entry-service";
+import { assignmentsForUser, expenseMatching, expensesForPayment, paymentsToMatch, withSettlement, type PaymentFilter } from "@/lib/services/expense-matching-service";
+import { addDays } from "@/lib/format";
 import { ExpensesScreen } from "./expenses-screen";
 
 type Params = Record<string, string | string[] | undefined>;
@@ -18,7 +20,8 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
   const [user, sp] = await Promise.all([requireUser(), searchParams]);
   const today = calendarDate(new Date());
   const team = !desk && (await hasExpenseTeam(user));
-  const tab = desk ? (one(sp.tab) === "categories" ? "categories" : "all") : one(sp.tab) === "team" && team ? "team" : "mine";
+  const asked = one(sp.tab);
+  const tab = desk ? (asked === "categories" || asked === "payments" ? asked : "all") : asked === "team" && team ? "team" : "mine";
   const f: ExpenseFilter = {
     from: day(one(sp.from)) ?? `${today.slice(0, 7)}-01`,
     to: day(one(sp.to)) ?? today,
@@ -29,14 +32,25 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
     q: one(sp.q) || undefined,
   };
   const open = one(sp.open);
-  const [rows, returned, kit, powers, detail, rules] = await Promise.all([
-    tab === "categories" ? [] : expenseList(user, desk ? "all" : tab === "team" ? "team" : "mine", f),
+  const payKey = tab === "payments" ? (one(sp.pay) ?? null) : null;
+  const pf: PaymentFilter = { from: day(one(sp.from)) ?? addDays(today, -30), to: f.to, company: f.company, show: f.show, q: f.q, all: one(sp.all) };
+  const listed = tab === "categories" || tab === "payments" ? [] : await expenseList(user, desk ? "all" : tab === "team" ? "team" : "mine", f);
+  const settled = (await withSettlement(listed)).filter((r) =>
+    f.show === "verified" ? r.settlement.verification === "verified" : f.show === "review" ? r.settlement.verification === "review" : f.show === "partial" ? r.settlement.paidPaise > 0 && r.settlement.leftPaise > 0 : true,
+  );
+  const [returned, kit, powers, detail, rules, payments, pay, assignments, mine] = await Promise.all([
     tab === "mine" ? returnedToMe(user.id) : [],
     expenseFormKit(user),
     expenseDesk(user),
     open ? expenseDetail(user, open) : null,
     tab === "categories" ? expenseRules(true) : null,
+    tab === "payments" ? paymentsToMatch(pf) : null,
+    payKey ? expensesForPayment(payKey) : null,
+    desk ? [] : assignmentsForUser(user),
+    desk ? [] : expenseList(user, "mine", { from: addDays(today, -120), to: today }).then((r) => r.filter((e) => e.status === "submitted")),
   ]);
+  const matching = detail ? await expenseMatching(user, detail) : null;
+  const rows = settled;
   const SHOW = 300;
   return (
     <ExpensesScreen
@@ -50,6 +64,10 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
       rows={rows.slice(0, SHOW)}
       more={Math.max(0, rows.length - SHOW)}
       totals={expenseTotals(rows)}
+      matching={matching}
+      payments={payments ? { data: payments, filter: pf, pay, payKey } : null}
+      assignments={assignments}
+      mineOpen={mine}
       returned={returned}
       kit={kit}
       mayReturn={desk && powers.mayReturn}

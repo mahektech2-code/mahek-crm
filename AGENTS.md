@@ -384,7 +384,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/cost-calculator.md` | /hq/cost-calculator, cost_calculation_*, the owner-only `costing` section |
 | `docs/agents/sales-performance-and-targets.md` | sales_targets, scoring, mix, handset performance |
 | `docs/agents/salary-expenses-travel.md` | expense policies, expense ledger, travel legs, odometer |
-| `docs/agents/expenses.md` | `expense_entries`, My expenses in every app, Accounts → Expenses, expense categories |
+| `docs/agents/expenses.md` | `expense_entries`, `expense_allocations`, `expense_assignments`, My expenses in every app, Accounts → Expenses and Payments to match, expense categories |
 | `docs/agents/location-tracking.md` | mbos_positions, native uploader, setup walkthrough, activity locations |
 | `docs/agents/maps.md` | street-map, snap-to-road, gap routing, offline packs |
 | `docs/agents/desktop-layout-rules.md` | AppFrame, CardGrid, Table widths |

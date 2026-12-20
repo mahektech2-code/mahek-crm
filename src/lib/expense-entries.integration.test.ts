@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { appAccess, attachments, auditLog, expenseEntries, expenseSubcategories, notifications, users } from "@/db/schema";
+import { appAccess, attachments, auditLog, expenseAllocations, expenseAssignments, expenseEntries, expenseSubcategories, notifications, users } from "@/db/schema";
 import { cancelExpense, returnExpense, saveExpense, setExpenseRule } from "@/lib/actions/expense-entries";
 import { setTestUser } from "@/lib/auth";
 import type { ExpenseInput } from "@/lib/engines/expense-entries";
@@ -43,12 +43,19 @@ before(async () => {
   desk = await person("Desk", "accounts", "manager");
 });
 beforeEach(async () => {
+  /* The matching suite links payments to expenses: those go first. */
+  await db.delete(expenseAllocations);
+  await db.delete(expenseAssignments);
   await db.delete(expenseEntries);
   await db.update(expenseSubcategories).set({ billRequired: false }).where(eq(expenseSubcategories.code, TRAIN));
   setTestUser(clerk);
 });
 after(async () => {
   setTestUser(null);
+  await db.update(expenseSubcategories).set({ departments: ["sales", "hr", "accounts", "admin"], billRequired: false, active: true }).where(eq(expenseSubcategories.code, TRAIN));
+  /* The matching suite links payments to expenses: those go first. */
+  await db.delete(expenseAllocations);
+  await db.delete(expenseAssignments);
   await db.delete(expenseEntries);
   await (db as unknown as { $client: { end(): Promise<void> } }).$client.end();
 });

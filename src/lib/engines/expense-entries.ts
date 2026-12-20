@@ -1,3 +1,5 @@
+import { PAYMENT_STATES, type Settlement } from "@/lib/engines/expense-matching";
+
 /* ---------------------------------------------------------------------------
  * THE COMMON EXPENSE — pure rules, read by the form and asked again by the
  * server. See docs/agents/expenses.md.
@@ -71,6 +73,8 @@ export type ExpenseInput = {
   files: string[];
   /** The person was shown a similar expense and says this is another one. */
   separate: boolean;
+  /** Entered for a payment Accounts gave the department (Payments to match). */
+  assignmentId?: string | null;
 };
 
 export type Problem = { field: string; message: string };
@@ -105,10 +109,24 @@ export function looksSame(a: { date: string; amountPaise: number; billNo: string
 
 export const entryLabel = (no: number) => `EX-${no}`;
 
-/** The one word a person reads beside an expense. */
-export function statusOf(e: { status: string; paidBy: string }): { label: string; tone: "neutral" | "warn" | "danger" | "muted" } {
+/**
+ * The one word a person reads beside an expense. Without `s` (nothing read of
+ * its payments yet) it says only what the entry itself says.
+ */
+export function statusOf(
+  e: { status: string; paidBy: string },
+  s?: Pick<Settlement, "payment" | "verification" | "paidPaise">,
+): { label: string; tone: "neutral" | "warn" | "danger" | "muted" | "success" } {
   if (e.status === "cancelled") return { label: "Cancelled", tone: "muted" };
   if (e.status === "returned") return { label: "Needs correcting", tone: "danger" };
+  if (s?.verification === "review") return { label: "Payment to recheck", tone: "danger" };
+  if (e.paidBy === "employee") {
+    if (s?.verification !== "verified") return { label: "Not checked yet", tone: "neutral" };
+    return { label: PAYMENT_STATES[s.payment], tone: s.payment === "reimbursed" ? "success" : "warn" };
+  }
+  if (s?.verification === "verified") return { label: "Verified", tone: "success" };
+  if (s?.payment === "paid") return { label: "Paid, bill missing", tone: "warn" };
+  if (s?.payment === "partial") return { label: "Partly paid", tone: "warn" };
   if (e.paidBy === "unpaid") return { label: "Not paid yet", tone: "warn" };
   return { label: "Not checked yet", tone: "neutral" };
 }

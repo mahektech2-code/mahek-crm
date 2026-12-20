@@ -137,7 +137,7 @@ export async function tallyMoneyCompanies() {
 }
 
 /** What each ledger of a company is for: a person's word where there is one, else the suggestion. */
-async function ledgerRoles(company: string) {
+export async function ledgerRoles(company: string) {
   const [ledgers, roles] = await Promise.all([
     db
       .select({ guid: tallyLedgers.guid, name: tallyLedgers.name, parent: tallyLedgers.parent, primaryGroup: tallyLedgers.primaryGroup, openingPaise: tallyLedgers.openingPaise, closingPaise: tallyLedgers.closingPaise, removedAt: tallyLedgers.removedAt })

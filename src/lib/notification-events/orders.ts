@@ -113,4 +113,32 @@ export const ORDER_EVENTS = [
     description: "Accounts sent a department's expense back to whoever entered it.",
     slots: [{ key: "enterer", label: "Who entered the expense", locked: true }],
   },
+  {
+    key: "orders.expense.claimChecked",
+    area: "orders",
+    label: "Expense claim checked",
+    description: "Accounts checked an expense the employee paid themselves, and said how much of it is paid back.",
+    slots: [{ key: "enterer", label: "Who entered the claim", locked: true }],
+  },
+  {
+    key: "orders.expense.paidBack",
+    area: "orders",
+    label: "Expense claim paid back",
+    description: "Accounts matched a payment that pays back an employee's expense claim, in full or in part.",
+    slots: [{ key: "enterer", label: "Who entered the claim", locked: true }],
+  },
+  {
+    key: "orders.expense.assigned",
+    area: "orders",
+    label: "Payment to enter as an expense",
+    description: "Accounts found a payment in Tally with no expense behind it and asked a department to enter it.",
+    slots: [{ key: "department", label: "Everybody in that department", locked: true }],
+  },
+  {
+    key: "orders.expense.assignmentReturned",
+    area: "orders",
+    label: "Payment sent back as not theirs",
+    description: "A department said a payment Accounts gave them to enter is not theirs.",
+    slots: [{ key: "assigner", label: "Who gave it to the department", locked: true }],
+  },
 ] as const satisfies readonly NotificationEventDef[];

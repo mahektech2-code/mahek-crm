@@ -11,9 +11,14 @@ import { cancelExpense, returnExpense, setExpenseRule, type SubcategoryRuleInput
 import { entryLabel, EXPENSE_AREAS, EXPENSE_COMPANIES, PAID_BY, statusOf, type ExpenseCompany, type ExpenseTotals, type PaidBy, type SubcategoryRule } from "@/lib/engines/expense-entries";
 import { clock, money, shortDate } from "@/lib/format";
 import type { ExpenseDetail, ExpenseFilter, ExpenseFormKit, ExpenseRow } from "@/lib/services/expense-entry-service";
+import type { Settlement } from "@/lib/engines/expense-matching";
+import type { AssignmentView, ExpenseMatching, PaymentFilter, paymentsToMatch, expensesForPayment } from "@/lib/services/expense-matching-service";
 import { ExpenseForm } from "./expense-form";
+import { AskedOfUs, PaymentsPanel, PaymentsToMatch } from "./matching-parts";
 
-type Tab = "mine" | "team" | "all" | "categories";
+type Tab = "mine" | "team" | "all" | "payments" | "categories";
+type Shown = { label: string; tone: "neutral" | "warn" | "danger" | "muted" | "success" };
+type Row = ExpenseRow & { settlement: Settlement; shown: Shown };
 type Rule = SubcategoryRule & { active: boolean };
 
 const th = "border-b border-line bg-[#fafbfc] px-3 py-[9px] text-left text-[11px] font-bold tracking-[0.06em] whitespace-nowrap text-muted uppercase";
@@ -24,7 +29,15 @@ const box = controlClass({ className: "h-8 w-auto" });
 const paidSaid = (e: { paidBy: string; enteredById: string }, viewerId: string) =>
   e.paidBy === "employee" && e.enteredById !== viewerId ? "Paid by the employee" : (PAID_BY[e.paidBy as PaidBy] ?? e.paidBy);
 
-const HISTORY: Record<string, string> = { "expense.enter": "Entered", "expense.correct": "Corrected", "expense.return": "Sent back", "expense.cancel": "Cancelled" };
+const HISTORY: Record<string, string> = {
+  "expense.enter": "Entered",
+  "expense.correct": "Corrected",
+  "expense.return": "Sent back",
+  "expense.cancel": "Cancelled",
+  "expense.match": "Payment matched",
+  "expense.unmatch": "Match undone",
+  "expense.accept": "Claim checked",
+};
 
 export function ExpensesScreen(props: {
   base: string;
@@ -33,8 +46,17 @@ export function ExpensesScreen(props: {
   viewerId: string;
   today: string;
   filter: ExpenseFilter;
-  rows: ExpenseRow[];
+  rows: Row[];
   more: number;
+  matching: ExpenseMatching | null;
+  payments: {
+    data: Awaited<ReturnType<typeof paymentsToMatch>>;
+    filter: PaymentFilter;
+    pay: Awaited<ReturnType<typeof expensesForPayment>>;
+    payKey: string | null;
+  } | null;
+  assignments: AssignmentView[];
+  mineOpen: ExpenseRow[];
   totals: ExpenseTotals;
   returned: ExpenseRow[];
   kit: ExpenseFormKit;
@@ -45,7 +67,8 @@ export function ExpensesScreen(props: {
 }) {
   const { base, tab, filter, rows, totals, kit, detail, viewerId } = props;
   const router = useRouter();
-  const [form, setForm] = React.useState<"new" | ExpenseDetail | null>(null);
+  const [form, setForm] = React.useState<"new" | ExpenseDetail | AssignmentView | null>(null);
+  const desk = tab === "all" || tab === "payments" || tab === "categories";
 
   const link = (over: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -54,7 +77,13 @@ export function ExpensesScreen(props: {
   };
   const toggle = (show: string) => () => router.push(link({ show: filter.show === show ? undefined : show }));
   const tabs: Array<[string, string, Tab]> = [
-    ...(tab === "all" || tab === "categories" ? ([[base, "Expenses", "all"], [`${base}?tab=categories`, "Categories", "categories"]] as Array<[string, string, Tab]>) : []),
+    ...(desk
+      ? ([
+          [base, "Expenses", "all"],
+          [`${base}?tab=payments`, "Payments to match", "payments"],
+          [`${base}?tab=categories`, "Categories", "categories"],
+        ] as Array<[string, string, Tab]>)
+      : []),
     ...(props.hasTeam ? ([[base, "Mine", "mine"], [`${base}?tab=team`, "My team", "team"]] as Array<[string, string, Tab]>) : []),
   ];
   const categories = [...new Map(kit.rules.map((r) => [r.categoryCode, r.category]))];
@@ -62,8 +91,8 @@ export function ExpensesScreen(props: {
   return (
     <div className="w-full min-w-0 px-6 pt-5 pb-12">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-bold text-heading">{tab === "all" || tab === "categories" ? "Expenses" : "My expenses"}</h1>
-        {tab !== "categories" ? (
+        <h1 className="text-[22px] font-bold text-heading">{desk ? "Expenses" : "My expenses"}</h1>
+        {tab !== "categories" && tab !== "payments" ? (
           <Button variant="primary" onClick={() => setForm("new")}>
             Add expense
           </Button>
@@ -82,8 +111,21 @@ export function ExpensesScreen(props: {
 
       {tab === "categories" ? (
         <Categories rules={props.rules ?? []} may={props.maySetUp} />
+      ) : tab === "payments" && props.payments ? (
+        <PaymentsToMatch
+          base={base}
+          data={props.payments.data}
+          filter={props.payments.filter}
+          pay={props.payments.pay}
+          payKey={props.payments.payKey}
+          departments={kit.departments}
+          rules={kit.rules}
+          mayMatch={props.maySetUp}
+          mayAssign={props.mayReturn}
+        />
       ) : (
         <>
+          {tab === "mine" ? <AskedOfUs items={props.assignments} mine={props.mineOpen} departments={kit.departments} onEnter={(a) => setForm(a)} /> : null}
           {props.returned.map((e) => (
             <Callout key={e.id} tone="danger">
               <span className="min-w-0 flex-1 text-[13px] text-body">
@@ -118,6 +160,9 @@ export function ExpensesScreen(props: {
                 <option value="unpaid">Not paid yet</option>
                 <option value="employee">{tab === "mine" ? "Paid by me" : "Paid by employees"}</option>
                 <option value="returned">Needs correcting</option>
+                <option value="partial">Partly paid</option>
+                <option value="verified">Verified</option>
+                <option value="review">Payment to recheck</option>
                 <option value="cancelled">Cancelled</option>
               </select>
               <select name="category" aria-label="Category" defaultValue={filter.category ?? ""} className={box}>
@@ -161,7 +206,7 @@ export function ExpensesScreen(props: {
               </thead>
               <tbody>
                 {rows.map((e) => {
-                  const s = statusOf(e);
+                  const s = e.shown;
                   return (
                     <tr key={e.id} className={cx("align-top hover:bg-canvas", e.status === "cancelled" && "opacity-60")}>
                       <td className={td}>
@@ -210,19 +255,29 @@ export function ExpensesScreen(props: {
       )}
 
       {detail && !form ? (
-        <Detail key={detail.id} e={detail} viewerId={viewerId} mayReturn={props.mayReturn} onClose={() => router.push(link({}), { scroll: false })} onEdit={() => setForm(detail)} />
+        <Detail key={detail.id} e={detail} m={props.matching} viewerId={viewerId} mayReturn={props.mayReturn} onClose={() => router.push(link({}), { scroll: false })} onEdit={() => setForm(detail)} />
       ) : null}
-      {form ? <ExpenseForm kit={kit} editing={form === "new" ? null : form} today={props.today} onClose={() => setForm(null)} /> : null}
+      {form ? (
+        <ExpenseForm
+          kit={kit}
+          editing={form === "new" || !("no" in form) ? null : form}
+          assignment={form !== "new" && !("no" in form) ? form : null}
+          today={props.today}
+          onClose={() => setForm(null)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function Detail({ e, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDetail; viewerId: string; mayReturn: boolean; onClose: () => void; onEdit: () => void }) {
+function Detail({ e, m, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDetail; m: ExpenseMatching | null; viewerId: string; mayReturn: boolean; onClose: () => void; onEdit: () => void }) {
   const router = useRouter();
   const { run } = useToast();
   const [asking, setAsking] = React.useState<"cancel" | "return" | null>(null);
-  const s = statusOf(e);
+  const s = statusOf(e, m?.settlement);
   const mine = e.enteredById === viewerId;
+  const locked = !!m?.settlement.locked;
+  const matched = !!m?.allocations.some((a) => a.status === "active");
   const facts: Array<[string, React.ReactNode]> = [
     ["Date spent", shortDate(e.date)],
     ["What for", `${e.category} › ${e.subcategoryName}`],
@@ -249,13 +304,15 @@ function Detail({ e, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDetail;
         footer={
           <>
             <Button onClick={onClose}>Close</Button>
-            {mine && e.status !== "cancelled" ? (
+            {mine && e.status !== "cancelled" && !locked ? (
               <>
-                <Button onClick={() => setAsking("cancel")}>Cancel expense</Button>
+                <Button onClick={() => setAsking("cancel")} disabled={matched} title={matched ? "It is matched to a payment. Accounts undo the match first." : undefined}>
+                  Cancel expense
+                </Button>
                 <Button variant="primary" onClick={onEdit}>{e.status === "returned" ? "Correct it" : "Change"}</Button>
               </>
             ) : null}
-            {!mine && mayReturn && e.status === "submitted" ? <Button onClick={() => setAsking("return")}>Send back</Button> : null}
+            {!mine && mayReturn && e.status === "submitted" && !locked ? <Button onClick={() => setAsking("return")}>Send back</Button> : null}
           </>
         }
       >
@@ -290,6 +347,7 @@ function Detail({ e, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDetail;
               : "None attached"}
           </dd>
         </dl>
+        {m && e.status !== "cancelled" ? <PaymentsPanel e={e} m={m} /> : null}
         <div className="mt-4 border-t border-divider pt-3 text-[12.5px] text-muted">
           {e.history.map((h, i) => (
             <div key={i} className="mb-1">
