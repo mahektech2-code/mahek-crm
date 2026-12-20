@@ -38,6 +38,9 @@ async function used(no: string, litres: number) {
 
 before(async () => {
   await db.execute(sql`truncate erp_drum_golive, erp_drum_lot_baselines, erp_drum_events, erp_empty_drums, erp_rm_entries, erp_sfg_lines, erp_purchases, erp_inward cascade`);
+  /* The cash account the migration seeds, put back: crm-accounts-impact truncates
+     erp_money_accounts, and which suites share a database depends on how the list is sharded. */
+  await db.execute(sql`insert into erp_money_accounts (id, name, kind, sort) values ('macc_cash', 'Cash in Hand', 'cash', 3) on conflict do nothing`);
   await db.insert(users).values({ id: USER, name: "Drum Counter", email: "drum.counter@scrap.test", phone: "9000000077", passwordHash: "x", role: "admin", initials: "DC" }).onConflictDoNothing();
   await db.insert(erpSuppliers).values({ id: "sup_ds", name: "Garnet Chemical Test" }).onConflictDoNothing();
   await db.insert(erpRawMaterials).values({ id: "rm_ds", serialNo: 9901, name: "Toluene DS", materialType: "Chemical", unit: "Litre" }).onConflictDoNothing();
