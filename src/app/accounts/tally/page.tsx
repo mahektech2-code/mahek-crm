@@ -4,6 +4,9 @@ import { calendarDate } from "@/lib/business-date";
 import { clock, money, nowMs, shortDate } from "@/lib/format";
 import { currentTallyCompany, tallyDebtors, tallySalesComparison, tallyVoucherList } from "@/lib/services/tally-read-service";
 import { tallyBillsNeedingAttention } from "@/lib/services/tally-bill-service";
+import { requireUser } from "@/lib/auth";
+import { canFor } from "@/lib/access-control";
+import { MoneyInAndOut, WhatLedgersAreFor } from "./money-view";
 import type { DebtorStatus, SaleStatus } from "@/lib/engines/tally-compare";
 
 export const metadata = { title: "Tally — Accounts — MahekOne" };
@@ -11,9 +14,11 @@ export const metadata = { title: "Tally — Accounts — MahekOne" };
 /* ---------------------------------------------------------------------------
  * ACCOUNTS → TALLY. TallyPrime's books beside MahekOne's, read-only.
  *
- * Three views of one stored copy (docs/agents/tally.md): Bills — every Tally
+ * Five views of one stored copy (docs/agents/tally.md): Bills — every Tally
  * sales voucher against MahekOne's bill of the same number; Debtors — what
- * each customer owes in both; Vouchers — Tally's own day book. Read from the
+ * each customer owes in both; Vouchers — Tally's own day book; Money in and out
+ * — its bank and cash, line by line; What ledgers are for — those lines named
+ * in Mahek's expense categories. Read from the
  * copy, never from Tally, so it opens when the office PCs are off, and says
  * how old the copy is at the top. Nothing on it changes either side.
  * ------------------------------------------------------------------------- */
@@ -55,7 +60,7 @@ const signedMoney = (p: number) => (p === 0 ? "₹0" : `${p > 0 ? "+" : "−"}${
 
 export default async function TallyPage({ searchParams }: { searchParams: Promise<Params> }) {
   const p = await searchParams;
-  const view = p.view === "debtors" || p.view === "vouchers" ? p.view : "bills";
+  const view = (["debtors", "vouchers", "money", "ledgers"] as const).find((v) => v === p.view) ?? "bills";
   const [current, stuck] = await Promise.all([currentTallyCompany(), tallyBillsNeedingAttention()]);
   const now = nowMs();
 
@@ -79,7 +84,10 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
     ["bills", "Bills"],
     ["debtors", "Debtors"],
     ["vouchers", "Vouchers"],
+    ["money", "Money in and out"],
+    ["ledgers", "What ledgers are for"],
   ];
+  const user = await requireUser();
 
   return (
     <div className="px-6 pt-5 pb-12">
@@ -127,7 +135,10 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
         ))}
       </div>
 
-      {view === "bills" ? <Bills company={current.company} p={p} /> : view === "debtors" ? <Debtors company={current.company} p={p} /> : <Vouchers company={current.company} p={p} />}
+      {view === "bills" ? <Bills company={current.company} p={p} /> : view === "debtors" ? <Debtors company={current.company} p={p} /> : null}
+      {view === "vouchers" ? <Vouchers company={current.company} p={p} /> : null}
+      {view === "money" ? <MoneyInAndOut p={p} seesBalances={await canFor(user, "payment.confirm")} /> : null}
+      {view === "ledgers" ? <WhatLedgersAreFor p={p} canConfirm={await canFor(user, "payment.record")} /> : null}
     </div>
   );
 }

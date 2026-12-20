@@ -61,6 +61,7 @@ export const AUDIT_GROUPS = [
       "order.",
       "creditnote.",
       "payout.",
+      "tally.ledger.",
       "pricelist.",
       "pricebook.",
       "costcalc.",
@@ -650,6 +651,7 @@ const DESCRIBE: Record<string, Describer> = {
     says: ["rejected a reported payment of", strong(rupees(c.a.amount) ?? "an amount"), "from", c.subject(), "— the money was never found"],
     changes: false,
   }),
+  "tally.ledger.purpose": (c) => ["said what the Tally ledger", strong(str(c.a.ledger) ?? "a ledger"), "is for"],
   "payout.create": (c) => ({
     says: ["added a payout of", strong(rupees(c.a.amount) ?? "an amount"), "to", strong(str(c.a.payee) ?? "a vendor")],
     changes: false,

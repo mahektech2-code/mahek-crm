@@ -315,12 +315,26 @@ export function stockItemHash(i: TallyStockItemRow): string {
   return [i.name, i.parent, i.baseUnit, i.altUnit, i.perAltUnit, i.alterId].join("\u0001");
 }
 
+/** "MELODY MARKETING, X" -> the names. */
+export const otherCompanyNames = (raw: string) => raw.split(",").map((s) => s.trim()).filter(Boolean);
+
 /**
+ * Is this one of `tally.otherCompanies`? By its beginning, because Tally adds
+ * "- (from 1-Apr-27)" to the name when the books are split for a new year.
+ */
+export const isOtherCompany = (name: string, others: string[]) => others.some((o) => name.trim().toLowerCase().startsWith(o.toLowerCase()));
+
+/**
+ * The other companies are never it, unless the settings name one outright:
+ * with MELODY MARKETING the only one open, it was read as the main company
+ * once (3 December 2026), and Create bill would have written into its books.
+ *
  * Which loaded company to read: the one named in settings when it is open,
  * else the newest books — this year's company, not last year's left open
  * beside it. Null when nothing is loaded.
  */
-export function pickCompany(companies: TallyCompany[], wanted: string): TallyCompany | null {
+export function pickCompany(open: TallyCompany[], wanted: string, others: string[] = []): TallyCompany | null {
+  const companies = wanted.trim() ? open : open.filter((c) => !isOtherCompany(c.name, others));
   if (companies.length === 0) return null;
   const want = wanted.trim().toLowerCase();
   if (want) return companies.find((c) => c.name.trim().toLowerCase() === want) ?? null;
@@ -470,4 +484,105 @@ export function parseEinvoices(xml: string): TallyEinvoiceRow[] {
 
 export function einvoiceHash(e: TallyEinvoiceRow): string {
   return [e.number, e.date, e.irn, e.ackNo, e.ackDate, e.irnCancelled, e.ewayBillNo, e.ewayBillDate].join("\u0001");
+}
+
+/* ---------------------------------------------------------------------------
+ * MONEY IN AND OUT (docs/agents/tally.md). A voucher's header says "HDFC Bank"
+ * for half the payments; only its ledger lines say what it was for. One report
+ * of every line of each voucher above an AlterID — which Tally raises on every
+ * new or edited voucher — so the year is asked for once and after that only
+ * what changed. Named fields again, for the reason at the top of this file.
+ * `bank` adds the UTR and the clearing date; a Tally release that does not
+ * know those methods refuses the whole report, so the caller asks without
+ * them when it does.
+ * ------------------------------------------------------------------------- */
+export function voucherLinesRequest(aboveAlterId: number, company: string, bank = true): string {
+  const id = "MahekLines";
+  const field = (line: string, tag: string, formula: string) => `<FIELD NAME="${id}${line}${tag}"><SET>${escapeXml(formula)}</SET><XMLTAG>${tag}</XMLTAG></FIELD>`;
+  const head: Array<[string, string]> = [
+    ["G", "$GUID"],
+    ["A", "$AlterID"],
+    ["NR", "$Narration"],
+  ];
+  const entry: Array<[string, string]> = [
+    ["LG", "$GUID:Ledger:$LedgerName"],
+    ["LN", "$LedgerName"],
+    ["M", "$$NumValue:$Amount"],
+    ["D", "$$IsDebit:$Amount"],
+    ...(bank
+      ? ([
+          ["U", "$BankAllocations[1].UniqueReferenceNumber"],
+          ["I", "$BankAllocations[1].InstrumentNumber"],
+          ["BD", '$$PyrlYYYYMMDDFormat:$BankAllocations[1].BankersDate:""'],
+        ] as Array<[string, string]>)
+      : []),
+  ];
+  const names = (line: string, fs: Array<[string, string]>) => fs.map(([t]) => `${id}${line}${t}`).join(",");
+  return envelope(
+    id,
+    `<REPORT NAME="${id}"><FORMS>${id}Form</FORMS></REPORT>` +
+      `<FORM NAME="${id}Form"><PARTS>${id}Part</PARTS><XMLTAG>ROWS</XMLTAG></FORM>` +
+      `<PART NAME="${id}Part"><LINES>${id}V</LINES><REPEAT>${id}V : ${id}Coll</REPEAT><SCROLLED>Vertical</SCROLLED></PART>` +
+      `<LINE NAME="${id}V"><FIELDS>${names("V", head)}</FIELDS><XMLTAG>V</XMLTAG><EXPLODE>${id}Entries : Yes</EXPLODE></LINE>` +
+      `<PART NAME="${id}Entries"><LINES>${id}E</LINES><REPEAT>${id}E : AllLedgerEntries</REPEAT><SCROLLED>Vertical</SCROLLED></PART>` +
+      `<LINE NAME="${id}E"><FIELDS>${names("E", entry)}</FIELDS><XMLTAG>E</XMLTAG></LINE>` +
+      head.map(([t, f]) => field("V", t, f)).join("") +
+      entry.map(([t, f]) => field("E", t, f)).join("") +
+      `<COLLECTION NAME="${id}Coll"><TYPE>Voucher</TYPE><FETCH>GUID, AlterID, Narration, AllLedgerEntries.*</FETCH><FILTER>${id}Above</FILTER></COLLECTION>` +
+      `<SYSTEM TYPE="Formulae" NAME="${id}Above">${escapeXml(`$AlterID > ${Math.max(0, Math.trunc(aboveAlterId))}`)}</SYSTEM>`,
+    company,
+  );
+}
+
+export type TallyLineRow = {
+  ledgerGuid: string | null;
+  ledgerName: string;
+  /** Signed paise: positive is a debit. */
+  amountPaise: number;
+  reference: string | null;
+  clearedOn: string | null;
+};
+export type TallyVoucherLines = { guid: string; alterId: number | null; narration: string | null; lines: TallyLineRow[] };
+
+/**
+ * Each voucher with its lines. Read in document order, an entry belonging to
+ * the voucher before it, so it does not matter whether this Tally puts the
+ * exploded part inside the voucher's tag or after it.
+ */
+export function parseVoucherLines(xml: string): TallyVoucherLines[] {
+  const out: TallyVoucherLines[] = [];
+  let v: (TallyVoucherLines & { seen: boolean }) | null = null;
+  let e: Record<string, string> | null = null;
+  const closeEntry = () => {
+    if (e && v && e.LN) {
+      v.lines.push({
+        ledgerGuid: orNull(e.LG),
+        ledgerName: e.LN,
+        amountPaise: signed(e.M, e.D),
+        reference: notApplicable(e.U) ?? notApplicable(e.I),
+        clearedOn: tallyDate(e.BD ?? ""),
+      });
+    }
+    e = null;
+  };
+  for (const m of xml.matchAll(/<(V|E)>|<(G|A|NR|LG|LN|M|D|U|I|BD)(?:\s[^>]*)?>([^<]*)<\/\2>|<\/E>/g)) {
+    if (m[1]) {
+      closeEntry();
+      if (m[1] === "E") e = {};
+      else v = { guid: "", alterId: null, narration: null, lines: [], seen: false };
+    } else if (m[2]) {
+      const value = decodeTallyText(m[3]);
+      if (e) (e as Record<string, string>)[m[2]] = value;
+      else if (v && m[2] === "G") {
+        v.guid = value;
+        if (value && !v.seen) {
+          v.seen = true;
+          out.push(v);
+        }
+      } else if (v && m[2] === "A") v.alterId = intOrNull(value);
+      else if (v && m[2] === "NR") v.narration = orNull(value);
+    } else closeEntry();
+  }
+  closeEntry();
+  return out.map(({ guid, alterId, narration, lines }) => ({ guid, alterId, narration, lines }));
 }
