@@ -83,6 +83,10 @@ const columns = {
   statusBy: decider.name,
   enteredById: expenseEntries.enteredById,
   enteredBy: enterer.name,
+  billRequired: expenseSubcategories.billRequired,
+  acceptedPaise: expenseEntries.acceptedPaise,
+  acceptedReason: expenseEntries.acceptedReason,
+  acceptedAt: expenseEntries.acceptedAt,
   files: sql<number>`(select count(*)::int from attachments a where a.parent_type::text = 'expense_entry' and a.parent_id = ${expenseEntries.id} and a.status = 'available')`,
 };
 
@@ -177,6 +181,13 @@ export async function similarExpenses(x: { id: string | null; date: string; amou
   const same = (r: { billNo: string | null }) => looksSame({ ...x }, { date: x.date, amountPaise: x.amountPaise, billNo: r.billNo });
   const said = (what: string, billNo: string | null) => `${what}${billNo ? `, bill ${billNo}` : ""}`;
   return [...entries.filter(same).map((r) => said(entryLabel(r.no), r.billNo)), ...cash.filter(same).map((r) => said(`Petty cash ${r.no}`, r.billNo))];
+}
+
+/** My expenses in an app this person holds, with nothing opened. */
+export async function myExpensesHome(userId: string): Promise<string | null> {
+  const held = await listUserApps(userId);
+  const app = (Object.keys(MY_EXPENSES_PATH) as ExpenseApp[]).find((a) => held.includes(a));
+  return app ? MY_EXPENSES_PATH[app] : null;
 }
 
 /** My expenses in an app this person holds, for a notification to open. */

@@ -1173,6 +1173,45 @@ export const SETTINGS = [
     default: "MELODY MARKETING",
   },
   {
+    key: "expenses.adjustPercent",
+    type: "decimal",
+    category: "payments",
+    label: "Expense matching: difference Accounts may adjust (% of the bank amount)",
+    description:
+      "When a bank payment and its expense differ by a genuine rounding or bank charge, Accounts may record the difference with a reason — up to this share of the bank amount, and never more than the rupee limit below, counting every adjustment on that payment together. Anything larger needs the Admin Head.",
+    default: 2,
+    min: 0,
+    max: 10,
+  },
+  {
+    key: "expenses.adjustCapPaise",
+    type: "integer",
+    category: "payments",
+    label: "Expense matching: largest difference Accounts may adjust (paise)",
+    description: "The rupee ceiling on adjustments to one bank payment, whatever its size. In paise: 10,000 is ₹100.",
+    default: 10_000,
+    min: 0,
+  },
+  {
+    key: "expenses.matchWindowDays",
+    type: "integer",
+    category: "payments",
+    label: "Expense matching: days either side to look for the payment",
+    description: "Payments suggested for an expense are those this many days before or after the date it was spent.",
+    default: 45,
+    min: 1,
+    max: 400,
+  },
+  {
+    key: "expenses.matchFrom",
+    type: "text",
+    category: "payments",
+    label: "Expense matching: Tally payments from this date",
+    description:
+      "Accounts → Expenses → Payments to match lists Tally payments from this date (YYYY-MM-DD). Blank: from the day the first expense was entered, because a payment from before anybody entered expenses here is not missing one.",
+    default: "",
+  },
+  {
     key: "tally.timeoutSeconds",
     type: "integer",
     category: "payments",
@@ -8903,6 +8942,10 @@ export type Config = {
   "tally.readUntil": string;
   "tally.company": string;
   "tally.otherCompanies": string;
+  "expenses.adjustPercent": number;
+  "expenses.adjustCapPaise": number;
+  "expenses.matchWindowDays": number;
+  "expenses.matchFrom": string;
   "tally.timeoutSeconds": number;
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;

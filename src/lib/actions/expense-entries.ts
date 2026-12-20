@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, auditLog, employees, expenseEntries, expenseSubcategories, type User } from "@/db/schema";
+import { attachments, auditLog, employees, expenseAssignments, expenseEntries, expenseSubcategories, type User } from "@/db/schema";
 import { listUserApps } from "@/lib/access";
 import { requireCapability } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
@@ -14,6 +14,8 @@ import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { canSeeExpense, expenseDesk, expenseRules, myExpensesLink, similarExpenses } from "@/lib/services/expense-entry-service";
+import { inDepartment, lockRefusal } from "@/lib/services/expense-matching-service";
+import { expenseCompanyOfTally } from "@/lib/engines/expense-matching";
 
 /* ---------------------------------------------------------------------------
  * THE COMMON EXPENSE, WRITTEN. Anybody who holds an app enters what they
@@ -67,6 +69,17 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
     ]);
     const problems = expenseProblems(x, usable, await today(), mine.length + Number(held?.n ?? 0));
     if (problems.length) return { ok: false, error: problems[0].message, code: "validation", fieldErrors: problems };
+    if (id) {
+      const locked = await lockRefusal(id, { amountPaise: x.amountPaise!, company: x.company });
+      if (locked) return err(locked, "conflict");
+    }
+    let assignment: typeof expenseAssignments.$inferSelect | undefined;
+    if (!id && x.assignmentId) {
+      [assignment] = await db.select().from(expenseAssignments).where(eq(expenseAssignments.id, x.assignmentId));
+      if (!assignment || assignment.status !== "pending") return err("Somebody already answered that payment. Close the form and look again.", "conflict");
+      if (!(await inDepartment(user.id, assignment.department))) return err(`That payment was given to ${assignment.department}.`, "not_permitted");
+      if (expenseCompanyOfTally(assignment.tallyCompany) !== x.company) return err("That payment was made by the other company. Choose its company.", "validation");
+    }
     if (x.forEmployeeId && !(await db.select({ id: employees.id }).from(employees).where(eq(employees.id, x.forEmployeeId))).length) return err("That person is not in HRMS.", "not_found");
 
     const text = (s: string) => s.trim() || null;
@@ -103,6 +116,15 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
         if (!made) return (await tx.select().from(expenseEntries).where(and(eq(expenseEntries.requestKey, x.requestKey), eq(expenseEntries.enteredById, user.id))))[0] ?? null;
         row = made;
         await audit(tx, user, "expense.enter", row.id, null, { no: row.entryNo, ...values });
+        if (assignment) {
+          const [taken] = await tx
+            .update(expenseAssignments)
+            .set({ status: "submitted", expenseId: row.id, answeredById: user.id, answeredAt: new Date() })
+            .where(and(eq(expenseAssignments.id, assignment.id), eq(expenseAssignments.status, "pending")))
+            .returning({ id: expenseAssignments.id });
+          /* Somebody else in the department answered it a moment ago: nothing of this save stands. */
+          if (!taken) throw new Error("ASSIGNMENT_TAKEN");
+        }
       }
       if (mine.length)
         await tx
@@ -115,6 +137,7 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
     refresh();
     return ok({ id: saved.id }, `${entryLabel(saved.entryNo)} saved`);
   } catch (e) {
+    if (e instanceof Error && e.message === "ASSIGNMENT_TAKEN") return err("Somebody in your department answered that payment a moment ago. Close the form and look again.", "conflict");
     return fromThrown(e);
   }
 }
@@ -138,6 +161,8 @@ export async function cancelExpense(id: string, reason: string): Promise<Result>
     if (reason.trim().length < 3) return err("Say why it is cancelled.");
     const [e] = await db.select({ by: expenseEntries.enteredById }).from(expenseEntries).where(eq(expenseEntries.id, id));
     if (e?.by !== user.id) return err("Only the person who entered an expense can cancel it.", "not_permitted");
+    const locked = await lockRefusal(id, { cancelling: true });
+    if (locked) return err(locked, "conflict");
     const row = await move(user, id, "cancelled", "expense.cancel", reason.trim());
     return row ? ok(undefined, `${entryLabel(row.entryNo)} cancelled`) : err("It is already cancelled.", "conflict");
   } catch (e) {
@@ -151,6 +176,8 @@ export async function returnExpense(id: string, reason: string): Promise<Result>
     const ctx = await requireCapability("payment.record");
     if (!(await expenseDesk(ctx.user)).mayReturn || !(await canSeeExpense(ctx.user, id))) return err("Expenses are not on your account.", "not_permitted");
     if (reason.trim().length < 3) return err("Say what has to be corrected.");
+    const locked = await lockRefusal(id);
+    if (locked) return err(locked, "conflict");
     const row = await move({ id: ctx.user.id, role: ctx.authorisedBy, app: ctx.authorisedIn }, id, "returned", "expense.return", reason.trim());
     if (!row) return err("It is cancelled.", "conflict");
     const href = await myExpensesLink(row.enteredById, id);

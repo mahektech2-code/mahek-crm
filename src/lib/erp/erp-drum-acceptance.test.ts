@@ -48,6 +48,9 @@ const sale = { date: "2026-12-20", buyerId: "sby_ac", unit: "Pcs" as const, rate
 
 before(async () => {
   await db.execute(sql`truncate users, erp_raw_materials, erp_suppliers, erp_inward, erp_purchases, erp_user_powers, erp_empty_drums, erp_drum_events, erp_drum_golive, erp_drum_lot_baselines, erp_drum_returns, erp_scrap_sales, erp_scrap_allocations, erp_cash_receipts, erp_scrap_buyers, erp_rm_entries, erp_sfg_lines, erp_money_txns cascade`);
+  /* The cash account the migration seeds, put back: crm-accounts-impact truncates
+     erp_money_accounts, and which suites share a database depends on how the list is sharded. */
+  await db.execute(sql`insert into erp_money_accounts (id, name, kind, sort) values ('macc_cash', 'Cash in Hand', 'cash', 3) on conflict do nothing`);
   await db.insert(users).values({ id: U, name: "Acceptance", email: "accept@scrap.test", phone: "9000000088", passwordHash: "x", role: "admin", initials: "AC" });
   await db.insert(appAccess).values({ id: "aca_accept", userId: U, app: "erp", role: "admin" });
   await db.insert(erpSuppliers).values([{ id: "sup_own", name: "Own Drums Co" }, { id: "sup_back", name: "Garnet Chemical" }, { id: "sup_unk", name: "Unknown Terms" }]);
@@ -217,7 +220,7 @@ describe("Empty Drum & Scrap acceptance", () => {
     const owed = async () => (await saleRows()).find((x) => x.id === cardboard.id)!.outstandingPaise;
     const petty = () => num("select count(*)::int as n from erp_money_txns where status = 'active' and scrap_receipt_id is not null");
     const first = { amountPaise: 20_000, date: "2026-12-21", collectedBy: "Ramesh" };
-    assert.ok((await recordScrapCash(actor, cardboard.id, first)).ok);
+    { const r = await recordScrapCash(actor, cardboard.id, first); assert.ok(r.ok, JSON.stringify(r)); }
     assert.equal(await owed(), 48_000, "19: outstanding falls at once");
     assert.equal(await petty(), 1, "19: once in Petty Cash");
     assert.ok(!(await recordScrapCash(actor, cardboard.id, first)).ok, "20: the same cash again");

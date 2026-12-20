@@ -5,7 +5,11 @@
 | Reads | `src/lib/services/expense-entry-service.ts` | `expenseList`, `expenseDetail`, `canSeeExpense` |
 | Writes | `src/lib/actions/expense-entries.ts` | `saveExpense`, `cancelExpense`, `returnExpense`, `setExpenseRule` |
 | Screen | `src/components/expenses/expenses-page.tsx` | mounted at each app's `/my-expenses`, and at `/accounts/expenses` |
+| Matching | `drizzle/0442_expense_matching.sql`, `src/lib/engines/expense-matching.ts`, `src/lib/services/expense-matching-service.ts`, `src/lib/actions/expense-matching.ts` | allocations, assignments, suggestions, the verified lock |
+| Matching screens | `src/components/expenses/matching-parts.tsx` | an expense's payments, Payments to match, what Accounts asked |
 
 `src/lib/actions/expenses.ts` and `expense-service.ts` are the field salesmen's expenses, a different subject.
 
 <Code file="src/lib/engines/expense-entries.ts" symbol="expenseProblems" />
+
+<Code file="src/lib/engines/expense-matching.ts" symbol="settlementOf" />

@@ -21137,10 +21137,23 @@ export const expenseEntries = pgTable(
     enteredById: text("entered_by_id")
       .notNull()
       .references(() => users.id),
+    /**
+     * A claim the employee paid themselves, checked by Accounts: how much of it
+     * is paid back. Set, it is the claim's verification; below the amount, the
+     * reason says why the rest was refused.
+     */
+    acceptedPaise: bigint("accepted_paise", { mode: "number" }),
+    acceptedReason: text("accepted_reason"),
+    acceptedById: text("accepted_by_id").references(() => users.id, { onDelete: "set null" }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check(
+      "expense_entries_accepted_check",
+      sql`${t.acceptedAt} is null or (${t.acceptedPaise} is not null and ${t.acceptedPaise} >= 0 and ${t.acceptedPaise} <= ${t.amountPaise} and (${t.acceptedPaise} = ${t.amountPaise} or ${t.acceptedReason} is not null))`,
+    ),
     uniqueIndex("expense_entries_no_key").on(t.entryNo),
     uniqueIndex("expense_entries_request_key").on(t.requestKey),
     index("expense_entries_date_idx").on(t.expenseDate),
@@ -21153,6 +21166,105 @@ export const expenseEntries = pgTable(
   ],
 );
 export type ExpenseEntry = typeof expenseEntries.$inferSelect;
+
+/**
+ * WHAT SETTLED AN EXPENSE (docs/agents/expenses.md, Matching): how much of one
+ * expense one payment covers — a Tally bank or cash line, keyed by company,
+ * voucher and the bank ledger (never the line's position, which Tally may
+ * reorder), or a Petty Cash row. Many to many. Never past the expense's
+ * amount or the payment's; never edited — a wrong one is reversed with a
+ * reason. `adjust_expense` is a small difference the bank paid LESS than the
+ * expense, `adjust_bank` one it paid MORE (a charge); both within
+ * `expenses.adjustPercent` and `expenses.adjustCapPaise` of the bank line.
+ */
+export const expenseAllocations = pgTable(
+  "expense_allocations",
+  {
+    id: text("id").primaryKey(),
+    expenseId: text("expense_id")
+      .notNull()
+      .references(() => expenseEntries.id),
+    /** payment | adjust_expense | adjust_bank. */
+    kind: text("kind").notNull(),
+    /** tally | petty_cash. */
+    source: text("source").notNull(),
+    tallyCompany: text("tally_company"),
+    tallyVoucherGuid: text("tally_voucher_guid"),
+    /** The bank or cash ledger the money left. */
+    tallyLedgerGuid: text("tally_ledger_guid"),
+    moneyTxnId: text("money_txn_id").references(() => erpMoneyTxns.id),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    reason: text("reason"),
+    /** suggestion | hand | assignment. */
+    via: text("via").notNull().default("hand"),
+    /** active | reversed. */
+    status: text("status").notNull().default("active"),
+    confirmedById: text("confirmed_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    reversedReason: text("reversed_reason"),
+    reversedById: text("reversed_by_id").references(() => users.id, { onDelete: "set null" }),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("expense_allocations_expense_idx").on(t.expenseId),
+    index("expense_allocations_tally_idx").on(t.tallyCompany, t.tallyVoucherGuid),
+    index("expense_allocations_txn_idx").on(t.moneyTxnId),
+    uniqueIndex("expense_allocations_once_key")
+      .on(t.expenseId, t.kind, sql`(coalesce(${t.moneyTxnId}, ${t.tallyCompany} || '|' || ${t.tallyVoucherGuid} || '|' || ${t.tallyLedgerGuid}))`)
+      .where(sql`${t.status} = 'active'`),
+    check("expense_allocations_amount_check", sql`${t.amountPaise} > 0`),
+    check("expense_allocations_kind_check", sql`${t.kind} in ('payment', 'adjust_expense', 'adjust_bank')`),
+    check("expense_allocations_reason_check", sql`${t.kind} = 'payment' or ${t.reason} is not null`),
+    check("expense_allocations_via_check", sql`${t.via} in ('suggestion', 'hand', 'assignment')`),
+    check("expense_allocations_status_check", sql`${t.status} in ('active', 'reversed') and (${t.status} = 'active' or ${t.reversedReason} is not null)`),
+    check(
+      "expense_allocations_source_check",
+      sql`(${t.source} = 'tally' and ${t.tallyCompany} is not null and ${t.tallyVoucherGuid} is not null and ${t.tallyLedgerGuid} is not null and ${t.moneyTxnId} is null) or (${t.source} = 'petty_cash' and ${t.moneyTxnId} is not null and ${t.tallyCompany} is null and ${t.kind} = 'payment')`,
+    ),
+  ],
+);
+export type ExpenseAllocation = typeof expenseAllocations.$inferSelect;
+
+/**
+ * A PAYMENT ACCOUNTS FOUND IN TALLY WITH NO EXPENSE BEHIND IT, given to a
+ * department to enter. Its people see it on My expenses; they enter it, point
+ * at the expense already entered, or send it back as not theirs. One open
+ * assignment per bank line: a reassignment moves the same row, and the audit
+ * log keeps its history.
+ */
+export const expenseAssignments = pgTable(
+  "expense_assignments",
+  {
+    id: text("id").primaryKey(),
+    tallyCompany: text("tally_company").notNull(),
+    tallyVoucherGuid: text("tally_voucher_guid").notNull(),
+    tallyLedgerGuid: text("tally_ledger_guid").notNull(),
+    /** What left the bank, when it was given out: a hint for the form, never forced on it. */
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    paidOn: date("paid_on").notNull(),
+    /** The HRMS department, as `employees.department` spells it. */
+    department: text("department").notNull(),
+    subcategoryCode: text("subcategory_code").references(() => expenseSubcategories.code),
+    note: text("note"),
+    /** pending | returned (not ours) | submitted (expense given) | resolved (matched) | withdrawn. */
+    status: text("status").notNull().default("pending"),
+    expenseId: text("expense_id").references(() => expenseEntries.id),
+    returnReason: text("return_reason"),
+    suggestedDepartment: text("suggested_department"),
+    assignedById: text("assigned_by_id").references(() => users.id, { onDelete: "set null" }),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
+    answeredById: text("answered_by_id").references(() => users.id, { onDelete: "set null" }),
+    answeredAt: timestamp("answered_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("expense_assignments_line_key").on(t.tallyCompany, t.tallyVoucherGuid, t.tallyLedgerGuid).where(sql`${t.status} <> 'withdrawn'`),
+    index("expense_assignments_department_idx").on(t.department, t.status),
+    check("expense_assignments_status_check", sql`${t.status} in ('pending', 'returned', 'submitted', 'resolved', 'withdrawn')`),
+    check("expense_assignments_expense_check", sql`${t.status} not in ('submitted', 'resolved') or ${t.expenseId} is not null`),
+    check("expense_assignments_return_check", sql`${t.status} <> 'returned' or ${t.returnReason} is not null`),
+  ],
+);
+export type ExpenseAssignment = typeof expenseAssignments.$inferSelect;
 
 /**
  * WHAT A TALLY LEDGER IS FOR, as a person confirmed it. No row: nobody has,

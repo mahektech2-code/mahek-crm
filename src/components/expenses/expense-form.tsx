@@ -8,28 +8,42 @@ import { useToast } from "@/components/ui/toast";
 import { saveExpense } from "@/lib/actions/expense-entries";
 import { entryLabel, EXPENSE_COMPANIES, mayUse, PAID_BY, type PaidBy } from "@/lib/engines/expense-entries";
 import type { ExpenseDetail, ExpenseFormKit } from "@/lib/services/expense-entry-service";
+import type { AssignmentView } from "@/lib/services/expense-matching-service";
 import { shrinkImage } from "@/lib/shrink-image";
 
 type File_ = { id: string; name: string };
 
 /** One page, amount first. A box appears only once an answer makes it matter. */
-export function ExpenseForm({ kit, editing, today, onClose }: { kit: ExpenseFormKit; editing: ExpenseDetail | null; today: string; onClose: () => void }) {
+export function ExpenseForm({
+  kit,
+  editing,
+  assignment = null,
+  today,
+  onClose,
+}: {
+  kit: ExpenseFormKit;
+  editing: ExpenseDetail | null;
+  /** A payment Accounts asked the department to enter: its amount, date and company start the form, and are only a start. */
+  assignment?: AssignmentView | null;
+  today: string;
+  onClose: () => void;
+}) {
   const router = useRouter();
   const { push } = useToast();
-  const start = kit.rules.find((r) => r.code === editing?.subcategory);
+  const start = kit.rules.find((r) => r.code === (editing?.subcategory ?? assignment?.subcategory));
   const [requestKey] = React.useState(() => crypto.randomUUID());
-  const [amount, setAmount] = React.useState<number | null>(editing?.amountPaise ?? null);
-  const [date, setDate] = React.useState(editing?.date ?? today);
-  const [company, setCompany] = React.useState(editing?.company ?? "mahek");
+  const [amount, setAmount] = React.useState<number | null>(editing?.amountPaise ?? assignment?.amountPaise ?? null);
+  const [date, setDate] = React.useState(editing?.date ?? assignment?.paidOn ?? today);
+  const [company, setCompany] = React.useState(editing?.company ?? assignment?.company ?? "mahek");
   const [department, setDepartment] = React.useState(editing?.department ?? kit.myDepartment ?? "");
   const [category, setCategory] = React.useState(start?.categoryCode ?? "");
-  const [subcategory, setSubcategory] = React.useState(editing?.subcategory ?? "");
+  const [subcategory, setSubcategory] = React.useState(editing?.subcategory ?? assignment?.subcategory ?? "");
   const [description, setDescription] = React.useState(editing?.description ?? "");
   const [payee, setPayee] = React.useState(editing?.payee ?? "");
   const [forEmployee, setForEmployee] = React.useState(editing?.forEmployeeId ?? "");
   const [billNo, setBillNo] = React.useState(editing?.billNo ?? "");
-  const [paidBy, setPaidBy] = React.useState(editing?.paidBy ?? "");
-  const [reference, setReference] = React.useState(editing?.reference ?? "");
+  const [paidBy, setPaidBy] = React.useState(editing?.paidBy ?? (assignment ? "bank" : ""));
+  const [reference, setReference] = React.useState(editing?.reference ?? assignment?.reference ?? "");
   const [files, setFiles] = React.useState<File_[]>([]);
   const [uploading, setUploading] = React.useState(false);
   const [refused, setRefused] = React.useState<Record<string, { message: string; was: unknown }>>({});
@@ -70,7 +84,7 @@ export function ExpenseForm({ kit, editing, today, onClose }: { kit: ExpenseForm
       try {
         const r = await saveExpense(editing?.id ?? null, {
           requestKey, date, company, department: department || null, subcategory, amountPaise: amount, description, payee,
-          forEmployeeId: forEmployee || null, billNo, paidBy, reference, files: files.map((f) => f.id), separate,
+          forEmployeeId: forEmployee || null, billNo, paidBy, reference, files: files.map((f) => f.id), separate, assignmentId: assignment?.id ?? null,
         });
         if (r.ok) {
           push(r.message ?? "Saved");
@@ -91,7 +105,7 @@ export function ExpenseForm({ kit, editing, today, onClose }: { kit: ExpenseForm
       open
       onClose={onClose}
       width={560}
-      title={editing ? `Change ${entryLabel(editing.no)}` : "Add expense"}
+      title={editing ? `Change ${entryLabel(editing.no)}` : assignment ? "Enter the payment Accounts asked about" : "Add expense"}
       footer={
         <>
           <Button onClick={onClose}>Close</Button>
@@ -105,6 +119,11 @@ export function ExpenseForm({ kit, editing, today, onClose }: { kit: ExpenseForm
         {editing?.status === "returned" ? (
           <div className="sm:col-span-2">
             <Callout tone="danger">{editing.statusReason}</Callout>
+          </div>
+        ) : null}
+        {assignment ? (
+          <div className="sm:col-span-2 text-[13px] text-body">
+            {assignment.label}. Change anything the bill says differently: the expense is what was spent, and Accounts match the payment to it.
           </div>
         ) : null}
         <Field label="Amount" required error={errors.amount}>
