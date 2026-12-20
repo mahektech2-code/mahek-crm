@@ -110,7 +110,8 @@ beforeEach(async () => {
   await db.delete(notifications);
   /* The categories as the workbook seeds them: another suite narrows Train. */
   await db.update(expenseSubcategories).set({ departments: ["sales", "hr", "accounts", "admin"], billRequired: false, active: true }).where(eq(expenseSubcategories.code, "EXP-12-04"));
-  for (const t of [tallyVoucherLines, tallyVouchers, tallyLedgers, tallyCompanies]) await db.delete(t).where(inArray(t.company, [MAHEK, MELODY]));
+  /* Every Tally row, not only ours: another suite's book would show up as payments to match. */
+  for (const t of [tallyVoucherLines, tallyVouchers, tallyLedgers, tallyCompanies]) await db.delete(t);
   await db.delete(erpMoneyTxns).where(eq(erpMoneyTxns.payee, "Fuel pump"));
   await db.insert(tallyCompanies).values([{ company: MAHEK }, { company: MELODY }]);
   await db.insert(tallyLedgers).values([
