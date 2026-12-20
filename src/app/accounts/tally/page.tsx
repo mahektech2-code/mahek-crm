@@ -6,6 +6,7 @@ import { currentTallyCompany, tallyDebtors, tallySalesComparison, tallyVoucherLi
 import { tallyBillsNeedingAttention } from "@/lib/services/tally-bill-service";
 import { requireUser } from "@/lib/auth";
 import { canFor } from "@/lib/access-control";
+import { SyncNow } from "./sync-now";
 import { MoneyInAndOut, WhatLedgersAreFor } from "./money-view";
 import type { DebtorStatus, SaleStatus } from "@/lib/engines/tally-compare";
 
@@ -63,11 +64,16 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
   const view = (["debtors", "vouchers", "money", "ledgers"] as const).find((v) => v === p.view) ?? "bills";
   const [current, stuck] = await Promise.all([currentTallyCompany(), tallyBillsNeedingAttention()]);
   const now = nowMs();
+  const user = await requireUser();
+  const mayRecord = await canFor(user, "payment.record");
 
   if (!current) {
     return (
       <div className="px-6 pt-5 pb-12">
-        <h1 className="text-[22px] font-bold text-heading">Tally</h1>
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-[22px] font-bold text-heading">Tally</h1>
+          <SyncNow allowed={mayRecord} />
+        </div>
         <div className="mt-4 rounded-[12px] border border-line bg-surface px-5 py-6 text-[13px] text-body">
           <b className="text-ink">Tally has not been read yet.</b> MahekOne reads TallyPrime every half hour while an office PC is on with Tally open. Once the first
           read lands, Tally&apos;s bills, debtors and vouchers appear here beside MahekOne&apos;s. Whether the PCs are answering is on the Admin Console, under Tally.
@@ -87,7 +93,6 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
     ["money", "Money in and out"],
     ["ledgers", "What ledgers are for"],
   ];
-  const user = await requireUser();
 
   return (
     <div className="px-6 pt-5 pb-12">
@@ -99,6 +104,9 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
             {ageH > 24 ? <b className="ml-1 text-danger">— over a day old; the office PCs may be off</b> : null}
             {" · read-only: nothing here changes Tally or MahekOne"}
           </div>
+        </div>
+        <div className="ml-auto">
+          <SyncNow allowed={mayRecord} />
         </div>
       </div>
 
@@ -138,7 +146,7 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
       {view === "bills" ? <Bills company={current.company} p={p} /> : view === "debtors" ? <Debtors company={current.company} p={p} /> : null}
       {view === "vouchers" ? <Vouchers company={current.company} p={p} /> : null}
       {view === "money" ? <MoneyInAndOut p={p} seesBalances={await canFor(user, "payment.confirm")} /> : null}
-      {view === "ledgers" ? <WhatLedgersAreFor p={p} canConfirm={await canFor(user, "payment.record")} /> : null}
+      {view === "ledgers" ? <WhatLedgersAreFor p={p} canConfirm={mayRecord} /> : null}
     </div>
   );
 }

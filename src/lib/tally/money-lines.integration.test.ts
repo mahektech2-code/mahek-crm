@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, appSettings, auditLog, tallyCompanies, tallyLedgerRoles, tallyLedgers, tallySyncRuns, tallyVoucherLines, tallyVouchers, users } from "@/db/schema";
-import { confirmTallyLedgers } from "@/lib/actions/tally";
+import { confirmTallyLedgers, syncTallyFromAccounts } from "@/lib/actions/tally";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig } from "@/lib/config/store";
 import { storedSettingValue } from "@/lib/config/storage";
@@ -178,7 +178,9 @@ test("a ledger's purpose, confirmed, names every entry on it; only the Accounts 
   setTestUser(outsider);
   assert.equal((await confirmTallyLedgers(MAIN, [{ guid, kind: "expense", subcategory: "EXP-08-06" }])).ok, false);
 
+  assert.equal((await syncTallyFromAccounts()).ok, false, "nor may they start a read");
   setTestUser(boss);
+  assert.ok((await syncTallyFromAccounts()).ok);
   assert.equal((await confirmTallyLedgers(MAIN, [{ guid, kind: "expense", subcategory: null }])).ok, false, "an expense needs its subcategory");
   assert.equal((await confirmTallyLedgers(MAIN, [{ guid: "l:NOBODY", kind: "tax", subcategory: null }])).ok, false);
   const done = await confirmTallyLedgers(MAIN, [{ guid, kind: "expense", subcategory: "EXP-08-06" }]);

@@ -14,14 +14,35 @@ import { isLedgerKind } from "@/lib/tally/ledger-map";
 import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
 
 /**
- * Admin Console → Tally → Read Tally now. The same job the half-hourly cycle
- * runs, started by hand and recorded against whoever pressed it. Read-only
- * against Tally; it writes only MahekOne's copy of it.
+ * Admin Console → Tally → Read Tally now, for an administrator.
  */
 export async function readTallyNow(): Promise<Result<{ detail: string }>> {
   try {
-    const user = await requirePlatformAdminUser();
-    const [r] = await runJob("tally-sync", user.id);
+    return await readNow((await requirePlatformAdminUser()).id);
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** Accounts → Tally → Sync now, for whoever records payments and has the Tally screen. */
+export async function syncTallyFromAccounts(): Promise<Result<{ detail: string }>> {
+  try {
+    const { user } = await requireCapability("payment.record");
+    if (!(await canOpenModule(user.id, "accounts.tally"))) return err("Tally is not on your account.", "not_permitted");
+    return await readNow(user.id);
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/**
+ * The same job the half-hourly cycle runs, started by hand and recorded
+ * against whoever pressed it. Read-only against Tally; it writes only
+ * MahekOne's copy of it.
+ */
+async function readNow(userId: string): Promise<Result<{ detail: string }>> {
+  try {
+    const [r] = await runJob("tally-sync", userId);
     try {
       revalidatePath(ADMIN.tally);
       revalidatePath("/accounts/tally");

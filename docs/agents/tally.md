@@ -79,7 +79,8 @@ credit balance compares as nothing owed.
 `lib/engines/tally-compare.ts` (pure: the comparison),
 `services/tally-sync-service.ts` (the read and the store),
 `services/tally-read-service.ts` (what the screens show),
-`actions/tally.ts` (Read now — platform administrators), Admin → Tally
+`actions/tally.ts` (Read now — platform administrators; Sync now on Accounts
+→ Tally — `payment.record`, beside the half-hourly read and never instead of it), Admin → Tally
 (the PCs, live; every read), Accounts → Tally (`accounts.tally`: Bills,
 Debtors, Vouchers, Money in and out, What ledgers are for). Settings: Accounts → Payments → Tally.
 
