@@ -106,4 +106,11 @@ export const ORDER_EVENTS = [
     description: "Somebody in HQ wrote a remark on an overdue Accounts item.",
     slots: [{ key: "desk", label: "The Accounts desk for that kind of item" }],
   },
+  {
+    key: "orders.expense.returned",
+    area: "orders",
+    label: "Expense sent back to be corrected",
+    description: "Accounts sent a department's expense back to whoever entered it.",
+    slots: [{ key: "enterer", label: "Who entered the expense", locked: true }],
+  },
 ] as const satisfies readonly NotificationEventDef[];

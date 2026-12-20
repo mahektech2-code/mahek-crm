@@ -46,7 +46,7 @@ describe("whole-app grants", () => {
 describe("narrowed grants", () => {
   test("keep exactly their screens, plus the ones every holder opens", () => {
     const g = convertGrant(grant({ app: "erp", modules: ["erp.orders"] }));
-    assert.deepEqual([...g.screens.keys()].sort(), ["erp.dashboard", "erp.feedback", "erp.myTasks", "erp.orders", "erp.settings"]);
+    assert.deepEqual([...g.screens.keys()].sort(), ["erp.dashboard", "erp.feedback", "erp.myExpenses", "erp.myTasks", "erp.orders", "erp.settings"]);
   });
 
   test("a capability held only through a screen left out goes with that screen, and says so", () => {

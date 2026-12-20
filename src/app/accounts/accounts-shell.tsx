@@ -120,6 +120,7 @@ export function AccountsShell({
       items: [
         { href: "/accounts", label: "Today", icon: "today", exact: true },
         { href: "/accounts/my-tasks", label: "My tasks", icon: "check" },
+        { href: "/accounts/my-expenses", label: "My expenses", icon: "wallet" },
       ],
     },
     {
@@ -220,6 +221,8 @@ export function AccountsShell({
           badge: counts.payoutsOverdue,
           urgent: counts.payoutsOverdue > 0,
         },
+        /* What every department says it spent; the money itself is Petty Cash and Tally. */
+        { href: "/accounts/expenses", label: "Expenses", icon: "wallet" },
         { href: "/accounts/whatsapp", label: "WhatsApp", icon: "chat" },
         { href: "/accounts/ledger", label: "Customer account", icon: "ledger" },
         { href: "/accounts/on-account", label: "On account", icon: "onaccount" },

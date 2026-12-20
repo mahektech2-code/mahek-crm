@@ -547,6 +547,8 @@ export const runStatusEnum = pgEnum("run_status", [
  * be bound or swept.
  */
 export const attachmentParentEnum = pgEnum("attachment_parent", [
+  /** The bill behind a department's expense (`expense_entries`): read by whoever may see the expense. */
+  "expense_entry",
   "interaction",
   "complaint",
   "follow_up_attempt",
@@ -21084,9 +21086,73 @@ export const expenseSubcategories = pgTable(
     name: text("name").notNull(),
     sort: integer("sort").notNull().default(0),
     active: boolean("active").notNull().default(true),
+    /** Who may use it: `ExpenseArea`s (lib/engines/expense-entries.ts). Empty: everybody. */
+    departments: text("departments").array().notNull().default([]),
+    billRequired: boolean("bill_required").notNull().default(false),
+    descriptionRequired: boolean("description_required").notNull().default(false),
+    /** Shown under the box when it is picked. */
+    guidance: text("guidance"),
   },
   (t) => [unique("expense_subcategories_name_key").on(t.categoryCode, t.name)],
 );
+
+/**
+ * ONE EXPENSE, WHICHEVER DEPARTMENT SPENT IT (docs/agents/expenses.md). It says
+ * what was spent and for what; it is NOT the record of money leaving — that is
+ * `erp_money_txns` for petty cash and Tally for the bank. `paid_by` is what the
+ * person entering it said, never proof of payment.
+ */
+export const expenseEntries = pgTable(
+  "expense_entries",
+  {
+    id: text("id").primaryKey(),
+    entryNo: integer("entry_no").generatedAlwaysAsIdentity({ startWith: 1001 }),
+    /** One press of Save: a retry or a double tap finds its own row. */
+    requestKey: text("request_key").notNull(),
+    /** When it was incurred — the month it belongs to, whenever it was typed or paid. */
+    expenseDate: date("expense_date").notNull(),
+    /** mahek | melody. */
+    company: text("company").notNull(),
+    /** The HRMS department it is for. */
+    department: text("department"),
+    subcategoryCode: text("subcategory_code")
+      .notNull()
+      .references(() => expenseSubcategories.code),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    description: text("description"),
+    payee: text("payee"),
+    /** Spent for somebody else: HR booking a colleague's train. */
+    forEmployeeId: text("for_employee_id").references(() => employees.id, { onDelete: "set null" }),
+    billNo: text("bill_no"),
+    /** unpaid | bank | petty_cash | employee (their own money, to be paid back). */
+    paidBy: text("paid_by").notNull(),
+    paymentReference: text("payment_reference"),
+    /** Saved although a similar one was shown. */
+    separateFromSimilar: boolean("separate_from_similar").notNull().default(false),
+    /** submitted | returned (to be corrected) | cancelled. */
+    status: text("status").notNull().default("submitted"),
+    statusReason: text("status_reason"),
+    statusById: text("status_by_id").references(() => users.id, { onDelete: "set null" }),
+    statusAt: timestamp("status_at", { withTimezone: true }),
+    enteredById: text("entered_by_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("expense_entries_no_key").on(t.entryNo),
+    uniqueIndex("expense_entries_request_key").on(t.requestKey),
+    index("expense_entries_date_idx").on(t.expenseDate),
+    index("expense_entries_enterer_idx").on(t.enteredById, t.expenseDate),
+    check("expense_entries_amount_check", sql`${t.amountPaise} > 0`),
+    check("expense_entries_company_check", sql`${t.company} in ('mahek', 'melody')`),
+    check("expense_entries_paid_by_check", sql`${t.paidBy} in ('unpaid', 'bank', 'petty_cash', 'employee')`),
+    check("expense_entries_status_check", sql`${t.status} in ('submitted', 'returned', 'cancelled')`),
+    check("expense_entries_reason_check", sql`${t.status} = 'submitted' or ${t.statusReason} is not null`),
+  ],
+);
+export type ExpenseEntry = typeof expenseEntries.$inferSelect;
 
 /**
  * WHAT A TALLY LEDGER IS FOR, as a person confirmed it. No row: nobody has,

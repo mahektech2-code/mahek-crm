@@ -118,6 +118,7 @@ export const NAV: NavGroup[] = [
     icon: "phone",
     items: [
       { href: at("/tasks"), label: "My tasks", icon: "check" },
+      { href: at("/my-expenses"), label: "My expenses", icon: "rupee" },
       { href: at("/call-log"), label: "Call Log", icon: "phone" },
       {
         href: at("/reminders"),

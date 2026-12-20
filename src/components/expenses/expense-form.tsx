@@ -1,0 +1,201 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { Modal } from "@/components/ui/modal";
+import { Button, Callout, Checkbox, controlClass, Field, Input, PaiseInput, Select, Textarea } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/toast";
+import { saveExpense } from "@/lib/actions/expense-entries";
+import { entryLabel, EXPENSE_COMPANIES, mayUse, PAID_BY, type PaidBy } from "@/lib/engines/expense-entries";
+import type { ExpenseDetail, ExpenseFormKit } from "@/lib/services/expense-entry-service";
+import { shrinkImage } from "@/lib/shrink-image";
+
+type File_ = { id: string; name: string };
+
+/** One page, amount first. A box appears only once an answer makes it matter. */
+export function ExpenseForm({ kit, editing, today, onClose }: { kit: ExpenseFormKit; editing: ExpenseDetail | null; today: string; onClose: () => void }) {
+  const router = useRouter();
+  const { push } = useToast();
+  const start = kit.rules.find((r) => r.code === editing?.subcategory);
+  const [requestKey] = React.useState(() => crypto.randomUUID());
+  const [amount, setAmount] = React.useState<number | null>(editing?.amountPaise ?? null);
+  const [date, setDate] = React.useState(editing?.date ?? today);
+  const [company, setCompany] = React.useState(editing?.company ?? "mahek");
+  const [department, setDepartment] = React.useState(editing?.department ?? kit.myDepartment ?? "");
+  const [category, setCategory] = React.useState(start?.categoryCode ?? "");
+  const [subcategory, setSubcategory] = React.useState(editing?.subcategory ?? "");
+  const [description, setDescription] = React.useState(editing?.description ?? "");
+  const [payee, setPayee] = React.useState(editing?.payee ?? "");
+  const [forEmployee, setForEmployee] = React.useState(editing?.forEmployeeId ?? "");
+  const [billNo, setBillNo] = React.useState(editing?.billNo ?? "");
+  const [paidBy, setPaidBy] = React.useState(editing?.paidBy ?? "");
+  const [reference, setReference] = React.useState(editing?.reference ?? "");
+  const [files, setFiles] = React.useState<File_[]>([]);
+  const [uploading, setUploading] = React.useState(false);
+  const [refused, setRefused] = React.useState<Record<string, { message: string; was: unknown }>>({});
+  const [similar, setSimilar] = React.useState<string | null>(null);
+  const [separate, setSeparate] = React.useState(false);
+  const [busy, go] = React.useTransition();
+
+  /* A message stands until its own box changes, so a corrected box stops being red. */
+  const now: Record<string, unknown> = { amount, date, company, subcategory, paidBy, description, files: files.length };
+  const errors = Object.fromEntries(Object.entries(refused).flatMap(([k, r]) => (r.was === now[k] ? [[k, r.message]] : [])));
+
+  const usable = kit.rules.filter((r) => mayUse(r, department));
+  const categories = [...new Map(usable.map((r) => [r.categoryCode, r.category]))];
+  const subs = usable.filter((r) => r.categoryCode === category);
+  const sub = usable.find((r) => r.code === subcategory);
+  const had = editing?.fileList ?? [];
+
+  const upload = async (list: FileList | null) => {
+    setUploading(true);
+    try {
+      for (const raw of Array.from(list ?? [])) {
+        const body = new FormData();
+        body.set("file", await shrinkImage(raw));
+        const r = await fetch("/api/expenses/attachments", { method: "POST", body });
+        const said = (await r.json().catch(() => null)) as { id?: string; error?: string } | null;
+        if (!r.ok || !said?.id) push(said?.error ?? `${raw.name} did not upload. Try again.`, "error");
+        else setFiles((f) => [...f, { id: said.id!, name: raw.name }]);
+      }
+    } catch {
+      push("The file did not upload. Check the internet and try again.", "error");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const save = () =>
+    go(async () => {
+      try {
+        const r = await saveExpense(editing?.id ?? null, {
+          requestKey, date, company, department: department || null, subcategory, amountPaise: amount, description, payee,
+          forEmployeeId: forEmployee || null, billNo, paidBy, reference, files: files.map((f) => f.id), separate,
+        });
+        if (r.ok) {
+          push(r.message ?? "Saved");
+          onClose();
+          router.refresh();
+          return;
+        }
+        setRefused(Object.fromEntries((r.fieldErrors ?? []).map((e) => [e.field, { message: e.message, was: now[e.field] }])));
+        if (r.code === "duplicate") setSimilar(r.error);
+        else push(r.error, "error");
+      } catch {
+        push("It did not save. Check the internet and press Save again.", "error");
+      }
+    });
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width={560}
+      title={editing ? `Change ${entryLabel(editing.no)}` : "Add expense"}
+      footer={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button variant="primary" onClick={save} disabled={busy || uploading || (!!similar && !separate)} title={similar && !separate ? "Say it is a separate expense first." : uploading ? "Wait for the bill to upload." : undefined}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        {editing?.status === "returned" ? (
+          <div className="sm:col-span-2">
+            <Callout tone="danger">{editing.statusReason}</Callout>
+          </div>
+        ) : null}
+        <Field label="Amount" required error={errors.amount}>
+          <PaiseInput paise={amount} onPaise={setAmount} placeholder="₹" autoFocus className={controlClass({ invalid: !!errors.amount, className: "h-8.5" })} />
+        </Field>
+        <Field label="Date spent" required error={errors.date}>
+          <Input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} invalid={!!errors.date} />
+        </Field>
+        <Field label="Category" required error={errors.subcategory && !category ? errors.subcategory : null}>
+          <Select value={category} onChange={(e) => (setCategory(e.target.value), setSubcategory(""))}>
+            <option value="">Choose…</option>
+            {categories.map(([code, name]) => (
+              <option key={code} value={code}>{name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="What for" required error={category ? errors.subcategory : null} hint={sub?.guidance ?? undefined} hintShown>
+          <Select value={sub ? subcategory : ""} onChange={(e) => setSubcategory(e.target.value)} disabled={!category} title={category ? undefined : "Choose the category first."}>
+            <option value="">Choose…</option>
+            {subs.map((s) => (
+              <option key={s.code} value={s.code}>{s.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="How was it paid" required error={errors.paidBy} hint={paidBy === "employee" ? "To be paid back, claim it in HRMS › Pay › Expenses too." : undefined} hintShown>
+          <Select value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
+            <option value="">Choose…</option>
+            {(Object.keys(PAID_BY) as PaidBy[]).map((k) => (
+              <option key={k} value={k}>{PAID_BY[k]}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Paid to" optional>
+          <Input value={payee} onChange={(e) => setPayee(e.target.value)} maxLength={200} />
+        </Field>
+        {paidBy === "bank" ? (
+          <Field label="UTR or cheque number" optional>
+            <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={80} />
+          </Field>
+        ) : null}
+        <Field label="Bill number" optional>
+          <Input value={billNo} onChange={(e) => setBillNo(e.target.value)} maxLength={80} />
+        </Field>
+        <Field label="Company" required error={errors.company}>
+          <Select value={company} onChange={(e) => setCompany(e.target.value)}>
+            {Object.entries(EXPENSE_COMPANIES).map(([k, name]) => (
+              <option key={k} value={k}>{name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Department">
+          <Select value={department} onChange={(e) => setDepartment(e.target.value)}>
+            <option value="">Not set</option>
+            {[...new Set([...kit.departments, ...(department ? [department] : [])])].map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Spent for" optional>
+          <Select value={forEmployee} onChange={(e) => setForEmployee(e.target.value)}>
+            <option value="">Nobody in particular</option>
+            {kit.people.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Description" required={sub?.descriptionRequired} optional={!sub?.descriptionRequired} error={errors.description} className="sm:col-span-2">
+          <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} invalid={!!errors.description} />
+        </Field>
+        <Field label="Bill" required={sub?.billRequired} optional={!sub?.billRequired} error={errors.files} group className="sm:col-span-2">
+          <input type="file" aria-label="Bill photo or PDF" accept="image/jpeg,image/png,application/pdf" multiple disabled={uploading} onChange={(e) => (void upload(e.target.files), (e.target.value = ""))} className="block w-full text-[13px] text-body" />
+          {uploading ? <span className="mt-1 block text-[13px] text-muted">Uploading…</span> : null}
+          {had.map((f) => (
+            <span key={f.id} className="mt-1 block text-[13px] text-muted">{f.name}</span>
+          ))}
+          {files.map((f) => (
+            <span key={f.id} className="mt-1 flex items-center gap-2 text-[13px] text-ink">
+              {f.name}
+              <button type="button" className="text-brand-deep underline" onClick={() => setFiles((l) => l.filter((y) => y.id !== f.id))}>Remove</button>
+            </span>
+          ))}
+        </Field>
+        {similar ? (
+          <div className="sm:col-span-2">
+            <Callout tone="warn" className="block">
+              <span className="mb-2 block text-[13px] text-body">{similar}</span>
+              <Checkbox label="This is a separate expense" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+            </Callout>
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}

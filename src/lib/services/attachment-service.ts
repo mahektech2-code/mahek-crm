@@ -69,7 +69,9 @@ export type ParentType =
   /** A scan of a Locker asset: the licence, the policy, the agreement — every version. */
   | "locker_asset"
   /** The file a meeting was read from: a PDF, a scan, a photo of the whiteboard. */
-  | "meeting";
+  | "meeting"
+  /** The bill behind a department's expense. */
+  | "expense_entry";
 
 export type AttachmentView = {
   id: string;
@@ -103,6 +105,8 @@ export async function limitFor(parentType: ParentType): Promise<number> {
       return 200;
     case "meeting":
       return 50;
+    case "expense_entry":
+      return 10;
     case "mbos_document":
     case "mbos_course":
     case "price_list_document":
@@ -404,6 +408,13 @@ export async function canRead(attachmentId: string): Promise<boolean> {
     const ctx = await resolveScope();
     const { canReadLockerAsset } = await import("@/lib/locker/register-service");
     return canReadLockerAsset(ctx.user.id, row.parentId);
+  }
+
+  /* A department expense's bill: whoever may open the expense may open it. */
+  if (row.parentType === "expense_entry") {
+    const ctx = await resolveScope();
+    const { canSeeExpense } = await import("@/lib/services/expense-entry-service");
+    return canSeeExpense(ctx.user, row.parentId);
   }
 
   /* A meeting's file: whoever may see the meeting may open it (lib/meetings/service.ts). */

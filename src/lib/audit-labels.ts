@@ -651,6 +651,11 @@ const DESCRIBE: Record<string, Describer> = {
     says: ["rejected a reported payment of", strong(rupees(c.a.amount) ?? "an amount"), "from", c.subject(), "— the money was never found"],
     changes: false,
   }),
+  "expense.enter": (c) => ["entered an expense of", strong(rupees(c.a.amountPaise) ?? "an amount")],
+  "expense.correct": () => ["corrected an expense"],
+  "expense.return": (c) => ["sent back an expense of", strong(rupees(c.a.amountPaise) ?? "an amount"), "to be corrected"],
+  "expense.cancel": (c) => ["cancelled an expense of", strong(rupees(c.a.amountPaise) ?? "an amount")],
+  "expense.category.rule": (c) => ["changed who may use the expense category", strong(str(c.a.name) ?? "a category"), "and what it asks for"],
   "tally.ledger.purpose": (c) => ["said what the Tally ledger", strong(str(c.a.ledger) ?? "a ledger"), "is for"],
   "payout.create": (c) => ({
     says: ["added a payout of", strong(rupees(c.a.amount) ?? "an amount"), "to", strong(str(c.a.payee) ?? "a vendor")],
