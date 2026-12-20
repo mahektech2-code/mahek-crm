@@ -8,7 +8,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appAccess,
@@ -96,6 +96,8 @@ const pettyCash = async (no: number, amountPaise: number, date = "2026-12-11") =
 before(async () => {
   await db.insert(appSettings).values({ key: "expenses.matchFrom", value: storedSettingValue("2026-12-01"), valueType: "text", category: "payments", label: "x" }).onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue("2026-12-01") } });
   invalidateConfig();
+  /* The account the migration seeds, put back: crm-accounts-impact truncates erp_money_accounts. */
+  await db.execute(sql`insert into erp_money_accounts (id, name, kind, sort) values ('macc_petty', 'Petty Cash', 'petty', 4) on conflict do nothing`);
   desk = await person("Ledger Desk", "accounts", "manager");
   clerk = await person("Dispatch Clerk", "crm", "associate", "Logistics");
   hr = await person("HR Exec", "crm", "associate", "HR");
