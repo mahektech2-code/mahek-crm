@@ -613,6 +613,12 @@ export const APP_MODULES: AppModule[] = [
    * customer they are.
    */
   accounts(
+    "expenses",
+    "Expenses",
+    "Money",
+    "What every department says it spent: sending one back to be corrected, and which department may use each category.",
+  ),
+  accounts(
     "whatsapp",
     "WhatsApp",
     "Money",
@@ -1363,6 +1369,22 @@ const feedbackPage = (app: "accounts" | "sales" | "founder", group: string): App
 });
 APP_MODULES.push(feedbackPage("accounts", "Support"), feedbackPage("sales", "Support"), feedbackPage("founder", "Organisation"));
 
+/**
+ * MY EXPENSES, ONE PER APP — the same list in every app, and ALWAYS OPEN:
+ * anybody who works here can spend the company's money and has to be able to
+ * say so. The ERP's and HRMS's come from their own registries. Accounts' list
+ * of everybody's is `accounts.expenses`, a module like any other.
+ */
+const myExpenses = (app: "crm" | "accounts" | "sales", group: string): AppModule => ({
+  key: `${app}.my-expenses`,
+  app,
+  label: "My expenses",
+  group,
+  href: `/${app}/my-expenses`,
+  note: "Always open: what they spent for the company, and their team's if they have one.",
+});
+APP_MODULES.push(myExpenses("crm", "Daily calling"), myExpenses("accounts", "Overview"), myExpenses("sales", "Field work"));
+
 const BY_KEY = new Map(APP_MODULES.map((m) => [m.key, m]));
 
 /**
@@ -1409,6 +1431,7 @@ export const ALWAYS_OPEN_MODULES: ReadonlySet<string> = new Set([
   ...[...ERP_ALWAYS_OPEN].map((k) => `erp.${k}`),
   ...["accounts", "sales", "founder"].map((a) => `${a}.my-tasks`),
   ...["crm", "accounts", "sales", "founder"].map((a) => `${a}.feedback`),
+  ...["crm", "accounts", "sales"].map((a) => `${a}.my-expenses`),
 ]);
 
 export function isAlwaysOpen(key: string): boolean {

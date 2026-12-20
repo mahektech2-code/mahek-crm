@@ -90,6 +90,7 @@ const SCREEN_ICON: Record<string, string> = {
   expenses: "rupee",
   videos: "play",
   myTasks: "check",
+  myExpenses: "wallet",
   feedback: "chat",
   settings: "settings",
 };

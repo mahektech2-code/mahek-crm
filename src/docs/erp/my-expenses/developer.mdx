@@ -1,0 +1,11 @@
+| Layer | File | What lives there |
+|---|---|---|
+| Table | `src/db/schema.ts`, `drizzle/0441_expense_entries.sql` | `expense_entries`; the category rules on `expense_subcategories` |
+| Rules | `src/lib/engines/expense-entries.ts` | what is asked for, who may use a category, what looks like a duplicate |
+| Reads | `src/lib/services/expense-entry-service.ts` | `expenseList`, `expenseDetail`, `canSeeExpense` |
+| Writes | `src/lib/actions/expense-entries.ts` | `saveExpense`, `cancelExpense`, `returnExpense`, `setExpenseRule` |
+| Screen | `src/components/expenses/expenses-page.tsx` | mounted at each app's `/my-expenses`, and at `/accounts/expenses` |
+
+`src/lib/actions/expenses.ts` and `expense-service.ts` are the field salesmen's expenses, a different subject.
+
+<Code file="src/lib/engines/expense-entries.ts" symbol="expenseProblems" />

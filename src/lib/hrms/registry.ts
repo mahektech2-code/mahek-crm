@@ -197,6 +197,9 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("advanceRequests", "Advance requests", "Ask for a salary advance, and follow it: HR verifies, management approves, accounts pays."),
         ],
       }),
+      /* Spending for the company, any department's: its own table and page
+         (docs/agents/expenses.md). Pay › Expenses stays what payroll pays back. */
+      s("myExpenses", "my-expenses", "My expenses", "wallet", "What you spent for the company.", { view: "custom" }),
       /* The HR team keeps the expense policy here — the same policies, editor
          and "who is on which" as the Admin Console, writing through the same
          actions (`lib/expense-policy-access.ts`). Never a manager's: the person
@@ -361,7 +364,7 @@ export function hrmsKeysOf(screen: HrmsScreen): string[] {
  * the replies to what they sent in. Policies too: an employee must be able to
  * read and acknowledge what applies to them, whatever else they were given.
  */
-export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies"]);
+export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses"]);
 
 /**
  * The first build's URLs, and the list each now lives on. `next.config.ts`

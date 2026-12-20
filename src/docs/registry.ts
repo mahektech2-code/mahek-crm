@@ -258,6 +258,15 @@ export const DOC_APPS: DocApp[] = [
         written: ALL,
       },
       {
+        slug: "my-expenses",
+        title: "My expenses",
+        summary: "What you spent for the company — entered once, paid or not, and corrected when Accounts send it back.",
+        group: "Daily calling",
+        modules: ["crm.my-expenses"],
+        screen: "/crm/my-expenses",
+        written: ALL,
+      },
+      {
         slug: "reminders",
         title: "Reminders",
         summary: "Callbacks customers asked for, and the promises made to them.",
@@ -575,6 +584,15 @@ export const DOC_APPS: DocApp[] = [
         written: ALL,
       },
       {
+        slug: "my-expenses",
+        title: "My expenses",
+        summary: "What you spent for the company, and what your team spent — one list, the same in every app.",
+        group: "Field work",
+        modules: ["sales.my-expenses"],
+        screen: "/sales/my-expenses",
+        written: ALL,
+      },
+      {
         slug: "journeys",
         title: "Journeys and visits",
         summary: "Proposing a city, the salesman agreeing and picking shops, the day's route, and the visits it produced.",
@@ -840,6 +858,15 @@ export const DOC_APPS: DocApp[] = [
         group: "Start here",
         modules: ["erp.myTasks"],
         screen: "/erp/my-tasks",
+        written: ALL,
+      },
+      {
+        slug: "my-expenses",
+        title: "My expenses",
+        summary: "What you spent for the company, paid or not. Petty Cash stays the record of the money itself.",
+        group: "Start here",
+        modules: ["erp.myExpenses"],
+        screen: "/erp/my-expenses",
         written: ALL,
       },
       {
