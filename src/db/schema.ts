@@ -12,6 +12,7 @@ import {
   timestamp,
   date,
   jsonb,
+  unique,
   uniqueIndex,
   index,
   pgEnum,
@@ -20989,7 +20990,7 @@ export const tallyLedgers = pgTable(
 );
 export type TallyLedger = typeof tallyLedgers.$inferSelect;
 
-/** A Tally voucher's header as Tally last said it. Lines are not read. */
+/** A Tally voucher's header as Tally last said it. The lines of those that move bank or cash are `tally_voucher_lines`. */
 export const tallyVouchers = pgTable(
   "tally_vouchers",
   {
@@ -21023,6 +21024,87 @@ export const tallyVouchers = pgTable(
   ],
 );
 export type TallyVoucher = typeof tallyVouchers.$inferSelect;
+
+/** Where each Tally company's line-by-line read has got to (docs/agents/tally.md, "Money in and out"). */
+export const tallyCompanies = pgTable("tally_companies", {
+  company: text("company").primaryKey(),
+  /** When its ledgers and vouchers were last read — the second company has no row in `tally_sync_runs`. */
+  readAt: timestamp("read_at", { withTimezone: true }),
+  /** Lines are asked for only above this AlterID: Tally raises it on every new or edited voucher. */
+  linesAlterId: bigint("lines_alter_id", { mode: "number" }).notNull().default(0),
+  /** The bank and cash ledgers those lines were judged by. A change reads them all again. */
+  moneyKey: text("money_key"),
+  linesReadAt: timestamp("lines_read_at", { withTimezone: true }),
+  /** Why the lines could not be read, or what was left out of them. Never fails the run. */
+  linesError: text("lines_error"),
+});
+
+/** Every ledger line of a Tally voucher that moves a bank or cash ledger. A voucher that touches neither is not kept. */
+export const tallyVoucherLines = pgTable(
+  "tally_voucher_lines",
+  {
+    company: text("company").notNull(),
+    voucherGuid: text("voucher_guid").notNull(),
+    lineNo: integer("line_no").notNull(),
+    ledgerGuid: text("ledger_guid"),
+    ledgerName: text("ledger_name").notNull(),
+    /** Paise, SIGNED as Tally's side: positive is a debit. On a bank or cash line a debit is money IN. */
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    /** This line is the bank or cash ledger itself. */
+    isMoney: boolean("is_money").notNull(),
+    /** UTR, cheque or transaction number on a bank line, when Accounts typed one in Tally. */
+    reference: text("reference"),
+    /** Tally's bank reconciliation date. Null: not marked as cleared there. */
+    clearedOn: date("cleared_on"),
+    /** The voucher's narration, on its first line only. */
+    narration: text("narration"),
+  },
+  (t) => [primaryKey({ columns: [t.company, t.voucherGuid, t.lineNo], name: "tally_voucher_lines_pk" }), index("tally_voucher_lines_ledger_idx").on(t.company, t.ledgerGuid)],
+);
+export type TallyVoucherLine = typeof tallyVoucherLines.$inferSelect;
+
+/** Mahek's approved expense categories (EXP-01 … EXP-23) and their subcategories. */
+export const expenseCategories = pgTable(
+  "expense_categories",
+  {
+    code: text("code").primaryKey(),
+    name: text("name").notNull(),
+    sort: integer("sort").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [unique("expense_categories_name_key").on(t.name)],
+);
+export const expenseSubcategories = pgTable(
+  "expense_subcategories",
+  {
+    code: text("code").primaryKey(),
+    categoryCode: text("category_code")
+      .notNull()
+      .references(() => expenseCategories.code),
+    name: text("name").notNull(),
+    sort: integer("sort").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [unique("expense_subcategories_name_key").on(t.categoryCode, t.name)],
+);
+
+/**
+ * WHAT A TALLY LEDGER IS FOR, as a person confirmed it. No row: nobody has,
+ * and the screen shows `suggestLedger`'s reading of its name and group instead.
+ */
+export const tallyLedgerRoles = pgTable(
+  "tally_ledger_roles",
+  {
+    company: text("company").notNull(),
+    ledgerGuid: text("ledger_guid").notNull(),
+    /** A `LedgerKind` (lib/tally/ledger-map.ts). */
+    kind: text("kind").notNull(),
+    subcategoryCode: text("subcategory_code").references(() => expenseSubcategories.code),
+    confirmedById: text("confirmed_by_id").references(() => users.id, { onDelete: "set null" }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.company, t.ledgerGuid], name: "tally_ledger_roles_pk" }), check("tally_ledger_roles_category_check", sql`${t.kind} = 'expense' or ${t.subcategoryCode} is null`)],
+);
 
 /**
  * THE E-INVOICE AND E-WAY BILL OF A TALLY SALES BILL, as Tally last said them

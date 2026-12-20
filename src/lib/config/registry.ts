@@ -1164,6 +1164,15 @@ export const SETTINGS = [
     default: "",
   },
   {
+    key: "tally.otherCompanies",
+    type: "text",
+    category: "payments",
+    label: "Other Tally companies to read",
+    description:
+      "Companies kept beside the main one, separated by commas, as Tally names them (the start of the name is enough). Each is read when it is open in Tally, for Money in and out only. None of these is ever taken as the main company, so a bill is never created in one.",
+    default: "MELODY MARKETING",
+  },
+  {
     key: "tally.timeoutSeconds",
     type: "integer",
     category: "payments",
@@ -8893,6 +8902,7 @@ export type Config = {
   "tally.readFrom": string;
   "tally.readUntil": string;
   "tally.company": string;
+  "tally.otherCompanies": string;
   "tally.timeoutSeconds": number;
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;

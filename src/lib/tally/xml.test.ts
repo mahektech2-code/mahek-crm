@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTallyText, einvoiceTagsSeen, einvoiceVouchersRequest, ledgersRequest, parseEinvoices, tdlDate, parseCompanies, parseLedgers, parseStockItems, parseVouchers, pickCompany, stockItemsRequest, tallyAmountToPaise, tallyDate, tallyError, vouchersRequest } from "./xml";
+import { decodeTallyText, einvoiceTagsSeen, einvoiceVouchersRequest, isOtherCompany, ledgersRequest, otherCompanyNames, parseEinvoices, tdlDate, parseCompanies, parseLedgers, parseStockItems, parseVoucherLines, parseVouchers, pickCompany, stockItemsRequest, tallyAmountToPaise, tallyDate, tallyError, voucherLinesRequest, vouchersRequest } from "./xml";
 
 test("amounts become paise without a float in between", () => {
   assert.equal(tallyAmountToPaise("45189.00"), 4518900);
@@ -114,4 +114,48 @@ test("the e-invoice read is an Export of recent sales only, and its date is one 
   assert.doesNotMatch(r, /Import/);
   assert.match(r, /\$VoucherTypeName = &quot;GST Sales&quot;/);
   assert.match(r, /27-Nov-2026/);
+});
+
+/* ------------------------------------------------ money in and out */
+
+test("a company kept beside the main one is never read as it, alone or first in the list", () => {
+  const others = otherCompanyNames(" MELODY MARKETING, ");
+  const main = { name: "MAHEK MARKETING INDIA - (from 1-Apr-26)", dataPath: "", booksFrom: "2026-04-01" };
+  const melody = { name: "MELODY MARKETING", dataPath: "", booksFrom: "2026-04-01" };
+  assert.equal(pickCompany([melody], "", others), null);
+  assert.equal(pickCompany([melody, main], "", others)?.name, main.name);
+  assert.equal(pickCompany([melody, main], "melody marketing", others)?.name, "MELODY MARKETING", "unless the settings name it");
+  assert.ok(isOtherCompany("Melody Marketing - (from 1-Apr-27)", others));
+  assert.ok(!isOtherCompany(main.name, others) && !isOtherCompany(main.name, []));
+});
+
+test("voucher lines: asked above an AlterID, read-only, and without the bank's fields when told", () => {
+  const r = voucherLinesRequest(512, "A & B");
+  assert.match(r, /\$AlterID &gt; 512/);
+  assert.match(r, /<SVCURRENTCOMPANY>A &amp; B<\/SVCURRENTCOMPANY>/);
+  assert.match(r, /<TALLYREQUEST>Export<\/TALLYREQUEST>/);
+  assert.doesNotMatch(r, /Import/);
+  assert.match(r, /BankAllocations/);
+  assert.doesNotMatch(voucherLinesRequest(0, "X", false), /BankAllocations/);
+});
+
+test("voucher lines: the same whether entries sit inside the voucher's tag or after it", () => {
+  const e1 = "<E><LG>b1</LG><LN>HDFC Bank</LN><M>22,000.00</M><D>No</D><U>UTR123</U><I>&#4; Not Applicable</I><BD>20261202</BD></E>";
+  const e2 = "<E><LG></LG><LN>A LANDLORD &amp; CO</LN><M>22000</M><D>Yes</D><U/><I></I><BD></BD></E>";
+  const head = "<G>g1</G><A>7</A><NR>Dec rent</NR>";
+  const want = [
+    {
+      guid: "g1",
+      alterId: 7,
+      narration: "Dec rent",
+      lines: [
+        { ledgerGuid: "b1", ledgerName: "HDFC Bank", amountPaise: -2200000, reference: "UTR123", clearedOn: "2026-12-02" },
+        { ledgerGuid: null, ledgerName: "A LANDLORD & CO", amountPaise: 2200000, reference: null, clearedOn: null },
+      ],
+    },
+    { guid: "g2", alterId: 8, narration: null, lines: [] },
+  ];
+  const tail = "<V><G>g2</G><A>8</A><NR/></V>";
+  assert.deepEqual(parseVoucherLines(`<ROWS><V>${head}${e1}${e2}</V>${tail}</ROWS>`), want);
+  assert.deepEqual(parseVoucherLines(`<ROWS><V>${head}</V>${e1}${e2}${tail}</ROWS>`), want);
 });

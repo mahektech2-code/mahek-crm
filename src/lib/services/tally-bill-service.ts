@@ -8,7 +8,7 @@ import { err, ok, type Result } from "@/lib/result";
 import { ask, lastGoodTallyRun, parseHosts, TallyUnreachable } from "@/lib/services/tally-sync-service";
 import { tallyReach, UNFINISHED_SEND, type OpenSend, type TallyReach } from "@/lib/tally/manual-bill";
 import { billPrefix, buildSalesVoucher, nextBillNumber, parseImportResult, placeOfSupply, type VoucherLineInput } from "@/lib/tally/sales-voucher";
-import { COMPANIES_REQUEST, parseCompanies, parseVouchers, pickCompany, vouchersRequest } from "@/lib/tally/xml";
+import { COMPANIES_REQUEST, otherCompanyNames, parseCompanies, parseVouchers, pickCompany, vouchersRequest } from "@/lib/tally/xml";
 
 /* ---------------------------------------------------------------------------
  * CREATING THE BILL IN TALLY (docs/agents/tally.md). Confirm on Accounts →
@@ -216,7 +216,7 @@ export async function createBillInTally(a: TallyBillAsk): Promise<Result<TallyBi
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('tally-bill-create'))`);
 
     const timeoutMs = config["tally.timeoutSeconds"] * 1000;
-    const read = await readTallyNumbers(hosts, config["tally.company"], timeoutMs);
+    const read = await readTallyNumbers(hosts, config["tally.company"], config["tally.otherCompanies"], timeoutMs);
     if ("why" in read) return err(`Tally could not be reached, so nothing was billed (${read.why}). Try again when a Tally PC is on, or make it in Tally by hand.`, "conflict");
     const { host, company, taken } = read;
 
@@ -313,11 +313,11 @@ export async function tallyBillsNeedingAttention() {
  * company open — what the next number and every unfinished send are judged
  * against. `why` when none answered.
  */
-async function readTallyNumbers(hosts: string[], wanted: string, timeoutMs: number): Promise<{ host: string; company: string; taken: Array<string | null> } | { why: string }> {
+async function readTallyNumbers(hosts: string[], wanted: string, others: string, timeoutMs: number): Promise<{ host: string; company: string; taken: Array<string | null> } | { why: string }> {
   const why: string[] = [];
   for (const h of hosts) {
     try {
-      const c = pickCompany(parseCompanies(await ask(h, COMPANIES_REQUEST, timeoutMs)), wanted);
+      const c = pickCompany(parseCompanies(await ask(h, COMPANIES_REQUEST, timeoutMs)), wanted, otherCompanyNames(others));
       if (!c) {
         why.push(`${h}: the company is not open in Tally`);
         continue;
@@ -366,7 +366,7 @@ export async function checkOpenSend(requestIds: string[]): Promise<Result<{ foun
   if (!hosts.length) return err("No Tally PCs are set (Settings → Accounts → Tally).", "rule_violation");
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('tally-bill-create'))`);
-    const read = await readTallyNumbers(hosts, config["tally.company"], config["tally.timeoutSeconds"] * 1000);
+    const read = await readTallyNumbers(hosts, config["tally.company"], config["tally.otherCompanies"], config["tally.timeoutSeconds"] * 1000);
     if ("why" in read) return err(`Tally still can't be reached (${read.why}). Look on the office PC and say whether the bill is there.`, "conflict");
     const settled = await settleAgainst(requestIds, read.company, read.taken);
     if (settled && !settled.ok) return settled;

@@ -79,15 +79,58 @@ credit balance compares as nothing owed.
 `lib/engines/tally-compare.ts` (pure: the comparison),
 `services/tally-sync-service.ts` (the read and the store),
 `services/tally-read-service.ts` (what the screens show),
-`actions/tally.ts` (Read now — platform administrators), Admin → Tally
+`actions/tally.ts` (Read now — platform administrators; Sync now on Accounts
+→ Tally — `payment.record`, beside the half-hourly read and never instead of it), Admin → Tally
 (the PCs, live; every read), Accounts → Tally (`accounts.tally`: Bills,
-Debtors, Vouchers). Settings: Accounts → Payments → Tally.
+Debtors, Vouchers, Money in and out, What ledgers are for). Settings: Accounts → Payments → Tally.
 
 **Testing against the real Tally from a laptop.** Tunnel through the droplet,
 `ssh -L 19000:100.113.96.54:9000 deploy@<droplet>`, set `tally.hosts` to
 `127.0.0.1:19000` in the local database, and `npm run jobs -- tally-sync`
 (outside office hours, blank `tally.readFrom` first: a terminal run is held
 to the window like the cycle).
+
+## Money in and out (December 2026)
+
+**Why.** The expense work needs to know what actually left the bank and the
+cash box, and for what. A voucher HEADER cannot say: on about half of Mahek's
+payments Tally's "party" is the bank itself. So the ledger LINES of every
+voucher that touches a bank or cash ledger are read into `tally_voucher_lines`
+(signed, debit positive; the others are passed over and not kept).
+
+**Only what changed is asked for.** `voucherLinesRequest` takes an AlterID, and
+`tally_companies.lines_alter_id` is the highest one read. Everything is read
+again when the set of bank and cash ledgers changes (`money_key` — an account
+added later has old vouchers that were skipped) or when Tally's highest AlterID
+falls below the cursor (a backup restored). Deletions still come from the full
+header read: a line counts only while its voucher stands, so every read of the
+lines joins `tally_vouchers` and leaves out removed, cancelled and optional.
+A failure is `tally_companies.lines_error`, shown on the screen; it never fails
+the run and never moves the cursor. A Tally that does not know the bank fields
+is asked again without them: the money arrives, the UTR and clearing date do
+not.
+
+**The proof is on the screen.** Each account shows Tally's closing balance
+against its opening plus every line read. Anything but "add up" means lines are
+missing. Balances are shown only to `payment.confirm`.
+
+**Two companies.** `tally.otherCompanies` (MELODY MARKETING) names companies
+read beside the main one whenever a PC has them open. They write no
+`tally_sync_runs` row, because the newest good run names the main company to
+every other screen. And `pickCompany` never returns one of them while
+`tally.company` is blank: before that, a PC with only Melody open was read as
+the main book, and **Create bill would have put a Mahek bill into Melody's**.
+
+**What a ledger is for.** `lib/tally/ledger-map.ts` (pure) suggests a kind, and
+for an expense one of the subcategories in `expense_subcategories`, from
+the ledger's group and name. What the name does not say is left unsorted, never
+put under Miscellaneous. A person's answer is `tally_ledger_roles`, kept by
+GUID so a rename in Tally does not lose it, and it wins over the suggestion
+for every movement, past and future. Confirming needs `payment.record`.
+
+**A transfer between our own accounts is not spending.** It shows on both
+accounts and is counted once in the totals; a bank charge on the same voucher
+is money out. Nothing here makes an expense, a payment or an allocation.
 
 ## Creating the bill in Tally (December 2026)
 

@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { tallyEinvoices, tallyLedgers, tallyStockItems, tallySyncRuns, tallyVouchers } from "@/db/schema";
+import { tallyCompanies, tallyEinvoices, tallyLedgers, tallyStockItems, tallySyncRuns, tallyVoucherLines, tallyVouchers } from "@/db/schema";
 import { calendarDate, localMinutesSince } from "@/lib/business-date";
 import { addDaysIso } from "@/lib/erp/engines/sales";
 import { getConfig } from "@/lib/config/store";
@@ -15,21 +15,26 @@ import {
   parseEinvoices,
   ledgerHash,
   ledgersRequest,
+  isOtherCompany,
+  otherCompanyNames,
   parseCompanies,
   parseLedgers,
   parseStockItems,
+  parseVoucherLines,
   parseVouchers,
   pickCompany,
   stockItemHash,
   stockItemsRequest,
   tallyError,
   voucherHash,
+  voucherLinesRequest,
   vouchersRequest,
   type TallyEinvoiceRow,
   type TallyLedgerRow,
   type TallyStockItemRow,
   type TallyVoucherRow,
 } from "@/lib/tally/xml";
+import { isMoneyLedger } from "@/lib/tally/ledger-map";
 import { clockText, insideWindow, readWindow } from "@/lib/tally/window";
 
 /* ---------------------------------------------------------------------------
@@ -234,16 +239,19 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
   }
   const timeoutMs = config["tally.timeoutSeconds"] * 1000;
   const unreachable: string[] = [];
+  const others = otherCompanyNames(config["tally.otherCompanies"]);
+  const readOthers = new Set<string>();
 
-  for (const host of hosts) {
+  for (const [at, host] of hosts.entries()) {
     try {
       const started = Date.now();
       const companies = parseCompanies(await ask(host, COMPANIES_REQUEST, timeoutMs));
-      const company = pickCompany(companies, config["tally.company"]);
+      const company = pickCompany(companies, config["tally.company"], others);
+      const beside = await readOtherCompanies(host, companies.filter((c) => c.name !== company?.name).map((c) => c.name), others, readOthers, timeoutMs);
       if (!company) {
         // Tally is open on this PC but not with the company: another PC may have it.
         unreachable.push(
-          `${host}: ${companies.length === 0 ? "Tally is open with no company loaded" : `"${config["tally.company"]}" is not open (open: ${companies.map((c) => c.name).join(", ")})`}`,
+          `${host}: ${companies.length === 0 ? "Tally is open with no company loaded" : `${config["tally.company"] ? `"${config["tally.company"]}"` : "the main company"} is not open (open: ${companies.map((c) => c.name).join(", ")})`}`,
         );
         continue;
       }
@@ -266,28 +274,7 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
         return { recordsAffected: 0, detail: `${host} sent no vouchers; refused` };
       }
 
-      const l = await store(company.name, ledgers, tallyLedgers, ledgerHash, (r: TallyLedgerRow, hash) => ({
-        name: r.name,
-        parent: r.parent,
-        primaryGroup: r.primaryGroup,
-        openingPaise: r.openingPaise,
-        closingPaise: r.closingPaise,
-        gstin: r.gstin,
-        phone: r.phone,
-        alterId: r.alterId,
-        hash,
-      }));
-      const v = await store(company.name, vouchers, tallyVouchers, voucherHash, (r: TallyVoucherRow, hash) => ({
-        voucherDate: r.date,
-        voucherType: r.type,
-        voucherNumber: r.number,
-        party: r.party,
-        amountPaise: r.amountPaise,
-        cancelled: r.cancelled,
-        optional: r.optional,
-        alterId: r.alterId,
-        hash,
-      }));
+      const { l, v } = await storeBooks(company.name, ledgers, vouchers);
 
       /* An empty item list is Tally mid-load as surely as an empty voucher list: keep what is known. */
       const i = items.length
@@ -304,10 +291,22 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
 
       const counts = { added: l.added + v.added + i.added, changed: l.changed + v.changed + i.changed, removed: l.removed + v.removed + i.removed };
       const e = await readEinvoices(host, company.name, config, timeoutMs);
+      const lines = await readLines(host, company.name, ledgers, vouchers, timeoutMs);
+      /* The other company may be open only on the other PC. Its Tally is asked quickly: a PC that is off must not hold the run. */
+      const elsewhere: string[] = [];
+      for (const h of hosts.slice(at + 1)) {
+        if (others.length <= readOthers.size) break;
+        try {
+          const open = parseCompanies(await ask(h, COMPANIES_REQUEST, Math.min(timeoutMs, 5000))).map((c) => c.name);
+          elsewhere.push(...(await readOtherCompanies(h, open.filter((n) => n !== company.name), others, readOthers, timeoutMs)));
+        } catch {
+          /* Off or closed: that company simply stays as it was last read, and the screen says when. */
+        }
+      }
       await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts, einvoices: e.found, einvoiceError: e.error });
       return {
         recordsAffected: counts.added + counts.changed + counts.removed + e.changed,
-        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s · ${e.said}`,
+        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s · ${[e.said, lines, ...beside, ...elsewhere].join(" · ")}`,
       };
     } catch (e) {
       if (e instanceof TallyUnreachable) {
@@ -322,6 +321,143 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
   // Nobody answered: the PCs are off for the night, or Tally is closed.
   await finish({ ok: false, offline: true, error: unreachable.join(" · ") });
   return { recordsAffected: 0, detail: `no Tally PC answered — ${unreachable.join(" · ")}` };
+}
+
+/** One company's ledgers and voucher headers, stored. */
+async function storeBooks(company: string, ledgers: TallyLedgerRow[], vouchers: TallyVoucherRow[]): Promise<{ l: Counts; v: Counts }> {
+  const l = await store(company, ledgers, tallyLedgers, ledgerHash, (r: TallyLedgerRow, hash) => ({
+    name: r.name,
+    parent: r.parent,
+    primaryGroup: r.primaryGroup,
+    openingPaise: r.openingPaise,
+    closingPaise: r.closingPaise,
+    gstin: r.gstin,
+    phone: r.phone,
+    alterId: r.alterId,
+    hash,
+  }));
+  const v = await store(company, vouchers, tallyVouchers, voucherHash, (r: TallyVoucherRow, hash) => ({
+    voucherDate: r.date,
+    voucherType: r.type,
+    voucherNumber: r.number,
+    party: r.party,
+    amountPaise: r.amountPaise,
+    cancelled: r.cancelled,
+    optional: r.optional,
+    alterId: r.alterId,
+    hash,
+  }));
+  const readAt = new Date();
+  await db.insert(tallyCompanies).values({ company, readAt }).onConflictDoUpdate({ target: tallyCompanies.company, set: { readAt } });
+  return { l, v };
+}
+
+/**
+ * THE COMPANIES BESIDE THE MAIN ONE (`tally.otherCompanies`), read for Money in
+ * and out when Tally has them open. They write no `tally_sync_runs` row: the
+ * newest good run names the main company to every screen. Nothing that goes
+ * wrong here stops the main read.
+ */
+async function readOtherCompanies(host: string, open: string[], others: string[], done: Set<string>, timeoutMs: number): Promise<string[]> {
+  const said: string[] = [];
+  for (const name of open) {
+    if (done.has(name) || !isOtherCompany(name, others)) continue;
+    try {
+      const ledgers = parseLedgers(await ask(host, ledgersRequest(name), timeoutMs));
+      const vouchers = parseVouchers(await ask(host, vouchersRequest(name), timeoutMs));
+      if (!ledgers.length || !vouchers.length) {
+        said.push(`${name}: Tally sent nothing; kept as it was`);
+        continue;
+      }
+      await storeBooks(name, ledgers, vouchers);
+      done.add(name);
+      said.push(`${name}: ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${await readLines(host, name, ledgers, vouchers, timeoutMs)}`);
+    } catch (e) {
+      said.push(`${name} not read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return said;
+}
+
+/**
+ * THE LINES OF EVERY VOUCHER THAT MOVES BANK OR CASH (docs/agents/tally.md,
+ * "Money in and out"). Only vouchers above the highest AlterID already read
+ * are asked for. All of them again when the bank and cash ledgers change (a
+ * new account's old vouchers were passed over), or when Tally's numbers have
+ * gone backwards (a backup restored). A refusal is `lines_error`, never the
+ * run's failure, and does not move the cursor: the next read asks again.
+ */
+async function readLines(host: string, company: string, ledgers: TallyLedgerRow[], vouchers: TallyVoucherRow[], timeoutMs: number): Promise<string> {
+  const note = (linesError: string | null) => db.update(tallyCompanies).set({ linesError }).where(eq(tallyCompanies.company, company));
+  try {
+    const money = ledgers.filter(isMoneyLedger);
+    const moneyGuids = new Set(money.map((l) => l.guid));
+    const byName = new Map(ledgers.map((l) => [l.name.toLowerCase(), l.guid]));
+    const moneyKey = sha1([...moneyGuids].sort().join(","));
+    const [at] = await db.select().from(tallyCompanies).where(eq(tallyCompanies.company, company));
+    const highest = vouchers.reduce((m, v) => Math.max(m, v.alterId ?? 0), 0);
+    const restart = !at || at.moneyKey !== moneyKey || highest < at.linesAlterId;
+    const above = restart ? 0 : at.linesAlterId;
+
+    let xml: string;
+    let withoutBank = false;
+    try {
+      xml = await ask(host, voucherLinesRequest(above, company), timeoutMs);
+    } catch (e) {
+      if (e instanceof TallyUnreachable) throw e;
+      /* This Tally does not know one of the bank fields: the money itself still comes. */
+      xml = await ask(host, voucherLinesRequest(above, company, false), timeoutMs);
+      withoutBank = true;
+    }
+    const got = parseVoucherLines(xml);
+    if (got.length && !got.some((v) => v.lines.length)) throw new Error(`Tally sent ${got.length} vouchers and none of their lines`);
+    if (restart && !got.length && vouchers.length) throw new Error("Tally sent no voucher lines");
+
+    const rows: Array<typeof tallyVoucherLines.$inferInsert> = [];
+    let kept = 0;
+    let unbalanced = 0;
+    for (const v of got) {
+      const lines = v.lines.map((l) => ({ ...l, ledgerGuid: l.ledgerGuid ?? byName.get(l.ledgerName.toLowerCase()) ?? null }));
+      if (!lines.some((l) => l.ledgerGuid && moneyGuids.has(l.ledgerGuid))) continue;
+      kept++;
+      if (lines.reduce((sum, l) => sum + l.amountPaise, 0) !== 0) unbalanced++;
+      lines.forEach((l, i) =>
+        rows.push({
+          company,
+          voucherGuid: v.guid,
+          lineNo: i + 1,
+          ledgerGuid: l.ledgerGuid,
+          ledgerName: l.ledgerName,
+          amountPaise: l.amountPaise,
+          isMoney: !!l.ledgerGuid && moneyGuids.has(l.ledgerGuid),
+          reference: l.reference,
+          clearedOn: l.clearedOn,
+          narration: i === 0 ? v.narration : null,
+        }),
+      );
+    }
+    const linesAlterId = got.reduce((m, v) => Math.max(m, v.alterId ?? 0), above);
+    const problems = [
+      withoutBank ? "Tally would not give the UTR and clearing date, so they are missing" : null,
+      unbalanced ? `${unbalanced} voucher${unbalanced === 1 ? "" : "s"} whose lines do not add up to nothing` : null,
+    ].filter(Boolean);
+    await db.transaction(async (tx) => {
+      if (restart) await tx.delete(tallyVoucherLines).where(eq(tallyVoucherLines.company, company));
+      const guids = got.map((v) => v.guid);
+      for (let i = 0; !restart && i < guids.length; i += 500)
+        await tx.delete(tallyVoucherLines).where(and(eq(tallyVoucherLines.company, company), inArray(tallyVoucherLines.voucherGuid, guids.slice(i, i + 500))));
+      for (let i = 0; i < rows.length; i += 500) await tx.insert(tallyVoucherLines).values(rows.slice(i, i + 500));
+      await tx
+        .update(tallyCompanies)
+        .set({ linesAlterId, moneyKey, linesReadAt: new Date(), linesError: problems.length ? problems.join(" · ") : null })
+        .where(eq(tallyCompanies.company, company));
+    });
+    return `lines of ${kept} bank and cash vouchers${restart ? " (all read)" : ""}${problems.length ? ` — ${problems.join(" · ")}` : ""}`;
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    await note(why);
+    return `lines not read: ${why}`;
+  }
 }
 
 /**

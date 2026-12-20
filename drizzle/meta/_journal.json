@@ -3025,6 +3025,13 @@
       "when": 1797400080000,
       "tag": "0439_customer_delivered_by",
       "breakpoints": true
+    },
+    {
+      "idx": 433,
+      "version": "7",
+      "when": 1797400090000,
+      "tag": "0440_tally_money_lines",
+      "breakpoints": true
     }
   ]
 }
