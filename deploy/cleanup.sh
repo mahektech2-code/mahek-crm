@@ -9,7 +9,7 @@
 # inconvenience.
 #
 # Deliberately NOT here: the nightly database dumps. `backup.sh` already
-# prunes them at KEEP_LOCAL_DAYS=7 and mirrors to R2, so they are somebody's
+# keeps the newest one per database (KEEP_LOCAL) and mirrors to R2, so they are somebody's
 # considered retention policy rather than litter. A second thing deleting
 # backups is how a backup policy quietly becomes two policies.
 #
