@@ -815,6 +815,21 @@ describe("M — every mutation persists, and the screen is told what the databas
     assert.equal(rec.orders[0].amountPaise, 4_500_000);
   });
 
+  test("no stage jump gets past the manager's verification", async () => {
+    for (const to of ["negotiation", "first_order", "delivery", "payment", "second_order", "customer"] as const) {
+      const lead = await makeLead({ leadStage: "prospect", leadSalesType: "direct", ...fullProspectFields() });
+      const r = await advanceLeadStage({
+        customerId: lead.id,
+        to,
+        nextAction: { action: "Call them", date: SOON, ownerId: lead.ownerId! },
+      });
+      assert.equal(r.ok, false, to);
+      const after = await row(lead.id);
+      assert.equal(after.kind, "lead", to);
+      assert.equal(after.leadStage, "prospect", to);
+    }
+  });
+
   test("no override makes a lead a customer", async () => {
     const lead = await qualifiedLead({ leadStage: "payment" });
     const reason = (await getConfig())["leads.overrideReasons"][0].code;

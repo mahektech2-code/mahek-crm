@@ -1728,8 +1728,10 @@ export async function recordLeadValidationCall(
     if (isShortFunnel(lead.leadSalesType)) c.forReview = false;
 
     if (c.outcome === "verified") {
-      const { requireProspectVerifier, prospectVerificationRefusal } = await import("../services/prospect-verifier");
+      const { requireProspectVerifier, prospectVerificationRefusal, verificationStageRefusal } = await import("../services/prospect-verifier");
       await requireProspectVerifier(customerId);
+      const early = await verificationStageRefusal(customerId, { settlesRequest: true });
+      if (early) return err(early, "rule_violation");
       const missing = await prospectVerificationRefusal(customerId);
       if (missing) return err(missing, "rule_violation");
       /* A call recorded FOR the review verifies nothing yet: the review's own

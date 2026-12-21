@@ -306,7 +306,11 @@ export async function leadGateInput(lead: Lead): Promise<LeadGateInput> {
      * having confirmed them is stale, which is `figuresAreStale` on the server
      * said in the same order.
      */
-    figuresStale: figuresAreStale(lead.figuresConfirmedAt, figuresFreshDays),
+    /* The manager's verification call confirms the figures it was made on. */
+    figuresStale: figuresAreStale(
+      Math.max(lead.figuresConfirmedAt ?? 0, lead.verifiedAt ? new Date(lead.verifiedAt).getTime() : 0) || null,
+      figuresFreshDays,
+    ),
     /* §5.3 — and a manager who said the checklist was not finished is listened
        to. Only `incomplete` and `clarification` hold it; an unreviewed
        checklist passes, which is what let the rule ship without stopping the

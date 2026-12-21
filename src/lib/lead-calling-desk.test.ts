@@ -789,11 +789,12 @@ describe("Test S — the salesman's own path is untouched", () => {
       leadCompetitor: "Local thinner",
       leadRequiredProductId: productId,
     });
-    for (const lead of [suspect, prospect]) {
-      const v = await managerVerifies(lead.id, "verified");
-      assert.equal(v.ok, true, v.ok ? "" : v.error);
-    }
-    assert.equal((await stageOf(suspect.id)).leadStage, "suspect", "a verification alone does not promote");
+    /* A Suspect has not answered the Prospect questions, so there is nothing to verify. */
+    const early = await managerVerifies(suspect.id, "verified");
+    assert.equal(early.ok, false);
+    assert.equal((await stageOf(suspect.id)).leadVerifiedAt, null);
+    const v = await managerVerifies(prospect.id, "verified");
+    assert.equal(v.ok, true, v.ok ? "" : v.error);
     const p = await stageOf(prospect.id);
     assert.equal(p.leadStage, "qualification", "verifying a Prospect opens Qualification");
     assert.ok(p.leadVerifiedAt);

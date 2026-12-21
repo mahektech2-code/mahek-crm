@@ -24,7 +24,7 @@ import { inSalesManagersBook } from "./crm-sales-manager-scope";
 /* §5.3 — ONE definition of "are these figures old enough to need standing
    behind", shared with the server action's own assembler rather than restated
    here. `lead-service.ts` does not import this file, so there is no cycle. */
-import { figuresAreStale } from "./lead-service";
+import { figuresAreStale, figuresLastConfirmed } from "./lead-service";
 
 /* ---------------------------------------------------------------------------
  * Every read the funnel's OFFICE end makes.
@@ -1612,7 +1612,7 @@ export function gateInputFor(record: LeadRecord, freshDays: number): LeadGateInp
        `lead-service.ts` beside the column it reads. The record page and the
        server action have to agree about the same lead on the same afternoon,
        and a second reading typed in here is exactly how they would not. */
-    figuresStale: figuresAreStale(asDate(record.figuresConfirmedAt), freshDays),
+    figuresStale: figuresAreStale(figuresLastConfirmed(asDate(record.figuresConfirmedAt), asDate(record.verifiedAt)), freshDays),
     nextAction: record.nextAction,
     nextActionDate: record.nextActionDate,
     nextActionOwnerId: record.nextActionOwnerId,

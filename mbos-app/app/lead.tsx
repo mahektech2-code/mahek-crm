@@ -158,7 +158,7 @@ export default function LeadRecord() {
 
   const [view, setView] = React.useState<LeadFunnelView | null>(null);
   const [events, setEvents] = React.useState<LeadEvent[]>([]);
-  const [me, setMe] = React.useState<{ id: string; name: string } | null>(null);
+  const [me, setMe] = React.useState<{ id: string; name: string; role: string } | null>(null);
   /* Null until the thresholds arrive from configuration. A default written in
      here would be a business rule living in a screen. */
   const [cfg, setCfg] = React.useState<LeadThresholds | null>(null);
@@ -270,7 +270,7 @@ export default function LeadRecord() {
       setView(v);
       setEvents(e);
       setCfg(t);
-      setMe(s ? { id: s.user.id, name: s.user.name } : null);
+      setMe(s ? { id: s.user.id, name: s.user.name, role: s.user.role } : null);
       setChecks(calls);
       setFieldChecks(verifications);
       setPhoto(shot);
@@ -1046,6 +1046,7 @@ export default function LeadRecord() {
             )}
             {shopLead && input.stage === 'prospect' ? (
               <>
+                {me && me.role !== 'associate' ? (
                 <WorkTile
                   icon="task"
                   label="Manager verification"
@@ -1053,6 +1054,7 @@ export default function LeadRecord() {
                   a11y="Manager verification call"
                   onPress={() => router.push(`/lead-verify?id=${lead.id}&from=lead`)}
                 />
+                ) : null}
                 <WorkTile
                   icon="money"
                   label="Fast order request"

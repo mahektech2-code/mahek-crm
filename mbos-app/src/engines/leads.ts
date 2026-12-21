@@ -920,7 +920,7 @@ export function sampleAsk(
   lead: { salesType: string | null; stage: string } | null,
   verdict: () => GateVerdict,
 ): SampleAsk {
-  if (!lead || !lead.salesType) return { ok: true };
+  if (!lead) return { ok: true };
   const ladder = ladderFor(lead.salesType as LeadSalesType);
   const at = ladder.indexOf('sample_trial' as FunnelRung);
   if (at < 0) {

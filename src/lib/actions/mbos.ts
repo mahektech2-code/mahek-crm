@@ -35,6 +35,7 @@ import {
   mbosDocuments,
   mbosInternalNotes,
   leadVerificationCorrections,
+  leadStageTransitions,
   mbosLeadValidations,
   mbosLeaveRequests,
   mbosTours,
@@ -69,7 +70,7 @@ import { latestReopen } from "../services/lead-reopen-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "../lead-review-void";
 import { convertLeadOnSecondOrder } from "../services/lead-conversion-service";
 import { moveLeadForSample } from "../services/sample-stage";
-import { canDecideProspect, prospectVerificationRefusal } from "../services/prospect-verifier";
+import { canDecideProspect, prospectVerificationRefusal, verificationStageRefusal } from "../services/prospect-verifier";
 import { closeSampleTasks, openSampleReviewTaskIds } from "../mbos-jobs";
 import { orderCountsSql } from "../order-status";
 import { ratesForCustomer } from "../services/price-list-service";
@@ -5029,7 +5030,7 @@ const leadSchema = z.object({
   reasonCode: z.string().max(80).nullish(),
   /* §6 — the eight answers a Suspect owes before it may be a Prospect. */
   customerType: z
-    .enum(["dealer", "manufacturer", "distributor", "retailer"])
+    .enum(["dealer", "manufacturer", "distributor", "retailer", "private_limited_user"])
     .nullish(),
   monthlyLitres: litresSchema.nullish(),
   competitor: z.string().max(200).nullish(),
@@ -5584,7 +5585,16 @@ async function handleLeadUpdate(
    * would have to go back. The answers are facts he established, the move is a
    * request, and only the request is refused.
    */
-  if (p.salesType != null) changed.leadSalesType = p.salesType;
+  /* A distributor converts by different rules, so a lead already past Suspect
+     is not moved into or out of that kind from a handset. Ignored rather than
+     refused: the rest of what was typed still lands. */
+  if (
+    p.salesType != null &&
+    (isShortFunnel(p.salesType) === isShortFunnel(existing.leadSalesType) ||
+      foldStage((existing.leadStage ?? "suspect") as LeadStage) === "suspect")
+  ) {
+    changed.leadSalesType = p.salesType;
+  }
   if (p.customerType != null) changed.customerType = p.customerType;
   if (p.monthlyLitres != null) changed.leadMonthlyVolumeLitres = p.monthlyLitres;
   if (p.competitor != null) changed.leadCompetitor = p.competitor;
@@ -6970,7 +6980,9 @@ async function handleLeadValidation(
         value: reject("not_permitted", `${customer.name} is waiting on somebody else to verify it, so your approval was not saved.`),
       };
     }
-    const refusal = await prospectVerificationRefusal(customer.id);
+    const refusal =
+      (await verificationStageRefusal(customer.id, { settlesRequest: false })) ??
+      (await prospectVerificationRefusal(customer.id));
     if (refusal) return { kind: "rejected", value: reject("validation", refusal) };
   }
 
@@ -7228,19 +7240,38 @@ async function afterValidationVerdict(
     }
 
     if (!closed) {
-      await db
-        .update(customers)
-        .set({
-          leadStage: verdict === "on_hold" ? "on_hold" : "lost",
-          /* Re-dated only if the rung really changes: the gate may have refused because it was already closed. */
-          leadStageSince: sql`case when ${customers.leadStage}::text is distinct from ${verdict === "on_hold" ? "on_hold" : "lost"}
-                              then ${await today()}::date else ${customers.leadStageSince} end`,
-          ...(verdict === "on_hold"
-            ? { leadHoldReason: reason }
-            : { leadLostReason: reason }),
-          updatedAt: new Date(),
-        })
+      const to = verdict === "on_hold" ? "on_hold" : "lost";
+      const [before] = await db
+        .select({ kind: customers.kind, stage: customers.leadStage, salesType: customers.leadSalesType })
+        .from(customers)
         .where(eq(customers.id, customerId));
+      /* A shop that has already converted is not a lead to park or close. */
+      if (before?.kind === "lead") {
+        await db
+          .update(customers)
+          .set({
+            leadStage: to,
+            /* Re-dated only if the rung really changes: the gate may have refused because it was already closed. */
+            leadStageSince: sql`case when ${customers.leadStage}::text is distinct from ${to}
+                                then ${await today()}::date else ${customers.leadStageSince} end`,
+            ...(verdict === "on_hold" ? { leadHoldReason: reason } : { leadLostReason: reason }),
+            updatedAt: new Date(),
+          })
+          .where(eq(customers.id, customerId));
+        /* Every move is a row: a later resume reads where it was parked from. */
+        if (before.stage !== to) {
+          await db.insert(leadStageTransitions).values({
+            id: gen("lst"),
+            customerId,
+            fromStage: before.stage,
+            toStage: to,
+            salesType: before.salesType,
+            note: reason,
+            actorId: principal.user.id,
+            actorApp: "field",
+          });
+        }
+      }
     }
 
     await notifyEvent("leads.validation.not_qualified", {

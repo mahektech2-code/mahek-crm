@@ -206,6 +206,17 @@ export function figuresAreStale(
   return age > freshDays * 24 * 60 * 60 * 1000;
 }
 
+/**
+ * When the figures were last stood behind. The manager's verification call is
+ * made on them, so it counts as much as the confirm button; without it every
+ * newly Qualified lead read as stale and no sample could be asked for.
+ */
+export function figuresLastConfirmed(confirmedAt: Date | null, verifiedAt: Date | null): Date | null {
+  if (!confirmedAt) return verifiedAt;
+  if (!verifiedAt) return confirmedAt;
+  return confirmedAt > verifiedAt ? confirmedAt : verifiedAt;
+}
+
 export async function leadGateInput(customerId: string): Promise<LeadGateInput | null> {
   const lead = await leadRow(customerId);
   if (!lead) return null;
@@ -338,7 +349,7 @@ export async function leadGateInput(customerId: string): Promise<LeadGateInput |
        out of the qualification checklist: the figures still holding, and a
        manager who said the checklist was not finished being listened to. */
     figuresStale: figuresAreStale(
-      lead.leadFiguresConfirmedAt,
+      figuresLastConfirmed(lead.leadFiguresConfirmedAt, lead.leadVerifiedAt),
       gateConfig["leads.figuresFreshDays"],
     ),
     qualificationReview: lead.leadQualificationReview,
@@ -981,7 +992,9 @@ export async function evaluateLeadStageMove(input: {
     (direction === "off_ladder" || direction === "same") &&
     from !== to &&
     foldStage(from) === to &&
-    ladderFor(salesType).includes(to)
+    ladderFor(salesType).includes(to) &&
+    /* Rewording a stored `won` must not be what puts a lead on the book. */
+    !(lead.kind === "lead" && isOnTheBookAt(to, salesType))
   ) {
     return { ok: true, kind: "passed", overriddenConditions: [] };
   }

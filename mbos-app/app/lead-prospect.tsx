@@ -451,6 +451,7 @@ export default function ProspectForm() {
   const outstanding = PROSPECT_CONDITIONS.filter((c) => {
     switch (c.id) {
       case 'customer_type': return !customerType.trim();
+      case 'gstin': return !gstin.trim();
       /* Read off the EFFECTIVE value rather than the box, or a row somebody
          has confirmed — where there is no box at all — would read as still
          unanswered and the list would ask for what is already on the record. */

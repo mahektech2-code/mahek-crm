@@ -359,10 +359,13 @@ export async function convertLeadOnSecondOrder(
   if (!(await hasOrderedBefore(tx, lead.id, placedOrderId))) return false;
 
   const columns = conversionColumns(lead, orderedOn);
-  await tx
+  /* The kind in the WHERE is what stops two approvals at once converting twice. */
+  const converted = await tx
     .update(customers)
     .set({ ...columns, updatedAt: new Date() })
-    .where(eq(customers.id, lead.id));
+    .where(and(eq(customers.id, lead.id), eq(customers.kind, "lead")))
+    .returning({ id: customers.id });
+  if (!converted.length) return false;
 
   await recordConversion(tx, lead, actorId, columns.salesAmId ?? null, how);
   return true;
