@@ -314,6 +314,22 @@ jobs:
         run: |
           ssh deploy@${{ secrets.DROPLET_HOST }} bash -euo pipefail <<'EOF'
             cd ${{ env.APP_DIR }}
+            # ROOM FIRST. The tidy-up at the end of this step only runs after a
+            # successful pull — so the day the disk filled, the pull failed
+            # with "no space left on device", the tidy-up never ran, and every
+            # deploy after it would have failed the same way (21 Dec 2026).
+            # The same rule as below, before pulling: keep the newest few, the
+            # image production is running, and the one about to be pulled. An
+            # image a running container uses is refused by `docker rmi` anyway.
+            running="$(grep '^IMAGE=' .env | head -1 || true)"; running="${running##*:}"
+            incoming="${{ needs.build.outputs.image }}"; incoming="${incoming##*:}"
+            docker images registry.digitalocean.com/mahekone/app \
+              --format '{{.Tag}}' | tail -n +4 \
+              | grep -vx -e "$running" -e "$incoming" \
+              | sed 's|^|registry.digitalocean.com/mahekone/app:|' \
+              | xargs -r docker rmi >/dev/null 2>&1 || true
+            docker image prune -f >/dev/null
+            df -h / | tail -1
             # The tag goes in .env so a reboot brings back the image that was
             # actually deployed, rather than whatever `latest` points at today.
             sed -i 's|^IMAGE=.*|IMAGE=${{ needs.build.outputs.image }}|' .env
