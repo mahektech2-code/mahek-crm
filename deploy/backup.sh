@@ -39,9 +39,11 @@ set -euo pipefail
 APP_DIR=${APP_DIR:-/opt/mahekone}
 # The droplet's copies are a convenience, not the backup: R2 is. At 7 and 2
 # they came to about 30 dumps of ~650 MB on a 24 GB disk, which filled it on
-# 28 Nov 2026, and every backup after that failed, including the upload.
-KEEP_LOCAL_DAYS=3             # nightly dumps kept on the droplet
-KEEP_LOCAL_INTRADAY_DAYS=1    # daytime dumps kept on the droplet
+# 28 Nov 2026; kept by age (3 nightly days, 1 daytime) they came to eleven
+# dumps of ~1 GB and filled it again on 21 Dec 2026. Every backup after that
+# failed, including the upload, and so did the deploy. Kept by COUNT now: the
+# newest one per database, whatever kind it is — R2 holds the history.
+KEEP_LOCAL=1                  # dumps kept on the droplet, per database
 KEEP_REMOTE_DAYS=30           # R2 daily/
 KEEP_REMOTE_INTRADAY_DAYS=7   # R2 intraday/
 KEEP_REMOTE_MONTHLY_DAYS=400  # R2 monthly/
@@ -54,17 +56,19 @@ if [ "${1:-}" = "--install-cron" ]; then
   #
   # 20:45 UTC = 02:15 IST, AFTER the nightly (20:13 UTC), so the night's dump
   # holds the recomputed caches rather than a database half-way between two
-  # days. The daytime dumps land at 08:15, 20:15 and 22:15 IST: the working
-  # day is when the data no spreadsheet can give back is written — calls,
+  # days. One daytime dump, at 20:15 IST, after the working day: that is
+  # when the data no spreadsheet can give back has been written — calls,
   # visits, receipts, approvals — and a nightly alone loses up to a whole day
   # of it. None lands between 09:30 and 20:00, because a dump on this box
   # stalls every screen while it reads the photographs and GPS tables; one at
-  # 14:15 ran through the busiest hours of the day. The price is a twelve-hour
-  # gap between 08:15 and 20:15. The verify is Monday 04:00 IST, the quietest
-  # hour of the week.
+  # 14:15 ran through the busiest hours of the day. The 08:15 and 22:15 dumps
+  # were dropped on 21 Dec 2026 (owner's decision): six hours after a quiet
+  # night and two hours after 20:15, each nearly repeated its neighbour and
+  # cost the box three and a half minutes of load. The verify is Monday 04:00
+  # IST, the quietest hour of the week.
   lines=(
     "45 20 * * * /usr/bin/env bash ${APP_DIR}/backup.sh >> ${APP_DIR}/backups/backup.log 2>&1"
-    "45 2,14,16 * * * /usr/bin/env bash ${APP_DIR}/backup.sh --intraday >> ${APP_DIR}/backups/backup.log 2>&1"
+    "45 14 * * * /usr/bin/env bash ${APP_DIR}/backup.sh --intraday >> ${APP_DIR}/backups/backup.log 2>&1"
     "30 22 * * 0 /usr/bin/env bash ${APP_DIR}/backup.sh --verify >> ${APP_DIR}/backups/backup.log 2>&1"
   )
   # Both `|| true`s are load-bearing under `set -o pipefail`, and both fire on
@@ -208,10 +212,13 @@ fi
 # Old local dumps go BEFORE this one is written, as well as after. Swept only
 # at the end, a full disk stopped every run before it got there, so the disk
 # could never empty itself again.
+# Before the dump this leaves the previous one (so a dump that fails still
+# leaves a good copy); after a good dump, only the new one.
 sweep_local() {
-  for pat in 'mahekone_*' 'db-*'; do
-    find "${APP_DIR}/backups" -name "${pat}_intraday.sql.gz" -mtime "+${KEEP_LOCAL_INTRADAY_DAYS}" -delete
-    find "${APP_DIR}/backups" -name "${pat}.sql.gz" ! -name '*_intraday.sql.gz' -mtime "+${KEEP_LOCAL_DAYS}" -delete
+  local f prefix
+  for prefix in $(cd "${APP_DIR}/backups" && ls -1 mahekone_*.sql.gz db-*.sql.gz 2>/dev/null | sed -E 's/_[0-9]{4}-[0-9]{2}-[0-9]{2}_.*//' | sort -u); do
+    ls -1t "${APP_DIR}/backups/${prefix}"_*.sql.gz 2>/dev/null | tail -n +$((KEEP_LOCAL + 1)) \
+      | while read -r f; do rm -f "$f"; done
   done
 }
 sweep_local
