@@ -64,6 +64,7 @@ import {
 } from '../../engines/funnel';
 import { compactInrFromPaise, dmy, grouped, isoDate, pretty } from '../../lib/format';
 import { stageOf } from '../../lib/wire';
+import { flowForLead } from '../../engines/short-flow';
 import { cleanDecimal, parseDecimal } from '../../lib/decimal-input';
 import { cleanAmount, paiseFromTyped } from '../../lib/money-input';
 import { useStore } from '../../state/store';
@@ -197,7 +198,10 @@ function LeadRow({
     hasOrder: lead.hasOrder === 1,
     sampleAwaitingDispatch: false,
   };
-  const action = roleAction(facts, 'salesman');
+  const flow = flowForLead(lead, rung);
+  const action = flow
+    ? { label: flow.next, tone: flow.actionable ? ('brand' as const) : ('muted' as const) }
+    : roleAction(facts, 'salesman');
 
   /* How long it has sat where it is. `stageSince` is the day it reached this
      rung and is the office's own column, unlike `clientCreatedAt`, which is
@@ -342,7 +346,7 @@ function LeadRow({
         <T numberOfLines={1} style={[{ flex: 1, minWidth: 0, fontSize: 16, lineHeight: 21, color: C.ink }, weight(700)]}>
           {lead.company?.trim() || lead.name}
         </T>
-        <StagePill tone={VIEW_TONE[view]} text={rung && view !== 'all' && view !== 'on_hold' ? stageLabel(rung) : VIEW_LABEL[view]} />
+        <StagePill tone={VIEW_TONE[view]} text={rung && view !== 'all' && view !== 'on_hold' ? (flow?.label ?? stageLabel(rung)) : VIEW_LABEL[view]} />
       </View>
 
       {refused ? (

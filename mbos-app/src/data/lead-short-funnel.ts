@@ -82,3 +82,16 @@ export async function requestFastOrder(customerId: string): Promise<void> {
     [newId('le'), customerId, Date.now()],
   );
 }
+
+/** What the lead screen counts for itself: the samples, the negotiations, an order not yet counted. */
+export async function shortActivity(
+  customerId: string,
+): Promise<{ samples: number; negotiations: number; orderOpen: boolean }> {
+  const count = async (sql: string) => (await all<{ n: number }>(sql, [customerId]))[0]?.n ?? 0;
+  const [samples, negotiations, orders] = await Promise.all([
+    count(`SELECT COUNT(*) AS n FROM samples WHERE customerId = ? AND state <> 'Cancelled'`),
+    negotiationHistory(customerId).then((h) => h.length),
+    count(`SELECT COUNT(*) AS n FROM orders WHERE customerId = ? AND status NOT IN ('cancelled','rejected','declined')`),
+  ]);
+  return { samples, negotiations, orderOpen: orders > 0 };
+}
