@@ -24,6 +24,7 @@ import { canSeeFeedback, feedbackBehindMessage } from "./feedback-access";
 import { getConfig } from "../config/store";
 import { fileStorage } from "../storage";
 import { sniffContentType } from "../file-types";
+import { smallerForStorage } from "../store-image";
 import { scopeCovers } from "../sales-gate";
 import { err, ok, okVoid, type Result } from "../result";
 
@@ -148,6 +149,11 @@ export async function createAttachment(input: {
    * would raise it for the other. See `lib/publish-limits.ts`.
    */
   maxSizeMb?: number;
+  /**
+   * Store the bytes exactly as they arrived, however large. For a file whose
+   * exactness is the point — a scanned licence, a published price list.
+   */
+  keepOriginal?: boolean;
 }): Promise<Result<{ id: string }>> {
   const ctx = await resolveScope();
   const config = await getConfig();
@@ -180,10 +186,11 @@ export async function createAttachment(input: {
   }
 
   const attachmentId = id("att");
+  const bytes = input.keepOriginal ? input.bytes : await smallerForStorage(input.bytes, actual);
   try {
     const stored = await fileStorage.upload({
       key: `attachments/${attachmentId}`,
-      body: input.bytes,
+      body: bytes,
       contentType: actual,
     });
 
@@ -193,14 +200,15 @@ export async function createAttachment(input: {
       storedRef: stored.ref,
       contentType: actual,
       sizeBytes: stored.sizeBytes,
-      // Images are their own thumbnail: these are phone photographs under a
-      // few megabytes, and a resize pipeline for that is machinery earning
-      // nothing. PDFs show a file icon, per §4.2.
+      // Images are their own thumbnail: the stored photograph is already a
+      // small one (`smallerForStorage`). PDFs show a file icon, per §4.2.
       thumbnailRef: actual.startsWith("image/") ? stored.ref : null,
       /* Requirement 47 — see the column's own note. Taken here because this is
          the only moment the bytes are in hand; hashing later would mean
-         reading every file back out of the store. */
-      contentHash: createHash("sha256").update(input.bytes).digest("hex"),
+         reading every file back out of the store. Of what was STORED, so it
+         can be checked against the file later; the same photograph sent twice
+         shrinks to the same bytes, so it still finds a duplicate. */
+      contentHash: createHash("sha256").update(bytes).digest("hex"),
       status: "available",
       uploadedById: ctx.user.id,
     });

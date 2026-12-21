@@ -281,3 +281,13 @@ Access follows the parent record's scope, so anyone who can see the complaint
 can see its photographs and nobody else can. A file the caller may not see and
 a file that does not exist answer identically, or the endpoint becomes a way to
 enumerate customers.
+
+**Photographs live in R2, once each, not in the dumps** (21 Dec 2026). With
+`R2_ATTACHMENTS_BUCKET` set every upload goes to `mahekone-attachments`; the
+`attachments-to-bucket` job moved the ones already in the database, and only
+its `clear` pass deletes, after reading the bucket's copy back. The bucket is
+the only copy, so code that removes a file has nothing behind it.
+`createAttachment` stores a JPG or PNG over 1 MB at 2400 px
+(`lib/store-image.ts`); pass `keepOriginal` where the exact bytes are the point.
+R2's free 10 GB is shared with the backups and the installers: `backup.sh`
+thins the oldest nightlies to stay under 9 GB.

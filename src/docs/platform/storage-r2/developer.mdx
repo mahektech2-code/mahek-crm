@@ -38,7 +38,7 @@ The region is the literal word `auto`, and `R2_ENDPOINT` carries the account id 
 
 ### Reading falls back; removing removes from both
 
-`s3Storage.read` asks the bucket and, on anything but success, reads `attachment_bytes` — so everything uploaded before the switch keeps opening. `s3Storage.remove` deletes from the bucket (a 404 counts as success) and then from `attachment_bytes`. Nothing migrates bytes between backends; `attachments.stored_ref` is the key in whichever store it was written to (`attachments/<id>`).
+`s3Storage.read` asks the bucket and, on anything but success, reads `attachment_bytes` — so everything uploaded before the switch keeps opening. `s3Storage.remove` deletes from the bucket (a 404 counts as success) and then from `attachment_bytes`. `moveAttachments` (`src/lib/services/attachment-move.ts`, job `attachments-to-bucket`) copies database files across and reads each one back; only its separate `clear` pass deletes, and only rows whose bytes the bucket is proven to hold. `attachments.stored_ref` is the key in whichever store it was written to (`attachments/<id>`).
 
 `attachment_bytes` is created by `drizzle/0011_attachment_bytes.sql` and is **not declared in `schema.ts`**: three columns, `ref` (primary key), `bytes` (`bytea`) and `created_at`. It is a separate table so that listing attachments never drags bytes through the pool.
 
@@ -50,7 +50,7 @@ The region is the literal word `auto`, and `R2_ENDPOINT` carries the account id 
   stored_ref: "Key in the store it was written to. Empty on a failed upload.",
   content_type: "The SNIFFED type, never the browser's claim.",
   thumbnail_ref: "Images are their own thumbnail; null for PDFs.",
-  content_hash: "SHA-256 of the bytes, taken at upload.",
+  content_hash: "SHA-256 of the stored bytes, taken at upload.",
   status: "uploading · available · failed · removed.",
   removed_at: "When it was removed or swept.",
 }} />
@@ -162,7 +162,7 @@ Both delete bytes before updating the row, so a crash leaves a live row over mis
 |---|---|---|
 | `npm run test` | `src/lib/s3-signing.test.ts` | SigV4 against AWS's published vectors |
 | `npm run test` | `src/lib/storage-s3.test.ts` | The S3 backend's requests, region and bucket rules |
-| `npm run test:integration` | `src/lib/storage-fallback.test.ts` | Reading a pre-switch file from Postgres; refusing the backup bucket |
+| `npm run test:integration` | `src/lib/storage-fallback.test.ts` | Reading a pre-switch file from Postgres; refusing the backup bucket; what the move may and may not delete |
 | `npm run test:integration` | `src/lib/activity-location.test.ts` | The selfie sweep: window from arrival, row and references kept |
 | `npm run test:integration` | `src/lib/expense-attachments.test.ts` | Travel and expense evidence binds and reads under the right rules |
 
@@ -190,6 +190,5 @@ The backup bucket's lifecycle rules delete old objects.
 | `removeAttachment` nulls `parent_id`, and `sweepOrphans` selects `parent_id is null` regardless of status — so a removed file's bytes are deleted after the orphan window, contrary to "the bytes go only when retention says so" | `attachment-service.ts` `removeAttachment`, `sweepOrphans` |
 | `attachments.retentionDays` is never read | `src/lib/config/registry.ts` |
 | `canRead` returns false for any status other than `available`, so the route's 410 "This file has been deleted" branch is unreachable — a swept selfie answers 404 | `attachment-service.ts` `canRead`; `src/app/api/attachments/[id]/route.ts` |
-| The comment above `fileStorage` still describes a Vercel Blob backend and says reads of old files "fail loudly"; the code has no Blob backend and falls back to Postgres | `src/lib/storage.ts` |
 | AGENTS.md says `BLOB_READ_WRITE_TOKEN` switches the backend; nothing reads it | `AGENTS.md`; `src/lib/storage.ts` |
 | `attachment_bytes` exists only in SQL, not in `schema.ts` | `drizzle/0011_attachment_bytes.sql` |

@@ -95,6 +95,7 @@ export async function POST(request: Request) {
     bytes: new Uint8Array(await file.arrayBuffer()),
     declaredType: file.type,
     maxSizeMb: PUBLISH_MAX_MB,
+    keepOriginal: true,
   });
   if (!created.ok) {
     return NextResponse.json({ ok: false, error: created.error }, { status: 400 });

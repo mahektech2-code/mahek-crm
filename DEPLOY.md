@@ -242,9 +242,9 @@ Two, doing different jobs.
 
 | Kind | When (IST) | Droplet keeps | R2 keeps |
 |---|---|---|---|
-| nightly | 02:15 | the newest dump only, of either kind | `daily/`, 30 days |
-| daytime | 20:15 | (same) | `intraday/`, 7 days |
-| first nightly of the month | 02:15 on the 2nd | — | `monthly/`, ~13 months |
+| nightly | 02:15 | the newest dump only, of either kind | `daily/`, up to 30 days, fewer when space is short |
+| daytime | 20:15 | (same) | `intraday/`, the newest 3 (7 days until 23 Jan 2027) |
+| first nightly of the month | 02:15 on the 2nd | — | `monthly/`, the newest 3 (~13 months until 23 Jan 2027) |
 | verify | Monday 04:00 | restores the newest dump into a scratch database, compares it with the live one, drops it | — |
 
 Every OTHER database on the server — today `mahek_website`, the public site's
@@ -259,6 +259,29 @@ of their neighbours), and a mistake noticed after a month still has a monthly
 copy to go back to. There is deliberately no dump in the working day: on this
 box one stalls every screen while it runs, and the 14:15 one landed in the
 busiest hours.
+
+**Staying inside R2's free 10 GB.** The backups, the photographs
+(`mahekone-attachments`) and the app installers (`mahekone-downloads`) share
+one allowance. From 23 Jan 2027, when the last dumps that carry photographs
+have aged out, `backup.sh` keeps all three together under 9 GB by deleting the
+oldest nightlies first. The newest 7 nightlies, one for each of 5 weeks, 3
+daytime and 3 monthly copies are never deleted for space; over the limit with
+only those left, it says so in `backup.log`. See what it would do, touching
+nothing: pipe `bytes<TAB>folder/name` lines into
+`backup.sh --plan-prune <today> 9000000000 <bytes in the other buckets>`.
+
+**Photographs are not in the dump once `R2_ATTACHMENTS_BUCKET` is set.** They
+are in that bucket, once each. A restore on a new server needs the same
+variable, or every file answers "could not be read". Moving the ones already
+in the database, by hand and once:
+
+```bash
+# on the droplet; repeat with &after=<name> while the answer says MORE
+curl -H "Authorization: Bearer $CRON_SECRET" "https://$DOMAIN/api/sheets/sync?mode=attachments-to-bucket"
+# then a backup, and only then the pass that deletes what the bucket is proven to hold
+bash backup.sh
+curl -H "Authorization: Bearer $CRON_SECRET" "https://$DOMAIN/api/sheets/sync?mode=attachments-to-bucket&clear=1"
+```
 
 Install the schedule (re-run after changing `backup.sh`; it replaces its own
 lines and leaves everything else in the crontab alone):
@@ -294,7 +317,9 @@ grace 1 hour, email to two people — and set its ping URL as
 `BACKUP_HEALTHCHECK_URL` in `.env`. It emails when a run fails AND when no
 run arrives at all; the second is the one a log file can never report.
 
-**3. Lock the bucket, so the droplet cannot delete its own backups.** The R2
+**3. Lock the bucket, so the droplet cannot delete its own backups.** (Not
+set. Locks for the ages below would refuse the space rule above, so shorten
+`daily/` to 7 days and `intraday/` to 1 if they are ever added.) The R2
 token in `.env` can delete — `backup.sh` prunes with it — so anybody who gets
 onto the box could otherwise wipe the database and every backup of it in one
 sitting. In Cloudflare: R2 → `mahekone-backups` → Settings → **Bucket lock
