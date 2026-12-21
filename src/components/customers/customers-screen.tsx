@@ -25,6 +25,7 @@ import {
   cx,
 } from "@/components/ui/primitives";
 import { useRestoreSort, rememberSort } from "@/components/ui/use-remembered-sort";
+import { withoutUntouched } from "@/lib/customer-edit-changes";
 import { parseSort, nextSort, formatSort } from "@/lib/sort-param";
 import {
   ConfirmDialog,
@@ -2391,6 +2392,9 @@ function CustomerFormBody({
     amReasonCode: amReasons[0] ?? "",
   });
 
+  /* The form as it opened, which is what "changed" is measured against. */
+  const [opened] = React.useState(values);
+
   /*
    * Whether the sales manager field has been answered — by the person who
    * opened this form, or by a suggestion filled in for them. Once true, a
@@ -2532,7 +2536,8 @@ function CustomerFormBody({
               setPlaceError(null);
               setBusy(true);
               try {
-                await onSubmit({ ...values, ...changes, ...placePart });
+                /* An edit sends only what was changed; a new record sends the lot. */
+                await onSubmit({ ...(isNew ? values : withoutUntouched(opened, values)), ...changes, ...placePart });
               } finally {
                 setBusy(false);
               }

@@ -243,6 +243,14 @@ into 15.
 the dashboard and the same number on its own screen come from the same
 function, so they cannot drift apart.
 
+**A field nobody touched keeps its value.** An update writes only what it was
+given: the edit form sends the boxes somebody changed, and a CSV re-import
+reads a blank cell or a missing column as "not stated". A box cleared on the
+edit form is a change and is erased; a filled cell that cannot be read skips
+its row rather than becoming a default. A `.default()` on a create schema must
+never reach an update, because `.partial()` does not remove it. Nobody types a
+buying cycle, on any screen or in any file.
+
 **Outstanding is derived, never typed.** `recomputeOutstanding()` rebuilds it
 from bills after anything that touches a bill or a payment.
 
