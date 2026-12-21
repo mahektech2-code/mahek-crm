@@ -62,18 +62,24 @@ export async function sarvamSpeechToText({
 }): Promise<SarvamOutcome> {
   const form = new FormData();
   /*
+   * THE BARE TYPE, NEVER THE BROWSER'S WHOLE LABEL. A recorder calls its file
+   * `audio/webm;codecs=opus`, and Sarvam accepts `audio/webm` while refusing
+   * that with a 400 — so every web dictation fell through to OpenAI, silently.
+   */
+  const type = mediaType.split(";")[0].trim().toLowerCase();
+  /*
    * The extension has to look like the container or the service rejects the
    * part before it reads a byte — this is the one place a media type IS load
    * bearing, unlike an uploaded file where the bytes are the authority.
    */
-  const extension = mediaType.includes("mp4")
+  const extension = type.includes("mp4")
     ? "mp4"
-    : mediaType.includes("ogg")
+    : type.includes("ogg")
       ? "ogg"
-      : mediaType.includes("wav")
+      : type.includes("wav")
         ? "wav"
         : "webm";
-  form.append("file", new Blob([audio as BlobPart], { type: mediaType }), `speech.${extension}`);
+  form.append("file", new Blob([audio as BlobPart], { type }), `speech.${extension}`);
   form.append("model", model);
   form.append("mode", mode);
 
