@@ -313,6 +313,7 @@ function factsOf(lead: LeadRow) {
     hasOrder: lead.hasOrder,
     sampleAwaitingDispatch: lead.sampleAwaitingDispatch,
     verified: lead.verified,
+    submitHeld: lead.submitHeld,
     qualificationReview: lead.qualificationReview,
     qualificationComplete: lead.qualificationReady,
   };

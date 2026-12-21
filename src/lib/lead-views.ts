@@ -352,20 +352,18 @@ export const LEAD_TILES: readonly LeadTile[] = [
   },
   {
     id: "sample",
-    label: "In sample",
-    /* Every rung drawn as Sample / trial, the older sample_received included. */
-    hint: "Sample asked for, sent or with the customer, waiting for feedback.",
+    label: "Samples",
+    /* Leads with a sample, which is something done to a lead and not a stage. */
+    hint: "Sample asked for, sent or with the customer.",
     tone: "warn",
-    params: { stage: stageParam("sample_trial") },
+    params: { view: "samples" },
   },
   {
     id: "negotiation",
     label: "Negotiations",
-    /* Every rung drawn as Negotiation — the commercial discussion and the
-       distributor rungs too, which the record draws under the same word. */
-    hint: "Talking price and terms.",
+    hint: "Leads with a negotiation recorded.",
     tone: "brand",
-    params: { stage: stageParam("negotiation") },
+    params: { view: "negotiations" },
   },
   {
     id: "expected",

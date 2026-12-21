@@ -182,6 +182,8 @@ export const SYNC_ENTITY_TYPES = [
   "lead_negotiation",
   /** A Prospect asked to order now. A mark only; verification still applies. */
   "lead_fast_order",
+  /** A held or returned Prospect sent to the manager for verification. */
+  "lead_submit",
   /**
    * Sample / Trial, Step 1: "Sample requested?" answered No. It starts no sample;
    * it is a dated line on the lead's history that the office has to be able to

@@ -61,6 +61,7 @@ import { MigrateDistributor } from "./migrate-distributor";
 import { LeadPriorityControl } from "./lead-priority";
 import { HandoverPanel } from "./handover-panel";
 import { ConfirmFigures } from "./confirm-figures";
+import { EditFigures, SubmitForVerification } from "./submit-verification";
 import { FastOrderCard, QualifiedActions } from "./qualified-actions";
 import { ConversionCard } from "./conversion-card";
 import { ValidateGst } from "./validate-gst";
@@ -577,6 +578,8 @@ export function LeadRecordScreen({
     converted: Boolean(record.convertedAt),
     deskRequest: desk?.requestState === "awaiting" || desk?.requestState === "followup",
     hasOrder: record.countingOrderCount > 0,
+    submitHeld: record.submitHeld,
+    returned: Boolean(record.returnedAt),
   };
   const flowStep = record.salesType === "distributor" ? null : flowStepOf(flowFacts);
   const deskCalls = callLead
@@ -866,6 +869,14 @@ export function LeadRecordScreen({
       {record.lostReason ? (
         <Banner tone="danger" title="Lost" body={record.lostReason} fact />
       ) : null}
+      {isShortFunnel(record.salesType) && record.stage === "prospect" && !record.verifiedAt && (record.submitHeld || record.returnedAt) ? (
+        <SubmitForVerification
+          customerId={record.customerId}
+          returned={Boolean(record.returnedAt)}
+          returnNote={record.returnNote}
+          canWork={canWork}
+        />
+      ) : null}
 
       {/* ------------------------------------------------- body + rail */}
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -900,7 +911,24 @@ export function LeadRecordScreen({
               <Card
                 title="Opportunity"
                 action={
-                  closed ? null : <ConfirmFigures customerId={record.customerId} canWork={canWork} stale={figuresStale} />
+                  closed ? null : (
+                    <div className="flex flex-wrap gap-2">
+                      {isShortFunnel(record.salesType) ? (
+                        <EditFigures
+                          figures={{
+                            customerId: record.customerId,
+                            monthlyLitres: record.monthlyLitres,
+                            potentialPaise: record.potentialPaise,
+                            requiredProductId: record.requiredProductId,
+                            requiredProductName: record.requiredProductName,
+                            competitor: record.competitor,
+                          }}
+                          canWork={canWork}
+                        />
+                      ) : null}
+                      <ConfirmFigures customerId={record.customerId} canWork={canWork} stale={figuresStale} />
+                    </div>
+                  )
                 }
               >
                 <CardGrid min={150} gap="gap-x-5 gap-y-4">

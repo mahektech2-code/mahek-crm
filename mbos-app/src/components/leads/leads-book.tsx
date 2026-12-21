@@ -646,7 +646,8 @@ export function LeadsBook({
       setTotal(page.total);
       setHasMore(page.hasMore);
       setMoreFailed(false);
-      setRungs(g);
+      /* Sample and negotiation are not stages to pick between inside Qualified. */
+      setRungs(g.filter((r) => !['sample_trial', 'sample_received', 'sample_review', 'negotiation'].includes(r.rung)));
       setCfg(t);
       setCapCfg(c);
       setSources(srcs);
@@ -1059,7 +1060,9 @@ export function LeadsBook({
     <View style={{ paddingHorizontal: 14, paddingTop: 14, gap: 10 }}>
       {frame ? null : searchRow}
       <ChipRow
-        chips={LEAD_VIEWS}
+        /* Only a distributor lead stands at Negotiation, so the chip is drawn
+           only where there is one. */
+        chips={LEAD_VIEWS.filter((v) => v.value !== 'negotiation' || view === 'negotiation' || (viewCounts?.negotiation ?? 0) > 0)}
         value={view}
         counts={viewCounts}
         onChange={(v) => {

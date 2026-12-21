@@ -2,6 +2,7 @@ import { all, newId, one, run } from '../db';
 import { getConfig } from './config';
 import { getLead, notesOf, visitsHere, type Lead, type LeadResult } from './leads';
 import { updateAndQueue } from './write';
+import { enqueue } from '../sync/queue';
 import { isoDate, plural } from '../lib/format';
 import { legacyStageFor, stageOf, wireFunnelStage, wireNotes } from '../lib/wire';
 import type { FieldCheck } from '../engines/field-check';
@@ -9,6 +10,7 @@ import { gateAsRun } from '../engines/leads';
 import {
   gateForNext,
   gateTo,
+  isShortFunnel,
   labelOf,
   mustDecideSuspect,
   ORDER_BLOCKERS,
@@ -890,9 +892,11 @@ export async function decideSuspect(
       stage: legacyStageFor(stage, salesType),
       stageSince: today,
       lastActivityDate: today,
+      ...(decision.prospect && isShortFunnel(salesType) ? { submitHeld: 1, submittedAt: null, returnedAt: null } : {}),
     },
     payloadExtras: {
       stage: wireFunnelStage(stage),
+      holdForSubmit: decision.prospect && isShortFunnel(salesType) ? true : undefined,
       /* `handleLeadUpdate` refuses a loss with no reason, and rightly — the
          code is what gets counted and the sentence is what gets read, so both
          travel. */
@@ -948,6 +952,8 @@ export async function advanceStage(
   const said = args?.note?.trim();
   if (said) notes.push({ at: Date.now(), text: stageLabel(to) + ' — ' + said });
 
+  /* A shop Prospect waits here until Submit for Verification is pressed. */
+  const held = to === 'prospect' && isShortFunnel(salesType);
   await updateAndQueue({
     table: 'leads',
     entityType: 'lead',
@@ -958,10 +964,12 @@ export async function advanceStage(
       stageSince: today,
       notes,
       lastActivityDate: today,
+      ...(held ? { submitHeld: 1, submittedAt: null, returnedAt: null } : {}),
     },
     payloadExtras: {
       stage: wireFunnelStage(to),
       notes: wireNotes(notes),
+      holdForSubmit: held ? true : undefined,
     },
   });
 
@@ -1348,4 +1356,33 @@ export async function distributorCandidates(query: string): Promise<{ id: string
       ORDER BY c.name LIMIT 30`,
     [q, q, q],
   );
+}
+
+/**
+ * Send a held or returned Prospect to the manager. Queued like every other
+ * write, so it works with no signal; the office routes it and tells them.
+ */
+export async function submitForVerification(id: string): Promise<LeadResult<null>> {
+  const lead = await getLead(id);
+  if (!lead) return { ok: false, message: 'That lead is no longer on this phone.' };
+  const now = Date.now();
+  await enqueue({
+    entityType: 'lead_submit',
+    entityId: newId('lsub'),
+    op: 'create',
+    /* Behind the conversion or the corrections that are still on their way. */
+    dependsOn: [id],
+    payload: { customerId: id },
+  });
+  await run('UPDATE leads SET submitHeld = 0, submittedAt = ?, returnedAt = NULL, lastActivityDate = ? WHERE id = ?', [
+    now,
+    isoDate(new Date()),
+    id,
+  ]);
+  await addEvent({
+    leadId: id,
+    kind: 'stage',
+    summary: lead.returnedAt ? 'Resubmitted for Verification' : 'Submitted for Verification',
+  });
+  return ok;
 }

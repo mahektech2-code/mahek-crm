@@ -219,6 +219,7 @@ type RowExtra = {
   contact: string | null;
   verified: boolean;
   desk: boolean;
+  submitHeld: boolean;
 };
 
 /** The three columns a list row needs that `LeadRow` does not carry, for the ids on ONE page. */
@@ -228,7 +229,8 @@ async function rowExtras(ids: string[]): Promise<Map<string, RowExtra>> {
     select c.id, c.lead_next_action as "nextAction", na.name as "nextActionOwner",
            c.contact_person as contact,
            (c.lead_verified_at is not null) as verified,
-           (c.prospect_request_state in ('awaiting', 'followup')) as desk
+           (c.prospect_request_state in ('awaiting', 'followup')) as desk,
+           (c.lead_submit_held_at is not null and c.lead_verified_at is null) as "submitHeld"
       from customers c
       left join users na on na.id = c.lead_next_action_owner_id
      where c.id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
@@ -259,6 +261,7 @@ function focusLabel(r: PageRow, extra: RowExtra | undefined): string | undefined
     hasOrder: r.hasOrder,
     sampleState: null,
     verified: extra?.verified,
+    submitHeld: extra?.submitHeld,
   }).label;
 }
 
@@ -862,6 +865,7 @@ function gateUi({ record, caps, deskRequest, mustDecide, freshDays, steps }: Gat
     case "contacted":
     case "prospect": {
       if (!record.verifiedAt) {
+        if (record.submitHeld) return { kind: "awaitingVerification", label: "Not yet submitted for verification" };
         return caps.canVerify
           ? { kind: "verify", label: engine.label }
           : { kind: "awaitingVerification", label: "Awaiting manager verification" };

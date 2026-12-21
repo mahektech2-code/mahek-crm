@@ -1257,6 +1257,8 @@ export async function convertLeadToProspect(
       to: "prospect",
       reasonCode: p.reasonCode || undefined,
       note: p.note,
+      /* Held until Submit for Verification is pressed; see `lead-submit-service`. */
+      holdForSubmit: true,
       /* THE NEXT STEP IS THE SALES MANAGER'S VERIFICATION, not the Telecaller's
          qualification: Qualification does not open until a manager has verified
          this Prospect. The owner of the lead is untouched. */
@@ -1296,32 +1298,8 @@ export async function convertLeadToProspect(
       afterState: { leadStage: "prospect", reason: p.reasonCode, nextStep: nextStepWords(answers) },
     });
 
-    /* The manager is told, because verification is now theirs to do and the
-       first they would otherwise know is a lead going overdue against their name. */
-    {
-      const href = `/crm/leads/${p.customerId}/review`;
-      await notifyEvent("leads.prospect.created", {
-        message: {
-          title: `${lead.name} is ready to verify`,
-          body: `${ctx.user.name} created a Prospect from ${lead.name}. It is Qualified once the Sales Manager approves it.`,
-          kind: "info",
-          href,
-        },
-        to: {
-          verifier: managerId !== ctx.user.id && {
-            userId: managerId,
-            title: `${lead.name} is ready to verify`,
-            body: `${ctx.user.name} created a Prospect from ${lead.name}. It is Qualified once you approve it.`,
-            kind: "info",
-            href,
-          },
-        },
-        actorId: ctx.user.id,
-      }).catch(() => {});
-    }
-
     refresh(p.customerId);
-    return ok({ promoted: true }, "Prospect created. Waiting for Sales Manager verification.");
+    return ok({ promoted: true }, "Prospect created. Check the answers, then press Submit for Verification.");
   } catch (e) {
     return fromThrown(e);
   }

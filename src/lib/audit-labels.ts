@@ -1020,6 +1020,7 @@ const DESCRIBE: Record<string, Describer> = {
     says: ["called the lead", c.subject(), ...(str(c.a.outcome) ? [`— ${words(str(c.a.outcome)!)}`] : [])],
     changes: false,
   }),
+  "lead.submitForVerification": (c) => ({ says: ["submitted", c.subject(), "for verification"], note: null, changes: false }),
   "lead.callingDesk.convertToProspect": (c) => ({ says: ["made", c.subject(), "a prospect"], note: words(str(c.a.reason) ?? "") || null, changes: false }),
   "lead.communication": (c) => ({ says: ["sent", c.subject(), str(c.a.actionCode) ? `a ${words(str(c.a.actionCode)!)}` : "something"], changes: false }),
   "lead.followup.request": (c) => ({ says: ["started a follow-up for", c.subject(), "— WhatsApp opened, not marked sent"], changes: false }),

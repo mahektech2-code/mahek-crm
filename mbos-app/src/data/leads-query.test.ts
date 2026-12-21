@@ -79,10 +79,8 @@ test('a chip catches the funnel rung AND the six-word column under it', () => {
     { id: 'elsewhere', funnelStage: 'negotiation', salesType: 'direct', stage: 'Negotiation' },
   ]);
 
-  /* One ladder: the legacy "Qualified" is Qualification, and Sample received
-     & review is a step of Sample / trial. Both still reach a chip. */
-  assert.deepEqual(ids(db, leadBookQuery({ view: 'qualification', today: TODAY })), ['legacy']);
-  assert.deepEqual(ids(db, leadBookQuery({ view: 'sample_trial', today: TODAY })), ['reviewing']);
+  /* Sample and negotiation are not stages: all three answer to Qualification. */
+  assert.deepEqual(ids(db, leadBookQuery({ view: 'qualification', today: TODAY })).sort(), ['elsewhere', 'legacy', 'reviewing']);
 });
 
 test('All is the archive flag and nothing else, so nothing can hide from it', () => {
@@ -120,11 +118,11 @@ test('a rung narrows the band it was picked under', () => {
     { id: 'old-received', funnelStage: 'sample_received', salesType: 'direct' },
   ]);
   assert.deepEqual(
-    ids(db, leadBookQuery({ view: 'sample_trial', rung: 'sample_trial', today: TODAY })),
+    ids(db, leadBookQuery({ view: 'qualification', rung: 'sample_trial', today: TODAY })),
     ['trial'],
   );
   assert.deepEqual(
-    ids(db, leadBookQuery({ view: 'sample_trial', rung: 'sample_review', today: TODAY })).sort(),
+    ids(db, leadBookQuery({ view: 'qualification', rung: 'sample_review', today: TODAY })).sort(),
     ['old-received', 'review'],
   );
   assert.deepEqual(
@@ -142,11 +140,12 @@ test('the rung chips count the whole band, never the rung already picked', () =>
     /* A lead with no rung contributes nothing: its rung IS the chip above. */
     { id: 'legacy', funnelStage: null, stage: 'Qualified' },
   ]);
-  const q = rungCountsQuery({ view: 'sample_trial', rung: 'sample_trial', today: TODAY })!;
+  const q = rungCountsQuery({ view: 'qualification', rung: 'sample_trial', today: TODAY })!;
   const counts = (db.prepare(q.sql).all(...q.params) as { rung: string; count: number }[]).map(
     (r) => ({ rung: r.rung, count: r.count }),
   );
-  /* Two chips: the older sample_received counts under Sample received & review. */
+  /* The older sample_received counts under Sample received & review. The
+     legacy row carries no rung, so it adds nothing. */
   assert.deepEqual(counts, [
     { rung: 'sample_trial', count: 2 },
     { rung: 'sample_review', count: 1 },
@@ -226,7 +225,7 @@ test('the search runs in SQLite and stacks with both chip rows', () => {
     { id: 'Shah Traders', funnelStage: 'negotiation', salesType: 'direct', nextActionDate: '2026-09-10' },
   ]);
   assert.deepEqual(
-    ids(db, leadBookQuery({ view: 'negotiation', when: 'overdue', today: TODAY }, 'Patil')),
+    ids(db, leadBookQuery({ view: 'qualification', when: 'overdue', today: TODAY }, 'Patil')),
     ['Patil Hardware'],
   );
 });

@@ -31,7 +31,8 @@ import {
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { getConfig, invalidateConfig, seedConfig, updateSetting } from "@/lib/config/store";
-import { convertLeadToProspect } from "@/lib/actions/lead-calling-desk";
+import { convertLeadToProspect as convertOnly } from "@/lib/actions/lead-calling-desk";
+import { submitForVerification } from "@/lib/actions/lead-submit";
 import { advanceLeadStage } from "@/lib/actions/leads";
 import { QUAL_NEXT } from "@/lib/qualification-next";
 import { notifications } from "@/db/schema";
@@ -44,7 +45,16 @@ import {
 } from "@/lib/services/qualification-approver";
 import { CRM_EVENT } from "@/lib/timeline";
 import { testPhone } from "@/lib/test-phone";
-import { addDays, today } from "@/lib/format";
+import { addDays, today } from "@/lib/format";
+/* Converting holds the Prospect with its owner; Submit for Verification is what
+   routes it, so this file presses both and goes on testing the routing. */
+async function convertLeadToProspect(input: Parameters<typeof convertOnly>[0]) {
+  const made = await convertOnly(input);
+  if (!made.ok || !made.data.promoted) return made;
+  const sent = await submitForVerification(input.customerId);
+  return sent.ok ? made : sent;
+}
+
 
 /* A next-step day a little ahead. The server refuses a next step dated before the real today, so a literal date
    here goes stale the day the calendar passes it — it is relative to today instead. */

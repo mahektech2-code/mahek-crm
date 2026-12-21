@@ -32,6 +32,9 @@ export type FlowFacts = {
   /** A Calling desk request is waiting on the manager. */
   deskRequest?: boolean;
   hasOrder?: boolean;
+  /** A Prospect still with its owner: not submitted, or sent back. */
+  submitHeld?: boolean;
+  returned?: boolean;
 };
 
 /** The step the lead is standing on, or null for On hold and Lost. */
@@ -44,7 +47,7 @@ export function flowStepOf(f: FlowFacts): FlowKey | null {
     case "suspect":
       return f.deskRequest ? "verification" : "suspect";
     case "prospect":
-      return f.verified ? "qualified" : "verification";
+      return f.verified ? "qualified" : f.submitHeld || f.returned ? "prospect" : "verification";
     case "first_order":
     case "delivery":
     case "payment":
@@ -63,5 +66,6 @@ export function flowLabelOf(f: FlowFacts): string | null {
   const step = flowStepOf(f);
   if (!step) return null;
   if (step === "verification") return "Pending Verification";
+  if (step === "prospect" && f.returned) return "Returned";
   return FLOW_STEPS.find((s) => s.key === step)!.label;
 }

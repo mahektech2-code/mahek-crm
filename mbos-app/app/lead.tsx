@@ -52,6 +52,7 @@ import {
   setNextAction,
   setSalesType,
   shopPhoto,
+  submitForVerification,
   type LeadEvent,
   type LeadFunnelView,
 } from '../src/data/lead-funnel';
@@ -497,12 +498,13 @@ export default function LeadRecord() {
   /* A shop lead is Qualified by the manager's verification: no checklist, and a
      first order can be taken straight away. */
   const shopLead = isShortFunnel(salesType);
-  const sentBack = returnedNote(checks, events);
+  const sentBack = returnedNote(checks, lead.submittedAt);
   /* Null for a distributor, a lost lead and a parked one: those keep their own cards. */
   const flow = flowForLead(lead, stage, { orderOpen: activity.orderOpen, returnedNote: sentBack });
   /* Sample, negotiation and order are things done to a Qualified lead, not stages. */
   const qualified = flow?.phase === 'qualified' || flow?.phase === 'ordered';
-  const canVerify = Boolean(me && me.role !== 'associate');
+  /* Nothing to verify while it is still with its owner. */
+  const canVerify = Boolean(me && me.role !== 'associate') && !lead.submitHeld;
   const fastAsked = events.some((e) => e.summary.startsWith('Direct order request'));
   const alert = cfg ? leadAlert(lead, today, cfg) : null;
   const ladder = ladderFor(salesType);
@@ -774,6 +776,13 @@ export default function LeadRecord() {
           canVerify={canVerify}
           fastAsked={fastAsked}
           canFastOrder={stage === 'prospect'}
+          onSubmit={() => {
+            void submitForVerification(lead.id).then((done) => {
+              if (!done.ok) return notify(done.message, 'warn');
+              load();
+              notify('Saved. It goes to your Sales Manager to verify.');
+            });
+          }}
           onAnswer={() => router.push(`/lead-prospect?id=${lead.id}&from=lead`)}
           onVerify={() => router.push(`/lead-verify?id=${lead.id}&from=lead`)}
           onFastOrder={() => {

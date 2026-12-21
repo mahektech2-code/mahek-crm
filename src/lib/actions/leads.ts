@@ -74,6 +74,7 @@ import {
   recordReviewVoid,
   settleQualificationState,
 } from "@/lib/services/lead-qualification-flow-service";
+import { markProspectReturned } from "@/lib/services/lead-submit-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "@/lib/lead-review-void";
 import { readReadiness, type ReadinessChoice } from "@/lib/verification-readiness";
 import { moveOnReadiness } from "@/lib/services/lead-readiness-move-service";
@@ -233,6 +234,8 @@ const advanceSchema = z.object({
         .regex(/^\d{4}-\d{2}-\d{2}$/, "Give the day it should come back as a date."),
     })
     .optional(),
+  /** Web conversions set it: the new Prospect waits for Submit for Verification. */
+  holdForSubmit: z.boolean().optional(),
 });
 
 /**
@@ -272,6 +275,7 @@ export async function advanceLeadStage(input: {
    * is exactly this: a field added to one and not the other.
    */
   hold?: { reason?: string; resumeDate: string };
+  holdForSubmit?: boolean;
 }): Promise<Result<{ stage: LeadStage; promoted: boolean }>> {
   try {
     const parsed = advanceSchema.safeParse(input);
@@ -438,6 +442,7 @@ export async function advanceLeadStage(input: {
            saved and a reason that failed a moment later would leave a lead
            stopped with nothing saying why. */
         hold: p.hold ?? null,
+        holdForSubmit: p.holdForSubmit,
         day: await today(),
       },
     );
@@ -447,7 +452,9 @@ export async function advanceLeadStage(input: {
       { stage: to, promoted: result.promoted },
       result.promoted
         ? `${lead.name} is on the book — they are a customer from today.`
-        : `Moved to ${stageLabel(to)}.`,
+        : result.held
+          ? "Now a Prospect. Press Submit for Verification to send it to the manager."
+          : `Moved to ${stageLabel(to)}.`,
     );
   } catch (e) {
     return fromThrown(e);
@@ -775,6 +782,7 @@ export async function bulkAdvanceLeadStage(input: {
         to: input.to,
         reasonCode: input.reasonCode,
         note: input.note,
+        holdForSubmit: true,
         ...(parking ? { hold: input.hold, nextAction } : {}),
       });
       if (result.ok) {
@@ -1304,6 +1312,7 @@ export async function decideSuspect(
       to: d.prospect ? "prospect" : "lost",
       reasonCode: d.reasonCode,
       note: d.note,
+      holdForSubmit: true,
     });
     if (!moved.ok) return moved;
 
@@ -1612,6 +1621,8 @@ export async function recordLeadValidationCall(
      * of a manager's words end up in a column nobody reads.
      */
     followUpNote?: string;
+    /** The manager's Return for Correction, as against a call that reached nobody. */
+    returnForCorrection?: boolean;
     /**
      * THE CALL IS MADE FOR THE SALES MANAGER'S REVIEW, so recording it decides
      * nothing: no verification, no promotion, no Qualification opened. She checks
@@ -1662,6 +1673,7 @@ export async function recordLeadValidationCall(
         outcome: z.enum(["verified", "follow_up", "not_qualified"]),
         followUpNote: z.string().trim().max(2000).optional(),
         forReview: z.boolean().optional(),
+        returnForCorrection: z.boolean().optional(),
         lostReasonCode: z.string().trim().max(80).optional(),
         /**
          * §8 — WHAT THE CALL ACTUALLY FOUND, and it is a second question from
@@ -2020,6 +2032,8 @@ export async function recordLeadValidationCall(
         updatedAt: new Date(),
       };
       if (c.outcome === "verified" && !c.forReview) {
+        set.leadSubmitHeldAt = null;
+        set.leadReturnedAt = null;
         set.leadVerifiedAt = new Date();
         set.leadVerifiedById = ctx.user.id;
       }
@@ -2134,6 +2148,11 @@ export async function recordLeadValidationCall(
         },
       });
     });
+
+    /* A shop Prospect sent back waits for its owner to correct it and resubmit. */
+    if (c.outcome === "follow_up" && c.returnForCorrection) {
+      await markProspectReturned(customerId, c.followUpNote?.trim() || null);
+    }
 
     refresh(customerId);
 

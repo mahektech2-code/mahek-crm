@@ -138,6 +138,8 @@ export type LeadGateActionFacts = {
   sampleState: SampleState | null;
   /** The Sales Manager has verified this lead. Absent reads as not yet. */
   verified?: boolean;
+  /** A shop Prospect its owner has not yet submitted for verification. */
+  submitHeld?: boolean;
 };
 
 const NOTHING: LeadGateAction = {
@@ -221,6 +223,14 @@ export function gateAction(facts: LeadGateActionFacts): LeadGateAction {
      */
     case "contacted":
     case "prospect":
+      if (owesVerification && facts.submitHeld) {
+        return {
+          label: "Submit for Verification",
+          tone: "brand",
+          control: "none",
+          says: "The owner checks the answers and sends the lead to the Sales Manager. Nothing is verified until then.",
+        };
+      }
       if (owesVerification) return VERIFY;
       /* A shop lead already verified but still standing here is the recovery
          case — the automatic move did not happen — and moving it is an ordinary

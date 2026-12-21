@@ -486,7 +486,7 @@ export default function ProspectForm() {
     if (!(await save())) return;
     const moved = await advanceStage(lead.id, 'prospect');
     if (!moved.ok) return notify(moved.message, 'warn');
-    notify('Now a Prospect. Sent to your Sales Manager to verify.');
+    notify('Now a Prospect. Press Submit for Verification.');
     router.replace(`/lead?id=${lead.id}&from=leads`);
   };
 

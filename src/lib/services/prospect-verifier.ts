@@ -130,10 +130,13 @@ export async function verificationStageRefusal(
   opts: { settlesRequest: boolean },
 ): Promise<string | null> {
   const [row] = await db
-    .select({ stage: customers.leadStage, salesType: customers.leadSalesType })
+    .select({ stage: customers.leadStage, salesType: customers.leadSalesType, held: customers.leadSubmitHeldAt })
     .from(customers)
     .where(eq(customers.id, customerId))
     .limit(1);
+  if (row?.stage === "prospect" && row.held && isShortFunnel(row.salesType)) {
+    return "This lead has not been submitted for verification. Its owner has to press Submit for Verification first.";
+  }
   if (!row?.stage || !isShortFunnel(row.salesType) || foldStage(row.stage) !== "suspect") return null;
   if (opts.settlesRequest) {
     const { state } = await requestOf(customerId);

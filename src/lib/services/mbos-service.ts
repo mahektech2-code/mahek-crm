@@ -2205,6 +2205,11 @@ async function openLeads(
            c.lead_next_action_outcome as "nextActionOutcome",
            c.lead_suspect_decided_at as "suspectDecidedAt",
            c.lead_verified_at as "verifiedAt",
+           -- Submit for Verification: held with its owner, when it was last
+           -- sent, and when the manager sent it back.
+           (c.lead_submit_held_at is not null and c.lead_verified_at is null) as "submitHeld",
+           c.lead_submitted_at as "submittedAt",
+           c.lead_returned_at as "returnedAt",
            c.third_party as "thirdParty",
            c.lead_distributor_salesman_id as "distributorSalesmanId",
            ds.name as "distributorSalesmanName",

@@ -446,7 +446,7 @@ export function GateCard({
           <li className="flex items-center gap-2.5 border-t border-divider py-2">
             <span className="h-5 w-5 flex-none rounded-full border border-warn-line bg-warn-soft" />
             <span className="flex-1 text-sm text-ink">The Sales Manager&rsquo;s verification call</span>
-            <span className="text-xs text-muted">Waiting</span>
+            <span className="text-xs text-muted">{record.submitHeld ? "Not submitted" : "Waiting"}</span>
           </li>
         ) : null}
         {done.map((c) => (
@@ -482,7 +482,9 @@ export function GateCard({
             move, and the Prospect gate takes no override. */}
         {awaitingVerification ? (
           <p className="m-0 text-[13px] text-muted">
-            The Sales Manager verifies this Prospect on their call. Nothing moves until then.
+            {record.submitHeld
+              ? "Submit it for Verification first. Nothing moves until the Sales Manager approves it."
+              : "The Sales Manager verifies this Prospect on their call. Nothing moves until then."}
           </p>
         ) : to === "prospect" && convertBlocked === null ? (
           <ConvertButton label="Convert to Prospect…" size="sm" />

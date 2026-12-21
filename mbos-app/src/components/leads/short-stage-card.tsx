@@ -21,6 +21,7 @@ export function ShortStageCard({
   onAnswer,
   onVerify,
   onFastOrder,
+  onSubmit,
 }: {
   flow: ShortFlow;
   managerName: string | null;
@@ -35,6 +36,7 @@ export function ShortStageCard({
   onAnswer: () => void;
   onVerify: () => void;
   onFastOrder: () => void;
+  onSubmit: () => void;
 }) {
   const waiting = flow.phase === 'pending';
   return (
@@ -77,12 +79,25 @@ export function ShortStageCard({
         </View>
       ) : null}
 
-      {flow.phase === 'suspect' || flow.phase === 'returned' ? (
-        <PrimaryButton
-          label={flow.phase === 'suspect' ? 'Convert to Prospect' : 'Correct the answers'}
-          onPress={onAnswer}
-          style={{ marginTop: 12, minHeight: 52, borderRadius: 26 }}
-        />
+      {flow.phase === 'suspect' ? (
+        <PrimaryButton label="Convert to Prospect" onPress={onAnswer} style={{ marginTop: 12, minHeight: 52, borderRadius: 26 }} />
+      ) : null}
+
+      {flow.phase === 'draft' || flow.phase === 'returned' ? (
+        <>
+          <PrimaryButton
+            label={flow.phase === 'draft' ? 'Submit for Verification' : 'Resubmit for Verification'}
+            onPress={onSubmit}
+            style={{ marginTop: 12, minHeight: 52, borderRadius: 26 }}
+          />
+          <PillButton
+            label={flow.phase === 'draft' ? 'Check the answers' : 'Correct the answers'}
+            variant="outline"
+            height={48}
+            onPress={onAnswer}
+            style={{ marginTop: 10 }}
+          />
+        </>
       ) : null}
 
       {canVerify && (flow.phase === 'pending' || flow.phase === 'returned') ? (

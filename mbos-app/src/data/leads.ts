@@ -177,6 +177,10 @@ export type Lead = {
   suspectReasonCode: string | null;
 
   verifiedAt: number | null;
+  /** A shop Prospect not yet submitted for the manager's verification. */
+  submitHeld: number;
+  submittedAt: number | null;
+  returnedAt: number | null;
 
   thirdParty: number;
   distributorCustomerId: string | null;

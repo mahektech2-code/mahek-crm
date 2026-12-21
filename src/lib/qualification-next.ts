@@ -10,6 +10,12 @@
  * Its own pure file so the lead list's SQL can read it without importing the
  * flow service, which sits in an import cycle with the sales service.
  */
+/**
+ * The next action on a shop Prospect its owner has not yet sent to the manager.
+ * Not in `QUAL_NEXT`, because nothing of the manager's may recognise it.
+ */
+export const SUBMIT_NEXT = "Submit for verification";
+
 export const QUAL_NEXT = {
   verify: "Sales Manager verification call",
   complete: "Complete the qualification",

@@ -1028,6 +1028,8 @@ export function LeadsScreen({
                           converted: Boolean(l.convertedAt),
                           deskRequest: Boolean(l.deskRequest),
                           hasOrder: l.hasOrder,
+                          submitHeld: l.submitHeld,
+                          returned: l.returned,
                         })) ?? displayStageLabel(l.stage as LeadStage)}
                       </Pill>
                       {l.deadAt ? (
@@ -1991,6 +1993,7 @@ function factsOf(lead: LeadRow): LeadActionFacts {
     hasOrder: lead.hasOrder,
     sampleAwaitingDispatch: lead.sampleAwaitingDispatch,
     verified: lead.verified,
+    submitHeld: lead.submitHeld,
     qualificationReview: lead.qualificationReview,
     qualificationComplete: lead.qualificationReady,
   };

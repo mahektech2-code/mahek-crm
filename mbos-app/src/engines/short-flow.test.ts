@@ -36,9 +36,16 @@ test('an order the office counts makes the lead a customer', () => {
   assert.equal(flowForLead({ salesType: 'direct', hasOrder: 1 }, 'qualification')?.phase, 'customer');
 });
 
-test('a returned note stands until the answers are saved again', () => {
+test('a converted lead waits for Submit, and a returned one for Resubmit', () => {
+  assert.equal(shortFlow({ ...base, stage: 'prospect', submitHeld: true })?.phase, 'draft');
+  assert.equal(shortFlow({ ...base, stage: 'prospect', submitHeld: true, returned: true })?.phase, 'returned');
+  assert.equal(shortFlow({ ...base, stage: 'prospect', submitHeld: true, verifiedAt: 1 })?.phase, 'qualified');
+  assert.equal(shortFlow({ ...base, salesType: 'distributor', stage: 'prospect', submitHeld: true }), null);
+});
+
+test('a returned note stands until the lead is resubmitted', () => {
   const calls = [{ calledAt: 10, verdict: 'pending', verdictReason: 'Wrong brand' }];
-  assert.equal(returnedNote(calls, []), 'Wrong brand');
-  assert.equal(returnedNote(calls, [{ kind: 'prospect_form', occurredAt: 11 }]), null);
-  assert.equal(returnedNote([...calls, { calledAt: 12, verdict: 'confirmed', verdictReason: null }], []), null);
+  assert.equal(returnedNote(calls, null), 'Wrong brand');
+  assert.equal(returnedNote(calls, 11), null);
+  assert.equal(returnedNote([...calls, { calledAt: 12, verdict: 'confirmed', verdictReason: null }], null), null);
 });

@@ -70,6 +70,7 @@ import { latestReopen } from "../services/lead-reopen-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "../lead-review-void";
 import { convertLeadOnSecondOrder } from "../services/lead-conversion-service";
 import { moveLeadForSample } from "../services/sample-stage";
+import { markProspectReturned, submitProspect } from "../services/lead-submit-service";
 import { canDecideProspect, prospectVerificationRefusal, verificationStageRefusal } from "../services/prospect-verifier";
 import { closeSampleTasks, openSampleReviewTaskIds } from "../mbos-jobs";
 import { orderCountsSql } from "../order-status";
@@ -1065,6 +1066,7 @@ async function dispatchItem(
       return handleLeadCommunication(principal, item);
     case "lead_negotiation":
     case "lead_fast_order":
+    case "lead_submit":
       return handleShortFunnel(principal, item);
     case "sample_not_requested":
       return handleSampleNotRequested(principal, item);
@@ -1615,6 +1617,8 @@ const visitSchema = z.object({
     .enum(["contacted", "qualified", "on_hold", "lost", "still_suspect"])
     .nullish(),
   suspectReason: z.string().max(500).nullish(),
+  /* Sent only by a phone with the Submit for Verification button. */
+  holdForSubmit: wireBoolean.nullish(),
   /*
    * §G — what the requirement visit is FOR.
    *
@@ -1698,6 +1702,7 @@ async function applyVisitSuspectDecision(
   customerId: string,
   to: LeadStage,
   sentence: string | null,
+  holdForSubmit: boolean,
 ): Promise<{ moved: boolean; why: string | null }> {
   const [lead, gate] = await Promise.all([leadRow(customerId), leadGateInput(customerId)]);
   if (!lead || !gate) return { moved: false, why: "the lead could not be read." };
@@ -1744,6 +1749,7 @@ async function applyVisitSuspectDecision(
         note: reason,
         nextAction: null,
         day,
+        holdForSubmit,
         expectFrom: lead.leadStage as LeadStage,
       },
     );
@@ -2391,7 +2397,13 @@ async function handleVisit(principal: MbosPrincipal, item: SyncItem): Promise<Ha
 
   let visitMoved = false;
   if (visitMove && p.suspectDecision) {
-    const outcome = await applyVisitSuspectDecision(principal, customer.id, visitMove, p.suspectReason ?? null);
+    const outcome = await applyVisitSuspectDecision(
+      principal,
+      customer.id,
+      visitMove,
+      p.suspectReason ?? null,
+      p.holdForSubmit === true,
+    );
     visitMoved = outcome.moved;
     if (outcome.why) {
       await notifyManagers(
@@ -4930,6 +4942,8 @@ async function handleSample(principal: MbosPrincipal, item: SyncItem): Promise<H
 const RETAINED_LEAD_SOURCES = ["manual", "referral", "cold_call", "campaign"] as const;
 
 const leadSchema = z.object({
+  /* Sent with a move to Prospect by a phone that has Submit for Verification. */
+  holdForSubmit: wireBoolean.nullish(),
   name: z.string().min(1).max(200),
   companyName: z.string().max(200).nullish(),
   mobile: z.string().min(6).max(20),
@@ -6103,6 +6117,8 @@ async function moveLeadFromHandset(
       reasonCode,
       note: typeof payload.notes === "string" ? payload.notes : null,
       nextAction: null,
+      /* Sent only by a phone that has the Submit button. */
+      holdForSubmit: payload.holdForSubmit === true,
       day: await today(),
     },
   );
@@ -6800,6 +6816,22 @@ async function handleShortFunnel(principal: MbosPrincipal, item: SyncItem): Prom
   if (!found.ok) return { kind: "rejected", value: found.value };
   const by = { userId: principal.user.id, sourceApp: "mbos" as const };
 
+  if (item.entityType === "lead_submit") {
+    const hats = await hatsFor(principal.user);
+    if (!canAny(hats, "lead.work")) {
+      return { kind: "rejected", value: reject("not_permitted", "Your account is not set up to work leads.") };
+    }
+    const done = await submitProspect(found.customer.id, {
+      userId: principal.user.id,
+      name: principal.user.name,
+      hat: grantingHat(hats, "lead.work"),
+      sourceApp: "mbos",
+    });
+    return done.ok
+      ? { kind: "accepted", value: { serverId: item.entityId } }
+      : { kind: "rejected", value: reject("validation", done.message) };
+  }
+
   if (item.entityType === "lead_fast_order") {
     const done = await markFastOrder(found.customer.id, by);
     return done.ok
@@ -7091,6 +7123,8 @@ async function handleLeadValidation(
       : "Validation call — no answer",
   }).catch(() => {});
 
+  if (p.returnForCorrection) await markProspectReturned(customer.id, p.verdictReason?.trim() || null);
+
   await afterValidationVerdict(principal, customer.id, customer.name, p.verdict ?? "pending", p.verdictReason ?? null);
 
   return { kind: "accepted", value: { serverId: item.entityId } };
@@ -7156,6 +7190,8 @@ async function afterValidationVerdict(
     await db
       .update(customers)
       .set({
+        leadSubmitHeldAt: null,
+        leadReturnedAt: null,
         leadVerifiedAt: new Date(),
         leadVerifiedById: principal.user.id,
         updatedAt: new Date(),

@@ -12,7 +12,7 @@ import { foldStage, gateTo, isShortFunnel, type LeadSalesType, type LeadStage } 
 
 export const SHORT_STEPS = ['Suspect', 'Prospect', 'Manager verification', 'Qualified', 'First order', 'Customer'] as const;
 
-export type ShortPhase = 'suspect' | 'pending' | 'returned' | 'qualified' | 'ordered' | 'customer';
+export type ShortPhase = 'suspect' | 'draft' | 'pending' | 'returned' | 'qualified' | 'ordered' | 'customer';
 
 export type ShortFlowInput = {
   salesType: string | null | undefined;
@@ -25,6 +25,10 @@ export type ShortFlowInput = {
   orderOpen?: boolean;
   /** The manager's last verification call sent it back with this note. */
   returnedNote?: string | null;
+  /** A Prospect its owner has not submitted yet. */
+  submitHeld?: boolean;
+  /** The office says the manager sent it back. */
+  returned?: boolean;
 };
 
 export type ShortFlow = {
@@ -41,8 +45,9 @@ export type ShortFlow = {
 
 const PHASES: Record<ShortPhase, Omit<ShortFlow, 'phase'>> = {
   suspect: { step: 0, label: 'Suspect', next: 'Answer the questions and convert to Prospect', actionable: true },
+  draft: { step: 1, label: 'Prospect', next: 'Submit for Verification', actionable: true },
   pending: { step: 2, label: 'Pending verification', next: 'Waiting for your Sales Manager to verify', actionable: false },
-  returned: { step: 1, label: 'Returned', next: 'Correct what your manager asked for', actionable: true },
+  returned: { step: 1, label: 'Returned', next: 'Correct what your manager asked for, then resubmit', actionable: true },
   qualified: { step: 3, label: 'Qualified', next: 'Record a sample, negotiate or create the order', actionable: true },
   ordered: { step: 4, label: 'First order', next: 'Order sent. Waiting for approval', actionable: false },
   customer: { step: SHORT_STEPS.length, label: 'Customer', next: 'Now a customer', actionable: false },
@@ -69,7 +74,7 @@ export function shortFlow(i: ShortFlowInput): ShortFlow | null {
     );
     /* A Prospect with no verification is waiting, whatever the gate list says. */
     const unverified = verdict.missing.some((c) => c.id === 'manager_verified');
-    if (unverified) return i.returnedNote ? 'returned' : 'pending';
+    if (unverified) return i.returned || i.returnedNote ? 'returned' : i.submitHeld ? 'draft' : 'pending';
     return i.orderOpen ? 'ordered' : 'qualified';
   })();
 
@@ -84,6 +89,8 @@ export type ShortFlowLead = {
   convertedCustomerId?: string | null;
   countingOrderCount?: number | null;
   hasOrder?: number | null;
+  submitHeld?: number | null;
+  returnedAt?: number | null;
 };
 
 export function flowForLead(
@@ -99,20 +106,22 @@ export function flowForLead(
     isCustomer: Boolean(lead.convertedCustomerId) || (lead.countingOrderCount ?? 0) >= 1 || lead.hasOrder === 1,
     orderOpen: extra?.orderOpen,
     returnedNote: extra?.returnedNote,
+    submitHeld: Boolean(lead.submitHeld),
+    returned: Boolean(lead.returnedAt),
   });
 }
 
 /**
  * The note on a lead the manager sent back. The phone's "Return for correction"
- * is a `pending` verdict with a reason; it stands until the answers are saved
- * again or a later call says something else.
+ * is a `pending` verdict with a reason, and the CRM writes the same; it stands
+ * until the lead is resubmitted or a later call says something else.
  */
 export function returnedNote(
   calls: readonly { calledAt: number; verdict: string; verdictReason: string | null }[],
-  events: readonly { kind: string; occurredAt: number }[],
+  submittedAt: number | null | undefined,
 ): string | null {
   const last = calls.reduce<(typeof calls)[number] | null>((a, b) => (!a || b.calledAt > a.calledAt ? b : a), null);
   if (!last || last.verdict !== 'pending' || !last.verdictReason?.trim()) return null;
-  if (events.some((e) => e.kind === 'prospect_form' && e.occurredAt > last.calledAt)) return null;
+  if (submittedAt != null && submittedAt > last.calledAt) return null;
   return last.verdictReason.trim();
 }

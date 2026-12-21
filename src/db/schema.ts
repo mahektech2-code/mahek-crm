@@ -1860,6 +1860,18 @@ export const customers = pgTable(
     leadVerifiedAt: timestamp("lead_verified_at", { withTimezone: true }),
     leadVerifiedById: text("lead_verified_by_id").references(() => users.id),
 
+    /*
+     * A SHOP PROSPECT IS SENT TO THE MANAGER BY A SEPARATE PRESS. Held is set
+     * only by a conversion that knows about Submit (web, new phone builds) and
+     * by a return of a lead that had been submitted; null means "with the
+     * manager", which is every older row and every old phone build. A held
+     * Prospect is on no verification queue and cannot be verified.
+     */
+    leadSubmitHeldAt: timestamp("lead_submit_held_at", { withTimezone: true }),
+    leadSubmittedAt: timestamp("lead_submitted_at", { withTimezone: true }),
+    /** The manager returned it for correction and nobody has resubmitted it. */
+    leadReturnedAt: timestamp("lead_returned_at", { withTimezone: true }),
+
     /* ---- §6, §9 what a prospect had to answer to become one ----
      *
      * These are the eight mandatory fields, stored as columns because every one

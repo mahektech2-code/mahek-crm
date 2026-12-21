@@ -307,6 +307,7 @@ export async function Body({
     sampleState: (record.sample?.state as SampleState | undefined) ?? null,
     /* Reviewed under the old flow counts as checked, which is what the gates say. */
     verified: actionFacts.verified || record.qualificationReview === "verified",
+    submitHeld: record.submitHeld,
   };
 
   return (

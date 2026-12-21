@@ -129,6 +129,8 @@ export type LeadActionFacts = {
    * waiting, which is the honest default.
    */
   verified?: boolean;
+  /** A shop Prospect its owner has not yet submitted for verification. */
+  submitHeld?: boolean;
   /**
    * The manager's verdict on the Telecaller's Qualification, and whether the
    * Telecaller has finished it (`qualificationComplete`, derived from the gate).
@@ -359,6 +361,12 @@ export function roleAction(facts: LeadActionFacts, vantage: LeadVantage): LeadAc
 
     case "prospect":
     case "contacted":
+      if (facts.submitHeld && !facts.verified && isShortFunnel(facts.salesType)) {
+        if (vantage === "calling_desk" || vantage === "salesman") {
+          return { label: "Submit for verification", tone: "brand", actionable: true };
+        }
+        if (vantage === "sales_manager") return { label: "Not submitted yet", tone: "muted", actionable: false };
+      }
       switch (vantage) {
         case "salesman":
           /* THERE IS NO SALESMAN IN THIS WORKFLOW. The Telecaller creates the
