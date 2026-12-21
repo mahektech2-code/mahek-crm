@@ -22,6 +22,13 @@ runs:
       shell: bash
       run: |
         set -e
+        # ROOM FIRST: the swap file comes off the same disk the job builds on.
+        # On 21 Dec 2026 runners filled it ("No space left on device") in the
+        # image build and in `next build`, where the runner itself died with
+        # no error in the log. These toolchains are preinstalled and unused.
+        df -h / | tail -1
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h / | tail -1
         free -h
         f=/mnt/ci-swap
         [ -w /mnt ] || f=/ci-swap

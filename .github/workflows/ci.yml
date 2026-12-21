@@ -346,15 +346,6 @@ jobs:
           cache: npm
       - run: npm ci
 
-      # A hosted runner starts with ~14 GB free, and the image build plus the
-      # swap file come close to it: on 21 Dec 2026 one runner ran out
-      # ("no space left on device" in buildkit) on a change that touched no
-      # code. The toolchains below are preinstalled and nothing here uses them.
-      - name: Make room on the runner
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h / | tail -1
-
       - uses: ./.github/actions/swap
       - uses: docker/setup-buildx-action@v4
       - id: node
