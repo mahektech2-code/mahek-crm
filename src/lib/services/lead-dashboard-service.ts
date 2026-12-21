@@ -474,7 +474,7 @@ export async function managerLeadBlocks(day: string): Promise<ManagerLeadBlock[]
     {
       id: "pending-verification",
       label: "Prospects to verify",
-      hint: "Nobody has rung the shop yet. Qualification cannot open until somebody does.",
+      hint: "Nobody has rung the shop yet. A lead is not Qualified until somebody does.",
       count: verification.total,
       href: "leads/qualify/verification",
       /* Danger because it BLOCKS: every one of these is a salesman who has
@@ -484,8 +484,8 @@ export async function managerLeadBlocks(day: string): Promise<ManagerLeadBlock[]
     },
     {
       id: "verified-awaiting-qualification",
-      label: "In qualification",
-      hint: "Verified by phone and now with the salesman for the eight-point checklist.",
+      label: "Distributors in qualification",
+      hint: "Distributor candidates whose appointment answers are still being collected.",
       count: qualification.total,
       href: "leads/qualify/checklist",
       /* Somebody else's move. Worth seeing, not worth alarming about. */

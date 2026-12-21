@@ -1265,7 +1265,7 @@ export async function convertLeadToProspect(
         date: due,
         ownerId: managerId,
         outcome:
-          "Verify the visit and what the desk collected, then Qualification opens" + (fallbackNote ? ` — ${fallbackNote}` : ""),
+          "Verify the visit and what the desk collected, then the lead is Qualified" + (fallbackNote ? ` — ${fallbackNote}` : ""),
       },
     });
     if (!moved.ok) {
@@ -1303,7 +1303,7 @@ export async function convertLeadToProspect(
       await notifyEvent("leads.prospect.created", {
         message: {
           title: `${lead.name} is ready to verify`,
-          body: `${ctx.user.name} created a Prospect from ${lead.name}. Qualification opens when the Sales Manager verifies it.`,
+          body: `${ctx.user.name} created a Prospect from ${lead.name}. It is Qualified once the Sales Manager approves it.`,
           kind: "info",
           href,
         },
@@ -1311,7 +1311,7 @@ export async function convertLeadToProspect(
           verifier: managerId !== ctx.user.id && {
             userId: managerId,
             title: `${lead.name} is ready to verify`,
-            body: `${ctx.user.name} created a Prospect from ${lead.name}. Qualification opens when you verify it.`,
+            body: `${ctx.user.name} created a Prospect from ${lead.name}. It is Qualified once you approve it.`,
             kind: "info",
             href,
           },

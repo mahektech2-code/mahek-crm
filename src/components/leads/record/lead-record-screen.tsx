@@ -70,10 +70,12 @@ import { ReassignLead, type Assignee } from "./reassign-lead";
 import { WhosUp } from "./where-it-stands";
 import { CardGrid } from "@/components/ui/card-grid";
 import { DISPLAY_STAGES } from "@/lib/engines/lead-ladder";
+import { flowLabelOf, flowStepOf } from "@/lib/lead-flow";
 import {
   Card,
   GateCard,
   KV,
+  FlowStepper,
   LadderStepper,
   MenuDanger,
   MoreMenu,
@@ -90,14 +92,11 @@ import { RelationshipChain } from "./relationship-chain";
 import type { LeadActionFacts } from "@/lib/engines/lead-role-action";
 import type { LeadGateActionFacts } from "@/lib/engines/lead-gate-action";
 import { PrimaryGateAction } from "./move-forward";
-import { CompleteQualificationDialog, type QualifyValues } from "./qualify/qualify-screen";
 import { ActivityMenuItems } from "@/components/leads/activity/lead-activity";
 import { CheckVisitsButton } from "@/components/leads/activity/check-visits";
 import type { ReopenOffer } from "@/components/leads/lost/reopen-lost-dialog";
 import { EditDetails } from "./edit-details";
 import { ReopenLead } from "./reopen-lead";
-import { SelectStage } from "./select-stage";
-import type { StageSelection } from "@/lib/engines/lead-stage-select";
 import { ConvertButton, ConvertProvider, useConvertBlocked } from "./convert-to-prospect";
 import type { VantageViewer } from "@/lib/lead-vantage";
 
@@ -264,6 +263,16 @@ export const RECORD_TABS: ReadonlyArray<{
  * Qualification; Messages, Follow-ups, Stage history and Timeline are one
  * Activity tab. The old `?tab=` addresses still open, under their group.
  */
+const SHOP_NO_NEXT_STAGE = new Set<LeadStage>([
+  "prospect",
+  "qualified",
+  "qualification",
+  "sample_trial",
+  "sample_received",
+  "sample_review",
+  "negotiation",
+]);
+
 const TAB_GROUP: Partial<Record<RecordTab, RecordTab>> = {
   verification: "qualification",
   communication: "activity",
@@ -334,7 +343,6 @@ export function LeadRecordScreen({
   canVerify,
   callLockedReason,
   canWork,
-  qualifyBarred = null,
   canHandOver,
   canMigrate,
   canChangeLadder,
@@ -359,9 +367,6 @@ export function LeadRecordScreen({
   requireNextAction,
   desk = null,
   reopen = null,
-  stageSelection = null,
-  stageSkipReasons = [],
-  skipSampleOnly = false,
   canEditBasics = false,
   defaultNextDate = null,
   openCall = false,
@@ -434,8 +439,6 @@ export function LeadRecordScreen({
   /** Why the optional verification call is not offered yet (Qualification review not saved); null when it is. */
   callLockedReason?: string | null;
   canWork: boolean;
-  /** The sentence the Qualification refuses this person with (the lead's own Sales Manager reviews it and does not fill it in), or null where they may write it. */
-  qualifyBarred?: string | null;
   canHandOver: boolean;
   /**
    * Whether this person may move a lead off the retired distributor ladder.
@@ -547,16 +550,6 @@ export function LeadRecordScreen({
   desk?: DeskLeadRecord | null;
   /** Where a lost lead may be reversed from, and why — null for a reader who holds neither door. */
   reopen?: ReopenOffer | null;
-  /**
-   * The Sales Manager's choice of next stage from Qualification, computed on the
-   * server by `stageSelection` - null for anybody who may not make it
-   * (`lead.verify`), so the card is never drawn for a Telecaller or a Salesman.
-   */
-  stageSelection?: StageSelection | null;
-  /** `leads.stageSkipReasons`. */
-  stageSkipReasons?: { code: string; label: string }[];
-  /** True for somebody who works the lead but is not its reviewer: Skip Sample / Trial only. */
-  skipSampleOnly?: boolean;
   /** Holds the Sales Manager workspace, whose six-field edit form this opens. */
   canEditBasics?: boolean;
   /** The call dialog's default next-call day, worked out on the server. */
@@ -569,10 +562,23 @@ export function LeadRecordScreen({
   const nextCall = callLead ? nextCallNumber(callLead.phase, callLead.callCount) : null;
   const canCall = canWork && nextCall !== null;
   const [calling, setCalling] = React.useState(Boolean(openCall && callLead && canCall));
-  /* "Complete qualification" opens its dialog on THIS page for whoever may write the
-     Qualification here and now; everybody else keeps the link to the screen. */
-  const [completing, setCompleting] = React.useState(false);
-  const canCompleteHere = canWork && !qualifyBarred && record.stage === "qualification" && !isShortFunnel(record.salesType) && record.salesType !== "distributor";
+  /* A shop lead moved to Qualified without the manager's call: the server
+     refuses a sample, a negotiation and an order until it is made. */
+  const owesVerification =
+    isShortFunnel(record.salesType) &&
+    (record.stage === "qualification" || record.stage === "qualified") &&
+    !record.verifiedAt &&
+    record.qualificationReview !== "verified";
+  /* What a person is shown: six steps, one badge. Distributors keep their own ladder. */
+  const flowFacts = {
+    stage: record.stage,
+    verified: Boolean(record.verifiedAt),
+    reviewed: record.qualificationReview === "verified",
+    converted: Boolean(record.convertedAt),
+    deskRequest: desk?.requestState === "awaiting" || desk?.requestState === "followup",
+    hasOrder: record.countingOrderCount > 0,
+  };
+  const flowStep = record.salesType === "distributor" ? null : flowStepOf(flowFacts);
   const deskCalls = callLead
     ? {
         calls: callLead.calls,
@@ -651,7 +657,7 @@ export function LeadRecordScreen({
                 <Pill tone="warn">On hold</Pill>
               ) : (
                 <Pill tone={record.stage === "lost" ? "danger" : "brand"}>
-                  {stageLabel(record.stage)} · {plural(record.stuckDays, "day")}
+                  {(flowStep ? flowLabelOf(flowFacts) : null) ?? stageLabel(record.stage)} · {plural(record.stuckDays, "day")}
                 </Pill>
               )}
               {record.priority ? (
@@ -705,34 +711,7 @@ export function LeadRecordScreen({
               base={base}
               facts={gateFacts}
               canVerify={canVerify}
-              onCompleteQualification={canCompleteHere ? () => setCompleting(true) : undefined}
             />
-            {completing ? (
-              <CompleteQualificationDialog
-                customerId={record.customerId}
-                leadName={record.name}
-                detail={detail}
-                stageName={stageLabel(record.stage)}
-                salesTypeName={salesTypeLabel(record.salesType)}
-                conditions={checklistFor(record.salesType, "qualification")}
-                stored={
-                  {
-                    gstin: record.gstin,
-                    monthlyLitres: record.monthlyLitres,
-                    potentialPaise: record.potentialPaise,
-                    requiredProductId: record.requiredProductId,
-                    competitor: record.competitor,
-                    creditDaysWanted: record.creditDaysWanted,
-                    decisionMaker: record.decisionMaker,
-                    buyer: record.buyer,
-                    application: record.application,
-                    ...(record.qualification ?? {}),
-                  } as QualifyValues
-                }
-                requiredProductName={record.requiredProductName}
-                onClose={() => setCompleting(false)}
-              />
-            ) : null}
             <MoreMenu>
               <ActivityMenuItems customerId={record.customerId} leadName={record.name} canWork={canWork} />
               {canEditBasics ? <EditDetails customerId={record.customerId} /> : null}
@@ -828,12 +807,11 @@ export function LeadRecordScreen({
       </header>
 
       {/* ------------------------------------------------------ ladder */}
-      <LadderStepper
-        ladder={ladder}
-        rung={rung}
-        parked={Boolean(park)}
-        name={ladderName(record.salesType)}
-      />
+      {record.salesType === "distributor" ? (
+        <LadderStepper ladder={ladder} rung={rung} parked={Boolean(park)} name={ladderName(record.salesType)} />
+      ) : (
+        <FlowStepper step={park ? null : flowStep} name="Lead progress" />
+      )}
 
       {/* -------------------------------------------------------- tabs */}
       <nav aria-label="Record" className="flex gap-5 overflow-x-auto border-b border-line">
@@ -903,24 +881,20 @@ export function LeadRecordScreen({
                 requireNextAction={requireNextAction}
                 canWork={canWork}
               />
-              <GateCard
-                record={record}
-                base={base}
-                verdict={nextVerdict}
-                nextRung={nextRung}
-                parked={Boolean(park)}
-                canWork={canWork}
-                canOverride={canOverride}
-                overrideAllowed={overrideAllowed}
-                fixes={FIXED_ON}
-              />
-              {stageSelection ? (
-                <SelectStage
-                  customerId={record.customerId}
-                  leadName={record.name}
-                  selection={stageSelection}
-                  reasons={stageSkipReasons}
-                  skipOnly={skipSampleOnly}
+              {/* A shop lead past Suspect has one next act, drawn by its own card
+                  (check call, then sample, negotiation or order). Moving it up
+                  Sample or Negotiation rungs is not a step a person takes. */}
+              {record.salesType === "distributor" || !SHOP_NO_NEXT_STAGE.has(record.stage) ? (
+                <GateCard
+                  record={record}
+                  base={base}
+                  verdict={nextVerdict}
+                  nextRung={nextRung}
+                  parked={Boolean(park)}
+                  canWork={canWork}
+                  canOverride={canOverride}
+                  overrideAllowed={overrideAllowed}
+                  fixes={FIXED_ON}
                 />
               ) : null}
               <Card
@@ -1025,6 +999,7 @@ export function LeadRecordScreen({
                 productName={record.requiredProductName}
                 creditDays={record.creditDaysWanted}
                 canWork={canWork}
+                verifyHref={owesVerification ? `${base}/verify` : null}
               />
             </div>
           ) : null}
@@ -1049,12 +1024,22 @@ export function LeadRecordScreen({
                 countingOrderCount={record.countingOrderCount}
                 directOrder={
                   isShortFunnel(record.salesType) &&
+                  !owesVerification &&
                   (Boolean(record.verifiedAt) ||
                     ["qualification", "sample_trial", "sample_received", "sample_review", "negotiation"].includes(record.stage))
                 }
-                disabled={!canWork}
-                disabledReason="Working a lead is the salesman's and the manager's."
+                disabled={!canWork || owesVerification}
+                disabledReason={
+                  owesVerification
+                    ? "Your sales manager must check this customer first."
+                    : "Working a lead is the salesman's and the manager's."
+                }
               />
+              {owesVerification ? (
+                <p className="m-0 text-[13px] text-warn-ink">
+                  Your sales manager must check this customer first. <Link href={`${base}/verify`}>Verification call</Link>
+                </p>
+              ) : null}
               <LedgerPanel record={record} orders={orders} receipts={receipts} counts={counts} />
             </>
           ) : null}
@@ -1705,8 +1690,8 @@ function FiguresPanel({
         <OutsideLeadHub>
         <p className="mb-3 text-[13px] text-pretty text-warn-ink">
           This is what is holding the sample. A can must not go out against a requirement that was
-          true in March — read the four below, and if they still hold, say so. If one of them has
-          moved, correct it on the checklist instead: confirming figures that have changed is worse
+          true in March — read the four below, and if they still hold, say so.
+          {isShortFunnel(record.salesType) ? " If one of them has moved, do not confirm it" : " If one of them has moved, correct it on the checklist instead"}: confirming figures that have changed is worse
           than leaving them stale, because it puts somebody&rsquo;s name to them.
         </p>
         </OutsideLeadHub>
@@ -1724,6 +1709,7 @@ function FiguresPanel({
       </dl>
 
       <OutsideLeadHub>
+      {isShortFunnel(record.salesType) ? null : (
       <p className="mt-3 text-[12px] text-pretty text-muted">
         Confirming writes a date and a name and never a second copy of these four — a copy would be
         free to drift from the columns every other screen reads.{" "}
@@ -1732,6 +1718,7 @@ function FiguresPanel({
         </Link>{" "}
         if one of them no longer holds.
       </p>
+      )}
       </OutsideLeadHub>
     </Panel>
   );

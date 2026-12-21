@@ -96,8 +96,8 @@ export function ChecklistScreen({
   return (
     <>
       <ScreenHeader
-        title="Qualification checklists"
-        subtitle="No lead moves forward because somebody pressed a button. This is what each one at Qualification still owes — the same conditions the handset draws and the same ones the save refuses on, said as a list of what to go and do."
+        title="Distributor qualification"
+        subtitle="Distributor candidates only. This is what each one at Qualification still owes — the same conditions the handset draws and the same ones the save refuses on, said as a list of what to go and do."
         actions={
           <OutsideLeadHub>
             <Link

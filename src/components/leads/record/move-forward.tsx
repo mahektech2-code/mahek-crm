@@ -42,8 +42,6 @@ function destinationFor(
       return { href: `${base}/verify`, where: "the verification call" };
     case "request_sample":
       return { href: `${base}?tab=samples`, where: "the Samples tab" };
-    case "qualify":
-      return { href: `${base}/qualify`, where: "the Qualification screen" };
     case "sample_desk":
       return { href: leadHref(workspace, "samples/desk"), where: "the sample desk" };
     case "record_commitment":
@@ -61,42 +59,22 @@ function destinationFor(
  * card's own button, so `advance` and `none` draw nothing here.
  *
  * The verification call is the one act gated by who is reading: only somebody
- * who may verify gets it live, as the old banner's "Make the call" did. Every
- * other destination is a screen that enforces its own rules.
+ * who may verify gets it live. Every other destination is a screen that enforces
+ * its own rules.
  */
 export function PrimaryGateAction({
   workspace,
   base,
   facts,
   canVerify,
-  onCompleteQualification,
 }: {
   workspace: LeadWorkspace;
   base: string;
   facts: LeadGateActionFacts;
   canVerify: boolean;
-  /**
-   * Where the Qualification is the rung's work and this person may write it, the
-   * button opens the Complete Qualification dialog right here instead of sending
-   * them to another screen. Absent, it is the link it always was.
-   */
-  onCompleteQualification?: () => void;
 }) {
   const action = gateAction(facts);
   if (action.control === "none" || action.control === "advance") return null;
-  if (action.control === "qualify" && action.label === "Complete qualification" && onCompleteQualification) {
-    return (
-      <button
-        type="button"
-        onClick={onCompleteQualification}
-        title={action.says}
-        data-testid="complete-qualification"
-        className="inline-flex h-9 cursor-pointer items-center rounded-[6px] border border-brand bg-brand px-4 text-sm font-medium whitespace-nowrap text-white hover:bg-brand-hover"
-      >
-        {action.label}
-      </button>
-    );
-  }
   const dest = destinationFor(action.control, workspace, base);
   const off = action.control === "verify" && !canVerify;
   return (

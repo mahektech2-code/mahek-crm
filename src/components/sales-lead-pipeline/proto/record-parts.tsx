@@ -1,5 +1,6 @@
 "use client";
 
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import * as React from "react";
 import Link from "next/link";
 
@@ -217,7 +218,11 @@ export function ProtoRelationship({ lead }: { lead: Lead }) {
 
 /** The section label with the badge on its right, and the ladder: green done, purple current, green connectors. */
 export function ProtoStanding({ lead, ladder, currentIdx }: { lead: Lead; ladder: string[]; currentIdx: number }) {
-  const ra = managerAction(lead.stage, Boolean(lead.commitment));
+  const ra = managerAction(
+    lead.stage,
+    Boolean(lead.commitment),
+    isShortFunnel(lead.salesType) ? { verified: lead.verification.done || lead.qualReview?.verdict === "verified" } : undefined,
+  );
   return (
     <div className="mt-[18px]">
       <div className="flex items-center justify-between">

@@ -9,6 +9,7 @@ import { color as C, weight, type BadgeTone } from '../../theme/tokens';
 import {
   roleAction,
   stageLabel,
+  type LeadActionFacts,
   type LeadActionTone,
   type LeadSalesType,
 } from '../../engines/funnel';
@@ -109,6 +110,8 @@ export function LeadActionCard({
           salesType: (lead.salesType as LeadSalesType | null) ?? null,
           hasCommitment: !!lead.hasCommitment,
           hasOrder: !!lead.hasOrder,
+          verified: lead.verifiedAt != null,
+          qualificationReview: lead.qualificationReview as LeadActionFacts['qualificationReview'],
           /*
            * FALSE, AND IT CHANGES NOTHING. This fact forks the BACK OFFICE's
            * line at `sample_trial` — whether there is a parcel of theirs to

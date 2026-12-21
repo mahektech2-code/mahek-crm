@@ -6,7 +6,8 @@ import { SalesmanLink } from "@/components/leads/salesman-link";
 import * as React from "react";
 import Link from "next/link";
 import { money, shortDate, stamp } from "@/lib/format";
-import { salesTypeLabel } from "@/lib/lead-labels";
+import { salesTypeLabel, type LeadSalesType } from "@/lib/lead-labels";
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import type { VerificationRow } from "@/lib/services/lead-console-service";
 import {
   Banner,
@@ -68,7 +69,7 @@ export function VerificationQueueScreen({
     <div className="p-6">
       <ScreenHeader
         title="Verification queue"
-        subtitle="Prospects waiting on a sales manager's call. Qualification does not open until one is recorded, so every day here is a day the salesman cannot move — which is why it is oldest first and nothing else."
+        subtitle="Prospects waiting on a sales manager's call. A lead is not Qualified until it is approved, so every day here is a day the salesman cannot move — which is why it is oldest first and nothing else."
         actions={
           <OutsideLeadHub>
             <Link
@@ -233,25 +234,37 @@ export function VerificationQueueScreen({
                       tried {plural(r.attempts, "time")}
                     </span>
                   ) : null}
-                  <a
-                    href={leadHref(workspace, `leads/${r.customerId}/review`)}
-                    className="mr-2 inline-flex h-7 items-center rounded-[6px] bg-brand px-2.5 text-[12px] font-medium text-white hover:opacity-90"
-                  >
-                    Review answers
-                  </a>
-                  <Button
-                    size="sm"
-                    tone="default"
-                    disabled={!canVerify}
-                    title={
-                      canVerify
-                        ? undefined
-                        : "The verification call is a sales manager's. Yours is not one of the hats that carries it."
-                    }
-                    onClick={() => setCalling(r)}
-                  >
-                    Call (optional)
-                  </Button>
+                  {isShortFunnel(r.salesType as LeadSalesType | null) ? (
+                    /* One page does the whole check, GST included. */
+                    <a
+                      href={leadHref(workspace, `leads/${r.customerId}/verify`)}
+                      className="inline-flex h-7 items-center rounded-[6px] bg-brand px-2.5 text-[12px] font-medium text-white hover:opacity-90"
+                    >
+                      Verification call
+                    </a>
+                  ) : (
+                    <>
+                      <a
+                        href={leadHref(workspace, `leads/${r.customerId}/review`)}
+                        className="mr-2 inline-flex h-7 items-center rounded-[6px] bg-brand px-2.5 text-[12px] font-medium text-white hover:opacity-90"
+                      >
+                        Review answers
+                      </a>
+                      <Button
+                        size="sm"
+                        tone="default"
+                        disabled={!canVerify}
+                        title={
+                          canVerify
+                            ? undefined
+                            : "The verification call is a sales manager's. Yours is not one of the hats that carries it."
+                        }
+                        onClick={() => setCalling(r)}
+                      >
+                        Call (optional)
+                      </Button>
+                    </>
+                  )}
                 </Cell>
               </Row>
             ))}
