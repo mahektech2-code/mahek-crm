@@ -50,20 +50,36 @@ async function requireImporter() {
   return ctx.user;
 }
 
+/*
+ * A BLANK CELL IS "NOT STATED", never a value. A missing column and an empty
+ * cell both arrive as `undefined`, so a re-import keeps what is stored. Left
+ * as text, an empty credit term read as 0 days and an empty GSTIN erased one.
+ * A cell that IS filled and cannot be read skips the row rather than being
+ * replaced with a default nobody typed.
+ */
+const stated = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => (typeof v === "string" && !v.trim() ? undefined : v), schema.optional());
+
 const customerRow = z.object({
-  name: z.string().trim().min(2),
-  contactPerson: z.string().trim().min(1),
+  name: stated(z.string().trim().min(2, "the name is too short")),
+  contactPerson: stated(z.string().trim()),
   phone: z
-    .string()
+    .string("the phone number is missing")
     .trim()
     .transform((v) => v.replace(/\D/g, "").slice(-10))
     .refine((v) => /^[6-9]\d{9}$/.test(v), "not a valid 10-digit mobile number"),
-  city: z.string().trim().min(1),
-  gstin: z.string().trim().optional(),
-  creditTermDays: z.coerce.number().int().min(0).max(180).catch(30),
-  cycleDays: z.coerce.number().int().min(1).max(365).catch(30),
-  route: z.string().trim().optional(),
-  ownerName: z.string().trim().optional(),
+  city: stated(z.string().trim()),
+  gstin: stated(z.string().trim()),
+  creditTermDays: stated(
+    z
+      .string()
+      .trim()
+      .regex(/^\d{1,3}$/, "the credit term must be a whole number of days")
+      .transform(Number)
+      .refine((v) => v <= 180, "the credit term cannot be more than 180 days"),
+  ),
+  route: stated(z.string().trim()),
+  ownerName: stated(z.string().trim()),
 });
 
 /*
@@ -103,14 +119,25 @@ async function importCustomersInner(
   const dir = await personDirectory();
 
   const existing = await db.query.customers.findMany({
-    columns: { id: true, phone: true, ownerId: true },
+    columns: {
+      id: true,
+      phone: true,
+      ownerId: true,
+      name: true,
+      contactPerson: true,
+      city: true,
+      gstin: true,
+      creditTermDays: true,
+      route: true,
+    },
   });
-  const byPhone = new Map(existing.map((c) => [c.phone, c.id]));
-  const ownerOf = new Map(existing.map((c) => [c.id, c.ownerId]));
+  const byPhone = new Map(existing.map((c) => [c.phone, c]));
 
   const summary: ImportSummary = { created: 0, updated: 0, skipped: [], notes: [] };
   /* Existing customers whose row named a different owner — kept, and counted. */
   let ownerKept = 0;
+  /* Rows that matched a customer and said nothing new. */
+  let untouched = 0;
 
   for (const [i, raw] of rows.entries()) {
     const parsed = customerRow.safeParse(raw);
@@ -124,21 +151,19 @@ async function importCustomersInner(
     }
 
     const d = parsed.data;
-    const ownerId =
-      (d.ownerName ? dir.accountByName(d.ownerName) : null) ??
-      defaultOwnerId;
+    const namedOwner = d.ownerName ? dir.accountByName(d.ownerName) : null;
 
-    const values = {
-      name: d.name,
-      contactPerson: d.contactPerson,
-      phone: d.phone,
-      city: d.city,
-      ownerId,
-      gstin: d.gstin || null,
-      creditTermDays: d.creditTermDays,
-      cycleDays: d.cycleDays,
-      route: d.route || null,
-    };
+    /* Only what the row states. An absent key is never written. */
+    const given = Object.fromEntries(
+      Object.entries({
+        name: d.name,
+        contactPerson: d.contactPerson,
+        city: d.city,
+        gstin: d.gstin,
+        creditTermDays: d.creditTermDays,
+        route: d.route,
+      }).filter(([, v]) => v !== undefined),
+    ) as Partial<typeof customers.$inferInsert>;
 
     // Phone is the natural key — re-importing the same sheet updates, not duplicates.
     const found = byPhone.get(d.phone);
@@ -155,18 +180,72 @@ async function importCustomersInner(
        * is written on CREATE only; a row that asks to move an existing account
        * is applied everywhere else and counted, and the result says so.
        */
-      const { ownerId: asked, ...rest } = values;
-      if (asked !== ownerOf.get(found)) ownerKept += 1;
-      await db.update(customers).set(rest).where(eqId(found));
+      if (d.ownerName && (namedOwner ?? defaultOwnerId) !== found.ownerId) ownerKept += 1;
+      const changed = Object.fromEntries(
+        Object.entries(given).filter(([k, v]) => v !== found[k as keyof typeof found]),
+      ) as Partial<typeof customers.$inferInsert>;
+      if (!Object.keys(changed).length) {
+        untouched += 1;
+        continue;
+      }
+      /* A term the file changed is one somebody stated, which is what stops the
+         party sheet filling it again. `updatedAt` is what sends it to a phone. */
+      if (changed.creditTermDays !== undefined) changed.creditDays = changed.creditTermDays;
+      await db
+        .update(customers)
+        .set({ ...changed, updatedAt: new Date(), updatedById: user.id })
+        .where(eqId(found.id));
+      Object.assign(found, changed);
       summary.updated += 1;
     } else {
+      const missing = [
+        !d.name && "a name",
+        !d.contactPerson && "a contact person",
+        !d.city && "a city",
+      ].filter(Boolean);
+      if (missing.length) {
+        summary.skipped.push({
+          row: i + 2,
+          name: d.name ?? "(no name)",
+          problem: `a new customer needs ${missing.join(", ")}`,
+        });
+        continue;
+      }
+      const values = {
+        ...given,
+        name: d.name!,
+        contactPerson: d.contactPerson!,
+        phone: d.phone,
+        city: d.city!,
+        ownerId: namedOwner ?? defaultOwnerId,
+        ...(d.creditTermDays !== undefined ? { creditDays: d.creditTermDays } : {}),
+      };
       const id = newId("cus");
       await db
         .insert(customers)
         .values({ ...values, id, status: "active", cycleIsDefault: true, customerSince: await today() });
-      byPhone.set(d.phone, id);
+      byPhone.set(d.phone, {
+        id,
+        phone: d.phone,
+        ownerId: values.ownerId,
+        name: values.name,
+        contactPerson: values.contactPerson,
+        city: values.city,
+        gstin: d.gstin ?? null,
+        creditTermDays: d.creditTermDays ?? 30,
+        route: d.route ?? null,
+      });
       summary.created += 1;
     }
+  }
+
+  if (untouched) {
+    summary.notes.push(
+      `${untouched} row${untouched === 1 ? "" : "s"} matched a customer and changed nothing. A blank cell keeps what is already stored.`,
+    );
+  }
+  if (rows.some((r) => (r.cycleDays ?? "").trim())) {
+    summary.notes.push("The buying cycle column was ignored. The buying cycle is measured from orders and cannot be imported.");
   }
 
   if (ownerKept) {

@@ -733,7 +733,7 @@ const customerSchema = z.object({
   ownerId: z.string().optional(),
   gstin: z.string().trim().optional(),
   creditTermDays: z.coerce.number().int().min(0).max(180).default(30),
-  cycleDays: z.coerce.number().int().min(1).max(365).default(30),
+  /* No buying cycle here: it is measured from orders and nobody types it. */
   route: z.string().trim().optional(),
   leadSource: z.string().trim().max(120).optional(),
   backOfficeAmId: z.string().optional(),
@@ -850,7 +850,6 @@ export async function createCustomer(
       salesAmId: null,
       gstin: parsed.data.gstin || null,
       creditTermDays: parsed.data.creditTermDays,
-      cycleDays: parsed.data.cycleDays,
       cycleIsDefault: true,
       route: parsed.data.route || null,
       customerSince: null,
@@ -876,6 +875,22 @@ export async function createCustomer(
   }
 }
 
+/*
+ * AN EDIT WRITES ONLY WHAT IT WAS SENT. `.partial()` does not remove a
+ * `.default()`, so the create schema's 30-day term arrived on every save that
+ * did not mention it. The term has no default here, and an empty box keeps it:
+ * the column cannot be empty, and `Number("")` is 0 days.
+ */
+const customerEditSchema = customerSchema
+  .partial()
+  .extend({
+    creditTermDays: z.preprocess(
+      (v) => (typeof v === "string" && !v.trim() ? undefined : v),
+      z.coerce.number().int().min(0).max(180).optional(),
+    ),
+  })
+  .merge(customerDetailSchema);
+
 export async function updateCustomer(
   customerId: string,
   raw: Record<string, unknown>,
@@ -884,7 +899,7 @@ export async function updateCustomer(
     const ctx = await resolveScope();
     const editRefusal = await customerEditRefusal(ctx.user.id);
     if (editRefusal) return err(editRefusal, "not_permitted");
-    const parsed = customerSchema.partial().merge(customerDetailSchema).safeParse(raw);
+    const parsed = customerEditSchema.safeParse(raw);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       return err(issue.message, "validation", [
@@ -1063,9 +1078,6 @@ export async function updateCustomer(
               creditTermDays: parsed.data.creditTermDays,
               creditDays: parsed.data.creditTermDays,
             }
-          : {}),
-        ...(parsed.data.cycleDays !== undefined
-          ? { cycleDays: parsed.data.cycleDays }
           : {}),
         ...(parsed.data.leadSource !== undefined
           ? { leadSource: parsed.data.leadSource || null }

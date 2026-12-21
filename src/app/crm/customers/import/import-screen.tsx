@@ -33,8 +33,7 @@ const CUSTOMER_COLUMNS = [
   ["city", "City", "required"],
   ["ownerName", "Telecaller who owns the account", "optional"],
   ["gstin", "GSTIN", "optional"],
-  ["creditTermDays", "Credit terms in days (default 30)", "optional"],
-  ["cycleDays", "Typical days between orders (default 30)", "optional"],
+  ["creditTermDays", "Credit terms in days (new customers default to 30)", "optional"],
   ["route", "Delivery route", "optional"],
 ];
 
@@ -91,7 +90,7 @@ export function ImportScreen({
 
       <PageHeader
         title="Import from CSV"
-        subtitle="Bring the real Mahek book in. Re-importing the same sheet updates the rows it already knows rather than duplicating them."
+        subtitle="Bring the real Mahek book in. Re-importing the same sheet updates the rows it already knows rather than duplicating them. A blank cell keeps what is already stored."
       />
 
       <Tabs
