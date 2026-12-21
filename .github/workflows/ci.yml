@@ -250,6 +250,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The database lives in a tmpfs (.github/actions/postgres). On 21 Dec
+      # 2026 runners with 7.7 GB of memory filled it ("No space left on
+      # device" from Postgres) on changes that touched no code. The swap lets
+      # it page out rather than fail.
+      - uses: ./.github/actions/swap
       # Not a `services:` container: see .github/actions/postgres.
       - uses: ./.github/actions/postgres
 
