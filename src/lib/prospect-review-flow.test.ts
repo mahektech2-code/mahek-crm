@@ -487,7 +487,9 @@ describe("what they are ready for, on a verifying call", () => {
     }
   });
 
-  test("with the override setting off the verification is saved, the stage is not moved, and the refusal is said", async () => {
+  /* A shop lead owes nothing but the verification, so the move passes no shut
+     gate and the override setting has nothing to stop. */
+  test("with the override setting off a verified shop lead still moves: nothing is overridden", async () => {
     await setSetting("leads.allowManagerOverride", false, "boolean");
     const lead = await prospect();
     setTestUser(mgr);
@@ -495,13 +497,13 @@ describe("what they are ready for, on a verifying call", () => {
     assert.equal(r.ok, true, r.ok ? "" : r.error);
     if (r.ok) {
       assert.match(r.message ?? "", /Verified/);
-      assert.match(r.message ?? "", /The stage move was not made/);
-      assert.match(r.message ?? "", /Next:/);
+      assert.doesNotMatch(r.message ?? "", /The stage move was not made/);
     }
     const after = await row(lead.id);
     assert.ok(after.leadVerifiedAt, "the verification is saved");
-    assert.equal(after.leadStage, "qualification");
-    assert.equal(await auditCount(lead.id, "lead.readiness_move_blocked"), 1);
+    assert.equal(after.leadStage, "sample_trial");
+    assert.equal(await auditCount(lead.id, "lead.readiness_move_blocked"), 0);
+    assert.ok((await transitionsOf(lead.id)).every((t) => t.kind !== "overridden"));
     const [setting] = await db.execute<{ value: unknown }>(sql`select value from app_settings where key = 'leads.allowManagerOverride'`);
     assert.equal(setting.value, false, "the global setting is left exactly as found");
   });
@@ -528,7 +530,7 @@ describe("what they are ready for, on a verifying call", () => {
     assert.equal((await transitionsOf(lead.id)).filter((t) => t.reasonCode?.startsWith("readiness_")).length, 0);
   });
 
-  test("the Sales Manager desk gets the same move, and its blocked sentence survives", async () => {
+  test("the Sales Manager desk gets the same move", async () => {
     const lead = await prospect();
     setTestUser(mgr);
     const ok = await verifyProspect({
@@ -537,13 +539,5 @@ describe("what they are ready for, on a verifying call", () => {
     assert.equal(ok.ok, true, ok.ok ? "" : ok.error);
     assert.equal((await row(lead.id)).leadStage, "negotiation");
 
-    await setSetting("leads.allowManagerOverride", false, "boolean");
-    const other = await prospect();
-    const blocked = await verifyProspect({
-      customerId: other.id, outcome: "verified", answers: { ...CP, ready_for_trial: "Yes" }, corrections: [], expectCorrections: false,
-    } as never);
-    assert.equal(blocked.ok, true, blocked.ok ? "" : blocked.error);
-    if (blocked.ok) assert.match(blocked.message ?? "", /The stage move was not made/);
-    assert.equal((await row(other.id)).leadStage, "qualification");
   });
 });

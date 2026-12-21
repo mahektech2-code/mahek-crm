@@ -504,7 +504,8 @@ export default function LeadRecord() {
   /* Sample, negotiation and order are things done to a Qualified lead, not stages. */
   const qualified = flow?.phase === 'qualified' || flow?.phase === 'ordered';
   /* Nothing to verify while it is still with its owner. */
-  const canVerify = Boolean(me && me.role !== 'associate') && !lead.submitHeld;
+  /* The office's own answer where it has sent one; an older office sends none. */
+  const canVerify = (lead.canVerify == null ? Boolean(me && me.role !== 'associate') : lead.canVerify === 1) && !lead.submitHeld;
   const fastAsked = events.some((e) => e.summary.startsWith('Direct order request'));
   const alert = cfg ? leadAlert(lead, today, cfg) : null;
   const ladder = ladderFor(salesType);
@@ -1483,7 +1484,7 @@ export default function LeadRecord() {
           void setSalesType(lead.id, t, reason).then((r) => {
             if (!r.ok) return notify(r.message, 'warn');
             load();
-            notify(salesTypeLabel(t) + '. Lead goes back to the first stage.');
+            notify(salesTypeLabel(t) + '. Saved.');
           });
         }}
       />
@@ -1605,9 +1606,9 @@ function LadderSheet({
         Kind of sale
       </Text>
       <Text
-        accessibilityLabel="This decides which questions come next. If you change it, the lead goes back to the first stage."
+        accessibilityLabel="This decides which questions come next. The lead stays on its stage."
         style={[{ fontSize: 12, lineHeight: 17, color: C.danger, marginTop: 2 }, weight(600)]}>
-        Changing it sends the lead back to the first stage
+        The lead stays on its stage
       </Text>
 
       {/* The same withdrawal as the raise screen, and it bites hardest here:

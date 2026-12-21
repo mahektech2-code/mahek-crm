@@ -915,10 +915,13 @@ describe("Sample / Trial: only a reviewed Qualification is eligible", () => {
     assert.equal((await db.select().from(mbosApprovals)).length, 0);
   });
 
-  test("a Prospect, or a Qualification the Telecaller has not finished, is refused too", async () => {
+  /* A shop lead owes no checklist: the manager's verification is the whole of it. */
+  test("a Prospect or an unverified lead is refused; a verified one needs no answers", async () => {
     setTestUser(tele);
     assert.equal((await ask((await prospect()).id)).ok, false);
-    assert.equal((await ask((await atQualification()).id)).ok, false);
+    assert.equal((await ask((await atQualification({ leadVerifiedAt: null, leadVerifiedById: null })).id)).ok, false);
+    const r = await ask((await atQualification()).id);
+    assert.equal(r.ok, true, r.ok ? "" : r.error);
   });
 
   test("verified allows it, the Telecaller is the requester, and the manager's approval is still required", async () => {

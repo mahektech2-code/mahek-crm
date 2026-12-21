@@ -79,6 +79,8 @@ export async function checkAccountIdentity({
       ownerId: customers.ownerId,
       salesAmId: customers.salesAmId,
       leadSource: customers.leadSource,
+      leadStage: customers.leadStage,
+      leadSalesType: customers.leadSalesType,
       convertedOn: sql<string>`to_char(${customers.leadConvertedAt} at time zone 'Asia/Kolkata', 'YYYY-MM-DD')`,
     })
     .from(customers)
@@ -101,6 +103,8 @@ export async function checkAccountIdentity({
         ownerId: row.ownerId,
         salesAmId: row.salesAmId,
         leadSource: row.leadSource,
+        leadStage: row.leadStage,
+        salesType: row.leadSalesType,
       };
       const done = await db.transaction(async (tx) => {
         const columns = conversionColumns(lead, row.convertedOn);

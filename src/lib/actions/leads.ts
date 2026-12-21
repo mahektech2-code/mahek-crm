@@ -6,7 +6,7 @@ import { qualificationCollectorRefusal, requireLeadVerifier, requireQualificatio
 import { assertDesignatedQualificationApprover } from "@/lib/services/qualification-approver";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import { forWebQualificationEntry } from "@/lib/web-gate";
 import { db } from "@/db";
@@ -15,6 +15,7 @@ import {
   auditLog,
   customers,
   mbosDocuments,
+  leadStageTransitions,
   leadVerificationCorrections,
   mbosLeadValidations,
   mbosTasks,
@@ -55,7 +56,7 @@ import {
 import { checklistFor, QUALIFICATION_ANSWER_KEYS, qualificationAnswerFault } from "@/lib/engines/lead-gates";
 import { commitmentGap, commitmentState, isConfirmedCommitment } from "@/lib/lead-commitment";
 import { addDays, money } from "@/lib/format";
-import { isParked, ladderFor, rungOf } from "@/lib/engines/lead-ladder";
+import { isParked, ladderFor, rungAfterSalesTypeChange, rungOf } from "@/lib/engines/lead-ladder";
 import {
   applyLeadStageMove,
   evaluateLeadStageMove,
@@ -429,11 +430,15 @@ export async function advanceLeadStage(input: {
         : ctx;
     const authorisedBy = { app: overrode.authorisedIn, role: overrode.authorisedBy };
 
-    const result = await applyLeadStageMove(
+    let result: Awaited<ReturnType<typeof applyLeadStageMove>>;
+    try {
+      result = await applyLeadStageMove(
       { userId: ctx.user.id, hat: authorisedBy, sourceApp: "crm" },
       lead,
       to,
       {
+        /* A double press reads the same rung twice; only one may write. */
+        expectFrom: lead.leadStage as LeadStage | null,
         decision,
         reasonCode: p.reasonCode ?? p.override?.reasonCode ?? null,
         note: p.note ?? p.override?.note ?? null,
@@ -446,6 +451,14 @@ export async function advanceLeadStage(input: {
         day: await today(),
       },
     );
+    } catch (e) {
+      if (!(e instanceof StageAlreadyMoved)) throw e;
+      const now = await leadRow(p.customerId);
+      refresh(p.customerId);
+      return now?.leadStage === to
+        ? ok({ stage: to, promoted: false }, `Already moved to ${stageLabel(to)}.`)
+        : err("Somebody else moved this lead a moment ago. Reload and try again.", "conflict");
+    }
 
     refresh(p.customerId);
     return ok(
@@ -890,6 +903,12 @@ export async function setLeadSalesType(
     }
 
     const stage = lead.leadStage as LeadStage | null;
+    if (was === "distributor" && stage === "active_distributor") {
+      return err(
+        `${lead.name} is an appointed distributor, so it stays classified as one.`,
+        "rule_violation",
+      );
+    }
     const ladder = ladderFor(was);
     const aboveProspect =
       was != null && stage != null && rungOf(stage, was) > ladder.indexOf("prospect");
@@ -919,11 +938,46 @@ export async function setLeadSalesType(
       { reviewer: await isReviewer(ctx.user) },
     );
 
+    /* Distributor and the shop ladders do not share their upper rungs, so the
+       lead is put down on one the new ladder has, in the same write. */
+    const landing = rungAfterSalesTypeChange(stage, was, salesType, Boolean(lead.leadVerifiedAt));
+    const day = await today();
+
     await db.transaction(async (tx) => {
       await tx
         .update(customers)
-        .set({ leadSalesType: salesType, updatedAt: new Date(), ...(voided?.set ?? {}) })
+        .set({
+          leadSalesType: salesType,
+          ...(landing ? { leadStage: landing, leadStageSince: day, leadLastActivityDate: day } : {}),
+          updatedAt: new Date(),
+          ...(voided?.set ?? {}),
+        })
         .where(eq(customers.id, customerId));
+      if (landing) {
+        const note = `Sales type changed to ${salesTypeLabel(salesType)}, so the lead moved from ${stageLabel(stage!)} to ${stageLabel(landing)}.`;
+        await tx.insert(leadStageTransitions).values({
+          id: gen("lst"),
+          customerId,
+          fromStage: stage,
+          toStage: landing,
+          salesType: was,
+          kind: "reverted",
+          note: reason ? `${note} ${reason}` : note,
+          overriddenConditions: [],
+          actorId: ctx.user.id,
+          actorRole: ctx.authorisedBy,
+          actorApp: ctx.authorisedIn,
+        });
+        await writeTimelineEvent(tx, {
+          customerId,
+          eventType: MBOS_EVENT.leadStage,
+          sourceApp: "crm",
+          sourceRecordId: `${customerId}:sales-type:${new Date().toISOString()}`,
+          occurredAt: new Date(),
+          actorUserId: ctx.user.id,
+          summary: note,
+        });
+      }
       if (voided) {
         await recordReviewVoid(tx, {
           lead,
@@ -943,7 +997,7 @@ export async function setLeadSalesType(
         actorRole: ctx.authorisedBy,
         actorApp: ctx.authorisedIn,
         beforeState: { salesType: was, stage },
-        afterState: { salesType, reason: reason ?? null },
+        afterState: { salesType, stage: landing ?? stage, reason: reason ?? null },
       });
     });
 
@@ -1931,7 +1985,40 @@ export async function recordLeadValidationCall(
       columns[column] = answers[id] ?? null;
     }
 
+    let duplicate = false;
     await db.transaction(async (tx) => {
+      /* A DOUBLE SUBMIT records the call once. The lock serialises the two, and
+         the second finds the first's row: same person, verdict, note and answers
+         within two minutes, with nothing resubmitted in between. */
+      const [locked] = await tx
+        .select({ submittedAt: customers.leadSubmittedAt })
+        .from(customers)
+        .where(eq(customers.id, customerId))
+        .for("update");
+      const [previous] = await tx
+        .select()
+        .from(mbosLeadValidations)
+        .where(
+          and(
+            eq(mbosLeadValidations.customerId, customerId),
+            eq(mbosLeadValidations.calledByUserId, ctx.user.id),
+            eq(mbosLeadValidations.verdict, verificationVerdictFor(c.outcome)),
+            gt(mbosLeadValidations.calledAt, new Date(Date.now() - 120_000)),
+          ),
+        )
+        .orderBy(desc(mbosLeadValidations.calledAt))
+        .limit(1);
+      if (
+        previous &&
+        (previous.verdictReason ?? null) === (c.followUpNote ?? null) &&
+        Object.entries(columns).every(
+          ([key, value]) => ((previous as Record<string, unknown>)[key] ?? null) === (value ?? null),
+        ) &&
+        !(locked?.submittedAt && locked.submittedAt > previous.calledAt)
+      ) {
+        duplicate = true;
+        return;
+      }
       await tx.insert(mbosLeadValidations).values({
         id: callId,
         customerId,
@@ -2148,6 +2235,11 @@ export async function recordLeadValidationCall(
         },
       });
     });
+
+    if (duplicate) {
+      refresh(customerId);
+      return ok(null, "That call is already recorded.");
+    }
 
     /* A shop Prospect sent back waits for its owner to correct it and resubmit. */
     if (c.outcome === "follow_up" && c.returnForCorrection) {

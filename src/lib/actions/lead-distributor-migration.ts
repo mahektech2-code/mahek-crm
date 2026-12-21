@@ -8,7 +8,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { auditLog, customers, leadStageTransitions } from "@/db/schema";
 import { requireCapability } from "@/lib/access-control";
-import { ladderFor, isTerminal } from "@/lib/engines/lead-ladder";
+import { ladderFor, isTerminal, foldStage } from "@/lib/engines/lead-ladder";
 import { salesTypeLabel, stageLabel, type LeadSalesType, type LeadStage } from "@/lib/lead-labels";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
@@ -159,6 +159,14 @@ export async function migrateProspectiveDistributor(
       );
     }
 
+    /* NOBODY SKIPS THE VERIFICATION BY CHANGING LADDERS. Every rung above
+       Prospect reads as verified to the shop gates, so an unverified lead is put
+       down no higher than Prospect (and a Suspect stays a Suspect). */
+    let landing = target;
+    if (!lead.leadVerifiedAt && ladder.indexOf(target) > ladder.indexOf("prospect")) {
+      landing = !from || foldStage(from) === "suspect" ? "suspect" : "prospect";
+    }
+
     const day = await today();
     const now = new Date();
 
@@ -180,7 +188,7 @@ export async function migrateProspectiveDistributor(
         id: `lst_${randomUUID().slice(0, 12)}`,
         customerId,
         fromStage: from,
-        toStage: target,
+        toStage: landing,
         salesType: was,
         /* Not `passed` — no gate was asked and none opened. This is a manager
            placing a lead by hand, which is what `overridden` already means. */
@@ -197,7 +205,7 @@ export async function migrateProspectiveDistributor(
         .update(customers)
         .set({
           leadSalesType: to,
-          leadStage: target,
+          leadStage: landing,
           leadStageSince: day,
           leadLastActivityDate: day,
           updatedAt: now,
@@ -211,7 +219,7 @@ export async function migrateProspectiveDistributor(
         sourceRecordId: `${customerId}:distributor-migration:${now.toISOString()}`,
         occurredAt: now,
         actorUserId: ctx.user.id,
-        summary: `Moved off the Prospective Distributor ladder to ${salesTypeLabel(to)} at ${stageLabel(target)}${from ? ` (was ${stageLabel(from)})` : ""}. ${reason}`,
+        summary: `Moved off the Prospective Distributor ladder to ${salesTypeLabel(to)} at ${stageLabel(landing)}${from ? ` (was ${stageLabel(from)})` : ""}. ${reason}`,
       });
 
       await tx.insert(auditLog).values({
@@ -225,7 +233,7 @@ export async function migrateProspectiveDistributor(
         /* Both halves of what it WAS, so the original classification survives
            even if somebody later migrates it again. */
         beforeState: { leadSalesType: was, leadStage: from },
-        afterState: { leadSalesType: to, leadStage: target, reason },
+        afterState: { leadSalesType: to, leadStage: landing, reason },
       });
     });
 
@@ -233,7 +241,9 @@ export async function migrateProspectiveDistributor(
     revalidatePath(`/sales/leads/${customerId}`);
     return ok(
       null,
-      `Moved to ${salesTypeLabel(to)} at ${stageLabel(target)}. The old ladder and rung are on its history.`,
+      landing === target
+        ? `Moved to ${salesTypeLabel(to)} at ${stageLabel(landing)}. The old ladder and rung are on its history.`
+        : `Moved to ${salesTypeLabel(to)} at ${stageLabel(landing)}, not ${stageLabel(target)}: nobody has verified this lead yet. The old ladder and rung are on its history.`,
     );
   } catch (e) {
     return fromThrown(e);

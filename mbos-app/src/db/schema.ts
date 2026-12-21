@@ -2324,6 +2324,9 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE leads ADD COLUMN returnedAt INTEGER;`,
   ],
 
+  /* Whether the office says this person may verify the lead. Null is "the
+     office has not said", and the phone falls back to the person's level. */
+  [`ALTER TABLE leads ADD COLUMN canVerify INTEGER;`],
 ];
 
 /**

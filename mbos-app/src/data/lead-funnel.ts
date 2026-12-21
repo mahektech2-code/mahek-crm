@@ -526,11 +526,9 @@ const ok: LeadResult<null> = { ok: true, value: null };
  *
  * Changing it is its own act with its own reason, and it is deliberately not
  * offered as a chip beside the stage: a lead half way up the distributor
- * ladder does not become a shop because somebody tapped a different word. The
- * stage comes back to the FOOT when the ladder changes, because the rung it
- * was standing on may not exist on the new one — `nextStage` answers with the
- * foot for exactly this case, and leaving a lead on a rung that is not on its
- * ladder is how a record ends up with no button and no explanation.
+ * ladder does not become a shop because somebody tapped a different word.
+ * Direct and third party share their rungs, so the lead stays on its own;
+ * a change to or from distributor is only made at Suspect.
  */
 export async function setSalesType(
   id: string,
@@ -543,28 +541,25 @@ export async function setSalesType(
 
   const today = isoDate(new Date());
   const was = stageOf(lead);
-  /* `stageOf` folds `won` onto `customer`; both ends of the ladder stay put. */
-  const settled = was === 'lost' || was === 'won' || was === 'customer' || was === 'active_distributor';
-  const stage: LeadStage = settled ? was : 'suspect';
+  /* The office does not move a lead onto or off the distributor ladder from a
+     phone once it is past Suspect, so say so here rather than send it. */
+  if (was !== 'suspect' && (salesTypeOf(lead) === 'distributor') !== (salesType === 'distributor')) {
+    return { ok: false, message: 'This lead is past Suspect, so only the office can change it to or from distributor.' };
+  }
 
+  /* NO STAGE IS SENT: the lead keeps its rung. Sending it back to Suspect was
+     refused by the office after it had already taken the new sales type. */
   await updateAndQueue({
     table: 'leads',
     entityType: 'lead',
     id,
     patch: {
       salesType,
-      funnelStage: stage,
-      stage: legacyStageFor(stage, salesType),
-      stageSince: today,
       lastActivityDate: today,
     },
-    payloadExtras: {
-      stage: wireFunnelStage(stage),
-      salesType,
-      /* The reason is kept on the local trail rather than sent: the wire has
-         nowhere for it, and inventing a field the server strips would read
-         like it had been recorded. */
-    },
+    /* The reason is kept on the local trail rather than sent: the wire has
+       nowhere for it, and inventing a field the server strips would read like
+       it had been recorded. */
   });
 
   await addEvent({
@@ -573,7 +568,7 @@ export async function setSalesType(
     summary: 'Sales type set: ' + salesType.replace('_', ' '),
     detail: reason?.trim() || null,
     fromStage: was,
-    toStage: stage,
+    toStage: was,
   });
   return ok;
 }

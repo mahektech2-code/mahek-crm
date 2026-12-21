@@ -1349,7 +1349,7 @@ export async function applyLeadStageMove(
   }
 
   await db.transaction(async (tx) => {
-    if (o.expectFrom) {
+    if (o.expectFrom !== undefined) {
       const [current] = await tx
         .select({ stage: customers.leadStage })
         .from(customers)

@@ -17,7 +17,7 @@
  * that answers "may we". One is the map and the other is the toll.
  */
 
-import type { LeadSalesType, LeadStage } from "./lead-labels";
+import type { LeadSalesType, LeadStage } from "../lead-labels";
 
 /* The legacy ladder (new, contacted, qualified, negotiation, won) is retired:
    every lead climbs one ladder, and `foldStage` reads its words onto it. */
@@ -124,6 +124,31 @@ const LEGACY_FOLD: Partial<Record<LeadStage, LeadStage>> = {
 
 export function foldStage(stage: LeadStage): LeadStage {
   return LEGACY_FOLD[stage] ?? stage;
+}
+
+/**
+ * WHERE A LEAD LANDS WHEN ITS KIND OF SALE CHANGES LADDER, between distributor
+ * and the two shop ladders. Returns the rung to move it to, or null where it
+ * stays where it is.
+ *
+ * Suspect and Prospect are on every ladder. Anything higher was earned on the
+ * old one, so it comes down to Qualification where the lead has been verified
+ * and to Prospect where it has not: a change of sales type is never a way past
+ * the manager's verification. A parked, lost or converted lead is not moved.
+ */
+export function rungAfterSalesTypeChange(
+  stage: LeadStage | null | undefined,
+  from: LeadSalesType | null | undefined,
+  to: LeadSalesType,
+  verified: boolean,
+): LeadStage | null {
+  if (!stage || (from === "distributor") === (to === "distributor")) return null;
+  const rung = foldStage(stage);
+  if (rung === "suspect" || rung === "prospect" || rung === "lost" || rung === "on_hold" || rung === "customer") {
+    return null;
+  }
+  const target: LeadStage = verified ? "qualification" : "prospect";
+  return target === rung ? null : target;
 }
 
 /** The rungs a lead climbs, given what kind of sale it is. */
