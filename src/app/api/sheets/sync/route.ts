@@ -133,6 +133,11 @@ const JOBS: Record<string, JobName> = {
   /* Phones still holding unsent records: wake the quiet ones, tell people
      past the alert hours. Rides the half-hourly cycle. */
   "mbos-outbox-watch": "mbos-outbox-watch",
+  /* By hand, once, after a bucket is configured: the files already in the
+     database, copied across and read back. &after= carries on from where the
+     last call stopped. Only &clear=1 deletes, and only what the bucket is
+     proven to hold. */
+  "attachments-to-bucket": "attachments-to-bucket",
 };
 
 export async function GET(request: Request) {
@@ -167,6 +172,8 @@ export async function GET(request: Request) {
     bills: params.get("bills") === "1",
     reassign: params.get("reassign") === "1",
     password: params.get("password") ?? undefined,
+    clear: params.get("clear") === "1",
+    after: params.get("after") ?? undefined,
   };
 
   try {

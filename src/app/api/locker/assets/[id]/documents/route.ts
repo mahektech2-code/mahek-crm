@@ -28,7 +28,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const file = form.get("file");
   if (!(file instanceof File)) return NextResponse.json({ ok: false, error: "No file arrived." }, { status: 400 });
-  const created = await createAttachment({ filename: file.name || "document.pdf", bytes: new Uint8Array(await file.arrayBuffer()), declaredType: file.type, accepted: ACCEPTED_UPLOAD_TYPES, maxSizeMb: 20 });
+  const created = await createAttachment({ filename: file.name || "document.pdf", bytes: new Uint8Array(await file.arrayBuffer()), declaredType: file.type, accepted: ACCEPTED_UPLOAD_TYPES, maxSizeMb: 20, keepOriginal: true });
   if (!created.ok) return NextResponse.json({ ok: false, error: created.error }, { status: 400 });
   if (new URL(request.url).searchParams.get("bind") === "0") return NextResponse.json({ ok: true, data: { id: created.data.id } });
   const bound = await recordDocument(id, created.data.id);

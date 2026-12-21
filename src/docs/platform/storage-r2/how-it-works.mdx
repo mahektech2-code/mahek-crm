@@ -12,11 +12,11 @@ Where the bytes physically sit is a separate, quieter question. By default they 
 | Cost | Counted as database storage, in every backup copy | Ordinary file storage, which is far cheaper |
 
 <Callout kind="why">
-Keeping files in the database means no second service, no second credential, and photographs restored together with the records they belong to — simpler in every way while the volume is small. At field scale that stops being true: every photograph is copied into every backup, nine times a week. The bucket exists for that moment, and switching to it moves nothing that is already stored.
+Keeping files in the database means no second service, no second credential, and photographs restored together with the records they belong to — simpler in every way while the volume is small. At field scale that stops being true: every photograph is copied into every backup, nine times a week. The bucket exists for that moment, and switching to it moves nothing that is already stored; a separate one-time job does that.
 </Callout>
 
 <Rule title="Switching to a bucket never loses an old file">
-Files stored before the switch stay where they were. When a file is opened, the bucket is asked first and the database second, so a photograph from before the switch still opens.
+Files stored before the switch stay where they were. When a file is opened, the bucket is asked first and the database second, so a photograph from before the switch still opens. The job that moves the old ones deletes the database's copy only after reading the bucket's copy back and finding it identical.
 </Rule>
 
 <Rule title="Attachments never use the backup bucket">
@@ -28,6 +28,7 @@ Database backups go to a bucket that deletes old copies on a schedule. If attach
 - **A file is judged by its contents, never its name.** Renaming a document to `.jpg` does not make it a photograph — the first bytes of the file decide what it is. A file that is not an accepted type is refused with a message naming what it actually is.
 - **Accepted types** are <Setting k="attachments.acceptedTypes" /> — photographs and PDFs. Some screens accept more for their own purpose (the ERP's test video, dictation audio).
 - **Size limit** is <Setting k="attachments.maxSizeMb" /> megabytes per file. The document library allows larger files for catalogues.
+- **Large photographs are made smaller.** A JPG or PNG over 1 MB is stored at no more than 2400 pixels on its long side, which still reads a label or an invoice. Locker scans and the document library are stored exactly as they arrive, and so is every PDF.
 - **How many per record**:
 
 <SettingsTable keys={["attachments.maxPerComplaint", "attachments.maxPerFollowUp", "attachments.maxPerFeedback"]} />

@@ -1,10 +1,10 @@
-Backups are two shell scripts on the droplet — `deploy/backup.sh` and `deploy/restore.sh` — run by the deploy user's crontab, plus DigitalOcean's own daily droplet snapshot. `backup.sh` dumps every database in the Postgres container with `pg_dump`, gzips, sanity-checks, encrypts with `gpg` to a public key, uploads with a throwaway `rclone` container to an R2 bucket, prunes by age, and pings a healthcheck. `restore.sh` fetches, decrypts (with a private key brought in for the purpose), empties the database and loads the dump. None of this is application code; the app has no role in it.
+Backups are two shell scripts on the droplet — `deploy/backup.sh` and `deploy/restore.sh` — run by the deploy user's crontab, plus DigitalOcean's own daily droplet snapshot. `backup.sh` dumps every database in the Postgres container with `pg_dump`, gzips, sanity-checks, encrypts with `gpg` to a public key, uploads with a throwaway `rclone` container to an R2 bucket, prunes to a space limit, and pings a healthcheck. `restore.sh` fetches, decrypts (with a private key brought in for the purpose), empties the database and loads the dump. None of this is application code; the app has no role in it.
 
 ## Map of the pieces
 
 | Piece | Where | What it does |
 |---|---|---|
-| `backup.sh` | `/opt/mahekone/backup.sh` (from `deploy/backup.sh`) | Modes: default (nightly), `--intraday`, `--verify`, `--install-cron` |
+| `backup.sh` | `/opt/mahekone/backup.sh` (from `deploy/backup.sh`) | Modes: default (nightly), `--intraday`, `--verify`, `--install-cron`, `--plan-prune` (prints what the space rule would delete) |
 | `restore.sh` | `/opt/mahekone/restore.sh` | `--list-r2`, `--from-r2 <prefix/file>`, a local file, `--key <private key>` |
 | Local copies | `/opt/mahekone/backups/` | `mahekone_<stamp>.sql.gz`, `mahekone_<stamp>_intraday.sql.gz`, `db-<name>_<stamp>…` |
 | Log | `/opt/mahekone/backups/backup.log` | One line per step, `[timestamp] mode: …` |
@@ -46,8 +46,8 @@ sequenceDiagram
       B->>R: also copy to monthly/
     end
   end
-  B->>R: delete by age: daily 30d, intraday 7d, monthly 400d
-  B->>B: delete local: nightly over 7d, intraday over 2d
+  B->>R: prune (by age until 2027-01-23, then to the 9 GB limit)
+  B->>B: delete local: all but the newest dump per database
   alt any step failed
     B->>HC: /fail with the reason
   else
@@ -64,6 +64,19 @@ sequenceDiagram
 | Encrypted temp files | `<file>.gpg` is removed from the droplet after upload; the local plaintext `.sql.gz` stays for the local retention |
 | Monthly | `date -u +%d = 01` at 20:45 UTC — i.e. the run in the early hours of the 2nd, IST |
 | Exit | Any failed step trips the `EXIT` trap, which pings `/fail` with `REASON` and deletes a half-written dump |
+
+## The space rule
+
+`plan_prune` (an `awk` program in `backup.sh`) reads every object in the backup bucket plus the size of the attachments and downloads buckets, and prints what to delete. It decides from the stamp in the **name**, treats every database dumped in one run as one copy, and never deletes a name it cannot read.
+
+| Kept whatever the total | Setting |
+|---|---|
+| Newest 7 nightlies | `MIN_NIGHTLY` |
+| Newest nightly of each of 5 weeks before those | `KEEP_WEEKLY` |
+| Newest 3 daytime | `KEEP_INTRADAY` |
+| Newest 3 monthly | `KEEP_MONTHLY` |
+
+Other nightlies go at 30 days, or sooner, oldest first, while everything together is over `R2_LIMIT_BYTES`. If any bucket will not say its size nothing is deleted. It takes over from the age rules on `BUDGET_FROM`, after the last dumps that carry photographs have aged out. `src/lib/backup-prune.test.ts` runs the script itself over a simulated year.
 
 ## The verify run
 
@@ -104,7 +117,7 @@ Store `backup-private.asc` and its passphrase in the password manager with a sec
 A healthchecks.io check, period 6 hours, grace 1 hour, two email recipients; its ping URL as `BACKUP_HEALTHCHECK_URL`.
 </Step>
 <Step title="Lock the bucket">
-R2 → the backup bucket → Settings → Bucket lock rules: `daily/` 30 days, `intraday/` 7 days, `monthly/` 365 days. Add object lifecycle rules deleting at the same ages plus a day. Once locked, `backup.sh`'s own prune is silently refused until objects age out — expected.
+R2 → the backup bucket → Settings → Bucket lock rules: `daily/` 7 days, `intraday/` 1 day, `monthly/` 30 days. Longer locks refuse the space rule's deletes, and the bucket then outgrows the free plan.
 </Step>
 <Step title="Prove it">
 `bash backup.sh --intraday` should end `uploaded` with a `.gpg` file in `restore.sh --list-r2`; `bash backup.sh --verify` should list eight tables `ok`; the healthcheck should show both.
@@ -172,7 +185,7 @@ If `drill` is gone, the restore replaced the database and the backups work. If i
 `--install-cron` rewrites only its own lines. `backup.sh` is not shipped by any workflow — copy it to the droplet by hand.
 </Step>
 <Step title="Keep the prune in line with the bucket lock">
-The script's `KEEP_REMOTE_*` ages and the lock rules should match; a script age shorter than the lock just fails quietly, a longer one leaves objects the lifecycle rule removes first.
+A lock longer than the space rule keeps a copy makes its deletes fail; the log then says R2 refused some of them.
 </Step>
 <Step title="Never let cleanup.sh delete dumps">
 `deploy/cleanup.sh` deliberately leaves `backups/*.sql.gz` alone — one owner of the retention policy.
@@ -186,5 +199,4 @@ The script's `KEEP_REMOTE_*` ages and the lock rules should match; a script age 
 | Neither `backup.sh` nor `restore.sh` is shipped by a workflow (only `sheet-sync.sh` is); a change on `main` does not reach the droplet until copied by hand | `.github/workflows/ship-sync-schedule.yml` |
 | Without `BACKUP_GPG_RECIPIENT_FILE` the upload proceeds unencrypted with only a log warning; without `BACKUP_HEALTHCHECK_URL` that warning is never seen | `deploy/backup.sh` |
 | `--verify` checks R2 only when `R2_ACCESS_KEY_ID` is set; otherwise it passes on the local dump alone | `deploy/backup.sh` verify block |
-| `monthly/` is pruned by the script at 400 days while the documented lock is 365 days | `deploy/backup.sh` `KEEP_REMOTE_MONTHLY_DAYS`; `DEPLOY.md` |
 | The prune also deletes objects at the bucket root older than 30 days, a leftover from before the folders existed | `deploy/backup.sh` |

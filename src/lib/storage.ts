@@ -166,6 +166,33 @@ export function s3Config() {
   };
 }
 
+/**
+ * The bucket's own copy, or null where it says there is none.
+ *
+ * Unlike `s3Storage.read` it never looks in the database, and a bucket that is
+ * refusing us throws: `services/attachment-move.ts` deletes on the strength of
+ * this answer, so "could not ask" must never read as either of the others.
+ */
+export async function readFromBucket(ref: string): Promise<ArrayBuffer | null> {
+  const config = s3Config();
+  if (!config) throw new Error("No attachments bucket is configured.");
+  const path = `/${config.bucket}/${encodeS3Path(ref)}`;
+  const headers = signRequest({
+    method: "GET",
+    host: config.host,
+    path,
+    region: config.region,
+    accessKeyId: config.accessKeyId,
+    secretAccessKey: config.secretAccessKey,
+    body: Buffer.alloc(0),
+    now: new Date(),
+  });
+  const response = await fetch(`${config.protocol}//${config.host}${path}`, { method: "GET", headers });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`The file store refused the read (${response.status}).`);
+  return response.arrayBuffer();
+}
+
 const s3Storage: FileStorage = {
   kind: "s3",
   async upload({ key, body, contentType }) {
@@ -206,8 +233,8 @@ const s3Storage: FileStorage = {
    *
    * **This fallback is what makes turning the bucket on a safe change rather
    * than a destructive one.** Everything uploaded before the switch lives in
-   * `attachment_bytes`, and nothing migrates it: a complaint photograph from
-   * March is still in the database. Without this, the day somebody sets the
+   * `attachment_bytes` until the `attachments-to-bucket` job moves it: a
+   * complaint photograph from March may still be in the database. Without this, the day somebody sets the
    * bucket variable every existing payment proof, bill photograph and
    * check-in selfie stops opening — and it fails as a 404 on a screen, which
    * reads as "the file was lost" rather than "the store moved".
@@ -285,11 +312,9 @@ const s3Storage: FileStorage = {
  * Which backend is in use.
  *
  * S3 first, because a deployment that has configured one has said what it
- * wants; Vercel Blob second, so an existing deployment keeps working
- * untouched; Postgres last, which is the default and is right until volume
- * says otherwise. Nothing migrates bytes between them — a `stored_ref` names
- * the store it was written to, so switching backends leaves old files where
- * they are and reads of them fail loudly rather than returning nothing.
+ * wants; Postgres otherwise, which is the default and is right until volume
+ * says otherwise. Switching leaves old files where they are and reads still
+ * find them; `services/attachment-move.ts` is what moves them across.
  */
 export const fileStorage: FileStorage = s3Config() ? s3Storage : postgresStorage;
 

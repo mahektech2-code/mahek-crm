@@ -10,15 +10,19 @@
 #
 # It goes OFF the droplet. A backup living on the disk it is protecting is not
 # a backup; it is a copy that dies in the same accident. Cloudflare R2 is free
-# to 10 GB and free to read back.
+# to 10 GB and free to read back, and "Staying inside the free plan" below is
+# what keeps it there.
 #
-#   bash backup.sh                 the nightly dump    -> R2 daily/    (30 days)
-#                                  and on the 1st also -> R2 monthly/  (a year)
-#   bash backup.sh --intraday      a daytime dump      -> R2 intraday/ (7 days)
+#   bash backup.sh                 the nightly dump    -> R2 daily/
+#                                  and on the 1st also -> R2 monthly/
+#   bash backup.sh --intraday      a daytime dump      -> R2 intraday/
 #   bash backup.sh --verify        restore the newest dump into a scratch
 #                                  database, compare it with the live one, and
 #                                  drop it. Touches nothing live.
 #   bash backup.sh --install-cron  schedule all three
+#   bash backup.sh --plan-prune TODAY LIMIT OTHER < list
+#                                  which copies the space rule would delete;
+#                                  prints them and touches nothing
 #
 # Restoring for real is restore.sh. `--verify` is the part of a restore that
 # can run without taking the app down, every week, so a backup that stopped
@@ -45,9 +49,75 @@ APP_DIR=${APP_DIR:-/opt/mahekone}
 # newest one per database, whatever kind it is — R2 holds the history.
 KEEP_LOCAL=1                  # dumps kept on the droplet, per database
 KEEP_REMOTE_DAYS=30           # R2 daily/
-KEEP_REMOTE_INTRADAY_DAYS=7   # R2 intraday/
-KEEP_REMOTE_MONTHLY_DAYS=400  # R2 monthly/
+KEEP_REMOTE_INTRADAY_DAYS=7   # R2 intraday/, until BUDGET_FROM
+KEEP_REMOTE_MONTHLY_DAYS=400  # R2 monthly/, until BUDGET_FROM
 VERIFY_DB=restore_verify      # the scratch database --verify fills and drops
+
+# STAYING INSIDE THE FREE PLAN (owner's decision, 21 Dec 2026). R2 is free to
+# 10 GB across the WHOLE account: the backups, the photographs and the app
+# installers share it. Photographs only grow, so the number of nightly copies
+# is what gives way, oldest first, once everything together passes the limit.
+# Never below the copies named here, whatever the total: going over costs a few
+# cents a month, and that is cheaper than a week with nothing to go back to.
+R2_LIMIT_BYTES=9000000000     # 9 GB of the 10, all buckets together
+MIN_NIGHTLY=7                 # the newest nightlies, always kept
+# Five, not four: the first is usually the week the seven nightlies start in,
+# and with four the oldest copy was at times only 26 days old.
+KEEP_WEEKLY=5                 # then the newest nightly of each of 5 weeks
+KEEP_INTRADAY=3
+KEEP_MONTHLY=3
+# The dumps of before 21 Dec 2026 carry the photographs and are over 1 GB each.
+# Counted against the limit they would have taken the month of nightlies with
+# them on the first night. They age out by themselves; the rule starts after.
+BUDGET_FROM=2027-01-23
+
+# Reads "bytes<TAB>folder/name" lines, prints the names to delete. Copies are
+# judged by the stamp in the NAME, and every database dumped in one run stands
+# or falls together. A name it cannot read is counted and never deleted.
+plan_prune() {
+  awk -F '\t' -v today="$1" -v limit="$2" -v total="$3" \
+    -v min_nightly="$MIN_NIGHTLY" -v weekly="$KEEP_WEEKLY" -v max_days="$KEEP_REMOTE_DAYS" \
+    -v keep_intraday="$KEEP_INTRADAY" -v keep_monthly="$KEEP_MONTHLY" '
+    function day(s,  y, m, d) {
+      y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
+      if (m <= 2) { y--; m += 12 }
+      return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + d
+    }
+    function drop(k,  i) {
+      if (k in gone) return
+      gone[k] = 1; total -= size[k]
+      for (i = 1; i <= files[k]; i++) print name[k, i]
+    }
+    {
+      total += $1
+      if (!match($2, /_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9]/)) next
+      stamp = substr($2, RSTART + 1, 15)
+      folder = $2; sub(/\/.*/, "", folder)
+      if (folder != "daily" && folder != "intraday" && folder != "monthly") next
+      k = folder SUBSEP stamp
+      if (!(k in size)) { n[folder]++; list[folder, n[folder]] = stamp }
+      size[k] += $1; files[k]++; name[k, files[k]] = $2
+    }
+    END {
+      # Newest first, by the stamp, which sorts as text.
+      for (f in n) for (i = 2; i <= n[f]; i++) {
+        s = list[f, i]
+        for (j = i - 1; j >= 1 && list[f, j] < s; j--) list[f, j + 1] = list[f, j]
+        list[f, j + 1] = s
+      }
+      for (i = keep_intraday + 1; i <= n["intraday"]; i++) drop("intraday" SUBSEP list["intraday", i])
+      for (i = keep_monthly + 1; i <= n["monthly"]; i++) drop("monthly" SUBSEP list["monthly", i])
+      for (i = 1; i <= n["daily"]; i++) {
+        s = list["daily", i]; w = int((day(s) + 1) / 7)
+        if (i <= min_nightly) { kept[i] = 1; continue }
+        if (!(w in seen) && weeks < weekly) { seen[w] = 1; weeks++; kept[i] = 1; continue }
+        if (day(today) - day(s) > max_days) drop("daily" SUBSEP s)
+      }
+      for (i = n["daily"]; i >= 1 && total > limit; i--) if (!(i in kept)) drop("daily" SUBSEP list["daily", i])
+      printf "%d\n", total > "/dev/stderr"
+    }'
+}
+if [ "${1:-}" = "--plan-prune" ]; then plan_prune "$2" "$3" "$4"; exit 0; fi
 
 cd "$APP_DIR"
 
@@ -151,6 +221,33 @@ r2() {
     -e RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT" \
     -v "${APP_DIR}/backups:/backups:ro" \
     rclone/rclone:latest "$@" --s3-no-check-bucket
+}
+
+# What the other buckets hold, or nothing at all where one will not say: a
+# total that is missing a bucket would keep too much and call it a success.
+bucket_bytes() {
+  r2 size "R2:$1" --json 2>/dev/null | sed -nE 's/.*"bytes":([0-9]+).*/\1/p'
+}
+
+prune_to_limit() {
+  local other=0 b bytes files left list="${APP_DIR}/backups/.prune-list"
+  for b in "${R2_ATTACHMENTS_BUCKET:-}" "${R2_DOWNLOADS_BUCKET:-mahekone-downloads}"; do
+    [ -n "$b" ] || continue
+    bytes=$(bucket_bytes "$b") || return 1
+    [ -n "$bytes" ] || return 1
+    other=$((other + bytes))
+  done
+  files=$(r2 lsf "R2:${R2_BUCKET}" -R --files-only --format sp --separator $'\t' 2>/dev/null) || return 1
+  [ -n "$files" ] || return 1
+  printf '%s\n' "$files" | plan_prune "$(date -u +%F)" "$R2_LIMIT_BYTES" "$other" >"$list" 2>"${list}.total" || return 1
+  left=$(cat "${list}.total")
+  if [ -s "$list" ]; then
+    log "deleting $(wc -l <"$list" | tr -d ' ') old copies from R2"
+    r2 delete "R2:${R2_BUCKET}" --files-from /backups/.prune-list >/dev/null 2>&1 || log "R2 refused some of the deletes"
+  fi
+  rm -f "$list" "${list}.total"
+  log "R2 holds $((left / 1000000)) MB in all buckets, limit $((R2_LIMIT_BYTES / 1000000)) MB"
+  [ "$left" -le "$R2_LIMIT_BYTES" ] || log "WARNING: over the R2 limit with only the protected copies left — the photographs or the old app installers need attention"
 }
 
 # =================================================================== verify
@@ -331,9 +428,13 @@ if [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
   # and it stops this script too until an object is old enough. Hence
   # `|| true`. Root-level files are the layout from before the prefixes.
   r2 delete "R2:${R2_BUCKET}/" --max-depth 1 --min-age "${KEEP_REMOTE_DAYS}d" >/dev/null 2>&1 || true
-  r2 delete "R2:${R2_BUCKET}/daily/" --min-age "${KEEP_REMOTE_DAYS}d" >/dev/null 2>&1 || true
-  r2 delete "R2:${R2_BUCKET}/intraday/" --min-age "${KEEP_REMOTE_INTRADAY_DAYS}d" >/dev/null 2>&1 || true
-  r2 delete "R2:${R2_BUCKET}/monthly/" --min-age "${KEEP_REMOTE_MONTHLY_DAYS}d" >/dev/null 2>&1 || true
+  if [[ "$(date -u +%F)" < "$BUDGET_FROM" ]]; then
+    r2 delete "R2:${R2_BUCKET}/daily/" --min-age "${KEEP_REMOTE_DAYS}d" >/dev/null 2>&1 || true
+    r2 delete "R2:${R2_BUCKET}/intraday/" --min-age "${KEEP_REMOTE_INTRADAY_DAYS}d" >/dev/null 2>&1 || true
+    r2 delete "R2:${R2_BUCKET}/monthly/" --min-age "${KEEP_REMOTE_MONTHLY_DAYS}d" >/dev/null 2>&1 || true
+  else
+    prune_to_limit || log "WARNING: could not work out what to prune — nothing was deleted"
+  fi
 else
   # A backup that only exists on the droplet is one power event away from not
   # existing, and the whole point of this file is to not be in that position.

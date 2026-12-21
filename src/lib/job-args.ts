@@ -25,6 +25,7 @@ const FLAGS = {
   leads: "leads",
   reassign: "reassign",
   "dry-run": "dryRun",
+  clear: "clear",
 } as const satisfies Record<string, BooleanOption>;
 
 /** The options that are booleans, which is what a switch is allowed to set. */
@@ -35,7 +36,7 @@ type BooleanOption = {
 const isFlag = (name: string): name is keyof typeof FLAGS => name in FLAGS;
 
 /** Options that carry a value, as --name=value. */
-const VALUES = ["owner", "password", "limit"] as const;
+const VALUES = ["owner", "password", "limit", "after"] as const;
 
 export type ParsedJobArgs =
   | { ok: true; job: string; options: JobOptions }

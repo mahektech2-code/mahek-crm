@@ -233,6 +233,8 @@ export type JobName =
   | "identity-check"
   /** Person ids (0353) filled from the names stored beside them, through the person directory. `--dry-run` first; never guesses, idempotent. */
   | "person-ids-backfill"
+  /** Files stored in the database, copied to the attachments bucket and read back; with `clear`, the database copies proven to be there are deleted. */
+  | "attachments-to-bucket"
   /** Every active, linked account that lacks HRMS gets it as an associate, with an audit row each. `--dry-run` first; idempotent. */
   | "hrms-for-everyone"
   /** Every grant as position and screen ticks (the screen model). Refuses any grant that would lose a power. `--dry-run` first; idempotent. */
@@ -1314,6 +1316,10 @@ export async function runDayBoundary(triggeredById?: string): Promise<JobResult[
  * passed in at the call rather than buried in a default nobody sees.
  */
 export type JobOptions = {
+  /** `attachments-to-bucket`: delete the database copies the bucket is proven to hold. */
+  clear?: boolean;
+  /** `attachments-to-bucket`: carry on from the name the last run stopped at. */
+  after?: string;
   /** Email of the user imported customers are assigned to. */
   owner?: string;
   /** Create the never-ordered parties as leads. */
@@ -1832,6 +1838,18 @@ export async function runJob(
             const counts = await backfillPersonIds({ dryRun: options.dryRun });
             const filled = counts.reduce((n, c) => n + c.filled, 0);
             return { recordsAffected: options.dryRun ? 0 : filled, detail: backfillReport(counts, !!options.dryRun) };
+          },
+          triggeredById,
+        ),
+      ];
+    case "attachments-to-bucket":
+      return [
+        await run(
+          "attachments-to-bucket",
+          async () => {
+            const { moveAttachments, attachmentMoveReport } = await import("./services/attachment-move");
+            const r = await moveAttachments({ clear: options.clear, after: options.after });
+            return { recordsAffected: options.clear ? r.cleared : r.copied, detail: attachmentMoveReport(r, !!options.clear) };
           },
           triggeredById,
         ),
