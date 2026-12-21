@@ -36,7 +36,7 @@ runs:
         done
         [ -n "$img" ] || { echo "::error::postgres:16 could not be pulled from any registry"; exit 1; }
         docker run -d --name db -p 5432:5432 \
-          --tmpfs /var/lib/postgresql/data:rw \
+          --tmpfs /var/lib/postgresql/data:rw,size=16g,nr_inodes=0 \
           -e POSTGRES_USER=mahek -e POSTGRES_PASSWORD=mahek -e POSTGRES_DB=mahekone \
           "$img" \
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off

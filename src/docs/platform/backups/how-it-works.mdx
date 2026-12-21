@@ -23,13 +23,13 @@ A machine snapshot restores everything to how it was, including the mistake you 
 
 | Copy | When (India time) | Kept on the server | Kept in R2 |
 |---|---|---|---|
-| Nightly | 02:15, after the night's sync and rebuild have finished | 7 days | 30 days |
-| Daytime | 08:15, 14:15, 20:15 | 2 days | 7 days |
+| Nightly | 02:15, after the night's sync and rebuild have finished | Only the newest copy, of either kind | 30 days |
+| Evening | 20:15, after the working day | (same) | 7 days |
 | Monthly | The nightly copy taken in the early hours of the 2nd of each month | — | about 13 months |
 
 So:
 
-- **A disk failure loses at most about six working hours** — the gap between two daytime copies.
+- **A disk failure loses at most one working day** — the gap between the 02:15 and 20:15 copies.
 - **A mistake noticed a week later** can be undone from a nightly copy.
 - **A mistake noticed months later** still has a monthly copy to go back to.
 

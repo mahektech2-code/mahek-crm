@@ -86,7 +86,7 @@ It replaces any existing `backup.sh` lines and leaves the rest of the crontab al
 | UTC | IST | Line |
 |---|---|---|
 | `45 20 * * *` | 02:15 daily | `backup.sh` |
-| `45 2,8,14 * * *` | 08:15, 14:15, 20:15 | `backup.sh --intraday` |
+| `45 14 * * *` | 20:15 | `backup.sh --intraday` |
 | `30 22 * * 0` | 04:00 Monday | `backup.sh --verify` |
 
 ## One-time setup
