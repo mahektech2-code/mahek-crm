@@ -758,6 +758,8 @@ export function NegotiationTab({ lead }: { lead: Lead }) {
   const counting = lead.orders.some((o) => !["declined", "cancelled"].includes(o.status));
   /* A Qualified shop lead can negotiate or order straight away, in either order. */
   const shopLead = isShortFunnel(lead.salesType);
+  const owesVerification =
+    shopLead && (lead.stage === "qualification" || lead.stage === "qualified") && !lead.verification.done && lead.qualReview?.verdict !== "verified";
   const canRecord =
     (lead.stage === "negotiation" ||
       (shopLead && ["qualification", "sample_trial", "sample_received", "sample_review"].includes(lead.stage))) &&
@@ -808,11 +810,22 @@ export function NegotiationTab({ lead }: { lead: Lead }) {
         )}
       </Card>
 
+      {canRecord && owesVerification ? (
+        <p className="text-[13px] text-warn-ink">
+          Your sales manager must check this customer first.{" "}
+          {lead.caps.canVerify ? (
+            <button type="button" className="cursor-pointer text-brand underline" onClick={() => openModal("verify", lead.id)}>
+              Verify now
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+
       {canRecord ? (
         <div className="flex gap-2">
-          <Button variant="primary" onClick={() => openModal("askOrder", lead.id)}>{c ? "Update Commitment" : "Record Commitment / Expected Order"}</Button>
+          <Button variant="primary" disabled={owesVerification} onClick={() => openModal("askOrder", lead.id)}>{c ? "Update Commitment" : "Record Commitment / Expected Order"}</Button>
           {(c?.confirmed || shopLead) && !counting ? (
-            <Button variant="secondary" disabled={!lead.caps.canCaptureOrder} onClick={() => openModal("confirmOrder", lead.id)}>{c?.confirmed ? "Confirm Actual Order" : "Create Order"}</Button>
+            <Button variant="secondary" disabled={!lead.caps.canCaptureOrder || owesVerification} onClick={() => openModal("confirmOrder", lead.id)}>{c?.confirmed ? "Confirm Actual Order" : "Create Order"}</Button>
           ) : null}
         </div>
       ) : null}

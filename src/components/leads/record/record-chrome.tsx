@@ -11,6 +11,7 @@ import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
 import { daysBetween, shortDate } from "@/lib/format";
 import { stageLabel, type LeadStage } from "@/lib/lead-labels";
 import { DISPLAY_STAGES, displayIndexOf, displayStageOf } from "@/lib/engines/lead-ladder";
+import { FLOW_STEPS, type FlowKey } from "@/lib/lead-flow";
 import { checklistFor, type GateVerdict } from "@/lib/engines/lead-gates";
 import type { LeadRecord } from "@/lib/services/lead-console-service";
 import type { ActionOwnerCandidate } from "@/lib/services/lead-actions-service";
@@ -219,6 +220,32 @@ export function LadderStepper({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The six steps of every lead but a distributor (`lead-flow.ts`). A sample and a
+ * negotiation are activities on a Qualified lead, so they are not steps.
+ */
+export function FlowStepper({ step, name }: { step: FlowKey | null; name: string }) {
+  const at = step ? FLOW_STEPS.findIndex((x) => x.key === step) : -1;
+  /* A customer has finished the climb, so every bar is done. */
+  const done = step === "customer" ? FLOW_STEPS.length : at;
+  return (
+    <ol aria-label={name} title={name} className="m-0 flex list-none gap-1.5 overflow-x-auto p-0 pb-0.5">
+      {FLOW_STEPS.map((d, i) => {
+        const past = at >= 0 && i < done;
+        const here = i === at && step !== "customer";
+        return (
+          <li key={d.key} aria-current={here ? "step" : undefined} className="flex min-w-[84px] flex-1 flex-col gap-1.5">
+            <span className={cx("h-1.5 rounded-full", past ? "bg-success" : here ? "bg-brand" : "bg-line")} />
+            <span className={cx("truncate text-[12px]", here ? "font-semibold text-ink" : past ? "text-body" : "text-faint")}>
+              {d.label}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -455,7 +482,7 @@ export function GateCard({
             move, and the Prospect gate takes no override. */}
         {awaitingVerification ? (
           <p className="m-0 text-[13px] text-muted">
-            Qualification opens when the Sales Manager verifies this Prospect on their call.
+            The Sales Manager verifies this Prospect on their call. Nothing moves until then.
           </p>
         ) : to === "prospect" && convertBlocked === null ? (
           <ConvertButton label="Convert to Prospect…" size="sm" />

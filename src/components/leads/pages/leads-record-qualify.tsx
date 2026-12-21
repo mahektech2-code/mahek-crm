@@ -1,11 +1,11 @@
 import { canValidateGstById, qualificationCollectorRefusalById } from "@/lib/services/lead-verifier";
 import { canActAsQualificationApprover } from "@/lib/services/qualification-approver";
 import { type LeadWorkspace } from "@/lib/lead-workspace";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getConfig } from "@/lib/config/store";
 import { today } from "@/lib/recompute";
-import { checklistFor, gateTo, qualificationReadyForReview } from "@/lib/engines/lead-gates";
+import { checklistFor, gateTo, isShortFunnel, qualificationReadyForReview } from "@/lib/engines/lead-gates";
 import { nextStage } from "@/lib/engines/lead-ladder";
 import { canLead, gateInputFor, leadRecord } from "@/lib/services/lead-console-service";
 import { distributorProfileFor } from "@/lib/services/lead-record-service";
@@ -48,6 +48,20 @@ export async function Body({
   const day = await today();
   const user = await requireUser();
 
+  const record = await leadRecord(id, day);
+  /* Null is both "no such lead" and "not in this manager's territory", and the
+     two are deliberately one answer: a 404 that told them apart would make the
+     URL a way to find out whose book an id belongs to. */
+  if (!record) notFound();
+
+  /* A shop lead has no checklist and no review: the verification call is the
+     whole check. Old links land on the call, or on the lead once past it. */
+  if (isShortFunnel(record.salesType)) {
+    redirect(
+      leadHref(workspace, record.stage === "prospect" || record.stage === "contacted" ? `leads/${id}/verify` : `leads/${id}`),
+    );
+  }
+
   /* THE UNIFIED REVIEW IS THE PRIMARY SURFACE for the lead's designated
      verifier: they land on every Suspect and Prospect answer with Confirm and
      Return, not on the checklist. Everyone else keeps the checklist, with the
@@ -64,12 +78,6 @@ export async function Body({
       />
     );
   }
-
-  const record = await leadRecord(id, day);
-  /* Null is both "no such lead" and "not in this manager's territory", and the
-     two are deliberately one answer: a 404 that told them apart would make the
-     URL a way to find out whose book an id belongs to. */
-  if (!record) notFound();
 
   const profile =
     record.salesType === "distributor" ? await distributorProfileFor(id) : null;

@@ -2,20 +2,26 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { notConverted } from "@/lib/lead-action-window";
-import { awaitingManagerCheckSql } from "@/lib/services/lead-console-service";
+import { leadViewClause } from "@/lib/services/lead-views-service";
+import { today } from "@/lib/recompute";
 import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { leadsVisible, managerScope } from "@/lib/services/sales-service";
 
 /** The six numbers above the leads list. Narrowed by the same scope the list is. */
 export async function LeadKpis({ workspace }: { workspace: LeadWorkspace }) {
   const scope = await managerScope();
+  const day = await today();
+  const [suspects, prospects, pending, qualified] = await Promise.all(
+    (["suspects", "prospects", "pending", "qualified"] as const).map((v) => leadViewClause(v, day)),
+  );
+  const open = sql`${notConverted()} and c.lead_archived = false`;
   const [row] = await db.execute<Record<string, number>>(sql`
     select
-      count(*) filter (where ${notConverted()} and c.lead_archived = false)::int as total,
-      count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text in ('new','contacted','suspect'))::int as suspects,
-      count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text = 'prospect')::int as prospects,
-      count(*) filter (where ${notConverted()} and c.lead_archived = false and ${awaitingManagerCheckSql()})::int as pending,
-      count(*) filter (where ${notConverted()} and c.lead_archived = false and c.lead_stage::text in ('qualified','qualification'))::int as qualified,
+      count(*) filter (where ${open})::int as total,
+      count(*) filter (where ${open} and (${suspects}))::int as suspects,
+      count(*) filter (where ${open} and (${prospects}))::int as prospects,
+      count(*) filter (where ${open} and (${pending}))::int as pending,
+      count(*) filter (where ${open} and (${qualified}))::int as qualified,
       count(*) filter (where c.lead_converted_at is not null)::int as converted
     from customers c
     where c.lead_stage is not null
@@ -25,10 +31,10 @@ export async function LeadKpis({ workspace }: { workspace: LeadWorkspace }) {
   const list = leadHref(workspace, "leads");
   const cards: { label: string; value: number; href: string }[] = [
     { label: "Total leads", value: Number(row?.total ?? 0), href: list },
-    { label: "Suspects", value: Number(row?.suspects ?? 0), href: `${list}?stage=suspect` },
-    { label: "Prospects", value: Number(row?.prospects ?? 0), href: `${list}?stage=prospect` },
-    { label: "Pending verification", value: Number(row?.pending ?? 0), href: leadHref(workspace, "leads/qualify/verification") },
-    { label: "Qualified", value: Number(row?.qualified ?? 0), href: `${list}?stage=qualification` },
+    { label: "Suspects", value: Number(row?.suspects ?? 0), href: `${list}?view=suspects` },
+    { label: "Prospects", value: Number(row?.prospects ?? 0), href: `${list}?view=prospects` },
+    { label: "Pending verification", value: Number(row?.pending ?? 0), href: `${list}?view=pending` },
+    { label: "Qualified", value: Number(row?.qualified ?? 0), href: `${list}?view=qualified` },
     { label: "Converted customers", value: Number(row?.converted ?? 0), href: workspace === "crm" ? "/crm/customers" : list },
   ];
   return (

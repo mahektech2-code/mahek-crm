@@ -58,6 +58,10 @@ const SRC = join(import.meta.dirname, "..", "..");
  * up means deleting its line, and the second test below fails if you forget.
  */
 const PARKED: Record<string, string> = {
+  selectLeadStage:
+    "The next-stage card was removed: a shop lead has no Qualification to choose a stage from, " +
+    "and a distributor was never offered it. The action goes with its engine when leads.ts is next cleaned up.",
+  skipSampleTrial: "The other half of the removed next-stage card. See selectLeadStage.",
   STANDARD_ROUTE_REASON:
     "Consumed inside its own file, by `managementRouteReason` one function " +
     "below it. It is exported so that whoever reads a stored `routeReason` off " +

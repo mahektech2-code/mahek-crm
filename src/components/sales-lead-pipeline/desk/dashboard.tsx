@@ -197,7 +197,8 @@ export function Dashboard({
   const tiles: { key: DeskView; label: string; value: number; sub: string }[] = [
     { key: "all", label: "All leads", value: counts.all, sub: "in your book" },
     { key: "suspect", label: SUSPECT_LABEL, value: suspectCount(data.rows), sub: "at Suspect stage" },
-    ...(DESK_VIEWS.filter((v): v is DeskQueue => v !== "all" && v !== "suspect").map((k) => ({
+    /* The review queue only ever holds distributors, so it is drawn only when it has one. */
+    ...(DESK_VIEWS.filter((v): v is DeskQueue => v !== "all" && v !== "suspect" && (v !== "review" || counts.review > 0)).map((k) => ({
       key: k as DeskView,
       label: QUEUE_LABEL[k],
       value: counts[k],

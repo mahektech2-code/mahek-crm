@@ -1,5 +1,5 @@
 import { leadCallHistory, leadUpcomingFollowUps } from "@/lib/services/lead-followup-service";
-import { canVerifyLeadById, gstValidatorRefusalById, qualificationCollectorRefusalById } from "@/lib/services/lead-verifier";
+import { canVerifyLeadById, gstValidatorRefusalById } from "@/lib/services/lead-verifier";
 import { callRefusalFor } from "@/lib/services/qualification-call-gate";
 import { nextActionOwnerCandidates } from "@/lib/services/lead-actions-service";
 import { sampleEligibility } from "@/lib/services/lead-qualification-flow-service";
@@ -25,13 +25,9 @@ import {
   gateForNext,
   ladderVerdicts,
   mustDecideSuspect,
-  qualificationComplete,
   isShortFunnel,
-  qualificationReadyForReview,
 } from "@/lib/engines/lead-gates";
-import { stageSelection } from "@/lib/engines/lead-stage-select";
 import { forWebQualificationEntry } from "@/lib/web-gate";
-import { canActAsQualificationApprover } from "@/lib/services/qualification-approver";
 import { isParked, rungOf } from "@/lib/engines/lead-ladder";
 import {
   canLead,
@@ -289,7 +285,6 @@ export async function Body({
        it. The strict test is used only for "may request a sample", below. */
     verified: Boolean(record.verifiedAt),
     qualificationReview: record.qualificationReview,
-    qualificationComplete: isShortFunnel(record.salesType) || qualificationReadyForReview(gateInput),
   };
 
   /*
@@ -310,11 +305,8 @@ export async function Body({
     hasCommitment: actionFacts.hasCommitment,
     hasOrder: actionFacts.hasOrder,
     sampleState: (record.sample?.state as SampleState | undefined) ?? null,
-    verified: actionFacts.verified,
-    qualificationReady:
-      isShortFunnel(record.salesType) || (qualificationComplete(gateInput) && record.qualificationReview === "verified"),
-    awaitingReview:
-      qualificationReadyForReview(gateInput) && record.qualificationReview == null,
+    /* Reviewed under the old flow counts as checked, which is what the gates say. */
+    verified: actionFacts.verified || record.qualificationReview === "verified",
   };
 
   return (
@@ -377,7 +369,6 @@ export async function Body({
       canVerify={(await canVerifyLeadById(user, id, { designated: true })) && !dead}
       callLockedReason={await callRefusalFor(id)}
       canWork={(await canLead(user, "lead.work")) && !dead}
-      qualifyBarred={await qualificationCollectorRefusalById(user, id)}
       canTrash={(await canFor(user, "lead.trash")) && !dead}
       /* §22 — naming who RUNS the relationship, which moves no revenue and no
          target and is therefore a manager's. Moving the sales seat is the
@@ -440,13 +431,6 @@ export async function Body({
       nowMs={nowMs()}
       requireNextAction={config["leads.requireNextAction"]}
       desk={desk}
-      /* A Sales Manager's choice of next stage from Qualification: computed by the
-         SAME engine the action enforces, and only for somebody holding the
-         capability the action asks (lead.verify). Everyone else is handed null,
-         so nothing is drawn. */
-      stageSelection={await selectionFor(user, id, gateInput, config["leads.requireNextAction"])}
-      skipSampleOnly={!(await canActAsQualificationApprover(user, id))}
-      stageSkipReasons={config["leads.stageSkipReasons"]}
       /* The two doors the central Lost list offers, asked the same way — see
          `app/crm/leads/lost/page.tsx`. The actions ask again. */
       reopen={
@@ -497,23 +481,4 @@ function cursorFrom(raw: string | null): { at: string; id: string } | null {
   const id = raw.slice(cut + 1);
   if (!id || Number.isNaN(Date.parse(at))) return null;
   return { at, id };
-}
-
-/**
- * The next-stage choice. The designated Qualification reviewer is offered every
- * stage the gates allow. Anyone else who works the lead (`lead.work`, and the page
- * already proved they can reach it) is offered the one thing that needs no review
- * authority: Skip Sample / Trial, to Negotiation. The actions ask again.
- */
-async function selectionFor(
-  user: Parameters<typeof canActAsQualificationApprover>[0],
-  id: string,
-  gateInput: Parameters<typeof stageSelection>[0],
-  requireNextAction: boolean,
-) {
-  const all = stageSelection(gateInput, { requireNextAction });
-  if (!all.applies) return null;
-  if (await canActAsQualificationApprover(user, id)) return all;
-  if (!(await canLead(user, "lead.work"))) return null;
-  return { ...all, choices: all.choices.filter((c) => c.to === "negotiation") };
 }

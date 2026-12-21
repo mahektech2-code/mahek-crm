@@ -58,6 +58,7 @@ import {
   roleAction,
   salesTypeLabel,
   stageLabel,
+  type LeadActionFacts,
   type LeadActionTone,
   type LeadSalesType,
   type LeadStage,
@@ -195,6 +196,8 @@ function LeadRow({
     salesType: lead.salesType as LeadSalesType | null,
     hasCommitment: lead.hasCommitment === 1,
     hasOrder: lead.hasOrder === 1,
+    verified: lead.verifiedAt != null,
+    qualificationReview: lead.qualificationReview as LeadActionFacts['qualificationReview'],
     sampleAwaitingDispatch: false,
   };
   const action = roleAction(facts, 'salesman');

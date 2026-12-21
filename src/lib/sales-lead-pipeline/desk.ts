@@ -180,16 +180,20 @@ export type DeskReasonFacts = {
   verified: boolean;
   sampleState: string | null;
   gateKind: string;
+  /** Only a distributor has a qualification to review. */
+  salesType?: string | null;
 };
 
 export function disabledReasons(caps: DeskCaps, f: DeskReasonFacts): string[] {
   if (f.lost) return [];
   const out: string[] = [];
   if (!caps.canVerify) {
-    if (f.gateKind === "awaitingVerification" || ((f.stage === "prospect" || f.stage === "contacted") && !f.verified)) {
+    const distributor = f.salesType === undefined || f.salesType === "distributor";
+    const qualifying = f.stage === "qualification" || f.stage === "qualified";
+    if (f.gateKind === "awaitingVerification" || ((f.stage === "prospect" || f.stage === "contacted" || (qualifying && !distributor)) && !f.verified)) {
       out.push("Verify prospect is switched off: it needs the lead.verify permission, or to be the Sales Manager this lead is under, which your account is not.");
     }
-    if (f.stage === "qualification" || f.stage === "qualified") {
+    if (qualifying && distributor) {
       out.push("Reviewing the qualification is switched off: it needs the lead.verify permission, which your account does not hold.");
     }
   }
