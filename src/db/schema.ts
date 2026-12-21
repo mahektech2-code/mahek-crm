@@ -21267,6 +21267,108 @@ export const expenseAssignments = pgTable(
 export type ExpenseAssignment = typeof expenseAssignments.$inferSelect;
 
 /**
+ * A MONTHLY SPENDING LIMIT (docs/agents/expenses.md, Limits and approvals):
+ * the Admin's allowance for a department — for one main category, or (null)
+ * the department as a whole. Each setting is its own row from a month on;
+ * the latest setting for a month is the one in force. `amount_paise` null is
+ * "no limit", never zero. Not Accounts' financial budget.
+ */
+export const expenseLimits = pgTable(
+  "expense_limits",
+  {
+    id: text("id").primaryKey(),
+    /** The HRMS department, as HRMS spells it. */
+    department: text("department").notNull(),
+    categoryCode: text("category_code").references(() => expenseCategories.code),
+    amountPaise: bigint("amount_paise", { mode: "number" }),
+    carryForward: boolean("carry_forward").notNull().default(false),
+    carryMonths: integer("carry_months").notNull().default(1),
+    /** The first of the month it applies from. */
+    effectiveFrom: date("effective_from").notNull(),
+    reason: text("reason"),
+    setById: text("set_by_id").references(() => users.id, { onDelete: "set null" }),
+    setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("expense_limits_scope_idx").on(sql`lower(trim(${t.department}))`, t.categoryCode, t.effectiveFrom),
+    check("expense_limits_amount_check", sql`${t.amountPaise} is null or ${t.amountPaise} >= 0`),
+    check("expense_limits_months_check", sql`${t.carryMonths} between 1 and 24`),
+    check("expense_limits_month_check", sql`extract(day from ${t.effectiveFrom}) = 1`),
+  ],
+);
+export type ExpenseLimit = typeof expenseLimits.$inferSelect;
+
+/** An Admin keeping an unused amount, left over in `from_month`, usable until `expires_month`. */
+export const expenseLimitExtensions = pgTable(
+  "expense_limit_extensions",
+  {
+    id: text("id").primaryKey(),
+    department: text("department").notNull(),
+    categoryCode: text("category_code").references(() => expenseCategories.code),
+    fromMonth: date("from_month").notNull(),
+    expiresMonth: date("expires_month").notNull(),
+    reason: text("reason").notNull(),
+    setById: text("set_by_id").references(() => users.id, { onDelete: "set null" }),
+    setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("expense_limit_extensions_order_check", sql`${t.expiresMonth} > ${t.fromMonth}`)],
+);
+
+/**
+ * ONE REQUEST FOR APPROVAL: `spend`, the extra amount of an expense past its
+ * limits, routed up the org chart; or `adjustment`, a difference Accounts want
+ * to record past their own allowance, for an administrator. Decided once; a
+ * correction makes a new version and supersedes the old one.
+ */
+export const expenseApprovals = pgTable(
+  "expense_approvals",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    expenseId: text("expense_id")
+      .notNull()
+      .references(() => expenseEntries.id),
+    version: integer("version").notNull().default(1),
+    /** pending | approved | rejected | correction | superseded | withdrawn. */
+    status: text("status").notNull().default("pending"),
+    extraPaise: bigint("extra_paise", { mode: "number" }).notNull(),
+    /** Already spent before anybody could approve it. */
+    emergency: boolean("emergency").notNull().default(false),
+    reason: text("reason").notNull(),
+    /** The first of the expense's month. */
+    month: date("month").notNull(),
+    /** Every limit it goes past, as it stood when asked (`Breach[]`). */
+    breaches: jsonb("breaches").notNull().default([]),
+    /** manager | admin, and why, as the org chart stood when asked. */
+    route: text("route").notNull(),
+    routeWhy: text("route_why"),
+    approverIds: text("approver_ids").array().notNull().default([]),
+    /** For an adjustment: the match to make once approved (`MatchInput`). */
+    adjustment: jsonb("adjustment"),
+    requestedById: text("requested_by_id")
+      .notNull()
+      .references(() => users.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: text("decided_by_id").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionReason: text("decision_reason"),
+    remindedAt: timestamp("reminded_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("expense_approvals_one_open").on(t.expenseId, t.kind).where(sql`${t.status} = 'pending' and ${t.kind} = 'spend'`),
+    index("expense_approvals_pending_idx").on(t.status, t.requestedAt),
+    index("expense_approvals_expense_idx").on(t.expenseId),
+    check("expense_approvals_kind_check", sql`${t.kind} in ('spend', 'adjustment')`),
+    check("expense_approvals_status_check", sql`${t.status} in ('pending', 'approved', 'rejected', 'correction', 'superseded', 'withdrawn')`),
+    check("expense_approvals_route_check", sql`${t.route} in ('manager', 'admin')`),
+    check("expense_approvals_extra_check", sql`${t.extraPaise} > 0`),
+    check("expense_approvals_decision_check", sql`${t.status} not in ('rejected', 'correction') or ${t.decisionReason} is not null`),
+    check("expense_approvals_adjustment_check", sql`(${t.kind} = 'adjustment') = (${t.adjustment} is not null)`),
+  ],
+);
+export type ExpenseApproval = typeof expenseApprovals.$inferSelect;
+
+/**
  * WHAT A TALLY LEDGER IS FOR, as a person confirmed it. No row: nobody has,
  * and the screen shows `suggestLedger`'s reading of its name and group instead.
  */

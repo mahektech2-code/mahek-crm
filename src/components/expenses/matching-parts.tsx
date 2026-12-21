@@ -7,7 +7,7 @@ import { ConfirmDialog } from "@/components/ui/overlays";
 import { Modal } from "@/components/ui/modal";
 import { Badge, Button, Card, Checkbox, controlClass, cx, Field, Input, PaiseInput, Select } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
-import { acceptClaim, answerAssignment, assignPayment, matchPayment, reverseMatch, withdrawAssignment } from "@/lib/actions/expense-matching";
+import { acceptClaim, answerAssignment, askAdjustmentApproval, assignPayment, matchPayment, reverseMatch, withdrawAssignment } from "@/lib/actions/expense-matching";
 import { entryLabel, EXPENSE_COMPANIES, type SubcategoryRule } from "@/lib/engines/expense-entries";
 import { ALLOCATION_KINDS, LINE_STATES, PAYMENT_STATES, type AllocationKind } from "@/lib/engines/expense-matching";
 import { money, shortDate } from "@/lib/format";
@@ -92,7 +92,7 @@ export function PaymentsPanel({ e, m }: { e: ExpenseDetail; m: ExpenseMatching }
       ) : m.mayMatch && e.status === "submitted" && s.leftPaise > 0 && (!claim || e.acceptedAt) ? (
         <p className={cx(small, "mt-2")}>No payment in Tally or Petty Cash looks like it yet. Payments to match lists every payment, to match by hand.</p>
       ) : null}
-      {m.mayMatch && m.adjustable.some((a) => a.roomPaise > 0) ? <Difference key={`${e.id}:${active.length}`} e={e} m={m} onDone={() => router.refresh()} /> : null}
+      {m.mayMatch && m.adjustable.length && (m.settlement.leftPaise > 0 || m.adjustable.some((b) => b.leftPaise > 0)) ? <Difference key={`${e.id}:${active.length}`} e={e} m={m} onDone={() => router.refresh()} /> : null}
       <ConfirmDialog
         key={undo ?? "none"}
         open={undo !== null}
@@ -155,7 +155,7 @@ function AcceptClaim({ e, onDone }: { e: ExpenseDetail; onDone: () => void }) {
 /** A small genuine difference between the bank and the expense, recorded rather than hidden. */
 function Difference({ e, m, onDone }: { e: ExpenseDetail; m: ExpenseMatching; onDone: () => void }) {
   const { run } = useToast();
-  const banks = m.adjustable.filter((a) => a.roomPaise > 0);
+  const banks = m.adjustable;
   const [open, setOpen] = React.useState(false);
   const [key, setKey] = React.useState(banks[0].key);
   const [kind, setKind] = React.useState<AllocationKind>(m.settlement.leftPaise > 0 ? "adjust_expense" : "adjust_bank");
@@ -178,7 +178,7 @@ function Difference({ e, m, onDone }: { e: ExpenseDetail; m: ExpenseMatching; on
           ))}
         </Select>
       </Field>
-      <Field label="The difference is" hint={`Up to ${money(bank.roomPaise)} more on this payment.`} hintShown>
+      <Field label="The difference is" hint={bank.roomPaise > 0 ? `Up to ${money(bank.roomPaise)} more on this payment; more needs an administrator.` : "Past what Accounts may record on this payment: an administrator approves it."} hintShown>
         <Select value={kind} onChange={(x) => setKind(x.target.value as AllocationKind)}>
           {m.settlement.leftPaise > 0 ? <option value="adjust_expense">{ALLOCATION_KINDS.adjust_expense}</option> : null}
           {bank.leftPaise > 0 ? <option value="adjust_bank">{ALLOCATION_KINDS.adjust_bank}</option> : null}
@@ -192,9 +192,15 @@ function Difference({ e, m, onDone }: { e: ExpenseDetail; m: ExpenseMatching; on
       </Field>
       <div className="flex gap-2 sm:col-span-2">
         <Button onClick={() => setOpen(false)}>Close</Button>
-        <Button variant="primary" disabled={busy || !amount} onClick={() => go(async () => void ((await run(matchPayment({ expenseId: e.id, key, amountPaise: amount ?? 0, kind, reason }))).ok && onDone()))}>
-          Record difference
-        </Button>
+        {(amount ?? 0) > bank.roomPaise ? (
+          <Button variant="primary" disabled={busy || !amount} onClick={() => go(async () => void ((await run(askAdjustmentApproval({ expenseId: e.id, key, amountPaise: amount ?? 0, kind, reason }))).ok && onDone()))}>
+            Ask an administrator
+          </Button>
+        ) : (
+          <Button variant="primary" disabled={busy || !amount} onClick={() => go(async () => void ((await run(matchPayment({ expenseId: e.id, key, amountPaise: amount ?? 0, kind, reason }))).ok && onDone()))}>
+            Record difference
+          </Button>
+        )}
       </div>
     </div>
   );

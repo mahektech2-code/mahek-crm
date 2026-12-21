@@ -75,6 +75,10 @@ export type ExpenseInput = {
   separate: boolean;
   /** Entered for a payment Accounts gave the department (Payments to match). */
   assignmentId?: string | null;
+  /** Why it is worth going past the month's limit: asked only when it does. */
+  overLimitReason?: string | null;
+  /** Already spent before anybody could approve it. */
+  emergency?: boolean;
 };
 
 export type Problem = { field: string; message: string };
@@ -116,10 +120,14 @@ export const entryLabel = (no: number) => `EX-${no}`;
 export function statusOf(
   e: { status: string; paidBy: string },
   s?: Pick<Settlement, "payment" | "verification" | "paidPaise">,
+  /** The latest request to go past a monthly limit, if there is one. */
+  approval?: string | null,
 ): { label: string; tone: "neutral" | "warn" | "danger" | "muted" | "success" } {
   if (e.status === "cancelled") return { label: "Cancelled", tone: "muted" };
   if (e.status === "returned") return { label: "Needs correcting", tone: "danger" };
   if (s?.verification === "review") return { label: "Payment to recheck", tone: "danger" };
+  if (approval === "pending") return { label: "Waiting for approval", tone: "warn" };
+  if (approval === "rejected") return { label: "Over limit, refused", tone: "danger" };
   if (e.paidBy === "employee") {
     if (s?.verification !== "verified") return { label: "Not checked yet", tone: "neutral" };
     return { label: PAYMENT_STATES[s.payment], tone: s.payment === "reimbursed" ? "success" : "warn" };

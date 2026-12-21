@@ -141,4 +141,32 @@ export const ORDER_EVENTS = [
     description: "A department said a payment Accounts gave them to enter is not theirs.",
     slots: [{ key: "assigner", label: "Who gave it to the department", locked: true }],
   },
+  {
+    key: "orders.expense.approvalNeeded",
+    area: "orders",
+    label: "Expense over its monthly limit to approve",
+    description: "Somebody entered an expense that goes past their department's monthly limit, or Accounts want to record a difference larger than they may. The extra amount waits for approval.",
+    slots: [{ key: "approvers", label: "Who may approve it (the org chart, or Accounts and administrators)", locked: true }],
+  },
+  {
+    key: "orders.expense.approvalReminder",
+    area: "orders",
+    label: "Expense approval still waiting",
+    description: "A request to go past a monthly limit has waited longer than the reminder setting.",
+    slots: [{ key: "approvers", label: "Who may approve it", locked: true }],
+  },
+  {
+    key: "orders.expense.approvalDecided",
+    area: "orders",
+    label: "Expense over the limit approved, refused or sent back",
+    description: "Whoever approves going past a monthly limit decided an expense's request.",
+    slots: [{ key: "enterer", label: "Who entered the expense", locked: true }],
+  },
+  {
+    key: "orders.expense.adjustmentDecided",
+    area: "orders",
+    label: "Larger matching difference approved or refused",
+    description: "An administrator decided a difference Accounts asked to record past their own allowance.",
+    slots: [{ key: "requester", label: "Who asked", locked: true }],
+  },
 ] as const satisfies readonly NotificationEventDef[];

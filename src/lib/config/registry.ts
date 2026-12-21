@@ -1212,6 +1212,26 @@ export const SETTINGS = [
     default: "",
   },
   {
+    key: "expenses.managerApprovalCapPaise",
+    type: "integer",
+    category: "payments",
+    label: "Expense limits: largest extra a manager may approve (paise)",
+    description:
+      "When an expense goes past its department's monthly limit, the person's manager on the org chart approves the extra amount — up to this much. A larger extra goes to Accounts or an administrator instead, either one. 0 means a manager may approve any amount. In paise: 500,000 is ₹5,000.",
+    default: 0,
+    min: 0,
+  },
+  {
+    key: "expenses.approvalReminderHours",
+    type: "integer",
+    category: "payments",
+    label: "Expense approvals: remind the approver after (hours)",
+    description: "A request still waiting this many hours reminds whoever can approve it, and again every this many hours until it is decided. 0: no reminders.",
+    default: 24,
+    min: 0,
+    max: 720,
+  },
+  {
     key: "tally.timeoutSeconds",
     type: "integer",
     category: "payments",
@@ -8946,6 +8966,8 @@ export type Config = {
   "expenses.adjustCapPaise": number;
   "expenses.matchWindowDays": number;
   "expenses.matchFrom": string;
+  "expenses.managerApprovalCapPaise": number;
+  "expenses.approvalReminderHours": number;
   "tally.timeoutSeconds": number;
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;
