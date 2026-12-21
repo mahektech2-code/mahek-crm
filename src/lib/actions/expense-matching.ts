@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, auditLog, expenseAllocations, expenseAssignments, expenseEntries, expenseSubcategories } from "@/db/schema";
+import { attachments, auditLog, expenseAllocations, expenseApprovals, expenseAssignments, expenseEntries, expenseSubcategories } from "@/db/schema";
 import { requireCapability } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
 import { getConfig } from "@/lib/config/store";
@@ -16,6 +16,7 @@ import { notifyEvent } from "@/lib/notify-event";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { canSeeExpense, expenseDesk, myExpensesHome, myExpensesLink } from "@/lib/services/expense-entry-service";
 import { departmentPeople, inDepartment, pettyCashOut, tallyOutLines, takenOfSources } from "@/lib/services/expense-matching-service";
+import { mayDecide, platformAdminIds } from "@/lib/services/expense-limits-service";
 
 /* ---------------------------------------------------------------------------
  * MATCHING, WRITTEN. Accounts confirm every match — nothing is matched by
@@ -76,6 +77,21 @@ export async function matchPayment(m: MatchInput): Promise<Result<{ id: string }
   try {
     const ctx = await deskWho("payment.confirm");
     if (!ctx) return err("Only whoever confirms payments in Accounts matches them.", "not_permitted");
+    return await applyMatch(ctx, m, {});
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+type MatchCtx = { user: { id: string }; authorisedBy?: Desk["authorisedBy"] | null; authorisedIn?: Desk["authorisedIn"] | null };
+
+/**
+ * The match itself. `waiveCap`: an administrator approved this difference past
+ * Accounts' own allowance — every other rule still holds. `confirmedById`: who
+ * in Accounts asked for it, when somebody else is writing it.
+ */
+async function applyMatch(ctx: MatchCtx, m: MatchInput, opts: { waiveCap?: boolean; confirmedById?: string }): Promise<Result<{ id: string }>> {
+  {
     const kind = m.kind ?? "payment";
     if (!isAllocationKind(kind)) return err("Choose what the amount is.");
     const source = parseSourceKey(m.key);
@@ -108,7 +124,7 @@ export async function matchPayment(m: MatchInput): Promise<Result<{ id: string }
         reason: m.reason ?? null,
         expense: { status: e.status, paidBy: e.paidBy, acceptedAt: e.acceptedAt, leftPaise: settlement.leftPaise, locked: settlement.locked },
         source: { absPaise, usedPaise: u.usedPaise, adjustedPaise: u.adjustedPaise, live, isPettyCash: source.source === "petty_cash" },
-        allowancePaise: adjustAllowance(absPaise, cfg["expenses.adjustPercent"], cfg["expenses.adjustCapPaise"]),
+        allowancePaise: opts.waiveCap ? Number.MAX_SAFE_INTEGER : adjustAllowance(absPaise, cfg["expenses.adjustPercent"], cfg["expenses.adjustCapPaise"]),
       });
       if (refusal) return err(refusal, "rule_violation");
       const id = `eal_${randomUUID().slice(0, 12)}`;
@@ -121,7 +137,7 @@ export async function matchPayment(m: MatchInput): Promise<Result<{ id: string }
         amountPaise: m.amountPaise,
         reason: m.reason?.trim() || null,
         via,
-        confirmedById: ctx.user.id,
+        confirmedById: opts.confirmedById ?? ctx.user.id,
       });
       if (source.source === "tally")
         await tx
@@ -157,6 +173,89 @@ export async function matchPayment(m: MatchInput): Promise<Result<{ id: string }
     }
     refresh();
     return ok({ id: done.data.id }, `${money(m.amountPaise)} matched to ${entryLabel(e.entryNo)}`);
+  }
+}
+
+/**
+ * A DIFFERENCE PAST ACCOUNTS' OWN ALLOWANCE (PRD §9.5): Accounts ask, an
+ * administrator decides. Nothing is recorded until it is approved, and then
+ * it is recorded exactly as asked, with every other rule checked again.
+ */
+export async function askAdjustmentApproval(m: MatchInput): Promise<Result> {
+  try {
+    const ctx = await deskWho("payment.confirm");
+    if (!ctx) return err("Only whoever confirms payments in Accounts records a difference.", "not_permitted");
+    const kind = m.kind ?? "payment";
+    if (kind === "payment") return err("Only a difference needs approving.");
+    if ((m.reason?.trim().length ?? 0) < 3) return err("Say what the difference is.");
+    if (!Number.isInteger(m.amountPaise) || m.amountPaise <= 0) return err("Enter the difference.");
+    if (!parseSourceKey(m.key)) return err("That payment is not there.", "not_found");
+    const [e] = await db.select().from(expenseEntries).where(eq(expenseEntries.id, m.expenseId));
+    if (!e) return err("That expense is not there.", "not_found");
+    const approvers = (await platformAdminIds()).filter((id) => id !== ctx.user.id);
+    const id = `eap_${randomUUID().slice(0, 12)}`;
+    const ask = { expenseId: m.expenseId, key: m.key, amountPaise: m.amountPaise, kind, reason: m.reason!.trim(), via: m.via ?? "hand" };
+    await db.transaction(async (tx) => {
+      const [{ v }] = await tx.select({ v: sql<number>`coalesce(max(${expenseApprovals.version}), 0)::int` }).from(expenseApprovals).where(eq(expenseApprovals.expenseId, e.id));
+      await tx.insert(expenseApprovals).values({
+        id,
+        kind: "adjustment",
+        expenseId: e.id,
+        version: v + 1,
+        extraPaise: m.amountPaise,
+        reason: ask.reason,
+        month: `${e.expenseDate.slice(0, 7)}-01`,
+        route: "admin",
+        routeWhy: "A difference past what Accounts may record themselves.",
+        approverIds: approvers,
+        adjustment: ask,
+        requestedById: ctx.user.id,
+      });
+      await audit(tx, ctx, "expense.adjust.request", "expense_entry", e.id, null, { no: e.entryNo, approval: id, amountPaise: m.amountPaise, kind, reason: ask.reason });
+    });
+    const to = await Promise.all(
+      approvers.map(async (userId) => {
+        const href = await myExpensesHome(userId);
+        return { userId, kind: "info" as const, title: `Approve a ${money(m.amountPaise)} difference on ${entryLabel(e.entryNo)}`, body: ask.reason, ...(href ? { href } : { general: true as const }) };
+      }),
+    );
+    if (to.length) await notifyEvent("orders.expense.approvalNeeded", { to: { approvers: to }, message: { title: "", body: "", general: true }, actorId: ctx.user.id });
+    refresh();
+    return ok(undefined, approvers.length ? "Sent to an administrator to approve" : "Asked — but no administrator other than you can approve it");
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** An administrator approves (the difference is then recorded) or refuses, with why. Never their own request. */
+export async function decideAdjustment(approvalId: string, approve: boolean, reason: string): Promise<Result> {
+  try {
+    const user = await requireUser();
+    const [a] = await db.select().from(expenseApprovals).where(eq(expenseApprovals.id, approvalId));
+    if (!a || a.kind !== "adjustment") return err("That request is not there.", "not_found");
+    if (!(await mayDecide(user, a))) return err(a.requestedById === user.id ? "Nobody approves their own request." : "Only an administrator decides this.", "not_permitted");
+    if (!approve && reason.trim().length < 3) return err("Say why it is refused.");
+    if (a.status !== "pending") return err("It is already decided.", "conflict");
+    const ask = a.adjustment as MatchInput;
+    const ctx: MatchCtx = { user };
+    if (approve) {
+      const made = await applyMatch(ctx, ask, { waiveCap: true, confirmedById: a.requestedById });
+      if (!made.ok) return made;
+    }
+    const [moved] = await db
+      .update(expenseApprovals)
+      .set({ status: approve ? "approved" : "rejected", decidedById: user.id, decidedAt: new Date(), decisionReason: reason.trim() || null })
+      .where(and(eq(expenseApprovals.id, a.id), eq(expenseApprovals.status, "pending")))
+      .returning({ id: expenseApprovals.id });
+    if (!moved) return err("Somebody decided it a moment ago.", "conflict");
+    await db.transaction((tx) => audit(tx, ctx, approve ? "expense.adjust.approve" : "expense.adjust.reject", "expense_entry", a.expenseId, { status: "pending" }, { approval: a.id, amountPaise: a.extraPaise, reason: reason.trim() || null }));
+    await notifyEvent("orders.expense.adjustmentDecided", {
+      to: { requester: a.requestedById },
+      message: { kind: approve ? "success" : "warn", title: approve ? `${money(a.extraPaise)} difference approved and recorded` : `${money(a.extraPaise)} difference refused`, body: reason.trim() || `By ${user.name}.`, href: "/accounts/expenses?open=" + a.expenseId },
+      actorId: user.id,
+    });
+    refresh();
+    return ok(undefined, approve ? "Approved and recorded" : "Refused");
   } catch (e) {
     return fromThrown(e);
   }

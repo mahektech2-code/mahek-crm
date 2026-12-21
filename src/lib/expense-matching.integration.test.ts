@@ -16,6 +16,7 @@ import {
   employees,
   erpMoneyTxns,
   expenseAllocations,
+  expenseApprovals,
   expenseAssignments,
   expenseEntries,
   expenseSubcategories,
@@ -104,6 +105,7 @@ before(async () => {
   logistics = await person("Second Logistics", "crm", "associate", "Logistics");
 });
 beforeEach(async () => {
+  await db.delete(expenseApprovals);
   await db.delete(expenseAllocations);
   await db.delete(expenseAssignments);
   await db.delete(expenseEntries);
