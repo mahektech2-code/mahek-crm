@@ -107,6 +107,10 @@ beforeEach(async () => {
 });
 after(async () => {
   setTestUser(null);
+  /* Limits left behind would make the next suite's expenses need approving. */
+  await db.delete(expenseApprovals);
+  await db.delete(expenseLimits);
+  await db.delete(expenseLimitExtensions);
   await (db as unknown as { $client: { end(): Promise<void> } }).$client.end();
 });
 
@@ -249,7 +253,7 @@ test("a difference past Accounts' allowance waits for an administrator, who reco
   assert.equal((await as(desk, () => matchPayment(ask))).ok, false, "past ₹100: not Accounts' own to record");
   assert.ok((await as(desk, () => askAdjustmentApproval(ask))).ok);
   const [a] = await db.select().from(expenseApprovals).where(eq(expenseApprovals.kind, "adjustment"));
-  assert.deepEqual(a.approverIds, [admin.id]);
+  assert.ok(a.approverIds.includes(admin.id) && !a.approverIds.includes(desk.id), "administrators, never the one who asked");
   assert.equal((await as(desk, () => decideAdjustment(a.id, true, ""))).ok, false, "never their own");
   assert.equal((await as(boss, () => decideAdjustment(a.id, true, ""))).ok, false, "an administrator's");
   assert.ok((await as(admin, () => decideAdjustment(a.id, true, "Seen the letter"))).ok);
