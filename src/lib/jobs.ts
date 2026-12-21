@@ -173,6 +173,8 @@ export type JobName =
   | "erp-alerts"
   /** Website review: approvals whose seven days have passed become `expired`, freeing their items. Idempotent. */
   | "website-review-expiry"
+  /** Expense approvals still waiting past `expenses.approvalReminderHours`: whoever can approve is reminded, again each interval. Hourly. */
+  | "expense-approval-reminders"
   /** Phones still holding unsent records: a silent push to wake the quiet ones, and the salesman and his manager told past the alert hours. Half-hourly, from the cycle. */
   | "mbos-outbox-watch"
   | "accounts-sla"
@@ -918,6 +920,12 @@ async function accountsSlaStep() {
   };
 }
 
+async function expenseApprovalRemindersStep() {
+  const { remindExpenseApprovals } = await import("./services/expense-approval-reminders");
+  const n = await remindExpenseApprovals(new Date());
+  return { recordsAffected: n, detail: n ? `${n} waiting approval${n === 1 ? "" : "s"} reminded` : "nothing due a reminder" };
+}
+
 async function websiteReviewExpiryStep() {
   const { sweepExpiredApprovals } = await import("./website-cms/review-service");
   const expired = await sweepExpiredApprovals();
@@ -1103,6 +1111,7 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
 
   // Website review: approvals past their seven days.
   results.push(await run("website-review-expiry", websiteReviewExpiryStep, triggeredById));
+  results.push(await run("expense-approval-reminders", expenseApprovalRemindersStep, triggeredById));
   results.push(await run("accounts-sla", accountsSlaStep, triggeredById));
   results.push(await run("price-lists-supersede", priceListsSupersedeStep, triggeredById));
 
@@ -1668,6 +1677,8 @@ export async function runJob(
       return [await run("erp-alerts", erpAlertsStep, triggeredById)];
     case "website-review-expiry":
       return [await run("website-review-expiry", websiteReviewExpiryStep, triggeredById)];
+    case "expense-approval-reminders":
+      return [await run("expense-approval-reminders", expenseApprovalRemindersStep, triggeredById)];
     case "accounts-sla":
       return [await run("accounts-sla", accountsSlaStep, triggeredById)];
     case "feedback-fixes":

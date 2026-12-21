@@ -4,6 +4,7 @@ import { expenseTotals, type ExpenseApp, MY_EXPENSES_PATH } from "@/lib/engines/
 import { expenseDesk, expenseDetail, expenseFormKit, expenseList, expenseRules, hasExpenseTeam, returnedToMe, type ExpenseFilter } from "@/lib/services/expense-entry-service";
 import { assignmentsForUser, expenseMatching, expensesForPayment, paymentsToMatch, withSettlement, type PaymentFilter } from "@/lib/services/expense-matching-service";
 import { addDays } from "@/lib/format";
+import { approvalsForUser, approvalsOfExpense, limitKit, limitsOverview, myDepartmentLimits } from "@/lib/services/expense-limits-service";
 import { ExpensesScreen } from "./expenses-screen";
 
 type Params = Record<string, string | string[] | undefined>;
@@ -21,7 +22,9 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
   const today = calendarDate(new Date());
   const team = !desk && (await hasExpenseTeam(user));
   const asked = one(sp.tab);
-  const tab = desk ? (asked === "categories" || asked === "payments" ? asked : "all") : asked === "team" && team ? "team" : "mine";
+  const tab = desk ? (asked === "categories" || asked === "payments" || asked === "limits" ? asked : "all") : asked === "team" && team ? "team" : "mine";
+  const wantMonth = one(sp.month);
+  const month = wantMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(wantMonth) ? wantMonth : today.slice(0, 7);
   const f: ExpenseFilter = {
     from: day(one(sp.from)) ?? `${today.slice(0, 7)}-01`,
     to: day(one(sp.to)) ?? today,
@@ -34,11 +37,11 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
   const open = one(sp.open);
   const payKey = tab === "payments" ? (one(sp.pay) ?? null) : null;
   const pf: PaymentFilter = { from: day(one(sp.from)) ?? addDays(today, -30), to: f.to, company: f.company, show: f.show, q: f.q, all: one(sp.all) };
-  const listed = tab === "categories" || tab === "payments" ? [] : await expenseList(user, desk ? "all" : tab === "team" ? "team" : "mine", f);
+  const listed = tab === "categories" || tab === "payments" || tab === "limits" ? [] : await expenseList(user, desk ? "all" : tab === "team" ? "team" : "mine", f);
   const settled = (await withSettlement(listed)).filter((r) =>
-    f.show === "verified" ? r.settlement.verification === "verified" : f.show === "review" ? r.settlement.verification === "review" : f.show === "partial" ? r.settlement.paidPaise > 0 && r.settlement.leftPaise > 0 : true,
+    f.show === "verified" ? r.settlement.verification === "verified" : f.show === "review" ? r.settlement.verification === "review" : f.show === "partial" ? r.settlement.paidPaise > 0 && r.settlement.leftPaise > 0 : f.show === "approval" ? r.approval === "pending" : true,
   );
-  const [returned, kit, powers, detail, rules, payments, pay, assignments, mine] = await Promise.all([
+  const [returned, kit, powers, detail, rules, payments, pay, assignments, mine, inbox, history, limits, ownLimits] = await Promise.all([
     tab === "mine" ? returnedToMe(user.id) : [],
     expenseFormKit(user),
     expenseDesk(user),
@@ -48,6 +51,10 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
     payKey ? expensesForPayment(payKey) : null,
     desk ? [] : assignmentsForUser(user),
     desk ? [] : expenseList(user, "mine", { from: addDays(today, -120), to: today }).then((r) => r.filter((e) => e.status === "submitted")),
+    tab === "mine" || tab === "all" ? approvalsForUser(user) : [],
+    open ? approvalsOfExpense(open, user) : [],
+    tab === "limits" ? Promise.all([limitsOverview(month), limitKit()]).then(([lines, k]) => ({ lines, kit: k, month })) : null,
+    tab === "mine" ? myDepartmentLimits(user) : null,
   ]);
   const matching = detail ? await expenseMatching(user, detail) : null;
   const rows = settled;
@@ -73,6 +80,10 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
       mayReturn={desk && powers.mayReturn}
       maySetUp={desk && powers.maySetUp}
       detail={detail}
+      approvalHistory={detail ? history : []}
+      inbox={inbox}
+      limits={limits}
+      ownLimits={ownLimits}
       rules={rules}
     />
   );

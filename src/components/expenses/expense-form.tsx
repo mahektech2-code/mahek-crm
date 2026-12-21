@@ -49,6 +49,10 @@ export function ExpenseForm({
   const [refused, setRefused] = React.useState<Record<string, { message: string; was: unknown }>>({});
   const [similar, setSimilar] = React.useState<string | null>(null);
   const [separate, setSeparate] = React.useState(false);
+  /* Past the month's limit: what it goes past, and the person's reason for the approver. */
+  const [over, setOver] = React.useState<{ message: string; approvers: string[] } | null>(null);
+  const [overReason, setOverReason] = React.useState("");
+  const [emergency, setEmergency] = React.useState(false);
   const [busy, go] = React.useTransition();
 
   /* A message stands until its own box changes, so a corrected box stops being red. */
@@ -85,6 +89,7 @@ export function ExpenseForm({
         const r = await saveExpense(editing?.id ?? null, {
           requestKey, date, company, department: department || null, subcategory, amountPaise: amount, description, payee,
           forEmployeeId: forEmployee || null, billNo, paidBy, reference, files: files.map((f) => f.id), separate, assignmentId: assignment?.id ?? null,
+          overLimitReason: overReason.trim() || null, emergency,
         });
         if (r.ok) {
           push(r.message ?? "Saved");
@@ -93,8 +98,12 @@ export function ExpenseForm({
           return;
         }
         setRefused(Object.fromEntries((r.fieldErrors ?? []).map((e) => [e.field, { message: e.message, was: now[e.field] }])));
+        const overLimit = (r.detail as { overLimit?: { approvers: string[] } } | undefined)?.overLimit;
         if (r.code === "duplicate") setSimilar(r.error);
-        else push(r.error, "error");
+        else if (overLimit) {
+          if (over && overReason.trim().length >= 3) push(r.error, "error");
+          setOver({ message: r.error, approvers: overLimit.approvers });
+        } else push(r.error, "error");
       } catch {
         push("It did not save. Check the internet and press Save again.", "error");
       }
@@ -109,8 +118,10 @@ export function ExpenseForm({
       footer={
         <>
           <Button onClick={onClose}>Close</Button>
-          <Button variant="primary" onClick={save} disabled={busy || uploading || (!!similar && !separate)} title={similar && !separate ? "Say it is a separate expense first." : uploading ? "Wait for the bill to upload." : undefined}>
-            {busy ? "Saving…" : "Save"}
+          <Button variant="primary" onClick={save} disabled={busy || uploading || (!!similar && !separate) || (!!over && overReason.trim().length < 3)}
+            title={similar && !separate ? "Say it is a separate expense first." : over && overReason.trim().length < 3 ? "Say why it has to go over the limit." : uploading ? "Wait for the bill to upload." : undefined}
+          >
+            {busy ? "Saving…" : over ? "Save and ask approval" : "Save"}
           </Button>
         </>
       }
@@ -211,6 +222,19 @@ export function ExpenseForm({
             <Callout tone="warn" className="block">
               <span className="mb-2 block text-[13px] text-body">{similar}</span>
               <Checkbox label="This is a separate expense" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+            </Callout>
+          </div>
+        ) : null}
+        {over ? (
+          <div className="sm:col-span-2">
+            <Callout tone="warn" className="block">
+              <span className="mb-2 block text-[13px] text-body">{over.message}</span>
+              <Field label="Why it has to go over the limit" required>
+                <Textarea rows={2} value={overReason} onChange={(e) => setOverReason(e.target.value)} placeholder="What it was for, and why it could not wait" />
+              </Field>
+              <div className="mt-2">
+                <Checkbox label="Already spent: it could not wait for approval" checked={emergency} onChange={(e) => setEmergency(e.target.checked)} />
+              </div>
             </Callout>
           </div>
         ) : null}

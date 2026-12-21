@@ -25,6 +25,7 @@ import {
 import { LEDGER_KINDS, type LedgerKind } from "@/lib/tally/ledger-map";
 import { addDays } from "@/lib/format";
 import { expenseDesk, type ExpenseRow } from "@/lib/services/expense-entry-service";
+import { approvalStates } from "@/lib/services/expense-limits-service";
 import { ledgerRoles, tallyMoneyCompanies } from "@/lib/services/tally-read-service";
 
 /* ---------------------------------------------------------------------------
@@ -209,10 +210,11 @@ export async function settlementsFor(rows: SettleIn[]): Promise<Map<string, Sett
 
 /** List rows with their settlement and the status word drawn from both. */
 export async function withSettlement<R extends SettleIn & { paidBy: string; status: string }>(rows: R[]) {
-  const s = await settlementsFor(rows);
+  const [s, approvals] = await Promise.all([settlementsFor(rows), approvalStates(rows.map((r) => r.id))]);
   return rows.map((r) => {
     const settlement = s.get(r.id)!;
-    return { ...r, settlement, shown: statusOf(r, settlement) };
+    const approval = approvals.get(r.id) ?? null;
+    return { ...r, settlement, approval, shown: statusOf(r, settlement, approval) };
   });
 }
 

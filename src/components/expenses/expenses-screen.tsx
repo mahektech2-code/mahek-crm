@@ -15,10 +15,12 @@ import type { Settlement } from "@/lib/engines/expense-matching";
 import type { AssignmentView, ExpenseMatching, PaymentFilter, paymentsToMatch, expensesForPayment } from "@/lib/services/expense-matching-service";
 import { ExpenseForm } from "./expense-form";
 import { AskedOfUs, PaymentsPanel, PaymentsToMatch } from "./matching-parts";
+import { ApprovalHistory, ApprovalsInbox, DepartmentLimits, LimitsDesk } from "./limits-parts";
+import type { ApprovalView, LimitLine } from "@/lib/services/expense-limits-service";
 
-type Tab = "mine" | "team" | "all" | "payments" | "categories";
+type Tab = "mine" | "team" | "all" | "payments" | "categories" | "limits";
 type Shown = { label: string; tone: "neutral" | "warn" | "danger" | "muted" | "success" };
-type Row = ExpenseRow & { settlement: Settlement; shown: Shown };
+type Row = ExpenseRow & { settlement: Settlement; shown: Shown; approval: string | null };
 type Rule = SubcategoryRule & { active: boolean };
 
 const th = "border-b border-line bg-[#fafbfc] px-3 py-[9px] text-left text-[11px] font-bold tracking-[0.06em] whitespace-nowrap text-muted uppercase";
@@ -37,6 +39,13 @@ const HISTORY: Record<string, string> = {
   "expense.match": "Payment matched",
   "expense.unmatch": "Match undone",
   "expense.accept": "Claim checked",
+  "expense.approval.request": "Asked to go over the limit",
+  "expense.approval.approve": "Over the limit approved",
+  "expense.approval.reject": "Over the limit refused",
+  "expense.approval.correction": "Sent back by the approver",
+  "expense.adjust.request": "Difference sent to an administrator",
+  "expense.adjust.approve": "Difference approved",
+  "expense.adjust.reject": "Difference refused",
 };
 
 export function ExpensesScreen(props: {
@@ -63,12 +72,16 @@ export function ExpensesScreen(props: {
   mayReturn: boolean;
   maySetUp: boolean;
   detail: ExpenseDetail | null;
+  approvalHistory: ApprovalView[];
+  inbox: ApprovalView[];
+  limits: { lines: LimitLine[]; kit: { departments: string[]; categories: Array<{ code: string; name: string }>; month: string }; month: string } | null;
+  ownLimits: { department: string; month: string; lines: LimitLine[] } | null;
   rules: Rule[] | null;
 }) {
   const { base, tab, filter, rows, totals, kit, detail, viewerId } = props;
   const router = useRouter();
   const [form, setForm] = React.useState<"new" | ExpenseDetail | AssignmentView | null>(null);
-  const desk = tab === "all" || tab === "payments" || tab === "categories";
+  const desk = tab === "all" || tab === "payments" || tab === "categories" || tab === "limits";
 
   const link = (over: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -81,6 +94,7 @@ export function ExpensesScreen(props: {
       ? ([
           [base, "Expenses", "all"],
           [`${base}?tab=payments`, "Payments to match", "payments"],
+          [`${base}?tab=limits`, "Limits", "limits"],
           [`${base}?tab=categories`, "Categories", "categories"],
         ] as Array<[string, string, Tab]>)
       : []),
@@ -92,7 +106,7 @@ export function ExpensesScreen(props: {
     <div className="w-full min-w-0 px-6 pt-5 pb-12">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[22px] font-bold text-heading">{desk ? "Expenses" : "My expenses"}</h1>
-        {tab !== "categories" && tab !== "payments" ? (
+        {tab !== "categories" && tab !== "payments" && tab !== "limits" ? (
           <Button variant="primary" onClick={() => setForm("new")}>
             Add expense
           </Button>
@@ -111,6 +125,8 @@ export function ExpensesScreen(props: {
 
       {tab === "categories" ? (
         <Categories rules={props.rules ?? []} may={props.maySetUp} />
+      ) : tab === "limits" && props.limits ? (
+        <LimitsDesk base={base} month={props.limits.month} lines={props.limits.lines} kit={props.limits.kit} may={props.maySetUp} />
       ) : tab === "payments" && props.payments ? (
         <PaymentsToMatch
           base={base}
@@ -125,6 +141,8 @@ export function ExpensesScreen(props: {
         />
       ) : (
         <>
+          {tab === "mine" || tab === "all" ? <ApprovalsInbox items={props.inbox} base={base} /> : null}
+          {tab === "mine" ? <DepartmentLimits data={props.ownLimits} /> : null}
           {tab === "mine" ? <AskedOfUs items={props.assignments} mine={props.mineOpen} departments={kit.departments} onEnter={(a) => setForm(a)} /> : null}
           {props.returned.map((e) => (
             <Callout key={e.id} tone="danger">
@@ -163,6 +181,7 @@ export function ExpensesScreen(props: {
                 <option value="partial">Partly paid</option>
                 <option value="verified">Verified</option>
                 <option value="review">Payment to recheck</option>
+                <option value="approval">Waiting for approval</option>
                 <option value="cancelled">Cancelled</option>
               </select>
               <select name="category" aria-label="Category" defaultValue={filter.category ?? ""} className={box}>
@@ -255,7 +274,7 @@ export function ExpensesScreen(props: {
       )}
 
       {detail && !form ? (
-        <Detail key={detail.id} e={detail} m={props.matching} viewerId={viewerId} mayReturn={props.mayReturn} onClose={() => router.push(link({}), { scroll: false })} onEdit={() => setForm(detail)} />
+        <Detail key={detail.id} e={detail} m={props.matching} approvals={props.approvalHistory} viewerId={viewerId} mayReturn={props.mayReturn} onClose={() => router.push(link({}), { scroll: false })} onEdit={() => setForm(detail)} />
       ) : null}
       {form ? (
         <ExpenseForm
@@ -270,11 +289,11 @@ export function ExpensesScreen(props: {
   );
 }
 
-function Detail({ e, m, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDetail; m: ExpenseMatching | null; viewerId: string; mayReturn: boolean; onClose: () => void; onEdit: () => void }) {
+function Detail({ e, m, approvals, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDetail; m: ExpenseMatching | null; approvals: ApprovalView[]; viewerId: string; mayReturn: boolean; onClose: () => void; onEdit: () => void }) {
   const router = useRouter();
   const { run } = useToast();
   const [asking, setAsking] = React.useState<"cancel" | "return" | null>(null);
-  const s = statusOf(e, m?.settlement);
+  const s = statusOf(e, m?.settlement, approvals.find((a) => a.kind === "spend")?.status ?? null);
   const mine = e.enteredById === viewerId;
   const locked = !!m?.settlement.locked;
   const matched = !!m?.allocations.some((a) => a.status === "active");
@@ -348,6 +367,7 @@ function Detail({ e, m, viewerId, mayReturn, onClose, onEdit }: { e: ExpenseDeta
           </dd>
         </dl>
         {m && e.status !== "cancelled" ? <PaymentsPanel e={e} m={m} /> : null}
+        <ApprovalHistory items={approvals} />
         <div className="mt-4 border-t border-divider pt-3 text-[12.5px] text-muted">
           {e.history.map((h, i) => (
             <div key={i} className="mb-1">

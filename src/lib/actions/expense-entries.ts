@@ -2,9 +2,9 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, auditLog, employees, expenseAssignments, expenseEntries, expenseSubcategories, type User } from "@/db/schema";
+import { attachments, auditLog, employees, expenseApprovals, expenseAssignments, expenseEntries, expenseSubcategories, type User } from "@/db/schema";
 import { listUserApps } from "@/lib/access";
 import { requireCapability } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
@@ -13,9 +13,11 @@ import { money } from "@/lib/format";
 import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
-import { canSeeExpense, expenseDesk, expenseRules, myExpensesLink, similarExpenses } from "@/lib/services/expense-entry-service";
+import { canSeeExpense, expenseDesk, expenseRules, myExpensesHome, myExpensesLink, similarExpenses } from "@/lib/services/expense-entry-service";
 import { inDepartment, lockRefusal } from "@/lib/services/expense-matching-service";
 import { expenseCompanyOfTally } from "@/lib/engines/expense-matching";
+import { firstDay, type Breach, type Route } from "@/lib/engines/expense-limits";
+import { breachesFor, namesOf, routeFor } from "@/lib/services/expense-limits-service";
 
 /* ---------------------------------------------------------------------------
  * THE COMMON EXPENSE, WRITTEN. Anybody who holds an app enters what they
@@ -102,8 +104,49 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
       if (similar.length) return { ok: false, code: "duplicate", error: `The same amount on the same day is already entered: ${similar.join("; ")}.`, detail: similar };
     }
 
+    /* THE MONTH'S LIMITS (docs/agents/expenses.md, Limits and approvals). Past
+       one, the extra needs approving: the person says why first, and it goes
+       up the org chart. Measured again inside the transaction, under a lock on
+       the department, so two saves at once cannot both slip under it. */
+    const measure = (ex?: Tx) => breachesFor({ department: values.department, subcategoryCode: values.subcategoryCode, date: values.expenseDate, amountPaise: values.amountPaise, excludeId: id }, ex);
+    const overBy = async (ex?: Tx) => {
+      const m = await measure(ex);
+      if (!m.extraPaise || !id) return m;
+      /* A correction already approved for at least this much in the same month needs nothing new. */
+      const [cover] = await (ex ?? db)
+        .select({ extra: expenseApprovals.extraPaise })
+        .from(expenseApprovals)
+        .where(and(eq(expenseApprovals.expenseId, id), eq(expenseApprovals.kind, "spend"), eq(expenseApprovals.status, "approved"), eq(expenseApprovals.month, firstDay(m.month))))
+        .orderBy(desc(expenseApprovals.version))
+        .limit(1);
+      return cover && cover.extra >= m.extraPaise ? { ...m, extraPaise: 0, breaches: [] as Breach[] } : m;
+    };
+    const first = await overBy();
+    let overReason = x.overLimitReason?.trim() ?? "";
+    if (first.extraPaise && !overReason && id) {
+      const [earlier] = await db
+        .select({ reason: expenseApprovals.reason })
+        .from(expenseApprovals)
+        .where(and(eq(expenseApprovals.expenseId, id), eq(expenseApprovals.kind, "spend")))
+        .orderBy(desc(expenseApprovals.version))
+        .limit(1);
+      overReason = earlier?.reason ?? "";
+    }
+    let route: Route | null = null;
+    if (first.extraPaise) {
+      route = await routeFor(user.id, first.extraPaise);
+      if (overReason.length < 3) return overLimitRefusal(first, route);
+    }
+
+    let asked: { id: string; extraPaise: number; label: string } | null = null;
     const saved = await db.transaction(async (tx) => {
       let row: typeof expenseEntries.$inferSelect;
+      let measured = first;
+      if (values.department) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"expense-limit|" + values.department.toLowerCase()}))`);
+        measured = await overBy(tx);
+        if (measured.extraPaise && !route) throw new OverLimitNow(measured, await routeFor(user.id, measured.extraPaise));
+      }
       if (id) {
         const [now] = await tx.select().from(expenseEntries).where(eq(expenseEntries.id, id)).for("update");
         if (now.status === "cancelled") return null;
@@ -126,6 +169,32 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
           if (!taken) throw new Error("ASSIGNMENT_TAKEN");
         }
       }
+      /* A correction replaces whatever was still asked; a new request if it is still past a limit. */
+      await tx
+        .update(expenseApprovals)
+        .set({ status: "superseded" })
+        .where(and(eq(expenseApprovals.expenseId, row.id), eq(expenseApprovals.kind, "spend"), inArray(expenseApprovals.status, ["pending", "correction"])));
+      if (measured.extraPaise && route) {
+        const [{ v }] = await tx.select({ v: sql<number>`coalesce(max(${expenseApprovals.version}), 0)::int` }).from(expenseApprovals).where(eq(expenseApprovals.expenseId, row.id));
+        const approvalId = `eap_${randomUUID().slice(0, 12)}`;
+        await tx.insert(expenseApprovals).values({
+          id: approvalId,
+          kind: "spend",
+          expenseId: row.id,
+          version: v + 1,
+          extraPaise: measured.extraPaise,
+          emergency: Boolean(x.emergency),
+          reason: overReason,
+          month: firstDay(measured.month),
+          breaches: measured.breaches,
+          route: route.route,
+          routeWhy: route.why,
+          approverIds: route.approverIds,
+          requestedById: user.id,
+        });
+        await audit(tx, user, "expense.approval.request", row.id, null, { no: row.entryNo, approval: approvalId, version: v + 1, extraPaise: measured.extraPaise, emergency: Boolean(x.emergency), reason: overReason, route: route.route });
+        asked = { id: approvalId, extraPaise: measured.extraPaise, label: entryLabel(row.entryNo) };
+      }
       if (mine.length)
         await tx
           .update(attachments)
@@ -135,11 +204,50 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
     });
     if (!saved) return err("This expense was cancelled. Enter it again if it is still right.", "conflict");
     refresh();
+    const request = asked as { id: string; extraPaise: number; label: string } | null;
+    if (request && route) {
+      const to = await Promise.all(
+        route.approverIds.map(async (userId) => {
+          const href = await myExpensesHome(userId);
+          return {
+            userId,
+            kind: x.emergency ? ("warn" as const) : ("info" as const),
+            title: `Approve ${money(request.extraPaise)} over the limit: ${request.label}`,
+            body: `${user.name}${x.emergency ? " has already spent it" : ""}: ${overReason}`,
+            ...(href ? { href } : { general: true as const }),
+          };
+        }),
+      );
+      if (to.length) await notifyEvent("orders.expense.approvalNeeded", { to: { approvers: to }, message: { title: "", body: "", general: true }, actorId: user.id });
+      return ok({ id: saved.id }, `${request.label} saved. ${money(request.extraPaise)} over the limit waits for approval.`);
+    }
     return ok({ id: saved.id }, `${entryLabel(saved.entryNo)} saved`);
   } catch (e) {
+    if (e instanceof OverLimitNow) return overLimitRefusal(e.measured, e.route);
     if (e instanceof Error && e.message === "ASSIGNMENT_TAKEN") return err("Somebody in your department answered that payment a moment ago. Close the form and look again.", "conflict");
     return fromThrown(e);
   }
+}
+
+/** Something entered a moment ago took the month past its limit between the check and the save. */
+class OverLimitNow extends Error {
+  constructor(
+    readonly measured: { breaches: Breach[]; extraPaise: number },
+    readonly route: Route,
+  ) {
+    super("OVER_LIMIT_NOW");
+  }
+}
+
+/** The answer that asks the person why: what it goes past, by how much, and who will be asked. */
+async function overLimitRefusal(m: { breaches: Breach[]; extraPaise: number }, route: Route) {
+  const approvers = await namesOf(route.approverIds);
+  return {
+    ok: false as const,
+    code: "rule_violation" as const,
+    error: `This is ${money(m.extraPaise)} over the month's limit (${m.breaches.map((b) => b.scope).join("; ")}). Say why, and it goes to ${approvers.length ? approvers.join(" or ") : "an administrator"} to approve.`,
+    detail: { overLimit: { extraPaise: m.extraPaise, breaches: m.breaches, approvers, why: route.why } },
+  };
 }
 
 /** Moves an expense that is not cancelled to `status`, with its reason. Null: already cancelled. */
@@ -148,6 +256,8 @@ async function move(who: Who, id: string, status: "returned" | "cancelled", acti
     const [now] = await tx.select().from(expenseEntries).where(eq(expenseEntries.id, id)).for("update");
     if (!now || now.status === "cancelled") return null;
     await tx.update(expenseEntries).set({ status, statusReason: reason, statusById: who.id, statusAt: new Date(), updatedAt: new Date() }).where(eq(expenseEntries.id, id));
+    /* Cancelled: nothing is left to approve. */
+    if (status === "cancelled") await tx.update(expenseApprovals).set({ status: "withdrawn" }).where(and(eq(expenseApprovals.expenseId, id), inArray(expenseApprovals.status, ["pending", "correction"])));
     await audit(tx, who, action, id, { status: now.status }, { no: now.entryNo, amountPaise: now.amountPaise, reason });
     return now;
   });

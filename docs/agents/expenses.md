@@ -110,6 +110,63 @@ here from HRMS (a later step), HRMS Pay › Expenses is still where payroll pays
 claims back, and the form says so. Match a payback here only when Accounts
 paid it directly. Never match one that payroll also pays.
 
-**Not built yet:** limits and approvals (step 4, including the Admin Head's
-approval of a larger difference); dashboards (step 5); moving HRMS claims onto
-this form.
+## Limits and approvals (step 4, December 2026)
+
+**A LIMIT IS NOT A BUDGET (PRD §6).** `expense_limits` is the Admin's monthly
+allowance for an HRMS department: for one main category, or (category null)
+the department as a whole. Going past it needs somebody's approval. Accounts'
+financial budget is a separate reporting figure that needs no approval and is
+not built yet; never make one field do both. `amount_paise` null is "no
+limit", which is not the same as zero. Set by Accounts with `payment.confirm`
+on the desk, or a platform administrator (Accounts → Expenses → Limits).
+
+**NEVER EDITED, NEVER STORED AS A BALANCE.** Each setting is a row from a month
+on; the latest row for a month wins, and a change needs a reason. The balance
+is `limitLedger` (pure, `engines/expense-limits.ts`), worked out from every
+setting and every expense each time it is read. So a correction to an old
+month restates every month after it, and nothing can drift. The rules:
+- Unused amounts carry forward for `carry_months` when that is on. The oldest
+  is used first, and each keeps the expiry it got in its own month.
+  `expense_limit_extensions` lets an Admin keep one longer.
+- Spending past everything becomes next month's deficit, which never expires.
+- A month with no limit carries nothing in or out.
+
+**USAGE** (`usageOf`, the same CASE in `usedByMonth`): counted by
+`expense_date`, from the moment it is entered. A claim Accounts accepted
+counts at `accepted_paise`, and a cancelled expense counts nothing. There is
+no separate reservation: an expense may be entered before it is paid, so a
+planned spend entered unpaid IS the reservation.
+
+**GOING PAST ONE** (`saveExpense`): `breachesFor` measures every limit the
+expense touches, leaving the expense itself out. If there is an extra, the
+save is refused with `detail.overLimit` until the person gives a reason (and
+may tick "Already spent", the emergency). One `expense_approvals` row then
+covers every breach, for the largest extra, with the breaches and the route
+snapshotted. It is measured again inside the transaction under an advisory
+lock on the department, so two saves at once cannot both slip under. A
+correction supersedes the open request and is measured afresh. An approved
+request covering at least the same extra in the same month needs nothing new.
+Cancelling withdraws it.
+
+**WHO APPROVES** (`routeApproval`, from `orgManagerMap`): the person's manager.
+It goes to the Admin level instead (Accounts with `payment.confirm` on the
+desk, or a platform administrator; any one of them suffices) when:
+- they have no manager;
+- the manager is themselves Admin-level;
+- the extra is above `expenses.managerApprovalCapPaise` (0 = no ceiling).
+
+Nobody decides their own. Admin-level approvers also see requests routed to
+nobody, so a broken org chart never strands one. The decisions are Approve,
+Refuse (with a reason) or Send back (with a reason, which returns the same
+expense for correction). Approval never means paid: matching still decides
+that. `expenses.approvalReminderHours` drives the hourly
+`expense-approval-reminders` job, which claims each reminder by moving
+`reminded_at` first.
+
+**A MATCHING DIFFERENCE PAST ACCOUNTS' ALLOWANCE** is an approval of kind
+`adjustment` holding the match to make. A platform administrator (never the
+one who asked) approves it, and `applyMatch` records it with the cap waived;
+every other rule is still checked.
+
+**Not built yet:** the financial budget and dashboards (step 5); moving HRMS
+claims onto this form.
