@@ -17,7 +17,7 @@
  * that answers "may we". One is the map and the other is the toll.
  */
 
-import type { LeadSalesType, LeadStage } from "../lead-labels";
+import type { LeadSalesType, LeadStage } from "./lead-labels";
 
 /* The legacy ladder (new, contacted, qualified, negotiation, won) is retired:
    every lead climbs one ladder, and `foldStage` reads its words onto it. */

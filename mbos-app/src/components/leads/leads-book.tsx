@@ -100,7 +100,6 @@ const VIEW_TONE: Record<LeadView, BadgeTone> = {
   suspect: 'info',
   prospect: 'teal',
   qualification: 'amber',
-  sample_trial: 'amber',
   negotiation: 'amber',
   first_order: 'amber',
   on_hold: 'neutral',
