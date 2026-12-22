@@ -89,7 +89,7 @@ async function calculate(ctx: HrmsContext, key: string) {
   const [emps, current, cfg, defaults, extra] = await Promise.all([
     payEmployees(ids),
     ids.length ? db.select().from(hrmsSalaries).where(and(eq(hrmsSalaries.month, month), inArray(hrmsSalaries.employeeId, ids))) : Promise.resolve([]),
-    payrollCfg(),
+    payrollCfg(month),
     runDefaults(ids, month, existing?.id),
     extraDayPay(ids, month),
   ]);

@@ -1,4 +1,5 @@
 import "server-only";
+import { isStatutoryKey, STATUTORY_WORKFLOW_HINT } from "@/lib/hrms/engines/statutory";
 import { db } from "@/db";
 import { storedSettingValue as stored } from "@/lib/config/storage";
 import { appSettings, auditLog } from "@/db/schema";
@@ -99,6 +100,8 @@ export async function updateSetting(
 ): Promise<ConfigUpdateResult> {
   const def = definition(key);
   if (!def) return { ok: false, error: `Unknown setting "${key}".` };
+  /* PF, ESIC, PT and the February divisor change by a reviewed, approved version, never by a save here. */
+  if (isStatutoryKey(key)) return { ok: false, error: STATUTORY_WORKFLOW_HINT };
 
   const validated = validateSetting(key, rawValue);
   if (!validated.ok) return { ok: false, error: validated.error };
@@ -173,6 +176,10 @@ export async function updateSettings(
     const def = definition(entry.key);
     if (!def) {
       fields.push({ field: entry.key, message: `Unknown setting "${entry.key}".` });
+      continue;
+    }
+    if (isStatutoryKey(entry.key)) {
+      fields.push({ field: entry.key, message: STATUTORY_WORKFLOW_HINT });
       continue;
     }
     const result = validateSetting(entry.key, entry.value);

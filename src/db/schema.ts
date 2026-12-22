@@ -22024,6 +22024,45 @@ export const hrmsPolicyAcks = pgTable(
  * ========================================================================= */
 
 /**
+ * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the
+ * February divisor, changed by Admin draft → HR review → Owner approval and
+ * effective from the first of a month. A month is worked on the latest
+ * approved version in force on its first day; until the first one, the stored
+ * settings are the baseline. Rows are never edited once decided.
+ */
+export const hrmsStatutoryVersions = pgTable(
+  "hrms_statutory_versions",
+  {
+    id: text("id").primaryKey(),
+    /** `STAT-0001` — the series. */
+    versionNo: text("version_no").notNull(),
+    effectiveFrom: date("effective_from").notNull(),
+    /** What the version carries, in paise and percent (`StatutoryValues`). */
+    values: jsonb("values").$type<Record<string, unknown>>().notNull(),
+    /** Why the rates change: the law, the notification, the date. */
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("draft"),
+    draftedById: text("drafted_by_id").notNull(),
+    draftedByName: text("drafted_by_name").notNull(),
+    reviewedById: text("reviewed_by_id"),
+    reviewedByName: text("reviewed_by_name"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    history: jsonb("history").$type<{ at: string; by: string; act: string; note: string }[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_statutory_versions_no_key").on(t.versionNo),
+    index("hrms_statutory_versions_effective_idx").on(t.status, t.effectiveFrom),
+    check("hrms_statutory_versions_status", sql`${t.status} in ('draft','in_review','awaiting_owner','approved','rejected','withdrawn')`),
+  ],
+);
+export type HrmsStatutoryVersion = typeof hrmsStatutoryVersions.$inferSelect;
+
+/**
  * HR's tick on one part of a record. A part is verified while what it holds
  * still hashes to `valuesHash` — change a fact and the part reads "awaiting
  * HR" again by itself, with no flag for anybody to forget to clear.

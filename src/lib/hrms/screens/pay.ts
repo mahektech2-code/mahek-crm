@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { openId } from "@/lib/hrms/id-seal";
+import { ratesFor } from "../services/statutory";
 import { employees, hrmsAdvances, hrmsExits, hrmsExpenses, hrmsPayrollRuns, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { fdLong, inr, nf, type ActionSpec, type ColSpec, type FieldSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
@@ -36,17 +37,24 @@ import { emiPlans } from "../services/advances-emi";
 
 /* ================================================================ shared */
 
-export async function payrollCfg(): Promise<PayrollCfg> {
-  const c = await getConfig();
+/**
+ * The payroll configuration a month is worked on. The statutory part — PF,
+ * ESIC, PT and the February divisor — is the approved version in force on the
+ * month's first day (`services/statutory.ts`), so a change made later never
+ * reaches a month it did not start in; the late bands stay the stored setting.
+ */
+export async function payrollCfg(month: string): Promise<PayrollCfg> {
+  const [c, rates] = await Promise.all([getConfig(), ratesFor(month)]);
+  const r = rates.values;
   return {
-    pfRatePercent: c["hrms.payroll.pfRatePercent"],
-    pfCapPaise: c["hrms.payroll.pfCapPaise"],
-    employerPfExtraPercent: c["hrms.payroll.employerPfExtraPercent"],
-    esicEmployeePercent: c["hrms.payroll.esicEmployeePercent"],
-    esicEmployerPercent: c["hrms.payroll.esicEmployerPercent"],
-    esicCeilingPaise: c["hrms.payroll.esicCeilingPaise"],
-    februaryDays: c["hrms.payroll.februaryDays"],
-    ptSlabs: c["hrms.payroll.ptSlabs"],
+    pfRatePercent: r.pfRatePercent,
+    pfCapPaise: r.pfCapPaise,
+    employerPfExtraPercent: r.employerPfExtraPercent,
+    esicEmployeePercent: r.esicEmployeePercent,
+    esicEmployerPercent: r.esicEmployerPercent,
+    esicCeilingPaise: r.esicCeilingPaise,
+    februaryDays: r.februaryDays,
+    ptSlabs: r.ptSlabs,
     lateBands: c["hrms.payroll.lateBands"],
   };
 }
@@ -496,7 +504,7 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
   if (advanceDeductionPaise < 0) return fieldErr("adv", "The advance deduction can’t be less than zero");
   if (advanceDeductionPaise > outstanding) return fieldErr("adv", `Can’t be more than the outstanding advance of ${money(outstanding)}`);
 
-  const [cfg, counts] = await Promise.all([payrollCfg(), countsFor([{ employeeId, office: e.office, month }])]);
+  const [cfg, counts] = await Promise.all([payrollCfg(month), countsFor([{ employeeId, office: e.office, month }])]);
   const figures = work(e, month, counts.get(`${employeeId}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg);
   const block = salaryBlock(figures);
   if (block) return fieldErr(recordId ? "comp" : "emp", block);

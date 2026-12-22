@@ -249,6 +249,20 @@ Delete on Payroll with the Everyone position, so it can never travel with the
 clerks' Edit or Delete. Advances and exit settlements still read `payroll` for
 their management step.
 
+**STATUTORY RATES CHANGE BY A VERSION, NOT BY AN EDIT.** PF, ESIC, the PT slabs
+and the February divisor were settings anybody with settings access saved, applied
+to every calculation from that moment — a recalculated past month included. They
+now go Admin draft → HR review → Owner approval (`hrms_statutory_versions`,
+Pay → Statutory rates), three different people (`statutoryStepRefusal`), from the
+first of a month **after** the latest month an approved or paid payroll has reached
+(`effectiveFromRefusal`) — so a change can never reach back into money already
+approved. `payrollCfg(month)` works a month on the latest APPROVED version in force
+on its first day (`ratesFor`); with none approved the stored settings are the
+baseline, which is every deployment today, so adding this moved no figure. The
+eight keys (`STATUTORY_KEYS`) are refused by `updateSetting(s)` with a sentence
+naming the screen: the old way in is closed, not left beside the new one. The late
+bands, cycles and the rest of `hrms.payroll.*` are still ordinary settings.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that
