@@ -2332,6 +2332,14 @@ export const MIGRATIONS: string[][] = [
      the customer's invoiced orders and sent beside `healthBand`. Optional: null
      is no invoiced order yet, a lead, or a third-party shop. */
   [`ALTER TABLE customers ADD COLUMN relationshipStage TEXT;`],
+
+  /* Buying predictability (Predictable / Variable / Unpredictable), derived by
+     the server from invoiced orders and sent beside the cycle. Optional: null
+     is not enough history, a lead, or a third-party shop. */
+  [
+    `ALTER TABLE customers ADD COLUMN cyclePredictability TEXT;`,
+    `ALTER TABLE customers ADD COLUMN cycleVariationPct INTEGER;`,
+  ],
 ];
 
 /**

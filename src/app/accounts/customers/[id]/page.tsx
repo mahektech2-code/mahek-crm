@@ -139,6 +139,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         lastOrderValue: customer.lastOrderValue === null ? null : Number(customer.lastOrderValue),
         avgOrderValue: customer.avgOrderValue === null ? null : Number(customer.avgOrderValue),
         cycleIsDefault: customer.cycleIsDefault,
+        cyclePredictability: customer.cyclePredictability,
+        cycleVariationPct: customer.cycleVariationPct,
         lastContactDate: customer.lastContactDate,
         healthScore: customer.healthScore,
         createdAt: customer.createdAt.toISOString(),

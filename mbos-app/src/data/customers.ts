@@ -107,6 +107,10 @@ export type Customer = {
   healthBand: HealthBandValue | null;
   /** 'new' | 'regular' — the server derives it from invoiced orders; null where none yet. */
   relationshipStage?: 'new' | 'regular' | null;
+  /** 'predictable' | 'variable' | 'unpredictable' — the server derives it from invoiced orders; null = not enough history. */
+  cyclePredictability?: 'predictable' | 'variable' | 'unpredictable' | null;
+  /** How much the gaps between orders vary, whole percent. */
+  cycleVariationPct?: number | null;
   healthComponents: string | null;
   lastOrderDate: string | null;
   lastVisitDate: string | null;

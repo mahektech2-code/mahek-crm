@@ -492,6 +492,39 @@ export const SETTINGS = [
     max: 730,
   },
 
+  {
+    key: "buyingPredictability.minOrders",
+    type: "integer",
+    category: "buying-cycle",
+    label: "Predictability: minimum invoiced orders",
+    description:
+      "A Direct customer needs at least this many successful invoiced orders before a Predictable / Variable / Unpredictable label is shown. Below it the screens say there is not enough history.",
+    default: 4,
+    min: 3,
+    max: 50,
+  },
+  {
+    key: "buyingPredictability.predictableMaxPct",
+    type: "integer",
+    category: "buying-cycle",
+    label: "Predictable up to (spread %)",
+    description:
+      "Spread = standard deviation of the gaps between consecutive invoiced orders, as a percentage of their average (coefficient of variation). At or below this the customer is Predictable.",
+    default: 25,
+    min: 1,
+    max: 200,
+  },
+  {
+    key: "buyingPredictability.variableMaxPct",
+    type: "integer",
+    category: "buying-cycle",
+    label: "Variable up to (spread %)",
+    description: "Above the Predictable limit and at or below this the customer is Variable; above it, Unpredictable.",
+    default: 50,
+    min: 2,
+    max: 500,
+  },
+
   /* -------------------------------------------------------- inactive watch */
   {
     key: "inactive.cycleMultiplier",
@@ -8545,6 +8578,12 @@ export function checkConsistency(config: Config): string[] {
     );
   }
 
+  if (!(config["buyingPredictability.predictableMaxPct"] < config["buyingPredictability.variableMaxPct"])) {
+    problems.push(
+      `Buying predictability: the Predictable limit (${config["buyingPredictability.predictableMaxPct"]}%) must be below the Variable limit (${config["buyingPredictability.variableMaxPct"]}%).`,
+    );
+  }
+
   if (!(config["margins.thinAtOrAbove"] < config["margins.fairAtOrAbove"] && config["margins.fairAtOrAbove"] < config["margins.healthyAtOrAbove"])) {
     problems.push(
       `Margin bands must increase: thin (${config["margins.thinAtOrAbove"]}%) < fair (${config["margins.fairAtOrAbove"]}%) < healthy (${config["margins.healthyAtOrAbove"]}%).`,
@@ -8890,6 +8929,9 @@ export type Config = {
   "buyingCycle.defaultDays": number;
   "buyingCycle.minDays": number;
   "buyingCycle.maxDays": number;
+  "buyingPredictability.minOrders": number;
+  "buyingPredictability.predictableMaxPct": number;
+  "buyingPredictability.variableMaxPct": number;
 
   "inactive.cycleMultiplier": number;
   "inactive.decisionAgeWarningDays": number;

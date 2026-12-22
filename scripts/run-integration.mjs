@@ -46,6 +46,8 @@ const files = [
   "src/lib/distributor-pending.test.ts",
   // A lead converts on its first INVOICED order; New / Regular Customer from the invoiced count.
   "src/lib/invoiced-conversion.test.ts",
+  // Buying predictability (derived from invoiced orders only).
+  "src/lib/buying-predictability.test.ts",
   "src/lib/classification-permission.test.ts",
   "src/lib/mbos-lead-handlers.test.ts",
   "src/lib/lead-visit-manager-screens.test.ts",

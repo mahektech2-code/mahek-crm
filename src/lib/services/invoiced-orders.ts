@@ -157,3 +157,48 @@ export async function firstInvoicedOrderDate(reader: Reader, customerId: string)
     .where(eq(customers.id, customerId));
   return row?.d ?? null;
 }
+
+/**
+ * The order instants of a Direct customer's successful invoiced orders,
+ * ascending. Feeds the buying-predictability label only: the label must be
+ * measured from orders that really happened and were invoiced, never from
+ * approved-only ones.
+ */
+export async function invoicedOrderInstants(reader: Reader & Pick<typeof db, "execute">, customerId: string): Promise<Date[]> {
+  const rows = await reader.execute<{ at: Date | string }>(sql`
+    select io.ordered_at as at from orders io
+     where io.customer_id = ${customerId} and ${invoicedOrderPredicate("io")}
+     order by io.ordered_at asc, io.id asc`);
+  return (rows as unknown as Array<{ at: Date | string }>).map((r) => new Date(r.at));
+}
+
+/**
+ * The same for the whole book in one pass: Direct customers only (not
+ * third-party, not leads). Only customers that already have the minimum number
+ * of counting orders are examined, so the (heavier) invoiced predicate runs on
+ * a small part of the book.
+ */
+export async function invoicedOrderInstantsByCustomer(
+  reader: Pick<typeof db, "execute">,
+  minOrders: number,
+): Promise<Map<string, Date[]>> {
+  const rows = await reader.execute<{ customer_id: string; at: Date | string }>(sql`
+    select io.customer_id, io.ordered_at as at
+      from orders io
+      join customers c on c.id = io.customer_id
+     where c.kind = 'customer' and not c.third_party
+       and io.customer_id in (
+         select o.customer_id from orders o
+          where ${orderCountsSql("o")}
+          group by o.customer_id
+         having count(*) >= ${minOrders})
+       and ${invoicedOrderPredicate("io")}
+     order by io.ordered_at asc, io.id asc`);
+  const out = new Map<string, Date[]>();
+  for (const r of rows as unknown as Array<{ customer_id: string; at: Date | string }>) {
+    const list = out.get(r.customer_id);
+    if (list) list.push(new Date(r.at));
+    else out.set(r.customer_id, [new Date(r.at)]);
+  }
+  return out;
+}

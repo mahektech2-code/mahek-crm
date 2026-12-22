@@ -1,5 +1,6 @@
 "use client";
 
+import { predictabilityText } from "@/lib/predictability-labels";
 import { LedgerTab } from "./ledger-tab";
 import { OrderThreads } from "@/components/orders/order-journey";
 import type { OrderRow } from "@/lib/services/order-journey-service";
@@ -309,6 +310,9 @@ export function RecordScreen({
     cycleIsDefault: boolean;
     /** 0–100, or null where the cycle is a default. */
     cycleConfidence?: number | null;
+    /** Predictable / Variable / Unpredictable, or null = not enough invoiced history. */
+    cyclePredictability?: string | null;
+    cycleVariationPct?: number | null;
     /** Last order + the cycle. Null for a customer who has never ordered. */
     expectedOrderDate?: string | null;
     /** What the screen told whoever logged the last call — see `NextCallCell`. */
@@ -1245,6 +1249,10 @@ export function RecordScreen({
                           : ` · ${confidenceWord(customer.cycleConfidence).toLowerCase()} confidence (${customer.cycleConfidence}%)`
                       }`
                 }
+              />
+              <Fact
+                label="Predictability"
+                value={customer.thirdParty ? "Not tracked for third-party shops" : predictabilityText(customer.cyclePredictability, customer.cycleVariationPct)}
               />
               <Fact
                 label="Order expected"

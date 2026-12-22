@@ -1550,6 +1550,9 @@ async function customersForDevice(ids: string[]) {
            c.last_visit_date as "lastVisitDate",
            c.visit_frequency_days as "visitFrequencyDays",
            c.cycle_days as "cycleDays",
+           -- Buying predictability (derived on the server; optional on the wire)
+           c.cycle_predictability as "cyclePredictability",
+           c.cycle_variation_pct as "cycleVariationPct",
            -- who we bill for this one; see the note above the function
            c.third_party as "thirdParty",
            coalesce((
@@ -1609,7 +1612,7 @@ async function customersForDevice(ids: string[]) {
     /* No buying cycle, score, band or automatic status for a third-party shop,
        whatever an older run stored. Only a person's own close is a status. */
     ...(r.thirdParty
-      ? { cycleDays: null, healthScore: null, healthComponents: null, status: r.status === "deactivated" ? r.status : "active" }
+      ? { cycleDays: null, cyclePredictability: null, cycleVariationPct: null, healthScore: null, healthComponents: null, status: r.status === "deactivated" ? r.status : "active" }
       : {}),
     healthBand:
       bandFor(

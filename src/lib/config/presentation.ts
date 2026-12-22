@@ -199,6 +199,9 @@ export const PRESENTATION: Record<string, Presentation> = {
   "buyingCycle.minDays": { tab: "Targets & cycles", group: "Buying cycle", unit: "days" },
   "buyingCycle.maxDays": { tab: "Targets & cycles", group: "Buying cycle", unit: "days" },
 
+  "buyingPredictability.minOrders": { tab: "Targets & cycles", group: "Buying predictability", unit: "orders" },
+  "buyingPredictability.predictableMaxPct": { tab: "Targets & cycles", group: "Buying predictability", unit: "% spread" },
+  "buyingPredictability.variableMaxPct": { tab: "Targets & cycles", group: "Buying predictability", unit: "% spread" },
   "inactive.cycleMultiplier": { tab: "Targets & cycles", group: "Inactivity", control: "decimal", impact: "inactive" },
   "inactive.decisionAgeWarningDays": { tab: "Targets & cycles", group: "Inactivity", unit: "days" },
   "topCustomers.count": { tab: "Targets & cycles", group: "Top customers", unit: "customers" },

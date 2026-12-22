@@ -283,6 +283,8 @@ export default async function CustomerRecordPage({
         cycleDays: customer.cycleDays,
         cycleIsDefault: customer.cycleIsDefault,
         cycleConfidence: customer.cycleConfidence,
+        cyclePredictability: customer.cyclePredictability,
+        cycleVariationPct: customer.cycleVariationPct,
         // The stored answer from the last call logged against them — see
         // `NextCallCell` for why this is read rather than derived live.
         nextStep: customer.nextStep,

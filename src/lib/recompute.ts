@@ -23,6 +23,8 @@ import { getConfig } from "./config/store";
 import { personDirectory } from "./services/person-identity-service";
 import type { Config } from "./config/registry";
 import { buyingCycle, typicalOrderValue } from "./engines/buying-cycle";
+import { buyingPredictability, type PredictabilityResult } from "./engines/buying-predictability";
+import { invoicedOrderInstants, invoicedOrderInstantsByCustomer } from "./services/invoiced-orders";
 import {
   escalationStage,
   effectiveDueDate,
@@ -159,6 +161,8 @@ type CycleValues = {
   lastOrder: string | null;
   avg: number;
   typical: number;
+  /** Buying predictability, from INVOICED orders only; null label = not enough history. */
+  predictability: PredictabilityResult;
 };
 
 /** What one customer's cycle columns should read — worked out, not written. */
@@ -166,6 +170,7 @@ function cycleValues(
   rows: Array<{ orderedAt: Date; totalAmount: number }>,
   config: Config,
   placedOn: string | null,
+  invoicedInstants: Date[] = [],
 ): CycleValues {
   // In Asia/Kolkata, never UTC. These dates become the INTERVALS the cycle is
   // the median of, so an order placed at 2am read as the previous day shortens
@@ -201,7 +206,9 @@ function cycleValues(
   // The latest order PLACED, which may be newer than the latest approved.
   const lastOrder = placedOn ?? dates.at(-1) ?? null;
 
-  return { days: cycle.days, isDefault: cycle.isDefault, confidence: cycle.confidence, lastOrder, avg, typical };
+  const predictability = buyingPredictability(invoicedInstants.map((d) => calendarDate(d)), config);
+
+  return { days: cycle.days, isDefault: cycle.isDefault, confidence: cycle.confidence, lastOrder, avg, typical, predictability };
 }
 
 async function writeCycle(
@@ -210,7 +217,11 @@ async function writeCycle(
   config: Config,
   placedOn: string | null,
 ): Promise<number> {
-  const v = cycleValues(rows, config, placedOn);
+  /* Only a Direct customer has a predictability label: never a lead, never a
+     third-party shop. */
+  const [mark] = await db.select({ thirdParty: customers.thirdParty, kind: customers.kind }).from(customers).where(eq(customers.id, customerId));
+  const direct = !!mark && mark.kind === "customer" && !mark.thirdParty;
+  const v = cycleValues(rows, config, placedOn, direct ? await invoicedOrderInstants(db, customerId) : []);
 
   /*
    * A THIRD-PARTY SHOP HAS NO BUYING CYCLE: its cycle columns are never
@@ -218,7 +229,6 @@ async function writeCycle(
    * what is stored. The last date they were served still moves, because a
    * delivery is contact.
    */
-  const [mark] = await db.select({ thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, customerId));
   if (mark?.thirdParty) {
     const moved = await db
       .update(customers)
@@ -266,6 +276,8 @@ async function writeCycle(
       cycleDays: v.days,
       cycleIsDefault: v.isDefault,
       cycleConfidence: v.confidence,
+      cyclePredictability: v.predictability.label,
+      cycleVariationPct: v.predictability.variationPct,
       lastOrderDate: v.lastOrder,
       avgOrderValue: v.avg,
       typicalOrderPaise: v.typical,
@@ -278,6 +290,8 @@ async function writeCycle(
           "customers"."cycle_days" is distinct from ${v.days}::int
           or "customers"."cycle_is_default" is distinct from ${v.isDefault}::boolean
           or "customers"."cycle_confidence" is distinct from ${v.confidence}::int
+          or "customers"."cycle_predictability" is distinct from ${v.predictability.label}::text
+          or "customers"."cycle_variation_pct" is distinct from ${v.predictability.variationPct}::int
           or "customers"."last_order_date" is distinct from ${v.lastOrder}::date
           or "customers"."avg_order_value" is distinct from ${v.avg}::bigint
           or "customers"."typical_order_paise" is distinct from ${v.typical}::bigint
@@ -327,6 +341,8 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
   const placedBy = new Map(placed.map((r) => [r.customer_id, r.d]));
 
   const ids = await db.select({ id: customers.id }).from(customers);
+  /* Predictability is read from INVOICED orders, Direct customers only. */
+  const invoicedBy = await invoicedOrderInstantsByCustomer(db, config["buyingPredictability.minOrders"]);
   // The count is customers whose cycle actually MOVED, not customers visited.
   // Every one of these is a real tuple, and on a projection that runs every
   // thirty minutes the difference between the two numbers is the whole point:
@@ -344,20 +360,23 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
   let written = 0;
   for (let i = 0; i < ids.length; i += 1000) {
     const batch = ids.slice(i, i + 1000).map(({ id }) => {
-      const v = cycleValues(byCustomer.get(id) ?? [], config, placedBy.get(id) ?? null);
-      return { id, cycle_days: v.days, cycle_is_default: v.isDefault, cycle_confidence: v.confidence, last_order_date: v.lastOrder, avg_order_value: v.avg, typical_order_paise: v.typical };
+      const v = cycleValues(byCustomer.get(id) ?? [], config, placedBy.get(id) ?? null, invoicedBy.get(id) ?? []);
+      return { id, cycle_days: v.days, cycle_is_default: v.isDefault, cycle_confidence: v.confidence, cycle_predictability: v.predictability.label, cycle_variation_pct: v.predictability.variationPct, last_order_date: v.lastOrder, avg_order_value: v.avg, typical_order_paise: v.typical };
     });
     const moved = (await db.execute(sql`
       update customers c
          set cycle_days = case when c.third_party then c.cycle_days else v.cycle_days end,
              cycle_is_default = case when c.third_party then c.cycle_is_default else v.cycle_is_default end,
              cycle_confidence = case when c.third_party then c.cycle_confidence else v.cycle_confidence end,
+             cycle_predictability = case when c.third_party then c.cycle_predictability else v.cycle_predictability end,
+             cycle_variation_pct = case when c.third_party then c.cycle_variation_pct else v.cycle_variation_pct end,
              last_order_date = v.last_order_date,
              avg_order_value = case when c.third_party then c.avg_order_value else v.avg_order_value end,
              typical_order_paise = case when c.third_party then c.typical_order_paise else v.typical_order_paise end,
              updated_at = now()
         from jsonb_to_recordset(${JSON.stringify(batch)}::jsonb)
              as v(id text, cycle_days int, cycle_is_default boolean, cycle_confidence int,
+                  cycle_predictability text, cycle_variation_pct int,
                   last_order_date date, avg_order_value bigint, typical_order_paise bigint)
        where c.id = v.id
          and (c.last_order_date is distinct from v.last_order_date
@@ -365,6 +384,8 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
                   and (c.cycle_days is distinct from v.cycle_days
                        or c.cycle_is_default is distinct from v.cycle_is_default
                        or c.cycle_confidence is distinct from v.cycle_confidence
+                       or c.cycle_predictability is distinct from v.cycle_predictability
+                       or c.cycle_variation_pct is distinct from v.cycle_variation_pct
                        or c.avg_order_value is distinct from v.avg_order_value
                        or c.typical_order_paise is distinct from v.typical_order_paise)))
       returning c.id

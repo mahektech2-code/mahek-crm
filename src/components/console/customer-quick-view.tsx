@@ -1,5 +1,6 @@
 "use client";
 
+import { predictabilityText } from "@/lib/predictability-labels";
 import { calendarDate } from "@/lib/business-date";
 import * as React from "react";
 import { Badge, Dot } from "@/components/ui/primitives";
@@ -60,6 +61,8 @@ type QuickViewInfo = {
     cycleIsDefault: boolean;
     thirdParty: boolean;
     nextOrderDate: string | null;
+    predictability?: "predictable" | "variable" | "unpredictable" | null;
+    variationPct?: number | null;
   } | null;
   recentCalls: Array<{
     id: string;
@@ -227,6 +230,9 @@ function QuickViewBody({
                   label="Buying cycle"
                   value={info.purchase.thirdParty ? "Not tracked for third-party shops" : `${info.purchase.cycleDays} days${info.purchase.cycleIsDefault ? " (default — not enough history)" : ""}`}
                 />
+                {info.purchase.thirdParty ? null : (
+                  <Row label="Predictability" value={predictabilityText(info.purchase.predictability, info.purchase.variationPct)} />
+                )}
                 {info.purchase.nextOrderDate ? (
                   <Row label="Next order due" value={shortDate(info.purchase.nextOrderDate)} />
                 ) : null}

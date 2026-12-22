@@ -1,5 +1,6 @@
 "use client";
 
+import { predictabilityText } from "@/lib/predictability-labels";
 import { DELIVERED_BY_WORD, deliveredByOf, type DeliveredBy } from "@/lib/delivered-by";
 import { accountTypeLabel } from "@/lib/account-types";
 import * as React from "react";
@@ -50,6 +51,8 @@ type Record_ = {
   lastOrderValue: number | null;
   avgOrderValue: number | null;
   cycleIsDefault: boolean;
+  cyclePredictability?: string | null;
+  cycleVariationPct?: number | null;
   lastContactDate: string | null;
   healthScore: number | null;
   createdAt: string;
@@ -272,6 +275,7 @@ export function CustomerRecord({
               ["Last order", row.lastOrderDate ? `${longDate(row.lastOrderDate)}${r.lastOrderValue ? ` · ${money(r.lastOrderValue)}` : ""}` : null],
               ["Average order", r.avgOrderValue ? money(r.avgOrderValue) : null],
               ["Buys every", row.thirdParty ? "Not tracked for third-party shops" : r.cycleIsDefault ? "Not measured yet" : `${row.cycleDays} days`],
+              ["Predictability", row.thirdParty ? null : predictabilityText(r.cyclePredictability, r.cycleVariationPct)],
               ["Last contact", r.lastContactDate ? longDate(r.lastContactDate) : null],
               ["Health score", r.healthScore === null || row.thirdParty ? null : String(r.healthScore)],
               ["Status", r.deactivationReason && r.statusLabel.toLowerCase().includes("deactiv") ? `${r.statusLabel} — ${r.deactivationReason}` : r.statusLabel],

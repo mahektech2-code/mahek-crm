@@ -2488,6 +2488,15 @@ export const customers = pgTable(
      * on.
      */
     cycleConfidence: integer("cycle_confidence"),
+    /**
+     * Buying predictability: predictable | variable | unpredictable, or null
+     * where there is not enough invoiced history (or the shop is third-party /
+     * a lead). DERIVED by `recomputeBuyingCycle` through
+     * `engines/buying-predictability.ts` and never typed. `cycleVariationPct`
+     * is the coefficient of variation of the gaps behind it, in whole percent.
+     */
+    cyclePredictability: text("cycle_predictability"),
+    cycleVariationPct: integer("cycle_variation_pct"),
     lastOrderDate: date("last_order_date"),
     lastOrderValue: bigint("last_order_value", { mode: "number" }).notNull().default(0),
     lastContactDate: date("last_contact_date"),
