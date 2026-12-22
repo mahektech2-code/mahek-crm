@@ -467,7 +467,7 @@ export function RecordScreen({
   const visible = entries;
 
   const overCycle =
-    daysSinceOrder !== null && daysSinceOrder > customer.cycleDays;
+    !customer.thirdParty && daysSinceOrder !== null && daysSinceOrder > customer.cycleDays;
   const paysLate = customer.paysInDays > customer.creditTermDays;
 
   const alert = followUpStage?.held
@@ -769,7 +769,9 @@ export function RecordScreen({
           sub={
             daysSinceOrder === null
               ? "Has not ordered yet"
-              : `${ageLabel(daysSinceOrder)} ago · cycle ${customer.cycleDays} days`
+              : customer.thirdParty
+                ? `${ageLabel(daysSinceOrder)} ago`
+                : `${ageLabel(daysSinceOrder)} ago · cycle ${customer.cycleDays} days`
           }
           subTone={overCycle ? "danger" : undefined}
         />
@@ -1220,7 +1222,9 @@ export function RecordScreen({
               <Fact
                 label="Buying cycle"
                 value={
-                  customer.cycleIsDefault
+                  customer.thirdParty
+                    ? "Not tracked for third-party shops"
+                    : customer.cycleIsDefault
                     ? `${customer.cycleDays} days (default — not enough order history)`
                     : `${customer.cycleDays} days${
                         customer.cycleConfidence === null || customer.cycleConfidence === undefined

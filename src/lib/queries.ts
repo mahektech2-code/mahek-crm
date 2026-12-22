@@ -484,6 +484,7 @@ export const PLACE_NAMES_SQL = sql<PlaceNames>`json_build_object(
 export const STATUS_LABEL_SQL = sql<string>`
   case
     when customers.status = 'deactivated' then 'Deactivated'
+    when customers.third_party            then case when customers.slow_payer then 'Slow payer' else 'Active' end
     when customers.status = 'inactive'    then 'Inactive'
     when customers.last_order_date is null then 'New'
     when customers.slow_payer             then 'Slow payer'
@@ -1588,7 +1589,17 @@ function timelineBranch(
                  concat('₹', to_char(round(o.total_amount / 100.0), 'FM9G99G99G999')),
                  o.decline_reason)
           from orders o left join users u on u.id = o.user_id
-         where o.customer_id = ${customerId}`;
+         where o.customer_id = ${customerId}
+        union all
+        /* A third-party shop's order is activity, never a Mahek sale, and says so. */
+        select a.id, 'Order', a.occurred_at, coalesce(u.name, 'Order sheet'),
+               case when a.cancelled_at is null then 'Third-party activity order (not a Mahek sale)'
+                    else 'Third-party activity order cancelled' end,
+               concat_ws(' · ',
+                 case when a.amount_paise is not null then concat('₹', to_char(round(a.amount_paise / 100.0), 'FM9G99G99G999')) end,
+                 a.note)
+          from third_party_activities a left join users u on u.id = a.user_id
+         where a.customer_id = ${customerId} and a.kind = 'order'`;
     case "Reminder":
       return sql`
         select r.id, 'Reminder', r.created_at, u.name, r.note,
@@ -1628,7 +1639,13 @@ function timelineBranch(
                    when 'rejected' then pr.reject_reason
                  end)
           from payment_receipts pr left join users u on u.id = pr.reported_by_id
-         where pr.customer_id = ${customerId}`;
+         where pr.customer_id = ${customerId}
+        union all
+        select a.id, 'Payment', a.occurred_at, coalesce(u.name, 'Order sheet'),
+               concat('Third-party activity payment ₹', to_char(round(coalesce(a.amount_paise, 0) / 100.0), 'FM9G99G99G999'), ' (not Mahek money)'),
+               concat_ws(' · ', a.mode, a.reference, a.note)
+          from third_party_activities a left join users u on u.id = a.user_id
+         where a.customer_id = ${customerId} and a.kind = 'payment'`;
     case "Bill":
       return sql`
         select b.id, 'Bill',
@@ -1768,10 +1785,12 @@ export async function customerTimelineCounts(
       ((select count(*)::int from wa_messages where customer_id = ${customerId})
         + (select count(*)::int from studio_activities a join studio_wa_messages sm on sm.id = a.wa_message_id
             where a.customer_id = ${customerId} and a.channel = 'kapso' and a.action = 'kapso_handed')) as "WhatsApp",
-      (select count(*)::int from orders where customer_id = ${customerId}) as "Order",
+      ((select count(*)::int from orders where customer_id = ${customerId})
+        + (select count(*)::int from third_party_activities where customer_id = ${customerId} and kind = 'order')) as "Order",
       (select count(*)::int from reminders where customer_id = ${customerId}) as "Reminder",
       (select count(*)::int from complaints where customer_id = ${customerId}) as "Complaint",
-      (select count(*)::int from payment_receipts where customer_id = ${customerId}) as "Payment",
+      ((select count(*)::int from payment_receipts where customer_id = ${customerId})
+        + (select count(*)::int from third_party_activities where customer_id = ${customerId} and kind = 'payment')) as "Payment",
       (select count(*)::int from bills where customer_id = ${customerId}) as "Bill",
       (select count(*)::int from reminders r
         where r.customer_id = ${customerId} and ${FOLDED_REMINDER_SQL}) as "folded"

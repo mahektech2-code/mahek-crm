@@ -7,6 +7,7 @@ import { holidayAppliesSql } from "@/lib/holiday-sql";
 import { z } from "zod";
 import { db } from "@/db";
 import {
+  thirdPartyActivities,
   attachmentParentEnum,
   attachments,
   auditLog,
@@ -57,6 +58,7 @@ import {
 } from "@/db/schema";
 import { MBOS_EVENT, writeTimelineEvent, type TimelineWriter } from "../timeline";
 import { APP_TIMEZONE, calendarDate } from "../business-date";
+import { activityById, isThirdPartyShop, mayTakeReceipt, recordThirdPartyActivity } from "../services/third-party-activity";
 import { qualifyLead } from "../services/lead-qualification-service";
 import { canVerifyLeadById, orgDesignatedGate, qualificationCollectorRefusal } from "../services/lead-verifier";
 import { requestOf } from "../services/lead-prospect-request-service";
@@ -898,7 +900,9 @@ async function missingDependencies(
     const rows = await db.execute<{ n: number }>(
       sql`select count(*)::int as n from ${sql.raw(table)} where id = ${dep}`,
     );
-    if (Number(rows[0]?.n ?? 0) === 0) {
+    /* A third-party shop's order or payment is kept as activity, not as a row
+       of `orders` or `payment_receipts` - what waits on it must still go. */
+    if (Number(rows[0]?.n ?? 0) === 0 && !((entity === "order" || entity === "payment") && (await activityById(dep)))) {
       return {
         retry: true,
         blocked: false,
@@ -2762,6 +2766,10 @@ async function handleOrderChangeRequest(principal: MbosPrincipal, item: SyncItem
   const parsed = orderChangeSchema.safeParse(item.payload);
   if (!parsed.success) return validationRejection(parsed.error);
   const p = parsed.data;
+  const activity = await activityById(p.orderId);
+  if (activity) {
+    return handleActivityOrderUpdate(principal, { ...item, payload: { lines: p.lines, totalAmountPaise: p.totalAmountPaise } }, activity);
+  }
   /* THE ORDER HUB: an order with its order number is not changed, so there is
      nothing to request. An older handset still sends these; it is told why. */
   if ((await getConfig())["erp.orders.live"] === true) {
@@ -3189,7 +3197,39 @@ const orderSchema = z.object({
   valueUnavailable: wireBoolean.nullish(),
 });
 
+/** The words a handset puts where an order or receipt number would go. */
+const ACTIVITY_NUMBER = "Activity only";
+
+/**
+ * AN EDIT, A CANCEL OR A PROGRESS MARK ON A THIRD-PARTY ACTIVITY ORDER.
+ * There is no order to move, so the activity is kept in step and the handset
+ * is told it is done - never a retry, which would wait for ever for a row that
+ * is not coming.
+ */
+async function handleActivityOrderUpdate(
+  principal: MbosPrincipal,
+  item: SyncItem,
+  activity: NonNullable<Awaited<ReturnType<typeof activityById>>>,
+): Promise<Handled> {
+  if (activity.userId !== principal.user.id) {
+    return { kind: "rejected", value: reject("not_permitted", "Only the person who recorded this can change it.") };
+  }
+  const payload = (item.payload ?? {}) as { cancelTo?: unknown; lines?: Array<{ productId?: string; quantityCans?: number; ratePaise?: number | null }>; totalAmountPaise?: number };
+  const changed: Partial<typeof thirdPartyActivities.$inferInsert> = { updatedAt: new Date() };
+  if (payload.cancelTo === true) changed.cancelledAt = new Date();
+  else if (Array.isArray(payload.lines)) {
+    changed.lineItems = payload.lines;
+    changed.amountPaise = payload.totalAmountPaise ?? activity.amountPaise;
+  }
+  await db.update(thirdPartyActivities).set(changed).where(eq(thirdPartyActivities.id, activity.id));
+  return { kind: "accepted", value: { serverId: item.entityId, serverNumber: ACTIVITY_NUMBER } };
+}
+
 async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  if (item.op === "update") {
+    const activity = await activityById(item.entityId);
+    if (activity) return handleActivityOrderUpdate(principal, item, activity);
+  }
   /* An update carrying LINES is an edit; anything else is the order moving
      along — dispatched, delivered, confirmed by the shop. */
   if (item.op === "update") {
@@ -3304,6 +3344,44 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
         }. Nothing was written twice.`,
       ),
     };
+  }
+
+  /*
+   * A THIRD-PARTY SHOP BILLED TO ITSELF IS ACTIVITY ONLY: no order, bill, TO or
+   * conversion. Converted rather than refused - an APK in the field cannot
+   * know, and his work must be kept. Billing its distributor with this shop as
+   * the delivery party is an ordinary order and never reaches here.
+   * No credit, overdue, price or minimum check: they judge a Mahek sale.
+   */
+  const priorActivity = await activityById(item.entityId);
+  if (priorActivity || isThirdPartyShop(customer)) {
+    if (priorActivity && priorActivity.userId !== principal.user.id) {
+      return { kind: "rejected", value: reject("duplicate", `This has already been recorded for ${customer.name}. Nothing was written twice.`) };
+    }
+    const names = await db
+      .select({ id: products.id, name: products.name })
+      .from(products)
+      .where(inArray(products.id, p.lines.map((l) => l.productId)));
+    const nameOf = new Map(names.map((n) => [n.id, n.name]));
+    await db.transaction(async (tx) => {
+      await recordThirdPartyActivity(tx, {
+        id: item.entityId,
+        customerId: customer.id,
+        kind: "order",
+        source: "mbos",
+        userId: principal.user.id,
+        occurredAt: p.orderedAt ? new Date(p.orderedAt) : new Date(item.clientCreatedAt),
+        amountPaise: p.valueUnavailable ? null : p.totalAmountPaise || null,
+        lineItems: p.lines.map((l) => ({
+          productId: l.productId,
+          product: nameOf.get(l.productId) ?? l.productId,
+          quantity: l.quantityCans,
+          unitPrice: l.ratePaise ?? 0,
+        })),
+        visitId: p.visitId ?? null,
+      });
+    });
+    return { kind: "accepted", value: { serverId: item.entityId, serverNumber: ACTIVITY_NUMBER } };
   }
 
   /* --- credit block. A DECISION accounts made, not a derivation. --- */
@@ -3698,6 +3776,22 @@ async function handlePaymentUpdate(
     .limit(1);
 
   if (!receipt) {
+    /* A third-party shop's payment is activity: what became of the cash is
+       noted on it, and no money figure moves. */
+    const activity = await activityById(item.entityId);
+    if (activity) {
+      if (activity.userId !== principal.user.id) {
+        const found = await scopedCustomer(principal, activity.customerId);
+        if (!found.ok) return { kind: "rejected", value: found.value };
+      }
+      const said = [p.deposited ? `Deposited ${await today()}` : null, p.bounced ? `Cheque returned unpaid ${await today()}` : null]
+        .filter((x): x is string => !!x && !activity.note?.includes(x));
+      await db
+        .update(thirdPartyActivities)
+        .set({ note: [activity.note, ...said].filter(Boolean).join("\n") || null, updatedAt: new Date() })
+        .where(eq(thirdPartyActivities.id, activity.id));
+      return { kind: "accepted", value: { serverId: item.entityId } };
+    }
     return {
       kind: "retry",
       message:
@@ -3807,6 +3901,36 @@ async function handlePayment(principal: MbosPrincipal, item: SyncItem): Promise<
         `This receipt from ${customer.name} has already been recorded. Nothing was written twice — check the customer's statement rather than collecting again.`,
       ),
     };
+  }
+
+  /*
+   * MONEY FROM A THIRD-PARTY SHOP IS A RECEIPT ONLY AGAINST SOMETHING MAHEK
+   * BILLED IT. With no open bill and none named, it is the distributor's money
+   * and is kept as activity. The handset is never refused: the cash is in his
+   * hand either way.
+   */
+  const priorActivity = await activityById(item.entityId);
+  if (priorActivity || (isThirdPartyShop(customer) && !(await mayTakeReceipt(customer.id, p.billIds ?? [])))) {
+    if (priorActivity && priorActivity.userId !== principal.user.id) {
+      return { kind: "rejected", value: reject("duplicate", `This has already been recorded for ${customer.name}. Nothing was written twice.`) };
+    }
+    await db.transaction(async (tx) => {
+      await recordThirdPartyActivity(tx, {
+        id: item.entityId,
+        customerId: customer.id,
+        kind: "payment",
+        source: "mbos",
+        userId: principal.user.id,
+        occurredAt: new Date(item.clientCreatedAt),
+        amountPaise: p.amountPaise,
+        mode: p.mode ?? "Cash",
+        reference: p.reference ?? null,
+        note: p.note ?? null,
+        visitId: p.visitId ?? null,
+      });
+    });
+    await bindMbosMedia(p.chequePhotoId, "payment_receipt", item.entityId, principal.user.id);
+    return { kind: "accepted", value: { serverId: item.entityId, serverNumber: ACTIVITY_NUMBER } };
   }
 
   const openBills = await db
@@ -10904,12 +11028,14 @@ export async function recomputeHealthScore(customerId: string): Promise<void> {
     overdue: string;
     complaintsOpened: number;
     complaintsOpen: number;
+    thirdParty: boolean;
   }>(sql`
     select c.last_order_date::text as "lastOrderDate",
            c.last_visit_date::text as "lastVisitDate",
            c.cycle_days as "cycleDays",
            c.visit_frequency_days as "visitFrequencyDays",
            c.outstanding as "outstanding",
+           c.third_party as "thirdParty",
            -- What counts is lib/order-status.ts: three statuses spelled out here
            -- dropped an order once it was in transit or delivered, so a
            -- customer whose ERP orders had arrived read as buying less.
@@ -10941,7 +11067,8 @@ export async function recomputeHealthScore(customerId: string): Promise<void> {
      where c.id = ${customerId}
   `);
 
-  if (!row) return;
+  /* A third-party shop gets no automatic verdict. */
+  if (!row || row.thirdParty) return;
 
   const facts: HealthFacts = {
     lastOrderDate: row.lastOrderDate,

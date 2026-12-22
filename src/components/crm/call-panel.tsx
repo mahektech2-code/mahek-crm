@@ -323,6 +323,7 @@ export type CustomerInfo = {
     lastOrderDaysAgo: number | null;
     cycleDays: number;
     cycleIsDefault: boolean;
+    thirdParty: boolean;
     nextOrderDate: string | null;
     lastCallDate: string | null;
     lastCallDaysAgo: number | null;
@@ -2355,9 +2356,11 @@ function CallPanelForm({
                             />
                             <Figure
                               label="Purchase cycle"
-                              value={`${info.purchase.cycleDays} days`}
+                              value={info.purchase.thirdParty ? "—" : `${info.purchase.cycleDays} days`}
                               sub={
-                                info.purchase.nextOrderDate
+                                info.purchase.thirdParty
+                                  ? "Not tracked for third-party shops"
+                                  : info.purchase.nextOrderDate
                                   ? `Next order: ${shortDate(info.purchase.nextOrderDate)}`
                                   : info.purchase.cycleIsDefault
                                     ? "Default - too little history"

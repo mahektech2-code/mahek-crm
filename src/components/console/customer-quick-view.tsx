@@ -58,6 +58,7 @@ type QuickViewInfo = {
     lastOrderDaysAgo: number | null;
     cycleDays: number;
     cycleIsDefault: boolean;
+    thirdParty: boolean;
     nextOrderDate: string | null;
   } | null;
   recentCalls: Array<{
@@ -224,7 +225,7 @@ function QuickViewBody({
                 />
                 <Row
                   label="Buying cycle"
-                  value={`${info.purchase.cycleDays} days${info.purchase.cycleIsDefault ? " (default — not enough history)" : ""}`}
+                  value={info.purchase.thirdParty ? "Not tracked for third-party shops" : `${info.purchase.cycleDays} days${info.purchase.cycleIsDefault ? " (default — not enough history)" : ""}`}
                 />
                 {info.purchase.nextOrderDate ? (
                   <Row label="Next order due" value={shortDate(info.purchase.nextOrderDate)} />

@@ -2027,7 +2027,7 @@ const LEAD_ROW_SELECT = sql`
            case when c.lead_converted_at is not null then c.health_score end as "customerHealthScore",
            case when c.lead_converted_at is not null then c.status::text end as "customerStatus",
            case when c.lead_converted_at is not null then c.last_order_date::text end as "customerLastOrderDate",
-           case when c.lead_converted_at is not null then c.cycle_days end as "customerCycleDays",
+           case when c.lead_converted_at is not null and not c.third_party then c.cycle_days end as "customerCycleDays",
            case when c.lead_converted_at is not null then c.outstanding end as "customerOutstandingPaise",
            /* §7's five facts. They are here rather than in a read of their own
             * because the instruction a lead carries is wanted on EVERY row of
@@ -5586,11 +5586,14 @@ export async function fieldBook(filter?: {
      shops has gone quiet without opening each one. */
   return rows.map((r) => ({
     ...r,
+    /* No buying cycle, score or band for a third-party shop. */
+    ...(r.thirdParty ? { cycleDays: null, healthScore: null } : {}),
     healthBand:
       bandFor(
         {
           lastOrderDate: (r.lastOrderDate as BusinessDate | null) ?? null,
           cycleDays: Number(r.cycleDays ?? 0),
+          thirdParty: r.thirdParty,
         },
         day,
         config,

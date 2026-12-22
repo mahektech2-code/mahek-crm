@@ -41,6 +41,8 @@ const files = [
      it with "column … does not exist", and eleven journey failures is a worse
      place to start reading than one sentence naming the table. */
   "src/lib/mbos-columns.test.ts",
+  // Third-party shops: orders and payments as activity only, no buying cycle or automatic status.
+  "src/lib/third-party-activity.test.ts",
   "src/lib/mbos-lead-handlers.test.ts",
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",

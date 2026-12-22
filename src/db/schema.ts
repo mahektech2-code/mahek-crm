@@ -6783,6 +6783,49 @@ function mbosColumns() {
 export const timelineSourceAppEnum = pgEnum("timeline_source_app", ["crm", "mbos", "hrms"]);
 
 /**
+ * WHAT A THIRD-PARTY SHOP ORDERED OR PAID, AS ACTIVITY ONLY.
+ *
+ * A third-party shop is billed by its distributor, so an order it gives us and
+ * money it hands over are not Mahek's sale: no `orders` row, no bill, no
+ * receivable, no receipt, no ERP order, and nothing that counts towards a
+ * figure. This is where they are kept instead - so the salesman's work is not
+ * lost and a future Distributor App has the history. Written only by
+ * `lib/services/third-party-activity.ts`; `id` is the caller's own id (the
+ * handset's order or payment id), which is what makes a resend a no-op.
+ */
+export const thirdPartyActivities = pgTable(
+  "third_party_activities",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** The distributor serving the shop when it was recorded, if one was named. */
+    distributorCustomerId: text("distributor_customer_id").references(() => customers.id, { onDelete: "set null" }),
+    /** `order` or `payment`. */
+    kind: text("kind").notNull(),
+    /** `crm`, `mbos` or `sheet`. */
+    source: text("source").notNull(),
+    userId: text("user_id").references(() => users.id),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    /** What was said it was worth, or paid. Never summed into any sales or money figure. */
+    amountPaise: bigint("amount_paise", { mode: "number" }),
+    lineItems: jsonb("line_items"),
+    mode: text("mode"),
+    reference: text("reference"),
+    note: text("note"),
+    visitId: text("visit_id"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("third_party_activities_customer_idx").on(t.customerId, t.occurredAt.desc()),
+    index("third_party_activities_user_idx").on(t.userId, t.updatedAt),
+  ],
+);
+
+/**
  * One chronological stream per customer, written by BOTH apps (brief §1.1).
  *
  * Not prefixed `mbos_`, because it is not MBOS's. A telecaller's call, a

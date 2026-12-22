@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { recordThirdPartyActivity, thirdPartyShopIds } from "./third-party-activity";
 import { DEAD_SKIP_REASON, deadLeadIds, recordDeadSkips, type DeadSkip } from "./lead-dead-service";
 import { db } from "@/db";
 import {
@@ -613,6 +614,7 @@ export async function projectOrders(
         .where(inArray(orders.externalRef, refs))
     : [];
   const orderByRef = new Map(existing.map((o) => [o.externalRef!, o.id]));
+  const thirdParty = await thirdPartyShopIds();
 
   let created = 0;
   let updated = 0;
@@ -650,6 +652,26 @@ export async function projectOrders(
     // The order's value: the sum of its lines, GST and discount included, which
     // is what Final Amount is per line.
     const total = group.reduce((sum, l) => sum + (l.finalAmountPaise ?? 0), 0);
+
+    /* A NEW sheet order billed to a third-party shop is kept as activity: no
+       order and (below) no bill. One already in the book is left in step. */
+    if (thirdParty.has(customerId) && !orderByRef.has(`SHEET-${orderNumber}`)) {
+      skip("billed to a third-party shop - kept as activity, no order or bill");
+      if (!options.dryRun) {
+        await recordThirdPartyActivity(db, {
+          id: `tpa_sheet_${orderNumber}`,
+          customerId,
+          kind: "order",
+          source: "sheet",
+          userId: null,
+          occurredAt: istNoon(head.orderDate),
+          amountPaise: total,
+          lineItems: group.map((l) => ({ product: l.description ?? "(not named)", quantity: l.cans ?? 0 })),
+          reference: orderNumber,
+        });
+      }
+      continue;
+    }
     // And the same sale in the unit a target is written in. See
     // `orders.net_amount_paise`, and `netOfTaxPaise` for why it is Amount AFTER
     // the discount rather than Amount.
@@ -1144,6 +1166,7 @@ export async function projectBillsFromOrders(
   const billByRef = new Map(
     existing.filter((b) => b.externalRef).map((b) => [b.externalRef!, b]),
   );
+  const thirdParty = await thirdPartyShopIds();
   const billByNo = new Map(existing.map((b) => [b.billNo, b]));
   /*
    * The `decided` guard that used to sit here is gone with the thing it
@@ -1213,6 +1236,8 @@ export async function projectBillsFromOrders(
     };
 
     const stored = billByRef.get(externalRef);
+    /* No new bill to a third-party shop; one already raised stays in step. */
+    if (!stored && thirdParty.has(order.customerId)) continue;
     // Reported as unchanged rather than as updated, here and on a real run,
     // because "565 updated" on a pass that wrote nothing is what let this run
     // for as long as it did.
@@ -1310,6 +1335,7 @@ export async function projectBills(
         .where(inArray(customers.externalCode, names.map(partyKey)))
     : [];
   const customerByKey = new Map(known.map((c) => [c.externalCode!, c.id]));
+  const thirdParty = await thirdPartyShopIds();
 
   // Which orders exist, so a bill is never attached to a customer the order
   // does not belong to.
@@ -1401,6 +1427,8 @@ export async function projectBills(
 
     const stored = billByRef.get(externalRef);
     const noop = stored ? billUnchanged(stored, values) : false;
+    /* No new bill to a third-party shop; one already raised stays in step. */
+    if (!stored && thirdParty.has(customerId)) continue;
 
     if (options.dryRun) {
       if (stored) {

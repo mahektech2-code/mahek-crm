@@ -210,7 +210,7 @@ function orderView(f: CustomerFacts): OrderView | string[] {
   // Only a real lead: a third-party shop is `kind = 'lead'` underneath and has its own reason below.
   if (f.customer.kind !== "customer" && !f.customer.thirdParty) refusals.push("A lead has never ordered — there is no buying cycle to speak of.");
   /* Only the older shops we never billed: a third-party CUSTOMER is invoiced like any customer. */
-  if (f.customer.thirdParty && f.customer.kind !== "customer") refusals.push("A third-party shop is billed by its distributor — order follow-ups go through them.");
+  if (f.customer.thirdParty) refusals.push("A third-party shop is billed by its distributor — order follow-ups go through them.");
   if (!f.cycle.measured) refusals.push("The buying cycle has not been measured yet (it is still the default), so it cannot be quoted to the customer.");
   if (f.cycle.days <= 0) refusals.push("The buying cycle is not a positive number of days.");
   if (f.orderPendingApproval) refusals.push("The customer has an order waiting for approval — they have already ordered.");

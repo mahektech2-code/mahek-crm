@@ -298,9 +298,10 @@ async function importBillsInner(
   if (!rows.length) return fail("That file had no rows.");
 
   const existingCustomers = await db.query.customers.findMany({
-    columns: { id: true, phone: true },
+    columns: { id: true, phone: true, thirdParty: true },
   });
   const byPhone = new Map(existingCustomers.map((c) => [c.phone, c.id]));
+  const thirdParty = new Set(existingCustomers.filter((c) => c.thirdParty).map((c) => c.id));
 
   const existingBills = await db.query.bills.findMany({
     columns: { id: true, billNo: true, customerId: true },
@@ -368,6 +369,11 @@ async function importBillsInner(
       if (before && before !== customerId) touched.add(before);
       ownerOf.set(found, customerId);
       summary.updated += 1;
+    } else if (thirdParty.has(customerId)) {
+      /* No new bill to a third-party shop: its distributor is billed. Bills it
+         already has are updated above, so they can still be collected. */
+      summary.skipped.push({ row: i + 2, name: d.billNo, problem: "a third-party shop is billed by its distributor - no new bill raised" });
+      continue;
     } else {
       const id = newId("bil");
       await db

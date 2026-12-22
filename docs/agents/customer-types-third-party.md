@@ -2,6 +2,26 @@
 
 <!-- Moved verbatim out of AGENTS.md so it loads only when needed. Read AGENTS.md first. -->
 
+**A THIRD-PARTY SHOP'S ORDERS AND PAYMENTS ARE ACTIVITY ONLY (Dec 2026), and
+that REVERSES "it behaves like a direct customer" and "what the mark means is
+narrow" below.** A shop carrying `third_party` (either `kind`) is never billed:
+no order, bill, receivable, receipt, ERP order or sale. What it orders or pays is
+a row in `third_party_activities` (`services/third-party-activity.ts`), with its
+line on the timeline; nothing sums it. Billing the DISTRIBUTOR with the shop as
+the delivery party is an ordinary sale and is untouched.
+
+- Handset: an order or payment is accepted and converted, never refused; its
+  number reads "Activity only", and edits, cancels, deposits and dependencies on
+  it are answered from the activity. No credit, overdue or price check.
+- CRM call order and "confirm first order": saved as activity. ERP: a TO cannot
+  be billed to the shop. Order sheet and bill CSV: no NEW order or bill.
+- Bills already raised stay, and money against them is a real receipt
+  (`mayTakeReceipt`). With nothing open and no bill named, it is activity; the
+  ledger desk is refused instead.
+- No buying cycle, health score, band, reorder task, order reason or automatic
+  status. Recompute does not write those columns; every reader ignores what an
+  older run stored. The weekly check-in stays.
+
 **A THIRD-PARTY CUSTOMER is a shop we deliver to and do not bill.** A
 distributor buys from us, is invoiced, and sells the goods on; the shop is
 where the drums actually go. Most of what this CRM called a lead is one of

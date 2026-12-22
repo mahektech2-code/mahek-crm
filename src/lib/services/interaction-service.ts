@@ -34,6 +34,7 @@ import {
   recomputeOutstanding,
   today,
 } from "../recompute";
+import { isThirdPartyShop, recordThirdPartyActivity } from "./third-party-activity";
 import { isAttemptAllowed } from "../engines/escalation";
 import { discountAuthority } from "../engines/price-math";
 import { shopRates } from "./price-list-service";
@@ -1149,8 +1150,15 @@ export async function saveInteraction(
    * Checked again here - the first one may have been cancelled meanwhile, and
    * then nothing would stand for this order at all.
    */
+  /*
+   * A THIRD-PARTY SHOP BILLED TO ITSELF IS ACTIVITY ONLY: no order, TO, bill or
+   * conversion. The same call billed to its distributor is an ordinary order.
+   */
+  const asActivity =
+    (isOrderReceived || input.outcome === "order_taken") && isThirdPartyShop(billingCustomer);
+  let activityId: string | null = null;
   let sameOrderToNo: number | null = null;
-  if (input.sameOrderAs && hubLive && (isOrderReceived || input.outcome === "order_taken")) {
+  if (input.sameOrderAs && !asActivity && hubLive && (isOrderReceived || input.outcome === "order_taken")) {
     const { sameOrdersFor } = await import("../erp/order-hub");
     const found = await sameOrdersFor(db, {
       billingId: billingCustomer.id,
@@ -1195,7 +1203,23 @@ export async function saveInteraction(
     }
 
     /* ------------------------------------------------------------- order */
-    if ((isOrderReceived || input.outcome === "order_taken") && sameOrderToNo == null) {
+    if (asActivity) {
+      activityId = id("tpa");
+      await recordThirdPartyActivity(tx, {
+        id: activityId,
+        customerId: billingCustomer.id,
+        kind: "order",
+        source: "crm",
+        userId: ctx.user.id,
+        occurredAt: new Date(`${isOrderReceived ? input.orderDate! : day}T09:00:00+05:30`),
+        lineItems: lines.map((l) => ({ productId: l.productId, quantity: l.quantity })),
+        note: input.notes?.trim() || null,
+      });
+      produced.push("activity-order");
+      warnings.push(
+        `${billingCustomer.name} is a third-party shop, so this was saved as activity only: no Mahek order or bill. To sell it, bill its distributor.`,
+      );
+    } else if ((isOrderReceived || input.outcome === "order_taken") && sameOrderToNo == null) {
       // Rates are not held in the system yet, so an order records quantities
       // and a zero value. Flagged, because it leaves target achievement,
       // EOD order value and shortfall analysis all reading zero.
@@ -1826,11 +1850,11 @@ export async function saveInteraction(
      * Tuesday, and holding it open until Friday would put a call on somebody's
      * list about an order already on the book.
      */
-    if (orderId) {
+    if (orderId ?? activityId) {
       remindersClosed += await closeRemindersOnEvidence(tx, {
         customerId: customer.id,
         event: { kind: "order", on: day },
-        sourceId: orderId,
+        sourceId: (orderId ?? activityId)!,
         actorId: ctx.user.id,
         exclude: [reminderId],
       });

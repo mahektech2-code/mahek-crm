@@ -49,6 +49,8 @@ export type PurchaseSummary = {
   cycleDays: number;
   /** True when there was too little history to derive one, so it is a fallback. */
   cycleIsDefault: boolean;
+  /** A third-party shop has no buying cycle at all - screens say so. */
+  thirdParty: boolean;
   nextOrderDate: string | null;
   lastCallDate: string | null;
   lastCallDaysAgo: number | null;
@@ -278,7 +280,8 @@ export async function customerInformation(
     lastOrderDaysAgo: daysAgo(customer.lastOrderDate, day),
     cycleDays: customer.cycleDays,
     cycleIsDefault: customer.cycleIsDefault,
-    nextOrderDate: customer.lastOrderDate
+    thirdParty: customer.thirdParty,
+    nextOrderDate: customer.lastOrderDate && !customer.thirdParty
       ? addDays(customer.lastOrderDate, customer.cycleDays)
       : null,
     lastCallDate,

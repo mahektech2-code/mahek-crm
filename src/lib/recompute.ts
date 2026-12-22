@@ -213,6 +213,21 @@ async function writeCycle(
   const v = cycleValues(rows, config, placedOn);
 
   /*
+   * A THIRD-PARTY SHOP HAS NO BUYING CYCLE: its cycle columns are never
+   * written, whatever it has been billed in the past - every reader ignores
+   * what is stored. The last date they were served still moves, because a
+   * delivery is contact.
+   */
+  const [mark] = await db.select({ thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, customerId));
+  if (mark?.thirdParty) {
+    const moved = await db
+      .update(customers)
+      .set({ lastOrderDate: v.lastOrder, updatedAt: new Date() })
+      .where(and(eq(customers.id, customerId), sql`"customers"."last_order_date" is distinct from ${v.lastOrder}::date`));
+    return (moved as unknown as { count?: number }).count ?? 0;
+  }
+
+  /*
    * A WRITE THAT CHANGES NOTHING IS STILL A WRITE, and this one ran over the
    * whole book every thirty minutes.
    *
@@ -334,23 +349,24 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
     });
     const moved = (await db.execute(sql`
       update customers c
-         set cycle_days = v.cycle_days,
-             cycle_is_default = v.cycle_is_default,
-             cycle_confidence = v.cycle_confidence,
+         set cycle_days = case when c.third_party then c.cycle_days else v.cycle_days end,
+             cycle_is_default = case when c.third_party then c.cycle_is_default else v.cycle_is_default end,
+             cycle_confidence = case when c.third_party then c.cycle_confidence else v.cycle_confidence end,
              last_order_date = v.last_order_date,
-             avg_order_value = v.avg_order_value,
-             typical_order_paise = v.typical_order_paise,
+             avg_order_value = case when c.third_party then c.avg_order_value else v.avg_order_value end,
+             typical_order_paise = case when c.third_party then c.typical_order_paise else v.typical_order_paise end,
              updated_at = now()
         from jsonb_to_recordset(${JSON.stringify(batch)}::jsonb)
              as v(id text, cycle_days int, cycle_is_default boolean, cycle_confidence int,
                   last_order_date date, avg_order_value bigint, typical_order_paise bigint)
        where c.id = v.id
-         and (c.cycle_days is distinct from v.cycle_days
-              or c.cycle_is_default is distinct from v.cycle_is_default
-              or c.cycle_confidence is distinct from v.cycle_confidence
-              or c.last_order_date is distinct from v.last_order_date
-              or c.avg_order_value is distinct from v.avg_order_value
-              or c.typical_order_paise is distinct from v.typical_order_paise)
+         and (c.last_order_date is distinct from v.last_order_date
+              or (not c.third_party
+                  and (c.cycle_days is distinct from v.cycle_days
+                       or c.cycle_is_default is distinct from v.cycle_is_default
+                       or c.cycle_confidence is distinct from v.cycle_confidence
+                       or c.avg_order_value is distinct from v.avg_order_value
+                       or c.typical_order_paise is distinct from v.typical_order_paise)))
       returning c.id
     `)) as unknown as Array<{ id: string }>;
     written += moved.length;
@@ -963,9 +979,12 @@ export async function recomputeInactivity(
   const config = await getConfig();
   const day = await today();
 
-  const rows = ids
-    ? await db.select().from(customers).where(inArray(customers.id, ids))
-    : await db.select().from(customers);
+  /* Third-party shops are left out altogether: no automatic status, and what
+     an older run stored is not changed here either. */
+  const rows = await db
+    .select()
+    .from(customers)
+    .where(and(eq(customers.thirdParty, false), ids ? inArray(customers.id, ids) : undefined));
   if (!rows.length) return 0;
 
   /*

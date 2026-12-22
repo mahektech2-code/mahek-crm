@@ -373,6 +373,7 @@ export async function raiseReorderFollowUps(): Promise<Counted> {
            c.cycle_days as "cycleDays"
       from customers c
      where c.kind = 'customer'
+       and not c.third_party
        and c.status = 'active'
        and c.do_not_contact = false
        and c.last_order_date is not null

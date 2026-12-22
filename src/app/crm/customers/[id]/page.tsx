@@ -286,7 +286,7 @@ export default async function CustomerRecordPage({
          * to keep in step every time either half moves.
          */
         expectedOrderDate:
-          customer.lastOrderDate && !customer.cycleIsDefault
+          customer.lastOrderDate && !customer.cycleIsDefault && !customer.thirdParty
             ? addDays(customer.lastOrderDate, customer.cycleDays)
             : null,
         avgOrderValue: customer.avgOrderValue,

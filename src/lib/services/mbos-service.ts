@@ -1587,11 +1587,17 @@ async function customersForDevice(ids: string[]) {
   const day = await today();
   return rows.map((r) => ({
     ...r,
+    /* No buying cycle, score, band or automatic status for a third-party shop,
+       whatever an older run stored. Only a person's own close is a status. */
+    ...(r.thirdParty
+      ? { cycleDays: null, healthScore: null, healthComponents: null, status: r.status === "deactivated" ? r.status : "active" }
+      : {}),
     healthBand:
       bandFor(
         {
           lastOrderDate: (r.lastOrderDate as BusinessDate | null) ?? null,
           cycleDays: Number(r.cycleDays ?? 0),
+          thirdParty: Boolean(r.thirdParty),
         },
         day,
         config,
@@ -1661,11 +1667,12 @@ async function myOrderStates(userId: string, sinceIso?: string) {
      order by o.updated_at asc
      limit 500
   `);
+  const activity = await myActivityOrders(userId, sinceIso);
   const list = [...rows] as Record<string, unknown>[];
-  if (!list.length) return list;
+  if (!list.length) return activity;
   const { journeysForOrders } = await import("./order-journey-service");
   const journeys = await journeysForOrders(list.map((r) => String(r.id)));
-  return list.map((r) => {
+  return [...activity, ...list.map((r) => {
     const j = journeys.get(String(r.id))?.journey;
     if (!j) return r;
     return {
@@ -1683,7 +1690,33 @@ async function myOrderStates(userId: string, sinceIso?: string) {
       journeyReason: j.reason,
       duplicateOfToNo: j.duplicateOfToNo,
     };
-  });
+  })];
+}
+
+/**
+ * HIS ORDERS AT THIRD-PARTY SHOPS, which are activity and not orders. Sent in
+ * the same shape so a handset in the field stops calling one "With office":
+ * the words travel as `journeyStatus`, which every build that shows a journey
+ * draws, and the status is one no build counts towards the day's sales.
+ */
+async function myActivityOrders(userId: string, sinceIso?: string): Promise<Record<string, unknown>[]> {
+  const rows = await db.execute<{ id: string; cancelled: boolean }>(sql`
+    select a.id, (a.cancelled_at is not null) as cancelled
+      from third_party_activities a
+     where a.kind = 'order' and a.source = 'mbos' and a.user_id = ${userId}
+       and ${sinceIso ? sql`a.updated_at > ${sinceIso}` : sql`a.created_at > now() - interval '90 days'`}
+     order by a.updated_at asc
+     limit 500
+  `);
+  return rows.map((a) => ({
+    id: a.id,
+    status: a.cancelled ? "cancelled" : "activity",
+    orderNo: "Activity only",
+    journeyStatus: a.cancelled ? "Cancelled" : "Activity only",
+    journeyTone: "muted",
+    journeyBanner: "Third-party shop: recorded as activity, not a Mahek order. Its distributor bills it.",
+    journeyEditable: false,
+  }));
 }
 
 /** The changes he asked for on approved orders, and what accounts said. */

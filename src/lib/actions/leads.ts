@@ -25,6 +25,7 @@ import {
 } from "@/db/schema";
 import { fieldErr } from "@/lib/result";
 import { createIntake } from "@/lib/erp/order-hub";
+import { isThirdPartyShop, recordThirdPartyActivity } from "@/lib/services/third-party-activity";
 import { ratesForCustomer } from "@/lib/services/price-list-service";
 import {
   canAny,
@@ -2935,6 +2936,33 @@ export async function confirmFirstOrder(
       return err("That day has not happened yet.", "validation", [
         { field: "orderedOn", message: "The day they placed it." },
       ]);
+    }
+
+    /* A THIRD-PARTY SHOP IS NOT BILLED BY MAHEK, so what it ordered is kept as
+       activity: no order, TO, bill or conversion. The id is the shop and the
+       reference, so confirming it twice records it once. */
+    const [mark] = await db.select({ thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, customerId));
+    if (mark && isThirdPartyShop(mark)) {
+      const activityId = `tpa_lead_${customerId}_${p.reference}`;
+      await db.transaction((tx) =>
+        recordThirdPartyActivity(tx, {
+          id: activityId,
+          customerId,
+          kind: "order",
+          source: "crm",
+          userId: ctx.user.id,
+          occurredAt: new Date(`${p.orderedOn}T09:00:00+05:30`),
+          amountPaise: p.valuePaise,
+          lineItems: p.product ? [{ product: p.product, productId: p.productId ?? null, quantity: p.cans ?? null }] : null,
+          reference: p.reference,
+          note: p.deliveryInstructions || null,
+        }),
+      );
+      refresh(customerId);
+      return ok(
+        null,
+        `Saved against ${lead.name} as activity only: a third-party shop is billed by its distributor, so no Mahek order was raised.`,
+      );
     }
 
     const config = await getConfig();

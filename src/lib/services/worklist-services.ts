@@ -1436,7 +1436,8 @@ export async function listInactiveWatch(): Promise<WatchRow[]> {
     })
     .from(inactiveWatchItems)
     .innerJoin(customers, eq(customers.id, inactiveWatchItems.customerId))
-    .where(scopedToUsers(ids));
+    /* A third-party shop has no cycle to have gone quiet against. */
+    .where(and(eq(customers.thirdParty, false), scopedToUsers(ids)));
 
   return rows
     .map(({ item, customer, ownerName }) => {

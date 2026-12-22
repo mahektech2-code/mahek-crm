@@ -461,7 +461,7 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
   const s = (k: string) => (c[k] === null || c[k] === undefined ? null : String(c[k]));
   const today = ctx.period.today;
   const cycleDays = Number(c.cycle_days ?? 0);
-  const eligible = s("status") !== "deactivated" && s("kind") === "customer";
+  const eligible = s("status") !== "deactivated" && s("kind") === "customer" && !c.third_party;
   const band = eligible ? bandFor({ lastOrderDate: s("last_order_date"), cycleDays }, today, config) : null;
   const expected =
     s("last_order_date") && cycleDays > 0

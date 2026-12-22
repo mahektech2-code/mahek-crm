@@ -189,10 +189,10 @@ export async function topCustomersAnalytics(
 
     const c = customerBy.get(r.id);
     const lastOrder = orderBy.get(r.id) ?? null;
-    const gap = c && !c.cycle_is_default ? c.cycle_days : null;
+    const gap = c && !c.cycle_is_default && !r.thirdParty ? c.cycle_days : null;
     const band = lastOrder && gap ? bandFor({ lastOrderDate: lastOrder as BusinessDate, cycleDays: gap }, day, config) : null;
     const status =
-      c?.status === "deactivated" ? "Deactivated" : band ? HEALTH_BAND_LABELS[band.band] : "Not enough history";
+      c?.status === "deactivated" ? "Deactivated" : r.thirdParty ? "Third party" : band ? HEALTH_BAND_LABELS[band.band] : "Not enough history";
 
     let nextOrder: string | null = null;
     let nextNote = "Insufficient history";

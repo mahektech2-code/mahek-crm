@@ -112,11 +112,12 @@ export function healthBand(
  * retention figure. `null` says so instead of picking a band.
  */
 export function bandFor(
-  input: { lastOrderDate: BusinessDate | null; cycleDays: number },
+  input: { lastOrderDate: BusinessDate | null; cycleDays: number; thirdParty?: boolean },
   today: BusinessDate,
   config: InactivityConfig,
 ): { band: HealthBand; cyclesElapsed: number; daysOverdue: number } | null {
-  if (!input.lastOrderDate || input.cycleDays <= 0) return null;
+  /* A third-party shop has no buying cycle, so no band. */
+  if (input.thirdParty || !input.lastOrderDate || input.cycleDays <= 0) return null;
   const daysSince = daysBetween(input.lastOrderDate, today);
   const cyclesElapsed = Math.round((daysSince / input.cycleDays) * 100) / 100;
   return {

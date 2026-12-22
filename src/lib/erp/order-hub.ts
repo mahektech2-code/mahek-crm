@@ -1,8 +1,9 @@
 import "server-only";
+import { isThirdPartyShop, THIRD_PARTY_NOT_BILLED } from "@/lib/services/third-party-activity";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { erpOrderIntakeLines, erpOrderIntakes, erpOrderReviews, erpOrders, orders, products, users } from "@/db/schema";
+import { customers, erpOrderIntakeLines, erpOrderIntakes, erpOrderReviews, erpOrders, orders, products, users } from "@/db/schema";
 import { notifyEvent } from "@/lib/notify-event";
 import type { EventKey, SlotOf } from "@/lib/notification-events";
 import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
@@ -406,6 +407,8 @@ export async function editIntake(userId: string, id: string, header: Partial<Omi
   const { intake } = got;
   if (!intakeEditable(intake.status)) return err(intakeLockedWhy(intake.toNo, intake.status, intake.orderNo), "rule_violation");
   if (lines && !lines.length) return err("A TO needs at least one line.");
+  const unbilled = await thirdPartyBillingRefusal(header.billingId ?? intake.billingCustomerId);
+  if (unbilled) return err(unbilled, "rule_violation");
   const lost = await db.transaction(async (tx) => {
     const [row] = await tx
       .update(erpOrderIntakes)
@@ -449,6 +452,12 @@ export async function editIntake(userId: string, id: string, header: Partial<Omi
   return ok({ toNo: intake.toNo });
 }
 
+/** A TO cannot be billed to a third-party shop: it would raise a Mahek bill. */
+async function thirdPartyBillingRefusal(billingId: string): Promise<string | null> {
+  const [c] = await db.select({ name: customers.name, thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, billingId));
+  return c && isThirdPartyShop(c) ? `${c.name} ${THIRD_PARTY_NOT_BILLED}` : null;
+}
+
 /**
  * ONE OF THE TWO CHECKS. Which one is the engine's to say (`nextCheck`); the
  * second makes the order number, in the same transaction, so a TO is never
@@ -460,6 +469,8 @@ export async function checkIntake(who: Checker, id: string, note: string | null)
   const { intake, lines } = got;
   const next = nextCheck(intake, who);
   if (!next.ok) return err(`TO-${intake.toNo}: ${next.why}.`, "rule_violation");
+  const unbilled = await thirdPartyBillingRefusal(intake.billingCustomerId);
+  if (unbilled) return err(`TO-${intake.toNo}: ${unbilled}`, "rule_violation");
   if (!intake.godownId) return err(`TO-${intake.toNo} has no godown. Edit it and pick the godown that sends it.`, "rule_violation");
   const noRate = lines.filter((l) => l.ratePaise == null).length;
   if (noRate) return err(`TO-${intake.toNo} has ${noRate} line${noRate === 1 ? "" : "s"} with no rate. Edit it and add the rate: once it has its order number it cannot be changed.`, "rule_violation");
@@ -704,6 +715,8 @@ export async function approveIntake(userId: string, id: string, edited: Approval
   const { intake } = got;
   if (intake.status !== "open") return err(intake.status === "verified" ? `TO-${intake.toNo} is already approved as order ${intake.orderNo}.` : `TO-${intake.toNo} is not waiting for Accounts.`, "conflict");
   if (!intake.godownId) return err(`TO-${intake.toNo} has no godown. Send it back so the godown is picked.`, "rule_violation");
+  const unbilled = await thirdPartyBillingRefusal(intake.billingCustomerId);
+  if (unbilled) return err(`TO-${intake.toNo}: ${unbilled}`, "rule_violation");
   const lines: IntakeLine[] = edited
     ? accountsIntakeLines(userId, got.lines, edited).map((l, i) => ({
         id: erpId("toln"),

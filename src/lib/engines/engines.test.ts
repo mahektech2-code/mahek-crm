@@ -3087,10 +3087,9 @@ describe("a shop we only deliver to", () => {
     assert.equal(buildQueue([shop], TODAY, C).entries.length, 1);
   });
 
-  test("and one that orders directly is chased on its own cycle", () => {
-    // The mark corrects itself: nobody has to remember to lift it when a shop
-    // starts buying from us, because the reason it is called changes from
-    // "never ordered" to "their order is due".
+  test("and it is never chased on a buying cycle, whatever an older run stored", () => {
+    // A third-party shop is billed by its distributor and has no cycle. Only
+    // the ordinary check-in remains for one we have served before.
     const buys = candidate({
       customerId: "buys",
       lastOrderDate: addDays(TODAY, -30),
@@ -3099,7 +3098,9 @@ describe("a shop we only deliver to", () => {
       thirdParty: true,
     });
     const r = buildQueue([buys], TODAY, C);
-    assert.equal(r.entries.length, 1, "a marked shop that buys directly was never called");
-    assert.match(r.entries[0].reasons[0].kind, /order/i);
+    assert.deepEqual(
+      r.entries.flatMap((e) => e.reasons.map((x) => x.kind)).filter((k) => !k.startsWith("checkIn")),
+      [],
+    );
   });
 });

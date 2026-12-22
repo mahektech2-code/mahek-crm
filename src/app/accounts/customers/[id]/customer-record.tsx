@@ -271,9 +271,9 @@ export function CustomerRecord({
               ["Slow payer", row.slowPayer ? "Yes" : "No"],
               ["Last order", row.lastOrderDate ? `${longDate(row.lastOrderDate)}${r.lastOrderValue ? ` · ${money(r.lastOrderValue)}` : ""}` : null],
               ["Average order", r.avgOrderValue ? money(r.avgOrderValue) : null],
-              ["Buys every", r.cycleIsDefault ? "Not measured yet" : `${row.cycleDays} days`],
+              ["Buys every", row.thirdParty ? "Not tracked for third-party shops" : r.cycleIsDefault ? "Not measured yet" : `${row.cycleDays} days`],
               ["Last contact", r.lastContactDate ? longDate(r.lastContactDate) : null],
-              ["Health score", r.healthScore === null ? null : String(r.healthScore)],
+              ["Health score", r.healthScore === null || row.thirdParty ? null : String(r.healthScore)],
               ["Status", r.deactivationReason && r.statusLabel.toLowerCase().includes("deactiv") ? `${r.statusLabel} — ${r.deactivationReason}` : r.statusLabel],
             ]}
           />
