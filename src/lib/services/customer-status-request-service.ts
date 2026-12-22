@@ -312,7 +312,7 @@ export async function withdrawCustomerStatusRequest(user: User, requestId: strin
     .update(customerStatusRequests)
     .set({ status: "withdrawn", decidedById: user.id, decidedAt: new Date() })
     .where(eq(customerStatusRequests.id, requestId));
-  await audit(user, AUDIT_CODE[req.kind].withdrawn, req.customerId, {}, { requestId });
+  await audit(user, AUDIT_CODE[req.kind as StatusRequestKind].withdrawn, req.customerId, {}, { requestId });
   return { ok: true, data: undefined, message: "Request withdrawn" };
 }
 
