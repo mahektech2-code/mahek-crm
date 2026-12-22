@@ -454,6 +454,7 @@ const ROUTES: Record<string, Route> = {
     readsDirectly: ["customerId", "product", "offeredPricePaise", "requestedCredit", "deliveryDiscussion", "objections", "outcome", "nextFollowUp"],
   },
   "lead_fast_order/create": { readsDirectly: ["customerId"] },
+  "lead_submit/create": { readsDirectly: ["customerId"] },
   "sample_not_requested/create": { schema: "sampleNotRequestedSchema" },
   "approval/create": { schema: "approvalSchema" },
   "plan_day/create": { schema: "planDaySchema" },

@@ -23,7 +23,8 @@ import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { captureLead } from "@/lib/actions/lead-intake";
 import { assignDeskLead, bulkAssignDeskLeads } from "@/lib/actions/lead-desk-assignment";
-import { convertLeadToProspect, logQualificationCall as realLogQualificationCall } from "@/lib/actions/lead-calling-desk";
+import { convertLeadToProspect as convertOnly, logQualificationCall as realLogQualificationCall } from "@/lib/actions/lead-calling-desk";
+import { submitForVerification } from "@/lib/actions/lead-submit";
 import {
   recordLeadValidationCall,
   saveLeadQualification,
@@ -50,7 +51,16 @@ import { QUAL_NEXT, sampleEligibility } from "@/lib/services/lead-qualification-
 import { qualificationComplete, qualificationReadyForReview, gateTo } from "@/lib/engines/lead-gates";
 import type { MbosPrincipal } from "@/lib/services/mbos-service";
 import type { SyncItem } from "@/lib/mbos/types";
-import { testPhone } from "@/lib/test-phone";
+import { testPhone } from "@/lib/test-phone";
+/* Converting holds the Prospect with its owner; Submit for Verification is what
+   routes it, so this file presses both and goes on testing the routing. */
+async function convertLeadToProspect(input: Parameters<typeof convertOnly>[0]) {
+  const made = await convertOnly(input);
+  if (!made.ok || !made.data.promoted) return made;
+  const sent = await submitForVerification(input.customerId);
+  return sent.ok ? made : sent;
+}
+
 
 /* Every call needs a remark now; the tests that are not about that supply one. */
 const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0]) =>
@@ -391,7 +401,7 @@ describe("Suspect → Prospect: the Telecaller promotes, the Sales Manager verif
     const lead = await promote();
     const r = await convert(lead.id);
     assert.equal(r.ok, true, r.ok ? "" : r.error);
-    assert.match(r.ok ? (r.message ?? "") : "", /Waiting for Sales Manager verification/);
+    assert.match(r.ok ? (r.message ?? "") : "", /Submit for Verification/);
 
     const after = await row(lead.id);
     assert.equal(after.leadStage, "prospect");
@@ -905,10 +915,13 @@ describe("Sample / Trial: only a reviewed Qualification is eligible", () => {
     assert.equal((await db.select().from(mbosApprovals)).length, 0);
   });
 
-  test("a Prospect, or a Qualification the Telecaller has not finished, is refused too", async () => {
+  /* A shop lead owes no checklist: the manager's verification is the whole of it. */
+  test("a Prospect or an unverified lead is refused; a verified one needs no answers", async () => {
     setTestUser(tele);
     assert.equal((await ask((await prospect()).id)).ok, false);
-    assert.equal((await ask((await atQualification()).id)).ok, false);
+    assert.equal((await ask((await atQualification({ leadVerifiedAt: null, leadVerifiedById: null })).id)).ok, false);
+    const r = await ask((await atQualification()).id);
+    assert.equal(r.ok, true, r.ok ? "" : r.error);
   });
 
   test("verified allows it, the Telecaller is the requester, and the manager's approval is still required", async () => {

@@ -515,7 +515,6 @@ export const LEAD_VIEWS = [
   { value: 'suspect', label: 'Suspect' },
   { value: 'prospect', label: 'Prospect' },
   { value: 'qualification', label: 'Qualification' },
-  { value: 'sample_trial', label: 'Sample / trial' },
   { value: 'negotiation', label: 'Negotiation' },
   { value: 'first_order', label: 'First order' },
   { value: 'converted', label: 'Customer' },
@@ -548,7 +547,11 @@ export function viewOfRung(
   /* The seven stages, read off the one map every screen uses. An unknown rung
      — a server one release ahead — is filed under Suspect, where a lead nobody
      has moved sits, so it stays findable. */
-  const d = displayStageOf(stage);
+  /* A sample and a negotiation are things done to a Qualified lead, not stages
+     of their own. `negotiation` is on no distributor ladder; a distributor's
+     commercial rungs keep the Negotiation chip. */
+  const d = stage === 'negotiation' ? 'qualification' : displayStageOf(stage);
+  if (d === 'sample_trial') return 'qualification';
   if (d === 'customer') return 'converted';
   return d ?? 'suspect';
 }
@@ -920,7 +923,7 @@ export function sampleAsk(
   lead: { salesType: string | null; stage: string } | null,
   verdict: () => GateVerdict,
 ): SampleAsk {
-  if (!lead || !lead.salesType) return { ok: true };
+  if (!lead) return { ok: true };
   const ladder = ladderFor(lead.salesType as LeadSalesType);
   const at = ladder.indexOf('sample_trial' as FunnelRung);
   if (at < 0) {

@@ -18,13 +18,27 @@ import { DISPLAY_STAGES, displayStageOf, type DisplayStage } from "./engines/lea
 import { ALL_LEAD_STAGES, stageLabel, type LeadStage } from "./lead-labels";
 
 /**
+ * The stage a PERSON is shown a stored rung under. A shop lead's sample and
+ * negotiation are things done to a Qualified lead, not stages of their own, so
+ * those rungs read as Qualification. A distributor's commercial rungs still
+ * read as Negotiation. Display only.
+ */
+function shownStageOf(stage: LeadStage): DisplayStage | null {
+  const d = displayStageOf(stage);
+  return stage === "negotiation" || d === "sample_trial" ? "qualification" : d;
+}
+
+/** The seven, less Sample / trial, which nothing is shown under. */
+const SHOWN_STAGES = DISPLAY_STAGES.filter((d) => d !== "sample_trial");
+
+/**
  * The words for a stored stage: the display stage's own label where it has
  * one, the rung's label where it is off the bar (On hold, Lost). A display
  * stage is itself a stage value, so `stageLabel` names it.
  */
 export function displayStageLabel(stage: LeadStage | null | undefined): string {
   if (!stage) return "";
-  return stageLabel(displayStageOf(stage) ?? stage);
+  return stageLabel(shownStageOf(stage) ?? stage);
 }
 
 /** Every stored stage drawn under one display stage, in the enum's order. */
@@ -33,15 +47,15 @@ export function rawStagesOf(display: DisplayStage): LeadStage[] {
 }
 
 /**
- * A stage filter's options: the seven, then whatever stored value is off the
+ * A stage filter's options: the stages shown, then whatever stored value is off the
  * bar (On hold, Lost), each once. `value` is the comma-joined stored values a
  * pick stands for, so a filter can match all of them.
  */
 export function displayStageOptions(): { key: string; label: string; stages: LeadStage[] }[] {
-  const out: { key: string; label: string; stages: LeadStage[] }[] = DISPLAY_STAGES.map((d) => ({
+  const out: { key: string; label: string; stages: LeadStage[] }[] = SHOWN_STAGES.map((d) => ({
     key: d,
     label: stageLabel(d),
-    stages: rawStagesOf(d),
+    stages: ALL_LEAD_STAGES.filter((s) => shownStageOf(s) === d),
   }));
   for (const s of ALL_LEAD_STAGES) {
     if (displayStageOf(s) === null) out.push({ key: s, label: stageLabel(s), stages: [s] });
@@ -54,7 +68,11 @@ export function displayStageOptions(): { key: string; label: string; stages: Lea
  * every rung under it, anything else for itself. Unknown keys are dropped.
  */
 export function stagesForFilterKey(key: string): LeadStage[] {
-  if ((DISPLAY_STAGES as readonly string[]).includes(key)) return rawStagesOf(key as DisplayStage);
+  if ((DISPLAY_STAGES as readonly string[]).includes(key)) {
+    /* An old link naming a rung that is no longer offered keeps its meaning. */
+    const shown = ALL_LEAD_STAGES.filter((s) => s === key || shownStageOf(s) === key);
+    return key === "sample_trial" ? rawStagesOf("sample_trial") : shown;
+  }
   return (ALL_LEAD_STAGES as string[]).includes(key) ? [key as LeadStage] : [];
 }
 
@@ -69,7 +87,7 @@ export function foldStageOptions(
   const by = new Map<string, number>();
   for (const r of rows) {
     if (!r.value) continue;
-    const key = displayStageOf(r.value as LeadStage) ?? r.value;
+    const key = shownStageOf(r.value as LeadStage) ?? r.value;
     by.set(key, (by.get(key) ?? 0) + Number(r.count));
   }
   return [...by.entries()]

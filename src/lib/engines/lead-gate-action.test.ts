@@ -104,15 +104,23 @@ describe("§5's forks are the ones the table names", () => {
   /* §5.3 against §6.2 — the same rung asks two different things, and one verb
      for both would send half the book to a form that does not apply. */
   test("Qualification is a sample on a shop and a review on a distributor", () => {
-    assert.equal(gateAction(facts("qualification")).control, "request_sample");
+    assert.equal(gateAction(facts("qualification", { verified: true })).control, "request_sample");
     assert.equal(
-      gateAction(facts("qualification", { salesType: "third_party" })).control,
+      gateAction(facts("qualification", { salesType: "third_party", verified: true })).control,
       "request_sample",
     );
     assert.equal(
       gateAction(facts("qualification", { salesType: "distributor" })).control,
       "advance",
     );
+  });
+
+  test("an unverified shop lead is asked for the check call, at Prospect and at Qualified", () => {
+    for (const stage of ["prospect", "contacted", "qualification", "qualified"] as LeadStage[]) {
+      assert.equal(gateAction(facts(stage)).control, "verify", stage);
+    }
+    assert.equal(gateAction(facts("prospect", { verified: true })).control, "advance");
+    assert.equal(gateAction(facts("prospect", { salesType: "distributor" })).control, "advance");
   });
 
   /* §4 — the cap ASKS rather than refuses, so past it the verb changes and

@@ -42,6 +42,8 @@ export default function LeadVerify() {
     return () => { live = false; };
   }, [id]);
 
+  /* The office refuses an approval while the number is unchecked, so say so here. */
+  const gstWaiting = Boolean(lead?.gstin?.trim()) && !lead?.gstVerified;
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const concern = (label: string) =>
     objections.length ? (objections.includes(label) ? 'Yes, a concern was raised' : 'No concern') : null;
@@ -142,7 +144,7 @@ export default function LeadVerify() {
 
       {err ? <Text style={[{ fontSize: 13, color: C.danger, paddingHorizontal: 6 }, weight(600)]}>{err}</Text> : null}
 
-      <PrimaryButton label="Approve Qualification" tone="navy" onPress={approve} style={{ minHeight: 56, borderRadius: 28 }} />
+      <PrimaryButton label={gstWaiting ? 'GST not checked yet' : 'Approve Qualification'} tone="navy" onPress={approve} disabled={gstWaiting} style={{ minHeight: 56, borderRadius: 28 }} />
       {action('Return for Correction', () => open('return', 'Follow-Up Required'))}
       {action('Hold', () => open('hold'))}
       {action('Reject', () => open('reject', 'Verification Failed'), true)}

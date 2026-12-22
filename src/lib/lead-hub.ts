@@ -104,7 +104,7 @@ export const HUB_DESKS: readonly HubDesk[] = [
       { path: "leads/qualify", label: "Suspect decisions", module: "crm.lead-qualify", exact: true },
       {
         path: "leads/qualify/checklist",
-        label: "Qualification review",
+        label: "Distributor qualification",
         module: "crm.lead-qualify",
         count: "checklists",
       },

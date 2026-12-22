@@ -341,7 +341,9 @@ function ConvertDialog({
         <>
           <span className="mr-auto max-w-[320px] text-[11.5px] leading-snug text-muted">
             {directPromotion
-              ? "Moves the lead to Prospect now. A Sales Manager's verification call comes next, before Qualification opens."
+              ? (record.salesType ?? salesType) === "distributor"
+                ? "Moves the lead to Prospect now. A Sales Manager's verification call comes next, before Qualification opens."
+                : "Moves the lead to Prospect now. A Sales Manager's verification call comes next; approving it makes the lead Qualified."
               : "Sends the lead to the Sales Manager to verify. It is not a Prospect until they confirm."}
           </span>
           <Button variant="secondary" onClick={onClose} disabled={busy}>

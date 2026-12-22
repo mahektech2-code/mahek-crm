@@ -290,7 +290,14 @@ export function fmtDay(iso: string | null | undefined): string {
  * Sales Manager reads for a lead at a rung. Wording and tone are the
  * prototype's; the rung is the real one.
  */
-export function managerAction(stage: Stage | null, hasCommitment?: boolean): { label: string; tone: PTone } {
+export function managerAction(
+  stage: Stage | null,
+  hasCommitment?: boolean,
+  shop?: { verified: boolean },
+): { label: string; tone: PTone } {
+  if (shop && (stage === "qualification" || stage === "qualified")) {
+    return shop.verified ? { label: "Waiting for the order", tone: "muted" } : { label: "Verify prospect", tone: "warn" };
+  }
   switch (stage) {
     case "prospect":
     case "contacted":

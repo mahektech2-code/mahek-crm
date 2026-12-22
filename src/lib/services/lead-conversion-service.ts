@@ -1,7 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
-import { auditLog, customers, mbosDeletions, orders } from "@/db/schema";
+import { auditLog, customers, leadStageTransitions, mbosDeletions, orders } from "@/db/schema";
+import type { LeadSalesType, LeadStage } from "@/lib/lead-labels";
 import { assignedUserId } from "@/lib/access-control";
 import { orderCountsSql } from "@/lib/order-status";
 import { calendarDate } from "@/lib/business-date";
@@ -73,7 +74,12 @@ export async function hasOrderedBefore(
   excludeOrderId: string | null,
 ): Promise<boolean> {
   const [lead] = await reader
-    .select({ salesType: customers.leadSalesType, stage: customers.leadStage, verifiedAt: customers.leadVerifiedAt })
+    .select({
+      salesType: customers.leadSalesType,
+      stage: customers.leadStage,
+      verifiedAt: customers.leadVerifiedAt,
+      thirdParty: customers.thirdParty,
+    })
     .from(customers)
     .where(eq(customers.id, customerId));
 
@@ -81,9 +87,14 @@ export async function hasOrderedBefore(
     /* The verification is compulsory on this path too. An order can reach
        Accounts from a door that never asked (the handset takes one at any
        stage), and their approval of it is not the manager's verification. */
-    const verified = !lead?.stage ||
-      !gateTo({ salesType: lead.salesType, stage: lead.stage, verifiedAt: lead.verifiedAt }, "first_order")
-        .missing.some((c) => c.id === "manager_verified");
+    /* NO STAGE IS NOT VERIFIED. The one kind of lead left without one is a shop
+       already marked third-party (`0338` left those alone on purpose): an
+       account we serve, never in the funnel, so its approved order converts it
+       as before. Any other lead with no stage waits for a verification. */
+    const verified = !lead?.stage
+      ? Boolean(lead?.thirdParty || lead?.verifiedAt)
+      : !gateTo({ salesType: lead.salesType, stage: lead.stage, verifiedAt: lead.verifiedAt }, "first_order")
+          .missing.some((c) => c.id === "manager_verified");
     if (!verified) return false;
     /* The order just approved IS the one that converts, so it is not excluded. */
     const [approved] = await reader
@@ -118,6 +129,9 @@ export type ConvertibleLead = {
   ownerId: string | null;
   salesAmId: string | null;
   leadSource: string | null;
+  /** The rung it is converting from, for the history row. */
+  leadStage?: LeadStage | null;
+  salesType?: LeadSalesType | null;
 };
 
 /**
@@ -185,7 +199,23 @@ export async function recordConversion(
   actorId: string | null,
   salesAmId: string | null,
   how: string,
+  /** False where the caller has already written its own transition row. */
+  { history = true }: { history?: boolean } = {},
 ): Promise<void> {
+  /* Every move of stage is a row, the last one included. */
+  if (history) {
+    await tx.insert(leadStageTransitions).values({
+      id: `lst_${randomUUID().slice(0, 12)}`,
+      customerId: lead.id,
+      fromStage: lead.leadStage ?? null,
+      toStage: "won",
+      salesType: lead.salesType ?? null,
+      kind: "passed",
+      note: `Became a customer — ${how}`,
+      actorId,
+    });
+  }
+
   await tx.insert(auditLog).values({
     id: `aud_${randomUUID().slice(0, 12)}`,
     actorId,
@@ -280,7 +310,6 @@ export async function convertIfNowQualified(
       ownerId: customers.ownerId,
       salesAmId: customers.salesAmId,
       leadSource: customers.leadSource,
-      leadStage: customers.leadStage,
     })
     .from(customers)
     .where(eq(customers.id, customerId));
@@ -358,12 +387,27 @@ export async function convertLeadOnSecondOrder(
      for every lead but a distributor, whose second does. */
   if (!(await hasOrderedBefore(tx, lead.id, placedOrderId))) return false;
 
-  const columns = conversionColumns(lead, orderedOn);
-  await tx
-    .update(customers)
-    .set({ ...columns, updatedAt: new Date() })
+  /* Read before the update below overwrites it. */
+  const [at] = await tx
+    .select({ stage: customers.leadStage, salesType: customers.leadSalesType })
+    .from(customers)
     .where(eq(customers.id, lead.id));
 
-  await recordConversion(tx, lead, actorId, columns.salesAmId ?? null, how);
+  const columns = conversionColumns(lead, orderedOn);
+  /* The kind in the WHERE is what stops two approvals at once converting twice. */
+  const converted = await tx
+    .update(customers)
+    .set({ ...columns, updatedAt: new Date() })
+    .where(and(eq(customers.id, lead.id), eq(customers.kind, "lead")))
+    .returning({ id: customers.id });
+  if (!converted.length) return false;
+
+  await recordConversion(
+    tx,
+    { ...lead, leadStage: at?.stage, salesType: at?.salesType },
+    actorId,
+    columns.salesAmId ?? null,
+    how,
+  );
   return true;
 }

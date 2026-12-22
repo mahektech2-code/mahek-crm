@@ -43,7 +43,7 @@ const NEXT_ACTION_ID = "next_action";
 
 /** Sample states already inside the sample workflow. A request still at `requested` is open and may be skipped; these continue as they are. */
 const SAMPLE_IN_PROGRESS: readonly string[] = ["approved", "dispatched", "received", "tried", "trial_done", "reviewed"];
-export const SAMPLE_IN_PROGRESS_SAYS = "A sample is already in progress. It continues through the sample workflow.";
+const SAMPLE_IN_PROGRESS_SAYS = "A sample is already in progress. It continues through the sample workflow.";
 
 export type StageChoice = {
   to: LeadStage;

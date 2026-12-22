@@ -24,7 +24,7 @@ import { inSalesManagersBook } from "./crm-sales-manager-scope";
 /* §5.3 — ONE definition of "are these figures old enough to need standing
    behind", shared with the server action's own assembler rather than restated
    here. `lead-service.ts` does not import this file, so there is no cycle. */
-import { figuresAreStale } from "./lead-service";
+import { figuresAreStale, figuresLastConfirmed } from "./lead-service";
 
 /* ---------------------------------------------------------------------------
  * Every read the funnel's OFFICE end makes.
@@ -67,7 +67,9 @@ const STILL_WORKING = OPEN_LEAD;
  * Qualification the manager already approved under the old flow is not owed.
  */
 export function awaitingManagerCheckSql() {
-  return sql`(c.lead_verified_at is null and (c.lead_stage = 'prospect'
+  return sql`(c.lead_verified_at is null and ((c.lead_stage = 'prospect'
+      /* Not yet submitted, or returned after being submitted: it is with its owner. */
+      and (c.lead_submit_held_at is null or c.lead_sales_type = 'distributor'))
     or (c.lead_stage = 'qualification' and c.lead_sales_type is distinct from 'distributor'
         and c.lead_qualification_review is distinct from 'verified')))`;
 }
@@ -1141,6 +1143,10 @@ export type LeadRecord = {
 
   /* ---- §7 §8 the verification ---- */
   verifiedAt: Date | null;
+  submitHeld: boolean;
+  returnedAt: Date | null;
+  /** What the manager's last unsuccessful call asked to be corrected. */
+  returnNote: string | null;
   verifiedByName: string | null;
   /**
    * WHO RAISED THE LEAD AND WHEN — read from the append-only `lead_created`
@@ -1350,6 +1356,11 @@ export async function leadRecord(customerId: string, day: string): Promise<LeadR
            c.handed_over_at as "handedOverAt",
 
            c.lead_verified_at as "verifiedAt", v.name as "verifiedByName",
+           (c.lead_submit_held_at is not null and c.lead_verified_at is null) as "submitHeld",
+           c.lead_returned_at as "returnedAt",
+           (select k.verdict_reason from mbos_lead_validations k
+             where k.customer_id = c.id and k.verdict = 'pending'
+             order by k.called_at desc limit 1) as "returnNote",
            (select te.occurred_at from timeline_events te
              where te.customer_id = c.id and te.event_type = 'lead_created'
              order by te.occurred_at asc limit 1) as "createdAt",
@@ -1612,7 +1623,7 @@ export function gateInputFor(record: LeadRecord, freshDays: number): LeadGateInp
        `lead-service.ts` beside the column it reads. The record page and the
        server action have to agree about the same lead on the same afternoon,
        and a second reading typed in here is exactly how they would not. */
-    figuresStale: figuresAreStale(asDate(record.figuresConfirmedAt), freshDays),
+    figuresStale: figuresAreStale(figuresLastConfirmed(asDate(record.figuresConfirmedAt), asDate(record.verifiedAt)), freshDays),
     nextAction: record.nextAction,
     nextActionDate: record.nextActionDate,
     nextActionOwnerId: record.nextActionOwnerId,

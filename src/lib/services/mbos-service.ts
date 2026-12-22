@@ -14,6 +14,7 @@ import {
   users,
   type User,
 } from "@/db/schema";
+import { canDecideProspect } from "./prospect-verifier";
 import {
   scopeForUser,
   scopedUserIds,
@@ -2100,7 +2101,7 @@ async function openLeads(
                          and mu.category = 'agreement'
                          and mu.updated_at > ${since}))`
     : sql``;
-  return db.execute<Record<string, unknown>>(sql`
+  const rows = await db.execute<Record<string, unknown>>(sql`
     select c.id, c.name, c.company_name as "companyName", c.phone as mobile,
            c.city, c.area,
            coalesce(c.lead_source, 'manual') as source, c.lead_stage as stage,
@@ -2205,6 +2206,14 @@ async function openLeads(
            c.lead_next_action_outcome as "nextActionOutcome",
            c.lead_suspect_decided_at as "suspectDecidedAt",
            c.lead_verified_at as "verifiedAt",
+           -- Submit for Verification: held with its owner, when it was last
+           -- sent, and when the manager sent it back.
+           (c.lead_submit_held_at is not null and c.lead_verified_at is null) as "submitHeld",
+           -- Whether THIS person may verify it, filled in after the query for
+           -- the leads that owe a verification. Null elsewhere.
+           null::boolean as "canVerify",
+           c.lead_submitted_at as "submittedAt",
+           c.lead_returned_at as "returnedAt",
            c.third_party as "thirdParty",
            c.lead_distributor_salesman_id as "distributorSalesmanId",
            ds.name as "distributorSalesmanName",
@@ -2471,6 +2480,14 @@ async function openLeads(
        ${moved}
      order by c.lead_next_follow_up_date asc nulls last
   `);
+  /* Whether the phone draws the verify tile, asked of the same rule the server
+     applies when the verification arrives. Only the leads that owe one. */
+  const owing = rows.filter((r) => r.stage === "prospect" && !r.verifiedAt);
+  if (owing.length) {
+    const [me] = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.id, userId));
+    for (const r of me ? owing : []) r.canVerify = await canDecideProspect(me, r.id as string);
+  }
+  return rows;
 }
 
 /**

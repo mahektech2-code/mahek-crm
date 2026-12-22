@@ -473,7 +473,7 @@ const PAST_VERIFICATION: readonly LeadStage[] = [
   "customer",
 ];
 
-/** The one thing the three doors out of Qualified ask. */
+/** Asked on the way INTO every rung past Qualified, so no jump skips the manager. */
 function unverified(i: LeadGateInput): Condition[] {
   if (has(i.verifiedAt) || PAST_VERIFICATION.includes(i.stage)) return [];
   /* Qualification itself is not in that list: before this rule a lead could be
@@ -710,6 +710,7 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
 
     /* --------------------------------------------------------------- §15 */
     case "sample_received": {
+      if (isShortFunnel(i.salesType)) out.push(...unverified(i));
       if (i.sample?.state !== "dispatched" && i.sample?.state !== "received") {
         out.push({ id: "sample_dispatched", says: "The sample must be sent first" });
       }
@@ -717,6 +718,7 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
     }
 
     case "sample_review": {
+      if (isShortFunnel(i.salesType)) out.push(...unverified(i));
       const s = i.sample?.state;
       if (s !== "received" && s !== "trial_done" && s !== "reviewed") {
         out.push({ id: "sample_delivered", says: "Check that they really got it" });
@@ -766,6 +768,7 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
     }
 
     case "delivery": {
+      if (isShortFunnel(i.salesType)) out.push(...unverified(i));
       if (!(i.deliveredOrderCount && i.deliveredOrderCount >= 1)) {
         out.push({ id: "order_delivered", says: "The goods have not reached them yet" });
       }
@@ -773,6 +776,7 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
     }
 
     case "payment": {
+      if (isShortFunnel(i.salesType)) out.push(...unverified(i));
       if (!(i.confirmedPaymentCount && i.confirmedPaymentCount >= 1)) {
         out.push({
           id: "payment_confirmed",
@@ -784,6 +788,7 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
 
     /* ----------------------------------------------------------- §21 §22 */
     case "second_order": {
+      if (isShortFunnel(i.salesType)) out.push(...unverified(i));
       if (!(i.countingOrderCount && i.countingOrderCount >= 2)) {
         out.push({ id: "second_order_placed", says: "They have not placed a second order yet" });
       }
@@ -791,6 +796,7 @@ function conditionsToEnter(to: LeadStage, i: LeadGateInput): Condition[] {
     }
 
     case "customer": {
+      if (isShortFunnel(i.salesType)) out.push(...unverified(i));
       if (!(i.countingOrderCount && i.countingOrderCount >= 2)) {
         out.push({
           id: "two_orders",

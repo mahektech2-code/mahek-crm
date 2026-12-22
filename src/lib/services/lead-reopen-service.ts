@@ -306,6 +306,9 @@ export async function reopenLostLead(
            perform the verification again. */
         set.leadVerifiedAt = null;
         set.leadVerifiedById = null;
+        set.leadSubmitHeldAt = null;
+        set.leadSubmittedAt = null;
+        set.leadReturnedAt = null;
         set.leadQualificationReview = null;
         set.leadQualificationReviewNote = null;
         set.leadQualificationReviewedAt = null;

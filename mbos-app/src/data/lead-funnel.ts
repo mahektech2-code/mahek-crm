@@ -2,6 +2,7 @@ import { all, newId, one, run } from '../db';
 import { getConfig } from './config';
 import { getLead, notesOf, visitsHere, type Lead, type LeadResult } from './leads';
 import { updateAndQueue } from './write';
+import { enqueue } from '../sync/queue';
 import { isoDate, plural } from '../lib/format';
 import { legacyStageFor, stageOf, wireFunnelStage, wireNotes } from '../lib/wire';
 import type { FieldCheck } from '../engines/field-check';
@@ -9,6 +10,7 @@ import { gateAsRun } from '../engines/leads';
 import {
   gateForNext,
   gateTo,
+  isShortFunnel,
   labelOf,
   mustDecideSuspect,
   ORDER_BLOCKERS,
@@ -306,7 +308,11 @@ export async function leadGateInput(lead: Lead): Promise<LeadGateInput> {
      * having confirmed them is stale, which is `figuresAreStale` on the server
      * said in the same order.
      */
-    figuresStale: figuresAreStale(lead.figuresConfirmedAt, figuresFreshDays),
+    /* The manager's verification call confirms the figures it was made on. */
+    figuresStale: figuresAreStale(
+      Math.max(lead.figuresConfirmedAt ?? 0, lead.verifiedAt ? new Date(lead.verifiedAt).getTime() : 0) || null,
+      figuresFreshDays,
+    ),
     /* §5.3 — and a manager who said the checklist was not finished is listened
        to. Only `incomplete` and `clarification` hold it; an unreviewed
        checklist passes, which is what let the rule ship without stopping the
@@ -520,11 +526,9 @@ const ok: LeadResult<null> = { ok: true, value: null };
  *
  * Changing it is its own act with its own reason, and it is deliberately not
  * offered as a chip beside the stage: a lead half way up the distributor
- * ladder does not become a shop because somebody tapped a different word. The
- * stage comes back to the FOOT when the ladder changes, because the rung it
- * was standing on may not exist on the new one — `nextStage` answers with the
- * foot for exactly this case, and leaving a lead on a rung that is not on its
- * ladder is how a record ends up with no button and no explanation.
+ * ladder does not become a shop because somebody tapped a different word.
+ * Direct and third party share their rungs, so the lead stays on its own;
+ * a change to or from distributor is only made at Suspect.
  */
 export async function setSalesType(
   id: string,
@@ -537,28 +541,25 @@ export async function setSalesType(
 
   const today = isoDate(new Date());
   const was = stageOf(lead);
-  /* `stageOf` folds `won` onto `customer`; both ends of the ladder stay put. */
-  const settled = was === 'lost' || was === 'won' || was === 'customer' || was === 'active_distributor';
-  const stage: LeadStage = settled ? was : 'suspect';
+  /* The office does not move a lead onto or off the distributor ladder from a
+     phone once it is past Suspect, so say so here rather than send it. */
+  if (was !== 'suspect' && (salesTypeOf(lead) === 'distributor') !== (salesType === 'distributor')) {
+    return { ok: false, message: 'This lead is past Suspect, so only the office can change it to or from distributor.' };
+  }
 
+  /* NO STAGE IS SENT: the lead keeps its rung. Sending it back to Suspect was
+     refused by the office after it had already taken the new sales type. */
   await updateAndQueue({
     table: 'leads',
     entityType: 'lead',
     id,
     patch: {
       salesType,
-      funnelStage: stage,
-      stage: legacyStageFor(stage, salesType),
-      stageSince: today,
       lastActivityDate: today,
     },
-    payloadExtras: {
-      stage: wireFunnelStage(stage),
-      salesType,
-      /* The reason is kept on the local trail rather than sent: the wire has
-         nowhere for it, and inventing a field the server strips would read
-         like it had been recorded. */
-    },
+    /* The reason is kept on the local trail rather than sent: the wire has
+       nowhere for it, and inventing a field the server strips would read like
+       it had been recorded. */
   });
 
   await addEvent({
@@ -567,7 +568,7 @@ export async function setSalesType(
     summary: 'Sales type set: ' + salesType.replace('_', ' '),
     detail: reason?.trim() || null,
     fromStage: was,
-    toStage: stage,
+    toStage: was,
   });
   return ok;
 }
@@ -886,9 +887,11 @@ export async function decideSuspect(
       stage: legacyStageFor(stage, salesType),
       stageSince: today,
       lastActivityDate: today,
+      ...(decision.prospect && isShortFunnel(salesType) ? { submitHeld: 1, submittedAt: null, returnedAt: null } : {}),
     },
     payloadExtras: {
       stage: wireFunnelStage(stage),
+      holdForSubmit: decision.prospect && isShortFunnel(salesType) ? true : undefined,
       /* `handleLeadUpdate` refuses a loss with no reason, and rightly — the
          code is what gets counted and the sentence is what gets read, so both
          travel. */
@@ -944,6 +947,8 @@ export async function advanceStage(
   const said = args?.note?.trim();
   if (said) notes.push({ at: Date.now(), text: stageLabel(to) + ' — ' + said });
 
+  /* A shop Prospect waits here until Submit for Verification is pressed. */
+  const held = to === 'prospect' && isShortFunnel(salesType);
   await updateAndQueue({
     table: 'leads',
     entityType: 'lead',
@@ -954,10 +959,12 @@ export async function advanceStage(
       stageSince: today,
       notes,
       lastActivityDate: today,
+      ...(held ? { submitHeld: 1, submittedAt: null, returnedAt: null } : {}),
     },
     payloadExtras: {
       stage: wireFunnelStage(to),
       notes: wireNotes(notes),
+      holdForSubmit: held ? true : undefined,
     },
   });
 
@@ -1344,4 +1351,33 @@ export async function distributorCandidates(query: string): Promise<{ id: string
       ORDER BY c.name LIMIT 30`,
     [q, q, q],
   );
+}
+
+/**
+ * Send a held or returned Prospect to the manager. Queued like every other
+ * write, so it works with no signal; the office routes it and tells them.
+ */
+export async function submitForVerification(id: string): Promise<LeadResult<null>> {
+  const lead = await getLead(id);
+  if (!lead) return { ok: false, message: 'That lead is no longer on this phone.' };
+  const now = Date.now();
+  await enqueue({
+    entityType: 'lead_submit',
+    entityId: newId('lsub'),
+    op: 'create',
+    /* Behind the conversion or the corrections that are still on their way. */
+    dependsOn: [id],
+    payload: { customerId: id },
+  });
+  await run('UPDATE leads SET submitHeld = 0, submittedAt = ?, returnedAt = NULL, lastActivityDate = ? WHERE id = ?', [
+    now,
+    isoDate(new Date()),
+    id,
+  ]);
+  await addEvent({
+    leadId: id,
+    kind: 'stage',
+    summary: lead.returnedAt ? 'Resubmitted for Verification' : 'Submitted for Verification',
+  });
+  return ok;
 }

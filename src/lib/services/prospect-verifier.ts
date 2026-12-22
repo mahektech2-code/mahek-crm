@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { customers } from "@/db/schema";
 import { gateTo } from "@/lib/engines/lead-gates";
+import { foldStage } from "@/lib/engines/lead-ladder";
+import { requestOf } from "./lead-prospect-request-service";
 import { leadGateInput } from "./lead-service";
 import { approverFor, canVerifyLeadById, deskApprover, holdsLeadSeat, orgModeOn, requireLeadVerifier } from "./lead-verifier";
 
@@ -115,4 +117,30 @@ export async function prospectVerificationRefusal(customerId: string): Promise<s
   const verdict = gateTo({ ...gate, prospectReasonRecorded: true }, "prospect");
   const missing = answersMissing(verdict.missing);
   return missing.length ? `Not ready to verify: ${missing.map((c) => c.says).join("; ")}.` : null;
+}
+
+/**
+ * A verification is of a Prospect. Verifying a Suspect stamped `verifiedAt`,
+ * which every later gate reads, so the eight Prospect answers were never owed.
+ * A calling-desk request is the one Suspect a verification is for, because
+ * verifying it is what promotes it; a handset cannot settle one.
+ */
+export async function verificationStageRefusal(
+  customerId: string,
+  opts: { settlesRequest: boolean },
+): Promise<string | null> {
+  const [row] = await db
+    .select({ stage: customers.leadStage, salesType: customers.leadSalesType, held: customers.leadSubmitHeldAt })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+  if (row?.stage === "prospect" && row.held && isShortFunnel(row.salesType)) {
+    return "This lead has not been submitted for verification. Its owner has to press Submit for Verification first.";
+  }
+  if (!row?.stage || !isShortFunnel(row.salesType) || foldStage(row.stage) !== "suspect") return null;
+  if (opts.settlesRequest) {
+    const { state } = await requestOf(customerId);
+    if (state === "awaiting" || state === "followup") return null;
+  }
+  return "This lead is still a Suspect. Move it to Prospect first, then verify it.";
 }

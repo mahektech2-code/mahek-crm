@@ -35,6 +35,7 @@ import {
   mbosDocuments,
   mbosInternalNotes,
   leadVerificationCorrections,
+  leadStageTransitions,
   mbosLeadValidations,
   mbosLeaveRequests,
   mbosTours,
@@ -57,7 +58,8 @@ import {
 import { MBOS_EVENT, writeTimelineEvent, type TimelineWriter } from "../timeline";
 import { APP_TIMEZONE, calendarDate } from "../business-date";
 import { qualifyLead } from "../services/lead-qualification-service";
-import { orgDesignatedGate, qualificationCollectorRefusal } from "../services/lead-verifier";
+import { canVerifyLeadById, orgDesignatedGate, qualificationCollectorRefusal } from "../services/lead-verifier";
+import { requestOf } from "../services/lead-prospect-request-service";
 import { QUALIFICATION_ANSWER_KEYS, qualificationAnswerFault } from "../engines/lead-gates";
 import {
   openQualificationAfterVerification,
@@ -69,7 +71,8 @@ import { latestReopen } from "../services/lead-reopen-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "../lead-review-void";
 import { convertLeadOnSecondOrder } from "../services/lead-conversion-service";
 import { moveLeadForSample } from "../services/sample-stage";
-import { canDecideProspect, prospectVerificationRefusal } from "../services/prospect-verifier";
+import { markProspectReturned, submitProspect } from "../services/lead-submit-service";
+import { canDecideProspect, prospectVerificationRefusal, verificationStageRefusal } from "../services/prospect-verifier";
 import { closeSampleTasks, openSampleReviewTaskIds } from "../mbos-jobs";
 import { orderCountsSql } from "../order-status";
 import { ratesForCustomer } from "../services/price-list-service";
@@ -1064,6 +1067,7 @@ async function dispatchItem(
       return handleLeadCommunication(principal, item);
     case "lead_negotiation":
     case "lead_fast_order":
+    case "lead_submit":
       return handleShortFunnel(principal, item);
     case "sample_not_requested":
       return handleSampleNotRequested(principal, item);
@@ -1614,6 +1618,8 @@ const visitSchema = z.object({
     .enum(["contacted", "qualified", "on_hold", "lost", "still_suspect"])
     .nullish(),
   suspectReason: z.string().max(500).nullish(),
+  /* Sent only by a phone with the Submit for Verification button. */
+  holdForSubmit: wireBoolean.nullish(),
   /*
    * §G — what the requirement visit is FOR.
    *
@@ -1697,6 +1703,7 @@ async function applyVisitSuspectDecision(
   customerId: string,
   to: LeadStage,
   sentence: string | null,
+  holdForSubmit: boolean,
 ): Promise<{ moved: boolean; why: string | null }> {
   const [lead, gate] = await Promise.all([leadRow(customerId), leadGateInput(customerId)]);
   if (!lead || !gate) return { moved: false, why: "the lead could not be read." };
@@ -1743,6 +1750,7 @@ async function applyVisitSuspectDecision(
         note: reason,
         nextAction: null,
         day,
+        holdForSubmit,
         expectFrom: lead.leadStage as LeadStage,
       },
     );
@@ -2390,7 +2398,13 @@ async function handleVisit(principal: MbosPrincipal, item: SyncItem): Promise<Ha
 
   let visitMoved = false;
   if (visitMove && p.suspectDecision) {
-    const outcome = await applyVisitSuspectDecision(principal, customer.id, visitMove, p.suspectReason ?? null);
+    const outcome = await applyVisitSuspectDecision(
+      principal,
+      customer.id,
+      visitMove,
+      p.suspectReason ?? null,
+      p.holdForSubmit === true,
+    );
     visitMoved = outcome.moved;
     if (outcome.why) {
       await notifyManagers(
@@ -4929,6 +4943,8 @@ async function handleSample(principal: MbosPrincipal, item: SyncItem): Promise<H
 const RETAINED_LEAD_SOURCES = ["manual", "referral", "cold_call", "campaign"] as const;
 
 const leadSchema = z.object({
+  /* Sent with a move to Prospect by a phone that has Submit for Verification. */
+  holdForSubmit: wireBoolean.nullish(),
   name: z.string().min(1).max(200),
   companyName: z.string().max(200).nullish(),
   mobile: z.string().min(6).max(20),
@@ -5029,7 +5045,7 @@ const leadSchema = z.object({
   reasonCode: z.string().max(80).nullish(),
   /* §6 — the eight answers a Suspect owes before it may be a Prospect. */
   customerType: z
-    .enum(["dealer", "manufacturer", "distributor", "retailer"])
+    .enum(["dealer", "manufacturer", "distributor", "retailer", "private_limited_user"])
     .nullish(),
   monthlyLitres: litresSchema.nullish(),
   competitor: z.string().max(200).nullish(),
@@ -5447,8 +5463,17 @@ async function handleLeadUpdate(
      (it is on no ladder), refusing only a lead that has ENDED — so the park
      is written by `applyLeadStageMove`, with its transition row, rather than
      being dropped as it was once every lead went through the gates. */
+  /*
+   * A PHONE THAT CHANGES THE KIND OF SALE SENDS THE LEAD BACK TO SUSPECT in the
+   * same item (every build up to now does). The office does not put a lead down
+   * that way, and refusing it would land after the sales type was written. So
+   * the stage half is dropped: the lead keeps its rung, the rest is applied.
+   */
+  const resetByTypeChange =
+    p.salesType != null && p.salesType !== existing.leadSalesType && wantedStage === "suspect";
   const movingStage =
     wantedStage != null &&
+    !resetByTypeChange &&
     wantedStage !== foldStage((existing.leadStage ?? "suspect") as LeadStage);
   const parking = movingStage && wantedStage === "on_hold";
 
@@ -5584,7 +5609,16 @@ async function handleLeadUpdate(
    * would have to go back. The answers are facts he established, the move is a
    * request, and only the request is refused.
    */
-  if (p.salesType != null) changed.leadSalesType = p.salesType;
+  /* A distributor converts by different rules, so a lead already past Suspect
+     is not moved into or out of that kind from a handset. Ignored rather than
+     refused: the rest of what was typed still lands. */
+  if (
+    p.salesType != null &&
+    (isShortFunnel(p.salesType) === isShortFunnel(existing.leadSalesType) ||
+      foldStage((existing.leadStage ?? "suspect") as LeadStage) === "suspect")
+  ) {
+    changed.leadSalesType = p.salesType;
+  }
   if (p.customerType != null) changed.customerType = p.customerType;
   if (p.monthlyLitres != null) changed.leadMonthlyVolumeLitres = p.monthlyLitres;
   if (p.competitor != null) changed.leadCompetitor = p.competitor;
@@ -6033,6 +6067,8 @@ async function moveLeadFromHandset(
      rung, and a stage move on somebody else's lead is the write that matters. */
   const notHis = await leadWriteRefusal(principal, lead);
   if (notHis) return { kind: "rejected", value: notHis };
+  /* Already there: a re-send or the other door got in first. Nothing to write. */
+  if (foldStage((lead.leadStage ?? "suspect") as LeadStage) === to) return null;
 
   const payload = (item.payload ?? {}) as Record<string, unknown>;
   const reasonCode =
@@ -6077,25 +6113,35 @@ async function moveLeadFromHandset(
     };
   }
 
-  await applyLeadStageMove(
-    {
-      userId: principal.user.id,
-      /* The narrowest hat that carries it, exactly as `requireCapability`
-         resolves it on the console side — so `audit_log.actor_role` reads the
-         same whichever door the move came through. */
-      hat: grantingHat(hats, "lead.work"),
-      sourceApp: "mbos",
-    },
-    lead,
-    to,
-    {
-      decision,
-      reasonCode,
-      note: typeof payload.notes === "string" ? payload.notes : null,
-      nextAction: null,
-      day: await today(),
-    },
-  );
+  try {
+    await applyLeadStageMove(
+      {
+        userId: principal.user.id,
+        /* The narrowest hat that carries it, exactly as `requireCapability`
+           resolves it on the console side — so `audit_log.actor_role` reads the
+           same whichever door the move came through. */
+        hat: grantingHat(hats, "lead.work"),
+        sourceApp: "mbos",
+      },
+      lead,
+      to,
+      {
+        decision,
+        reasonCode,
+        note: typeof payload.notes === "string" ? payload.notes : null,
+        nextAction: null,
+        /* Sent only by a phone that has the Submit button. */
+        holdForSubmit: payload.holdForSubmit === true,
+        day: await today(),
+        /* One transition row however many times the move arrives at once. */
+        expectFrom: lead.leadStage as LeadStage | null,
+      },
+    );
+  } catch (e) {
+    if (!(e instanceof StageAlreadyMoved)) throw e;
+    /* Judged again against the row as it now stands. Never a rejection. */
+    return { kind: "retry", message: "That lead moved while this was arriving. It will be tried again." };
+  }
 
   return null;
 }
@@ -6342,6 +6388,49 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
      A fill, not a decision: `sales_manager_decided_at` stays null. */
   const smSeat = await salesManagerForOwner(principal.user.id);
 
+  const sent = <K extends string, V>(key: K, value: V | null | undefined) =>
+    (value == null ? {} : { [key]: value }) as { [P in K]?: V };
+  const carried: Partial<typeof customers.$inferInsert> = {
+    ...sent("companyName", p.companyName),
+    ...sent("city", p.city ?? p.area),
+    ...sent("area", p.area),
+    ...sent("leadNextFollowUpDate", p.nextFollowUpDate),
+    ...sent("leadNotes", p.notes),
+    ...sent("address", p.address),
+    ...sent("leadRequirement", p.requirement),
+    ...sent("leadLostReason", p.lostReason),
+    /* The kind of sale already on the record stands: changing it is its own act. */
+    ...(already?.leadSalesType ? {} : sent("leadSalesType", p.salesType)),
+    ...sent("customerType", p.customerType),
+    ...sent("leadMonthlyVolumeLitres", p.monthlyLitres ?? p.monthlyVolumeLitres),
+    ...sent("leadCompetitor", p.competitor),
+    ...sent("leadRequiredProductId", p.requiredProductId),
+    ...sent("contactPerson", p.contactPerson),
+    ...sent("leadDecisionMaker", p.decisionMaker),
+    ...sent("leadCreditDaysWanted", p.creditDaysWanted),
+    ...sent("leadApplication", p.application),
+    ...sent("gstin", p.gstin),
+    ...sent(
+      "leadQualification",
+      p.qualification == null ? null : { ...(already?.leadQualification ?? {}), ...p.qualification },
+    ),
+    ...sent("leadNextAction", p.nextAction?.action),
+    ...sent("leadNextActionDate", p.nextAction?.date),
+    ...sent("leadNextActionOwnerId", p.nextAction?.ownerId),
+    ...sent("leadNextActionOutcome", p.nextAction?.outcome),
+    ...sent("leadSuspectDecidedAt", p.suspectDecidedAt ? new Date(p.suspectDecidedAt) : null),
+  };
+  /* The two rules an update obeys, on this door too: a changed GSTIN is not the
+     one anybody checked, and a material change takes a `verified` review away. */
+  let voided: ReturnType<typeof reviewVoidPatch> = null;
+  if (already) {
+    if (carried.gstin !== undefined) Object.assign(carried, gstinChangeClear(already, carried.gstin) ?? {});
+    voided = reviewVoidPatch(already, materialOf(carried), {
+      reviewer: canAny(await hatsFor(principal.user), "lead.verify"),
+    });
+    if (voided) Object.assign(carried, voided.set);
+  }
+
   await db
     .insert(customers)
     .values({
@@ -6393,29 +6482,26 @@ async function handleLead(principal: MbosPrincipal, item: SyncItem): Promise<Han
     })
     .onConflictDoUpdate({
       target: customers.id,
+      /* A RE-SENT CREATE WRITES ONLY WHAT IT CARRIES. What is stored may have
+         been answered since, so an absent field is left alone, never nulled. */
       set: {
         name: p.name,
-        companyName: p.companyName ?? null,
         phone: p.mobile,
-        city,
-        area: p.area ?? null,
+        ...carried,
         /* Written out with the table named rather than through Drizzle's own
            column reference, which renders a bare `"lead_stage"`: inside an ON
            CONFLICT SET there are two rows in scope and a reader should not have
            to know which way Postgres resolves a bare one. This is the row that
            is already there. */
         leadStage: sql`coalesce(customers.lead_stage, ${plantedStage})`,
-        leadNextFollowUpDate: p.nextFollowUpDate ?? null,
-        leadNotes: p.notes ?? null,
         ...sourceDetailPatch,
-        address: p.address ?? null,
-        leadRequirement: p.requirement ?? null,
-        leadLostReason: p.lostReason ?? null,
         leadLastActivityDate: day,
         updatedAt: new Date(),
-        ...funnelFields,
       },
     });
+  if (voided) {
+    await recordReviewVoid(db, { lead: already!, voided, actorId: principal.user.id });
+  }
 
   /*
    * The shop front, now that there is a record to hang it on.
@@ -6790,6 +6876,22 @@ async function handleShortFunnel(principal: MbosPrincipal, item: SyncItem): Prom
   if (!found.ok) return { kind: "rejected", value: found.value };
   const by = { userId: principal.user.id, sourceApp: "mbos" as const };
 
+  if (item.entityType === "lead_submit") {
+    const hats = await hatsFor(principal.user);
+    if (!canAny(hats, "lead.work")) {
+      return { kind: "rejected", value: reject("not_permitted", "Your account is not set up to work leads.") };
+    }
+    const done = await submitProspect(found.customer.id, {
+      userId: principal.user.id,
+      name: principal.user.name,
+      hat: grantingHat(hats, "lead.work"),
+      sourceApp: "mbos",
+    });
+    return done.ok
+      ? { kind: "accepted", value: { serverId: item.entityId } }
+      : { kind: "rejected", value: reject("validation", done.message) };
+  }
+
   if (item.entityType === "lead_fast_order") {
     const done = await markFastOrder(found.customer.id, by);
     return done.ok
@@ -6893,7 +6995,10 @@ async function handleLeadValidation(
    * (the field app's manager level carries `lead.verify`), so this refuses
    * almost nobody — which is why it has to be written down.
    */
-  if (!canAny(await hatsFor(principal.user), "lead.verify")) {
+  /* THE SAME PEOPLE THE WEB LETS VERIFY (`lead-verifier`): the capability, or
+     this lead's own Sales Manager seat or designated approver. */
+  const seated = await canVerifyLeadById(principal.user, p.customerId, { designated: true });
+  if (!seated && !canAny(await hatsFor(principal.user), "lead.verify")) {
     return {
       kind: "rejected",
       value: reject(
@@ -6904,8 +7009,22 @@ async function handleLeadValidation(
   }
 
   const found = await scopedCustomer(principal, p.customerId);
-  if (!found.ok) return { kind: "rejected", value: found.value };
-  const customer = found.customer;
+  let customer: { id: string; name: string };
+  if (found.ok) {
+    customer = found.customer;
+  } else {
+    /* A seat holder's lead need not be in his handset's book. Only the book
+       refusal is set aside: a deleted or dead lead is still refused. */
+    const [seatLead] = seated
+      ? await db
+          .select({ id: customers.id, name: customers.name })
+          .from(customers)
+          .where(and(eq(customers.id, p.customerId), isNull(customers.deletedAt), isNull(customers.leadDeadAt)))
+          .limit(1)
+      : [];
+    if (!seatLead) return { kind: "rejected", value: found.value };
+    customer = seatLead;
+  }
 
   /* WHEN A SALESMAN'S LEADS ARE VERIFIED THROUGH THE ORG CHART, only the manager
      the chart designates records the verdict - on a phone as at a desk. Holding
@@ -6970,7 +7089,9 @@ async function handleLeadValidation(
         value: reject("not_permitted", `${customer.name} is waiting on somebody else to verify it, so your approval was not saved.`),
       };
     }
-    const refusal = await prospectVerificationRefusal(customer.id);
+    const refusal =
+      (await verificationStageRefusal(customer.id, { settlesRequest: true })) ??
+      (await prospectVerificationRefusal(customer.id));
     if (refusal) return { kind: "rejected", value: reject("validation", refusal) };
   }
 
@@ -7079,9 +7200,92 @@ async function handleLeadValidation(
       : "Validation call — no answer",
   }).catch(() => {});
 
+  if (p.returnForCorrection) await markProspectReturned(customer.id, p.verdictReason?.trim() || null);
+
   await afterValidationVerdict(principal, customer.id, customer.name, p.verdict ?? "pending", p.verdictReason ?? null);
 
+  /* A call that could not confirm, on a calling desk request, puts the request
+     on hold as the web's follow-up does. A confirmed one is settled above,
+     between the stamp and Qualification opening. */
+  if ((p.verdict ?? "pending") === "pending") {
+    await settleRequestFromHandset(principal, customer.id, "follow_up");
+  }
+
   return { kind: "accepted", value: { serverId: item.entityId } };
+}
+
+/**
+ * The calling desk's pending Prospect request, settled by a verification made on
+ * a phone — `settleProspectRequest`'s handset twin, which cannot use that one
+ * because it resolves a browser session. A lead with no pending request is left
+ * alone. Never fails the call: the call is already recorded.
+ */
+async function settleRequestFromHandset(
+  principal: MbosPrincipal,
+  customerId: string,
+  outcome: "verified" | "follow_up",
+): Promise<void> {
+  const request = await requestOf(customerId);
+  if (request?.state !== "awaiting" && request?.state !== "followup") return;
+  if (outcome === "follow_up") {
+    await db
+      .update(customers)
+      .set({ prospectRequestState: "followup", updatedAt: new Date() })
+      .where(eq(customers.id, customerId));
+    return;
+  }
+  const [lead, gate] = await Promise.all([leadRow(customerId), leadGateInput(customerId)]);
+  if (!lead || !gate || lead.kind !== "lead") return;
+  if (foldStage((lead.leadStage ?? "suspect") as LeadStage) === "suspect") {
+    const day = await today();
+    const nextAction = {
+      action: "Start qualification",
+      date: day,
+      ownerId: principal.user.id,
+      outcome: "Open qualification and take the eight conditions to done",
+    };
+    const decision = await evaluateLeadStageMove({
+      lead,
+      gate: {
+        ...gate,
+        nextAction: nextAction.action,
+        nextActionDate: nextAction.date,
+        nextActionOwnerId: nextAction.ownerId,
+      },
+      to: "prospect",
+      reasonCode: request.reason ?? null,
+      override: null,
+      canOverride: false,
+    });
+    /* Refused: the request stays pending, for the desk to see and finish. */
+    if (!decision.ok) return;
+    try {
+      await applyLeadStageMove(
+        { userId: principal.user.id, hat: grantingHat(await hatsFor(principal.user), "lead.verify"), sourceApp: "mbos" },
+        lead,
+        "prospect",
+        {
+          decision,
+          reasonCode: request.reason ?? null,
+          note: request.note ?? null,
+          nextAction,
+          day,
+          expectFrom: lead.leadStage as LeadStage | null,
+        },
+      );
+    } catch (e) {
+      if (e instanceof StageAlreadyMoved) return;
+      throw e;
+    }
+  }
+  await db
+    .update(customers)
+    .set({
+      prospectRequestState: null,
+      ...(lead.leadManagerId ? {} : { leadManagerId: principal.user.id }),
+      updatedAt: new Date(),
+    })
+    .where(eq(customers.id, customerId));
 }
 
 /**
@@ -7144,6 +7348,8 @@ async function afterValidationVerdict(
     await db
       .update(customers)
       .set({
+        leadSubmitHeldAt: null,
+        leadReturnedAt: null,
         leadVerifiedAt: new Date(),
         leadVerifiedById: principal.user.id,
         updatedAt: new Date(),
@@ -7164,6 +7370,7 @@ async function afterValidationVerdict(
      * `lead.verify`); the helper re-reads `lead_verified_at` and asks the same
      * gate as every other move, with no override. It cannot fail the call.
      */
+    await settleRequestFromHandset(principal, customerId, "verified");
     const hats = await hatsFor(principal.user);
     await openQualificationAfterVerification(
       { userId: principal.user.id, hat: grantingHat(hats, "lead.verify"), sourceApp: "mbos" },
@@ -7228,19 +7435,38 @@ async function afterValidationVerdict(
     }
 
     if (!closed) {
-      await db
-        .update(customers)
-        .set({
-          leadStage: verdict === "on_hold" ? "on_hold" : "lost",
-          /* Re-dated only if the rung really changes: the gate may have refused because it was already closed. */
-          leadStageSince: sql`case when ${customers.leadStage}::text is distinct from ${verdict === "on_hold" ? "on_hold" : "lost"}
-                              then ${await today()}::date else ${customers.leadStageSince} end`,
-          ...(verdict === "on_hold"
-            ? { leadHoldReason: reason }
-            : { leadLostReason: reason }),
-          updatedAt: new Date(),
-        })
+      const to = verdict === "on_hold" ? "on_hold" : "lost";
+      const [before] = await db
+        .select({ kind: customers.kind, stage: customers.leadStage, salesType: customers.leadSalesType })
+        .from(customers)
         .where(eq(customers.id, customerId));
+      /* A shop that has already converted is not a lead to park or close. */
+      if (before?.kind === "lead") {
+        await db
+          .update(customers)
+          .set({
+            leadStage: to,
+            /* Re-dated only if the rung really changes: the gate may have refused because it was already closed. */
+            leadStageSince: sql`case when ${customers.leadStage}::text is distinct from ${to}
+                                then ${await today()}::date else ${customers.leadStageSince} end`,
+            ...(verdict === "on_hold" ? { leadHoldReason: reason } : { leadLostReason: reason }),
+            updatedAt: new Date(),
+          })
+          .where(eq(customers.id, customerId));
+        /* Every move is a row: a later resume reads where it was parked from. */
+        if (before.stage !== to) {
+          await db.insert(leadStageTransitions).values({
+            id: gen("lst"),
+            customerId,
+            fromStage: before.stage,
+            toStage: to,
+            salesType: before.salesType,
+            note: reason,
+            actorId: principal.user.id,
+            actorApp: "field",
+          });
+        }
+      }
     }
 
     await notifyEvent("leads.validation.not_qualified", {

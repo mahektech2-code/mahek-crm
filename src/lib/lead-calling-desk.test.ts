@@ -39,7 +39,7 @@ import {
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig, updateSetting } from "@/lib/config/store";
 import {
-  convertLeadToProspect,
+  convertLeadToProspect as convertOnly,
   logDeskMessage,
   logQualificationCall as realLogQualificationCall,
   markDeskLost,
@@ -47,6 +47,7 @@ import {
   returnProspectRequest,
   setDeskNextAction,
 } from "@/lib/actions/lead-calling-desk";
+import { submitForVerification } from "@/lib/actions/lead-submit";
 import { recordLeadValidationCall } from "@/lib/actions/leads";
 import {
   callingDesk,
@@ -57,7 +58,16 @@ import { verificationQueue } from "@/lib/services/lead-console-service";
 import { questionsForCall } from "@/lib/engines/lead-calling-desk";
 import { testPhone } from "@/lib/test-phone";
 import { addDays, today } from "@/lib/format";
-import { shortDay } from "@/lib/calling-desk-labels";
+import { shortDay } from "@/lib/calling-desk-labels";
+/* Converting holds the Prospect with its owner; Submit for Verification is what
+   routes it, so this file presses both and goes on testing the routing. */
+async function convertLeadToProspect(input: Parameters<typeof convertOnly>[0]) {
+  const made = await convertOnly(input);
+  if (!made.ok || !made.data.promoted) return made;
+  const sent = await submitForVerification(input.customerId);
+  return sent.ok ? made : sent;
+}
+
 
 /* Every call needs a remark now; the tests that are not about that supply one. */
 const logQualificationCall = (i: Parameters<typeof realLogQualificationCall>[0]) =>
@@ -789,11 +799,12 @@ describe("Test S — the salesman's own path is untouched", () => {
       leadCompetitor: "Local thinner",
       leadRequiredProductId: productId,
     });
-    for (const lead of [suspect, prospect]) {
-      const v = await managerVerifies(lead.id, "verified");
-      assert.equal(v.ok, true, v.ok ? "" : v.error);
-    }
-    assert.equal((await stageOf(suspect.id)).leadStage, "suspect", "a verification alone does not promote");
+    /* A Suspect has not answered the Prospect questions, so there is nothing to verify. */
+    const early = await managerVerifies(suspect.id, "verified");
+    assert.equal(early.ok, false);
+    assert.equal((await stageOf(suspect.id)).leadVerifiedAt, null);
+    const v = await managerVerifies(prospect.id, "verified");
+    assert.equal(v.ok, true, v.ok ? "" : v.error);
     const p = await stageOf(prospect.id);
     assert.equal(p.leadStage, "qualification", "verifying a Prospect opens Qualification");
     assert.ok(p.leadVerifiedAt);

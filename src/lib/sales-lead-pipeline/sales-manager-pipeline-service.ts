@@ -219,6 +219,7 @@ type RowExtra = {
   contact: string | null;
   verified: boolean;
   desk: boolean;
+  submitHeld: boolean;
 };
 
 /** The three columns a list row needs that `LeadRow` does not carry, for the ids on ONE page. */
@@ -228,7 +229,8 @@ async function rowExtras(ids: string[]): Promise<Map<string, RowExtra>> {
     select c.id, c.lead_next_action as "nextAction", na.name as "nextActionOwner",
            c.contact_person as contact,
            (c.lead_verified_at is not null) as verified,
-           (c.prospect_request_state in ('awaiting', 'followup')) as desk
+           (c.prospect_request_state in ('awaiting', 'followup')) as desk,
+           (c.lead_submit_held_at is not null and c.lead_verified_at is null) as "submitHeld"
       from customers c
       left join users na on na.id = c.lead_next_action_owner_id
      where c.id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
@@ -258,6 +260,8 @@ function focusLabel(r: PageRow, extra: RowExtra | undefined): string | undefined
     hasCommitment: r.hasCommitment,
     hasOrder: r.hasOrder,
     sampleState: null,
+    verified: extra?.verified,
+    submitHeld: extra?.submitHeld,
   }).label;
 }
 
@@ -786,6 +790,7 @@ function gateUi({ record, caps, deskRequest, mustDecide, freshDays, steps }: Gat
     }),
     hasOrder: record.countingOrderCount > 0,
     sampleState: (record.sample?.state as never) ?? null,
+    verified: Boolean(record.verifiedAt) || record.qualificationReview === "verified",
   });
 
   if (stage === "lost") return { kind: "closed", label: engine.says };
@@ -860,6 +865,7 @@ function gateUi({ record, caps, deskRequest, mustDecide, freshDays, steps }: Gat
     case "contacted":
     case "prospect": {
       if (!record.verifiedAt) {
+        if (record.submitHeld) return { kind: "awaitingVerification", label: "Not yet submitted for verification" };
         return caps.canVerify
           ? { kind: "verify", label: engine.label }
           : { kind: "awaitingVerification", label: "Awaiting manager verification" };
@@ -898,6 +904,12 @@ function gateUi({ record, caps, deskRequest, mustDecide, freshDays, steps }: Gat
           disabled: !canWork || !next.open,
           note: next.open ? undefined : missingOf(next),
         };
+      }
+      /* A shop lead moved here without the manager's call still owes it. */
+      if (engine.control === "verify") {
+        return caps.canVerify
+          ? { kind: "verify", label: engine.label }
+          : { kind: "awaitingVerification", label: "Awaiting manager verification" };
       }
       /* A parcel already in flight decides the control, whichever rung the lead
          is standing on: the sample and the rung move separately, and a request
@@ -1383,7 +1395,8 @@ export async function pipelineDesk(day: string): Promise<DeskData> {
     const extra = extras.get(r.id);
     const queues: DeskQueue[] = [];
     if (sets.verify.has(r.id)) queues.push("verify");
-    if ((r.stage === "qualification" || r.stage === "qualified") && extra?.nextAction === QUAL_NEXT.review) queues.push("review");
+    /* Only a distributor candidate has a Qualification left to review. */
+    if (r.salesType === "distributor" && (r.stage === "qualification" || r.stage === "qualified") && extra?.nextAction === QUAL_NEXT.review) queues.push("review");
     if (sets.sample.has(r.id)) queues.push("sample");
     if (sets.order.has(r.id)) queues.push("order");
     if (sets.overdue.has(r.id)) queues.push("overdue");

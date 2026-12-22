@@ -1158,3 +1158,23 @@ describe("gateForNext and the whole climb", () => {
 
 /* ============================================================== the override */
 
+
+describe("every rung past Qualified asks for the manager", () => {
+  const rungs = ["sample_trial", "sample_received", "sample_review", "negotiation", "first_order", "delivery", "payment", "second_order", "customer"] as const;
+  test("an unverified shop lead is refused on the way into each", () => {
+    for (const salesType of ["direct", "third_party", null] as const) {
+      for (const to of rungs) {
+        assert.ok(missingIds({ salesType, stage: "prospect" }, to).includes("manager_verified"), `${salesType} ${to}`);
+      }
+    }
+  });
+  test("a verified one, or one already past the check, is not asked again", () => {
+    for (const to of rungs) {
+      assert.ok(!missingIds({ salesType: "direct", stage: "qualification", verifiedAt: new Date() }, to).includes("manager_verified"), to);
+      assert.ok(!missingIds({ salesType: "direct", stage: "first_order" }, to).includes("manager_verified"), to);
+    }
+  });
+  test("a distributor keeps its own rules", () => {
+    for (const to of rungs) assert.ok(!missingIds({ salesType: "distributor", stage: "prospect" }, to).includes("manager_verified"), to);
+  });
+});

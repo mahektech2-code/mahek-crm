@@ -2316,7 +2316,17 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE attendance_days ADD COLUMN nightHaltCity TEXT;`,
     `ALTER TABLE attendance_days ADD COLUMN tourId TEXT;`,
   ],
+  /* Submit for Verification: a shop Prospect held with its owner, when it was
+     last sent to the manager, and when the manager sent it back. */
+  [
+    `ALTER TABLE leads ADD COLUMN submitHeld INTEGER NOT NULL DEFAULT 0;`,
+    `ALTER TABLE leads ADD COLUMN submittedAt INTEGER;`,
+    `ALTER TABLE leads ADD COLUMN returnedAt INTEGER;`,
+  ],
 
+  /* Whether the office says this person may verify the lead. Null is "the
+     office has not said", and the phone falls back to the person's level. */
+  [`ALTER TABLE leads ADD COLUMN canVerify INTEGER;`],
 ];
 
 /**

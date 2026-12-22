@@ -218,7 +218,7 @@ export const LEAD_SECTIONS: readonly LeadSection[] = [
       {
         path: "leads/qualify/checklist",
         label: "Checklists",
-        hint: "§28 — what each lead's gate is still missing, in words.",
+        hint: "§28 — what each distributor candidate is still missing, in words.",
       },
     ],
   },

@@ -73,6 +73,7 @@ export function AdvanceStage({
         customerId,
         to,
         note: note.trim() || undefined,
+        holdForSubmit: true,
         override:
           open === "override" ? { reasonCode, note: note.trim() || undefined } : undefined,
       });

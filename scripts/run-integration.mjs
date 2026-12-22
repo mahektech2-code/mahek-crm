@@ -463,6 +463,8 @@ const files = [
   "src/lib/consolidated-review-call.test.ts",
   // Step 1 of the Sales Manager's verification: the 14 items read-only, the call FIRST, confirm opens Qualification, reject sends it back to the owner.
   "src/lib/prospect-review-flow.test.ts",
+  "src/lib/lead-submit-flow.test.ts",
+  "src/lib/lead-flow-audit.test.ts",
   // A lead the Sales Manager raised herself is approved by the person Mahek designates.
   "src/lib/self-raised-approver.test.ts",
   // Who verifies a Prospect on each of the three workflows, kept apart: a Telecaller's lead,

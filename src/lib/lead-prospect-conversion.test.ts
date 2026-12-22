@@ -21,10 +21,20 @@ import { db } from "@/db";
 import { appAccess, customers, leadStageTransitions, products, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig, updateSetting } from "@/lib/config/store";
-import { convertLeadToProspect, requestProspect } from "@/lib/actions/lead-calling-desk";
+import { convertLeadToProspect as convertOnly, requestProspect } from "@/lib/actions/lead-calling-desk";
+import { submitForVerification } from "@/lib/actions/lead-submit";
 import { advanceLeadStage } from "@/lib/actions/leads";
 import { testPhone } from "@/lib/test-phone";
-import { addDays, today } from "@/lib/format";
+import { addDays, today } from "@/lib/format";
+/* Converting holds the Prospect with its owner; Submit for Verification is what
+   routes it, so this file presses both and goes on testing the routing. */
+async function convertLeadToProspect(input: Parameters<typeof convertOnly>[0]) {
+  const made = await convertOnly(input);
+  if (!made.ok || !made.data.promoted) return made;
+  const sent = await submitForVerification(input.customerId);
+  return sent.ok ? made : sent;
+}
+
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 /* A next-step day a little ahead. The server refuses a next step dated before the real today, so a literal date

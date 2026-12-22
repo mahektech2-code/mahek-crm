@@ -70,6 +70,7 @@
  * the work behind it has been done. The screen draws both.
  */
 
+import { isShortFunnel } from "./lead-gates";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
 
 /**
@@ -128,6 +129,8 @@ export type LeadActionFacts = {
    * waiting, which is the honest default.
    */
   verified?: boolean;
+  /** A shop Prospect its owner has not yet submitted for verification. */
+  submitHeld?: boolean;
   /**
    * The manager's verdict on the Telecaller's Qualification, and whether the
    * Telecaller has finished it (`qualificationComplete`, derived from the gate).
@@ -245,6 +248,33 @@ const PARKED: LeadAction = {
 };
 
 /**
+ * Qualified, on every lead except a distributor: there is no Qualification
+ * checklist and no review. The manager's verification call is what made it
+ * Qualified, so what is left is a sample or a negotiation if wanted, and the
+ * first order. A lead moved here unverified before that rule still owes the
+ * call (the gates say so too); one the manager reviewed under the old flow has
+ * had it.
+ */
+function shortQualified(facts: LeadActionFacts, vantage: LeadVantage): LeadAction {
+  const checked = Boolean(facts.verified) || facts.qualificationReview === "verified";
+  switch (vantage) {
+    case "salesman":
+    case "calling_desk":
+      return checked
+        ? { label: "Offer a sample or take the order", tone: "brand", actionable: true }
+        : { label: "Waiting for Sales Manager to check", tone: "warn", actionable: false };
+    case "sales_manager":
+      return checked
+        ? { label: "Qualified. Waiting for the order", tone: "muted", actionable: false }
+        : { label: "Make the check call", tone: "danger", actionable: true };
+    case "management":
+      return managementQuiet(facts);
+    case "back_office":
+      return NOTHING_OPERATIONAL;
+  }
+}
+
+/**
  * The one function. §7's table, read down a column at a time.
  *
  * It is a switch on the stage with a branch per vantage rather than five
@@ -331,6 +361,12 @@ export function roleAction(facts: LeadActionFacts, vantage: LeadVantage): LeadAc
 
     case "prospect":
     case "contacted":
+      if (facts.submitHeld && !facts.verified && isShortFunnel(facts.salesType)) {
+        if (vantage === "calling_desk" || vantage === "salesman") {
+          return { label: "Submit for verification", tone: "brand", actionable: true };
+        }
+        if (vantage === "sales_manager") return { label: "Not submitted yet", tone: "muted", actionable: false };
+      }
       switch (vantage) {
         case "salesman":
           /* THERE IS NO SALESMAN IN THIS WORKFLOW. The Telecaller creates the
@@ -344,11 +380,11 @@ export function roleAction(facts: LeadActionFacts, vantage: LeadVantage): LeadAc
              Prospect that is verified but still standing here is the recovery
              case (the opening failed), and opening it is the Telecaller's. */
           return facts.verified
-            ? { label: "Open qualification", tone: "brand", actionable: true }
+            ? { label: isShortFunnel(facts.salesType) ? "Move to Qualified" : "Open qualification", tone: "brand", actionable: true }
             : { label: "Waiting for Sales Manager to check", tone: "warn", actionable: false };
         case "sales_manager":
           return facts.verified
-            ? { label: "Open qualification", tone: "brand", actionable: true }
+            ? { label: isShortFunnel(facts.salesType) ? "Move to Qualified" : "Open qualification", tone: "brand", actionable: true }
             : { label: "Make the check call", tone: "danger", actionable: true };
         case "management":
           return managementQuiet(facts);
@@ -361,6 +397,8 @@ export function roleAction(facts: LeadActionFacts, vantage: LeadVantage): LeadAc
 
     case "qualification":
     case "qualified":
+      if (isShortFunnel(facts.salesType)) return shortQualified(facts, vantage);
+      /* Only a distributor reaches the rest of this case. */
       switch (vantage) {
         case "salesman": {
           /* QUALIFICATION IS THE SALESMAN'S, collected on the shop floor and

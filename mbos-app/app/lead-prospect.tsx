@@ -21,6 +21,7 @@ import {
 import { color as C, weight } from '../src/theme/tokens';
 import {
   leadFunnelView,
+  advanceStage,
   saveProspectFields,
   setNextAction,
   type LeadFunnelView,
@@ -28,6 +29,7 @@ import {
 import { searchProducts } from '../src/data/customers';
 import { currentSession } from '../src/data/session';
 import { PROSPECT_CONDITIONS, labelOf, stageLabel } from '../src/engines/funnel';
+import { flowForLead } from '../src/engines/short-flow';
 import { pretty } from '../src/lib/format';
 import { cleanDecimal, cleanWhole, parseDecimal, parseWhole, typedFromDecimal } from '../src/lib/decimal-input';
 import { cleanAmount, paiseFromTyped, typedFromPaise } from '../src/lib/money-input';
@@ -297,16 +299,20 @@ export default function ProspectForm() {
      answers go with it. */
   const refusal = correctionRefusal(checks, CHECKED_LABELS);
 
-  const save = async (reasonCode?: string) => {
-    if (saving.current) return;
+  const save = async (reasonCode?: string): Promise<boolean> => {
+    if (saving.current) return false;
     /* `PrimaryButton` keeps a button with a `whyDisabled` PRESSABLE and hands
        the press to us, so this is where the refusal is actually spoken — the
        same shape `collect()` in pay.tsx uses. */
-    if (refusal) return notify(refusal, 'warn');
+    const refuse = (message: string) => {
+      notify(message, 'warn');
+      return false;
+    };
+    if (refusal) return refuse(refusal);
     /* Checked before anything is saved, so the number he is reading off the
        certificate is still in front of him when the phone says it is wrong. */
     const gstWrong = gstinRefusal(gstin);
-    if (gstWrong) return notify(gstWrong, 'warn');
+    if (gstWrong) return refuse(gstWrong);
     saving.current = true;
     try {
       /*
@@ -343,7 +349,7 @@ export default function ProspectForm() {
         gstin: normaliseGstin(gstin) || null,
         prospectReasonCode: reasonCode ?? lead.prospectReasonCode ?? null,
       }, [...backlog, ...rows]);
-      if (!r.ok) return notify(r.message, 'warn');
+      if (!r.ok) return refuse(r.message);
 
       /*
        * AND THE BACKLOG IS FORGOTTEN, now that it has been sent.
@@ -383,6 +389,7 @@ export default function ProspectForm() {
       setChecks({});
       load();
       notify('Saved');
+      return true;
     } finally {
       saving.current = false;
     }
@@ -451,6 +458,7 @@ export default function ProspectForm() {
   const outstanding = PROSPECT_CONDITIONS.filter((c) => {
     switch (c.id) {
       case 'customer_type': return !customerType.trim();
+      case 'gstin': return !gstin.trim();
       /* Read off the EFFECTIVE value rather than the box, or a row somebody
          has confirmed — where there is no box at all — would read as still
          unanswered and the list would ask for what is already on the record. */
@@ -464,6 +472,23 @@ export default function ProspectForm() {
       default: return false;
     }
   });
+
+  const flow = flowForLead(lead, input.stage);
+  /* A shop Suspect converts from this page; moving it to Prospect sends it to the manager. */
+  const converting = flow?.phase === 'suspect';
+
+  const convert = async () => {
+    const owed = outstanding.filter((c) => !c.optional);
+    if (owed.length) return notify(owed.length + ' answer(s) still needed: ' + owed.map((c) => c.says).join('. '), 'warn');
+    /* The office refuses both of these, so they are said before anything is sent. */
+    if (!((parseDecimal(litresNow) ?? 0) > 0)) return notify('Monthly litres must be more than zero.', 'warn');
+    if (competitorNow.trim().length < 2) return notify("Write the brand's name, not a single letter.", 'warn');
+    if (!(await save())) return;
+    const moved = await advanceStage(lead.id, 'prospect');
+    if (!moved.ok) return notify(moved.message, 'warn');
+    notify('Now a Prospect. Press Submit for Verification.');
+    router.replace(`/lead?id=${lead.id}&from=leads`);
+  };
 
   /* Each answer sits in one card, as V3 draws it: a plain answer is a row
      with its label, and an answer the record already holds is the verify
@@ -526,7 +551,11 @@ export default function ProspectForm() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Icon name="tick" size={18} color={C.lime} strokeWidth={2.4} />
               <Text style={[{ flex: 1, fontSize: 14, lineHeight: 20, color: '#FFFFFF' }, weight(700)]}>
-                All answered. Save, then move it up on the lead page.
+                {converting
+                  ? 'All answered. Press Convert to Prospect.'
+                  : flow
+                    ? 'All answered. Saved answers go to your Sales Manager.'
+                    : 'All answered. Save, then move it up on the lead page.'}
               </Text>
             </View>
           )}
@@ -715,14 +744,22 @@ export default function ProspectForm() {
           <Text style={[{ fontSize: 14, lineHeight: 20, color: C.ink }, weight(700)]}>Back to lead</Text>
         </Pressable>
         <PrimaryButton
-          label="Save details"
+          label={converting ? 'Save draft' : 'Save details'}
           tone="navy"
-          onPress={() => save()}
+          onPress={() => void save()}
           disabled={Boolean(refusal)}
           whyDisabled={refusal ?? undefined}
           style={{ flex: 1, minHeight: 60, borderRadius: 30 }}
         />
       </View>
+
+      {converting ? (
+        <PrimaryButton
+          label="Convert to Prospect"
+          onPress={() => void convert()}
+          style={{ minHeight: 60, borderRadius: 30 }}
+        />
+      ) : null}
 
       <ReasonSheet
         key={reasonOpen ? 'why-open' : 'why-shut'}

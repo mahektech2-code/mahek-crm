@@ -1,5 +1,7 @@
 import React from 'react';
-import { requestFastOrder } from '../src/data/lead-short-funnel';
+import { requestFastOrder, shortActivity } from '../src/data/lead-short-funnel';
+import { flowForLead, returnedNote } from '../src/engines/short-flow';
+import { ShortStageCard } from '../src/components/leads/short-stage-card';
 import { Animated, Image, Text, View, Pressable, ScrollView } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AppFrame, useCameFrom } from '../src/components/shell/AppFrame';
@@ -50,6 +52,7 @@ import {
   setNextAction,
   setSalesType,
   shopPhoto,
+  submitForVerification,
   type LeadEvent,
   type LeadFunnelView,
 } from '../src/data/lead-funnel';
@@ -158,7 +161,7 @@ export default function LeadRecord() {
 
   const [view, setView] = React.useState<LeadFunnelView | null>(null);
   const [events, setEvents] = React.useState<LeadEvent[]>([]);
-  const [me, setMe] = React.useState<{ id: string; name: string } | null>(null);
+  const [me, setMe] = React.useState<{ id: string; name: string; role: string } | null>(null);
   /* Null until the thresholds arrive from configuration. A default written in
      here would be a business rule living in a screen. */
   const [cfg, setCfg] = React.useState<LeadThresholds | null>(null);
@@ -245,6 +248,8 @@ export default function LeadRecord() {
      it is on this phone — the refusal offers to open it. */
   const [existingShop, setExistingShop] = React.useState<DuplicateMatch | null>(null);
 
+  const [activity, setActivity] = React.useState({ samples: 0, negotiations: 0, orderOpen: false });
+
   const load = React.useCallback(() => {
     let live = true;
     if (!id) return;
@@ -265,12 +270,14 @@ export default function LeadRecord() {
       verificationChecksFor(id),
       shopPhoto(id),
       communicationLog(id),
-    ]).then(([v, e, t, s, calls, verifications, shot, reach]) => {
+      shortActivity(id),
+    ]).then(([v, e, t, s, calls, verifications, shot, reach, done]) => {
       if (!live) return;
+      setActivity(done);
       setView(v);
       setEvents(e);
       setCfg(t);
-      setMe(s ? { id: s.user.id, name: s.user.name } : null);
+      setMe(s ? { id: s.user.id, name: s.user.name, role: s.user.role } : null);
       setChecks(calls);
       setFieldChecks(verifications);
       setPhoto(shot);
@@ -491,8 +498,15 @@ export default function LeadRecord() {
   /* A shop lead is Qualified by the manager's verification: no checklist, and a
      first order can be taken straight away. */
   const shopLead = isShortFunnel(salesType);
-  const canOrderNow =
-    shopLead && !gateTo(input, 'first_order').missing.some((c) => c.id === 'manager_verified');
+  const sentBack = returnedNote(checks, lead.submittedAt);
+  /* Null for a distributor, a lost lead and a parked one: those keep their own cards. */
+  const flow = flowForLead(lead, stage, { orderOpen: activity.orderOpen, returnedNote: sentBack });
+  /* Sample, negotiation and order are things done to a Qualified lead, not stages. */
+  const qualified = flow?.phase === 'qualified' || flow?.phase === 'ordered';
+  /* Nothing to verify while it is still with its owner. */
+  /* The office's own answer where it has sent one; an older office sends none. */
+  const canVerify = (lead.canVerify == null ? Boolean(me && me.role !== 'associate') : lead.canVerify === 1) && !lead.submitHeld;
+  const fastAsked = events.some((e) => e.summary.startsWith('Direct order request'));
   const alert = cfg ? leadAlert(lead, today, cfg) : null;
   const ladder = ladderFor(salesType);
 
@@ -512,7 +526,7 @@ export default function LeadRecord() {
   const hero = (
     <View style={{ marginTop: 16 }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        <HeroTag tone={stageTone(stage)} text={stageLabel(stage)} />
+        <HeroTag tone={stageTone(stage)} text={flow?.label ?? stageLabel(stage)} />
         {/* §4.1 — HOW HARD TO PUSH, and it is READ-ONLY on this phone.
             It is the manager's judgement about the WORK — which of forty
             leads to get to first — as against the potential below, which is
@@ -534,7 +548,7 @@ export default function LeadRecord() {
       <Text accessibilityRole="header" style={[{ marginTop: 10, fontSize: 26, lineHeight: 34, letterSpacing: -0.5, color: HERO.lavender.ink }, weight(800)]}>
         {title}
       </Text>
-      <Text style={[{ marginTop: 4, fontSize: 13, lineHeight: 18, color: HERO.lavender.muted }, weight(400)]}>{stageSentence(stage)}</Text>
+      <Text style={[{ marginTop: 4, fontSize: 13, lineHeight: 18, color: HERO.lavender.muted }, weight(400)]}>{flow?.next ?? stageSentence(stage)}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 }}>
           {lead.company?.trim() && lead.name ? <HeroFact icon="person" text={lead.name} /> : null}
@@ -754,7 +768,32 @@ export default function LeadRecord() {
       ) : null}
 
       {/* ------------------------------------------------- §3 the ladder */}
-      {settled ? null : next || !parked ? (
+      {flow ? (
+        <ShortStageCard
+          flow={flow}
+          managerName={lead.leadManagerName}
+          since={lead.stageSince ? pretty(lead.stageSince) : null}
+          returnedNote={sentBack}
+          canVerify={canVerify}
+          fastAsked={fastAsked}
+          canFastOrder={stage === 'prospect'}
+          onSubmit={() => {
+            void submitForVerification(lead.id).then((done) => {
+              if (!done.ok) return notify(done.message, 'warn');
+              load();
+              notify('Saved. It goes to your Sales Manager to verify.');
+            });
+          }}
+          onAnswer={() => router.push(`/lead-prospect?id=${lead.id}&from=lead`)}
+          onVerify={() => router.push(`/lead-verify?id=${lead.id}&from=lead`)}
+          onFastOrder={() => {
+            void requestFastOrder(lead.id).then(() => {
+              load();
+              notify('Fast order request saved. The manager still has to verify.');
+            });
+          }}
+        />
+      ) : settled ? null : next || !parked ? (
         <LeadCard style={{ borderRadius: 22 }}>
           <Text accessibilityRole="header" style={[{ fontSize: 15, lineHeight: 21, color: C.ink }, weight(800)]}>Stage</Text>
           {/* How far up the ladder, one bar a rung: the filled ones are the
@@ -944,7 +983,8 @@ export default function LeadRecord() {
       )}
 
       {/* --------------------------------------------------- §24 next action */}
-      {settled ? null : (
+      {/* While the manager's verification is owed the next action is the manager's call. */}
+      {settled || flow?.phase === 'customer' || (flow?.phase === 'pending' && !canVerify) ? null : (
         <View style={{ backgroundColor: C.navy, borderRadius: 22, padding: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <LeadGlyph name="arrow" size={16} color={C.lime} />
@@ -1015,7 +1055,7 @@ export default function LeadRecord() {
               the one condition in front of `first_order` that is this
               salesman's to satisfy. Drawn only where the ladder he is on
               actually has that rung. */}
-          {ladder.includes('first_order') ? (
+          {ladder.includes('first_order') && (!shopLead || lead.expectedOrderDate) ? (
             <CommitmentCard
               date={lead.expectedOrderDate}
               valuePaise={lead.expectedOrderValuePaise}
@@ -1030,73 +1070,59 @@ export default function LeadRecord() {
           ) : null}
 
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <WorkTile
-              icon="note"
-              label={'Prospect details · ' + PROSPECT_CONDITIONS.length}
-              a11y={'Prospect details (' + plural(PROSPECT_CONDITIONS.length, 'question') + ')'}
-              onPress={() => router.push(`/lead-prospect?id=${lead.id}&from=lead`)}
-            />
+            {flow?.phase === 'suspect' || flow?.phase === 'customer' ? null : (
+              <WorkTile
+                icon="note"
+                label={'Prospect details · ' + PROSPECT_CONDITIONS.length}
+                a11y={'Prospect details (' + plural(PROSPECT_CONDITIONS.length, 'question') + ')'}
+                onPress={() => router.push(`/lead-prospect?id=${lead.id}&from=lead`)}
+              />
+            )}
             {shopLead ? null : (
               <WorkTile
                 icon="task"
-                label={salesType === 'distributor' ? 'Distributor qualification' : 'Qualification'}
-                a11y={salesType === 'distributor' ? 'Distributor qualification (30 questions)' : 'Qualification checklist'}
+                label="Distributor qualification"
+                a11y="Distributor qualification (30 questions)"
                 onPress={() => router.push(`/lead-qualify?id=${lead.id}&from=lead`)}
               />
             )}
-            {shopLead && input.stage === 'prospect' ? (
-              <>
-                <WorkTile
-                  icon="task"
-                  label="Manager verification"
-                  sub="Sales Manager"
-                  a11y="Manager verification call"
-                  onPress={() => router.push(`/lead-verify?id=${lead.id}&from=lead`)}
-                />
-                <WorkTile
-                  icon="money"
-                  label="Fast order request"
-                  sub="Customer wants to order now"
-                  a11y="Send a direct order request"
-                  onPress={() => {
-                    void requestFastOrder(lead.id).then(() => notify('Fast order request saved. The manager still has to verify.'));
-                  }}
-                />
-              </>
-            ) : null}
-            {canOrderNow ? (
+            {qualified ? (
               <WorkTile
                 icon="note"
                 label="Record negotiation"
+                sub={activity.negotiations + ' recorded · optional'}
                 a11y="Record a negotiation"
                 onPress={() => router.push(`/lead-negotiation?id=${lead.id}&from=lead`)}
               />
             ) : null}
-            {canOrderNow ? (
+            {flow?.phase === 'qualified' ? (
               <WorkTile
                 icon="money"
                 label="Create order"
                 a11y="Create the first order"
                 onPress={() => {
-                  set({ custId: lead.id });
-                  router.push('/order?from=customer');
+                  /* The order screen reads the shop row, which a lead raised here may not have yet. */
+                  void ensureLeadShop({ id: lead.id, name: lead.name, company: lead.company, mobile: lead.mobile, city: lead.city, area: null, customerType: lead.customerType, gpsLat: lead.gpsLat, gpsLng: lead.gpsLng }).then(() => {
+                    set({ custId: lead.id });
+                    router.push('/order?from=customer');
+                  });
                 }}
               />
             ) : null}
             {/* §9 §10 — disabled until it is earned, and it names what is
                 outstanding. A distributor's ladder has no sample rung, so there
                 is no tile to draw — `sampleAsk` refuses the same case. */}
-            {ladder.includes('sample_trial') ? (
+            {ladder.includes('sample_trial') && qualified ? (
               <WorkTile
                 icon="sample"
-                label="Request a sample"
-                sub={sampleGate.open ? undefined : plural(sampleGate.missing.length, 'thing') + ' to answer first'}
-                subTone="warn"
+                label="Record sample"
+                sub={sampleGate.open ? activity.samples + ' recorded · optional' : plural(sampleGate.missing.length, 'thing') + ' to answer first'}
+                subTone={sampleGate.open ? undefined : 'warn'}
                 locked={!sampleGate.open}
                 a11y={
                   sampleGate.open
-                    ? 'Request a sample'
-                    : 'Request a sample. Still to do: ' + sampleGate.missing.map((c) => c.says.toLowerCase()).join(', ')
+                    ? 'Record a sample'
+                    : 'Record a sample. Still to do: ' + sampleGate.missing.map((c) => c.says.toLowerCase()).join(', ')
                 }
                 onPress={() => {
                   if (!sampleGate.open) {
@@ -1277,7 +1303,7 @@ export default function LeadRecord() {
 
       {/* --------------------------------------------------------- ending */}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        {settled ? null : (
+        {settled || flow?.phase === 'customer' ? null : (
           <>
             {/* ON HOLD SITS BESIDE LOST, AND THAT PLACEMENT IS THE POINT.
                 This is the moment a salesman is standing in front of the two
@@ -1458,7 +1484,7 @@ export default function LeadRecord() {
           void setSalesType(lead.id, t, reason).then((r) => {
             if (!r.ok) return notify(r.message, 'warn');
             load();
-            notify(salesTypeLabel(t) + '. Lead goes back to the first stage.');
+            notify(salesTypeLabel(t) + '. Saved.');
           });
         }}
       />
@@ -1580,9 +1606,9 @@ function LadderSheet({
         Kind of sale
       </Text>
       <Text
-        accessibilityLabel="This decides which questions come next. If you change it, the lead goes back to the first stage."
+        accessibilityLabel="This decides which questions come next. The lead stays on its stage."
         style={[{ fontSize: 12, lineHeight: 17, color: C.danger, marginTop: 2 }, weight(600)]}>
-        Changing it sends the lead back to the first stage
+        The lead stays on its stage
       </Text>
 
       {/* The same withdrawal as the raise screen, and it bites hardest here:

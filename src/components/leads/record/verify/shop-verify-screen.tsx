@@ -190,7 +190,7 @@ export function ShopVerifyScreen({
     if (!note.trim()) return setError(mode === "return" ? "Write what has to be corrected." : "Write the reason.");
     if (mode === "return") {
       return void run(() =>
-        recordLeadValidationCall(customerId, { outcome: "follow_up", answers: answers(), corrections: corrections(), followUpNote: note.trim() }),
+        recordLeadValidationCall(customerId, { outcome: "follow_up", returnForCorrection: true, answers: answers(), corrections: corrections(), followUpNote: note.trim() }),
       );
     }
     if (mode === "reject") {

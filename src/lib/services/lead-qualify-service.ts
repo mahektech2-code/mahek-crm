@@ -635,7 +635,8 @@ type DeskHead = {
 };
 
 /**
- * §28 — every lead at Qualification, with what its gate is still waiting on.
+ * §28 — every DISTRIBUTOR candidate at Qualification, with what its gate is still
+ * waiting on. No other lead has a checklist.
  *
  * `leadGateInput` is the ONE assembler of what the gates read, and this calls
  * it per lead rather than writing a wider query of its own. That is the whole
@@ -659,6 +660,7 @@ export async function qualificationDesk(
   const where = sql`
      where ${STILL_WORKING}
        and c.lead_stage = 'qualification'
+       and c.lead_sales_type = 'distributor'
        ${leadsVisible(scope)}
   `;
 

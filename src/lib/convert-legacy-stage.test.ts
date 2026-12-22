@@ -17,8 +17,8 @@ import { db } from "@/db";
 import { appAccess, appModuleAccess, auditLog, customers, leadStageTransitions, products, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
+import { SUBMIT_NEXT } from "@/lib/qualification-next";
 import { convertLeadToProspect, requestProspect } from "@/lib/actions/lead-calling-desk";
-import { QUAL_NEXT } from "@/lib/services/lead-qualification-flow-service";
 import { testPhone } from "@/lib/test-phone";
 import { addDays, today } from "@/lib/format";
 
@@ -105,8 +105,9 @@ describe("a lead at the legacy stage is relabelled, not refused", () => {
       const after = await row(lead.id);
       assert.equal(after.leadStage, "prospect");
       assert.equal(after.leadSalesType, "direct");
-      assert.equal(after.leadNextAction, QUAL_NEXT.verify);
-      assert.equal(after.leadNextActionOwnerId, mgr.id, "routed as any lead is");
+      assert.equal(after.leadNextAction, SUBMIT_NEXT);
+      assert.ok(after.leadSubmitHeldAt, "held until Submit for Verification");
+      assert.equal(after.leadNextActionOwnerId, after.ownerId);
     });
   }
 

@@ -778,6 +778,10 @@ async function upsertLeads(rows: unknown[] | undefined, now: number): Promise<nu
       nextActionOutcome?: string | null;
       suspectDecidedAt?: string | null;
       verifiedAt?: string | null;
+      submitHeld?: boolean | null;
+      canVerify?: boolean | null;
+      submittedAt?: string | null;
+      returnedAt?: string | null;
       thirdParty?: boolean | null;
       distributorSalesmanId?: string | null;
       distributorSalesmanName?: string | null;
@@ -886,10 +890,11 @@ async function upsertLeads(rows: unknown[] | undefined, now: number): Promise<nu
                           commercialTermsAgreed, agreementOnFile, figuresConfirmedAt,
                           qualificationReview, buyer, priority, holdResumeDate,
                           holdReasonCode, sourceDetail, hasCommitment, hasOrder,
-                          backOfficeAmId, backOfficeAmName, createdAt, requirement, lostReason)
+                          backOfficeAmId, backOfficeAmName, createdAt, requirement, lostReason,
+                          submitHeld, submittedAt, returnedAt, canVerify)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'server', 'synced',
                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name, company = excluded.company, mobile = excluded.mobile,
          city = excluded.city, area = excluded.area, address = excluded.address,
@@ -948,6 +953,8 @@ async function upsertLeads(rows: unknown[] | undefined, now: number): Promise<nu
          -- never restated is one that stays null on every row already here.
          createdAt = excluded.createdAt,
          requirement = excluded.requirement, lostReason = excluded.lostReason,
+         submitHeld = excluded.submitHeld, submittedAt = excluded.submittedAt,
+         returnedAt = excluded.returnedAt, canVerify = excluded.canVerify,
          syncState = 'synced',
          -- A ROW THE OFFICE SENDS IS LIVE, by definition: a lead it has filed
          -- away arrives as a tombstone, never as a row. Without this a lead
@@ -1091,6 +1098,11 @@ async function upsertLeads(rows: unknown[] | undefined, now: number): Promise<nu
         l.createdAt ? Date.parse(l.createdAt) : null,
         l.requirement ?? null,
         l.lostReason ?? null,
+        /* NOT NULL: an older office sends nothing, which reads as not held. */
+        l.submitHeld ? 1 : 0,
+        l.submittedAt ? Date.parse(l.submittedAt) : null,
+        l.returnedAt ? Date.parse(l.returnedAt) : null,
+        l.canVerify == null ? null : l.canVerify ? 1 : 0,
       ],
     );
   });

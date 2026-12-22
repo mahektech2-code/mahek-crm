@@ -417,6 +417,18 @@ timeline event, so no reassignment can edit it. There is one reassign,
 desk: it moves `owner_id`, and a next action that was the OLD owner's follows the
 lead while one owed by the Sales Manager stays with the Sales Manager.
 
+**SUBMIT FOR VERIFICATION IS ITS OWN PRESS, and held is the exception.** A
+direct or third-party Prospect converted on the web or a current phone carries
+`lead_submit_held_at` until its owner presses Submit; only then is the verifier
+routed and told (`services/lead-submit-service.ts`). A held Prospect is on no
+verification queue and cannot be verified. NULL means "with the manager", which
+is every older row and every old phone build: a handset holds one only by
+sending `holdForSubmit`, so nothing is backfilled and nobody is stranded. A
+manager's Return marks `lead_returned_at` and holds the lead again only where it
+had been submitted (`lead_submitted_at`), because only then is there a Resubmit
+button at the other end. `/sales-lead-pipeline/[id]` redirects to
+`/sales/leads/[id]`.
+
 **A PROSPECT NOBODY CAN VERIFY IS NOT CREATED.** Verification is owed by a holder
 of `lead.verify` (candidates are filtered to it — `users.role = 'manager'` alone
 includes an Accounts-only manager), and never falls back to the Telecaller being

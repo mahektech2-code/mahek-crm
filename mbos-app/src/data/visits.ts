@@ -340,6 +340,10 @@ export async function saveVisit(args: SaveVisitArgs): Promise<string> {
             day,
             args.customerId,
           ]);
+          /* A shop Prospect waits for Submit for Verification. */
+          if (funnel === 'prospect' && (salesType === 'direct' || salesType === 'third_party')) {
+            await run('UPDATE leads SET submitHeld = 1, submittedAt = NULL, returnedAt = NULL WHERE id = ?', [args.customerId]);
+          }
         }
       }
       if (args.suspectReason?.trim()) {
@@ -406,6 +410,7 @@ export async function saveVisit(args: SaveVisitArgs): Promise<string> {
         pinCorrectionRequested: args.pinCorrectionRequested ?? undefined,
         suspectDecision: args.suspectDecision ?? undefined,
         suspectReason: args.suspectReason ?? undefined,
+        holdForSubmit: args.suspectDecision === 'qualified' ? true : undefined,
         requirement: args.requirement ?? undefined,
         monthlyVolumeLitres: args.monthlyVolumeLitres ?? undefined,
         quantityCans: args.quantityCans ?? undefined,

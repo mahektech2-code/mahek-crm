@@ -37,6 +37,8 @@ export function prospectReviewStateOf(lead: {
   verifiedAt: Date | string | null;
   nextAction: string | null;
   requestState: string | null;
+  /** Converted or returned, and not yet submitted: nothing to review. */
+  heldAt?: Date | string | null;
 }): ProspectReviewState {
   const suspectLike = !lead.stage || ["suspect", "new", "contacted"].includes(lead.stage);
   if (suspectLike) {
@@ -47,5 +49,5 @@ export function prospectReviewStateOf(lead: {
   if (lead.stage !== "prospect") return "none";
   if (lead.verifiedAt) return "confirmed";
   if (lead.nextAction === PROSPECT_REVIEW_NEXT.returned) return "returned";
-  return "pending";
+  return lead.heldAt ? "none" : "pending";
 }

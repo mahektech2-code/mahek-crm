@@ -124,10 +124,10 @@ describe("scope of each vantage, as §7 states it", () => {
   });
 
   test("the calling desk never reaches past the early rungs", () => {
-    const acting = ALL_LEAD_STAGES.filter((s) => roleAction(facts(s), "calling_desk").actionable);
+    const acting = ALL_LEAD_STAGES.filter((s) => roleAction(facts(s, { verified: s === "qualification" || s === "qualified" }), "calling_desk").actionable);
     /* Suspect and its legacy twin (the calls), and Qualification and its legacy
-     * twin — which is the Telecaller's to complete once the Sales Manager has
-     * verified the Prospect. NOT Prospect: the desk waits there. `second_order`
+     * twin — where the Telecaller takes the order or offers a sample once the
+     * Sales Manager has verified the Prospect. NOT Prospect: the desk waits there. `second_order`
      * used to be on this list and is the cell the engine file argues about at
      * length. */
     assert.deepEqual(acting.sort(), ["new", "qualification", "qualified", "suspect"]);
@@ -165,51 +165,72 @@ describe("scope of each vantage, as §7 states it", () => {
       }
     });
 
-    test("at Qualification the SALESMAN has a job, then a wait, then the manager's word", () => {
+    const D = { salesType: "distributor" } as const;
+
+    test("at a distributor's Qualification the SALESMAN has a job, then a wait, then the manager's word", () => {
       /* Qualification is the Salesman's: he collects the eight answers, the Sales
          Manager the lead is under validates the GST number and reviews. The same
          counted-down job, wait and hand-back the calling desk's wording has. */
       for (const stage of ["qualification", "qualified"] as LeadStage[]) {
-        const job = roleAction(facts(stage), "salesman");
+        const job = roleAction(facts(stage, D), "salesman");
         assert.deepEqual([job.label, job.actionable], ["Complete qualification", true], stage);
 
-        const waiting = roleAction(facts(stage, { qualificationComplete: true }), "salesman");
+        const waiting = roleAction(facts(stage, { ...D, qualificationComplete: true }), "salesman");
         assert.deepEqual([waiting.label, waiting.actionable], ["Waiting for Sales Manager review", false], stage);
 
         for (const review of ["incomplete", "clarification"] as const) {
-          const back = roleAction(facts(stage, { qualificationComplete: true, qualificationReview: review }), "salesman");
+          const back = roleAction(facts(stage, { ...D, qualificationComplete: true, qualificationReview: review }), "salesman");
           assert.deepEqual([back.label, back.actionable], ["Answer the Sales Manager's note", true], review);
         }
 
-        const done = roleAction(facts(stage, { qualificationComplete: true, qualificationReview: "verified" }), "salesman");
+        const done = roleAction(facts(stage, { ...D, qualificationComplete: true, qualificationReview: "verified" }), "salesman");
         assert.deepEqual([done.label, done.actionable], ["Request the sample", true], stage);
       }
     });
 
-    test("at Qualification the Telecaller has a job, then a wait, then the manager's word", () => {
+    test("at a distributor's Qualification the Telecaller has a job, then a wait, then the manager's word", () => {
       const stage = "qualification" as LeadStage;
-      const job = roleAction(facts(stage), "calling_desk");
+      const job = roleAction(facts(stage, D), "calling_desk");
       assert.deepEqual([job.label, job.actionable], ["Complete qualification", true]);
 
-      const waiting = roleAction(facts(stage, { qualificationComplete: true }), "calling_desk");
+      const waiting = roleAction(facts(stage, { ...D, qualificationComplete: true }), "calling_desk");
       assert.deepEqual([waiting.label, waiting.actionable], ["Waiting for Sales Manager review", false]);
 
       for (const review of ["incomplete", "clarification"] as const) {
-        const back = roleAction(facts(stage, { qualificationComplete: true, qualificationReview: review }), "calling_desk");
+        const back = roleAction(facts(stage, { ...D, qualificationComplete: true, qualificationReview: review }), "calling_desk");
         assert.deepEqual([back.label, back.actionable], ["Answer the Sales Manager's note", true], review);
       }
 
-      const done = roleAction(facts(stage, { qualificationComplete: true, qualificationReview: "verified" }), "calling_desk");
+      const done = roleAction(facts(stage, { ...D, qualificationComplete: true, qualificationReview: "verified" }), "calling_desk");
       assert.deepEqual([done.label, done.actionable], ["Request the sample", true]);
     });
 
-    test("the manager reviews only a qualification the Telecaller has finished", () => {
+    test("the manager reviews only a distributor qualification the Telecaller has finished", () => {
       const stage = "qualification" as LeadStage;
-      assert.equal(roleAction(facts(stage), "sales_manager").actionable, false);
-      const ready = roleAction(facts(stage, { qualificationComplete: true }), "sales_manager");
+      assert.equal(roleAction(facts(stage, D), "sales_manager").actionable, false);
+      const ready = roleAction(facts(stage, { ...D, qualificationComplete: true }), "sales_manager");
       assert.deepEqual([ready.label, ready.actionable], ["Review qualification", true]);
-      const verified = roleAction(facts(stage, { qualificationComplete: true, qualificationReview: "verified" }), "sales_manager");
+      const verified = roleAction(facts(stage, { ...D, qualificationComplete: true, qualificationReview: "verified" }), "sales_manager");
       assert.equal(verified.actionable, false);
+    });
+
+    test("Qualified on any other lead has no checklist and no review", () => {
+      for (const salesType of ["direct", "third_party", null] as const) {
+        for (const stage of ["qualification", "qualified"] as LeadStage[]) {
+          for (const v of VANTAGES) {
+            for (const verified of [true, false]) {
+              assert.doesNotMatch(
+                roleAction(facts(stage, { salesType, verified }), v).label,
+                /review|complete qualification/i,
+              );
+            }
+          }
+          const desk = roleAction(facts(stage, { salesType, verified: true }), "calling_desk");
+          assert.deepEqual([desk.label, desk.actionable], ["Offer a sample or take the order", true]);
+          const unverified = roleAction(facts(stage, { salesType }), "sales_manager");
+          assert.deepEqual([unverified.label, unverified.actionable], ["Make the check call", true]);
+        }
+      }
     });
   });
 
