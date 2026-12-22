@@ -9,6 +9,7 @@ import { payDateOf, runStepRefusal, salaryBlock, type RunStatus, type RunStep } 
 import { monLabel, monthOf } from "../time";
 import { EXPENSE_PAID } from "../values";
 import { countsFor, payEmployees, payMany, payrollCfg, work } from "./pay";
+import { structuresFor } from "../services/salary-structure";
 import { extraDayPay } from "../services/attendance-register";
 import { membersOf, payrollSetup, reviewFlags, runBank, runChanges, runDefaults, runLines } from "../services/payroll-runs";
 
@@ -94,6 +95,7 @@ async function calculate(ctx: HrmsContext, key: string) {
     extraDayPay(ids, month),
   ]);
   const counts = await countsFor(members.map((m) => ({ employeeId: m.id, office: m.office, month })));
+  const structures = await structuresFor(ids, month);
   const salaryOf = new Map(current.map((s) => [s.employeeId, s]));
 
   const held: HrmsPayrollRun["held"] = [];
@@ -118,7 +120,7 @@ async function calculate(ctx: HrmsContext, key: string) {
     const compDays = Math.max(sal?.compDays ?? 0, extra.get(m.id) ?? 0);
     const incentivePaise = sal?.incentivePaise ?? 0;
     const advanceDeductionPaise = Math.min(outstanding, defaults.emi.get(m.id) ?? 0);
-    const figures = work(e, month, counts.get(`${m.id}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg);
+    const figures = work(e, month, counts.get(`${m.id}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg, structures.get(m.id) ?? null);
     const block = salaryBlock(figures);
     if (block) {
       held.push({ employeeId: m.id, name: m.name, why: block });

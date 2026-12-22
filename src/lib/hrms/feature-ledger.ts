@@ -178,6 +178,8 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "statutory.actions.review": "HR reviews a change against the notification and sends it to the Owner (never the drafter)",
   "statutory.actions.sendBack": "HR or the Owner sends a change back to its drafter with what to fix",
   "statutory.actions.approve": "The Owner approves a reviewed change (neither its drafter nor its reviewer); payroll from its date is worked on it",
+  "salaryStructure.forms.edit": "An Admin sets a person's Basic and whether PF and ESIC apply, from the first of a month, with the reason; each is kept as history",
+  "salaryStructure.formLoaders.edit": "The structure form opens with what is in force today, only for an Admin",
   "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 

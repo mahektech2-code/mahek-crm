@@ -48,6 +48,15 @@ export type SalaryInput = {
   conveyancePaise: number;
   otherSalaryPaise: number;
   pfApplies: boolean;
+  /** ESIC eligibility on its own. Left out, it follows `pfApplies` — how every employee has been treated until an admin sets one. */
+  esicApplies?: boolean;
+  /**
+   * The Basic part of the fixed monthly gross, set by the admin (`hrms_salary_structures`).
+   * PF is worked on it, pro-rated by the days paid like the rest. Left out, PF
+   * is worked on half of the pro-rated gross, as it always was — so setting
+   * no Basic moves no figure.
+   */
+  fixedBasicPaise?: number | null;
   gender: string | null;
   /** Distinct attendance dates that were Full Days / Half Days. */
   fullDays: number;
@@ -117,9 +126,10 @@ export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
   const conveyancePaise = Math.round((x.conveyancePaise / days) * attendanceCount);
   const specialPaise = Math.round(perDay * x.compDays);
   const grossPaise = basicPaise + x.incentivePaise + conveyancePaise + specialPaise;
-  const halfBasic = basicPaise / 2;
-  const pfPaise = x.pfApplies ? Math.round(Math.min((halfBasic * cfg.pfRatePercent) / 100, cfg.pfCapPaise)) : 0;
-  const underCeiling = x.pfApplies && grossPaise < cfg.esicCeilingPaise;
+  /* The wage PF is worked on: the admin's Basic, pro-rated by the days paid, or — with none set — half the pro-rated gross. */
+  const pfWagePaise = x.fixedBasicPaise != null ? (x.fixedBasicPaise / days) * attendanceCount : basicPaise / 2;
+  const pfPaise = x.pfApplies ? Math.round(Math.min((pfWagePaise * cfg.pfRatePercent) / 100, cfg.pfCapPaise)) : 0;
+  const underCeiling = (x.esicApplies ?? x.pfApplies) && grossPaise < cfg.esicCeilingPaise;
   const esicPaise = underCeiling ? Math.round((grossPaise * cfg.esicEmployeePercent) / 100) : 0;
   const ptPaise = professionalTax(grossPaise, x.gender, x.month, cfg.ptSlabs);
   const half = lateHalfDays(x.lateCount, cfg.lateBands);
@@ -128,7 +138,7 @@ export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
   const statutoryPaise = lateDeductionPaise + pfPaise + ptPaise + esicPaise;
   const advanceDeductionPaise = Math.max(0, Math.min(x.advanceDeductionPaise, grossPaise - statutoryPaise));
   const grossDeductionPaise = advanceDeductionPaise + statutoryPaise;
-  const employerPfPaise = x.pfApplies ? pfPaise + Math.round((halfBasic * cfg.employerPfExtraPercent) / 100) : 0;
+  const employerPfPaise = x.pfApplies ? pfPaise + Math.round((pfWagePaise * cfg.employerPfExtraPercent) / 100) : 0;
   const employerEsicPaise = underCeiling ? Math.round((grossPaise * cfg.esicEmployerPercent) / 100) : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return {

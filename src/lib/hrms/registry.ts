@@ -191,6 +191,8 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("payrollRuns", "Payroll", "Two cycles, one engine. Each is calculated, checked and approved on its own.", "custom", hr("payroll", "pay")),
           /* PF, ESIC, PT and the February divisor: Admin drafts, HR reviews, the Owner approves, from the first of a month (`screens/statutory.ts`). */
           t("statutory", "Statutory rates", "PF, ESIC, professional tax and the February divisor. An Admin drafts a change, HR reviews it, the Owner approves it.", "list", hr("hr", "payApprove")),
+          /* The admin decides each person's Basic and whether PF and ESIC apply, from a month (`screens/salary-structure.ts`). */
+          t("salaryStructure", "Salary structure", "Each person's Basic, and whether PF and ESIC apply — set by the Admin from the first of a month.", "list", hr("admin")),
           t("expenses", "Expenses", "Claims and payments, with the month’s balance."),
           /* The canvas's advances desk: the requests queue, the cap calculator,
              each person's ledger and EMI. The three desks' own, never an employee's. */

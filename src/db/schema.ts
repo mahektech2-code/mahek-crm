@@ -22024,6 +22024,39 @@ export const hrmsPolicyAcks = pgTable(
  * ========================================================================= */
 
 /**
+ * AN EMPLOYEE'S SALARY STRUCTURE, EFFECTIVE-DATED (HRMS PRD §3.4, §8): the
+ * Basic part of their fixed monthly gross and whether PF and ESIC each apply,
+ * set by the admin. A month is worked on the latest revision whose date is on
+ * or before its first day; none means the employee record's own flag and the
+ * old rule, so nothing moved when this was added. Rows are history: never
+ * edited, never deleted.
+ */
+export const hrmsSalaryStructures = pgTable(
+  "hrms_salary_structures",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    effectiveFrom: date("effective_from").notNull(),
+    /** The Basic of the monthly gross, in paise; null = not set (the old rule). */
+    basicPaise: bigint("basic_paise", { mode: "number" }),
+    /** null = follow the employee record's PF/ESIC flag. */
+    pfApplicable: boolean("pf_applicable"),
+    esicApplicable: boolean("esic_applicable"),
+    reason: text("reason").notNull(),
+    setById: text("set_by_id").notNull(),
+    setByName: text("set_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_salary_structures_emp_date_key").on(t.employeeId, t.effectiveFrom),
+    check("hrms_salary_structures_basic", sql`${t.basicPaise} is null or ${t.basicPaise} >= 0`),
+  ],
+);
+export type HrmsSalaryStructure = typeof hrmsSalaryStructures.$inferSelect;
+
+/**
  * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the
  * February divisor, changed by Admin draft → HR review → Owner approval and
  * effective from the first of a month. A month is worked on the latest

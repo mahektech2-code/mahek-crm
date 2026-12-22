@@ -263,6 +263,20 @@ eight keys (`STATUTORY_KEYS`) are refused by `updateSetting(s)` with a sentence
 naming the screen: the old way in is closed, not left beside the new one. The late
 bands, cycles and the rest of `hrms.payroll.*` are still ordinary settings.
 
+**AN EMPLOYEE'S BASIC AND THEIR PF AND ESIC ARE THE ADMIN'S, FROM A MONTH.** The
+whole fixed gross was "basic" and PF was hardcoded as 12% of half of it, with ESIC
+only ever computed for somebody PF applied to — one flag standing for two laws.
+`hrms_salary_structures` (Pay → Salary structure, the Admin's) holds, per person
+and from the first of a month, the Basic of their fixed gross and whether PF and
+ESIC each apply. PF is worked on that Basic, pro-rated by the days paid, still
+capped (`pfCapPaise`); ESIC is decided on its own and still only under the gross
+ceiling. A month is worked on the latest revision on or before its first day
+(`structuresFor`), and a revision never starts on or before a month already
+approved for that person (`lockedThroughFor`). **Nothing set means nothing moved:**
+no Basic keeps PF on half of the pay, and no PF/ESIC answer follows the employee
+record's `pf_esic_applicable` — so adding this changed no salary. A revision is a
+row with its reason and who set it, never an edit.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

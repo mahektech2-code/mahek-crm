@@ -327,3 +327,33 @@ test("whoever approved a run never pays it", () => {
   assert.equal(runStepRefusal(run, "pay", "u4"), null);
   assert.equal(runStepRefusal({ ...run, approvedById: null }, "pay", "u3"), null, "an old run with no recorded approver is not stranded");
 });
+
+test("with no Basic set, PF is worked on half the pro-rated gross exactly as before", () => {
+  const f = computeSalary(input({ salaryPaise: 3000000 }), CFG);
+  assert.equal(f.pfPaise, 180000, "12% of half of 30,000 is 1,800, which is the cap");
+  const small = computeSalary(input({ salaryPaise: 1000000 }), CFG);
+  assert.equal(small.pfPaise, Math.round((500000 * 12) / 100));
+});
+
+test("the admin's Basic is what PF is worked on, pro-rated by the days paid", () => {
+  const full = computeSalary(input({ salaryPaise: 2000000, fixedBasicPaise: 800000 }), CFG);
+  assert.equal(full.pfPaise, Math.round((800000 * 12) / 100), "12% of a Basic of 8,000");
+  const half = computeSalary(input({ salaryPaise: 2000000, fixedBasicPaise: 800000, fullDays: 15 }), CFG);
+  assert.equal(half.pfPaise, Math.round((800000 / 30) * 15 * 0.12), "paid for 15 of 30 days, PF on 15 days of Basic");
+  const capped = computeSalary(input({ salaryPaise: 5000000, fixedBasicPaise: 4000000 }), CFG);
+  assert.equal(capped.pfPaise, 180000, "never above the cap");
+  assert.equal(full.employerPfPaise, full.pfPaise + Math.round((800000 * 1) / 100), "the employer's extra is on the same wage");
+});
+
+test("PF and ESIC are decided separately once ESIC has its own answer", () => {
+  const both = computeSalary(input({ salaryPaise: 1500000 }), CFG);
+  assert.ok(both.pfPaise > 0 && both.esicPaise > 0);
+  const pfOnly = computeSalary(input({ salaryPaise: 1500000, esicApplies: false }), CFG);
+  assert.ok(pfOnly.pfPaise > 0);
+  assert.equal(pfOnly.esicPaise, 0);
+  const esicOnly = computeSalary(input({ salaryPaise: 1500000, pfApplies: false, esicApplies: true }), CFG);
+  assert.equal(esicOnly.pfPaise, 0);
+  assert.ok(esicOnly.esicPaise > 0, "an employee outside PF can still be inside ESIC");
+  const follow = computeSalary(input({ salaryPaise: 1500000, pfApplies: false }), CFG);
+  assert.equal(follow.esicPaise, 0, "left out, ESIC follows PF as it always did");
+});

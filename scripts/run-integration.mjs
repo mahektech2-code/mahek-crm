@@ -213,6 +213,8 @@ const files = [
   // Statutory rates by version: Admin drafts, HR reviews, the Owner approves, from the
   // first of a month no approved payroll has reached; the settings no longer save them.
   "src/lib/hrms/integration/statutory.test.ts",
+  // The admin sets a Basic and PF / ESIC eligibility from a month; payroll works PF on it.
+  "src/lib/hrms/integration/salary-structure.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

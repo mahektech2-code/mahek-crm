@@ -3,6 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { openId } from "@/lib/hrms/id-seal";
 import { ratesFor } from "../services/statutory";
+import { structuresFor, type Structure } from "../services/salary-structure";
 import { employees, hrmsAdvances, hrmsExits, hrmsExpenses, hrmsPayrollRuns, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { fdLong, inr, nf, type ActionSpec, type ColSpec, type FieldSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
@@ -185,21 +186,27 @@ export function work(
   c: Counts,
   x: { compDays: number; incentivePaise: number; advanceDeductionPaise: number },
   cfg: PayrollCfg,
+  structure?: Structure | null,
 ): StoredFigures {
+  /* The admin's structure for this month decides PF and ESIC each, and the Basic PF is worked on; without one, the record's own flag and the old rule. */
+  const pfApplies = structure?.pfApplicable ?? !!e.pfEsic;
+  const esicApplies = structure?.esicApplicable ?? !!e.pfEsic;
   const f = computeSalary(
     {
       month,
       salaryPaise: e.salaryPaise ?? 0,
       conveyancePaise: e.conveyancePaise ?? 0,
       otherSalaryPaise: e.otherSalaryPaise ?? 0,
-      pfApplies: !!e.pfEsic,
+      pfApplies,
+      esicApplies,
+      fixedBasicPaise: structure?.basicPaise ?? null,
       gender: e.gender,
       ...c,
       ...x,
     },
     cfg,
   );
-  return { ...f, pfEsic: e.pfEsic ? "Yes" : "No", uanNo: e.uanNo ?? "", esicNo: e.esicNo ?? "", bank: bankLine(e) };
+  return { ...f, pfEsic: pfApplies || esicApplies ? "Yes" : "No", uanNo: e.uanNo ?? "", esicNo: e.esicNo ?? "", bank: bankLine(e) };
 }
 
 /** Advances given less advance deductions on salaries, per employee (spec §10.4). */
@@ -505,7 +512,8 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
   if (advanceDeductionPaise > outstanding) return fieldErr("adv", `Can’t be more than the outstanding advance of ${money(outstanding)}`);
 
   const [cfg, counts] = await Promise.all([payrollCfg(month), countsFor([{ employeeId, office: e.office, month }])]);
-  const figures = work(e, month, counts.get(`${employeeId}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg);
+  const structure = (await structuresFor([employeeId], month)).get(employeeId) ?? null;
+  const figures = work(e, month, counts.get(`${employeeId}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg, structure);
   const block = salaryBlock(figures);
   if (block) return fieldErr(recordId ? "comp" : "emp", block);
   if (figures.inHandPaise < 0) return fieldErr("adv", `Total deductions come to more than the gross earnings of ${money(figures.grossPaise)}. Lower the advance deduction.`);
