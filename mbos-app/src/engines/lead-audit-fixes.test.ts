@@ -98,9 +98,9 @@ test('a lead with no next rung is left alone', () => {
 
 /* ------------------------------------------------- may a sample be asked */
 
-test('a shop that is not a lead, or a legacy lead, is never gated', () => {
+test('a shop that is not a lead is never gated; one with no sales type is, like the server', () => {
   assert.equal(sampleAsk(null, () => shut('sample_trial', ['x'])).ok, true);
-  assert.equal(sampleAsk({ salesType: null, stage: 'new' }, () => shut('sample_trial', ['x'])).ok, true);
+  assert.equal(sampleAsk({ salesType: null, stage: 'new' }, () => shut('sample_trial', ['x'])).ok, false);
 });
 
 test('a distributor has no sample rung, and is told so', () => {

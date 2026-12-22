@@ -362,9 +362,10 @@ describe("once the ERP takes the orders", () => {
 
   test("a lead that orders through the ERP becomes a customer when Accounts approve its first ERP order", async () => {
     const rahul = await makeUser(`Rahul Field ${tag}`, "associate", "accounts");
-    /* A lead from Lead Management, owned by its salesman — the ERP no longer opens parties itself. */
+    /* A lead from Lead Management, owned by its salesman — the ERP no longer opens parties itself.
+       Verified by its manager, without which no approved order converts it (`hasOrderedBefore`). */
     const leadId = id("cus");
-    await db.insert(customers).values({ id: leadId, name: `Desk Party ${tag}`, city: "Thane", phone: "9876500077", kind: "lead", ownerId: rahul.id, creditDays: 30 } as typeof customers.$inferInsert);
+    await db.insert(customers).values({ id: leadId, name: `Desk Party ${tag}`, city: "Thane", phone: "9876500077", kind: "lead", leadStage: "qualification", leadVerifiedAt: new Date(), ownerId: rahul.id, creditDays: 30 } as typeof customers.$inferInsert);
     await db.insert(erpCustomerProfiles).values({ customerId: leadId, pendingActivation: true });
     const [lead] = await db.select().from(customers).where(eq(customers.id, leadId));
 

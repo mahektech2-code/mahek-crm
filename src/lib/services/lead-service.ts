@@ -30,7 +30,7 @@ import { notifyEvent } from "../notify-event";
 import { orderCountsSql, orderDeliveredSql } from "../order-status";
 import { getConfig } from "../config/store";
 import { CRM_EVENT, MBOS_EVENT, writeTimelineEvent } from "../timeline";
-import { QUAL_NEXT } from "../qualification-next";
+import { QUAL_NEXT, SUBMIT_NEXT } from "../qualification-next";
 import { addDays } from "../format";
 import { liftLeadTombstones, tombstoneLeadFor } from "./lead-tombstone";
 import { canAny, hatsFor, type Hat } from "../access-control";
@@ -144,6 +144,9 @@ const LEAD_COLUMNS = {
   leadManagerDecidedAt: customers.leadManagerDecidedAt,
   leadVerifiedAt: customers.leadVerifiedAt,
   leadVerifiedById: customers.leadVerifiedById,
+  leadSubmitHeldAt: customers.leadSubmitHeldAt,
+  leadSubmittedAt: customers.leadSubmittedAt,
+  leadReturnedAt: customers.leadReturnedAt,
   leadExpectedOrderDate: customers.leadExpectedOrderDate,
   leadExpectedOrderValuePaise: customers.leadExpectedOrderValuePaise,
   leadDistributorSalesmanId: customers.leadDistributorSalesmanId,
@@ -204,6 +207,17 @@ export function figuresAreStale(
   if (!confirmedAt) return true;
   const age = now.getTime() - confirmedAt.getTime();
   return age > freshDays * 24 * 60 * 60 * 1000;
+}
+
+/**
+ * When the figures were last stood behind. The manager's verification call is
+ * made on them, so it counts as much as the confirm button; without it every
+ * newly Qualified lead read as stale and no sample could be asked for.
+ */
+export function figuresLastConfirmed(confirmedAt: Date | null, verifiedAt: Date | null): Date | null {
+  if (!confirmedAt) return verifiedAt;
+  if (!verifiedAt) return confirmedAt;
+  return confirmedAt > verifiedAt ? confirmedAt : verifiedAt;
 }
 
 export async function leadGateInput(customerId: string): Promise<LeadGateInput | null> {
@@ -338,7 +352,7 @@ export async function leadGateInput(customerId: string): Promise<LeadGateInput |
        out of the qualification checklist: the figures still holding, and a
        manager who said the checklist was not finished being listened to. */
     figuresStale: figuresAreStale(
-      lead.leadFiguresConfirmedAt,
+      figuresLastConfirmed(lead.leadFiguresConfirmedAt, lead.leadVerifiedAt),
       gateConfig["leads.figuresFreshDays"],
     ),
     qualificationReview: lead.leadQualificationReview,
@@ -981,7 +995,9 @@ export async function evaluateLeadStageMove(input: {
     (direction === "off_ladder" || direction === "same") &&
     from !== to &&
     foldStage(from) === to &&
-    ladderFor(salesType).includes(to)
+    ladderFor(salesType).includes(to) &&
+    /* Rewording a stored `won` must not be what puts a lead on the book. */
+    !(lead.kind === "lead" && isOnTheBookAt(to, salesType))
   ) {
     return { ok: true, kind: "passed", overriddenConditions: [] };
   }
@@ -1265,8 +1281,14 @@ export async function applyLeadStageMove(
      * caller passes it, and the handset's own moves are unaffected.
      */
     expectFrom?: LeadStage | null;
+    /**
+     * A conversion that knows about Submit for Verification: a shop Prospect is
+     * held with its owner instead of being routed to the manager now. Absent is
+     * the old behaviour, which is what every older handset gets.
+     */
+    holdForSubmit?: boolean;
   },
-): Promise<{ transitionId: string; promoted: boolean }> {
+): Promise<{ transitionId: string; promoted: boolean; held: boolean }> {
   const salesType = lead.leadSalesType as LeadSalesType | null;
   const from = lead.leadStage as LeadStage | null;
   const transitionId = `lst_${randomUUID().slice(0, 12)}`;
@@ -1299,7 +1321,16 @@ export async function applyLeadStageMove(
   let nextAction = o.nextAction ?? null;
   let routed: { managerId: string; fallbackNote: string | null } | null = null;
   let unrouted: string | null = null;
-  if (to === "prospect" && from !== "prospect" && !lead.leadVerifiedAt && nextAction?.action !== QUAL_NEXT.verify) {
+  const held =
+    Boolean(o.holdForSubmit) && to === "prospect" && from !== "prospect" && !lead.leadVerifiedAt && isShortFunnel(salesType);
+  if (held) {
+    nextAction = {
+      action: SUBMIT_NEXT,
+      date: o.day,
+      ownerId: lead.ownerId ?? actor.userId,
+      outcome: "Check the answers, then send it to the Sales Manager",
+    };
+  } else if (to === "prospect" && from !== "prospect" && !lead.leadVerifiedAt && nextAction?.action !== QUAL_NEXT.verify) {
     const { resolveProspectVerifier } = await import("./prospect-verifier-route");
     const r = await resolveProspectVerifier(lead, actor.userId);
     if (r.ok) {
@@ -1318,7 +1349,7 @@ export async function applyLeadStageMove(
   }
 
   await db.transaction(async (tx) => {
-    if (o.expectFrom) {
+    if (o.expectFrom !== undefined) {
       const [current] = await tx
         .select({ stage: customers.leadStage })
         .from(customers)
@@ -1351,6 +1382,12 @@ export async function applyLeadStageMove(
       leadLastActivityDate: o.day,
       updatedAt: new Date(),
     };
+
+    if (to === "prospect" && from !== "prospect") {
+      set.leadSubmitHeldAt = held ? new Date() : null;
+      set.leadSubmittedAt = null;
+      set.leadReturnedAt = null;
+    }
 
     if (nextAction) {
       set.leadNextAction = nextAction.action;
@@ -1642,7 +1679,7 @@ export async function applyLeadStageMove(
     }
   }
 
-  return { transitionId, promoted };
+  return { transitionId, promoted, held };
 }
 
 /** One line for the shared stream. Short enough to sit in a list on a phone. */

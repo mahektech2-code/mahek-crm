@@ -82,6 +82,25 @@ export async function Body({
     );
   }
 
+  if (record.submitHeld && record.stage === "prospect" && isShortFunnel(record.salesType)) {
+    return (
+      <div className="mx-auto max-w-[640px] px-5 py-10" data-testid="not-submitted">
+        <h1 className="text-[18px] font-semibold text-ink">Not submitted for verification yet</h1>
+        <p className="mt-2 text-[14px] text-body">
+          {record.returnedAt
+            ? "You returned this lead. It comes back once its owner corrects it and resubmits."
+            : "Its owner has to press Submit for Verification first."}
+        </p>
+        <Link
+          href={leadHref(workspace, `leads/${id}`)}
+          className="mt-4 inline-flex h-9 items-center rounded-[4px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline hover:no-underline"
+        >
+          Back to the lead
+        </Link>
+      </div>
+    );
+  }
+
   const calls = await managerCalls(id);
 
   /*

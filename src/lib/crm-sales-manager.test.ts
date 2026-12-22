@@ -573,6 +573,8 @@ describe("D — the desk reads the same book, by salesman", () => {
       name: "Awaiting review",
       salesManagerId: smA.id,
       ownerId: salesman.id,
+      /* Only a distributor has a qualification to review. */
+      leadSalesType: "distributor",
       leadStage: "qualification",
       leadNextAction: QUAL_NEXT.review,
       leadNextActionDate: NEXT_WEEK,

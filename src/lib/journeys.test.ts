@@ -4782,6 +4782,9 @@ describe("Who the Call Log puts in front of a telecaller", () => {
        converts. Taking one is the customer saying yes; the business has not. */
     const lead = await makeCustomer(priya.id, {
       kind: "lead",
+      /* Verified by the manager: an unverified lead converts on nothing. */
+      leadStage: "qualification",
+      leadVerifiedAt: new Date(),
       leadSource: "Walk-in",
       salesAmId: null,
       lastOrderDate: null,

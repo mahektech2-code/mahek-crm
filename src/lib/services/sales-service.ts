@@ -1890,6 +1890,10 @@ export type LeadRow = {
   /** The Sales Manager has verified this Prospect. */
   verified: boolean;
   /** The Sales Manager's verdict on the Qualification, if any. */
+  /** A Calling desk request is waiting on the manager. */
+  deskRequest: boolean | null;
+  submitHeld: boolean;
+  returned: boolean;
   qualificationReview: "verified" | "incomplete" | "clarification" | null;
   /** Every Qualification answer is in and the review has been asked for. */
   qualificationReady: boolean;
@@ -2042,6 +2046,9 @@ const LEAD_ROW_SELECT = sql`
             * stored next action, written by settleQualificationState. NO
             * BACKTICKS in this comment: it sits inside a sql template literal. */
            (c.lead_verified_at is not null) as "verified",
+           (c.prospect_request_state in ('awaiting', 'followup')) as "deskRequest",
+           (c.lead_submit_held_at is not null and c.lead_verified_at is null) as "submitHeld",
+           (c.lead_returned_at is not null) as "returned",
            c.lead_qualification_review::text as "qualificationReview",
            (c.lead_next_action = ${QUAL_NEXT.review}) as "qualificationReady",
            /* A FORECAST, not a sale - and EITHER HALF NO LONGER COUNTS,

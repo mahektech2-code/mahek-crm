@@ -24,6 +24,7 @@ import { ADMIN } from "@/lib/admin-routes";
 import { ConsoleNotConfirmedError } from "@/lib/console-confirm";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
+import { removeTwoFactor } from "@/lib/services/two-factor-service";
 import { accessSnapshot } from "@/lib/services/access-snapshot";
 
 /* ---------------------------------------------------------------------------
@@ -383,3 +384,28 @@ export async function endSessionsFor(userId: string): Promise<Result<{ ended: nu
   );
 }
 
+
+/**
+ * Take 2FA off an account whose owner has lost both the phone and the recovery
+ * codes. Every session ends with it: a lost phone may be a stolen one, and it
+ * may be signed in. The password or OTP then signs them in, and they can
+ * connect a new phone.
+ */
+export async function resetTwoFactorFor(userId: string, reason: string): Promise<Result<null>> {
+  let actor;
+  try {
+    actor = await manager();
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "Not allowed.", "not_permitted");
+  }
+  const why = reason.trim();
+  if (!why) return fail("Say why.");
+  const [user] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) return fail("That account no longer exists.", "not_found");
+  if (!(await removeTwoFactor(userId))) return fail(`2FA is not on for ${user.name}.`);
+  await db.delete(sessions).where(eq(sessions.userId, userId));
+
+  await audit(actor.id, "two-factor.reset", userId, why);
+  refresh();
+  return ok(null, `2FA reset for ${user.name}. They are signed out everywhere.`);
+}

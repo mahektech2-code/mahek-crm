@@ -196,7 +196,7 @@ test('a source nobody recognises is shown as itself, never hidden', () => {
 test('every rung anything can stand on answers to exactly one chip', () => {
   for (const rung of ALL_RUNGS) {
     const view = viewOfRung(rung);
-    const matches = ['suspect', 'prospect', 'qualification', 'sample_trial', 'negotiation', 'first_order', 'on_hold', 'converted', 'lost']
+    const matches = ['suspect', 'prospect', 'qualification', 'negotiation', 'first_order', 'on_hold', 'converted', 'lost']
       .filter((v) => viewMatch(v as never)!.rungs.includes(rung));
     assert.deepEqual(matches, [view], rung + ' answered to ' + matches.join(', '));
   }
@@ -217,7 +217,7 @@ test('the chips cover the whole funnel vocabulary', () => {
  */
 test('the six-word column still answers to a chip, every value of it', () => {
   for (const word of LEAD_STAGES) {
-    const views = ['suspect', 'prospect', 'qualification', 'sample_trial', 'negotiation', 'first_order', 'on_hold', 'converted', 'lost']
+    const views = ['suspect', 'prospect', 'qualification', 'negotiation', 'first_order', 'on_hold', 'converted', 'lost']
       .filter((v) => viewMatch(v as never)!.legacy.includes(word));
     assert.equal(views.length, 1, word + ' answered to ' + views.join(', '));
   }
@@ -228,10 +228,10 @@ test('a lead reads its chip off whichever column it is carrying', () => {
      Sample / trial — the seven stages every screen draws. */
   assert.equal(
     viewOfLead({ funnelStage: 'sample_review', stage: 'New', salesType: 'direct' }),
-    'sample_trial',
+    'qualification',
   );
   /* And the six-word column answers where there is not. */
-  assert.equal(viewOfLead({ funnelStage: null, stage: 'Negotiation', salesType: null }), 'negotiation');
+  assert.equal(viewOfLead({ funnelStage: null, stage: 'Negotiation', salesType: null }), 'qualification');
   /* The second order is a step of First order; Customer is its own chip. */
   assert.equal(
     viewOfLead({ funnelStage: 'second_order', stage: 'New', salesType: 'direct' }),

@@ -101,3 +101,36 @@ no field grant or an inactive one — the very enumeration the grant check was
 written to close. It now answers `{ ok: true, sentTo, expiresInMinutes }` with
 the typed number masked and sends nothing; the code he then types is refused at
 login like any wrong code.
+
+## Two-factor (2FA)
+
+**2FA IS WEB ONLY AND EACH PERSON'S OWN CHOICE** (owner, 2026-12-22). Set up at
+`/settings`, opened from the account menu, which is also where Change password
+moved. With it on, a right password OR a right OTP opens nothing: `firstStepDone`
+in `actions/auth.ts` writes a `two_factor_challenges` row and sends the browser
+to `/login/code`, and only `signInSecondStep` reaches `completeSignIn`. A
+challenge is not a session. MBOS and the Factory app do NOT ask for the code, so
+a password alone still opens those two; that was decided, not missed. A new way
+to sign in on the WEB must go through `firstStepDone`. An impersonation link
+does not ask: it is the administrator's own act and is audited as theirs.
+
+**Once it is on, every change to it asks for a code first**: turning it off, a
+new phone, new recovery codes. A recovery code is accepted there too, because
+somebody who just used one to get in has no phone. A session from an
+impersonation link (`sessions.confirmed_at` null) cannot touch 2FA at all, or an
+administrator could connect their own phone to somebody's account.
+
+**The secret is sealed with the Locker's envelope encryption**
+(`lib/locker/crypto.ts`), so it depends on `LOCKER_KEK` or `MBOS_JWT_SECRET`.
+Losing that key makes every code fail. A job that ever re-wraps the Locker's
+rows for a new key must do `two_factor_secrets` as well. Recovery codes are
+scrypt hashes.
+
+**A code works once** (`last_step`), and wrong codes are counted on the
+`two_factor_secrets` row, not in `sign_in_failures`, which the console draws as
+wrong PASSWORDS. The try is counted before the code is checked. The limits are
+`auth.password.maxFailures` and `auth.password.failureWindowMinutes`.
+
+**Lost the phone and the recovery codes**: Admin Console, the person's page,
+Sign-in card, 2FA, Reset. It takes a reason, ends every session and is audited
+as `two-factor.reset`.

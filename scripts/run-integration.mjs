@@ -106,6 +106,10 @@ const files = [
   // Edit/delete from the page that lists it: a sample request before dispatch,
   // a close/reopen request withdrawn, an office-entered expense, reported payments on bills.
   "src/lib/edit-delete-gaps.test.ts",
+  // An edit or a CSV re-import keeps every field it was not given.
+  "src/lib/customer-field-preservation.integration.test.ts",
+  // Only the collector, or whoever handles the customer, marks a receipt deposited or bounced.
+  "src/lib/mbos-receipt-marking.test.ts",
   // Adding a customer from Accounts, and it reaching every app on its own.
   "src/lib/customer-create.test.ts",
   // Converting a lead straight to a customer from Accounts — the bypass.
@@ -295,6 +299,8 @@ const files = [
   "src/lib/lead-twins.test.ts",
   "src/lib/account-identity.test.ts",
   "src/lib/change-password.test.ts",
+  // 2FA on the web: codes that work once, the try limit, a lost phone, the admin reset.
+  "src/lib/two-factor.integration.test.ts",
   "src/lib/otp.test.ts",
   "src/lib/either-identifier.test.ts",
   "src/lib/one-account-per-employee.test.ts",
@@ -461,6 +467,8 @@ const files = [
   "src/lib/consolidated-review-call.test.ts",
   // Step 1 of the Sales Manager's verification: the 14 items read-only, the call FIRST, confirm opens Qualification, reject sends it back to the owner.
   "src/lib/prospect-review-flow.test.ts",
+  "src/lib/lead-submit-flow.test.ts",
+  "src/lib/lead-flow-audit.test.ts",
   // A lead the Sales Manager raised herself is approved by the person Mahek designates.
   "src/lib/self-raised-approver.test.ts",
   // Who verifies a Prospect on each of the three workflows, kept apart: a Telecaller's lead,

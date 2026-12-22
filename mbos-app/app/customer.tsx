@@ -14,6 +14,7 @@ import { useCustomer, useStore } from '../src/state/store';
 import { getLead, type Lead } from '../src/data/leads';
 import { stageOf } from '../src/data/lead-funnel';
 import { stageLabel } from '../src/engines/funnel';
+import { flowForLead } from '../src/engines/short-flow';
 import { complaintsFor, customerSamples, type Complaint, type Sample } from '../src/data/requests';
 import { writeInternalNote } from '../src/data/internal-notes';
 import {
@@ -545,7 +546,7 @@ export default function CustomerRecord() {
             <Pressable
               onPress={() => router.push(`/lead?id=${lead.id}&from=customer`)}
               accessibilityRole="button"
-              accessibilityLabel={'Lead · ' + stageLabel(stageOf(lead))}
+              accessibilityLabel={'Lead · ' + (flowForLead(lead, stageOf(lead))?.label ?? stageLabel(stageOf(lead)))}
               accessibilityHint="Tap to move it to the next stage, or see what is pending"
               style={({ pressed }) => ({
                 flexDirection: 'row',
@@ -560,7 +561,7 @@ export default function CustomerRecord() {
               })}>
               <Icon name="person" size={16} color={C.primaryDeep} strokeWidth={2} />
               <Text numberOfLines={1} style={[{ flex: 1, minWidth: 0, fontSize: 14, color: C.primaryDeep }, weight(700)]}>
-                {'Lead · ' + stageLabel(stageOf(lead))}
+                {'Lead · ' + (flowForLead(lead, stageOf(lead))?.label ?? stageLabel(stageOf(lead)))}
                 <Text style={[{ color: C.muted }, weight(500)]}>{' · next stage / pending'}</Text>
               </Text>
               <Text style={[{ fontSize: 18, lineHeight: 20, color: C.primaryDeep }, weight(700)]}>›</Text>

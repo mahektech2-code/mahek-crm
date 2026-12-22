@@ -46,6 +46,7 @@
  * and the test guards the promise.
  */
 
+import { isShortFunnel } from "./lead-gates";
 import type { LeadSalesType, LeadStage, SampleState } from "../lead-labels";
 import type { LeadActionTone } from "./lead-role-action";
 
@@ -66,15 +67,6 @@ export type LeadGateControl =
   | "verify"
   /** §5.3 — the sample request form. */
   | "request_sample"
-  /**
-   * The Telecaller's Qualification, which is a screen of its own — the eight
-   * conditions, the figures and (for a third-party shop) the distributor. Drawn
-   * instead of the sample form for as long as the Qualification is unfinished or
-   * the Sales Manager has not verified it: a sample cannot be asked for until
-   * then, and pointing somebody at a form the server will refuse is the failure
-   * this control exists to avoid.
-   */
-  | "qualify"
   /** §5.4 — dispatch, receipt and the trial review, which the sample desk owns. */
   | "sample_desk"
   /** §5.5 first act — the forecast. A commitment is not a sale. */
@@ -144,16 +136,10 @@ export type LeadGateActionFacts = {
    * not become.
    */
   sampleState: SampleState | null;
-  /** The Sales Manager has verified this Prospect. Absent reads as not yet. */
+  /** The Sales Manager has verified this lead. Absent reads as not yet. */
   verified?: boolean;
-  /**
-   * The Qualification is complete AND the manager's review is `verified` — the
-   * whole of what the sample gate reads. Absent keeps the old behaviour (the
-   * sample form), for a surface that holds a list row rather than the gate.
-   */
-  qualificationReady?: boolean;
-  /** Every answer is in and the Sales Manager's review is what is left. */
-  awaitingReview?: boolean;
+  /** A shop Prospect its owner has not yet submitted for verification. */
+  submitHeld?: boolean;
 };
 
 const NOTHING: LeadGateAction = {
@@ -169,6 +155,16 @@ const NOTHING: LeadGateAction = {
  */
 export function gateAction(facts: LeadGateActionFacts): LeadGateAction {
   const distributor = facts.salesType === "distributor";
+  /* Every lead but a distributor has no Qualification of its own: the manager's
+     verification call is what makes it Qualified, and the server refuses a
+     sample, a negotiation or an order until it has been made. */
+  const owesVerification = isShortFunnel(facts.salesType) && !facts.verified;
+  const VERIFY: LeadGateAction = {
+    label: "Make the check call",
+    tone: "danger",
+    control: "verify",
+    says: "The Sales Manager rings the customer. Approving it makes the lead Qualified, and nothing further opens until then.",
+  };
 
   switch (facts.stage) {
     /* §5.10 and §—: two closed states and one paused one, and they are three
@@ -227,45 +223,37 @@ export function gateAction(facts: LeadGateActionFacts): LeadGateAction {
      */
     case "contacted":
     case "prospect":
-      /* A Prospect the manager has already verified but that is still standing
-         here is the recovery case — the automatic opening did not happen — and
-         opening it is an ordinary move. */
-      /* The Web CRM moves a Prospect into Qualification by hand: anyone who
-         works the lead presses it, nothing waits for a confirmation, and the
-         Qualification Review that follows is the mandatory one. */
+      if (owesVerification && facts.submitHeld) {
+        return {
+          label: "Submit for Verification",
+          tone: "brand",
+          control: "none",
+          says: "The owner checks the answers and sends the lead to the Sales Manager. Nothing is verified until then.",
+        };
+      }
+      if (owesVerification) return VERIFY;
+      /* A shop lead already verified but still standing here is the recovery
+         case — the automatic move did not happen — and moving it is an ordinary
+         act. A distributor's Prospect moves into Qualification by hand. */
       return {
         label: "Move to Qualification",
         tone: "brand",
         control: "advance",
-        says: "Move this Prospect into Qualification. The lead's owner completes it, and the Sales Manager reviews every Suspect, Prospect and Qualification answer before it can go further. The verification call is optional.",
+        says: distributor
+          ? "Move this Prospect into Qualification. The lead's owner completes it, and the Sales Manager reviews every Suspect, Prospect and Qualification answer before it can go further. The verification call is optional."
+          : "The customer has been checked. Move this lead to Qualified.",
       };
 
     /*
      * §5.3 against §6.2 — THE SAME RUNG ASKS TWO DIFFERENT THINGS, which is
-     * the clearest case in the table for this function existing at all. A shop
-     * is qualified towards a trial; a distributor candidate is qualified
-     * towards a profile that management can rule on, and there is no sample in
-     * that process anywhere. One verb for both would send half the book to a
-     * form that does not apply to them.
+     * the clearest case in the table for this function existing at all. A
+     * verified shop goes on to a trial (or straight to an order); a distributor
+     * candidate is qualified towards a profile that management can rule on, and
+     * there is no sample in that process anywhere.
      */
     case "qualified":
     case "qualification":
-      if (!distributor && facts.qualificationReady === false && facts.awaitingReview) {
-        return {
-          label: "Waiting for the Sales Manager's review",
-          tone: "warn",
-          control: "qualify",
-          says: "Every answer is in. The Sales Manager checks the GST number and reviews the answers; a sample can be requested once they verify it.",
-        };
-      }
-      if (!distributor && facts.qualificationReady === false) {
-        return {
-          label: "Complete qualification",
-          tone: "brand",
-          control: "qualify",
-          says: "Answer every condition. When it is complete the Sales Manager reviews it, and only a verified qualification can be sent a sample.",
-        };
-      }
+      if (owesVerification) return VERIFY;
       return distributor
         ? {
             label: "Send for management review",

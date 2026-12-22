@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Modal } from "@/components/ui/overlays";
 import { useToast } from "@/components/ui/toast";
+import { cx } from "@/components/ui/primitives";
 import { Button } from "@/components/console/parts";
 import { money, parseRupees, shortDate } from "@/lib/format";
 import { listLeadNegotiations, recordLeadNegotiation, requestFastOrder, type NegotiationRow } from "@/lib/actions/lead-negotiations";
@@ -18,6 +19,8 @@ const input =
   "w-full rounded-[4px] border border-line bg-surface px-2.5 py-2 text-sm text-ink outline-none focus:border-brand";
 const tile =
   "rounded-[6px] border border-line bg-surface px-4 py-3 text-left no-underline hover:bg-canvas hover:no-underline disabled:opacity-50";
+
+const off = "pointer-events-none opacity-50";
 
 /** On a Prospect: the customer wants to order now. Verification still comes first. */
 export function FastOrderCard({ customerId, canWork }: { customerId: string; canWork: boolean }) {
@@ -60,9 +63,12 @@ export function QualifiedActions({
   productName,
   creditDays,
   canWork,
+  verifyHref,
 }: {
   customerId: string;
   base: string;
+  /** Set while the manager's verification is still owed: everything here waits for it. */
+  verifyHref: string | null;
   productName: string | null;
   /** Already asked at Prospect or Qualification, so it is not typed again. */
   creditDays: number | null;
@@ -135,16 +141,21 @@ export function QualifiedActions({
       <p className="mt-1 mb-3 text-[12px] text-muted">
         Sample and Negotiation are optional, in any order, as many times as needed. The first order can be taken directly.
       </p>
+      {verifyHref ? (
+        <p className="mt-0 mb-3 text-[13px] text-warn-ink">
+          Your sales manager must check this customer first. <Link href={verifyHref}>Verification call</Link>
+        </p>
+      ) : null}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <Link href={`${base}?tab=samples`} className={tile}>
+        <Link href={`${base}?tab=samples`} className={cx(tile, verifyHref && off)} aria-disabled={verifyHref ? true : undefined}>
           <span className="block text-sm font-semibold text-ink">Record Sample</span>
           <span className="block text-[12px] text-muted">Request a sample and follow its trial</span>
         </Link>
-        <button type="button" className={tile} disabled={!canWork} onClick={() => { setError(null); setOpen(true); }}>
+        <button type="button" className={tile} disabled={!canWork || Boolean(verifyHref)} onClick={() => { setError(null); setOpen(true); }}>
           <span className="block text-sm font-semibold text-ink">Record Negotiation</span>
           <span className="block text-[12px] text-muted">{rows.length ? `${rows.length} recorded` : "Price, credit and terms"}</span>
         </button>
-        <Link href={`${base}?tab=commercial`} className={tile}>
+        <Link href={`${base}?tab=commercial`} className={cx(tile, verifyHref && off)} aria-disabled={verifyHref ? true : undefined}>
           <span className="block text-sm font-semibold text-ink">Create Order</span>
           <span className="block text-[12px] text-muted">Customer once Accounts approve it</span>
         </Link>

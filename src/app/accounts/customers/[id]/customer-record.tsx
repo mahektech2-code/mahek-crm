@@ -321,27 +321,30 @@ export function CustomerRecord({
         </Section>
       ) : null}
 
-      <CustomerForm
-        open={editing}
-        title={`Edit ${row.name}`}
-        people={people}
-        salesManagerPeople={people}
-        salesManagerSuggestions={salesManagerSuggestions}
-        kind={row.kind}
-        canReassign={canReassign}
-        canAssignSalesManager={canAssignSalesManager}
-        amReasons={amReasons}
-        initial={row}
-        onClose={() => setEditing(false)}
-        onSubmit={async (values) => {
-          const ok = await saveCustomerEdit(row, values, { people, salesManagerPeople: people, run });
-          if (ok) {
-            setEditing(false);
-            router.refresh();
-          }
-          return ok;
-        }}
-      />
+      {/* Mounted only while open, so each opening reads the record as it is now. */}
+      {editing ? (
+        <CustomerForm
+          open={editing}
+          title={`Edit ${row.name}`}
+          people={people}
+          salesManagerPeople={people}
+          salesManagerSuggestions={salesManagerSuggestions}
+          kind={row.kind}
+          canReassign={canReassign}
+          canAssignSalesManager={canAssignSalesManager}
+          amReasons={amReasons}
+          initial={row}
+          onClose={() => setEditing(false)}
+          onSubmit={async (values) => {
+            const ok = await saveCustomerEdit(row, values, { people, salesManagerPeople: people, run });
+            if (ok) {
+              setEditing(false);
+              router.refresh();
+            }
+            return ok;
+          }}
+        />
+      ) : null}
     </div>
   );
 }

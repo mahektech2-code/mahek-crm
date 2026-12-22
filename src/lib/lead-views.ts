@@ -69,6 +69,14 @@ export type LeadView =
   | "lost30"
   | "register"
   | "archived"
+  /* The lists of the lead flow, in its own words (`lead-flow.ts`). */
+  | "suspects"
+  | "prospects"
+  | "pending"
+  | "qualified"
+  | "samples"
+  | "negotiations"
+  | "orders"
   /* The four worklists that lived only on screens being retired from the
      navigation. Each is a population with ONE definition (`leadViewClause`),
      read by the page of rows and by the count beside it. */
@@ -86,6 +94,13 @@ export const LEAD_VIEWS = [
   "lost30",
   "register",
   "archived",
+  "suspects",
+  "prospects",
+  "pending",
+  "qualified",
+  "samples",
+  "negotiations",
+  "orders",
   "decide",
   "parked",
   "unworked",
@@ -153,6 +168,34 @@ export const VIEW_TEXT: Record<LeadView, { title: string; subtitle: string }> = 
     title: "Archived leads",
     subtitle: "Leads filed away. Nothing here is deleted — restore one to work it again.",
   },
+  suspects: {
+    title: "Suspects",
+    subtitle: "Raised and not yet a Prospect.",
+  },
+  prospects: {
+    title: "Prospects",
+    subtitle: "Leads at Prospect, including those still waiting for the manager's check.",
+  },
+  pending: {
+    title: "Pending Verification",
+    subtitle: "Waiting for the Sales Manager's verification call.",
+  },
+  qualified: {
+    title: "Qualified",
+    subtitle: "Checked by the manager and not yet ordered for the first time. A sample and a negotiation are optional.",
+  },
+  samples: {
+    title: "Samples",
+    subtitle: "Leads with a sample asked for, sent or reviewed.",
+  },
+  negotiations: {
+    title: "Negotiations",
+    subtitle: "Leads with a negotiation recorded.",
+  },
+  orders: {
+    title: "Orders",
+    subtitle: "Leads with an order submitted. They become customers when it is approved.",
+  },
   decide: {
     title: "Suspect decisions",
     subtitle: "Suspects visited several times and still undecided. Open each one and decide: Prospect or not.",
@@ -171,13 +214,24 @@ export const VIEW_TEXT: Record<LeadView, { title: string; subtitle: string }> = 
   },
 };
 
+/** The flow's own lists, first on the screen. Customers is the customer list. */
+export const FLOW_VIEWS = [
+  "all",
+  "suspects",
+  "prospects",
+  "pending",
+  "qualified",
+  "samples",
+  "negotiations",
+  "orders",
+] as const satisfies readonly LeadView[];
+
 /**
  * Every view offered on the list. The first six are drawn as chips; the rest
  * sit in the "More views" menu beside them (`VIEW_MORE`), so the row stays
  * short enough to read at a glance.
  */
 export const VIEW_CHIPS = [
-  "all",
   "mine",
   "today",
   "overdue",
@@ -298,20 +352,18 @@ export const LEAD_TILES: readonly LeadTile[] = [
   },
   {
     id: "sample",
-    label: "In sample",
-    /* Every rung drawn as Sample / trial, the older sample_received included. */
-    hint: "Sample asked for, sent or with the customer, waiting for feedback.",
+    label: "Samples",
+    /* Leads with a sample, which is something done to a lead and not a stage. */
+    hint: "Sample asked for, sent or with the customer.",
     tone: "warn",
-    params: { stage: stageParam("sample_trial") },
+    params: { view: "samples" },
   },
   {
     id: "negotiation",
     label: "Negotiations",
-    /* Every rung drawn as Negotiation — the commercial discussion and the
-       distributor rungs too, which the record draws under the same word. */
-    hint: "Talking price and terms.",
+    hint: "Leads with a negotiation recorded.",
     tone: "brand",
-    params: { stage: stageParam("negotiation") },
+    params: { view: "negotiations" },
   },
   {
     id: "expected",

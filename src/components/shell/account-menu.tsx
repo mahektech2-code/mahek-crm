@@ -4,7 +4,6 @@ import * as React from "react";
 import { Icon } from "./icons";
 import { cx } from "@/components/ui/primitives";
 import { signOut } from "@/lib/actions/auth";
-import { ChangePasswordDialog } from "./change-password-dialog";
 
 /**
  * My account: the chip that was a label, made into a menu.
@@ -73,13 +72,6 @@ export function AccountMenu({
   pill?: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
-  /*
-   * Counted rather than a boolean, so each opening REMOUNTS the dialog with
-   * fresh state — a `key`, which is how everything in this app resets a form
-   * rather than clearing it in an effect. Without it the second visit opens
-   * on the first visit's error, or on "Password changed" from ten minutes ago.
-   */
-  const [changing, setChanging] = React.useState(0);
   const boxRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -215,18 +207,15 @@ export function AccountMenu({
           </div>
 
           <div className="py-1">
-            <button
-              type="button"
+            {/* The password and 2FA, on a page of their own. */}
+            <a
+              href="/settings"
               role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                setChanging((n) => n + 1);
-              }}
-              className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-sm text-body hover:bg-canvas hover:text-ink"
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-body no-underline hover:bg-canvas hover:text-ink hover:no-underline"
             >
-              <Icon name="lock" size={16} className="flex-none text-muted" />
-              Change password
-            </button>
+              <Icon name="settings" size={16} className="flex-none text-muted" />
+              Settings
+            </a>
 
             {/* Claude or ChatGPT on this account — the page says whether it is held. */}
             <a
@@ -251,17 +240,6 @@ export function AccountMenu({
             </form>
           </div>
         </div>
-      ) : null}
-
-      {/*
-        Mounted outside the menu, which closes the moment the item is clicked:
-        a dialog rendered inside it would be unmounted by its own trigger.
-      */}
-      {changing ? (
-        <ChangePasswordDialog
-          key={changing}
-          onClose={() => setChanging(0)}
-        />
       ) : null}
     </div>
   );

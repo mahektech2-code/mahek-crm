@@ -6,13 +6,14 @@ import { useRouter } from "next/navigation";
 import { Badge, cx } from "@/components/ui/primitives";
 import { mintImpersonationLink } from "@/lib/actions/impersonation";
 import { ImpactDialog } from "@/components/ui/impact-dialog";
+import { ConfirmDialog } from "@/components/ui/overlays";
 import { useToast } from "@/components/ui/toast";
 import { APPS, webApps } from "@/lib/apps";
 import { LEVEL_LABELS } from "@/lib/hat-labels";
 import type { AppGrant } from "@/lib/services/access-service";
 import { ADMIN, ADMIN_TABS, type TabsOf } from "@/lib/admin-routes";
 import { initialsOf, stamp, stampDate } from "@/lib/format";
-import { endSessionsFor, sendPasswordResetFor, setUserActive } from "@/lib/actions/people";
+import { endSessionsFor, resetTwoFactorFor, sendPasswordResetFor, setUserActive } from "@/lib/actions/people";
 import type { Person } from "@/lib/services/admin-people-service";
 import type { SessionRow } from "@/lib/services/admin-platform-service";
 import type { AuditFeed } from "@/lib/services/audit-feed-service";
@@ -94,6 +95,7 @@ export function PersonDetail({
      session they have open, so a stray click here signs somebody out mid-call
      with nothing on their screen saying why. */
   const [confirmingDeactivate, setConfirmingDeactivate] = React.useState(false);
+  const [resettingTwoFactor, setResettingTwoFactor] = React.useState(false);
   /* The reporting line is changed where it is read, not in a form always open under the page. */
   const [editingLine, setEditingLine] = React.useState(false);
   const byApp = new Map(grants.map((g) => [g.app, g]));
@@ -219,6 +221,28 @@ export function PersonDetail({
           }}
         />
       ) : null}
+      <ConfirmDialog
+        open={resettingTwoFactor}
+        title={`Reset 2FA for ${person.name}?`}
+        destructive
+        needsReason
+        confirmLabel="Reset 2FA"
+        body={
+          <>
+            <p>
+              Use this only when they have lost both the phone and the recovery codes. Check that it is really them asking, by calling or in
+              person.
+            </p>
+            <ul className="mt-2.5 list-disc pl-5">
+              <li>The connected app and old recovery codes stop working.</li>
+              <li>They are signed out on every device.</li>
+              <li>The next sign-in needs only the password or OTP, and they can set up 2FA again.</li>
+            </ul>
+          </>
+        }
+        onConfirm={(reason) => run(resetTwoFactorFor(person.id, reason))}
+        onClose={() => setResettingTwoFactor(false)}
+      />
       {tab === "profile" ? (
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(320px,1fr)]">
           <div className="flex min-w-0 flex-col gap-5">
@@ -321,6 +345,26 @@ export function PersonDetail({
               <KCardHead title="Sign-in" />
               <div className="grid grid-cols-1 gap-y-[18px] p-[18px]">
                 <KV label="Last signed in" value={lastSeen} />
+                <KV
+                  label="2FA"
+                  value={
+                    card.twoFactorSince ? (
+                      <span className="flex flex-wrap items-center gap-2">
+                        On since {stampDate(card.twoFactorSince)}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="cursor-pointer text-xs font-semibold text-danger hover:underline"
+                          onClick={() => setResettingTwoFactor(true)}
+                        >
+                          Reset
+                        </button>
+                      </span>
+                    ) : (
+                      "Off"
+                    )
+                  }
+                />
                 <KV label="Live sessions" value={String(sessions.length)} />
                 <KV label={`Wrong passwords (${windowMinutes} min)`} value={String(card.wrongPasswords)} />
                 <KV label="Handset" value={card.handset ?? "None"} />

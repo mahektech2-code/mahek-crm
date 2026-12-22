@@ -9,7 +9,7 @@ import { gateForNext, type GateVerdict, type LeadGateInput } from "../engines/le
 import { DISPLAY_STAGES, displayStageOf } from "../engines/lead-ladder";
 import { ALL_LEAD_STAGES } from "../lead-labels";
 import { getConfig } from "../config/store";
-import { figuresAreStale } from "./lead-service";
+import { figuresAreStale, figuresLastConfirmed } from "./lead-service";
 import type { LeadFilters } from "../lead-filters";
 import type { LeadSalesType, LeadStage } from "../lead-labels";
 import { orderCountsSql } from "../order-status";
@@ -347,7 +347,7 @@ export async function leadBoard(
        * Both of these arrived that way. They were wired into the handset's
        * assembler and missed here and on the record.
        */
-      figuresStale: figuresAreStale(asDate(r.figuresConfirmedAt), freshDays),
+      figuresStale: figuresAreStale(figuresLastConfirmed(asDate(r.figuresConfirmedAt), asDate(r.verifiedAt)), freshDays),
       qualificationReview:
         (r.qualificationReview as LeadGateInput["qualificationReview"]) ?? null,
       nextAction: (r.nextAction as string | null) ?? null,

@@ -58,12 +58,14 @@ import {
   roleAction,
   salesTypeLabel,
   stageLabel,
+  type LeadActionFacts,
   type LeadActionTone,
   type LeadSalesType,
   type LeadStage,
 } from '../../engines/funnel';
 import { compactInrFromPaise, dmy, grouped, isoDate, pretty } from '../../lib/format';
 import { stageOf } from '../../lib/wire';
+import { flowForLead } from '../../engines/short-flow';
 import { cleanDecimal, parseDecimal } from '../../lib/decimal-input';
 import { cleanAmount, paiseFromTyped } from '../../lib/money-input';
 import { useStore } from '../../state/store';
@@ -98,7 +100,6 @@ const VIEW_TONE: Record<LeadView, BadgeTone> = {
   suspect: 'info',
   prospect: 'teal',
   qualification: 'amber',
-  sample_trial: 'amber',
   negotiation: 'amber',
   first_order: 'amber',
   on_hold: 'neutral',
@@ -195,9 +196,14 @@ function LeadRow({
     salesType: lead.salesType as LeadSalesType | null,
     hasCommitment: lead.hasCommitment === 1,
     hasOrder: lead.hasOrder === 1,
+    verified: lead.verifiedAt != null,
+    qualificationReview: lead.qualificationReview as LeadActionFacts['qualificationReview'],
     sampleAwaitingDispatch: false,
   };
-  const action = roleAction(facts, 'salesman');
+  const flow = flowForLead(lead, rung);
+  const action = flow
+    ? { label: flow.next, tone: flow.actionable ? ('brand' as const) : ('muted' as const) }
+    : roleAction(facts, 'salesman');
 
   /* How long it has sat where it is. `stageSince` is the day it reached this
      rung and is the office's own column, unlike `clientCreatedAt`, which is
@@ -342,7 +348,7 @@ function LeadRow({
         <T numberOfLines={1} style={[{ flex: 1, minWidth: 0, fontSize: 16, lineHeight: 21, color: C.ink }, weight(700)]}>
           {lead.company?.trim() || lead.name}
         </T>
-        <StagePill tone={VIEW_TONE[view]} text={rung && view !== 'all' && view !== 'on_hold' ? stageLabel(rung) : VIEW_LABEL[view]} />
+        <StagePill tone={VIEW_TONE[view]} text={rung && view !== 'all' && view !== 'on_hold' ? (flow?.label ?? stageLabel(rung)) : VIEW_LABEL[view]} />
       </View>
 
       {refused ? (
@@ -639,7 +645,8 @@ export function LeadsBook({
       setTotal(page.total);
       setHasMore(page.hasMore);
       setMoreFailed(false);
-      setRungs(g);
+      /* Sample and negotiation are not stages to pick between inside Qualified. */
+      setRungs(g.filter((r) => !['sample_trial', 'sample_received', 'sample_review', 'negotiation'].includes(r.rung)));
       setCfg(t);
       setCapCfg(c);
       setSources(srcs);
@@ -1052,7 +1059,9 @@ export function LeadsBook({
     <View style={{ paddingHorizontal: 14, paddingTop: 14, gap: 10 }}>
       {frame ? null : searchRow}
       <ChipRow
-        chips={LEAD_VIEWS}
+        /* Only a distributor lead stands at Negotiation, so the chip is drawn
+           only where there is one. */
+        chips={LEAD_VIEWS.filter((v) => v.value !== 'negotiation' || view === 'negotiation' || (viewCounts?.negotiation ?? 0) > 0)}
         value={view}
         counts={viewCounts}
         onChange={(v) => {

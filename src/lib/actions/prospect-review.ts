@@ -79,6 +79,7 @@ async function pendingReview(customerId: string) {
   const state = prospectReviewStateOf({
     stage: lead.leadStage,
     verifiedAt: lead.leadVerifiedAt,
+    heldAt: lead.leadSubmitHeldAt,
     nextAction: lead.leadNextAction,
     requestState: req?.state ?? null,
   });
@@ -142,7 +143,7 @@ export async function confirmProspectReview(input: z.input<typeof confirmSchema>
     await db.transaction(async (tx) => {
       await tx
         .update(customers)
-        .set({ leadVerifiedAt: now, leadVerifiedById: ctx.user.id, leadLastActivityDate: await today(), updatedAt: now })
+        .set({ leadSubmitHeldAt: null, leadReturnedAt: null, leadVerifiedAt: now, leadVerifiedById: ctx.user.id, leadLastActivityDate: await today(), updatedAt: now })
         .where(eq(customers.id, customerId));
       await writeTimelineEvent(tx, {
         customerId,

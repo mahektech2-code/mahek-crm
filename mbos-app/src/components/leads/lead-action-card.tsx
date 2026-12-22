@@ -9,12 +9,14 @@ import { color as C, weight, type BadgeTone } from '../../theme/tokens';
 import {
   roleAction,
   stageLabel,
+  type LeadActionFacts,
   type LeadActionTone,
   type LeadSalesType,
 } from '../../engines/funnel';
 import type { Lead } from '../../data/leads';
 import { dayOf, missingAnswers, rungOf } from '../../engines/lead-worklist';
 import { dmy } from '../../lib/format';
+import { flowForLead } from '../../engines/short-flow';
 
 /**
  * One lead, as a thing to do about it.
@@ -98,13 +100,18 @@ export function LeadActionCard({
   from: string;
 }) {
   const rung = rungOf(lead);
-  const action = rung
+  const flow = rung ? flowForLead(lead, rung) : null;
+  const action = flow
+    ? { label: flow.next, tone: flow.actionable ? ('brand' as const) : ('muted' as const) }
+    : rung
     ? roleAction(
         {
           stage: rung,
           salesType: (lead.salesType as LeadSalesType | null) ?? null,
           hasCommitment: !!lead.hasCommitment,
           hasOrder: !!lead.hasOrder,
+          verified: lead.verifiedAt != null,
+          qualificationReview: lead.qualificationReview as LeadActionFacts['qualificationReview'],
           /*
            * FALSE, AND IT CHANGES NOTHING. This fact forks the BACK OFFICE's
            * line at `sample_trial` — whether there is a parcel of theirs to
@@ -159,7 +166,7 @@ export function LeadActionCard({
         <Text numberOfLines={1} style={[{ flex: 1, minWidth: 0, fontSize: 16, lineHeight: 21, color: C.ink }, weight(700)]}>
           {shop}
         </Text>
-        <StagePill tone={stageTone} text={rung ? stageLabel(rung) : lead.stage} />
+        <StagePill tone={stageTone} text={flow?.label ?? (rung ? stageLabel(rung) : lead.stage)} />
       </View>
       <Text numberOfLines={1} style={[{ fontSize: 12, lineHeight: 16, color: C.muted, marginTop: 2 }, weight(400)]}>
         {[lead.company?.trim() ? lead.name : null, lead.city].filter(Boolean).join(' · ') || 'No town saved'}

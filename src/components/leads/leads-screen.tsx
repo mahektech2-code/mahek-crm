@@ -1,10 +1,9 @@
 "use client";
 
 import { displayStageLabel } from "@/lib/lead-display";
+import { flowLabelOf } from "@/lib/lead-flow";
 import { displayStageOf } from "@/lib/engines/lead-ladder";
 import { LeadTabs } from "@/components/leads/lead-tabs";
-import { LeadStageSummary } from "@/components/leads/lead-stage-summary";
-import type { DisplayStage } from "@/lib/engines/lead-ladder";
 import { useInLeadHub } from "@/components/leads/hub/hub-context";
 import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { SalesmanLink } from "@/components/leads/salesman-link";
@@ -44,6 +43,7 @@ import { healthView } from "@/lib/customer-health";
 import { cx } from "@/components/ui/primitives";
 import { pinnedCell, pinnedHead } from "@/components/ui/pinned";
 import {
+  FLOW_VIEWS,
   VIEW_CHIPS,
   VIEW_MORE,
   VIEW_TEXT,
@@ -168,7 +168,6 @@ export function LeadsScreen({
   options,
   view,
   tiles,
-  stageSummary,
   showArchived,
   archivedCount,
   staleDays,
@@ -249,8 +248,6 @@ export function LeadsScreen({
    * reword one.
    */
   tiles: Record<LeadTileId, number> | null;
-  /** Open leads per pipeline stage, for the summary card; null where it is not drawn. */
-  stageSummary?: { stage: DisplayStage; count: number; min: number; max: number }[] | null;
   showArchived: boolean;
   archivedCount: number;
   staleDays: number;
@@ -775,18 +772,6 @@ export function LeadsScreen({
 
   return (
     <div className="p-6">
-      {inHub && !showArchived && stageSummary ? <LeadStageSummary
-          stages={stageSummary}
-          selectedStages={filters.stage}
-          hrefFor={(stageParam) => {
-            const next = new URLSearchParams(search.toString());
-            next.delete("stage");
-            next.delete("page");
-            if (stageParam) next.set("stage", stageParam);
-            const q = next.toString();
-            return q ? `?${q}` : leadHref(workspace, "leads");
-          }}
-        /> : null}
       {/*
         THE HEADING CHANGES WITH THE VIEW, and it has to.
         A page still calling itself "Leads" over a table of eleven overdue
@@ -825,6 +810,7 @@ export function LeadsScreen({
       */}
       {!showArchived ? (
         <>
+          <FlowTabs workspace={workspace} view={view} hrefFor={hrefFor} />
           <ViewChips
             view={view}
             hrefFor={hrefFor}
@@ -1035,7 +1021,16 @@ export function LeadsScreen({
                       >
                         {/* The seven stages people see — `won` reads Customer,
                             as on the record's bar and the board. */}
-                        {displayStageLabel(l.stage as LeadStage)}
+                        {(l.salesType === "distributor" ? null : flowLabelOf({
+                          stage: l.stage as LeadStage,
+                          verified: l.verified,
+                          reviewed: l.qualificationReview === "verified",
+                          converted: Boolean(l.convertedAt),
+                          deskRequest: Boolean(l.deskRequest),
+                          hasOrder: l.hasOrder,
+                          submitHeld: l.submitHeld,
+                          returned: l.returned,
+                        })) ?? displayStageLabel(l.stage as LeadStage)}
                       </Pill>
                       {l.deadAt ? (
                         <span className="ml-1.5" title="Permanently Dead — read-only.">
@@ -1998,6 +1993,7 @@ function factsOf(lead: LeadRow): LeadActionFacts {
     hasOrder: lead.hasOrder,
     sampleAwaitingDispatch: lead.sampleAwaitingDispatch,
     verified: lead.verified,
+    submitHeld: lead.submitHeld,
     qualificationReview: lead.qualificationReview,
     qualificationComplete: lead.qualificationReady,
   };
@@ -2196,6 +2192,38 @@ function ViewChips({
         }))}
       />
       {trailing ? <div className="ml-auto">{trailing}</div> : null}
+    </nav>
+  );
+}
+
+/** The lead flow's lists, in its own words. Customers have left the funnel, so
+ *  that one opens the customer list (the CRM's own, the only one there is). */
+function FlowTabs({
+  workspace,
+  view,
+  hrefFor,
+}: {
+  workspace: LeadWorkspace;
+  view: LeadView;
+  hrefFor: (params: Record<string, string>) => string;
+}) {
+  const tab = (active: boolean) =>
+    cx(
+      "inline-flex h-9 items-center border-b-2 px-1 text-[13px] whitespace-nowrap no-underline hover:no-underline",
+      active ? "border-brand font-medium text-ink" : "border-transparent text-muted hover:text-ink",
+    );
+  return (
+    <nav aria-label="Lead lists" className="mb-3 flex gap-5 overflow-x-auto border-b border-line">
+      {FLOW_VIEWS.map((v) => (
+        <Link key={v} href={hrefFor({ view: v })} aria-current={v === view ? "page" : undefined} className={tab(v === view)}>
+          {VIEW_TEXT[v].title}
+        </Link>
+      ))}
+      {workspace === "crm" ? (
+        <Link href="/crm/customers" className={tab(false)}>
+          Customers
+        </Link>
+      ) : null}
     </nav>
   );
 }

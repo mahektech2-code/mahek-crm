@@ -433,7 +433,9 @@ export async function bypassConvertLead(raw: BypassInput): Promise<Result<{ id: 
       });
 
       // The conversion's own audit row, timeline entry and handset tombstone.
-      await recordConversion(tx, convertible, ctx.user.id, sales.userId, `bypassed in Accounts — ${reasonLabel}`);
+      await recordConversion(tx, convertible, ctx.user.id, sales.userId, `bypassed in Accounts — ${reasonLabel}`, {
+        history: false,
+      });
 
       return { previousOwnerId: lead.ownerId } as const;
     });

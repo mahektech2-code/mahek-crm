@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 import { isReceived, netOfTaxPaise } from "@/lib/sheet-parse";
 import { calendarDate } from "@/lib/business-date";
+import type { LeadSalesType, LeadStage } from "@/lib/lead-labels";
 import { conversionColumns, recordConversion } from "./lead-conversion-service";
 import { getConfig } from "@/lib/config/store";
 import {
@@ -305,7 +306,8 @@ export async function projectCustomers(
   const leadRows = unmatchedNames.length
     ? ((await db.execute(sql`
         select c.id, c.owner_id as "ownerId", c.sales_am_id as "salesAmId",
-               c.lead_source as "leadSource", c.phone, c.customer_since as "customerSince",
+               c.lead_source as "leadSource",
+               c.lead_stage as "leadStage", c.lead_sales_type as "salesType", c.phone, c.customer_since as "customerSince",
                case when upper(btrim(regexp_replace(c.name, '\\s+', ' ', 'g'))) in (${sql.join(
                  unmatchedNames.map((n) => sql`${n}`),
                  sql`, `,
@@ -330,6 +332,8 @@ export async function projectCustomers(
         ownerId: string | null;
         salesAmId: string | null;
         leadSource: string | null;
+        leadStage: LeadStage | null;
+        salesType: LeadSalesType | null;
         phone: string;
         customerSince: string | null;
         key: string;
@@ -458,6 +462,8 @@ export async function projectCustomers(
         ownerId: lead.ownerId,
         salesAmId: lead.salesAmId,
         leadSource: lead.leadSource,
+        leadStage: lead.leadStage,
+        salesType: lead.salesType,
       };
       const columns = conversionColumns(convertible, orderedOn);
       await db.transaction(async (tx) => {
