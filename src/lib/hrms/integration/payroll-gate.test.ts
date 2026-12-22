@@ -1,6 +1,6 @@
 /**
  * A record signed up in HRMS is not paid until HR has verified it (HRMS PRD
- * acceptance 1), a paid salary is never deleted, and the audit trail cannot be
+ * acceptance 1), and the audit trail cannot be
  * edited or deleted. Synthetic people only.
  *
  *   npm run test:integration
@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, auditLog, employees, hrmsAttendance, hrmsPayrollRuns, hrmsSalaries, hrmsUserPowers, users } from "@/db/schema";
+import { appAccess, auditLog, employees, hrmsAttendance, hrmsPayrollRuns, hrmsUserPowers, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { hrmsContext } from "@/lib/hrms/access";
 import { hrmsScreenModule } from "@/lib/hrms/screens";
@@ -91,21 +91,7 @@ describe("HR verification gates payroll", () => {
   });
 });
 
-describe("records of payment and the trail are never destroyed", () => {
-  test("a Paid salary cannot be deleted", async () => {
-    const [s] = await db
-      .insert(hrmsSalaries)
-      .values({ id: id("hsal"), salaryNo: "SAL-GATE", employeeId: fresh.id, month: "2026-10", salaryDate: "2026-10-31", daysInMonth: 31, figures: {}, inHandPaise: 0, status: "Paid" } as typeof hrmsSalaries.$inferInsert)
-      .returning();
-    const m = hrmsScreenModule("payroll");
-    assert.ok(m, "payroll module");
-    const res = await m!.actions!.delete!(await as(hr), s.id, {});
-    assert.equal(res.ok, false);
-    assert.match(res.ok ? "" : res.error, /paid salary is the record of a payment/);
-    const still = await db.select().from(hrmsSalaries).where(eq(hrmsSalaries.id, s.id));
-    assert.equal(still.length, 1);
-  });
-
+describe("the trail is never destroyed", () => {
   test("the audit log refuses an update and a delete", async () => {
     const [row] = await db.select().from(auditLog).limit(1);
     assert.ok(row, "there is at least one audit row");

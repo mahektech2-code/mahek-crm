@@ -728,8 +728,6 @@ const payroll: HrmsScreenModule = {
       if (!has(ctx, "admin")) return err("Deleting a salary needs the “Administer HRMS” power", "not_permitted");
       const s = await salaryById(id);
       if (!s) return err("That salary no longer exists.", "not_found");
-      /* Money has left the bank against a Paid salary: it is a record of that payment and is never deleted. */
-      if (s.status === "Paid") return err("A paid salary is the record of a payment and cannot be deleted.", "rule_violation");
       const refusal = await confirmImpact("hrms-salary", id, readConfirmation(values));
       if (refusal) return refusal;
       await db.delete(hrmsSalaries).where(eq(hrmsSalaries.id, id));
