@@ -16,6 +16,7 @@ import {
   mbosLeadValidations,
   mbosTasks,
   mbosUserTerritories,
+  bills,
   orders,
   products,
   users,
@@ -133,6 +134,8 @@ async function approvedOrder(customerId: string) {
     orderedAt: new Date(),
     approvedAt: new Date(),
   });
+  /* An order converts a lead once it is INVOICED. */
+  await db.insert(bills).values({ id: id("bil"), customerId, billNo: `B-${orderId}`, orderId, billDate: "2026-12-01", amount: 100_000 });
   return orderId;
 }
 
@@ -192,21 +195,24 @@ describe("7. moving a distributor lead never skips the verification", () => {
 });
 
 describe("8 and 11. conversion", () => {
-  test("a lead with no stage is not verified; a third-party shop converts as before, with history", async () => {
+  test("a lead with no stage is not verified; a third-party shop is never converted by an order", async () => {
     const bare = await makeLead({ leadStage: null });
     const shop = await makeLead({ leadStage: null, thirdParty: true, leadSalesType: "third_party" });
     for (const lead of [bare, shop]) {
-      await convertIfNowQualified(db, lead.id, "2026-12-01", admin.id, "order_approved", await approvedOrder(lead.id));
+      await approvedOrder(lead.id);
+      await convertIfNowQualified(db, lead.id, "2026-12-01", admin.id, "order_approved");
     }
     assert.equal((await stored(bare.id)).kind, "lead");
     assert.equal((await moves(bare.id)).length, 0);
-    assert.equal((await stored(shop.id)).kind, "customer");
-    assert.deepEqual((await moves(shop.id)).map((m) => [m.fromStage, m.toStage]), [[null, "won"]]);
+    /* Third-party shops are activity only: an order never converts one. */
+    assert.equal((await stored(shop.id)).kind, "lead");
+    assert.equal((await moves(shop.id)).length, 0);
   });
 
   test("the history row names the rung it converted from", async () => {
     const lead = await makeLead({ leadStage: "qualification", leadVerifiedAt: new Date() });
-    await convertIfNowQualified(db, lead.id, "2026-12-01", admin.id, "order_approved", await approvedOrder(lead.id));
+    await approvedOrder(lead.id);
+    await convertIfNowQualified(db, lead.id, "2026-12-01", admin.id, "order_approved");
     assert.deepEqual((await moves(lead.id)).map((m) => [m.fromStage, m.toStage]), [["qualification", "won"]]);
   });
 });

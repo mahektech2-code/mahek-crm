@@ -43,6 +43,7 @@ import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { bookStatus, bookStatusForStage, syncAllBookOrders, syncBookOrders } from "@/lib/erp/book";
 import { approveOrder, declineOrder } from "@/lib/services/order-approval-service";
+import { convertLeadsWithInvoicedOrders } from "@/lib/services/lead-conversion-service";
 import { projectSheet } from "@/lib/services/sheet-projection-service";
 import { recomputeBillPaid, recomputeBillStatuses, recomputeOrderSystemHolds } from "@/lib/recompute";
 import { customerProducts } from "@/lib/services/product-service";
@@ -360,10 +361,10 @@ describe("once the ERP takes the orders", () => {
     await db.delete(sheetSyncRuns).where(eq(sheetSyncRuns.id, run));
   });
 
-  test("a lead that orders through the ERP becomes a customer when Accounts approve its first ERP order", async () => {
+  test("a lead that orders through the ERP becomes a customer when its first ERP order is invoiced", async () => {
     const rahul = await makeUser(`Rahul Field ${tag}`, "associate", "accounts");
     /* A lead from Lead Management, owned by its salesman — the ERP no longer opens parties itself.
-       Verified by its manager, without which no approved order converts it (`hasOrderedBefore`). */
+       Verified by its manager, without which no approved order converts it (`meetsConversionRule`). */
     const leadId = id("cus");
     await db.insert(customers).values({ id: leadId, name: `Desk Party ${tag}`, city: "Thane", phone: "9876500077", kind: "lead", leadStage: "qualification", leadVerifiedAt: new Date(), ownerId: rahul.id, creditDays: 30 } as typeof customers.$inferInsert);
     await db.insert(erpCustomerProfiles).values({ customerId: leadId, pendingActivation: true });
@@ -378,6 +379,11 @@ describe("once the ERP takes the orders", () => {
     assert.equal(placed.status, "pending_approval", "a new party waits for Accounts");
     const approved = await approveOrder(placed.id);
     assert.ok(approved.ok, JSON.stringify(approved));
+    const [approvedOnly] = await db.select().from(customers).where(eq(customers.id, lead.id));
+    assert.equal(approvedOnly.kind, "lead", "an approved order is not an invoiced one");
+    /* The bill is what converts: the ERP raises it once a line is dispatch-verified. */
+    await db.insert(bills).values({ id: id("bil"), customerId: lead.id, billNo: `B-${tag}-lead`, orderId: placed.id, billDate: "2026-09-10", amount: 100000 });
+    await convertLeadsWithInvoicedOrders(db, { actorId: null, how: "test: bill raised" });
     const [after] = await db.select().from(customers).where(eq(customers.id, lead.id));
     assert.equal(after.kind, "customer");
     assert.equal(after.salesAmId, rahul.id, "the sales seat is the salesperson's");

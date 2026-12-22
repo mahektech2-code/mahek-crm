@@ -72,7 +72,7 @@ import {
 } from "../services/lead-qualification-flow-service";
 import { latestReopen } from "../services/lead-reopen-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "../lead-review-void";
-import { convertLeadOnSecondOrder } from "../services/lead-conversion-service";
+import { convertLeadOnInvoicedOrder } from "../services/lead-conversion-service";
 import { moveLeadForSample } from "../services/sample-stage";
 import { markProspectReturned, submitProspect } from "../services/lead-submit-service";
 import { canDecideProspect, prospectVerificationRefusal, verificationStageRefusal } from "../services/prospect-verifier";
@@ -3601,12 +3601,12 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
      * subsystems reading a column that has stopped meaning what it says. The
      * two either both happen or neither does.
      *
-     * On the SECOND order, which is §Q as the client has corrected it — a
-     * first order from a shop that has just finished a trial is a few cans to
-     * try in their own booth, and it routinely does not repeat. The order just
-     * written is passed so it can be excluded from that count by id: the
-     * question is strictly whether this account has ordered BEFORE, and what
-     * counts as an order is `lib/order-status.ts`, never a status literal.
+     * ONLY ON AN INVOICED ORDER. A field order is not invoiced when it is taken,
+     * so this asks `meetsConversionRule` — the one count every door shares
+     * (`lib/services/invoiced-orders.ts`) — and converts a lead that already has
+     * the invoices the rule wants (an older sheet order, say). The lead
+     * otherwise converts when its first bill lands: the sheet projection, the ERP
+     * book and Accounts all ask the same function.
      *
      * `customerSince` is the day the order is FOR rather than today, because a
      * salesman may state a past date and the account began when it began.
@@ -3621,7 +3621,7 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
        field order — the sales seat rewritten from `owner_id` past a decided
        reassignment, `customer_since` moved, a second audit row and tombstone. */
     if (customer.kind === "lead" && convertedOn) {
-      await convertLeadOnSecondOrder(
+      await convertLeadOnInvoicedOrder(
         tx,
         {
           id: customer.id,
@@ -3633,7 +3633,6 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
         convertedOn,
         principal.user.id,
         `ordered in the field (${serverNumber})`,
-        item.entityId,
       );
     }
 
@@ -5983,8 +5982,8 @@ async function handleLeadUpdate(
   }
   /*
    * `convertedCustomerId` no longer CONVERTS. This set `kind`, `won` and the converted mark on
-   * the say-so of a button that asked no gate; a lead now becomes a customer at
-   * its first order and nowhere else (`promotesToCustomerAt`). An older handset
+   * the say-so of a button that asked no gate; a lead now becomes a customer on
+   * its first INVOICED order and nowhere else (`meetsConversionRule`). An older handset
    * still sends the field — it is read as nothing, and the rest of the update
    * (a note, a stage, a fix) lands as it would have.
    */
@@ -10617,8 +10616,8 @@ async function handleCustomerCreate(
      * customer under its own id that existed nowhere here, so every order and
      * visit taken against it was refused as "not on MahekOne".
      *
-     * A lead becomes a customer when its first order is taken
-     * (`promotesToCustomerAt`), and an order can be taken against a lead. So
+     * A lead becomes a customer when its first order is INVOICED
+     * (`meetsConversionRule`), and an order can be taken against a lead. So
      * the conversion is REFUSED in words that say exactly that — and because
      * the refusal is a rejection of the create, the order queued behind it is
      * held as blocked with this sentence beside it, rather than refused later
@@ -10634,8 +10633,8 @@ async function handleCustomerCreate(
       value: reject(
         "validation",
         lead && lead.kind !== "lead"
-          ? `${lead.name} is already a customer — its first order made it one. Open it from Customers and take the order there; nothing needs converting.`
-          : `${lead?.name ?? p.name} becomes a customer when its first order is taken. Open the lead and take the order there — converting it by hand is no longer how it works.`,
+          ? `${lead.name} is already a customer. Open it from Customers and take the order there; nothing needs converting.`
+          : `${lead?.name ?? p.name} becomes a customer when its first order is invoiced. Open the lead and take the order there — converting it by hand is no longer how it works.`,
       ),
     };
   }

@@ -16,9 +16,8 @@ import {
   type OrderLine,
 } from "@/db/schema";
 import { isReceived, netOfTaxPaise } from "@/lib/sheet-parse";
-import { calendarDate } from "@/lib/business-date";
 import type { LeadSalesType, LeadStage } from "@/lib/lead-labels";
-import { conversionColumns, recordConversion } from "./lead-conversion-service";
+import { convertLeadsWithInvoicedOrders } from "./lead-conversion-service";
 import { getConfig } from "@/lib/config/store";
 import {
   recomputeAllBillPaid,
@@ -456,41 +455,21 @@ export async function projectCustomers(
       adoptedLeads++;
       if (options.dryRun) continue;
 
-      const orderedOn = party.firstOrder ?? calendarDate(new Date());
-      const convertible = {
-        id: lead.id,
-        kind: "lead" as const,
-        ownerId: lead.ownerId,
-        salesAmId: lead.salesAmId,
-        leadSource: lead.leadSource,
-        leadStage: lead.leadStage,
-        salesType: lead.salesType,
-      };
-      const columns = conversionColumns(convertible, orderedOn);
-      await db.transaction(async (tx) => {
-        const moved = await tx
-          .update(customers)
-          .set({
-            ...columns,
-            externalCode: partyKey(party.name),
-            customerSince: lead.customerSince ?? orderedOn,
-            creditTermDays: party.creditDays ?? 30,
-            creditDays: party.creditDays,
-            updatedAt: new Date(),
-          })
-          // Guarded, so a lead an order converted between the read and this
-          // write is not recorded as converted a second time.
-          .where(and(eq(customers.id, lead.id), eq(customers.kind, "lead")))
-          .returning({ id: customers.id });
-        if (!moved.length) return;
-        await recordConversion(
-          tx,
-          convertible,
-          options.assignToUserId ?? null,
-          columns.salesAmId ?? null,
-          "its first order reached the order sheet",
-        );
-      });
+      /* ADOPTED, NOT CONVERTED. A row for this shop on the order sheet is not an
+         invoice: the lead is linked to the party (so its orders and bills find
+         it) and keeps its kind. It becomes a customer in the sweep at the end
+         of `projectSheet`, once a bill for one of its orders has landed and
+         the shared rule (`meetsConversionRule`) says so. */
+      await db
+        .update(customers)
+        .set({
+          externalCode: partyKey(party.name),
+          creditTermDays: party.creditDays ?? 30,
+          creditDays: party.creditDays,
+          updatedAt: new Date(),
+        })
+        // Still a lead: a conversion that landed in between is not touched.
+        .where(and(eq(customers.id, lead.id), eq(customers.kind, "lead")));
     } else {
       toInsert.push({
         id: newId("cus"),
@@ -1524,6 +1503,14 @@ export async function projectSheet(
     : await projectBillsFromOrders(options);
 
   if (!options.dryRun) {
+    /* THE LEADS THAT NOW HAVE AN INVOICE. A bill raised here has no person or
+       call behind it, so this sweep is where the sheet converts a lead: the same
+       rule every other door asks, over every lead with a counting invoiced order. */
+    await convertLeadsWithInvoicedOrders(db, {
+      actorId: options.assignToUserId ?? null,
+      how: "its first invoiced order reached the order sheet",
+    });
+
     // Derived values are never written by hand — they are rebuilt from the
     // rows that just landed. Order matters: statuses come from paid_amount,
     // outstanding from the bills, and the follow-up stage from what is

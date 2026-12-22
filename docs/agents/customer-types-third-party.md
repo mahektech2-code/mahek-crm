@@ -103,7 +103,7 @@ It promoted a lead to `kind = 'customer'` on one tap — a Suspect included, no
 It also could not work: the handset created a customer under its own id and
 the office promoted the LEAD's row instead, so every order taken against the
 phone's copy was refused as "not on MahekOne". A lead becomes a customer at its
-second order (`promotesToCustomerAt`) and an order can be taken against a lead,
+first invoiced order (`meetsConversionRule`) and an order can be taken against a lead,
 so `handleCustomerCreate` refuses a `fromLeadId` in words that say so, and
 `convertedCustomerId` on a lead update converts nothing.
 

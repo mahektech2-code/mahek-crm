@@ -12,7 +12,7 @@ Lead Management is **one workspace mounted twice**. The screens live in `src/com
 | Engine (pure) | `src/lib/engines/lead-gates.ts` | `conditionsToEnter`, `gateTo`, `gateForNext`, `checklistFor`, `mustDecideSuspect` |
 | Vocabulary | `src/lib/lead-labels.ts` | `LeadStage`, `LeadSalesType`, every rung's words, the coded reason lists (defaults for the `leads.*Reasons` settings) |
 | Service | `src/lib/services/lead-service.ts` | `leadGateInput`, `evaluateLeadStageMove`, `applyLeadStageMove`, `leadTransitions` |
-| Conversion | `src/lib/services/lead-conversion-service.ts` | `hasOrderedBefore`, `conversionColumns`, `convertLeadOnSecondOrder`, `convertIfNowQualified` |
+| Conversion | `src/lib/services/lead-conversion-service.ts` | `meetsConversionRule`, `conversionColumns`, `convertLeadOnInvoicedOrder`, `convertIfNowQualified` |
 | Actions | `src/lib/actions/leads.ts` | `advanceLeadStage`, `bulkAdvanceLeadStage`, `setLeadSalesType`, `setLeadNextAction`, `decideSuspect` … |
 | Scope | `src/lib/services/sales-service.ts`, `src/lib/services/lead-scope.ts` | `managerScope`, `leadsVisible`, `assertLeadInScope` |
 | Call Log hold | `src/lib/engines/queue.ts` | `funnelHold` — a lead with a sales type is held back from prospecting |
@@ -67,15 +67,15 @@ sequenceDiagram
 
 The stage move promotes when the destination is at or past this rung. The order paths ask a different question — has the account ordered before — through one function:
 
-<Code file="src/lib/services/lead-conversion-service.ts" symbol="hasOrderedBefore" />
+<Code file="src/lib/services/lead-conversion-service.ts" symbol="meetsConversionRule" />
 
-<Code file="src/lib/services/lead-conversion-service.ts" symbol="convertLeadOnSecondOrder" />
+<Code file="src/lib/services/lead-conversion-service.ts" symbol="convertLeadOnInvoicedOrder" />
 
 | Path | Where it converts |
 |---|---|
-| CRM call with an order | `interaction-service.ts` — spreads `conversionColumns` into the customer update when `hasOrderedBefore` |
+| CRM call with an order | `interaction-service.ts` — spreads `conversionColumns` into the customer update when `meetsConversionRule` |
 | Accounts approving an order | `order-approval-service.ts` → `convertIfNowQualified`, outside the approval transaction |
-| Handset order | `actions/mbos.ts` → `convertLeadOnSecondOrder` |
+| Handset order | `actions/mbos.ts` → `convertLeadOnInvoicedOrder` |
 | ERP order (`erp.orders.live` on) | `erp/book.ts` `syncOne` → `convertIfNowQualified`, after the book is written, for an order not cancelled or declined; a failure is swallowed and the next order asks again |
 | Stage move | `applyLeadStageMove` — `promoted` sets `kind`, `lead_converted_at`, `sales_am_id`, clears `lead_manager_id` |
 
@@ -183,7 +183,7 @@ Every move — record, bulk, handset, calling desk conversion — goes through `
 A new coded list is a structured `leads.*` key in `registry.ts` with a `Config` type entry, defaulted from `lead-labels.ts`. Store the code; resolve the label with `labelOf`.
 </Step>
 <Step title="Conversion stays in lead-conversion-service">
-If a new order path appears, call `convertLeadOnSecondOrder` from it. Count orders with `orderCountsSql`, never `status <> 'cancelled'`.
+If a new order path appears, call `convertLeadOnInvoicedOrder` from it. Count orders with `orderCountsSql`, never `status <> 'cancelled'`.
 </Step>
 </Steps>
 

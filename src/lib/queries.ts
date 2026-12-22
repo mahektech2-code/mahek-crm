@@ -40,6 +40,8 @@ import { NOTHING_RECORDED, type OrderProducts } from "./order-lines";
 import { orderProductsFor } from "./services/order-lines-service";
 import type { CallDetailView } from "./call-detail";
 import { getConfig } from "./config/store";
+import { invoicedOrderCountSql } from "./services/invoiced-orders";
+import { NEW_CUSTOMER_AT, REGULAR_CUSTOMER_AT, relationshipStageFor, type RelationshipStage } from "./relationship-stage";
 import { upcomingBirthdays, type UpcomingBirthday } from "./customer-contacts";
 
 /* ---------------------------------------------------------------------------
@@ -421,6 +423,10 @@ export type StoredNextStep = {
 };
 
 export type CustomerRow = typeof customers.$inferSelect & {
+  /** Distinct successful invoiced orders; null where the read did not ask. */
+  invoicedOrders?: number;
+  /** New / Regular Customer, derived from `invoicedOrders`. Null: none yet, a lead, or third-party. */
+  relationshipStage?: RelationshipStage | null;
   ownerName: string | null;
   salesAmName: string | null;
   salesManagerName: string | null;
@@ -522,6 +528,12 @@ export type CustomerListFilters = {
    * than one, validated by `accountTypeParam` before it ever reaches here.
    */
   thirdParty?: string;
+  /**
+   * THE RELATIONSHIP STAGE: "new" (1-2 invoiced orders), "regular" (3 or more),
+   * `,`-separated for both. Derived from the invoiced-order count, never stored
+   * (`lib/relationship-stage.ts`); direct customers only.
+   */
+  relationship?: string;
   /** "column:asc" or "column:desc" — see `resolveSort`. Absent sorts by name. */
   sort?: string;
   page?: number;
@@ -932,6 +944,19 @@ export function customerFiltersOnly(
     else if (picked.length > 1) where.push(sql`(${or(...picked)})`);
   }
 
+  if (filters.relationship) {
+    const picked = splitMulti(filters.relationship).flatMap((w) =>
+      w === "new"
+        ? [sql`(${invoicedOrderCountSql("customers.id")} between ${NEW_CUSTOMER_AT} and ${REGULAR_CUSTOMER_AT - 1})`]
+        : w === "regular"
+          ? [sql`(${invoicedOrderCountSql("customers.id")} >= ${REGULAR_CUSTOMER_AT})`]
+          : [],
+    );
+    if (picked.length) {
+      where.push(sql`(customers.kind = 'customer' and not customers.third_party and (${sql.join(picked, sql` or `)}))`);
+    }
+  }
+
   return where.length ? and(...where) : undefined;
 }
 
@@ -1215,6 +1240,9 @@ export async function listCustomersPage(
          where complaints.customer_id = customers.id
            and ${complaints.status} in ('open','in_progress','awaiting_customer')
       )`,
+      // How many distinct successful invoiced orders: the relationship stage is
+      // derived from it and stored nowhere (`lib/relationship-stage.ts`).
+      invoicedOrders: invoicedOrderCountSql("customers.id"),
       // `customers.id` spelled out for the reason the file already documents:
       // Drizzle renders the reference bare, and a bare `id` inside a correlated
       // subquery binds to the inner table and quietly matches everything.
@@ -1276,6 +1304,12 @@ export async function listCustomersPage(
       salesManagerName: r.salesManagerName,
       backOfficeAmName: r.backOfficeAmName,
       openComplaints: Number(r.openComplaints),
+      invoicedOrders: Number(r.invoicedOrders),
+      relationshipStage: relationshipStageFor({
+        kind: r.customer.kind,
+        thirdParty: r.customer.thirdParty,
+        invoicedOrders: Number(r.invoicedOrders),
+      }),
       deliveredOrders: Number(r.deliveredOrders),
       servedShops: Number(r.servedShops),
       nextStep: r.nextStep ?? null,

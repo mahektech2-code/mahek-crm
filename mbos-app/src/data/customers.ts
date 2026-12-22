@@ -105,6 +105,8 @@ export type Customer = {
    * have not started.
    */
   healthBand: HealthBandValue | null;
+  /** 'new' | 'regular' — the server derives it from invoiced orders; null where none yet. */
+  relationshipStage?: 'new' | 'regular' | null;
   healthComponents: string | null;
   lastOrderDate: string | null;
   lastVisitDate: string | null;

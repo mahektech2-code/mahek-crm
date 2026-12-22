@@ -76,6 +76,8 @@ import {
 import { orderCountsSql, orderDeliveredSql, orderValueSql, PURCHASE_STATUSES } from "../order-status";
 import { nextPullCursorAt } from "../mbos/pull-cursor";
 import { withoutResentLeads } from "./lead-tombstone-rules";
+import { invoicedOrderCountSql } from "./invoiced-orders";
+import { relationshipStageFor } from "../relationship-stage";
 /* §3.4 — a commitment is a day AND a size, in one place. */
 import { confirmedCommitmentSql } from "../lead-commitment";
 
@@ -1585,8 +1587,25 @@ async function customersForDevice(ids: string[]) {
    */
   const config = await getConfig();
   const day = await today();
+  /* THE RELATIONSHIP STAGE (New / Regular Customer), derived on the server from
+     the invoiced-order count so the phone and the web say the same word. It is
+     OPTIONAL on the wire: an older build has no column for it and drops it, and
+     null means no invoiced order yet, a lead, or a third-party shop. Added here
+     in JS like `healthBand`, so there is one answer and one place it is made. */
+  const counted = await db.execute<{ id: string; n: number }>(sql`
+    select c.id, ${invoicedOrderCountSql("c.id")} as n
+      from customers c
+     where c.id in ${sql`(${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`}
+       and c.kind = 'customer' and not c.third_party
+  `);
+  const invoicedBy = new Map(counted.map((c) => [c.id, Number(c.n)]));
   return rows.map((r) => ({
     ...r,
+    relationshipStage: relationshipStageFor({
+      kind: r.kind as string,
+      thirdParty: Boolean(r.thirdParty),
+      invoicedOrders: invoicedBy.get(r.id as string) ?? 0,
+    }),
     /* No buying cycle, score, band or automatic status for a third-party shop,
        whatever an older run stored. Only a person's own close is a status. */
     ...(r.thirdParty

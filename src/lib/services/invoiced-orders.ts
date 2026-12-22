@@ -1,0 +1,159 @@
+import "server-only";
+import { eq, sql, type SQL } from "drizzle-orm";
+import { customers } from "@/db/schema";
+import { APP_TIMEZONE } from "@/lib/business-date";
+import { orderCountsSql } from "@/lib/order-status";
+import type { db } from "@/db";
+
+type Reader = Pick<typeof db, "select">;
+
+/* ---------------------------------------------------------------------------
+ * A SUCCESSFUL INVOICED ORDER — the ONE definition, asked by every door that
+ * converts a lead and by the relationship stage (New / Regular Customer).
+ *
+ * An order counts once, however many bills it has, when ALL of these hold:
+ *
+ *   1. it is a sale the business agreed to (`orderCountsSql`): cancelled,
+ *      declined and still-pending orders are out;
+ *   2. it is INVOICED: at least one bill points at it (`bills.order_id`), and
+ *      that bill is not wholly cancelled out by credit notes;
+ *   3. it is not FULLY RETURNED: for an ERP order (`external_ref = ERP-<n>`),
+ *      every live line has had at least its whole quantity in cans received and
+ *      approved back (`erp_customer_returns`);
+ *   4. it is not a DUPLICATE of an earlier invoiced order — narrowly: same
+ *      customer, same Asia/Kolkata calendar day, same total, and a DIFFERENT
+ *      source (an app order and a sheet order for one sale, or an ERP order and
+ *      its sheet copy). Two orders from the same source for the same amount on
+ *      one day are two orders: a shop can honestly buy the same thing twice.
+ *      Matched one-to-one across sources (see `duplicateSql`).
+ *
+ * CREDIT NOTES are `payment_receipts` keyed `creditnote:<complaint>`, applied to
+ * a bill through `payments`. A bill is "wholly credited" when its confirmed
+ * credit-note lines add up to its whole amount; an order whose bills are ALL
+ * wholly credited is no longer invoiced. A part credit note leaves it counting.
+ *
+ * What it does NOT do: look at the customer. A third-party shop's orders are
+ * activity only (`third_party_activities`) and are never counted — that is the
+ * caller's check (`thirdParty` is read where the stage is derived), because it
+ * is a fact about the account and not about an order.
+ *
+ * Returns raw SQL over alias `o` (an `orders` row) — spelled out per the
+ * AGENTS.md rule that an interpolated column binds to the wrong table inside a
+ * correlated subquery.
+ * ------------------------------------------------------------------------- */
+
+function creditedBillSql(bill: string): SQL {
+  const b = sql.raw(bill);
+  return sql`(${b}.amount > 0 and coalesce((
+      select sum(cp.amount)
+        from payments cp
+        join payment_receipts cr on cr.id = cp.receipt_id
+       where cp.bill_id = ${b}.id
+         and cr.status = 'confirmed'
+         and coalesce(cr.idempotency_key, '') like 'creditnote:%'
+    ), 0) >= ${b}.amount)`;
+}
+
+/** Has at least one bill that credit notes have not wholly cancelled. */
+function invoicedSql(o: string): SQL {
+  const a = sql.raw(o);
+  return sql`exists (
+    select 1 from bills ib
+     where ib.order_id = ${a}.id
+       and not ${creditedBillSql("ib")}
+  )`;
+}
+
+/** An ERP order whose every live line has been returned in full. */
+function fullyReturnedSql(o: string): SQL {
+  const a = sql.raw(o);
+  return sql`(
+    ${a}.external_ref ~ '^ERP-[0-9]+$'
+    and exists (
+      select 1 from erp_orders eo
+       where eo.order_no::text = substring(${a}.external_ref from 5) and eo.status <> 'Cancel'
+    )
+    and not exists (
+      select 1 from erp_orders eo
+       where eo.order_no::text = substring(${a}.external_ref from 5)
+         and eo.status <> 'Cancel'
+         and eo.qty_cans > coalesce((
+           select sum(er.received_qty)
+             from erp_customer_returns er
+            where er.order_id = eo.id
+              and er.unit = 'Cans'
+              and er.status = 'open'
+              and er.received_qty is not null
+              and er.approved_at is not null
+         ), 0)
+    )
+  )`;
+}
+
+/** Counts, invoiced, not returned — everything but the duplicate rule, which is built on it. */
+function baseSql(o: string): SQL {
+  return sql`(${orderCountsSql(o)} and ${invoicedSql(o)} and not ${fullyReturnedSql(o)})`;
+}
+
+/** Same customer, same Kolkata day, same total. `x` is the other order. */
+function sameSaleSql(x: string, o: string): SQL {
+  const b = sql.raw(x);
+  const a = sql.raw(o);
+  return sql`(${b}.customer_id = ${a}.customer_id
+    and ${b}.total_amount = ${a}.total_amount
+    and (${b}.ordered_at at time zone ${APP_TIMEZONE})::date = (${a}.ordered_at at time zone ${APP_TIMEZONE})::date)`;
+}
+
+/**
+ * THE DUPLICATE RULE, matched one-to-one. Orders of one sale (see above) are
+ * ranked within their own source by id; the k-th order of one source is the same
+ * sale as the k-th of another, and of each such pair the source that sorts
+ * first by name is the one that counts. So an app order plus its sheet copy is
+ * one sale, an app order plus a sheet copy plus a SECOND genuine app order is
+ * two, and the answer never depends on which row happened to be written first.
+ */
+function duplicateSql(o: string): SQL {
+  const a = sql.raw(o);
+  return sql`exists (
+    select 1 from orders d
+     where d.source::text < ${a}.source::text
+       and ${sameSaleSql("d", o)}
+       and ${baseSql("d")}
+       and (select count(*) from orders xd
+             where xd.source = d.source and xd.id <= d.id and ${sameSaleSql("xd", o)} and ${baseSql("xd")})
+         = (select count(*) from orders xa
+             where xa.source = ${a}.source and xa.id <= ${a}.id and ${sameSaleSql("xa", o)} and ${baseSql("xa")})
+  )`;
+}
+
+/** The predicate: alias `o` is a successful invoiced distinct order. */
+export function invoicedOrderPredicate(o: string): SQL {
+  return sql`(${baseSql(o)} and not ${duplicateSql(o)})`;
+}
+
+/** A scalar subquery: how many such orders `customerIdExpr` (e.g. "customers.id") has. */
+export function invoicedOrderCountSql(customerIdExpr: string): SQL {
+  return sql`(select count(*)::int from orders io
+     where io.customer_id = ${sql.raw(customerIdExpr)}
+       and ${invoicedOrderPredicate("io")})`;
+}
+
+export async function countInvoicedOrders(reader: Reader, customerId: string): Promise<number> {
+  const [row] = await reader
+    .select({ n: invoicedOrderCountSql("customers.id") })
+    .from(customers)
+    .where(eq(customers.id, customerId));
+  return Number(row?.n ?? 0);
+}
+
+/** The first counting invoiced order's day (Kolkata), for dating a conversion. Null when none. */
+export async function firstInvoicedOrderDate(reader: Reader, customerId: string): Promise<string | null> {
+  const [row] = await reader
+    .select({
+      d: sql<string | null>`(select to_char(min(io.ordered_at at time zone ${APP_TIMEZONE}), 'YYYY-MM-DD')
+        from orders io where io.customer_id = customers.id and ${invoicedOrderPredicate("io")})`,
+    })
+    .from(customers)
+    .where(eq(customers.id, customerId));
+  return row?.d ?? null;
+}

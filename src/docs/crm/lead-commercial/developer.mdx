@@ -12,7 +12,7 @@ The commercial end is **reads over existing columns** plus a handful of actions.
 | Appointment reads | `src/lib/services/distributor-appointment-service.ts`, `lead-console-service.ts` | `appointmentCandidate`, `appointmentSteps`, `distributorSalesmen`; `appointmentQueue`, `prospectiveDistributors` |
 | Appointment writes | `src/lib/actions/distributor-appointment.ts` | `saveDistributorProfile`, `submitForManagementReview`, `agreeCommercialTerms`, `decideDistributorAppointment`, `sendBackForCorrection`, `recordDistributorAgreement`, `createDistributorSalesman` |
 | Route reason (pure) | `src/lib/engines/lead-gates.ts` | `approvalRouteReason`, `managementRouteReason`, `DISTRIBUTOR_CONDITIONS` |
-| Conversion | `src/lib/services/lead-conversion-service.ts` | `convertLeadOnSecondOrder`, `convertIfNowQualified` |
+| Conversion | `src/lib/services/lead-conversion-service.ts` | `convertLeadOnInvoicedOrder`, `convertIfNowQualified` |
 | Handset order | `src/lib/actions/mbos.ts` | The order handler — converts, does not refuse below negotiation |
 
 ## The commitment rule

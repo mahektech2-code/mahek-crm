@@ -203,6 +203,7 @@ import {
   orderLines,
   pendingOrders,
 } from "@/lib/services/order-approval-service";
+import { convertLeadsWithInvoicedOrders } from "@/lib/services/lead-conversion-service";
 import {
   customerTimeline,
   customerTimelineCounts,
@@ -4777,7 +4778,7 @@ describe("Who the Call Log puts in front of a telecaller", () => {
     setTestUser(priya);
   });
 
-  test("a lead becomes a customer when Accounts approve its first order, not when it is taken", async () => {
+  test("a lead becomes a customer when its first order is invoiced, not when it is taken or approved", async () => {
     /* One flow for every lead except a distributor: the first APPROVED order
        converts. Taking one is the customer saying yes; the business has not. */
     const lead = await makeCustomer(priya.id, {
@@ -4817,11 +4818,17 @@ describe("Who the Call Log puts in front of a telecaller", () => {
     assert.ok(approved.ok, JSON.stringify(approved));
     setTestUser(priya);
 
+    const [approvedOnly] = await db.select().from(customers).where(eq(customers.id, lead.id));
+    assert.equal(approvedOnly.kind, "lead", "an approved order is not yet an invoiced one");
+    /* The bill is the conversion: raise it and ask the one shared rule. */
+    await db.insert(bills).values({ id: id("bil"), customerId: lead.id, billNo: `B-${placed.id}`, orderId: placed.id, billDate: "2026-12-01", amount: 100000 });
+    await convertLeadsWithInvoicedOrders(db, { actorId: null, how: "journey: bill raised" });
+
     const [after] = await db
       .select()
       .from(customers)
       .where(eq(customers.id, lead.id));
-    assert.equal(after.kind, "customer", "the first approved order is the conversion");
+    assert.equal(after.kind, "customer", "the first invoiced order is the conversion");
     assert.equal(
       after.salesAmId,
       priya.id,

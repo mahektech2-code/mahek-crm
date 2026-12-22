@@ -6,6 +6,7 @@ import type { OrderRow } from "@/lib/services/order-journey-service";
 import * as React from "react";
 import { placeLine } from "@/lib/place-tree";
 import { accountTypeLabel } from "@/lib/account-types";
+import { RELATIONSHIP_STAGE_LABEL, type RelationshipStage } from "@/lib/relationship-stage";
 import type { PlaceNames } from "@/lib/place-filters";
 import { seatLabel, type AmRole } from "@/lib/seat-labels";
 import { categoryLabel } from "@/lib/complaint-labels";
@@ -325,6 +326,9 @@ export function RecordScreen({
     dealerCode: string | null;
     /** A shop we deliver to, billed by its distributor. */
     thirdParty: boolean;
+    /** New / Regular Customer — derived from invoiced orders, separate from status and lead stage. */
+    relationshipStage: RelationshipStage | null;
+    invoicedOrders: number;
     doNotContact: boolean;
     whatsappDnd: boolean;
     whatsappDndReason: string | null;
@@ -614,6 +618,14 @@ export function RecordScreen({
             <Badge tone={customer.thirdParty ? "warn" : customer.kind === "lead" ? "brand" : "neutral"}>
               {typeLabel}
             </Badge>
+            {customer.relationshipStage ? (
+              <Badge
+                tone={customer.relationshipStage === "regular" ? "brand" : "neutral"}
+                title={`${customer.invoicedOrders} distinct successful invoiced order${customer.invoicedOrders === 1 ? "" : "s"}`}
+              >
+                {RELATIONSHIP_STAGE_LABEL[customer.relationshipStage]}
+              </Badge>
+            ) : null}
             {customer.doNotContact ? <Badge tone="danger">Do not contact</Badge> : null}
             {birthdays.length ? (
               <button

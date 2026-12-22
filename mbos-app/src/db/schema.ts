@@ -2327,6 +2327,11 @@ export const MIGRATIONS: string[][] = [
   /* Whether the office says this person may verify the lead. Null is "the
      office has not said", and the phone falls back to the person's level. */
   [`ALTER TABLE leads ADD COLUMN canVerify INTEGER;`],
+
+  /* The relationship stage (New / Regular Customer), derived by the server from
+     the customer's invoiced orders and sent beside `healthBand`. Optional: null
+     is no invoiced order yet, a lead, or a third-party shop. */
+  [`ALTER TABLE customers ADD COLUMN relationshipStage TEXT;`],
 ];
 
 /**

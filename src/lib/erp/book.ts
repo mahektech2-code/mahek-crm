@@ -300,15 +300,14 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
   }
 
   /*
-   * AND IT MAY BE THE ORDER THAT MAKES THEM A CUSTOMER — the rule every other
-   * order path already asks (`lead-conversion-service.ts`: the CRM's save, the
-   * handset's order, Accounts' approval). The ERP was the one that did not, so
-   * a party created at the order desk (ERP → Customers writes a lead) stayed a
+   * AND IT MAY BE THE INVOICE THAT MAKES THEM A CUSTOMER — the rule every other
+   * path asks (`lead-conversion-service.ts`: the CRM's save, the handset's order,
+   * Accounts' approval, the sheet projection). The bill is written just above,
+   * so this is where an ERP order becomes invoiced. A party created at the order desk (ERP → Customers writes a lead) stayed a
    * lead through every order it ever placed: prospected by the Call Log,
    * credited to its owner rather than a salesperson, and missing from every
-   * conversion figure. The rule is the second order, counted from orders that
-   * count, with this one excluded by id; a cancelled or declined order is not
-   * one, so it is not asked.
+   * conversion figure. The rule is `meetsConversionRule` (invoiced orders); a
+   * cancelled or declined order is not one, so it is not asked.
    *
    * Asked after the book is written, so the recomputes that follow already
    * read the new `kind`. A failure is swallowed for the reason Accounts'
@@ -317,7 +316,7 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
    */
   if (orderId && status !== "cancelled" && status !== "declined") {
     try {
-      await convertIfNowQualified(db, head.billing, head.orderDate, head.createdById, "erp_order", orderId);
+      await convertIfNowQualified(db, head.billing, head.orderDate, head.createdById, "erp_order");
     } catch {
       /* A promotion that did not happen shows on the customer record and on the next order. */
     }

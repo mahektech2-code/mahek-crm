@@ -48,7 +48,7 @@ import { money, shortDate } from "../format";
 import { CRM_EVENT, callTimelineSummary, writeTimelineEvents } from "../timeline";
 import {
   conversionColumns,
-  hasOrderedBefore,
+  meetsConversionRule,
   recordConversion,
 } from "./lead-conversion-service";
 import {
@@ -2032,21 +2032,15 @@ export async function saveInteraction(
         set.lastOrderDate = orderedOn;
       }
 
-      // A lead becomes a customer on its SECOND order, which is the client's
-      // own correction of the rule this used to apply. A first order from a
-      // shop that has just finished a trial is a few cans to try in their own
-      // booth; it is the end of the trial rather than the start of a
-      // relationship, and it routinely does not repeat.
-      //
-      // The order just written is excluded from the count by id, so the
-      // question is strictly "have they ordered before" — and what counts as
-      // an order is `lib/order-status.ts`, so an order accounts declined can
-      // never promote anybody.
+      // A lead becomes a customer on its first INVOICED order. The order just
+      // written has no bill, so this only converts a lead that already has the
+      // invoices the rule wants (`meetsConversionRule`, the one count every door
+      // shares); otherwise it converts when its first bill lands.
       //
       // The person who found them becomes the sales account manager. Back
       // office is deliberately left unassigned: who handles the dispatch and
       // billing is a decision, not something to guess at.
-      if (customer.kind === "lead" && (await hasOrderedBefore(tx, customer.id, orderId))) {
+      if (customer.kind === "lead" && (await meetsConversionRule(tx, customer.id))) {
         /*
          * Through `lead-conversion-service`, which is the ONE definition of
          * what happens when a lead orders. MBOS converts on its own order path

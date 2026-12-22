@@ -46,6 +46,8 @@ import { TIMELINE_PAGE } from "@/lib/timeline-kinds";
 import { addDays, calendarDate } from "@/lib/business-date";
 import { RecordScreen } from "./record-screen";
 import { customerOrderThreads } from "@/lib/services/order-journey-service";
+import { countInvoicedOrders } from "@/lib/services/invoiced-orders";
+import { relationshipStageFor } from "@/lib/relationship-stage";
 import { listCustomerContacts } from "@/lib/services/customer-contact-service";
 
 export async function generateMetadata({
@@ -68,6 +70,10 @@ export default async function CustomerRecordPage({
 
   const customer = await getCustomer(id);
   if (!customer) notFound();
+
+  /* New / Regular Customer, derived from the invoiced-order count — not stored. */
+  const invoicedOrders = customer.thirdParty ? 0 : await countInvoicedOrders(db, id);
+  const relationshipStage = relationshipStageFor({ kind: customer.kind, thirdParty: customer.thirdParty, invoicedOrders });
 
   /*
    * A record this person may not read is ABSENT to them, never a crash.
@@ -300,6 +306,8 @@ export default async function CustomerRecordPage({
         territoryRegion: customer.territoryRegion,
         dealerCode: customer.dealerCode,
         thirdParty: customer.thirdParty,
+        relationshipStage,
+        invoicedOrders,
         doNotContact: customer.doNotContact,
         whatsappDnd: customer.whatsappDnd,
         whatsappDndReason: customer.whatsappDndReason,

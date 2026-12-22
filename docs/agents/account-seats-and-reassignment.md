@@ -214,12 +214,12 @@ salesperson's name still on the screen because that is a different column.
 After `am_decided_at` the sales seat is read exactly as it stands.
 
 **AN ACCOUNT HAS A FIFTH SEAT, and it is the answer to §Q.** The brief asks
-for the account to become a customer on the second order and for the
+for the account to become a customer on an order and for the
 relationship to pass to a customer manager in the same breath. That is a
 sentence about what the account IS and a sentence about who RUNS it, joined by
 an "and" that hides the fact they are independent. `kind` answers the first and
-flips on the SECOND order — `lead-conversion-service.ts` has the whole argument,
-and it is settled. `relationship_owner_id` answers the second, and nothing
+flips on the first INVOICED order — `lead-conversion-service.ts` has the whole
+argument. `relationship_owner_id` answers the second, and nothing
 derives one from the other.
 
 **It moves SIGHT, and deliberately not a rupee.** It is read by `scopedToUsers`

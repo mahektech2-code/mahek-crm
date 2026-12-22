@@ -13,6 +13,7 @@ import {
 } from "@/lib/queries";
 import { customerStatusLabel } from "@/lib/format";
 import { accountTypeParam } from "@/lib/account-types";
+import { relationshipParam } from "@/lib/relationship-stage";
 import { placeFilterParams } from "@/lib/place-filters";
 import { CustomersScreen } from "@/components/customers/customers-screen";
 
@@ -64,6 +65,7 @@ export default async function CustomersPage({
         // into a clause that matches nothing, and an empty list reads as a
         // lost book.
         thirdParty: accountTypeParam(one("party")),
+        relationship: relationshipParam(one("rel")),
         sort: one("sort"),
         page: Number(one("page") ?? 1) || 1,
         perPage: [25, 50, 100].includes(perPage) ? perPage : 25,
@@ -116,6 +118,7 @@ export default async function CustomersPage({
         // The validated codes straight through — `,`-separated for more than
         // one. The screen turns codes back into the control's own words.
         accountType: accountTypeParam(one("party")) ?? "",
+        relationship: relationshipParam(one("rel")) ?? "",
         sort: one("sort") ?? "",
         perPage: [25, 50, 100].includes(perPage) ? perPage : 25,
       }}
@@ -157,6 +160,7 @@ export default async function CustomersPage({
         route: c.route,
         deactivationRequested: c.deactivationRequested,
         thirdParty: c.thirdParty,
+        relationshipStage: c.relationshipStage ?? null,
         deliveredOrders: c.deliveredOrders,
         servedShops: c.servedShops,
         nextStep: c.nextStep,

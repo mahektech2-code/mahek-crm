@@ -323,12 +323,10 @@ export async function approveOrder(orderId: string): Promise<Result> {
   /*
    * And it may be the order that makes them a customer.
    *
-   * A lead becomes one on its SECOND order, and what counts as an order is an
-   * APPROVED one — so the save path can ask "has this account ordered before"
-   * and be told no, purely because the first order was still sitting with
-   * accounts. Nothing looked again when it was approved, and the shop stayed a
-   * lead until a third order, on a book where the calling queue and the owner's
-   * funnel both read `kind`.
+   * A lead becomes one on its first INVOICED order, so approval alone converts
+   * nobody. This asks the one shared rule (`meetsConversionRule`) in case the
+   * order already has its bill (a sheet order, say) and the shop is only now
+   * verified and approved; a lead whose bill lands later converts then.
    *
    * Outside the transaction above deliberately: this is a consequence of the
    * approval rather than part of it, and a failure here must not roll back a
@@ -342,7 +340,6 @@ export async function approveOrder(orderId: string): Promise<Result> {
       calendarDate(order.orderedAt ?? new Date()),
       ctx.user.id,
       "order_approved",
-      order.id,
     );
   } catch {
     /* Reported nowhere on purpose: accounts approved an order and that is what

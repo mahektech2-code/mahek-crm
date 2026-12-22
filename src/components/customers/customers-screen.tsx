@@ -89,6 +89,7 @@ import {
   accountTypeLabel,
 } from "@/lib/account-types";
 import { UNASSIGNED_FILTER_VALUE } from "@/lib/am-filters";
+import { RELATIONSHIP_STAGE_LABEL, type RelationshipStage } from "@/lib/relationship-stage";
 import { bookUnchangedNote } from "@/lib/seat-effects";
 
 /* The Add customer form carries its own validation (zod, a third of this
@@ -155,6 +156,8 @@ export type Row = {
   deactivationRequested: boolean;
   /** A shop we deliver to, served through a distributor. Never prospected. */
   thirdParty: boolean;
+  /** New / Regular Customer — derived from invoiced orders, never stored. */
+  relationshipStage?: RelationshipStage | null;
   /** Orders whose goods came here on somebody else's bill — the evidence. */
   deliveredOrders: number;
   /** Third-party customers billed through this account. */
@@ -298,6 +301,8 @@ export function CustomersScreen({
     places: PlaceFilterValues;
     /** The type filter's own word, or empty for all of them. */
     accountType: string;
+    /** New / Regular Customer, `,`-separated, or empty. */
+    relationship: string;
     /** "column:asc"/"column:desc", or empty — see lib/sort-param.ts. */
     sort: string;
     perPage: number;
@@ -366,6 +371,11 @@ export function CustomersScreen({
   const backOfficeAm = filters.backOfficeAm || "";
   const places = filters.places;
   const accountTypeFilter = filters.accountType || "";
+  const relationshipFilter = filters.relationship || "";
+  const relationshipOptions = [
+    { value: "new", label: RELATIONSHIP_STAGE_LABEL.new },
+    { value: "regular", label: RELATIONSHIP_STAGE_LABEL.regular },
+  ];
   const perPage = filters.perPage;
   const { page, pageCount, total, bookTotal } = pageInfo;
   const query = filters.query;
@@ -522,6 +532,12 @@ export function CustomersScreen({
           clear: () => navigate({ party: undefined }),
         }
       : null,
+    relationshipFilter
+      ? {
+          label: `Stage: ${describeMulti(relationshipFilter, relationshipOptions)}`,
+          clear: () => navigate({ rel: undefined }),
+        }
+      : null,
     ...PLACE_FILTER_KINDS.map((kind) =>
       places[kind]
         ? {
@@ -548,6 +564,7 @@ export function CustomersScreen({
       salesmanager: undefined,
       backoffice: undefined,
       party: undefined,
+      rel: undefined,
       state: undefined,
       district: undefined,
       city: undefined,
@@ -638,6 +655,9 @@ export function CustomersScreen({
           : null,
         accountTypeFilter
           ? `Type: ${describeMulti(accountTypeFilter, accountTypeOptions)}`
+          : null,
+        relationshipFilter
+          ? `Stage: ${describeMulti(relationshipFilter, relationshipOptions)}`
           : null,
         ...PLACE_FILTER_KINDS.map((kind) =>
           places[kind]
@@ -856,6 +876,15 @@ export function CustomersScreen({
             selected={asList(accountTypeFilter)}
             onChange={(next) => navigate({ party: next.join(",") || undefined })}
             title="A direct customer bills with us. A third-party customer is a shop we deliver to and a distributor bills."
+          />
+          <MultiSelect
+            className="w-full"
+            label="Relationship"
+            placeholder="All stages"
+            options={relationshipOptions}
+            selected={asList(relationshipFilter)}
+            onChange={(next) => navigate({ rel: next.join(",") || undefined })}
+            title="New Customer: 1 or 2 invoiced orders. Regular Customer: 3 or more distinct invoiced orders. Separate from the status (Active, At Risk, Inactive)."
           />
           {/*
             Two filters, because an account has two managers and "owner" was
@@ -1110,6 +1139,13 @@ export function CustomersScreen({
                     >
                       {accountType(r)}
                     </Badge>
+                    {r.relationshipStage ? (
+                      <span className="ml-1.5">
+                        <Badge tone={r.relationshipStage === "regular" ? "brand" : "neutral"} title="Counted from distinct successful invoiced orders">
+                          {RELATIONSHIP_STAGE_LABEL[r.relationshipStage]}
+                        </Badge>
+                      </span>
+                    ) : null}
                     {/* The evidence, beside the answer it justifies rather than
                         in another column: a name is a guess, "14 deliveries" is
                         a fact. Shown whether or not anybody has marked it. */}

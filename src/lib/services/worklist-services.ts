@@ -2612,7 +2612,7 @@ export async function setTarget(
    * Refused rather than silently dropped, and the message says what the way
    * forward is: both of these become direct customers by BUYING, and neither
    * is moved by anything on this screen. A lead's `kind` flips on its first
-   * order (`promotesToCustomerAt`), and a third-party shop that starts buying
+   * invoiced order (`meetsConversionRule`), and a third-party shop that starts buying
    * from us has its mark lifted by a person — at which point it arrives on
    * this list carrying the default like any other customer.
    */

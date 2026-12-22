@@ -18,11 +18,12 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, customers, leadTrashEvents, mbosDeletions, orders, sheetOrderRows, sheetSyncRuns, users } from "@/db/schema";
+import { appAccess, bills, customers, leadTrashEvents, mbosDeletions, orders, sheetOrderRows, sheetSyncRuns, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { projectCustomers } from "@/lib/services/sheet-projection-service";
 import { trashLeadTwins } from "@/lib/services/lead-twin-service";
+import { convertLeadsWithInvoicedOrders } from "@/lib/services/lead-conversion-service";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 
@@ -102,11 +103,21 @@ test("the sheet converts the lead the field raised instead of writing a twin bes
 
   const all = await db.select().from(customers);
   assert.equal(all.length, 1);
+  /* ADOPTED, NOT CONVERTED: a row on the order sheet is not an invoice. The lead is
+     linked to the party and converts when a bill for one of its orders lands. */
+  const adopted = await row$(leadId);
+  assert.equal(adopted.kind, "lead");
+  assert.equal(adopted.externalCode, "SHEET:SHREE PAINTS");
+  assert.equal(adopted.creditDays, 45);
+  /* The manager's verification gate still applies to every door, the sheet included. */
+  await db.update(customers).set({ leadVerifiedAt: new Date() }).where(eq(customers.id, leadId));
+  const orderId = id("ord");
+  await db.insert(orders).values({ id: orderId, customerId: leadId, status: "dispatched", totalAmount: 100000, orderedAt: new Date(), source: "external" } as never);
+  await db.insert(bills).values({ id: id("bil"), customerId: leadId, billNo: "B-twin-1", orderId, billDate: "2026-07-01", amount: 100000 });
+  await convertLeadsWithInvoicedOrders(db, { actorId: manager.id, how: "test: bill landed" });
   const lead = await row$(leadId);
   assert.equal(lead.kind, "customer");
-  assert.equal(lead.externalCode, "SHEET:SHREE PAINTS");
   assert.equal(lead.leadStage, "won");
-  assert.equal(lead.creditDays, 45);
 
   // And the next pass finds it by its code, like any other sheet customer.
   const again = await projectCustomers({ assignToUserId: manager.id });
