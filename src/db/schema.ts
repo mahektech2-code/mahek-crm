@@ -2568,6 +2568,15 @@ export const customers = pgTable(
     deletedById: text("deleted_by_id"),
     deletedByName: text("deleted_by_name"),
     deletedReason: text("deleted_reason"),
+    /**
+     * MERGED INTO another customer (requirements 19). Set means this row is the
+     * LOSING half of an Admin merge: it is hidden exactly like a trashed lead
+     * (`deleted_at` is set in the same write) but is never in the trash and
+     * never restorable — the survivor holds everything, and `customer_aliases`
+     * keeps the old id resolving. The row itself is never deleted.
+     */
+    mergedIntoId: text("merged_into_id"),
+    mergedAt: timestamp("merged_at", { withTimezone: true }),
 
     /* ------------------------------------------------------------------
      * MBOS — field sales.
@@ -6884,6 +6893,67 @@ export const customerStatusRequests = pgTable(
       .on(t.customerId, t.kind)
       .where(sql`status = 'pending'`),
   ],
+);
+
+/**
+ * ADMIN MERGE OF TWO CUSTOMER RECORDS (requirements 19), and the ids it keeps alive.
+ *
+ * `customer_merges` is the record of one merge: who, why, which id survived,
+ * what the losing row looked like (`before_snapshot` — enough to undo it by
+ * hand), what moved from which table, and which rows could NOT move because
+ * the survivor already had one (`clashes`). `customer_aliases` is the lookup
+ * that keeps an old id resolving — the record route, the handset's pushes and
+ * the sheet projection all ask it — and one old id can only point at one
+ * survivor.
+ */
+export const customerMerges = pgTable(
+  "customer_merges",
+  {
+    id: text("id").primaryKey(),
+    survivorId: text("survivor_id")
+      .notNull()
+      .references(() => customers.id),
+    loserId: text("loser_id")
+      .notNull()
+      .references(() => customers.id),
+    reason: text("reason").notNull(),
+    mergedById: text("merged_by_id").references(() => users.id),
+    mergedAt: timestamp("merged_at", { withTimezone: true }).notNull().defaultNow(),
+    /** `direct` or `third_party` — what the Admin chose where the two disagreed. */
+    classificationChoice: text("classification_choice"),
+    /** The whole losing row as it was, and the survivor's, before anything moved. */
+    beforeSnapshot: jsonb("before_snapshot").$type<Record<string, unknown>>().notNull(),
+    survivorSnapshot: jsonb("survivor_snapshot").$type<Record<string, unknown>>().notNull(),
+    /** `{ "<table>.<column>": rowsMoved }` */
+    moved: jsonb("moved").$type<Record<string, number>>().notNull().default({}),
+    /** Rows left on the losing record because the survivor already held one, by table. */
+    clashes: jsonb("clashes").$type<Record<string, number>>().notNull().default({}),
+    /** Outstanding and billed paise of each side before, and the survivor after. */
+    totals: jsonb("totals").$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    index("customer_merges_survivor_idx").on(t.survivorId),
+    uniqueIndex("customer_merges_loser_key").on(t.loserId),
+  ],
+);
+
+export const customerAliases = pgTable(
+  "customer_aliases",
+  {
+    oldId: text("old_id")
+      .primaryKey()
+      .references(() => customers.id),
+    survivorId: text("survivor_id")
+      .notNull()
+      .references(() => customers.id),
+    mergeId: text("merge_id")
+      .notNull()
+      .references(() => customerMerges.id),
+    mergedById: text("merged_by_id").references(() => users.id),
+    mergedAt: timestamp("merged_at", { withTimezone: true }).notNull().defaultNow(),
+    reason: text("reason").notNull(),
+  },
+  (t) => [index("customer_aliases_survivor_idx").on(t.survivorId)],
 );
 
 /**

@@ -1,5 +1,6 @@
 import { priceListDoorCanManage } from "@/lib/price-list-door";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { resolveCustomerId } from "@/lib/services/customer-alias-service";
 import { customerRecordDetail } from "@/lib/services/customer-record-service";
 import { orderCountsSql } from "@/lib/order-status";
 import { and, eq, sql } from "drizzle-orm";
@@ -68,6 +69,10 @@ export default async function CustomerRecordPage({
 }) {
   const { id } = await params;
   const user = await requireUser();
+
+  /* An id merged into another customer opens the survivor, wherever it was bookmarked. */
+  const survivor = await resolveCustomerId(id);
+  if (survivor !== id) redirect(`/crm/customers/${survivor}`);
 
   const customer = await getCustomer(id);
   if (!customer) notFound();
@@ -342,6 +347,7 @@ export default async function CustomerRecordPage({
       // The same question the action asks, so a drawn control and a permitted
       // action cannot disagree. The action checks again regardless.
       canClassify={await canFor(user, "customer.classify")}
+      isAdmin={user.role === "admin"}
       canReassign={await canFor(user, "customer.reassign")}
       // A different question, and a more generous answer: the sales manager
       // seat drives no queue, no scope and no target, so a manager may set it

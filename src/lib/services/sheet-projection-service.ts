@@ -268,6 +268,7 @@ export async function projectCustomers(
           creditDays: customers.creditDays,
           ownerId: customers.ownerId,
           salesAmId: customers.salesAmId,
+          mergedIntoId: customers.mergedIntoId,
         })
         .from(customers)
         .where(inArray(customers.externalCode, codes))
@@ -353,6 +354,12 @@ export async function projectCustomers(
 
   for (const party of parties) {
     const known = byCode.get(partyKey(party.name));
+    /* A party whose customer was MERGED into another keeps its external code on
+       the losing row, so the sheet still finds it and must leave it alone: it is
+       neither updated (the survivor holds the account) nor created again (the
+       code is taken). Its orders and bills reach the survivor through the
+       alias, below. */
+    if (known?.mergedIntoId) continue;
 
     // This source carries no phone number at all. A new record therefore gets
     // none, and an existing one keeps whatever a person has since typed. The
@@ -579,11 +586,12 @@ export async function projectOrders(
   ].filter(Boolean) as string[];
   const known = codes.length
     ? await db
-        .select({ id: customers.id, externalCode: customers.externalCode })
+        .select({ id: customers.id, externalCode: customers.externalCode, mergedIntoId: customers.mergedIntoId })
         .from(customers)
         .where(inArray(customers.externalCode, codes))
     : [];
-  const customerByCode = new Map(known.map((c) => [c.externalCode!, c.id]));
+  /* A merged customer's code resolves to the SURVIVOR: its orders land there. */
+  const customerByCode = new Map(known.map((c) => [c.externalCode!, c.mergedIntoId ?? c.id]));
 
   const refs = [...grouped.keys()].map((n) => `SHEET-${n}`);
   const existing = refs.length
@@ -1309,11 +1317,11 @@ export async function projectBills(
   ];
   const known = names.length
     ? await db
-        .select({ id: customers.id, externalCode: customers.externalCode })
+        .select({ id: customers.id, externalCode: customers.externalCode, mergedIntoId: customers.mergedIntoId })
         .from(customers)
         .where(inArray(customers.externalCode, names.map(partyKey)))
     : [];
-  const customerByKey = new Map(known.map((c) => [c.externalCode!, c.id]));
+  const customerByKey = new Map(known.map((c) => [c.externalCode!, c.mergedIntoId ?? c.id]));
   const thirdParty = await thirdPartyShopIds();
 
   // Which orders exist, so a bill is never attached to a customer the order

@@ -369,6 +369,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/top-and-focus-customers.md` | top_customer_reports, focus_customers |
 | `docs/agents/customer-types-third-party.md` | third_party, customer_distributors, account types, Add customer, bypass convert, customer code |
 | `docs/agents/customer-status-lost-dead.md` | customer status lost/dead/deactivated, status requests, Lost Review, payment-only queue |
+| `docs/agents/customer-merge.md` | Admin merge of two customer records, the reference registry, aliases, clash rules |
 | `docs/agents/buying-predictability.md` | Predictable/Variable/Unpredictable label, its engine, cache and config |
 | `docs/agents/lead-ladder-and-gates.md` | lead_stage, gates, overrides, nurture, distributor approval |
 | `docs/agents/call-log-and-next-step.md` | buildQueue, cycles, quiet windows, next-step engine |

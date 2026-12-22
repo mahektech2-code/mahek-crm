@@ -51,6 +51,7 @@ const files = [
   // Customer Lost / Dead (13.3, 13.5, 13.6).
   "src/lib/customer-lost-dead.test.ts",
   "src/lib/classification-permission.test.ts",
+  "src/lib/customer-merge.test.ts",
   "src/lib/mbos-lead-handlers.test.ts",
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",

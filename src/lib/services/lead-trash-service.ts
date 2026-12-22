@@ -89,6 +89,8 @@ export async function trashLeads(
   for (const c of rows) {
     if (c.kind !== "lead") {
       failed.push({ id: c.id, name: c.name, why: "is a customer we have billed — deactivate it instead" });
+    } else if (c.mergedIntoId) {
+      failed.push({ id: c.id, name: c.name, why: "was merged into another customer" });
     } else if (c.deletedAt) {
       failed.push({ id: c.id, name: c.name, why: "is already in the trash" });
     } else {
@@ -162,6 +164,11 @@ export async function restoreLeads(input: { ids: string[] }): Promise<Result<{ r
   if (ids.length > TRASH_BATCH_LIMIT) return err(`Restore at most ${TRASH_BATCH_LIMIT} leads at a time.`, "validation");
 
   const rows = await db.select().from(customers).where(inArray(customers.id, ids));
+  /* A record merged into another customer is not in the trash: it was joined to
+     the survivor and restoring it would make two live records of one customer. */
+  if (rows.some((r) => r.mergedIntoId)) {
+    return err("That record was merged into another customer and cannot be restored.", "conflict");
+  }
   const inTrash = rows.filter((r) => r.deletedAt);
   if (inTrash.length !== ids.length) {
     return err("One of those is no longer in the trash. Refresh and try again.", "conflict");
@@ -283,7 +290,7 @@ export async function listTrash(f: TrashFilters): Promise<{
   const to = date(f.to);
 
   const where = sql`
-    c.deleted_at is not null
+    c.deleted_at is not null and c.merged_into_id is null
     ${q
       ? sql`and (c.name ilike ${like} or c.contact_person ilike ${like} or c.city ilike ${like}
                  or c.deleted_reason ilike ${like}
@@ -306,7 +313,7 @@ export async function listTrash(f: TrashFilters): Promise<{
     db.execute<{ n: number }>(sql`select count(*)::int as n from customers c where ${where}`),
     db.execute<{ id: string; name: string; count: number }>(sql`
       select c.deleted_by_id as id, max(c.deleted_by_name) as name, count(*)::int as count
-        from customers c where c.deleted_at is not null and c.deleted_by_id is not null
+        from customers c where c.deleted_at is not null and c.merged_into_id is null and c.deleted_by_id is not null
        group by c.deleted_by_id order by 3 desc
     `),
   ]);

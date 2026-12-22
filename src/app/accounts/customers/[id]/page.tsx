@@ -1,4 +1,5 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { resolveCustomerId } from "@/lib/services/customer-alias-service";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { erpCustomerProfiles, places, sheetPartyRows } from "@/db/schema";
@@ -33,6 +34,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await requireUser();
+  const survivor = await resolveCustomerId(id);
+  if (survivor !== id) redirect(`/accounts/customers/${survivor}`);
   const customer = await getCustomer(id);
   if (!customer) notFound();
   try {

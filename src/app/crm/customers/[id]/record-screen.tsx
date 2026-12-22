@@ -164,6 +164,7 @@ export function RecordScreen({
   deliveryAddresses,
   distributorSuggestions,
   canClassify,
+  isAdmin,
   canReassign,
   canAssignSalesManager,
   canHandOver,
@@ -223,6 +224,8 @@ export function RecordScreen({
   distributorSuggestions: Array<{ id: string; name: string; orders: number }>;
   /** `customer.classify` — converting, and editing an arrangement. */
   canClassify: boolean;
+  /** An Admin may open the merge screen from here; the server checks it again. */
+  isAdmin: boolean;
   /**
    * `customer.reassign` — moving the sales and back office seats. Accounts'
    * and admin's, deliberately: whose book an account is in decides whose
@@ -734,6 +737,15 @@ export function RecordScreen({
             not bill with us is a contradiction — the menu is absent rather
             than drawn and refused.
           */}
+          {isAdmin ? (
+            <Link
+              href={`/crm/customers/merge?a=${customer.id}`}
+              className="inline-flex h-9 items-center rounded-[6px] border border-divider px-3.5 text-sm font-medium text-body no-underline hover:bg-canvas"
+              title="Admin only: join this record with another record of the same customer."
+            >
+              Merge duplicate
+            </Link>
+          ) : null}
           {canClassify && (customer.thirdParty || customer.kind === "lead" || customer.kind === "customer") ? (
             <RowMenu
               items={

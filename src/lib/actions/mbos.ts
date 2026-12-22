@@ -1,6 +1,7 @@
 import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
+import { followAliases } from "@/lib/services/customer-alias-service";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { holidayAppliesSql } from "@/lib/holiday-sql";
@@ -509,8 +510,12 @@ export async function ingestSyncBatch(
       continue;
     }
 
+    /* A phone synced before a customer merge still names the losing id. The
+       handlers see the survivor; the receipt and the queue keep what was sent. */
+    const live = await followAliases(item);
+
     /* 2 — dependencies. Named but absent is `retry`, not `accepted`. */
-    const missing = await missingDependencies(item, acceptedHere, refusedHere);
+    const missing = await missingDependencies(live, acceptedHere, refusedHere);
     if (missing.blocked) {
       const refusal: SyncResult = {
         queueId: item.queueId,
@@ -539,7 +544,7 @@ export async function ingestSyncBatch(
     /* 3 — the write itself. */
     let handled: Handled;
     try {
-      handled = await handleItem(principal, item);
+      handled = await handleItem(principal, live);
     } catch (e) {
       // An unexpected failure is a RETRY, not a rejection. A rejection tells
       // the salesman their order was refused; a database that hiccuped has not
@@ -561,7 +566,7 @@ export async function ingestSyncBatch(
 
     if (result.status === "accepted") {
       acceptedHere.add(item.entityId);
-      const customerId = customerIdOf(item);
+      const customerId = customerIdOf(live);
       if (customerId) touchedCustomers.add(customerId);
       const moneyDay = moneyDayOf(item);
       if (moneyDay) moneyDays.add(moneyDay);
