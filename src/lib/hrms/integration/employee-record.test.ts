@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, attachments, auditLog, employeeReporting, employees, hrmsAddressChanges, hrmsEmployeeDocuments, hrmsIdReveals, hrmsUserPowers, notifications, users } from "@/db/schema";
+import { appAccess, attachments, auditLog, employeeReporting, employees, hrmsAddressChanges, hrmsEmployeeDocuments, hrmsFamilyMembers, hrmsIdReveals, hrmsUserPowers, notifications, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { hrmsContext } from "@/lib/hrms/access";
 import { hrmsScreenModule } from "@/lib/hrms/screens";
@@ -111,6 +111,20 @@ describe("who sees the record", () => {
     assert.equal(rec!.employee.bankName, null);
     assert.equal(rec!.employee.aadhaarMasked, "•••• •••• 4821");
     assert.deepEqual(rec!.reveals, []);
+  });
+
+  test("a manager does not see family, nominee, UAN or ESIC number; HR does", async () => {
+    await db.update(employees).set({ uanNo: "100200300400", esicNo: "3100012345", nomineeName: "Sunita Patil", nomineeRelation: "Spouse" }).where(eq(employees.id, ramesh.id));
+    await db.insert(hrmsFamilyMembers).values({ id: id("hfam"), employeeId: ramesh.id, name: "Sunita Patil", relation: "Spouse" } as typeof hrmsFamilyMembers.$inferInsert);
+    const team = await employeeRecord(await as(bossUser), ramesh.id, "team");
+    assert.deepEqual(team!.family, []);
+    assert.equal(team!.employee.uan, null);
+    assert.equal(team!.employee.esicNo, null);
+    assert.equal(team!.employee.nominee, null);
+    const hr = await employeeRecord(await as(hrUser), ramesh.id, "hr");
+    assert.equal(hr!.family.length, 1);
+    assert.equal(hr!.employee.uan, "100200300400");
+    assert.equal(hr!.employee.nominee?.name, "Sunita Patil");
   });
 });
 
@@ -239,5 +253,23 @@ describe("the reminder", () => {
     const history = await employeeRecord(hr, ramesh.id, "hr");
     assert.ok(history!.history.some((h) => h.action === "hrms.record.reminder"));
     assert.ok(history!.history.some((h) => h.action === "hrms.record.reveal"));
+  });
+});
+
+describe("opening a joining document", () => {
+  test("is HR's only and is written to the audit log with who, which document and whose record", async () => {
+    const { GET } = await import("@/app/hrms/employee/[id]/document/[kind]/route");
+    const call = (kind: string) => GET(new Request("http://x/doc"), { params: Promise.resolve({ id: ramesh.id, kind }) });
+    await as(bossUser);
+    assert.equal((await call("aadhaar")).status, 404, "a manager is refused");
+    const none = await db.select().from(auditLog).where(eq(auditLog.action, "hrms.document.open"));
+    assert.equal(none.length, 0, "a refusal is not an open");
+    await as(hrUser);
+    await call("aadhaar"); /* the stored bytes are a stub here; the open is logged before they are read */
+    const logged = await db.select().from(auditLog).where(eq(auditLog.action, "hrms.document.open"));
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].actorId, hrUser.id);
+    assert.equal(logged[0].entityId, ramesh.id);
+    assert.equal((logged[0].afterState as { kind: string }).kind, "aadhaar");
   });
 });

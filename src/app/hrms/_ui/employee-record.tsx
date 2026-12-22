@@ -320,7 +320,8 @@ function Profile({ rec, directory }: { rec: Rec; directory: string }) {
           {hr && rec.pending.length ? <AddressDecision employeeId={e.id} pending={rec.pending} /> : null}
         </section>
 
-        {/* ------------------------------------------------------------ family */}
+        {/* ------------------------------------------------------------ family — HR's only */}
+        {hr ? (
         <section className={CARD}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className={H2}>Family, dependents &amp; nominees</h2>
@@ -388,6 +389,7 @@ function Profile({ rec, directory }: { rec: Rec; directory: string }) {
               .join(" ")}
           </div>
         </section>
+        ) : null}
 
         {/* ------------------------------------------------- previous employer */}
         <section className={CARD}>
@@ -591,13 +593,17 @@ function Employment({ rec, directory }: { rec: Rec; directory: string }) {
           <Fact k="Office">{dash(e.office)}</Fact>
           <Fact k="Sales area">{dash(e.area)}</Fact>
           <Fact k="Reports to">{rec.manager ? `${rec.manager.name}${rec.manager.position ? ` · ${rec.manager.position}` : ""}` : "Not on the org chart"}</Fact>
-          <Fact k="PF / ESIC">{e.pfEsic == null ? "—" : e.pfEsic ? "Applicable" : "Not applicable"}</Fact>
-          <Fact k="UAN" mono>
-            {dash(e.uan)}
-          </Fact>
-          <Fact k="ESIC number" mono>
-            {dash(e.esicNo)}
-          </Fact>
+          {hr ? (
+            <>
+              <Fact k="PF / ESIC">{e.pfEsic == null ? "—" : e.pfEsic ? "Applicable" : "Not applicable"}</Fact>
+              <Fact k="UAN" mono>
+                {dash(e.uan)}
+              </Fact>
+              <Fact k="ESIC number" mono>
+                {dash(e.esicNo)}
+              </Fact>
+            </>
+          ) : null}
           {e.left ? <Fact k="Leaving date">{fdLong(e.left)}</Fact> : null}
           <Fact k="Record">{e.source === "hrms" ? "Signed up in HRMS" : "From the employee sheet"}</Fact>
         </div>
