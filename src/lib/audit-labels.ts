@@ -881,6 +881,21 @@ const DESCRIBE: Record<string, Describer> = {
   "import.bills": () => ({ says: ["imported bills from a file"], changes: false }),
 
   /* ---- customers & leads */
+  /* ---- a customer marked Lost or Dead, brought back, and the merge of two records */
+  "customer.lost_requested": (c) => ({ says: ["asked for", c.subject(), "to be marked Lost"], changes: false }),
+  "customer.lost_approved": (c) => ["approved marking", c.subject(), "as Lost"],
+  "customer.lost_rejected": (c) => ({ says: ["refused to mark", c.subject(), "as Lost"], changes: false }),
+  "customer.lost_withdrawn": (c) => ({ says: ["withdrew the request to mark", c.subject(), "as Lost"], changes: false }),
+  "customer.reactivate_lost_requested": (c) => ({ says: ["asked to bring", c.subject(), "back from Lost"], changes: false }),
+  "customer.reactivate_lost_approved": (c) => ["approved bringing", c.subject(), "back from Lost"],
+  "customer.reactivate_lost_rejected": (c) => ({ says: ["refused to bring", c.subject(), "back from Lost"], changes: false }),
+  "customer.reactivate_lost_withdrawn": (c) => ({ says: ["withdrew the request to bring", c.subject(), "back from Lost"], changes: false }),
+  "customer.dead_requested": (c) => ({ says: ["asked for", c.subject(), "to be marked Dead"], changes: false }),
+  "customer.dead_approved": (c) => ["approved marking", c.subject(), "as Dead"],
+  "customer.dead_rejected": (c) => ({ says: ["refused to mark", c.subject(), "as Dead"], changes: false }),
+  "customer.dead_withdrawn": (c) => ({ says: ["withdrew the request to mark", c.subject(), "as Dead"], changes: false }),
+  "customer.classificationRequested": (c) => ({ says: ["asked for a change to the Direct / Third-party classification or distributor of", c.subject()], changes: false }),
+  "customer.merge": (c) => ["merged a duplicate customer record into", c.subject()],
   "customer.update": (c) => ["edited the details of", c.subject()],
   "customer.contact.add": (c) => ({ says: ["added a contact", ...(str(c.a.name) ? [strong(str(c.a.name)!)] : []), "to", c.subject()], changes: false }),
   "customer.contact.update": (c) => ["edited a contact at", c.subject()],

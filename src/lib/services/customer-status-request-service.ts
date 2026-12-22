@@ -33,6 +33,18 @@ import { recomputeInactivity, today } from "@/lib/recompute";
 
 export type StatusRequestKind = "lost" | "reactivate_lost" | "dead";
 
+/** Every audit code spelled out (never built from a template), so each has its sentence in audit-labels.ts. */
+const AUDIT_CODE: Record<StatusRequestKind, Record<"requested" | "approved" | "rejected" | "withdrawn", string>> = {
+  lost: { requested: "customer.lost_requested", approved: "customer.lost_approved", rejected: "customer.lost_rejected", withdrawn: "customer.lost_withdrawn" },
+  reactivate_lost: {
+    requested: "customer.reactivate_lost_requested",
+    approved: "customer.reactivate_lost_approved",
+    rejected: "customer.reactivate_lost_rejected",
+    withdrawn: "customer.reactivate_lost_withdrawn",
+  },
+  dead: { requested: "customer.dead_requested", approved: "customer.dead_approved", rejected: "customer.dead_rejected", withdrawn: "customer.dead_withdrawn" },
+};
+
 const KIND_WORD: Record<StatusRequestKind, string> = {
   lost: "Lost",
   reactivate_lost: "bring back from Lost",
@@ -176,7 +188,7 @@ export async function raiseStatusRequest(
     throw e;
   }
 
-  await audit(user, `customer.${input.kind}_requested`, c.id, { status: c.status }, { status: c.status, requestId: id, reason });
+  await audit(user, AUDIT_CODE[input.kind].requested, c.id, { status: c.status }, { status: c.status, requestId: id, reason });
   await notifyEvent("customers.status_request.raised", {
     message: {
       title: `${TITLE[input.kind]} requested`,
@@ -260,9 +272,10 @@ export async function decideStatusRequest(
     }
   });
 
+  const decision = input.approve ? ("approved" as const) : ("rejected" as const);
   await audit(
     user,
-    `customer.${kind}_${input.approve ? "approved" : "rejected"}`,
+    AUDIT_CODE[kind][decision],
     c.id,
     { status: c.status },
     { status: newStatus, requestId: req.id, remarks, outstandingPaise: outstanding },
@@ -299,7 +312,7 @@ export async function withdrawCustomerStatusRequest(user: User, requestId: strin
     .update(customerStatusRequests)
     .set({ status: "withdrawn", decidedById: user.id, decidedAt: new Date() })
     .where(eq(customerStatusRequests.id, requestId));
-  await audit(user, `customer.${req.kind}_withdrawn`, req.customerId, {}, { requestId });
+  await audit(user, AUDIT_CODE[req.kind].withdrawn, req.customerId, {}, { requestId });
   return { ok: true, data: undefined, message: "Request withdrawn" };
 }
 
