@@ -166,7 +166,7 @@ export async function previewMerge(user: User, aId: string, bId: string): Promis
   diff("kind", "Lead or customer", a.kind, b.kind);
   diff("status", "Status", a.status, b.status);
   diff("salesperson", "Salesperson", a.salesperson, b.salesperson);
-  diff("telecaller", "Telecaller", a.telecaller, b.telecaller);
+  diff("owner", "Owner (caller)", a.telecaller, b.telecaller);
   diff("backOffice", "Back office", a.backOffice, b.backOffice);
   diff("salesManager", "Sales Manager", a.salesManager, b.salesManager);
   diff("relationshipOwner", "Relationship owner", a.relationshipOwner, b.relationshipOwner);
