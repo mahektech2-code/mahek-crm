@@ -237,6 +237,18 @@ plaintext credentials to a different system, MahekOne has no use for it, and
 the raw snapshot is stored with it redacted. The hash is still taken over the
 sheet's own cells, so a changed password still reads as a changed row.
 
+**APPROVING PAYROLL IS THE OWNER'S STEP, and `payroll` no longer does it.** The
+`payroll` power both prepared and approved, so any clerk holding it could approve
+a run. It prepares only now (calculating, preparing a salary). `payApprove`
+("Approve payroll") approves or reopens a run or a salary made on its own;
+administrators hold it without a row and the CEO is granted it (`0448`). Checking
+and paying stay accounts' (`pay`), and the three steps stay three people
+(`runStepRefusal`) with one more rule: **whoever approved a run, or a salary, never
+pays it** — even holding both powers. On the Access dialog it is `all(d("hrms.payroll"))`,
+Delete on Payroll with the Everyone position, so it can never travel with the
+clerks' Edit or Delete. Advances and exit settlements still read `payroll` for
+their management step.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

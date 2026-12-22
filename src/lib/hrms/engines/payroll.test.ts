@@ -320,3 +320,10 @@ test("an advance that fits is recovered whole", () => {
   const f = computeSalary(input({ advanceDeductionPaise: 500000 }), CFG);
   assert.equal(f.advanceDeductionPaise, 500000);
 });
+
+test("whoever approved a run never pays it", () => {
+  const run = { status: "Approved" as const, preparedById: "u1", checkedById: "u2", approvedById: "u3" };
+  assert.match(runStepRefusal(run, "pay", "u3") ?? "", /You approved this run/);
+  assert.equal(runStepRefusal(run, "pay", "u4"), null);
+  assert.equal(runStepRefusal({ ...run, approvedById: null }, "pay", "u3"), null, "an old run with no recorded approver is not stranded");
+});

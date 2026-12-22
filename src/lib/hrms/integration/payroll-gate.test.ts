@@ -8,10 +8,11 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, auditLog, employees, hrmsAttendance, hrmsPayrollRuns, hrmsUserPowers, users } from "@/db/schema";
+import { appAccess, auditLog, employees, hrmsAttendance, hrmsPayrollRuns, hrmsSalaries, hrmsUserPowers, users } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { hrmsContext } from "@/lib/hrms/access";
 import { hrmsScreenModule } from "@/lib/hrms/screens";
@@ -98,5 +99,59 @@ describe("the trail is never destroyed", () => {
     const refused = (e: unknown) => /append-only/.test(String((e as { cause?: Error }).cause?.message ?? e));
     await assert.rejects(() => db.execute(sql`update audit_log set action = 'tampered' where id = ${row.id}`), refused);
     await assert.rejects(() => db.execute(sql`delete from audit_log where id = ${row.id}`), refused);
+  });
+});
+
+describe("approving payroll is the Owner's step, on a salary made on its own too", () => {
+  const power = async (name: string, powers: string[], employeeId?: string) => {
+    const [u] = await db
+      .insert(users)
+      .values({ id: id("usr"), name, email: `${name.toLowerCase().replace(/\s/g, ".")}@owner.test`, phone: testPhone(), passwordHash: "x", role: "associate", initials: "XX", employeeId: employeeId ?? null })
+      .returning();
+    await db.insert(appAccess).values({ id: id("aca"), userId: u.id, app: "hrms", role: "associate" });
+    if (powers.length) await db.insert(hrmsUserPowers).values(powers.map((p) => ({ userId: u.id, power: p })));
+    return u;
+  };
+
+  test("a clerk with only the payroll power cannot approve a salary, one by one or in bulk", async () => {
+    const clerk = await power("Clerk Only", ["payroll"]);
+    const m = hrmsScreenModule("payroll")!;
+    const one = await m.actions!.approve!(await as(clerk), "none", {});
+    assert.equal(one.ok, false);
+    assert.match(one.ok ? "" : one.error, /Owner/);
+    const many = await m.bulk!.approve!(await as(clerk), ["none"], {});
+    assert.equal(many.ok, false);
+    assert.match(many.ok ? "" : many.error, /Owner/);
+  });
+
+  test("whoever approved a salary on its own does not pay it, even holding both powers", async () => {
+    const both = await power("Owner And Accounts", ["payApprove", "pay"]);
+    const [s] = await db
+      .insert(hrmsSalaries)
+      .values({ id: id("hsal"), salaryNo: "SAL-OWN", employeeId: fresh.id, month: "2026-09", salaryDate: "2026-09-30", daysInMonth: 30, figures: {}, inHandPaise: 0, status: "Approved", approvedById: both.id } as typeof hrmsSalaries.$inferInsert)
+      .returning();
+    const m = hrmsScreenModule("payroll")!;
+    const r = await m.actions!.pay!(await as(both), s.id, { utr: "U1", paidOn: "2026-10-01" });
+    assert.equal(r.ok, false);
+    assert.match(r.ok ? "" : r.error, /You approved this salary/);
+    const b = await m.bulk!.pay!(await as(both), [s.id], { utr: "U1", paidOn: "2026-10-01" });
+    assert.ok(b.ok);
+    assert.equal((await db.select().from(hrmsSalaries).where(eq(hrmsSalaries.id, s.id)))[0].status, "Approved", "the bulk path skipped it too");
+    const other = await power("Plain Accounts", ["pay"]);
+    assert.ok((await m.actions!.pay!(await as(other), s.id, { utr: "U1", paidOn: "2026-10-01" })).ok, "somebody else pays it");
+  });
+
+  test("the migration grants the Owner's power to a CEO who held payroll, and to nobody else", async () => {
+    const [ceoEmp] = await db
+      .insert(employees)
+      .values({ id: id("emp"), rowNumber: 0, employeeCode: "CEO-1", name: "Chief Exec", position: "CEO", officeName: "Bhandup", status: "active", raw: {}, rowHash: "x", sheetStatus: "present", source: "hrms" })
+      .returning();
+    const ceo = await power("Chief Exec", ["payroll"], ceoEmp.id);
+    const clerk = await power("Other Clerk", ["payroll"]);
+    const file = readFileSync("drizzle/0448_payroll_owner_approval.sql", "utf8");
+    await db.execute(sql.raw(file.replace(/^--.*$/gm, "")));
+    const granted = (await db.select().from(hrmsUserPowers).where(eq(hrmsUserPowers.power, "payApprove"))).map((r) => r.userId);
+    assert.ok(granted.includes(ceo.id));
+    assert.ok(!granted.includes(clerk.id));
   });
 });

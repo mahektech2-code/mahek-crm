@@ -240,7 +240,7 @@ export function openRunMonth(todayDate: string, paid: (month: string) => boolean
 
 export type RunStatus = "Calculated" | "Checked" | "Approved" | "Paid";
 export type RunStep = "calculate" | "check" | "approve" | "sendBack" | "reopen" | "pay";
-export type RunPeople = { status: RunStatus | null; preparedById: string | null; checkedById: string | null };
+export type RunPeople = { status: RunStatus | null; preparedById: string | null; checkedById: string | null; approvedById?: string | null };
 
 /**
  * MAKER AND CHECKER, as one rule both the screen and the handlers read: why
@@ -251,7 +251,8 @@ export type RunPeople = { status: RunStatus | null; preparedById: string | null;
  *  - approve: management, neither the maker nor the checker.
  *  - sendBack: the checker or the approver, never the maker.
  *  - reopen: an approved, unpaid run, with a reason.
- *  - pay: an approved run.
+ *  - pay: an approved run, by somebody other than the person who approved it
+ *    — the Owner releases nothing they approved (HRMS PRD §2, §8.1).
  */
 export function runStepRefusal(run: RunPeople, step: RunStep, userId: string): string | null {
   const s = run.status;
@@ -277,6 +278,7 @@ export function runStepRefusal(run: RunPeople, step: RunStep, userId: string): s
       return null;
     case "pay":
       if (s !== "Approved") return s === "Paid" ? "This run is already paid." : "Management approves the run before it is paid.";
+      if (run.approvedById && run.approvedById === userId) return "You approved this run, so somebody else pays it.";
       return null;
   }
 }

@@ -32,15 +32,32 @@ async function runById(id: string): Promise<HrmsPayrollRun | undefined> {
 
 /** The powers a step needs, then who may take it: refused before anything is read twice. */
 function stepRefusal(ctx: HrmsContext, run: HrmsPayrollRun | null, step: RunStep) {
+  /* Calculating is the payroll clerks' and HR's; checking and paying are accounts'; approving and reopening are the Owner's (admin and the CEO). */
   const holds =
-    step === "check" || step === "pay" ? has(ctx, "pay") : step === "sendBack" ? has(ctx, "pay") || has(ctx, "payroll") : has(ctx, "payroll");
+    step === "check" || step === "pay"
+      ? has(ctx, "pay")
+      : step === "approve" || step === "reopen"
+        ? has(ctx, "payApprove")
+        : step === "sendBack"
+          ? has(ctx, "pay") || has(ctx, "payroll") || has(ctx, "payApprove")
+          : has(ctx, "payroll");
   if (!holds)
     return err(
-      step === "check" || step === "pay" ? "Needs the “Pay salaries” power" : step === "sendBack" ? "Needs the “Pay salaries” or “Prepare and approve salaries” power" : "Needs the “Prepare and approve salaries” power",
+      step === "check" || step === "pay"
+        ? "Needs the “Pay salaries” power"
+        : step === "approve" || step === "reopen"
+          ? "Approving payroll is the Owner’s step: it needs the “Approve payroll” power"
+          : step === "sendBack"
+            ? "Needs the “Pay salaries”, “Prepare salaries” or “Approve payroll” power"
+            : "Needs the “Prepare salaries” power",
       "not_permitted",
     );
-  const why = runStepRefusal({ status: (run?.status as RunStatus | undefined) ?? null, preparedById: run?.preparedById ?? null, checkedById: run?.checkedById ?? null }, step, ctx.user.id);
-  return why ? err(why, step === "check" || step === "approve" || step === "sendBack" ? "not_permitted" : undefined) : null;
+  const why = runStepRefusal(
+    { status: (run?.status as RunStatus | undefined) ?? null, preparedById: run?.preparedById ?? null, checkedById: run?.checkedById ?? null, approvedById: run?.approvedById ?? null },
+    step,
+    ctx.user.id,
+  );
+  return why ? err(why, step === "check" || step === "approve" || step === "sendBack" || step === "pay" ? "not_permitted" : undefined) : null;
 }
 
 const stamp = () => new Date();

@@ -320,7 +320,7 @@ function salaryActions(ctx: HrmsContext, s: HrmsSalary, f: StoredFigures, name: 
     if (wide && s.status === "Prepared" && run.status === "Calculated")
       a.push({ id: "edit", l: "Edit", loadsForm: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
   } else if (wide && s.status === "Prepared") {
-    a.push({ id: "approve", l: "Approve", primary: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
+    a.push({ id: "approve", l: "Approve", primary: true, why: has(ctx, "payApprove") ? undefined : "Approving payroll is the Owner’s step: it needs the “Approve payroll” power" });
     a.push({ id: "edit", l: "Edit", loadsForm: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
   }
   if (wide && s.status === "Approved" && !run)
@@ -689,7 +689,7 @@ const payroll: HrmsScreenModule = {
   },
   actions: {
     async approve(ctx, id) {
-      if (!has(ctx, "payroll")) return err("Needs the “Prepare and approve salaries” power", "not_permitted");
+      if (!has(ctx, "payApprove")) return err("Approving payroll is the Owner’s step: it needs the “Approve payroll” power", "not_permitted");
       const s = await salaryById(id);
       if (!s) return err("That salary no longer exists.", "not_found");
       const why = await approveOne(ctx, s);
@@ -702,6 +702,7 @@ const payroll: HrmsScreenModule = {
       if (!s) return err("That salary no longer exists.", "not_found");
       if (s.status !== "Approved") return err("Only an approved salary can be paid");
       if (s.runId) return err("This salary is part of a payroll run. It is paid with the run, on Pay → Payroll.");
+      if (s.approvedById && s.approvedById === ctx.user.id) return err("You approved this salary, so somebody else pays it.", "not_permitted");
       const c = checkPayment(v);
       if ("field" in c) return fieldErr(c.field, c.msg);
       const paid = await payMany(ctx, [s], c.utr, c.paidOn);
@@ -738,7 +739,7 @@ const payroll: HrmsScreenModule = {
   },
   bulk: {
     async approve(ctx, ids) {
-      if (!has(ctx, "payroll")) return err("Needs the “Prepare and approve salaries” power", "not_permitted");
+      if (!has(ctx, "payApprove")) return err("Approving payroll is the Owner’s step: it needs the “Approve payroll” power", "not_permitted");
       const list = await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids));
       let done = 0;
       const refused: string[] = [];
@@ -760,7 +761,7 @@ const payroll: HrmsScreenModule = {
       const c = checkPayment(v);
       if ("field" in c) return fieldErr(c.field, c.msg);
       /* A run's salaries are paid with their run, never picked out of it. */
-      const list = (await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids))).filter((s) => s.status === "Approved" && !s.runId);
+      const list = (await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids))).filter((s) => s.status === "Approved" && !s.runId && s.approvedById !== ctx.user.id);
       const paid = await payMany(ctx, list, c.utr, c.paidOn);
       const skipped = ids.length - paid.length;
       return okVoid(`${paid.length} salar${paid.length === 1 ? "y" : "ies"} paid · payslips ready${skipped ? ` · ${skipped} were not approved, or are paid with their payroll run` : ""}`);
