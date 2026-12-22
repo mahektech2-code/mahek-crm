@@ -299,6 +299,20 @@ checklist item — but it is **not** in the salary-advance cap or the owed figur
 they carry petty cash. A leaver with one still OPEN is not settled (`settleBlockers`'
 `cashOpen`) until the bills are accounted for or the money returned in the ERP.
 
+**LEAVING HAS AN EMPLOYEE'S SIDE.** HR was the only one who could start an exit, and a
+leaver could not see what they were owed or question it. `/hrms/leaving` (always open: it is
+about the signed-in person's own record, and no function there takes an employee id) lets
+them give a resignation with the day they intend to go — proposed from
+`hrms.exit.standardNoticeDays` (30), which is a standard and not a rule: HR sets the real
+date and notice when it accepts, and nothing is deducted automatically — and withdraw it
+while it waits. Accepting (`Resignations`, HR's) opens the exit through the same
+`raiseExit` the HR form uses. **The statement is the leaver's to read only once
+management has approved it** (`statementOpenToLeaver`): before that the figures are a
+draft. They read it line by line, with what is only SHOWN (unserved notice, training cost,
+ERP cash) marked as not deducted, say they have seen it — recorded against a hash of the
+figures, so it lapses when HR changes one — and may ask HR a question, one open at a time,
+which HR answers in writing (`Exit questions`). Seeing is not agreeing, and the page says so.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

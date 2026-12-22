@@ -217,6 +217,8 @@ const files = [
   "src/lib/hrms/integration/salary-structure.test.ts",
   // Company cash the ERP handed a person: shown with their advances, a line on the exit statement, settling waits.
   "src/lib/hrms/integration/erp-cash.test.ts",
+  // Leaving from the employee's side: resign, HR accepts, the approved statement is theirs to read, and questions.
+  "src/lib/hrms/integration/resignation.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

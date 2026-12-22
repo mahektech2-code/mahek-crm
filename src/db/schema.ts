@@ -16849,6 +16849,9 @@ export const hrmsExits = pgTable(
     letterById: text("letter_by_id"),
     acknowledgedOn: date("acknowledged_on"),
     acknowledgedById: text("acknowledged_by_id"),
+    /** The leaver saw the statement figures, and which: a hash of the lines, so a changed statement is not "seen". */
+    employeeSeenAt: timestamp("employee_seen_at", { withTimezone: true }),
+    employeeSeenHash: text("employee_seen_hash"),
     /** A written undertaking for a shortfall the settlement could not cover (`engines/exit.ts`). */
     undertaking: jsonb("undertaking").$type<{ paise: number; dueOn: string; receipts: { on: string; paise: number; by: string }[] }>(),
     ...hrmsStamps(),
@@ -22055,6 +22058,60 @@ export const hrmsSalaryStructures = pgTable(
   ],
 );
 export type HrmsSalaryStructure = typeof hrmsSalaryStructures.$inferSelect;
+
+/**
+ * A RESIGNATION THE EMPLOYEE GIVES (HRMS PRD §11): they say when they intend to
+ * leave and why; HR accepts it — which opens the exit and its full and final —
+ * or declines it. Kept whatever happens to it, so "who resigned when" can be
+ * answered later. At most one waiting per person.
+ */
+export const hrmsResignations = pgTable(
+  "hrms_resignations",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    /** What they asked for; HR records the real one on the exit. */
+    intendedLastDay: date("intended_last_day").notNull(),
+    reason: text("reason").notNull(),
+    /** submitted · accepted · declined · withdrawn. */
+    status: text("status").notNull().default("submitted"),
+    exitId: text("exit_id"),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+  },
+  (t) => [
+    uniqueIndex("hrms_resignations_one_waiting").on(t.employeeId).where(sql`${t.status} = 'submitted'`),
+    check("hrms_resignations_status", sql`${t.status} in ('submitted','accepted','declined','withdrawn')`),
+  ],
+);
+export type HrmsResignation = typeof hrmsResignations.$inferSelect;
+
+/** A leaver's question or objection about their statement (HRMS PRD §11 "dispute channel"), answered by HR in writing. */
+export const hrmsExitDisputes = pgTable(
+  "hrms_exit_disputes",
+  {
+    id: text("id").primaryKey(),
+    exitId: text("exit_id")
+      .notNull()
+      .references(() => hrmsExits.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id").notNull(),
+    raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+    body: text("body").notNull(),
+    /** open · answered. */
+    status: text("status").notNull().default("open"),
+    reply: text("reply"),
+    repliedById: text("replied_by_id"),
+    repliedByName: text("replied_by_name"),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
+  },
+  (t) => [index("hrms_exit_disputes_exit_idx").on(t.exitId, t.raisedAt), check("hrms_exit_disputes_status", sql`${t.status} in ('open','answered')`)],
+);
+export type HrmsExitDispute = typeof hrmsExitDisputes.$inferSelect;
 
 /**
  * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the

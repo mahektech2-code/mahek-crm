@@ -847,6 +847,13 @@ const DESCRIBE: Record<string, Describer> = {
   "hrms.attendance.unlockMonth": () => ({ says: ["reopened a month locked for payroll"], changes: false }),
   "hrms.attendance.offDay": () => ({ says: ["decided a day off somebody worked"], changes: false }),
   /* ---- the employee record page */
+  "hrms.resignation.give": () => ["gave their resignation"],
+  "hrms.resignation.withdraw": () => ["withdrew their resignation"],
+  "hrms.resignation.accept": () => ["accepted an employee's resignation and opened their exit"],
+  "hrms.resignation.decline": () => ["declined an employee's resignation"],
+  "hrms.exit.statementSeen": () => ["said they have seen their full and final statement"],
+  "hrms.exit.question": () => ["asked HR a question about their full and final statement"],
+  "hrms.exit.answer": () => ["answered a leaver's question about their statement"],
   "hrms.record.releasedForPayroll": () => ["released an employee's record for payroll after HR verified it"],
   "hrms.document.open": () => ["opened an employee's joining document"],
   "hrms.salaryStructure.set": () => ["set an employee's Basic and PF / ESIC eligibility from a month"],

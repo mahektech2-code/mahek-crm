@@ -316,6 +316,29 @@ export async function grossOf(employeeIds: string[]): Promise<Map<string, number
 
 export { assetsOut as exitAssetsOut, namesOf as exitNames };
 
+/**
+ * Opens an exit — the one way one is made, whether HR records a leaver or
+ * accepts somebody's own resignation. Refuses a second exit under way for the
+ * same person. The caller has checked who may do it and that the dates read.
+ */
+export async function raiseExit(
+  ctx: HrmsContext,
+  x: { employeeId: string; name: string; code: string; kind: string; noticeOn: string; lastDay: string; noticeDays: number | null; reason: string | null },
+): Promise<{ ok: true; id: string; exitNo: string } | { ok: false; error: string; field?: boolean }> {
+  const [open] = await db.select({ id: hrmsExits.id }).from(hrmsExits).where(and(eq(hrmsExits.employeeId, x.employeeId), eq(hrmsExits.status, "Notice")));
+  if (open) return { ok: false, error: `${x.name} already has an exit under way`, field: true };
+  const id = hrmsId("hext");
+  const box = { no: "" };
+  const res = await inTx(async (tx) => {
+    box.no = `EX-${String(await nextSeries(tx, "exit")).padStart(4, "0")}`;
+    await tx.insert(hrmsExits).values({ id, exitNo: box.no, employeeId: x.employeeId, kind: x.kind, noticeOn: x.noticeOn, lastDay: x.lastDay, noticeDays: x.noticeDays, reason: x.reason, createdById: ctx.user.id });
+    return okVoid();
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  await hrmsAudit(ctx, "hrms.exit.raise", "hrms_exits", id, null, { employee: x.code, kind: x.kind, lastDay: x.lastDay, noticeDays: x.noticeDays });
+  return { ok: true, id, exitNo: box.no };
+}
+
 export const exits: HrmsScreenModule = {
   key: "exits",
   async load(ctx) {
@@ -411,18 +434,9 @@ export const exits: HrmsScreenModule = {
       const nd = text(h.noticeDays);
       const noticeDays = nd ? Number(nd) : null;
       if (noticeDays != null && (!Number.isInteger(noticeDays) || noticeDays < 0 || noticeDays > 365)) return fieldErr("noticeDays", "Enter whole days, 0 to 365");
-      const [open] = await db.select({ id: hrmsExits.id }).from(hrmsExits).where(and(eq(hrmsExits.employeeId, p.id), eq(hrmsExits.status, "Notice")));
-      if (open) return fieldErr("emp", `${p.name} already has an exit under way`);
-      const id = hrmsId("hext");
-      const box = { no: "" };
-      const res = await inTx(async (tx) => {
-        box.no = `EX-${String(await nextSeries(tx, "exit")).padStart(4, "0")}`;
-        await tx.insert(hrmsExits).values({ id, exitNo: box.no, employeeId: p.id, kind, noticeOn, lastDay, noticeDays, reason: text(h.reason), createdById: ctx.user.id });
-        return okVoid();
-      });
-      if (!res.ok) return res;
-      await hrmsAudit(ctx, "hrms.exit.raise", "hrms_exits", id, null, { employee: p.code, kind, lastDay, noticeDays });
-      return okVoid(`${box.no} · ${p.name} leaves on ${fdLong(lastDay)}`);
+      const made = await raiseExit(ctx, { employeeId: p.id, name: p.name, code: p.code, kind, noticeOn, lastDay, noticeDays, reason: text(h.reason) });
+      if (!made.ok) return made.field ? fieldErr("emp", made.error) : err(made.error);
+      return okVoid(`${made.exitNo} · ${p.name} leaves on ${fdLong(lastDay)}`);
     },
   },
   actions: {

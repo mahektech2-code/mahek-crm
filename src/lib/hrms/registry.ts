@@ -131,6 +131,9 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("timings", "Working hours", "Each person’s start and finish time for every day of the week.", "list", hr("hr", "timings")),
           /* Drawn as the canvas's exit screen (`_ui/exit-desk.tsx`); its server module still holds every write. */
           t("exits", "Exits & full and final", "One checklist per exit. Statutory deadlines override the default pay date.", "custom", hr("hr", "pay", "payroll")),
+          /* What the employee does about leaving, and HR's answers (`screens/resignations.ts`, `services/my-exit.ts`). */
+          t("resignations", "Resignations", "Resignations people have given. Accepting one opens their exit.", "list", hr("hr")),
+          t("exitQuestions", "Exit questions", "Questions leavers asked about their full and final statement.", "list", hr("hr")),
         ],
       }),
       /* The canvas's onboarding board, READ from Hire: Hire runs onboarding
@@ -264,6 +267,8 @@ export const HRMS_GROUPS: HrmsGroup[] = [
          route and opened by role there. Everybody reads the policies meant
          for them, so it is always open; HR manages. */
       s("policies", "policies", "Policies", "doc", "Every rule HRMS applies, with its version, where it applies and who signed it off.", { view: "custom" }),
+      /* The employee's own side of leaving: resign, and read and question the full and final statement (`services/my-exit.ts`). Always open: it is about their own record. */
+      s("leaving", "leaving", "Leaving", "file", "Give your resignation, and read your full and final statement when it is ready.", { view: "custom" }),
       s("settings", "settings", "Settings", "gear", "", {
         ...hr("admin"),
         views: [
@@ -368,7 +373,7 @@ export function hrmsKeysOf(screen: HrmsScreen): string[] {
  * the replies to what they sent in. Policies too: an employee must be able to
  * read and acknowledge what applies to them, whatever else they were given.
  */
-export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses"]);
+export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses", "leaving"]);
 
 /**
  * The first build's URLs, and the list each now lives on. `next.config.ts`

@@ -180,6 +180,9 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "statutory.actions.approve": "The Owner approves a reviewed change (neither its drafter nor its reviewer); payroll from its date is worked on it",
   "salaryStructure.forms.edit": "An Admin sets a person's Basic and whether PF and ESIC apply, from the first of a month, with the reason; each is kept as history",
   "salaryStructure.formLoaders.edit": "The structure form opens with what is in force today, only for an Admin",
+  "resignations.actions.accept": "HR accepts an employee's resignation, setting the real last day and notice, which opens their exit",
+  "resignations.actions.decline": "HR declines a resignation with the reason the person reads",
+  "exitQuestions.actions.answer": "HR answers a leaver's question about their statement in writing",
   "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 

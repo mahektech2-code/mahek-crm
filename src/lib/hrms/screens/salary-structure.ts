@@ -1,5 +1,4 @@
 import "server-only";
-import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { hrmsSalaryStructures } from "@/db/schema";
 import { inr, type ActionSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
