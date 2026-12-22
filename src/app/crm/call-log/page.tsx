@@ -183,6 +183,7 @@ export default async function QueuePage({
         kind: r.kind,
         status: r.status,
         deactivationRequested: r.deactivationRequested,
+        statusWord: r.statusWord,
         slowPayer: r.slowPayer,
         lastOrderDate: r.lastOrderDate,
         lastNote: r.lastNote,

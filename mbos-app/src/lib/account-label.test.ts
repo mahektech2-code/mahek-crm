@@ -208,3 +208,11 @@ test('both halves of the list select whether a row is a filed lead', () => {
     assert.match(customerPageQuery({ query: '', view }).sql, /AS isFiledLead/);
   }
 });
+
+test('the SERVER word wins where it is present, and the local band is the fallback', () => {
+  assert.equal(customerStage({ status: 'active', healthBand: 'active', statusWord: 'At Risk' }), 'At Risk');
+  assert.equal(customerStage({ status: 'active', healthBand: 'dormant', statusWord: 'Inactive' }), 'Inactive');
+  assert.equal(customerStage({ status: 'active', healthBand: 'active', statusWord: 'Dead' }), 'Dead');
+  assert.equal(customerStage({ status: 'active', healthBand: 'at-risk', statusWord: null }), 'At risk');
+  assert.equal(customerStage({ status: 'active', healthBand: 'at-risk', statusWord: 'Nonsense' }), 'At risk');
+});

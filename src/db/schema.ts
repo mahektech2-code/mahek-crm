@@ -2501,6 +2501,19 @@ export const customers = pgTable(
      */
     cyclePredictability: text("cycle_predictability"),
     cycleVariationPct: integer("cycle_variation_pct"),
+    /**
+     * THE DISPLAY STATUS, a DERIVED CACHE (requirement 13): Active | At Risk |
+     * Inactive | Lost | Deactivated | Dead, written by `recomputeInactivity`
+     * through the one resolver `engines/customer-status.ts` and never typed.
+     * `status` stays the stored enum the queue and the watch read; "At Risk"
+     * lives only here. Null = not computed yet, and every reader falls back to
+     * `status`. `reorderDueOn` / `reorderState` ('due' | 'overdue') are the
+     * Call Log's reorder rule, cached for the web list and the handset; a
+     * change in any of the three touches `updated_at` so a pull carries it.
+     */
+    statusWord: text("status_word"),
+    reorderDueOn: date("reorder_due_on"),
+    reorderState: text("reorder_state"),
     lastOrderDate: date("last_order_date"),
     lastOrderValue: bigint("last_order_value", { mode: "number" }).notNull().default(0),
     lastContactDate: date("last_contact_date"),

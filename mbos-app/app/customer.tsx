@@ -33,7 +33,7 @@ import {
   type CustomerPayment,
   type TimelineEvent,
 } from '../src/data/customers';
-import { accountType, FILED_LEAD_WORD, isFiledLead, isLiveLead } from '../src/lib/account-label';
+import { accountType, FILED_LEAD_WORD, isFiledLead, isLiveLead, serverStatusWord } from '../src/lib/account-label';
 import {
   buildStatement,
   countsAsMoney,
@@ -475,11 +475,12 @@ export default function CustomerRecord() {
               style={[{ flex: 1, minWidth: 0, fontSize: 26, lineHeight: 34, letterSpacing: -0.5, color: heroInk }, weight(800)]}>
               {shopName(c.name)}
             </Text>
-            {c.healthScore != null || c.healthBand ? (
+            {c.healthScore != null || c.healthBand || (serverStatusWord(c) && c.kind !== 'lead' && !c.thirdParty) ? (
               <View style={{ marginTop: 2 }}>
                 <HealthPill
                   value={c.healthScore ?? null}
                   band={c.healthBand ?? null}
+                  word={c.kind !== 'lead' && !c.thirdParty ? serverStatusWord(c) : null}
                   /* The configured pair, never the primitive's defaults — this is
                      the same shop the list one screen back has just coloured. */
                   strongAtOrAbove={healthStrong}

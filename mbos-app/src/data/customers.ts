@@ -111,6 +111,12 @@ export type Customer = {
   cyclePredictability?: 'predictable' | 'variable' | 'unpredictable' | null;
   /** How much the gaps between orders vary, whole percent. */
   cycleVariationPct?: number | null;
+  /** The SERVER's status word: Active | At Risk | Inactive | Lost | Deactivated | Dead. Null = the server has not said; keep the local band. */
+  statusWord?: string | null;
+  /** When the server says a reorder is due (YYYY-MM-DD), from the Call Log's own rule. */
+  reorderDueOn?: string | null;
+  /** 'due' | 'overdue' | null, only meaningful where `statusWord` is present. */
+  reorderState?: 'due' | 'overdue' | null;
   healthComponents: string | null;
   lastOrderDate: string | null;
   lastVisitDate: string | null;

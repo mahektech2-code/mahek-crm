@@ -202,3 +202,28 @@ export async function invoicedOrderInstantsByCustomer(
   }
   return out;
 }
+
+/**
+ * The Kolkata day of each Direct customer's LAST successful invoiced order -
+ * the clock of the automatic customer status (requirement 13.2). A pending,
+ * uninvoiced, cancelled, duplicate or fully returned order is not in it, so it
+ * can neither restore Active nor reset the At Risk / Inactive clock.
+ * `ids` omitted = the whole book. A customer with none has no entry.
+ */
+export async function lastInvoicedOrderDates(
+  reader: Pick<typeof db, "execute">,
+  ids?: string[],
+): Promise<Map<string, string>> {
+  const scope = ids
+    ? sql`and io.customer_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`
+    : sql``;
+  const rows = await reader.execute<{ customer_id: string; d: string }>(sql`
+    select io.customer_id, to_char(max(io.ordered_at at time zone ${APP_TIMEZONE}), 'YYYY-MM-DD') as d
+      from orders io
+      join customers c on c.id = io.customer_id
+     where c.kind = 'customer' and not c.third_party
+       ${scope}
+       and ${invoicedOrderPredicate("io")}
+     group by io.customer_id`);
+  return new Map((rows as unknown as Array<{ customer_id: string; d: string }>).map((r) => [r.customer_id, r.d]));
+}

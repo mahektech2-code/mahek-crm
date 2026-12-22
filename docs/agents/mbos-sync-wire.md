@@ -438,3 +438,16 @@ All of this is JavaScript, so an OTA reaches a phone stuck on the screen.
 `checkAutomatically: ON_LOAD` downloads the update natively before our JS
 runs, and the phone applies it on the next launch.
 
+
+## Status word and reorder date (optional wire fields)
+
+`customersForDevice` (bootstrap AND delta) also sends `statusWord`
+(Active | At Risk | Inactive | Lost | Deactivated | Dead), `reorderDueOn` and
+`reorderState` (`due` | `overdue`), from the server's one resolver
+(`docs/agents/customer-status-lost-dead.md`). All three are OPTIONAL and null
+means "the server has not decided" (an `active` row whose cache is not computed
+yet): the handset then keeps its own band and 1x/2x reorder arithmetic. A
+non-null `statusWord` makes a null reorder an answer. Handset columns:
+`statusWord`, `reorderDueOn`, `reorderState` (schema migration block 15+). A
+changed word or date bumps `customers.updated_at` (in `recomputeInactivity`),
+so it rides the next delta - the band no longer waits for an unrelated edit.

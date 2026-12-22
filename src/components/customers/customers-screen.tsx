@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/primitives";
 import { useRestoreSort, rememberSort } from "@/components/ui/use-remembered-sort";
 import { withoutUntouched } from "@/lib/customer-edit-changes";
+import { DISPLAY_STATUSES, statusTone } from "@/lib/customer-status";
 import { parseSort, nextSort, formatSort } from "@/lib/sort-param";
 import {
   ConfirmDialog,
@@ -192,14 +193,7 @@ const TYPE_FILTERS = ACCOUNT_TYPE_FILTERS;
 const TYPE_PARAM = ACCOUNT_TYPE_PARAM;
 const accountType = accountTypeLabel;
 
-const STATUSES = [
-  "All statuses",
-  "Active",
-  "Slow payer",
-  "Inactive",
-  "New",
-  "Deactivated",
-];
+const STATUSES = ["All statuses", ...DISPLAY_STATUSES];
 
 export function CustomersScreen({
   app,
@@ -1279,23 +1273,7 @@ export function CustomersScreen({
                     )}
                   </Td>
                   <Td>
-                    <Badge
-                      tone={
-                        r.status === "Slow payer"
-                          ? "warn"
-                          : // Deactivated fell through to `success` and came
-                            // out the same green as Active — the one status
-                            // that means "do not work this account" was the
-                            // hardest to tell from the one that means work it.
-                            r.status === "Deactivated"
-                            ? "danger"
-                            : r.status === "Inactive"
-                              ? "muted"
-                              : r.status === "New"
-                                ? "brand"
-                                : "success"
-                      }
-                    >
+                    <Badge tone={statusTone(r.status)}>
                       {r.status}
                     </Badge>
                   </Td>

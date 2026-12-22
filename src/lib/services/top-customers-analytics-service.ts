@@ -14,7 +14,8 @@ import {
   type MonthFigure,
 } from "@/lib/engines/top-customer-analytics";
 import { confidenceBand } from "@/lib/engines/buying-cycle";
-import { HEALTH_BAND_LABELS, bandFor } from "@/lib/engines/inactivity";
+import { bandFor } from "@/lib/engines/inactivity";
+import { customerStatusLabel } from "@/lib/format";
 import { forecast } from "@/lib/engines/performance";
 import { orderCountsSql } from "@/lib/order-status";
 import { today } from "@/lib/recompute";
@@ -121,8 +122,8 @@ export async function topCustomersAnalytics(
         `)
       : [],
     ids.length
-      ? db.execute<{ id: string; status: string; cycle_days: number; cycle_is_default: boolean; cycle_confidence: number | null }>(sql`
-          select id, status::text as status, cycle_days, cycle_is_default, cycle_confidence
+      ? db.execute<{ id: string; status: string; status_word: string | null; cycle_days: number; cycle_is_default: boolean; cycle_confidence: number | null }>(sql`
+          select id, status::text as status, status_word, cycle_days, cycle_is_default, cycle_confidence
             from customers where id in (${idList})
         `)
       : [],
@@ -191,12 +192,16 @@ export async function topCustomersAnalytics(
     const lastOrder = orderBy.get(r.id) ?? null;
     const gap = c && !c.cycle_is_default && !r.thirdParty ? c.cycle_days : null;
     const band = lastOrder && gap ? bandFor({ lastOrderDate: lastOrder as BusinessDate, cycleDays: gap }, day, config) : null;
+    /* THE SAME WORD EVERY OTHER SCREEN SHOWS (requirement 13): the closed
+       statuses, then the resolver's cached Active / At Risk / Inactive. A shop
+       without a measured cycle or an invoiced order keeps "Not enough history". */
+    const word = c ? customerStatusLabel({ status: c.status, statusWord: c.status_word, thirdParty: r.thirdParty }) : null;
     const status =
-      c?.status === "deactivated" ? "Deactivated" : c?.status === "dead" ? "Dead" : c?.status === "lost" ? "Lost" : r.thirdParty ? "Third party" : band ? HEALTH_BAND_LABELS[band.band] : "Not enough history";
+      word === "Deactivated" || word === "Dead" || word === "Lost" ? word : r.thirdParty ? "Third party" : band && word ? word : "Not enough history";
 
     let nextOrder: string | null = null;
     let nextNote = "Insufficient history";
-    if (c?.status === "deactivated" || c?.status === "dead" || c?.status === "lost" || band?.band === "dormant" || band?.band === "lost") {
+    if (c?.status === "deactivated" || c?.status === "dead" || c?.status === "lost" || (band !== null && word === "Inactive")) {
       nextNote = `No estimate: ${status.toLowerCase()}`;
     } else if (lastOrder && gap) {
       if (confidenceBand(c?.cycle_confidence ?? null) === "very-low") {

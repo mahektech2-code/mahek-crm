@@ -23,8 +23,8 @@ import { getConfig } from "./config/store";
 import { personDirectory } from "./services/person-identity-service";
 import type { Config } from "./config/registry";
 import { buyingCycle, typicalOrderValue } from "./engines/buying-cycle";
-import { buyingPredictability, type PredictabilityResult } from "./engines/buying-predictability";
-import { invoicedOrderInstants, invoicedOrderInstantsByCustomer } from "./services/invoiced-orders";
+import { buyingPredictability, type BuyingPredictability, type PredictabilityResult } from "./engines/buying-predictability";
+import { invoicedOrderInstants, invoicedOrderInstantsByCustomer, lastInvoicedOrderDates } from "./services/invoiced-orders";
 import {
   escalationStage,
   effectiveDueDate,
@@ -32,7 +32,7 @@ import {
   type EscalationBill,
 } from "./engines/escalation";
 import { billCreditDaysSql } from "./bill-terms";
-import { evaluateInactivity } from "./engines/inactivity";
+import { resolveCustomerStatus, reorderFor } from "./engines/customer-status";
 import { resolveTarget } from "./engines/targets";
 import {
   APP_TIMEZONE,
@@ -1033,36 +1033,61 @@ export async function recomputeInactivity(
   const toActive: string[] = [];
   let flagged = 0;
 
+  /* THE LAST INVOICED ORDER, per Direct customer: the clock the resolver
+     measures from. A pending, uninvoiced, cancelled, duplicate or fully
+     returned order is not in it (services/invoiced-orders.ts). */
+  const direct = rows.filter((c) => c.kind === "customer" && c.status !== "deactivated" && c.status !== "lost" && c.status !== "dead");
+  const invoicedLast = direct.length
+    ? await lastInvoicedOrderDates(db, ids ?? direct.map((c) => c.id))
+    : new Map<string, string>();
+
+  const cache: Array<{ id: string; status_word: string; reorder_due_on: string | null; reorder_state: string | null }> = [];
+
   for (const c of rows) {
-    const result = evaluateInactivity(
+    const r = resolveCustomerStatus(
       {
         status: c.status,
-        lastOrderDate: c.lastOrderDate,
+        kind: c.kind,
+        thirdParty: c.thirdParty,
+        lastInvoicedOrderDate: (invoicedLast.get(c.id) as BusinessDate | undefined) ?? null,
         cycleDays: c.cycleDays,
         cycleIsDefault: c.cycleIsDefault,
-        avgOrderValue: c.avgOrderValue,
+        predictability: (c.cyclePredictability as BuyingPredictability | null) ?? null,
       },
       day,
       config,
     );
+    const reorder = reorderFor(
+      {
+        status: c.status,
+        kind: c.kind,
+        thirdParty: c.thirdParty,
+        lastOrderDate: (c.lastOrderDate as BusinessDate | null) ?? null,
+        cycleDays: c.cycleDays,
+        cycleIsDefault: c.cycleIsDefault,
+      },
+      day,
+    );
+    cache.push({ id: c.id, status_word: r.word, reorder_due_on: reorder.dueOn, reorder_state: reorder.state });
 
-    if (result.inactive) {
+    if (r.word === "Inactive") {
       flagged++;
+      const daysSince = r.daysSinceInvoice ?? 0;
       upserts.push({
         customerId: c.id,
-        cyclesElapsed: String(result.cyclesElapsed),
-        daysSinceLastOrder: result.daysSinceLastOrder ?? 0,
-        valueAtRisk: result.valueAtRisk,
+        cyclesElapsed: String(Math.round((daysSince / Math.max(1, c.cycleDays)) * 10) / 10),
+        daysSinceLastOrder: daysSince,
+        valueAtRisk: Math.round((c.avgOrderValue * 180) / Math.max(1, c.cycleDays)),
       });
-      // The status is the flag, not a second opinion on it: crossing twice the
-      // cycle marks the customer inactive without anybody typing it.
+      // The stored status is the flag the queue and the watch read, not a
+      // second opinion on it.
       if (c.status === "active") toInactive.push(c.id);
     } else {
-      // An incoming order clears the flag automatically, with no manual action.
+      // A new valid invoiced order clears the flag automatically and puts the
+      // customer back to active (requirement 13.2). Only "inactive" is
+      // reversed: Deactivated, Lost and Dead are decisions and are never read
+      // past (the resolver returns them as they stand).
       if (existing.has(c.id)) clear.push(c.id);
-      // …and puts the customer back to active. Only "inactive" is reversed:
-      // deactivation was a decision somebody made, and an order does not undo
-      // it. A telecaller who wants them back asks for that separately.
       if (c.status === "inactive") toActive.push(c.id);
     }
   }
@@ -1106,6 +1131,26 @@ export async function recomputeInactivity(
       .update(customers)
       .set({ status: "active", updatedAt: new Date() })
       .where(inArray(customers.id, toActive.slice(i, i + 500)));
+  }
+
+  /* THE WORD AND THE REORDER DATE, written only where they MOVED: a row that
+     reads the same is not rewritten, and one that changed gets a new
+     `updated_at` so the handset's next pull carries it (a band that only
+     travelled when something else touched the row was the old staleness bug). */
+  for (let i = 0; i < cache.length; i += 1000) {
+    await db.execute(sql`
+      update customers c
+         set status_word = v.status_word,
+             reorder_due_on = v.reorder_due_on,
+             reorder_state = v.reorder_state,
+             updated_at = now()
+        from jsonb_to_recordset(${JSON.stringify(cache.slice(i, i + 1000))}::jsonb)
+             as v(id text, status_word text, reorder_due_on date, reorder_state text)
+       where c.id = v.id
+         and (c.status_word is distinct from v.status_word
+              or c.reorder_due_on is distinct from v.reorder_due_on
+              or c.reorder_state is distinct from v.reorder_state)
+    `);
   }
 
   return flagged;

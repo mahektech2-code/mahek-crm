@@ -96,6 +96,7 @@ import {
   stamp,
   today,
 } from "@/lib/format";
+import { statusTone } from "@/lib/customer-status";
 
 /**
  * The confidence bands, in words. The number alone is not something anybody
@@ -608,22 +609,9 @@ export function RecordScreen({
         <div className="min-w-0">
           <h1 className="m-0 flex flex-wrap items-center gap-2.5 text-[26px] leading-8 font-semibold text-ink">
             <span className="min-w-0 break-words">{customer.name}</span>
-            <Badge
-              tone={
-                customer.status === "Slow payer"
-                  ? "warn"
-                  : customer.status === "Inactive"
-                    ? "muted"
-                    : customer.status === "New"
-                      ? "brand"
-                      : "success"
-              }
-            >
-              {customer.status}
-            </Badge>
-            {/* The status already says "Slow payer" where that is the status;
-                drawn again only where it says something else. */}
-            {customer.slowPayer && customer.status !== "Slow payer" ? (
+            <Badge tone={statusTone(customer.status)}>{customer.status}</Badge>
+            {/* Slow payer is a flag beside the status, never the status. */}
+            {customer.slowPayer ? (
               <SlowPayerBadge />
             ) : null}
             <Badge tone={customer.thirdParty ? "warn" : customer.kind === "lead" ? "brand" : "neutral"}>

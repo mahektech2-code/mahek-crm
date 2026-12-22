@@ -1,4 +1,5 @@
 import "server-only";
+import { customerStatusLabel } from "@/lib/format";
 import { CUSTOMER_EDIT_REFUSAL } from "@/lib/customer-edit-gate";
 import { ADMIN } from "@/lib/admin-routes";
 import { has, inTx, refuse, type Col } from "./common";
@@ -859,6 +860,7 @@ export async function loadCustomers(where?: ReturnType<typeof and>, opts?: { any
       companyName: customers.companyName,
       sheetName: customers.sheetName,
       status: customers.status,
+      statusWord: customers.statusWord,
       kind: customers.kind,
       thirdParty: customers.thirdParty,
       createdAt: customers.createdAt,
@@ -1049,7 +1051,8 @@ const customersScreen: ScreenModule = {
           id: r.id,
           v: {
             name: r.name,
-            status: st,
+            /* The customer-status word every screen shares; "Pending" is the ERP's own activation step, not a customer status. */
+            status: st === "Pending" ? "Pending" : customerStatusLabel(r),
             city: r.city,
             area: r.area,
             sales: r.salesPerson,

@@ -111,7 +111,8 @@ export function shortPinName(name: string, max = 18): string {
  * described two ways.
  */
 export function bookPinLabel(pin: ShopPin): string {
-  const status = pin.status === "active" ? "" : ` · ${customerStatusLabel(pin)}`;
+  const word = customerStatusLabel(pin);
+  const status = word === "Active" ? "" : ` · ${word}`;
   return (
     `${pin.name} · ${accountTypeLabel(pin)}${status}` +
     (pin.city ? ` · ${pin.city}` : "") +

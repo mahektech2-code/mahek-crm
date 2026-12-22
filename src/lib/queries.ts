@@ -486,19 +486,19 @@ export const PLACE_NAMES_SQL = sql<PlaceNames>`json_build_object(
  * of one rule is a drift risk, so an integration test asserts they agree for
  * every combination rather than trusting that they do.
  *
- * Order matters and matches the original: deactivated, then inactive (which
- * outranks slow payer, because it is the one that says stop and think), then
- * never-ordered, then slow payer.
+ * The closed statuses win, a third-party shop gets no automatic status, a
+ * stored `inactive` is Inactive, and `status_word` (the resolver's cache)
+ * adds the one word the stored enum cannot carry: At Risk. "New" and "Slow
+ * payer" are not statuses and are no longer produced.
  */
 export const STATUS_LABEL_SQL = sql<string>`
   case
     when customers.status = 'deactivated' then 'Deactivated'
     when customers.status = 'dead'        then 'Dead'
     when customers.status = 'lost'        then 'Lost'
-    when customers.third_party            then case when customers.slow_payer then 'Slow payer' else 'Active' end
+    when customers.third_party            then 'Active'
     when customers.status = 'inactive'    then 'Inactive'
-    when customers.last_order_date is null then 'New'
-    when customers.slow_payer             then 'Slow payer'
+    when customers.status_word = 'At Risk' then 'At Risk'
     else 'Active'
   end
 `;

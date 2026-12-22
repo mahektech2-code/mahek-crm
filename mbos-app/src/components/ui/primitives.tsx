@@ -152,6 +152,16 @@ const BAND_COLOUR: Record<HealthBandValue, { bg: string; fg: string }> = {
   lost: { bg: C.dangerBg, fg: C.danger },
 };
 
+/** The same tone map as the web (lib/customer-status.ts): Deactivated, Lost and Dead are never green. */
+const WORD_COLOUR: Record<string, { bg: string; fg: string }> = {
+  Active: { bg: C.successBg, fg: C.success },
+  'At Risk': { bg: C.warnBg, fg: C.warnInk },
+  Inactive: { bg: C.canvas, fg: C.muted },
+  Lost: { bg: C.dangerBg, fg: C.danger },
+  Deactivated: { bg: C.dangerBg, fg: C.danger },
+  Dead: { bg: C.dangerBg, fg: C.danger },
+};
+
 /**
  * HEALTH, AND THE TWO QUESTIONS IT ANSWERS — B3-16.
  *
@@ -169,17 +179,20 @@ const BAND_COLOUR: Record<HealthBandValue, { bg: string; fg: string }> = {
 export function HealthPill({
   value,
   band = null,
+  word = null,
   strongAtOrAbove = 70,
   watchBelow = 40,
   large = false,
 }: {
   value: number | null;
   band?: HealthBandValue | null;
+  /** The server's status word; where present it replaces the local band's word and colour. */
+  word?: string | null;
   strongAtOrAbove?: number;
   watchBelow?: number;
   large?: boolean;
 }) {
-  const tone = band ? BAND_COLOUR[band] : null;
+  const tone = word ? (WORD_COLOUR[word] ?? WORD_COLOUR.Active) : band ? BAND_COLOUR[band] : null;
   const scoreFg =
     value === null
       ? C.muted
@@ -194,7 +207,7 @@ export function HealthPill({
       {/* The headline. Absent where the customer has never ordered — they have
           not stopped buying, they have not started, and a band drawn there
           would be an invention. */}
-      {band ? (
+      {band || word ? (
         <View
           style={{
             minHeight: large ? 32 : 28,
@@ -205,7 +218,7 @@ export function HealthPill({
             justifyContent: 'center',
           }}>
           <Text style={[{ fontSize: large ? 13 : 12, lineHeight: large ? 18 : 16, color: tone!.fg }, weight(600)]}>
-            {BAND_WORD[band]}
+            {word ?? (band ? BAND_WORD[band] : '')}
           </Text>
         </View>
       ) : null}

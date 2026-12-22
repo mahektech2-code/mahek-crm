@@ -217,8 +217,11 @@ const FILTER_SQL: Record<Exclude<CustomerFilter, 'all'>, { sql: string; usesToda
     usesToday: true,
   },
   reorder: {
-    sql: `(lastOrderDate IS NOT NULL AND COALESCE(cycleDays, 0) > 0
-           AND julianday(?) - julianday(lastOrderDate) >= cycleDays)`,
+    /* The server's answer where it has given one (statusWord is its marker), the
+       phone's own arithmetic only otherwise - ONE reorder rule, the web Call Log's. */
+    sql: `(CASE WHEN statusWord IS NOT NULL THEN reorderState IS NOT NULL
+           ELSE (lastOrderDate IS NOT NULL AND COALESCE(cycleDays, 0) > 0
+           AND julianday(?) - julianday(lastOrderDate) >= cycleDays) END)`,
     usesToday: true,
   },
   visitDue: {

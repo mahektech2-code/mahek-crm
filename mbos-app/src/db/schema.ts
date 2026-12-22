@@ -2340,6 +2340,17 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE customers ADD COLUMN cyclePredictability TEXT;`,
     `ALTER TABLE customers ADD COLUMN cycleVariationPct INTEGER;`,
   ],
+
+  /* The server's own status word (Active / At Risk / Inactive / Lost /
+     Deactivated / Dead) and reorder date + state ('due' | 'overdue'), made by
+     the one resolver the web reads. Optional: null means the server has not
+     said (an older server, or not computed yet), and the phone then keeps its
+     own band and reorder arithmetic. */
+  [
+    `ALTER TABLE customers ADD COLUMN statusWord TEXT;`,
+    `ALTER TABLE customers ADD COLUMN reorderDueOn TEXT;`,
+    `ALTER TABLE customers ADD COLUMN reorderState TEXT;`,
+  ],
 ];
 
 /**

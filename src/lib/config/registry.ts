@@ -525,6 +525,72 @@ export const SETTINGS = [
     max: 500,
   },
   {
+    key: "customerStatus.atRiskPct.predictable",
+    type: "integer",
+    category: "buying-cycle",
+    label: "At Risk from (Predictable)",
+    description:
+      "Percent of the customer's representative buying cycle, counted from their last INVOICED order, at which a Direct customer with enough history becomes At Risk. One central setting for the CRM, the handset, the ERP and every report (requirement 13.1).",
+    default: 150,
+    min: 100,
+    max: 1000,
+  },
+  {
+    key: "customerStatus.inactivePct.predictable",
+    type: "integer",
+    category: "buying-cycle",
+    label: "Inactive from (Predictable)",
+    description:
+      "Percent of the customer's representative buying cycle, counted from their last INVOICED order, at which a Direct customer with enough history becomes Inactive. One central setting for the CRM, the handset, the ERP and every report (requirement 13.1).",
+    default: 200,
+    min: 100,
+    max: 1000,
+  },
+  {
+    key: "customerStatus.atRiskPct.variable",
+    type: "integer",
+    category: "buying-cycle",
+    label: "At Risk from (Variable)",
+    description:
+      "Percent of the customer's representative buying cycle, counted from their last INVOICED order, at which a Direct customer with enough history becomes At Risk. One central setting for the CRM, the handset, the ERP and every report (requirement 13.1).",
+    default: 175,
+    min: 100,
+    max: 1000,
+  },
+  {
+    key: "customerStatus.inactivePct.variable",
+    type: "integer",
+    category: "buying-cycle",
+    label: "Inactive from (Variable)",
+    description:
+      "Percent of the customer's representative buying cycle, counted from their last INVOICED order, at which a Direct customer with enough history becomes Inactive. One central setting for the CRM, the handset, the ERP and every report (requirement 13.1).",
+    default: 250,
+    min: 100,
+    max: 1000,
+  },
+  {
+    key: "customerStatus.atRiskPct.unpredictable",
+    type: "integer",
+    category: "buying-cycle",
+    label: "At Risk from (Unpredictable)",
+    description:
+      "Percent of the customer's representative buying cycle, counted from their last INVOICED order, at which a Direct customer with enough history becomes At Risk. One central setting for the CRM, the handset, the ERP and every report (requirement 13.1).",
+    default: 200,
+    min: 100,
+    max: 1000,
+  },
+  {
+    key: "customerStatus.inactivePct.unpredictable",
+    type: "integer",
+    category: "buying-cycle",
+    label: "Inactive from (Unpredictable)",
+    description:
+      "Percent of the customer's representative buying cycle, counted from their last INVOICED order, at which a Direct customer with enough history becomes Inactive. One central setting for the CRM, the handset, the ERP and every report (requirement 13.1).",
+    default: 300,
+    min: 100,
+    max: 1000,
+  },
+  {
     key: "lostReview.afterDays",
     type: "integer",
     category: "inactive-watch",
@@ -8606,6 +8672,14 @@ export function checkConsistency(config: Config): string[] {
     );
   }
 
+  for (const label of ["predictable", "variable", "unpredictable"] as const) {
+    if (!(config[`customerStatus.atRiskPct.${label}`] < config[`customerStatus.inactivePct.${label}`])) {
+      problems.push(
+        `Customer status (${label}): At Risk (${config[`customerStatus.atRiskPct.${label}`]}%) must start before Inactive (${config[`customerStatus.inactivePct.${label}`]}%).`,
+      );
+    }
+  }
+
   if (!(config["margins.thinAtOrAbove"] < config["margins.fairAtOrAbove"] && config["margins.fairAtOrAbove"] < config["margins.healthyAtOrAbove"])) {
     problems.push(
       `Margin bands must increase: thin (${config["margins.thinAtOrAbove"]}%) < fair (${config["margins.fairAtOrAbove"]}%) < healthy (${config["margins.healthyAtOrAbove"]}%).`,
@@ -8954,6 +9028,12 @@ export type Config = {
   "buyingPredictability.minOrders": number;
   "buyingPredictability.predictableMaxPct": number;
   "buyingPredictability.variableMaxPct": number;
+  "customerStatus.atRiskPct.predictable": number;
+  "customerStatus.inactivePct.predictable": number;
+  "customerStatus.atRiskPct.variable": number;
+  "customerStatus.inactivePct.variable": number;
+  "customerStatus.atRiskPct.unpredictable": number;
+  "customerStatus.inactivePct.unpredictable": number;
   "lostReview.afterDays": number;
   "lostReview.afterCycles": number;
 

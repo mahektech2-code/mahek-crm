@@ -37,7 +37,22 @@ export const FILED_LEAD_WORD = 'Lost / filed lead';
 export type HealthFacts = {
   status: string | null;
   healthBand: string | null;
+  /** The server's word (Active | At Risk | Inactive | Lost | Deactivated | Dead). Preferred when present. */
+  statusWord?: string | null;
 };
+
+/** The six words, in the web's order (lib/customer-status.ts DISPLAY_STATUSES). */
+export const STATUS_WORDS = ['Active', 'At Risk', 'Inactive', 'Lost', 'Deactivated', 'Dead'] as const;
+export type StatusWord = (typeof STATUS_WORDS)[number];
+
+export function serverStatusWord(c: { statusWord?: string | null }): StatusWord | null {
+  return (STATUS_WORDS as readonly string[]).includes(c.statusWord ?? '') ? (c.statusWord as StatusWord) : null;
+}
+
+/** Deactivated, Lost and Dead are never green and are drawn as closed. */
+export function isClosedWord(w: string | null | undefined): boolean {
+  return w === 'Lost' || w === 'Deactivated' || w === 'Dead' || w === 'Closed';
+}
 
 /**
  * What KIND of account this is, in one word.
@@ -214,7 +229,12 @@ export function accountLine(
  */
 export function customerStage(
   c: HealthFacts,
-): 'Active' | 'At risk' | 'Dormant' | 'Lost' | 'Closed' | null {
+): 'Active' | 'At risk' | 'Dormant' | 'Lost' | 'Closed' | StatusWord | null {
+  /* The server's word wins where it has said one: ONE resolver, the same six
+     words as the web. The local band below is only the fallback for an older
+     server or a row the server has not computed yet. */
+  const said = serverStatusWord(c);
+  if (said) return said;
   if (c.status === 'deactivated') return 'Closed';
   switch (c.healthBand) {
     case 'active':

@@ -45,6 +45,7 @@ import { addDays, addMonths, asDate, APP_TIMEZONE, monthKey, type BusinessDate }
 import { approvedAmountSql, decisionNoteSql, expenseStateSql, isAllowanceSql, paidPaiseSql } from "@/lib/expense-money-sql";
 import { customerTargetsCreditedTo } from "./worklist-services";
 import { bandFor } from "../engines/inactivity";
+import { customerStatusLabel } from "../format";
 import {
   leaveBalances as computeLeaveBalances,
   leaveDebitDays,
@@ -1550,6 +1551,13 @@ async function customersForDevice(ids: string[]) {
            c.last_visit_date as "lastVisitDate",
            c.visit_frequency_days as "visitFrequencyDays",
            c.cycle_days as "cycleDays",
+           -- The server's own status word and reorder date (requirement 13): the
+           -- resolver's cache, tidied in JS below. OPTIONAL on the wire - an
+           -- older handset has no column for them and drops them, and keeps its
+           -- local reckoning.
+           c.status_word as "statusWord",
+           c.reorder_due_on as "reorderDueOn",
+           c.reorder_state as "reorderState",
            -- Buying predictability (derived on the server; optional on the wire)
            c.cycle_predictability as "cyclePredictability",
            c.cycle_variation_pct as "cycleVariationPct",
@@ -1602,8 +1610,31 @@ async function customersForDevice(ids: string[]) {
        and c.kind = 'customer' and not c.third_party
   `);
   const invoicedBy = new Map(counted.map((c) => [c.id, Number(c.n)]));
-  return rows.map((r) => ({
+  return rows.map((r) => {
+    /* ONE WORD, ONE DATE, made on the server by the same functions the web
+       reads (`customerStatusLabel` over the resolver's cache; the reorder
+       columns are `reorderFor`, the Call Log's rule). The handset prefers these
+       and falls back to its own band / reorder arithmetic only where they are
+       absent. A third-party shop has no reorder date, and a closed account is
+       not chased for orders, whatever an older run cached. */
+    const noReorder = Boolean(r.thirdParty) || r.status === "deactivated" || r.status === "lost" || r.status === "dead";
+    /* NOT COMPUTED YET (an `active` customer whose cache column is still
+       null, before the first recompute after this shipped) is sent as null for
+       all three, which tells the handset to keep its local reckoning. A
+       non-null `statusWord` means the server has decided, and then a null
+       reorder date is an answer too ("not due, or not measurable"). */
+    const computed = r.statusWord != null || Boolean(r.thirdParty) || r.status !== "active";
+    return {
     ...r,
+    statusWord: computed
+      ? customerStatusLabel({
+          status: String(r.status),
+          statusWord: (r.statusWord as string | null) ?? null,
+          thirdParty: Boolean(r.thirdParty),
+        })
+      : null,
+    reorderDueOn: !computed || noReorder ? null : (r.reorderDueOn ?? null),
+    reorderState: !computed || noReorder ? null : (r.reorderState ?? null),
     relationshipStage: relationshipStageFor({
       kind: r.kind as string,
       thirdParty: Boolean(r.thirdParty),
@@ -1624,7 +1655,8 @@ async function customersForDevice(ids: string[]) {
         day,
         config,
       )?.band ?? null,
-  }));
+    };
+  });
 }
 
 /**

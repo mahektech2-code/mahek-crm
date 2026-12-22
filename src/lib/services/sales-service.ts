@@ -5615,6 +5615,8 @@ export async function beats(): Promise<string[]> {
 
 export type ShopPin = {
   id: string;
+  /** The resolver's cached display word; null until computed. */
+  statusWord?: string | null;
   name: string;
   city: string;
   area: string | null;
@@ -5752,7 +5754,7 @@ export async function shopPins(options?: {
            /* Both columns, because the WORD for an account is decided from
               the pair and lib/account-types.ts is the one place that
               decision lives — the mark wins over the kind. */
-           c.kind, c.third_party as "thirdParty", c.status,
+           c.kind, c.third_party as "thirdParty", c.status, c.status_word as "statusWord",
            /* The field pin first, then the looked-up one. 503 shops carry an
               address and no pin, and they were absent from this map entirely
               — a shop nobody can see is a shop nobody plans a day around. */
