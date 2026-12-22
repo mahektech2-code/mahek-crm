@@ -75,8 +75,10 @@ export function advanceRecovered(lines: FnfLine[]): number {
  * it may be settled. `approved` is management's approval: absent (undefined)
  * it is not asked about, for the readers that only want the clearance.
  */
-export function settleBlockers(x: { clearance: Clearance; lines: FnfLine[] | null; assetsOut: number; approved?: boolean }): string[] {
+export function settleBlockers(x: { clearance: Clearance; lines: FnfLine[] | null; assetsOut: number; approved?: boolean; cashOpen?: { label: string; paise: number }[] }): string[] {
   const out: string[] = [];
+  /* Company cash the ERP handed them, not yet accounted for: a leaver is not settled with it unexplained. */
+  for (const c of x.cashOpen ?? []) out.push(`the ERP cash advance ${c.label} is still open${c.paise > 0 ? ` (₹${(c.paise / 100).toFixed(2)} not yet accounted for)` : ""}`);
   if (x.assetsOut > 0) out.push(`${x.assetsOut} company thing${x.assetsOut === 1 ? " is" : "s are"} still with them`);
   for (const c of CLEARANCE) if (c.key !== "assets" && !x.clearance[c.key]) out.push(c.label.toLowerCase());
   if (!x.lines) out.push("the statement is not prepared");

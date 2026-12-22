@@ -133,6 +133,11 @@ export async function AdvancesDeskView({ ctx, sp }: { ctx: HrmsContext; sp: Reco
                   ? "No EMI set — the run recovers each request’s own monthly cut"
                   : "Nothing owed"}
             </div>
+            {o.cashHeld.length ? (
+              <div className="mt-1 text-[12px] text-muted">
+                Company cash held (ERP): {o.cashHeld.map((c) => `${c.label} · ${money(c.paise)}`).join(" · ")} — for bills, not recovered from pay and not part of the cap
+              </div>
+            ) : null}
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[360px] border-separate border-spacing-0 overflow-clip rounded-[7px] text-[13px]">
                 <thead>

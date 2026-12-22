@@ -215,6 +215,8 @@ const files = [
   "src/lib/hrms/integration/statutory.test.ts",
   // The admin sets a Basic and PF / ESIC eligibility from a month; payroll works PF on it.
   "src/lib/hrms/integration/salary-structure.test.ts",
+  // Company cash the ERP handed a person: shown with their advances, a line on the exit statement, settling waits.
+  "src/lib/hrms/integration/erp-cash.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

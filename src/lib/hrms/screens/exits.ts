@@ -7,6 +7,7 @@ import { fdLong, inr, type ActionSpec, type FormSpec, type ListRow, type RowFiel
 import { has, type HrmsContext } from "../access";
 import { err, fieldErr, hrmsAudit, hrmsId, inTx, nextSeries, okVoid, paise, refuse, rupeesField, stampLine, text, today, type HrmsScreenModule, type Values } from "../server";
 import { allPeople, byId, isActive } from "../services/people";
+import { cashHeldBy, cashTotal } from "../services/erp-cash";
 import { advanceStanding } from "../services/advances";
 import {
   CLEARANCE,
@@ -100,7 +101,7 @@ function exitForm(people: Awaited<ReturnType<typeof allPeople>>): FormSpec {
 const isMgmt = (ctx: HrmsContext) => has(ctx, "payApprove");
 
 /** The actions one exit offers this person — the desk's buttons are these, so the screen and the server cannot disagree. */
-export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyPaise: number | null = null): ActionSpec[] {
+export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyPaise: number | null = null, cashOpen: { label: string; paise: number }[] = []): ActionSpec[] {
   const hr = has(ctx, "hr");
   const a: ActionSpec[] = [];
   if (r.status === "Settled") {
@@ -250,7 +251,7 @@ export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyP
       ],
     },
   });
-  const blockers = settleBlockers({ clearance: c, lines, assetsOut: out, approved: !!r.approvedAt });
+  const blockers = settleBlockers({ clearance: c, lines, assetsOut: out, approved: !!r.approvedAt, cashOpen });
   const t = lines ? fnfTotals(lines) : null;
   a.push({
     id: "settle",
@@ -320,10 +321,11 @@ export const exits: HrmsScreenModule = {
   async load(ctx) {
     const [rows, people] = await Promise.all([db.select().from(hrmsExits).orderBy(desc(hrmsExits.lastDay)), allPeople()]);
     const pb = byId(people);
-    const [out, names, gross] = await Promise.all([
+    const [out, names, gross, cash] = await Promise.all([
       assetsOut(rows.map((r) => r.employeeId)),
       namesOf(rows.flatMap((r) => [r.preparedById, r.approvedById, r.settledById, ...Object.values(r.clearance ?? {}).map((v) => v?.by)])),
       grossOf(rows.map((r) => r.employeeId)),
+      cashHeldBy(rows.filter((r) => r.status === "Notice").map((r) => r.employeeId)),
     ]);
     return {
       spec: {
@@ -387,7 +389,7 @@ export const exits: HrmsScreenModule = {
           title: `${p?.name ?? ""} · ${r.kind}`,
           header: `${r.exitNo} · last day ${fdLong(r.lastDay)} · ${r.status === "Notice" ? (lines ? (r.approvedAt ? "approved, to pay" : "with management") : "clearance under way") : r.status.toLowerCase()}`,
           fields,
-          actions: exitActions(ctx, r, n, gross.get(r.employeeId) ?? null),
+          actions: exitActions(ctx, r, n, gross.get(r.employeeId) ?? null, cash.get(r.employeeId) ?? []),
           by: stampLine(names.get(r.createdById ?? ""), r.createdAt),
         };
       }),
@@ -466,6 +468,8 @@ export const exits: HrmsScreenModule = {
       const served = noticeServed(r.noticeOn, r.lastDay);
       const unserved = r.noticeDays != null ? Math.max(0, r.noticeDays - served) : 0;
       const trainingPaise = toPaise(v.training);
+      /* Company cash the ERP handed them: shown, never deducted — account for the bills or return it in the ERP. */
+      const erpCash = cashTotal((await cashHeldBy([r.employeeId])).get(r.employeeId));
       const lines: FnfLine[] = [
         { key: "salary", label: text(v.salaryLabel) ?? "Salary for days worked", kind: "pay", paise: toPaise(v.salary), ...(note ? { note } : {}) },
         { key: "leave", label: leaveDays ? `Earned leave encashed, ${leaveDays} day${leaveDays === "1" ? "" : "s"}` : "Leave encashment", kind: "pay", paise: toPaise(v.leave) },
@@ -475,6 +479,7 @@ export const exits: HrmsScreenModule = {
         { key: "otherRecover", label: "Other recovery", kind: "recover", paise: toPaise(v.otherRecover) },
         { key: "notice", label: unserved ? `Unserved notice, ${unserved} day${unserved === 1 ? "" : "s"}` : "Notice-period recovery", kind: "shown", paise: toPaise(v.notice), note: "Draft policy · not deducted" },
         { key: "training", label: "Training cost", kind: "shown", paise: trainingPaise, note: text(v.trainingNote) ?? (trainingPaise ? "legal review · not deducted" : "no contract clause — left blank") },
+        { key: "erpCash", label: "Company cash not accounted for (ERP cash advance)", kind: "shown", paise: erpCash, note: erpCash ? "from the ERP · not deducted — account for it there" : "no open cash advance" },
       ];
       const t = fnfTotals(lines);
       await db
@@ -567,7 +572,8 @@ export const exits: HrmsScreenModule = {
       if (r.employeeId === ctx.employee?.id) return err("Your own settlement is paid by someone else.", "not_permitted");
       if (r.status !== "Notice") return err(`This exit is already ${r.status.toLowerCase()}.`);
       const out = (await assetsOut([r.employeeId])).get(r.employeeId) ?? 0;
-      const blockers = settleBlockers({ clearance: (r.clearance ?? {}) as Clearance, lines: r.lines ?? null, assetsOut: out, approved: !!r.approvedAt });
+      const cashOpen = (await cashHeldBy([r.employeeId])).get(r.employeeId) ?? [];
+      const blockers = settleBlockers({ clearance: (r.clearance ?? {}) as Clearance, lines: r.lines ?? null, assetsOut: out, approved: !!r.approvedAt, cashOpen });
       if (blockers.length) return err(`Not yet: ${blockers.join(", ")}.`);
       const paidOn = text(v.paidOn);
       if (!paidOn || !DATE.test(paidOn)) return fieldErr("paidOn", "Enter the date it was paid");

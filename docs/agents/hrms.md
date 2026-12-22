@@ -289,6 +289,16 @@ it from a request handler. The first version of the trigger had no flag and brok
 those three, which only CI caught: search the TESTS and the seed, not only `src/`, before
 making a table append-only.
 
+**COMPANY CASH FROM THE ERP IS LINKED, AND IT IS NOT A SALARY ADVANCE.** An ERP cash
+advance is a float somebody spends and accounts for with bills; it is never recovered
+from their pay. So `services/erp-cash.ts` reads the ERP's own position (`advanceRows`) and
+HRMS shows it where it looks at what a person holds — a line under their ledger on the
+advances desk, a "shown, never deducted" line on the exit statement (`erpCash`) and a
+checklist item — but it is **not** in the salary-advance cap or the owed figure
+(`advanceStanding`): counting it would stop somebody asking for a salary advance because
+they carry petty cash. A leaver with one still OPEN is not settled (`settleBlockers`'
+`cashOpen`) until the bills are accounted for or the money returned in the ERP.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

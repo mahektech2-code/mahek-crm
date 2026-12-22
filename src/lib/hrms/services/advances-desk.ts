@@ -9,6 +9,7 @@ import { has, type HrmsContext } from "../access";
 import { today } from "../server";
 import { monLabel, monthName, monthOf } from "../time";
 import { allPeople, byId } from "./people";
+import { cashHeldBy, type CashHeld } from "./erp-cash";
 import { emiPlans } from "./advances-emi";
 import { advanceOpen, bandIndex, capMultiple, emiFor, monthlyRecovery, monthsOfService, tierBands, type EmiPlan, type TierBand } from "../engines/advance";
 import { advanceTotals } from "../screens/pay";
@@ -69,6 +70,8 @@ export type OpenRequest = {
   actions: ActionSpec[];
   ledger: LedgerRow[];
   emiAction: ActionSpec | null;
+  /** Open ERP cash advances they hold — company cash to account for, never part of the salary-advance cap. */
+  cashHeld: CashHeld[];
 };
 
 export type AdvanceDeskData = {
@@ -250,6 +253,7 @@ export async function advanceDesk(ctx: HrmsContext, sp: Record<string, string | 
     const myPlans = plans.get(chosen.employeeId) ?? [];
     const now = emiFor(myPlans, month);
     const owed = owedOf(chosen.employeeId);
+    const cashHeld = (await cashHeldBy([chosen.employeeId])).get(chosen.employeeId) ?? [];
     const pendingOther = requests.filter((r) => r.employeeId === chosen.employeeId && r.id !== chosen.id && advanceOpen(r.status)).reduce((a, r) => a + sanctioned(r), 0);
     const own = chosen.employeeId === ctx.employee?.id;
     const names = await namesOf([chosen.authorisedById]);
@@ -273,6 +277,7 @@ export async function advanceDesk(ctx: HrmsContext, sp: Record<string, string | 
       actions: advanceRequestActions(ctx, chosen),
       ledger: await advanceLedger(chosen.employeeId, myPlans),
       emiAction: emiActionFor(ctx, chosen.employeeId, name.split(/\s+/)[0] ?? name, owed, now),
+      cashHeld,
     };
   }
 

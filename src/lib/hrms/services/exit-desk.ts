@@ -9,6 +9,7 @@ import { today } from "../server";
 import { monthName, nowHM } from "../time";
 import { allPeople, byId } from "./people";
 import { advanceStanding } from "./advances";
+import { cashHeldBy } from "./erp-cash";
 import { exitStage, fnfTotals, noticeServed, regularPayMonth, undertakingLeft, type Clearance, type FnfLine, type FnfTotals, type Undertaking } from "../engines/exit";
 import { exitActions, exits, grossOf } from "../screens/exits";
 
@@ -113,6 +114,7 @@ export async function exitDesk(ctx: HrmsContext, sp: Record<string, string | und
     const mine = held.filter((h) => h.emp === chosen.employeeId);
     const out = mine.reduce((a, h) => a + h.qty, 0);
     const owedNow = chosen.status === "Notice" ? ((await advanceStanding(chosen.employeeId))?.owedPaise ?? 0) : 0;
+    const cash = chosen.status === "Notice" ? ((await cashHeldBy([chosen.employeeId])).get(chosen.employeeId) ?? []) : [];
     const adv = lines?.find((l) => l.key === "advance");
     const damage = lines?.find((l) => l.key === "damage" && l.paise > 0);
     const stamp = (s: string | null | undefined) => (s ? fd(s) : "");
@@ -147,6 +149,10 @@ export async function exitDesk(ctx: HrmsContext, sp: Record<string, string | und
         adv && adv.paise > 0 ? money(adv.paise) : "",
         { sub: !settledRow && lines && (adv?.paise ?? 0) < owedNow ? `${money(owedNow)} owed — the statement recovers ${money(adv?.paise ?? 0)}` : undefined },
       ),
+      item("erpCash", cash.length ? "Company cash from the ERP accounted for" : "No open ERP cash advance", cash.length === 0, "", {
+        sub: cash.length ? `${cash.map((x) => `${x.label} · ${money(x.paise)} not yet accounted for${x.billsWaiting ? " (bills waiting for review)" : ""}`).join(" · ")} — account for the bills or return it in the ERP before settling` : undefined,
+        state: cash.length ? "warn" : "done",
+      }),
       item("signin", "MahekOne sign-in switched off", !!chosen.signinOffAt, chosen.signinOffAt ? at(chosen.signinOffAt) : "", { act: chosen.signinOffAt || chosen.status !== "Notice" ? undefined : "signOff" }),
       item("statement", lines ? `Statement prepared · draft ${chosen.draftNo}` : "Statement prepared", !!lines, lines ? (chosen.preparedAt ? fd(calendarDate(chosen.preparedAt)) : "") : "", {
         sub: chosen.sentBackRemark ? `Sent back: ${chosen.sentBackRemark}` : undefined,
@@ -189,7 +195,7 @@ export async function exitDesk(ctx: HrmsContext, sp: Record<string, string | und
       sentBackRemark: chosen.sentBackRemark,
       approvedBy: names.get(chosen.approvedById ?? "") ?? null,
       preparedBy: names.get(chosen.preparedById ?? "") ?? null,
-      actions: listRow?.actions ?? exitActions(ctx, chosen, out, gross.get(chosen.employeeId) ?? null),
+      actions: listRow?.actions ?? exitActions(ctx, chosen, out, gross.get(chosen.employeeId) ?? null, cash),
     };
   }
 

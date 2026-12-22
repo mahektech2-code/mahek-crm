@@ -60,3 +60,10 @@ test("an undertaking's balance, and where an exit stands", () => {
   assert.equal(exitStage({ ...base, prepared: true, approved: true }).label, "With accounts");
   assert.equal(exitStage({ ...base, status: "Settled", acknowledged: true }).label, "Settled");
 });
+
+test("a leaver is not settled while an ERP cash advance is open, and the sentence names it", () => {
+  const base = { clearance: {}, lines: null, assetsOut: 0 };
+  assert.ok(!settleBlockers(base).some((b) => /ERP/.test(b)));
+  const open = settleBlockers({ ...base, cashOpen: [{ label: "ADV-12", paise: 250000 }] });
+  assert.ok(open.some((b) => /ERP cash advance ADV-12 is still open \(₹2500\.00 not yet accounted for\)/.test(b)), open.join(" | "));
+});
