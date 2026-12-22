@@ -318,6 +318,35 @@ async function makeCustomer(
   return row;
 }
 
+/**
+ * An INVOICED order: an order the business agreed to with a bill raised against
+ * it. The customer-status resolver (engines/customer-status.ts) measures the
+ * quiet from the last such order and ignores a bare `lastOrderDate`, so a test
+ * about going quiet needs one.
+ */
+async function billedOrder(customerId: string, userId: string, daysAgo: number) {
+  const orderId = id("ord");
+  await db.insert(orders).values({
+    id: orderId,
+    customerId,
+    userId,
+    orderedAt: new Date(`${addDays(TODAY, -daysAgo)}T06:00:00+05:30`),
+    totalAmount: 50_000_00,
+    status: "confirmed",
+  });
+  await db.insert(bills).values({
+    id: id("bil"),
+    customerId,
+    orderId,
+    billNo: `MMI/${randomUUID().slice(0, 6)}`,
+    billDate: addDays(TODAY, -daysAgo),
+    dueDate: addDays(TODAY, -daysAgo + 30),
+    amount: 50_000_00,
+    paidAmount: 50_000_00,
+  });
+  return orderId;
+}
+
 before(async () => {
   assert.match(
     process.env.DATABASE_URL ?? "",
@@ -1189,6 +1218,7 @@ describe("Journey 5 - a customer goes quiet and gets a decision", () => {
       lastOrderDate: addDays(TODAY, -70),
       avgOrderValue: 80_000_00,
     });
+    await billedOrder(customer.id, priya.id, 70);
 
     const flagged = await recomputeInactivity();
     assert.ok(flagged >= 1);
@@ -1226,6 +1256,7 @@ describe("Journey 5 - a customer goes quiet and gets a decision", () => {
       lastOrderDate: addDays(TODAY, -70),
       avgOrderValue: 80_000_00,
     });
+    await billedOrder(customer.id, priya.id, 70);
 
     const status = async () => {
       const [row] = await db
@@ -1261,8 +1292,9 @@ describe("Journey 5 - a customer goes quiet and gets a decision", () => {
       .update(customers)
       .set({ lastOrderDate: TODAY })
       .where(eq(customers.id, customer.id));
+    await billedOrder(customer.id, priya.id, 0);
     await recomputeInactivity();
-    assert.equal(await status(), "active", "an order puts them back");
+    assert.equal(await status(), "active", "a new invoiced order puts them back");
   });
 
   test("deactivation is a decision, and no recompute reverses it", async () => {
@@ -1450,6 +1482,7 @@ describe("Journey 5 - a customer goes quiet and gets a decision", () => {
       lastOrderDate: addDays(TODAY, -400),
       lastContactDate: addDays(TODAY, -400),
     });
+    await billedOrder(customer.id, priya.id, 400);
     await db
       .update(customers)
       .set({ status: "deactivated" })
