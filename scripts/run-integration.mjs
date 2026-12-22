@@ -106,6 +106,10 @@ const files = [
   // Edit/delete from the page that lists it: a sample request before dispatch,
   // a close/reopen request withdrawn, an office-entered expense, reported payments on bills.
   "src/lib/edit-delete-gaps.test.ts",
+  // An edit or a CSV re-import keeps every field it was not given.
+  "src/lib/customer-field-preservation.integration.test.ts",
+  // Only the collector, or whoever handles the customer, marks a receipt deposited or bounced.
+  "src/lib/mbos-receipt-marking.test.ts",
   // Adding a customer from Accounts, and it reaching every app on its own.
   "src/lib/customer-create.test.ts",
   // Converting a lead straight to a customer from Accounts — the bypass.

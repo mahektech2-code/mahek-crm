@@ -3691,6 +3691,7 @@ async function handlePaymentUpdate(
       amount: paymentReceipts.amount,
       note: paymentReceipts.note,
       customerId: paymentReceipts.customerId,
+      reportedById: paymentReceipts.reportedById,
     })
     .from(paymentReceipts)
     .where(eq(paymentReceipts.id, item.entityId))
@@ -3702,6 +3703,14 @@ async function handlePaymentUpdate(
       message:
         "That collection has not reached the office yet, so there is nothing to change. It will be tried again once it has.",
     };
+  }
+
+  /* A RECEIPT ID IS NOT PERMISSION. The collector may always say what became of
+     the money he took, whoever holds the shop now; anybody else has to be
+     handling that customer today, asked the way every other handler asks. */
+  if (receipt.reportedById !== principal.user.id) {
+    const found = await scopedCustomer(principal, receipt.customerId);
+    if (!found.ok) return { kind: "rejected", value: found.value };
   }
 
   const changed: Partial<typeof paymentReceipts.$inferInsert> = {

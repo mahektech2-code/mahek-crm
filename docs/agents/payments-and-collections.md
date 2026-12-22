@@ -412,3 +412,8 @@ offered "I banked it" or "It bounced".
 
 **ANY DATED MODE CAN BE HANDED IN OR BOUNCE**, not only the literal "Cheque":
 `payments.datedModes` decides, as it does on the form.
+
+**Only the collector, or whoever handles that customer, marks a receipt
+deposited or bounced.** A receipt id is not permission: `handlePaymentUpdate`
+asks whose money it was first and `scopedCustomer` second, so cash already in
+somebody's hand stays theirs to bank after the shop moves to somebody else.
