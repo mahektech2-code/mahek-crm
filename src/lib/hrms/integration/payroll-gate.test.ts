@@ -99,6 +99,11 @@ describe("the trail is never destroyed", () => {
     const refused = (e: unknown) => /append-only/.test(String((e as { cause?: Error }).cause?.message ?? e));
     await assert.rejects(() => db.execute(sql`update audit_log set action = 'tampered' where id = ${row.id}`), refused);
     await assert.rejects(() => db.execute(sql`delete from audit_log where id = ${row.id}`), refused);
+    /* A deliberate maintenance act says so for its own transaction; nothing else gets through. */
+    const { withAuditMaintenance } = await import("@/lib/audit-maintenance");
+    await withAuditMaintenance((tx) => tx.execute(sql`delete from audit_log where id = ${row.id}`));
+    assert.equal((await db.select().from(auditLog).where(eq(auditLog.id, row.id))).length, 0);
+    await assert.rejects(() => db.execute(sql`delete from audit_log`), refused, "the flag does not outlive its transaction");
   });
 });
 

@@ -7,6 +7,7 @@ import { has, type HrmsContext } from "../access";
 import { err, fieldErr, hrmsAudit, hrmsId, inTx, nextSeries, ok, okVoid, text, today, type HrmsScreenModule, type Values } from "../server";
 import { changeLines, effectiveFromRefusal, label, nextMonth, statutoryStepRefusal, valuesFromForm, valuesToForm, type StatutoryStatus, type StatutoryStep, type StatutoryValues } from "../engines/statutory";
 import { lockedThroughMonth, ratesFor, versionById, versionsNewestFirst } from "../services/statutory";
+import { calendarDate } from "@/lib/business-date";
 import { fdShort } from "../time";
 
 /* ---------------------------------------------------------------------------
@@ -17,6 +18,17 @@ import { fdShort } from "../time";
  * ------------------------------------------------------------------------- */
 
 const stamp = () => new Date();
+
+/** One audit code per step, spelled out: the audit log's wording test reads them. */
+const AUDIT: Record<StatutoryStep, string> = {
+  edit: "hrms.statutory.edit",
+  submit: "hrms.statutory.submit",
+  withdraw: "hrms.statutory.withdraw",
+  review: "hrms.statutory.review",
+  sendBack: "hrms.statutory.sendBack",
+  approve: "hrms.statutory.approve",
+  reject: "hrms.statutory.reject",
+};
 const prevMonthOf = (d: string) => {
   const m = d.slice(0, 7);
   const [y, mo] = m.split("-").map(Number);
@@ -151,7 +163,7 @@ async function move(ctx: HrmsContext, id: string, step: StatutoryStep, from: Sta
     .where(and(eq(hrmsStatutoryVersions.id, id), eq(hrmsStatutoryVersions.status, v!.status)))
     .returning({ id: hrmsStatutoryVersions.id });
   if (!done.length || !from.includes(v!.status as StatutoryStatus)) return err("Someone else changed this at the same time. Reload and try again.");
-  await hrmsAudit(ctx, `hrms.statutory.${step}`, "hrms_statutory_versions", id, { status: v!.status }, { status: c.to, note });
+  await hrmsAudit(ctx, AUDIT[step], "hrms_statutory_versions", id, { status: v!.status }, { status: c.to, note });
   return okVoid(message.replace("{no}", v!.versionNo));
 }
 
@@ -193,8 +205,8 @@ async function rowOf(ctx: HrmsContext, v: HrmsStatutoryVersion): Promise<ListRow
     { l: "Why", v: v.reason },
     { l: "What changes", v: lines.join("\n") || "Nothing against the rates before it", der: true },
     { l: "Drafted by", v: v.draftedByName },
-    { l: "Reviewed by", v: v.reviewedByName ? `${v.reviewedByName}${v.reviewedAt ? ` · ${fdShort(v.reviewedAt.toISOString().slice(0, 10))}` : ""}` : "" },
-    { l: v.status === "rejected" ? "Rejected by" : "Approved by", v: v.decidedByName ? `${v.decidedByName}${v.decidedAt ? ` · ${fdShort(v.decidedAt.toISOString().slice(0, 10))}` : ""}` : "" },
+    { l: "Reviewed by", v: v.reviewedByName ? `${v.reviewedByName}${v.reviewedAt ? ` · ${fdShort(calendarDate(v.reviewedAt))}` : ""}` : "" },
+    { l: v.status === "rejected" ? "Rejected by" : "Approved by", v: v.decidedByName ? `${v.decidedByName}${v.decidedAt ? ` · ${fdShort(calendarDate(v.decidedAt))}` : ""}` : "" },
     { l: "History", v: v.history.map((h) => `${h.by}: ${h.act}${h.note ? ` — ${h.note}` : ""}`).join("\n"), der: true },
   ].filter((f) => f.v !== "");
   return {

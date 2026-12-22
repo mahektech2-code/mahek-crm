@@ -277,6 +277,17 @@ no Basic keeps PF on half of the pay, and no PF/ESIC answer follows the employee
 record's `pf_esic_applicable` — so adding this changed no salary. A revision is a
 row with its reason and who set it, never an edit.
 
+**`audit_log` IS APPEND-ONLY, AND A DELIBERATE RESET SAYS SO.** The database refuses an
+UPDATE or DELETE on it (`0446`), like `hire_audit` and the locker's. The three things that
+legitimately remove rows — the demo seed's wipe, `scripts/tally-receipts-revert.ts` and a
+test's cleanup — do it inside `withAuditMaintenance` (`lib/audit-maintenance.ts`), which
+sets a transaction-local flag the trigger reads and nothing leaves open afterwards. It is
+not a wall — anybody who can run SQL as the app can set it, as they could drop the trigger
+— it stops the log being altered by accident or by code never meant to touch it. Never call
+it from a request handler. The first version of the trigger had no flag and broke exactly
+those three, which only CI caught: search the TESTS and the seed, not only `src/`, before
+making a table append-only.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
 import { db, sql as client } from "./index";
+import { withAuditMaintenance } from "@/lib/audit-maintenance";
 import {
   waAutomationRuns,
   waAutomationSettings,
@@ -543,6 +544,7 @@ async function main() {
    * Adding an app means adding its tables here. There is no way around that
    * short of the cascade this deliberately does not use.
    */
+  await withAuditMaintenance(async (tx) => {
   for (const table of [
     /* --- MBOS, first: it points at attachments, complaints and users, all of
        which are further down this list. --- */
@@ -645,8 +647,9 @@ async function main() {
     helpArticles,
     appSettings,
   ]) {
-    await db.delete(table);
+    await tx.delete(table);
   }
+  });
 
   console.log("Seeding configuration…");
   await db.insert(appSettings).values(
