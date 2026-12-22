@@ -109,7 +109,8 @@ export type SalaryFigures = {
 
 export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
   const days = daysInSalaryMonth(x.month, cfg);
-  const attendanceCount = x.fullDays + x.halfDays / 2 + x.officialHolidays + x.paidLeave - x.holidaysInsideLeave - x.compDays;
+  /* A month cannot be paid for more days than it has, whatever the counts say. */
+  const attendanceCount = Math.min(days, x.fullDays + x.halfDays / 2 + x.officialHolidays + x.paidLeave - x.holidaysInsideLeave - x.compDays);
   const accounted = x.fullDays + x.halfDays + x.leaveDays + x.officialHolidays - x.holidaysInsideLeave - x.compDays;
   const perDay = x.salaryPaise / days;
   const basicPaise = Math.round(perDay * attendanceCount);
@@ -123,7 +124,10 @@ export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
   const ptPaise = professionalTax(grossPaise, x.gender, x.month, cfg.ptSlabs);
   const half = lateHalfDays(x.lateCount, cfg.lateBands);
   const lateDeductionPaise = Math.round((perDay / 2) * half);
-  const grossDeductionPaise = x.advanceDeductionPaise + lateDeductionPaise + pfPaise + ptPaise + esicPaise;
+  /* Pay never goes negative: the advance recovers what the month's pay can bear after the statutory cuts, and the rest stays owed. */
+  const statutoryPaise = lateDeductionPaise + pfPaise + ptPaise + esicPaise;
+  const advanceDeductionPaise = Math.max(0, Math.min(x.advanceDeductionPaise, grossPaise - statutoryPaise));
+  const grossDeductionPaise = advanceDeductionPaise + statutoryPaise;
   const employerPfPaise = x.pfApplies ? pfPaise + Math.round((halfBasic * cfg.employerPfExtraPercent) / 100) : 0;
   const employerEsicPaise = underCeiling ? Math.round((grossPaise * cfg.esicEmployerPercent) / 100) : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -151,7 +155,7 @@ export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
     pfPaise,
     esicPaise,
     ptPaise,
-    advanceDeductionPaise: x.advanceDeductionPaise,
+    advanceDeductionPaise,
     lateCount: x.lateCount,
     lateHalfDays: half,
     lateDeductionPaise,

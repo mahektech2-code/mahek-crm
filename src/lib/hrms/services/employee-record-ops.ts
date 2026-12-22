@@ -108,7 +108,25 @@ export async function verifyPart(ctx: HrmsContext, employeeId: string, part: str
   if (p === "bank" && !(e.bankName && e.accountNumberLast4)) return err("There is no bank account to verify.", "rule_violation");
   await upsertVerification(ctx, employeeId, p, hashValues(partValues(p, e, family)));
   await hrmsAudit(ctx, "hrms.record.verify", "employees", employeeId, null, { part: p, label: PART_LABEL[p] });
+  await releaseForPayroll(ctx, e);
   return okVoid(`${PART_LABEL[p]} verified`);
+}
+
+/**
+ * A record signed up in HRMS is held out of payroll until HR has verified every
+ * part of it that holds data (HRMS PRD acceptance 1). Verifying the last one
+ * lifts the hold; the lift is audited.
+ */
+async function releaseForPayroll(ctx: HrmsContext, e: NonNullable<Awaited<ReturnType<typeof employeeOf>>>) {
+  if (!e.needsHrVerification) return;
+  const done = new Set((await db.select({ part: hrmsRecordVerifications.part }).from(hrmsRecordVerifications).where(eq(hrmsRecordVerifications.employeeId, e.id))).map((r) => r.part));
+  const owed: RecordPart[] = ["personal"];
+  if (e.address) owed.push("address_current");
+  if (e.permanentAddress) owed.push("address_permanent");
+  if (e.bankName && e.accountNumberLast4) owed.push("bank");
+  if (owed.some((x) => !done.has(x))) return;
+  await db.update(employees).set({ needsHrVerification: false }).where(eq(employees.id, e.id));
+  await hrmsAudit(ctx, "hrms.record.releasedForPayroll", "employees", e.id, { needsHrVerification: true }, { needsHrVerification: false });
 }
 
 async function upsertVerification(ctx: HrmsContext, employeeId: string, part: RecordPart, hash: string) {

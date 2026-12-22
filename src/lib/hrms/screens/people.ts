@@ -790,6 +790,7 @@ const employeesScreen: HrmsScreenModule = {
           status: "active",
           statusRaw: "Active",
           source: "hrms",
+          needsHrVerification: true,
           rowNumber: 0,
           raw: {},
           rowHash: "hrms",

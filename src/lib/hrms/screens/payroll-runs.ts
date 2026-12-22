@@ -92,6 +92,10 @@ async function calculate(ctx: HrmsContext, key: string) {
       held.push({ employeeId: m.id, name: m.name, why: "No salary is set on the employee record" });
       continue;
     }
+    if (e.needsVerification) {
+      held.push({ employeeId: m.id, name: m.name, why: "HR has not verified this employee record yet" });
+      continue;
+    }
     const outstanding = defaults.outstanding.get(m.id) ?? 0;
     /* Days off worked decided as extra-day pay on the register are paid; a maker's own higher figure stands. */
     const compDays = Math.max(sal?.compDays ?? 0, extra.get(m.id) ?? 0);

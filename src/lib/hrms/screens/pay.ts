@@ -87,6 +87,7 @@ export type PayEmployee = {
   ifsc: string | null;
   accountNumber: string | null;
   accountLast4: string | null;
+  needsVerification: boolean;
 };
 
 export async function payEmployees(ids: string[]): Promise<Map<string, PayEmployee>> {
@@ -110,6 +111,7 @@ export async function payEmployees(ids: string[]): Promise<Map<string, PayEmploy
       ifsc: employees.ifscCode,
       accountNumber: employees.accountNumber,
       accountLast4: employees.accountNumberLast4,
+      needsVerification: employees.needsHrVerification,
     })
     .from(employees)
     .where(inArray(employees.id, ids));
@@ -478,6 +480,7 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
   const e = (await payEmployees([employeeId])).get(employeeId);
   if (!e) return fieldErr("emp", "That employee’s record could not be found");
   if (!e.salaryPaise) return fieldErr("emp", `No salary is set on ${e.name}’s employee record. Add it there first.`);
+  if (e.needsVerification) return fieldErr("emp", `${e.name}’s record has not been verified by HR yet.`);
 
   /* Blank: the days off worked that the register decided as extra-day pay (`extraDayPay`). */
   const compDays = num(h.comp) ?? (await extraDayPay([employeeId], month)).get(employeeId) ?? 0;
@@ -725,6 +728,8 @@ const payroll: HrmsScreenModule = {
       if (!has(ctx, "admin")) return err("Deleting a salary needs the “Administer HRMS” power", "not_permitted");
       const s = await salaryById(id);
       if (!s) return err("That salary no longer exists.", "not_found");
+      /* Money has left the bank against a Paid salary: it is a record of that payment and is never deleted. */
+      if (s.status === "Paid") return err("A paid salary is the record of a payment and cannot be deleted.", "rule_violation");
       const refusal = await confirmImpact("hrms-salary", id, readConfirmation(values));
       if (refusal) return refusal;
       await db.delete(hrmsSalaries).where(eq(hrmsSalaries.id, id));

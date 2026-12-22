@@ -5930,6 +5930,8 @@ export const employees = pgTable(
     yearlyMaximumLeave: integer("yearly_maximum_leave"),
 
     pfEsicApplicable: boolean("pf_esic_applicable"),
+    /* A record signed up in HRMS is not paid until HR has verified it (HRMS PRD §3, AC1). False on every row that existed before this, so no one already paid is held. */
+    needsHrVerification: boolean("needs_hr_verification").notNull().default(false),
     uanNo: text("uan_no"),
     esicNo: text("esic_no"),
 

@@ -204,6 +204,9 @@ const files = [
   // by three different people, the bank file only once approved, reopening
   // with a reason, paying closes the claims it settled.
   "src/lib/hrms/integration/payroll-runs.test.ts",
+  // HR verification gates payroll for a record signed up in HRMS; a Paid salary and
+  // the audit trail are never deleted.
+  "src/lib/hrms/integration/payroll-gate.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

@@ -302,3 +302,21 @@ test("a CSV cell is quoted when it must be and never read as a formula", () => {
   assert.equal(csvCell("-1500.50"), "-1500.50");
   assert.equal(csvCell(15027), "15027");
 });
+
+test("a month is never paid for more days than it has", () => {
+  const f = computeSalary(input({ fullDays: 40 }), CFG);
+  assert.equal(f.attendanceCount, 30);
+  assert.equal(f.basicPaise, 3000000);
+});
+
+test("an advance recovers only what the month's pay can bear: in-hand is never negative", () => {
+  const f = computeSalary(input({ salaryPaise: 1000000, pfApplies: false, advanceDeductionPaise: 5000000 }), CFG);
+  assert.ok(f.inHandPaise >= 0);
+  assert.equal(f.advanceDeductionPaise, f.grossPaise - f.ptPaise);
+  assert.equal(f.inHandPaise, 0);
+});
+
+test("an advance that fits is recovered whole", () => {
+  const f = computeSalary(input({ advanceDeductionPaise: 500000 }), CFG);
+  assert.equal(f.advanceDeductionPaise, 500000);
+});
