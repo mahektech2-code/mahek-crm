@@ -2,6 +2,32 @@
 
 <!-- Moved verbatim out of AGENTS.md so it loads only when needed. Read AGENTS.md first. -->
 
+**A THIRD-PARTY SHOP MAY HAVE NO DISTRIBUTOR, AND HAS AT MOST ONE (Dec 2026) —
+a REVERSAL of "a marked account with nobody billing it is not a state that
+exists", "the last distributor cannot be removed" and "a LIST rather than a
+column".** A shop saved without one is **Distributor Pending**: still
+third-party, still activity-only, and Accounts name the distributor when it is
+known. Pending is DERIVED, never stored — third-party and no link to an account
+that is still billable — so deactivating a distributor shows every shop under it
+as Pending by itself, keeps the link as history and turns none of them into a
+direct customer (`ACTIVE_DISTRIBUTOR_SQL` in `queries.ts`; the lead gate's
+`distributorCount` reads the same rule). The type filter offers **Distributor
+Pending** (`nodistributor`) and **Distributor assigned** (`assigned`); they add
+up to every third-party shop.
+
+- Web: the distributor is optional on New lead (third-party), the convert dialog
+  and `convertToThirdParty`; `removeDistributor` may remove the only one.
+- **One per shop**: unique index `customer_distributors_one_per_shop` (migration
+  0447 builds it only when no shop has two — otherwise it WARNs and changes
+  nothing; see that file for the list query). `addDistributor` refuses a second
+  and says to change it; `updateDistributor` is the change (the audit row holds
+  both); the handset naming a different one changes the single link.
+- Handset: a new shop or lead marked third-party with no distributor is accepted
+  (Pending). Builds that send one are accepted exactly as before. The phone's
+  own screens still ask for one until a new APK ships.
+- Lead Management is not redesigned: a Pending lead is still blocked at the
+  ladder's `distributor_named` gate.
+
 **A THIRD-PARTY SHOP'S ORDERS AND PAYMENTS ARE ACTIVITY ONLY (Dec 2026), and
 that REVERSES "it behaves like a direct customer" and "what the mark means is
 narrow" below.** A shop carrying `third_party` (either `kind`) is never billed:

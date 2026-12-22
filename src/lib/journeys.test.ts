@@ -10426,7 +10426,7 @@ describe("third-party customers and their distributors", () => {
     assert.equal(links[0].isPrimary, true);
   });
 
-  test("a conversion with no distributor is refused, and nothing is marked", async () => {
+  test("a conversion with no distributor is allowed: the shop is Distributor Pending", async () => {
     const shop = await makeCustomer(priya.id, { kind: "lead" });
     setTestUser(manager);
 
@@ -10434,13 +10434,14 @@ describe("third-party customers and their distributors", () => {
       customerIds: [shop.id],
       distributors: [],
     });
-    assert.equal(result.ok, false, "a shop was converted with nobody billing it");
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
 
     const [row] = await db
       .select({ thirdParty: customers.thirdParty })
       .from(customers)
       .where(eq(customers.id, shop.id));
-    assert.equal(row.thirdParty, false, "the mark was written by a refused call");
+    assert.equal(row.thirdParty, true);
+    assert.equal((await distributorsFor(shop.id)).filter((d) => d.recorded).length, 0);
   });
 
   test("a DIRECT CUSTOMER cannot be converted — we bill them ourselves", async () => {
@@ -10636,7 +10637,7 @@ describe("third-party customers and their distributors", () => {
     );
   });
 
-  test("adding, editing and removing an arrangement", async () => {
+  test("adding, changing and removing the one arrangement", async () => {
     const shop = await makeCustomer(priya.id, { kind: "lead" });
     const first = await makeDistributor("Distributor First");
     const second = await makeDistributor("Distributor Second");
@@ -10651,63 +10652,42 @@ describe("third-party customers and their distributors", () => {
       true,
     );
 
+    // ONE distributor per shop: a second is refused, the same one twice too.
     const added = await addDistributor({
       customerId: shop.id,
       distributorId: second.id,
       note: "Covers the eastern half",
     });
-    assert.equal(added.ok, true, added.ok ? "" : added.error);
-
-    // The same distributor twice is one arrangement, not two.
+    assert.equal(added.ok, false, "a shop was given two distributors");
     assert.equal(
-      (await addDistributor({ customerId: shop.id, distributorId: second.id })).ok,
+      (await addDistributor({ customerId: shop.id, distributorId: first.id })).ok,
       false,
       "the same distributor was named twice",
     );
+    assert.equal((await distributorsFor(shop.id)).length, 1);
 
-    // Handing the badge over takes it off whoever holds it. Two rows both
-    // claiming to be the usual one is a state no screen can render honestly.
-    const links = await distributorsFor(shop.id);
-    const secondLink = links.find((l) => l.customerId === second.id)!;
-    assert.equal(
-      (await updateDistributor({ linkId: secondLink.linkId!, isPrimary: true })).ok,
-      true,
-    );
-    const afterPrimary = await distributorsFor(shop.id);
-    assert.deepEqual(
-      afterPrimary.filter((l) => l.isPrimary).map((l) => l.customerId),
-      [second.id],
-    );
-
-    // Swapping WHO it is with keeps the row, so who recorded the arrangement
+    // Changing WHO it is with keeps the row, so who recorded the arrangement
     // and when survives a corrected name.
+    const link = (await distributorsFor(shop.id))[0];
     assert.equal(
-      (await updateDistributor({ linkId: secondLink.linkId!, distributorId: third.id })).ok,
+      (await updateDistributor({ linkId: link.linkId!, distributorId: third.id })).ok,
       true,
     );
     const afterSwap = await distributorsFor(shop.id);
-    assert.ok(afterSwap.some((l) => l.customerId === third.id));
-    assert.ok(!afterSwap.some((l) => l.customerId === second.id));
+    assert.equal(afterSwap.length, 1);
+    assert.equal(afterSwap[0].customerId, third.id);
+    assert.equal(afterSwap[0].linkId, link.linkId);
 
-    // And a swap onto a distributor already named is refused rather than
-    // silently merging two arrangements into one.
-    const firstLink = afterSwap.find((l) => l.customerId === first.id)!;
-    assert.equal(
-      (await updateDistributor({ linkId: firstLink.linkId!, distributorId: third.id })).ok,
-      false,
-      "a swap collapsed two arrangements into one",
-    );
-
-    /* The modal says the other distributor stays, and asks for the name. */
-    const removal = await impactReport("crm-distributor-link", firstLink.linkId!);
+    /* The modal says the shop becomes Pending, and asks for the name. */
+    const removal = await impactReport("crm-distributor-link", link.linkId!);
     assert.ok(removal.ok, removal.ok ? "" : removal.error);
-    assert.ok(removal.data.items.some((i) => i.effect === "kept" && /other distributor/.test(i.label)));
-    assert.equal((await removeDistributor(firstLink.linkId!)).ok, false, "no confirmation, no removal");
+    assert.ok(removal.data.items.some((i) => /Distributor Pending/.test(i.label)));
+    assert.equal((await removeDistributor(link.linkId!)).ok, false, "no confirmation, no removal");
     assert.equal(
-      (await removeDistributor(firstLink.linkId!, { typed: removal.data.confirmWord, fingerprint: removal.data.fingerprint })).ok,
+      (await removeDistributor(link.linkId!, { typed: removal.data.confirmWord, fingerprint: removal.data.fingerprint })).ok,
       true,
     );
-    assert.equal((await distributorsFor(shop.id)).length, 1);
+    assert.equal((await distributorsFor(shop.id)).filter((l) => l.recorded).length, 0);
   });
 
   test("what the sheet saw and what somebody recorded are ONE list", async () => {
@@ -10821,7 +10801,7 @@ describe("third-party customers and their distributors", () => {
     assert.equal(addresses[0].recorded, true);
   });
 
-  test("the LAST distributor cannot be removed from a third-party customer", async () => {
+  test("the ONLY distributor can be removed: the shop stays third-party and becomes Distributor Pending", async () => {
     const shop = await makeCustomer(priya.id, { kind: "lead" });
     const distributor = await makeDistributor("Distributor Only");
     setTestUser(manager);
@@ -10834,24 +10814,16 @@ describe("third-party customers and their distributors", () => {
     );
 
     const [link] = await distributorsFor(shop.id);
-    /* The modal explains the refusal before anybody presses the button. */
+    /* The modal says the shop becomes Pending; nothing blocks it. */
     const explained = await impactReport("crm-distributor-link", link.linkId!);
     assert.ok(explained.ok, explained.ok ? "" : explained.error);
-    assert.match(explained.data.blockers[0] ?? "", /parent customer billing it/);
-    const refused = await removeDistributor(link.linkId!);
-    assert.equal(refused.ok, false, "a third-party customer was left with nobody billing it");
-    assert.equal((await distributorsFor(shop.id)).length, 1);
-
-    // The way out is the other direction: it stops being a third-party
-    // customer, and then the arrangement can go.
-    assert.equal((await revertThirdParty([shop.id])).ok, true);
-    const now = await impactReport("crm-distributor-link", link.linkId!);
-    assert.ok(now.ok, now.ok ? "" : now.error);
-    assert.equal(now.data.blockers.length, 0);
+    assert.equal(explained.data.blockers.length, 0);
     assert.equal(
-      (await removeDistributor(link.linkId!, { typed: now.data.confirmWord, fingerprint: now.data.fingerprint })).ok,
+      (await removeDistributor(link.linkId!, { typed: explained.data.confirmWord, fingerprint: explained.data.fingerprint })).ok,
       true,
     );
+    const [row] = await db.select({ thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, shop.id));
+    assert.equal(row.thirdParty, true, "removing the only distributor made it a direct customer");
   });
 
   test("reverting keeps who used to bill the shop", async () => {

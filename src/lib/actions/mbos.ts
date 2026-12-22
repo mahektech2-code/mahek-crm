@@ -5525,22 +5525,10 @@ async function handleLeadUpdate(
       };
     }
     billerToLink = { id: biller.id, name: biller.name };
-  } else if (p.thirdParty === true && !existing.thirdParty) {
-    const [linked] = await db
-      .select({ id: customerDistributors.id })
-      .from(customerDistributors)
-      .where(eq(customerDistributors.customerId, item.entityId))
-      .limit(1);
-    if (!linked) {
-      return {
-        kind: "rejected",
-        value: reject(
-          "validation",
-          `${existing.name} was marked as billed by a distributor without naming one. Say who bills it under "Who bills this shop".`,
-        ),
-      };
-    }
   }
+  /* A shop marked third-party with NO distributor named is saved as Distributor
+     Pending (Dec 2026) — it used to be refused here, which lost the salesman's
+     whole update. Accounts name the distributor later. */
 
   /*
    * A LOSS DECIDED BEFORE THE OFFICE REOPENED THE LEAD IS NOT A LOSS OF THE LEAD
@@ -6071,36 +6059,35 @@ async function handleLeadUpdate(
   if (billerToLink) {
     const biller = billerToLink;
     await db.transaction(async (tx) => {
+      /* ONE DISTRIBUTOR PER SHOP (Dec 2026): naming a different one CHANGES the
+         single arrangement rather than adding a second. */
       const [already] = await tx
-        .select({ id: customerDistributors.id })
+        .select({ id: customerDistributors.id, distributorId: customerDistributors.distributorCustomerId })
         .from(customerDistributors)
-        .where(
-          and(
-            eq(customerDistributors.customerId, item.entityId),
-            eq(customerDistributors.distributorCustomerId, biller.id),
-          ),
-        )
+        .where(eq(customerDistributors.customerId, item.entityId))
         .limit(1);
-      await tx
-        .update(customerDistributors)
-        .set({ isPrimary: false, updatedAt: new Date(), updatedById: principal.user.id })
-        .where(
-          and(
-            eq(customerDistributors.customerId, item.entityId),
-            eq(customerDistributors.isPrimary, true),
-            sql`${customerDistributors.distributorCustomerId} <> ${biller.id}`,
-          ),
-        );
       if (already) {
         await tx
           .update(customerDistributors)
           .set({
+            distributorCustomerId: biller.id,
             isPrimary: true,
             ...(p.distributorSalesmanId != null ? { distributorSalesmanId: p.distributorSalesmanId } : {}),
             updatedAt: new Date(),
             updatedById: principal.user.id,
           })
           .where(eq(customerDistributors.id, already.id));
+        if (already.distributorId !== biller.id) {
+          await tx.insert(auditLog).values({
+            id: `aud_${randomUUID().slice(0, 12)}`,
+            actorId: principal.user.id,
+            action: "customer.updateDistributor",
+            entityType: "customer",
+            entityId: item.entityId,
+            beforeState: { distributorId: already.distributorId },
+            afterState: { distributorId: biller.id, via: "handset" },
+          });
+        }
       } else {
         await tx.insert(customerDistributors).values({
           id: `cd_${randomUUID().slice(0, 12)}`,
@@ -10439,16 +10426,10 @@ async function handleCustomerCreate(
    * another shop is an arrangement that cannot be acted on.
    */
   let distributor: { id: string; name: string } | null = null;
-  if (p.thirdParty) {
-    if (!p.distributorCustomerId) {
-      return {
-        kind: "rejected",
-        value: reject(
-          "validation",
-          `${p.name} was opened as a shop we deliver to but nobody was named as billing it. Say who is invoiced and add it again.`,
-        ),
-      };
-    }
+  /* No distributor named is allowed: the shop is saved as Distributor Pending
+     (Dec 2026). One that IS named is still checked, below. Builds before this
+     always send one, and are accepted exactly as before. */
+  if (p.thirdParty && p.distributorCustomerId) {
     const [biller] = await db
       .select({
         id: customers.id,

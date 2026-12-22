@@ -209,17 +209,9 @@ export const distributorLinkImpact: ImpactSource = {
     ]);
 
     const title = `${link.distributor} billing ${link.shop}`;
-    if (link.thirdParty && !others.length) {
-      return {
-        title,
-        verb: "Remove",
-        confirmWord: word(link.distributor, "remove"),
-        items: [],
-        blockers: [
-          "A third-party customer has to have a parent customer billing it. Add another parent customer first, or use No longer third party on its record.",
-        ],
-      };
-    }
+    /* The only distributor can be removed (Dec 2026): the shop becomes
+       Distributor Pending, which is said below rather than refused. */
+    const becomesPending = link.thirdParty && !others.length;
 
     /* A distributor is one of the things a lead's qualification review was
        given on, so taking one away sets the review aside — unless a reviewer is
@@ -233,6 +225,13 @@ export const distributorLinkImpact: ImpactSource = {
       verb: "Remove",
       confirmWord: word(link.distributor, "remove"),
       items: present([
+        {
+          app: "CRM",
+          label: `${link.shop} becomes Distributor Pending`,
+          effect: "changed",
+          count: becomesPending ? 1 : 0,
+          note: "It stays a third-party customer; Accounts name the next distributor when it is known.",
+        },
         {
           app: "CRM",
           label: "qualification review on the lead",

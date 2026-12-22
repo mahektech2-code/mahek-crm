@@ -1069,6 +1069,14 @@ export const TARGETABLE_CUSTOMER_SQL = sql`customers.kind = 'customer'`;
  */
 export const NOT_A_LEAD_SQL = sql`not (customers.kind = 'lead' and not customers.third_party)`;
 
+/** The shop has a distributor we can still bill: linked, and that account is neither deactivated nor deleted. */
+const ACTIVE_DISTRIBUTOR_SQL = sql`exists (
+  select 1 from customer_distributors d
+    join customers dc on dc.id = d.distributor_customer_id
+   where d.customer_id = customers.id
+     and dc.status <> 'deactivated' and dc.deleted_at is null
+)`;
+
 /** One account-type filter's own clause — the value `customerFilterClause` used to inline directly. */
 function thirdPartyClause(value: string): SQL {
   switch (value) {
@@ -1090,15 +1098,16 @@ function thirdPartyClause(value: string): SQL {
       return DIRECT_CUSTOMER_SQL;
     case "nodistributor":
       /*
-       * Converted, and nobody recorded as billing them. It should be empty —
-       * `convertToThirdParty` writes the mark and the arrangement in one
-       * transaction — and what fills it is the accounts marked before that
-       * was true. A row nobody can account for is worse than one that says
-       * why it is there, so it is a filter rather than a report nobody opens.
+       * DISTRIBUTOR PENDING (Dec 2026): third-party, and nobody who can bill
+       * them is on record — no arrangement at all, or the one there names a
+       * distributor that has since been deactivated or removed. Derived, never
+       * stored, so deactivating a distributor moves its shops here by itself
+       * and none of them becomes a direct customer.
        */
-      return sql`customers.third_party and not exists (
-        select 1 from customer_distributors d where d.customer_id = customers.id
-      )`;
+      return sql`customers.third_party and not ${ACTIVE_DISTRIBUTOR_SQL}`;
+    case "assigned":
+      /* The other half, so Pending + Assigned is every third-party shop. */
+      return sql`customers.third_party and ${ACTIVE_DISTRIBUTOR_SQL}`;
     case "delivered":
       // Goods actually went here, on somebody else's bill. `customers.id`
       // spelled out: Drizzle renders the column reference bare, and a bare

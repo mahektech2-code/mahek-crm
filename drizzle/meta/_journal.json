@@ -3074,6 +3074,13 @@
       "when": 1797400600000,
       "tag": "0446_third_party_activities",
       "breakpoints": true
+    },
+    {
+      "idx": 440,
+      "version": "7",
+      "when": 1797400700000,
+      "tag": "0447_one_distributor_per_shop",
+      "breakpoints": true
     }
   ]
 }

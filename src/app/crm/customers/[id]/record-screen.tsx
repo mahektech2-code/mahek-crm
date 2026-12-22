@@ -35,6 +35,7 @@ import { FilterPills, Modal, RowMenu, Tabs } from "@/components/ui/overlays";
 import { LogComplaintDialog } from "@/components/crm/log-complaint-dialog";
 import { VoiceTextarea } from "@/components/ui/dictate";
 import { useToast } from "@/components/ui/toast";
+import { err } from "@/lib/result";
 import { Icon } from "@/components/shell/icons";
 import { CallPanel } from "@/components/crm/call-panel-lazy";
 import {
@@ -1413,6 +1414,10 @@ export function RecordScreen({
           /* A customer we bill is LINKED, not converted: it stays a customer
              with everything it has and gains its parent customers. */
           if (customer.kind === "customer" && !customer.thirdParty) {
+            if (!chosen.length) {
+              await run(Promise.resolve(err("A customer we bill needs a distributor to become a third-party customer. Pick one.", "validation")));
+              return false;
+            }
             const ordered = [...chosen].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
             for (const d of ordered) {
               const linked = await run(
@@ -1868,9 +1873,7 @@ function Fact({
 function billedBy(relations: Array<{ recorded: boolean; isPrimary: boolean; name: string }>): string | null {
   const recorded = relations.filter((r) => r.recorded);
   if (!recorded.length) {
-    // The state the conversion rules prevent, reachable only on an account
-    // converted before distributors were recorded.
-    return "nobody recorded yet";
+    return "Distributor Pending";
   }
   const first = recorded.find((r) => r.isPrimary) ?? recorded[0];
   const others = recorded.length - 1;

@@ -5528,6 +5528,9 @@ export const customerDistributors = pgTable(
       .on(t.customerId)
       .where(sql`${t.isPrimary}`),
     index("customer_distributors_distributor_idx").on(t.distributorCustomerId),
+    // ONE DISTRIBUTOR PER SHOP (Dec 2026). Built by 0447 only where no shop
+    // already has two — see that migration for what happens otherwise.
+    uniqueIndex("customer_distributors_one_per_shop").on(t.customerId),
   ],
 );
 

@@ -107,6 +107,13 @@ export async function nameLeadDistributor(
         ),
       );
     if (already.length) return err("That distributor is already named for this shop.", "duplicate");
+    /* One distributor per shop: a different one is changed by Accounts. */
+    if (existing.length) {
+      return err(
+        "This shop already has a distributor. A shop has one - ask Accounts to change it.",
+        "rule_violation",
+      );
+    }
 
     const linkId = `cd_${randomUUID().slice(0, 12)}`;
     const voided = reviewVoidPatch(lead, {}, { reviewer: await isReviewer(ctx.user), extra: ["distributor"] });

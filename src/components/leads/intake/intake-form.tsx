@@ -182,7 +182,7 @@ export function IntakeForm({
              nobody's book, so nobody — its creator included — could open it. */
           ownerId: f.ownerId || undefined,
           notes: f.notes || undefined,
-          parentId: f.distributorCustomerId,
+          parentId: f.distributorCustomerId || undefined,
           allowDuplicate,
         });
         if (tp.ok) {
@@ -200,7 +200,6 @@ export function IntakeForm({
         } else push(tp.error, "error");
         const next: Record<string, string> = {};
         for (const fe of tp.fieldErrors ?? []) next[fe.field === "parentId" ? "distributorCustomerId" : fe.field] = fe.message;
-        if (!f.distributorCustomerId) next.distributorCustomerId = "Pick the parent customer who bills them.";
         setErrors(next);
         return;
       }
@@ -272,7 +271,9 @@ export function IntakeForm({
             </div>
             <div className="text-[13px] text-muted">
               {done.parent
-                ? `${done.name} · under ${done.parent.name}. It is in Customers, not in Lead Management.`
+                ? done.parent.id
+                  ? `${done.name} · under ${done.parent.name}. It is in Customers, not in Lead Management.`
+                  : `${done.name} · Distributor Pending - Accounts name who bills it. It is in Customers, not in Lead Management.`
                 : done.name}
             </div>
           </div>
@@ -309,9 +310,11 @@ export function IntakeForm({
           </Button>
           {done.parent ? (
             <>
-              <Link href={`/crm/third-parties/${done.parent.id}`} className={SECONDARY}>
-                Third parties under {done.parent.name}
-              </Link>
+              {done.parent.id ? (
+                <Link href={`/crm/third-parties/${done.parent.id}`} className={SECONDARY}>
+                  Third parties under {done.parent.name}
+                </Link>
+              ) : null}
               <Link href={`/crm/customers/${done.id}`} className={PRIMARY}>
                 Open the customer
               </Link>
@@ -621,8 +624,7 @@ export function IntakeForm({
                   */}
                   {answer === "third_party" ? (
                     <F
-                      label="Parent customer"
-                      required
+                      label="Distributor (optional - leave empty for Distributor Pending)"
                       error={errors.distributorCustomerId}
                       className="sm:col-span-3"
                     >

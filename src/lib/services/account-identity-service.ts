@@ -218,7 +218,7 @@ export function identityReportText(r: IdentityReport): string {
       : `${r.repaired} half-saved conversions finished.`,
   );
   lines.push(
-    `For a person: ${r.thirdPartyWithoutParent.length} third-party customers with no parent customer, ` +
+    `For a person: ${r.thirdPartyWithoutParent.length} Distributor Pending third-party customers (no distributor yet), ` +
       `${r.wonNeverConverted.length} leads on a winning stage that never converted, ` +
       `${r.phoneTwins.length} lead/customer pairs sharing a phone, ` +
       `${r.sharedNumbers.length} numbers on more than ${SHARED_NUMBER_SHOPS} shops.`,
@@ -227,7 +227,7 @@ export function identityReportText(r: IdentityReport): string {
     if (rows.length) lines.push("", title, ...rows.map((s) => `  ${s}`));
   };
   section("Half-saved conversions:", r.halfConverted.map(at));
-  section("Third-party customers with no parent customer (add one, or use No longer third party):", r.thirdPartyWithoutParent.map(at));
+  section("Distributor Pending - third-party customers with no distributor yet (Accounts name one, or use No longer third party):", r.thirdPartyWithoutParent.map(at));
   section("Won but still a lead (convert, or move the stage back):", r.wonNeverConverted.map(at));
   section(
     `Numbers on more than ${SHARED_NUMBER_SHOPS} shops (an office line or a placeholder — put each shop's own number in):`,

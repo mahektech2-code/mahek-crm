@@ -2329,7 +2329,8 @@ async function openLeads(
            -- already given a distributor was refused its sample in the words
            -- "Say which distributor invoices this shop".
            (select count(*)::int from customer_distributors cd
-             where cd.customer_id = c.id) as "distributorCount",
+              join customers dcx on dcx.id = cd.distributor_customer_id
+             where cd.customer_id = c.id and dcx.status <> 'deactivated') as "distributorCount",
            -- And WHO, for the two columns this table has had since the funnel
            -- landed and never once received: the usual one where somebody has
            -- said which is usual, and any of them where nobody has.

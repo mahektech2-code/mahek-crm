@@ -60,11 +60,10 @@ export const ACCOUNT_TYPE_FILTERS = [
   "Direct customers",
   "Third-party customers",
   "Delivered to on another's bill",
-  /* The tidying list, and it should be empty: converting names a distributor
-     in the same transaction. What fills it is accounts converted before that
-     was true, and a shop nobody bills is exactly the row somebody has to
-     finish rather than one to leave off the screen. */
-  "Third party, nobody billing",
+  /* Distributor Pending (Dec 2026): saved without a distributor, or its
+     distributor was deactivated or removed. Accounts finish these. */
+  "Distributor Pending",
+  "Distributor assigned",
 ] as const;
 
 /** The control's own word → the query parameter `listCustomersPage` reads. */
@@ -72,7 +71,8 @@ export const ACCOUNT_TYPE_PARAM: Record<string, string | undefined> = {
   "Direct customers": "customer",
   "Third-party customers": "yes",
   "Delivered to on another's bill": "delivered",
-  "Third party, nobody billing": "nodistributor",
+  "Distributor Pending": "nodistributor",
+  "Distributor assigned": "assigned",
 };
 
 /**
@@ -90,7 +90,8 @@ export type AccountTypeParam =
   | "no"
   | "delivered"
   | "customer"
-  | "nodistributor";
+  | "nodistributor"
+  | "assigned";
 
 const ACCOUNT_TYPE_CODES = new Set<string>([
   "yes",
@@ -98,6 +99,7 @@ const ACCOUNT_TYPE_CODES = new Set<string>([
   "delivered",
   "customer",
   "nodistributor",
+  "assigned",
 ]);
 
 /**
