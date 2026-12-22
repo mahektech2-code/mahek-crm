@@ -40,7 +40,7 @@ export function bookPinTone(row: {
   thirdParty: boolean;
   status?: string;
 }): BookPinTone {
-  if (row.status === "deactivated") return "closed";
+  if (row.status === "deactivated" || row.status === "lost" || row.status === "dead") return "closed";
   if (row.thirdParty) return "third";
   return row.kind === "lead" ? "lead" : "customer";
 }

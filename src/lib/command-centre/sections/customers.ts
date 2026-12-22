@@ -180,6 +180,8 @@ function bandCell(band: HealthBand): Cell {
 /** Why a customer carries no band, in words. */
 function noBandCell(r: BookRow): Cell {
   if (r.status === "deactivated") return { t: "Deactivated", pill: "muted" };
+  if (r.status === "lost") return { t: "Lost", pill: "muted" };
+  if (r.status === "dead") return { t: "Dead", pill: "muted" };
   if (r.thirdParty) return { t: "Third party", pill: "muted" };
   if (!r.lastOrderDate) return { t: "Never ordered", pill: "muted" };
   return { t: "No band", pill: "muted" };
@@ -461,7 +463,7 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
   const s = (k: string) => (c[k] === null || c[k] === undefined ? null : String(c[k]));
   const today = ctx.period.today;
   const cycleDays = Number(c.cycle_days ?? 0);
-  const eligible = s("status") !== "deactivated" && s("kind") === "customer" && !c.third_party;
+  const eligible = !["deactivated", "lost", "dead"].includes(s("status") ?? "") && s("kind") === "customer" && !c.third_party;
   const band = eligible ? bandFor({ lastOrderDate: s("last_order_date"), cycleDays }, today, config) : null;
   const expected =
     s("last_order_date") && cycleDays > 0
@@ -474,15 +476,15 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
 
   const healthLine = band
     ? `${BAND_WORD[band.band].word} — the Reports band is ${BAND_REAL[band.band]}: ${band.cyclesElapsed.toFixed(2)} cycles since the last order${band.daysOverdue ? `, ${plural(band.daysOverdue, "day")} past due` : ""}`
-    : s("status") === "deactivated"
-      ? "No band — the account is deactivated"
+    : s("status") === "deactivated" || s("status") === "lost" || s("status") === "dead"
+      ? `No band — the account is ${s("status") === "deactivated" ? "deactivated" : s("status")}`
       : c.third_party
         ? "No band — a third-party shop, billed through a distributor"
         : !s("last_order_date")
           ? "No band — never ordered"
           : "No band";
 
-  const statusWord: Record<string, string> = { active: "Active", inactive: "Inactive", deactivated: "Deactivated" };
+  const statusWord: Record<string, string> = { active: "Active", inactive: "Inactive", deactivated: "Deactivated", lost: "Lost", dead: "Dead" };
   const fields = [
     { label: "Customer", value: s("name")! },
     { label: "Town", value: [s("city"), s("area"), s("region")].filter(Boolean).join(" · ") || "Not recorded" },
@@ -575,7 +577,7 @@ export const provider: SectionProvider = {
                to_char((c.created_at at time zone ${TZ})::date, 'YYYY-MM-DD') as created_on,
                coalesce(u.name, c.sales_person_name) as who
           from customers c left join users u on u.id = c.sales_am_id
-         where c.kind = 'customer' and c.status <> 'deactivated'
+         where c.kind = 'customer' and c.status not in ('deactivated','lost','dead')
            and c.last_order_date is null
          order by c.created_at desc limit 8
       `);

@@ -123,7 +123,7 @@ export const shopResolutions = cache(async function shopResolutions(day: string)
   const [config, ids, { scopes, lists }] = await Promise.all([getConfig(), userIdsInScope(), activeScopesAndLists()]);
   const rows = await db.execute<GeoRow & { name: string }>(sql`
     select g.*, named.name
-      from (${GEO_SELECT} where c.kind = 'customer' and c.status <> 'deactivated' and ${bookClause(ids)}) g
+      from (${GEO_SELECT} where c.kind = 'customer' and c.status not in ('deactivated','lost','dead') and ${bookClause(ids)}) g
       join customers named on named.id = g."customerId"
   `);
   const opts = resolveOptionsFrom(config);
@@ -744,7 +744,7 @@ export async function bookCoverage(listId: string, day: string): Promise<BookCov
   const [config, ids, { scopes, lists }] = await Promise.all([getConfig(), userIdsInScope(), activeScopesAndLists()]);
   const rows = await db.execute<GeoRow & { name: string; resolvedStateId: string | null; resolvedCityId: string | null }>(sql`
     select g.*, named.name, named.resolved_state_id as "resolvedStateId", named.resolved_city_id as "resolvedCityId"
-      from (${GEO_SELECT} where c.kind = 'customer' and c.status <> 'deactivated' and ${bookClause(ids)}) g
+      from (${GEO_SELECT} where c.kind = 'customer' and c.status not in ('deactivated','lost','dead') and ${bookClause(ids)}) g
       join customers named on named.id = g."customerId"
   `);
   const opts = resolveOptionsFrom(config);

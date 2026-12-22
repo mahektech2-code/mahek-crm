@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -1616,7 +1616,7 @@ function targetMonth(key: string) {
     population: and(
       // A customer who has gone quiet still carries a target — that is the
       // gap the month has to explain. Only deactivation removes them.
-      ne(customers.status, "deactivated"),
+      notInArray(customers.status, ["deactivated", "lost", "dead"]),
       /*
        * A TARGET IS SET ON AN ACCOUNT WE INVOICE, AND ON NOTHING ELSE.
        * `DIRECT_CUSTOMER_SQL` — the same definition the Customers list's own
@@ -2180,7 +2180,7 @@ export async function targetFilterClause(
   //
   // `DIRECT_CUSTOMER_SQL` is the other: leads and third-party shops carry no
   // target here. See `listTargets` for why.
-  const onThisScreen = and(ne(customers.status, "deactivated"), TARGETABLE_CUSTOMER_SQL);
+  const onThisScreen = and(notInArray(customers.status, ["deactivated", "lost", "dead"]), TARGETABLE_CUSTOMER_SQL);
   // Every direct customer the filters reach, allocated or not — what the
   // bulk dialog's "no target yet" option and the allocate dialog read.
   const directClause = customerClause ? and(onThisScreen, customerClause) : onThisScreen;
@@ -2343,7 +2343,7 @@ export async function listTargetsPage(
     // target this month, how each came to be, and how many carry none.
     .where(
       and(
-        ne(customers.status, "deactivated"),
+        notInArray(customers.status, ["deactivated", "lost", "dead"]),
         TARGETABLE_CUSTOMER_SQL,
         sql`customers.deleted_at is null`,
         scoped,

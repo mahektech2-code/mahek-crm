@@ -225,6 +225,9 @@ export async function hasOwnStatusRequest(userId: string): Promise<boolean> {
       select 1 from customers
        where (deactivation_requested and deactivation_requested_by_id = ${userId})
           or (reactivation_requested and reactivation_requested_by_id = ${userId})
+       union all
+      select 1 from customer_status_requests
+       where status = 'pending' and requested_by_id = ${userId}
     ) as yes
   `);
   return Boolean(row?.yes);
@@ -490,6 +493,8 @@ export const PLACE_NAMES_SQL = sql<PlaceNames>`json_build_object(
 export const STATUS_LABEL_SQL = sql<string>`
   case
     when customers.status = 'deactivated' then 'Deactivated'
+    when customers.status = 'dead'        then 'Dead'
+    when customers.status = 'lost'        then 'Lost'
     when customers.third_party            then case when customers.slow_payer then 'Slow payer' else 'Active' end
     when customers.status = 'inactive'    then 'Inactive'
     when customers.last_order_date is null then 'New'
@@ -1099,7 +1104,7 @@ const ACTIVE_DISTRIBUTOR_SQL = sql`exists (
   select 1 from customer_distributors d
     join customers dc on dc.id = d.distributor_customer_id
    where d.customer_id = customers.id
-     and dc.status <> 'deactivated' and dc.deleted_at is null
+     and dc.status not in ('deactivated','lost','dead') and dc.deleted_at is null
 )`;
 
 /** One account-type filter's own clause — the value `customerFilterClause` used to inline directly. */

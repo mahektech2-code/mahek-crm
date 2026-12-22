@@ -3,6 +3,8 @@ import { today } from "@/lib/recompute";
 import { RequestsScreen } from "./requests-screen";
 import { requireUser } from "@/lib/auth";
 import { canFor } from "@/lib/access-control";
+import { listLostDeadRequests, lostReview } from "@/lib/services/customer-status-request-service";
+import { LostDeadSection } from "./lost-dead-section";
 
 export const metadata = { title: "Status requests — MahekOne CRM" };
 
@@ -19,19 +21,26 @@ export const metadata = { title: "Status requests — MahekOne CRM" };
  */
 export default async function Page() {
   const user = await requireUser();
-  const [rows, day, canDecide] = await Promise.all([
+  const [rows, day, canDecide, lostDead, review] = await Promise.all([
     listCustomerStatusRequests(),
     today(),
     canFor(user, "customer.deactivate"),
+    listLostDeadRequests(user),
+    lostReview(user),
   ]);
   /* Somebody who cannot decide is here only to withdraw their own (see the
      layout), so they see only their own. */
   return (
-    <RequestsScreen
-      rows={canDecide ? rows : rows.filter((r) => r.askedById === user.id)}
-      today={day}
-      userId={user.id}
-      canDecide={canDecide}
-    />
+    <>
+      <RequestsScreen
+        rows={canDecide ? rows : rows.filter((r) => r.askedById === user.id)}
+        today={day}
+        userId={user.id}
+        canDecide={canDecide}
+      />
+      <div className="w-full min-w-0 px-6 pb-10">
+        <LostDeadSection rows={lostDead} review={review} userId={user.id} />
+      </div>
+    </>
   );
 }

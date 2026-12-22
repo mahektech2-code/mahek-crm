@@ -175,7 +175,7 @@ export const partyDeactivateImpact: ImpactSource = {
         from customers c
        where c.id = ${id}`);
     if (!c) return null;
-    const live = c.status !== "deactivated";
+    const live = !["deactivated", "lost", "dead"].includes(String(c.status));
     const open = Number(c.open);
     const orders = open
       ? await db.execute<{ no: number }>(sql`

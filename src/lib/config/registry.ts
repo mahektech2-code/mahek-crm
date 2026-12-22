@@ -524,6 +524,28 @@ export const SETTINGS = [
     min: 2,
     max: 500,
   },
+  {
+    key: "lostReview.afterDays",
+    type: "integer",
+    category: "inactive-watch",
+    label: "Lost Review: days without an order",
+    description:
+      "Customers with no order for this many days appear in the Lost Review list on Status requests so somebody can decide whether to ask for Lost. It NEVER changes a status by itself. 0 switches this test off.",
+    default: 180,
+    min: 0,
+    max: 3650,
+  },
+  {
+    key: "lostReview.afterCycles",
+    type: "decimal",
+    category: "inactive-watch",
+    label: "Lost Review: buying cycles without an order",
+    description:
+      "The same list, measured in the customer's own measured buying cycles (ignored where the cycle is only a default). 0 switches this test off.",
+    default: 6,
+    min: 0,
+    max: 100,
+  },
 
   /* -------------------------------------------------------- inactive watch */
   {
@@ -8932,6 +8954,8 @@ export type Config = {
   "buyingPredictability.minOrders": number;
   "buyingPredictability.predictableMaxPct": number;
   "buyingPredictability.variableMaxPct": number;
+  "lostReview.afterDays": number;
+  "lostReview.afterCycles": number;
 
   "inactive.cycleMultiplier": number;
   "inactive.decisionAgeWarningDays": number;

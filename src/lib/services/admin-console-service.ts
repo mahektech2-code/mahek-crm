@@ -118,14 +118,14 @@ export async function dataHealthChecks(links: {
     select
       (select count(*)::int from sync_conflicts where resolved_at is null) as conflicts,
       (select count(*)::int from customers c
-        where c.third_party and c.status <> 'deactivated'
+        where c.third_party and c.status not in ('deactivated','lost','dead')
           and not exists (select 1 from customer_distributors d join customers dc on dc.id = d.distributor_customer_id
-                           where d.customer_id = c.id and dc.status <> 'deactivated')) as third_party,
+                           where d.customer_id = c.id and dc.status not in ('deactivated','lost','dead'))) as third_party,
       (select count(*)::int from customers c
-        where c.status <> 'deactivated' and c.resolved_state_id is null
+        where c.status not in ('deactivated','lost','dead') and c.resolved_state_id is null
           and coalesce(trim(c.region), '') = '') as no_state,
       (select count(*)::int from customers c
-        where c.status <> 'deactivated' and c.resolved_state_id is null) as unplaced,
+        where c.status not in ('deactivated','lost','dead') and c.resolved_state_id is null) as unplaced,
       (select count(*)::int from attachments a
         where a.parent_id is null and a.status <> 'removed'
           and a.created_at < now() - interval '1 day') as orphan_files,

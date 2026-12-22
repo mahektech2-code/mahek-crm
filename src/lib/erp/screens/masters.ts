@@ -878,7 +878,7 @@ export async function loadCustomers(where?: ReturnType<typeof and>, opts?: { any
 
 /** The source's three party statuses, read off MahekOne's own columns. */
 export function partyStatus(r: { status: string; p: { pendingActivation: boolean } | null }): "Active" | "Deactive" | "Pending" {
-  if (r.status === "deactivated") return "Deactive";
+  if (r.status === "deactivated" || r.status === "dead") return "Deactive";
   if (r.p?.pendingActivation) return "Pending";
   return "Active";
 }
@@ -1085,6 +1085,7 @@ const customersScreen: ScreenModule = {
       if (!ctx.powers.has("customerStatus")) return err("Only an admin or the office changes a customer's status.", "not_permitted");
       const [c] = await db.select({ status: customers.status, name: customers.name }).from(customers).where(eq(customers.id, id));
       if (!c) return err("That customer no longer exists.", "not_found");
+      if (c.status === "dead") return err(`${c.name} is Dead — a permanent closure that is never reopened.`, "conflict");
       await db.transaction(async (tx) => {
         await tx
           .insert(erpCustomerProfiles)
@@ -1105,8 +1106,9 @@ const customersScreen: ScreenModule = {
     },
     async deactivate(ctx, id, v) {
       if (!ctx.powers.has("customerStatus")) return err("Only an admin or the office changes a customer's status.", "not_permitted");
-      const [c] = await db.select({ name: customers.name }).from(customers).where(eq(customers.id, id));
+      const [c] = await db.select({ name: customers.name, status: customers.status }).from(customers).where(eq(customers.id, id));
       if (!c) return err("That customer no longer exists.", "not_found");
+      if (c.status === "dead") return err(`${c.name} is Dead — a permanent closure.`, "conflict");
       const refusal = await confirmImpact("erp-party-deactivate", id, readConfirmation(v));
       if (refusal) return refusal;
       await db

@@ -35,6 +35,7 @@ import {
   today,
 } from "../recompute";
 import { isThirdPartyShop, recordThirdPartyActivity } from "./third-party-activity";
+import { DEAD_NO_NEW_ORDERS } from "../customer-status";
 import { isAttemptAllowed } from "../engines/escalation";
 import { discountAuthority } from "../engines/price-math";
 import { shopRates } from "./price-list-service";
@@ -503,6 +504,12 @@ export async function saveInteraction(
     billingCustomer = biller;
   }
 
+  /* A DEAD customer takes no new order (13.5). Calls, notes and payment
+     follow-up on the account are still saved. */
+  if ((isOrderReceived || input.outcome === "order_taken") && billingCustomer.status === "dead") {
+    return err(`${billingCustomer.name} ${DEAD_NO_NEW_ORDERS}`, "rule_violation");
+  }
+
   /*
    * The delivery party, where it is not the billing party.
    *
@@ -525,7 +532,7 @@ export async function saveInteraction(
      * this field exists to end. Nothing about it moves money, and no figure on
      * this order is read from it.
      */
-    if (shop.status === "deactivated") {
+    if (shop.status === "deactivated" || shop.status === "dead") {
       return fieldError(
         "deliveryCustomerId",
         "That account is deactivated, so goods should not be sent there.",

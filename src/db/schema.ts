@@ -87,6 +87,10 @@ export const customerStatusEnum = pgEnum("customer_status", [
   "active",
   "inactive",
   "deactivated",
+  // 13.3 / 13.5: customer Lost and Dead (added by 0448; SEPARATE from a lead's
+  // lost/dead, which live in lead_stage and the lead trash).
+  "lost",
+  "dead",
 ]);
 
 export const callDirectionEnum = pgEnum("call_direction", ["outbound", "inbound"]);
@@ -6834,6 +6838,51 @@ export const thirdPartyActivities = pgTable(
   (t) => [
     index("third_party_activities_customer_idx").on(t.customerId, t.occurredAt.desc()),
     index("third_party_activities_user_idx").on(t.userId, t.updatedAt),
+  ],
+);
+
+/**
+ * CUSTOMER LOST / DEAD REQUESTS (requirements 13.3 and 13.5).
+ *
+ * A customer's `status` is `lost` or `dead` only after somebody with the
+ * authority approved a request recorded here, so the table is also the history:
+ * who asked, why, who decided, what they wrote, when, and what the customer
+ * owed at that moment. SEPARATE from a LEAD's lost/dead, which live in the
+ * lead ladder and the lead trash and are never touched by this.
+ *
+ * kind: `lost` (a Salesman asks; the Sales Manager of the team or an Admin
+ * decides), `reactivate_lost` (a Lost customer comes back: team Manager or
+ * Admin), `dead` (a Manager asks; ONLY an Admin decides).
+ * status: `pending`, `approved`, `rejected`, `withdrawn`.
+ * One pending request per customer and kind (partial unique index).
+ */
+export const customerStatusRequests = pgTable(
+  "customer_status_requests",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("pending"),
+    reason: text("reason").notNull(),
+    remarks: text("remarks"),
+    /** The customer's status when it was asked, for the audit trail. */
+    statusAtRequest: text("status_at_request"),
+    requestedById: text("requested_by_id").references(() => users.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionRemarks: text("decision_remarks"),
+    /** What the customer owed (paise) when it was decided: a Dead decision is made seeing this. */
+    outstandingAtDecision: bigint("outstanding_at_decision", { mode: "number" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("customer_status_requests_customer_idx").on(t.customerId, t.requestedAt.desc()),
+    uniqueIndex("customer_status_requests_pending_key")
+      .on(t.customerId, t.kind)
+      .where(sql`status = 'pending'`),
   ],
 );
 

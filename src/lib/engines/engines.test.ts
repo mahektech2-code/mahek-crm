@@ -3104,3 +3104,29 @@ describe("a shop we only deliver to", () => {
     );
   });
 });
+
+describe("E2 queue: a Lost or Dead customer keeps PAYMENT recovery and nothing else", () => {
+  const overdue = { totalOverdue: 500000, daysOverdue: 40 };
+
+  test("payment overdue still reaches the list", () => {
+    const { entries } = buildQueue([candidate({ paymentOnly: true, paymentCallDue: overdue, lastOrderDate: addDays(TODAY, -200) })], TODAY, CP);
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0].reasons.map((r) => r.kind), ["paymentOverdue"]);
+  });
+
+  test("no order chasing, stock check or reminder is raised, even when one is due", () => {
+    const c = candidate({
+      paymentOnly: true,
+      lastOrderDate: addDays(TODAY, -200),
+      reminders: [{ id: "r1", dueDate: addDays(TODAY, -2), note: "Call back", holdOtherReasonsUntilDue: false }],
+    });
+    const { entries, suppressed } = buildQueue([c], TODAY, CP);
+    assert.equal(entries.length, 0);
+    assert.equal(suppressed.length, 0);
+  });
+
+  test("an ordinary customer in the same position is still chased (the control)", () => {
+    const c = candidate({ lastOrderDate: addDays(TODAY, -200) });
+    assert.equal(buildQueue([c], TODAY, C).entries.length, 1);
+  });
+});

@@ -43,7 +43,7 @@ type Row = {
   outstanding: number;
   kind: "lead" | "customer";
   /** Active, or gone quiet past twice their own cycle. */
-  status: "active" | "inactive" | "deactivated";
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead";
   /** Somebody has already asked for this one, and a manager has yet to decide. */
   deactivationRequested: boolean;
   slowPayer: boolean;

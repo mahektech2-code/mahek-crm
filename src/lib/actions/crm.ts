@@ -1319,6 +1319,11 @@ export async function decideDeactivation(
       .where(eq(customers.id, customerId));
     if (!existing) return err("That customer no longer exists.", "not_found");
 
+    /* Dead is permanent: a deactivation decision must never rewrite it to
+       "deactivated" (which can be reopened). */
+    if (approve && existing.status === "dead") {
+      return err("That customer is Dead - a permanent closure. It cannot be deactivated or reopened.", "conflict");
+    }
     if (approve && !(reason ?? existing.deactivationReason)) {
       return err(
         "A reason is required to deactivate a customer.",

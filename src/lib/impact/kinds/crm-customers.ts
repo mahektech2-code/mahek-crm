@@ -287,7 +287,7 @@ export const customerDeactivateImpact: ImpactSource = {
       .from(customers)
       .where(eq(customers.id, id));
     if (!c) return null;
-    const live = c.status !== "deactivated";
+    const live = !["deactivated", "lost", "dead"].includes(c.status);
     const day = await today();
     const [year, month] = day.split("-").map(Number);
 

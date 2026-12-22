@@ -42,7 +42,7 @@ export function billedOnlyElsewhere(account: { kind: string; thirdParty: boolean
 export function parentRefusal(p: { name: string; kind: string; thirdParty: boolean; status: string }): string | null {
   if (p.kind !== "customer") return `${p.name} has never been billed, so it cannot be a parent customer.`;
   if (p.thirdParty) return `${p.name} is itself a third-party customer, so it cannot be a parent customer.`;
-  if (p.status === "deactivated") return `${p.name} is deactivated, so it cannot be a parent customer.`;
+  if (p.status === "deactivated" || p.status === "lost" || p.status === "dead") return `${p.name} is closed (${p.status}), so it cannot be a parent customer.`;
   return null;
 }
 
@@ -61,6 +61,7 @@ export function linkRefusal(c: LinkCandidate, parentId: string): string | null {
       : "A lead — leads are worked in Lead Management, not here.";
   }
   if (c.status === "deactivated") return "Deactivated — reopen it from Close/Reopen first.";
+  if (c.status === "lost" || c.status === "dead") return `Marked ${c.status} — it cannot sit under a parent.`;
   if (c.underThisParent) return "Already under this parent customer.";
   if (!c.thirdParty && c.isParent) return "A parent customer itself — it cannot also sit under another.";
   return null;

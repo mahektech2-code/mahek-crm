@@ -66,7 +66,7 @@ export async function loadWorld(q: Exec): Promise<World> {
 export async function loadShops(q: Exec): Promise<{ geos: CustomerGeo[]; names: Map<string, { name: string; city: string | null }> }> {
   const rows = await q.execute<GeoRow & { name: string }>(sql`
     select g.*, named.name
-      from (${GEO_SELECT} where c.status <> 'deactivated') g
+      from (${GEO_SELECT} where c.status not in ('deactivated','lost','dead')) g
       join customers named on named.id = g."customerId"
   `);
   const names = new Map<string, { name: string; city: string | null }>();

@@ -45,6 +45,7 @@ import { categoryLabel, categoryValue } from "@/lib/complaint-labels";
 import { TIMELINE_PAGE } from "@/lib/timeline-kinds";
 import { addDays, calendarDate } from "@/lib/business-date";
 import { RecordScreen } from "./record-screen";
+import { pendingStatusRequestsFor, statusRequestAuthority } from "@/lib/services/customer-status-request-service";
 import { customerOrderThreads } from "@/lib/services/order-journey-service";
 import { countInvoicedOrders } from "@/lib/services/invoiced-orders";
 import { relationshipStageFor } from "@/lib/relationship-stage";
@@ -239,8 +240,21 @@ export default async function CustomerRecordPage({
   const bills = followUp?.bills ?? [];
   const overdue = bills.filter((b) => b.balance > 0 && b.overdueDays > 0);
 
+  const lostDeadAuthority = await statusRequestAuthority(user, customer);
+  const lostDeadPending = await pendingStatusRequestsFor(customer.id);
+
   return (
     <RecordScreen
+      lostDead={{
+        status: customer.status,
+        outstanding: Number(customer.outstanding ?? 0),
+        can: {
+          requestLost: lostDeadAuthority.requestLost,
+          requestReactivateLost: lostDeadAuthority.requestReactivateLost,
+          requestDead: lostDeadAuthority.requestDead,
+        },
+        pending: lostDeadPending,
+      }}
       detail={detail}
       amChanges={amChanges}
       customer={{

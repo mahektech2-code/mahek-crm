@@ -527,7 +527,7 @@ export async function shopProductFacts(customerId: string, productId: string, da
 async function nearbyRates(customerId: string, city: string, cityId: string | null, productId: string, day: string): Promise<number[]> {
   const near = await db.execute<{ id: string }>(sql`
     select c.id from customers c
-     where c.id <> ${customerId} and c.kind = 'customer' and c.status <> 'deactivated'
+     where c.id <> ${customerId} and c.kind = 'customer' and c.status not in ('deactivated','lost','dead')
        and (lower(btrim(c.city)) = lower(btrim(${city}))
             ${cityId ? sql`or c.resolved_city_id = ${cityId}` : sql``})
      limit 300

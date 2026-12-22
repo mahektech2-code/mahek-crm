@@ -89,6 +89,13 @@ export type QueueCandidate = {
    */
   openOrderStatus: string | null;
 
+  /**
+   * A LOST or DEAD customer (13.3 / 13.5 / 14): normal SALES follow-up has
+   * stopped, PAYMENT RECOVERY has not. Only the payment-overdue reason is
+   * raised for them — no order chasing, prospecting, check-in or reminder.
+   */
+  paymentOnly?: boolean;
+
   /** The collections cadence says a payment call is due today. */
   paymentCallDue: { totalOverdue: number; daysOverdue: number } | null;
 
@@ -425,6 +432,8 @@ function reasonsFor(
       weight: weightOf(weights, "paymentOverdue"),
     });
   }
+
+  if (c.paymentOnly) return reasons;
 
   /* ---- an order already on its way ---- */
   //

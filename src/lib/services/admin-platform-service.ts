@@ -73,7 +73,7 @@ export async function attentionItems(): Promise<AttentionItem[]> {
     warnings,
   ] = await Promise.all([
     count(sql`select count(*)::int as n from customers
-                where kind = 'customer' and status <> 'deactivated'
+                where kind = 'customer' and status not in ('deactivated','lost','dead')
                   and owner_id is null and sales_am_id is null`),
     count(sql`select count(*)::int as n from job_runs
                 where ok = false and started_at > now() - interval '7 days'`),
@@ -204,7 +204,7 @@ export async function platformHealth(): Promise<{ facts: Fact[]; apps: AppHealth
       })
       .from(users),
     count(sql`select count(*)::int as n from sessions where expires_at > now()`),
-    count(sql`select count(*)::int as n from customers where status <> 'deactivated'`),
+    count(sql`select count(*)::int as n from customers where status not in ('deactivated','lost','dead')`),
     db
       .select({ finishedAt: sheetSyncRuns.finishedAt, status: sheetSyncRuns.status })
       .from(sheetSyncRuns)

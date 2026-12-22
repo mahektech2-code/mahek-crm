@@ -403,8 +403,10 @@ export function customerStatusLabel(customer: {
   slowPayer?: boolean;
   lastOrderDate?: string | null;
   thirdParty?: boolean;
-}): "Active" | "Inactive" | "Deactivated" | "Slow payer" | "New" {
+}): "Active" | "Inactive" | "Deactivated" | "Lost" | "Dead" | "Slow payer" | "New" {
   if (customer.status === "deactivated") return "Deactivated";
+  if (customer.status === "dead") return "Dead";
+  if (customer.status === "lost") return "Lost";
   // Inactive outranks slow payer: it is the one that says stop and think. The
   // record screen still shows the slow-payer badge beside it.
   /* A third-party shop gets no automatic status: not Inactive, not New. */

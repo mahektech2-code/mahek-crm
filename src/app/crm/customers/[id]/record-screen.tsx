@@ -1,6 +1,7 @@
 "use client";
 
 import { predictabilityText } from "@/lib/predictability-labels";
+import { CustomerLostDeadPanel, type LostDeadPanelProps } from "@/components/crm/customer-lost-dead-panel";
 import { LedgerTab } from "./ledger-tab";
 import { OrderThreads } from "@/components/orders/order-journey";
 import type { OrderRow } from "@/lib/services/order-journey-service";
@@ -151,6 +152,7 @@ const KIND_TONE: Record<
 };
 
 export function RecordScreen({
+  lostDead,
   orderThreads,
   viewerId,
   detail,
@@ -198,6 +200,8 @@ export function RecordScreen({
   userName,
   products,
 }: {
+  /** Lost / Dead: the status, what is pending, and which requests this viewer may raise. */
+  lostDead: Omit<LostDeadPanelProps, "customerId" | "customerName">;
   /** Bills, receipts, orders and the rest — see customer-record-service. */
   detail: CustomerRecordDetail;
   /**
@@ -1234,6 +1238,7 @@ export function RecordScreen({
 
         {/* --------------------------------------------------- the account */}
         <div className="flex flex-col gap-4">
+          <CustomerLostDeadPanel customerId={customer.id} customerName={customer.name} {...lostDead} />
           <SideCard title="Buying pattern">
             <dl className={FACTS}>
               <Fact

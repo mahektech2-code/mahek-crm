@@ -59,6 +59,7 @@ import {
 } from "@/db/schema";
 import { MBOS_EVENT, writeTimelineEvent, type TimelineWriter } from "../timeline";
 import { APP_TIMEZONE, calendarDate } from "../business-date";
+import { DEAD_NO_NEW_ORDERS } from "../customer-status";
 import { activityById, isThirdPartyShop, mayTakeReceipt, recordThirdPartyActivity } from "../services/third-party-activity";
 import { qualifyLead } from "../services/lead-qualification-service";
 import { canVerifyLeadById, orgDesignatedGate, qualificationCollectorRefusal } from "../services/lead-verifier";
@@ -1149,6 +1150,8 @@ type ScopedCustomer = {
    * never asked the Suspect question, whatever stage a lead record left on it.
    */
   thirdParty: boolean;
+  /** The customer status: a Dead customer takes no new order (13.5). */
+  status: string;
   ownerId: string | null;
   salesAmId: string | null;
   creditBlocked: boolean;
@@ -1196,6 +1199,7 @@ export async function scopedCustomer(
       leadStage: customers.leadStage,
       leadSalesType: customers.leadSalesType,
       thirdParty: customers.thirdParty,
+      status: customers.status,
       /* Whose book it is, carried so a conversion can move the sales seat
          through `assignedUserId` rather than re-deriving a fallback. */
       ownerId: customers.ownerId,
@@ -3355,6 +3359,16 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
    * the delivery party is an ordinary order and never reaches here.
    * No credit, overdue, price or minimum check: they judge a Mahek sale.
    */
+  /*
+   * A DEAD CUSTOMER TAKES NO NEW ORDER (13.5), said in words and not as a
+   * generic failure. Payments and visits are not refused anywhere. Placed
+   * AFTER the idempotent-resend check above, so an order accepted before the
+   * closure that is sent again is still answered as accepted.
+   */
+  if (customer.status === "dead") {
+    return { kind: "rejected", value: reject("not_permitted", `${customer.name} ${DEAD_NO_NEW_ORDERS}`) };
+  }
+
   const priorActivity = await activityById(item.entityId);
   if (priorActivity || isThirdPartyShop(customer)) {
     if (priorActivity && priorActivity.userId !== principal.user.id) {

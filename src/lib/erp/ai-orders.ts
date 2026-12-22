@@ -45,7 +45,7 @@ const digits = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "").sl
 /** The rules' half: who is ordering, which SKU each mention is, and how many cans. */
 export async function resolveDraft(reading: OrderReading, sender: { customerId?: string | null; phone?: string | null }): Promise<Draft> {
   const [parties, skus] = await Promise.all([
-    db.execute(sql`select id, name, phone, whatsapp_phone as whatsapp from customers where status <> 'deactivated'`) as unknown as Promise<{ id: string; name: string; phone: string | null; whatsapp: string | null }[]>,
+    db.execute(sql`select id, name, phone, whatsapp_phone as whatsapp from customers where status not in ('deactivated','dead')`) as unknown as Promise<{ id: string; name: string; phone: string | null; whatsapp: string | null }[]>,
     db.execute(sql`
       select p.id, p.name, p.cans_per_box as cpb, coalesce(p.millilitres_per_can, fg.millilitres, 0)::float8 / 1000 as litres
         from products p left join finished_goods fg on fg.id = p.finished_good_id where p.active`) as unknown as Promise<Sku[]>,

@@ -17,7 +17,7 @@ import type { Config } from "../config/registry";
  * ------------------------------------------------------------------------- */
 
 export type InactivityInput = {
-  status: "active" | "inactive" | "deactivated";
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead";
   lastOrderDate: BusinessDate | null;
   /** From E1. */
   cycleDays: number;
@@ -173,7 +173,8 @@ export function evaluateInactivity(
   // evaluate as inactive: the status is this engine's own output, written back
   // by recomputeInactivity(), so treating it as a reason to skip would make
   // every flag erase itself on the following night.
-  if (customer.status === "deactivated") {
+  // Deactivated, Lost and Dead are decisions: automatic calculation never reads past them (13.6).
+  if (customer.status === "deactivated" || customer.status === "lost" || customer.status === "dead") {
     return NOT_INACTIVE(
       `Customer is ${customer.status}`,
       customer.cycleDays,

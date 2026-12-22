@@ -186,12 +186,12 @@ export async function extraHealthChecks(): Promise<ExtraCheck[]> {
     select
       (select coalesce(sum(n), 0) from (
          select count(*) as n from customers c
-          where c.phone is not null and c.phone <> '' and c.status <> 'deactivated'
+          where c.phone is not null and c.phone <> '' and c.status not in ('deactivated','lost','dead')
           group by c.phone having count(*) >= 3) s)::int as shared,
       (select count(*) from customers c
         -- An open lead by the one rule, so the figure is the leads list's own
         -- population and a third-party shop is not counted as owed lead work.
-        where ${openLead("c")} and c.status <> 'deactivated' and c.lead_next_action is null)::int as unowed,
+        where ${openLead("c")} and c.status not in ('deactivated','lost','dead') and c.lead_next_action is null)::int as unowed,
       (select count(*) from mbos_attendance_days d
         where d.check_in_at is not null and d.check_out_at is null
           and d.day < (now() at time zone ${APP_TIMEZONE})::date - 2)::int as open_days

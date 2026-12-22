@@ -1,4 +1,5 @@
 import "server-only";
+import { DEAD_NO_NEW_ORDERS } from "@/lib/customer-status";
 import { isThirdPartyShop, THIRD_PARTY_NOT_BILLED } from "@/lib/services/third-party-activity";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -454,7 +455,8 @@ export async function editIntake(userId: string, id: string, header: Partial<Omi
 
 /** A TO cannot be billed to a third-party shop: it would raise a Mahek bill. */
 async function thirdPartyBillingRefusal(billingId: string): Promise<string | null> {
-  const [c] = await db.select({ name: customers.name, thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, billingId));
+  const [c] = await db.select({ name: customers.name, thirdParty: customers.thirdParty, status: customers.status }).from(customers).where(eq(customers.id, billingId));
+  if (c && c.status === "dead") return `${c.name} ${DEAD_NO_NEW_ORDERS}`;
   return c && isThirdPartyShop(c) ? `${c.name} ${THIRD_PARTY_NOT_BILLED}` : null;
 }
 

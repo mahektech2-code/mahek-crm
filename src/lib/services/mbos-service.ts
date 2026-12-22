@@ -1612,7 +1612,7 @@ async function customersForDevice(ids: string[]) {
     /* No buying cycle, score, band or automatic status for a third-party shop,
        whatever an older run stored. Only a person's own close is a status. */
     ...(r.thirdParty
-      ? { cycleDays: null, cyclePredictability: null, cycleVariationPct: null, healthScore: null, healthComponents: null, status: r.status === "deactivated" ? r.status : "active" }
+      ? { cycleDays: null, cyclePredictability: null, cycleVariationPct: null, healthScore: null, healthComponents: null, status: r.status === "deactivated" || r.status === "lost" || r.status === "dead" ? r.status : "active" }
       : {}),
     healthBand:
       bandFor(

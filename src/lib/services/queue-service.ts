@@ -53,7 +53,7 @@ export type QueueRow = QueueResult["entries"][number] & {
   assignedToName: string | null;
   kind: "lead" | "customer";
   /** Active, or gone quiet past twice their own cycle. Never `deactivated`. */
-  status: "active" | "inactive" | "deactivated";
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead";
   /** Asked for already, and waiting on a manager. Stops a second request. */
   deactivationRequested: boolean;
   slowPayer: boolean;
@@ -460,6 +460,8 @@ async function queueInputs(
       lastConfirmedWhatsappDate: c.lastConfirmedWhatsappDate,
       activeInOrderSystem: c.activeInOrderSystem,
       thirdParty: c.thirdParty,
+      // Lost and Dead keep PAYMENT recovery and nothing else (13.3 / 13.5 / 14).
+      paymentOnly: c.status === "lost" || c.status === "dead",
       // Which funnel ladder the field team is working this lead up, if any.
       // Null is every lead in the book before the funnel existed, and it is
       // chased on the prospect cadence exactly as it always was.

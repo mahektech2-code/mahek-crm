@@ -1,5 +1,5 @@
 import "server-only";
-import { aliasedTable, and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { aliasedTable, and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, places } from "@/db/schema";
 import { scopedToUsers } from "@/lib/access-control";
@@ -63,7 +63,7 @@ export type RecipientDetail = RecipientRow & {
 };
 
 function listClause(list: RecipientList): SQL | undefined {
-  return and(ne(customers.status, "deactivated"), kindClause(list));
+  return and(notInArray(customers.status, ["deactivated", "lost", "dead"]), kindClause(list));
 }
 
 /* Lead or customer as the shop is WORKED (`leadOrCustomerSql`), not `kind`: a
@@ -114,7 +114,7 @@ function shape(r: Raw): RecipientRow {
     state: String(r.stateName ?? "").trim(),
     stage: kind === "lead" && stage ? stageLabel(stage as LeadStage) : null,
     doNotContact: Boolean(r.doNotContact),
-    deactivated: r.status === "deactivated",
+    deactivated: r.status === "deactivated" || r.status === "lost" || r.status === "dead",
     whatsappDnd: Boolean(r.whatsappDnd),
     noNumber: !sendableNumber(chatNumber(r)),
   };

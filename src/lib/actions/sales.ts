@@ -2818,7 +2818,7 @@ async function shopsElsewhere(salesmanId: string, wanted: Territory[]) {
       from customers
       left join users u on u.id = ${ASSIGNED_TO_SQL}
      where ${territoryClause(wanted)}
-       and customers.status <> 'deactivated'
+       and customers.status not in ('deactivated','lost','dead')
        and coalesce(${ASSIGNED_TO_SQL}, '') <> ${salesmanId}`)) as unknown as { id: string; kind: string; holder: string }[];
 }
 
@@ -2850,7 +2850,7 @@ async function shopsOutsideDistricts(salesmanId: string, wanted: Territory[]) {
        where ${territoryClause([{ kind: "state", value: state }])}
          and customers.resolved_district_id is null
          and customers.deleted_at is null
-         and customers.status <> 'deactivated'
+         and customers.status not in ('deactivated','lost','dead')
          and not coalesce(${territoryClause(leaves as Territory[])}, false)`)) as unknown as {
       shops: number;
       mine: number;

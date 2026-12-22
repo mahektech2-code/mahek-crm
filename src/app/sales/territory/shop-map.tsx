@@ -579,6 +579,8 @@ const STATUSES = [
   { key: "active", label: "Active" },
   { key: "inactive", label: "Inactive" },
   { key: "deactivated", label: "Deactivated" },
+  { key: "lost", label: "Lost" },
+  { key: "dead", label: "Dead" },
 ] as const;
 
 /** One row of the filter: a box, a swatch where the colour means something,

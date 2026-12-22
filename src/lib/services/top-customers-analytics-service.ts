@@ -192,11 +192,11 @@ export async function topCustomersAnalytics(
     const gap = c && !c.cycle_is_default && !r.thirdParty ? c.cycle_days : null;
     const band = lastOrder && gap ? bandFor({ lastOrderDate: lastOrder as BusinessDate, cycleDays: gap }, day, config) : null;
     const status =
-      c?.status === "deactivated" ? "Deactivated" : r.thirdParty ? "Third party" : band ? HEALTH_BAND_LABELS[band.band] : "Not enough history";
+      c?.status === "deactivated" ? "Deactivated" : c?.status === "dead" ? "Dead" : c?.status === "lost" ? "Lost" : r.thirdParty ? "Third party" : band ? HEALTH_BAND_LABELS[band.band] : "Not enough history";
 
     let nextOrder: string | null = null;
     let nextNote = "Insufficient history";
-    if (c?.status === "deactivated" || band?.band === "dormant" || band?.band === "lost") {
+    if (c?.status === "deactivated" || c?.status === "dead" || c?.status === "lost" || band?.band === "dormant" || band?.band === "lost") {
       nextNote = `No estimate: ${status.toLowerCase()}`;
     } else if (lastOrder && gap) {
       if (confidenceBand(c?.cycle_confidence ?? null) === "very-low") {

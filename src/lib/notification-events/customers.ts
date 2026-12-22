@@ -51,6 +51,23 @@ export const CUSTOMER_EVENTS = [
     slots: [{ key: "managers", label: "Every active manager and admin" }],
   },
   {
+    key: "customers.status_request.raised",
+    area: "customers",
+    label: "Customer Lost / Dead request raised",
+    description: "A Lost, Dead or bring-back-from-Lost request was raised; the team's Sales Manager (Lost) or an Admin (Dead) decides.",
+    slots: [{ key: "deciders", label: "Who can decide it: the team's Sales Manager and Admins (Admins only for Dead)" }],
+  },
+  {
+    key: "customers.status_request.decided",
+    area: "customers",
+    label: "Customer Lost / Dead request decided",
+    description: "A Lost, Dead or bring-back request was approved or rejected.",
+    slots: [
+      { key: "requester", label: "Whoever asked" },
+      { key: "salesman", label: "The account's salesman" },
+    ],
+  },
+  {
     key: "customers.reactivation.requested",
     area: "customers",
     label: "Customer reactivation requested",
