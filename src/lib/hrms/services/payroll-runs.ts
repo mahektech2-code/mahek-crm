@@ -1,6 +1,7 @@
 import "server-only";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
 import { employees, hrmsAdvanceRequests, hrmsAdvances, hrmsExpenses, hrmsPayrollCycleMembers, hrmsPayrollRuns, hrmsSalaries, type HrmsPayrollRun, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { inr, nf } from "@/lib/erp/ui";
@@ -315,7 +316,7 @@ async function bankAccounts(ids: string[]): Promise<Map<string, { accountNumber:
     })
     .from(employees)
     .where(inArray(employees.id, ids));
-  return new Map(rows.map((r) => [r.id, { accountNumber: r.own || r.sheet || null, accountLast4: r.last4, ifsc: r.ifsc }]));
+  return new Map(rows.map((r) => [r.id, { accountNumber: openId(r.own) || openId(r.sheet) || null, accountLast4: r.last4, ifsc: r.ifsc }]));
 }
 
 /** Bank file readiness for a run's lines: who it carries and who it cannot. */

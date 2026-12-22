@@ -232,6 +232,8 @@ export type JobName =
   /** One shop, one identity: finishes half-saved conversions, lists what a person must decide. Nightly; `--dry-run` writes nothing. */
   | "identity-check"
   /** Person ids (0353) filled from the names stored beside them, through the person directory. `--dry-run` first; never guesses, idempotent. */
+  /** Seals Aadhaar, PAN and account numbers already stored in plain text (columns and the sheet `raw`). `--dry-run` first; idempotent. */
+  | "hrms-seal-ids"
   | "person-ids-backfill"
   /** Files stored in the database, copied to the attachments bucket and read back; with `clear`, the database copies proven to be there are deleted. */
   | "attachments-to-bucket"
@@ -1829,6 +1831,18 @@ export async function runJob(
       return [await runSheetLotCosting(triggeredById, options)];
     case "sheet-extra-expenses":
       return [await runSheetExtraExpenses(triggeredById, options)];
+    case "hrms-seal-ids":
+      return [
+        await run(
+          "hrms-seal-ids",
+          async () => {
+            const { sealStoredIds, sealReportLine } = await import("./hrms/services/seal-ids-backfill");
+            const r = await sealStoredIds({ dryRun: options.dryRun });
+            return { recordsAffected: r.dryRun ? 0 : r.employees, detail: sealReportLine(r) };
+          },
+          triggeredById,
+        ),
+      ];
     case "person-ids-backfill":
       return [
         await run(

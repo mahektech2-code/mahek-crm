@@ -207,6 +207,9 @@ const files = [
   // HR verification gates payroll for a record signed up in HRMS; the audit trail
   // cannot be edited or deleted.
   "src/lib/hrms/integration/payroll-gate.test.ts",
+  // Aadhaar, PAN and bank numbers sealed at rest: the backfill, every read that
+  // still needs the number, the sign-up and edit forms, and the HR sheet sync.
+  "src/lib/hrms/integration/id-seal.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

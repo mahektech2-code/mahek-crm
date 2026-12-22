@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
 import { employees, hrmsAdvances, hrmsExits, hrmsExpenses, hrmsPayrollRuns, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { fdLong, inr, nf, type ActionSpec, type ColSpec, type FieldSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
@@ -115,7 +116,7 @@ export async function payEmployees(ids: string[]): Promise<Map<string, PayEmploy
     })
     .from(employees)
     .where(inArray(employees.id, ids));
-  return new Map(rows.map((r) => [r.id, r]));
+  return new Map(rows.map((r) => [r.id, { ...r, accountNumber: openId(r.accountNumber) }]));
 }
 
 /** "Name · Bank · A/c ••••1234 · IFSC …" — the account number never leaves as more than its last four. */

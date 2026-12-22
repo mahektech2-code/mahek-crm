@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
 import {
   auditLog,
   employeeReporting,
@@ -68,7 +69,7 @@ type Employee = typeof employees.$inferSelect;
 export function partValues(part: RecordPart, e: Employee, family: (typeof hrmsFamilyMembers.$inferSelect)[] = []): unknown[] {
   switch (part) {
     case "personal":
-      return [e.name, e.dateOfBirth, e.gender, e.education, e.aadhaarLast4, e.panNumber, e.emergencyContactName, e.emergencyContactRelation, e.emergencyContact];
+      return [e.name, e.dateOfBirth, e.gender, e.education, e.aadhaarLast4, openId(e.panNumber), e.emergencyContactName, e.emergencyContactRelation, e.emergencyContact];
     case "address_current":
       return [e.address];
     case "address_permanent":
@@ -322,7 +323,7 @@ export async function employeeRecord(ctx: HrmsContext, employeeId: string, acces
       hasAccount: directory.length > 0,
       /* ID numbers: masked for everybody; the full number only through a logged reveal. */
       aadhaarMasked: maskAadhaar(e.aadhaarLast4),
-      panMasked: maskPan(e.panNumber),
+      panMasked: maskPan(openId(e.panNumber)),
       accountMasked: hr ? maskAccount(e.accountNumberLast4) : "",
       bankName: hr ? e.bankName : null,
       ifsc: hr ? e.ifscCode : null,

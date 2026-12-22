@@ -1,9 +1,11 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { hireVault } from "@/db/schema";
 import { hid } from "./core";
+import { decrypt, encrypt, keySource, vaultAvailable } from "./vault-cipher";
+
+export { vaultAvailable };
 
 /* ---------------------------------------------------------------------------
  * THE PII VAULT — the fix for D2 (spec §2.8, §9.1).
@@ -28,11 +30,6 @@ import { hid } from "./core";
 
 export type VaultKind = "aadhaar" | "pan" | "bank";
 
-function keySource(): Buffer | null {
-  const app = (process.env.MBOS_JWT_SECRET ?? process.env.JWT_SECRET)?.trim();
-  return app ? scryptSync(app, "mahekone.hire.vault.derived", 32) : null;
-}
-
 /** For the Documents screen: how the vault is protected, in words. */
 export function vaultKeyLine(): string {
   return keySource()
@@ -40,7 +37,6 @@ export function vaultKeyLine(): string {
     : "This deployment has no app signing secret, so identity numbers cannot be stored — only the documents themselves.";
 }
 
-export const vaultAvailable = () => keySource() !== null;
 
 /** Digits and letters only, upper-cased — what is compared and kept. */
 export function cleanNumber(kind: VaultKind, raw: string): string | null {
@@ -55,25 +51,6 @@ export const NUMBER_HINT: Record<VaultKind, string> = {
   pan: "5 letters, 4 digits, 1 letter",
   bank: "9 to 18 digits",
 };
-
-function encrypt(plain: string): string {
-  const k = keySource();
-  if (!k) throw new Error("This deployment has no app signing secret.");
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", k, iv);
-  const data = Buffer.concat([c.update(plain, "utf8"), c.final()]);
-  return `v1:app:${iv.toString("base64")}:${c.getAuthTag().toString("base64")}:${data.toString("base64")}`;
-}
-
-function decrypt(ciphertext: string): string {
-  const [ver, , iv, tag, data] = ciphertext.split(":");
-  if (ver !== "v1") throw new Error("Unknown vault format.");
-  const k = keySource();
-  if (!k) throw new Error("This deployment has no app signing secret.");
-  const d = createDecipheriv("aes-256-gcm", k, Buffer.from(iv, "base64"));
-  d.setAuthTag(Buffer.from(tag, "base64"));
-  return Buffer.concat([d.update(Buffer.from(data, "base64")), d.final()]).toString("utf8");
-}
 
 /** Store a number; returns the vault id. The caller has already validated it with `cleanNumber`. */
 export async function storeNumber(candidateId: string, kind: VaultKind, value: string, actorId: string | null): Promise<{ id: string; last4: string }> {

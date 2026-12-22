@@ -237,11 +237,31 @@ plaintext credentials to a different system, MahekOne has no use for it, and
 the raw snapshot is stored with it redacted. The hash is still taken over the
 sheet's own cells, so a changed password still reads as a changed row.
 
-**A bank account and an Aadhaar number are stored as four digits.** Enough to
+**A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
-screen. The full values stay in the row's `raw` snapshot, which no list query
-and no screen selects — a leak of this kind is never a breach, it is an
-ordinary query that selected everything.
+screen. A leak of this kind is never a breach, it is an ordinary query that
+selected everything.
+
+**AND THE FULL NUMBERS ARE ENCRYPTED AT REST.** Aadhaar, PAN and account numbers
+were plain text in `employees.aadhaar_number`, `pan_number` and
+`account_number`, and again in the sheet's `raw` snapshot, so a database dump or
+backup read every one. They are sealed now (`lib/hrms/id-seal.ts`) with the Hire
+vault's own cipher and key (`hire/services/vault-cipher.ts`), stored as
+`enc:v1:…`. Every write seals — the sign-up and edit forms and the HR sheet sync
+(`sealId`, and `sealRaw` for the identity cells of `raw`). Every read that needs
+the number opens it (`openId`, `openRaw`): the logged reveal, the bank file, the
+pay and record screens, and the sync's own reparse, which would otherwise parse
+ciphertext into wrong last-four digits.
+
+**Read is tolerant and write is not.** `openId` passes a value that is not
+sealed straight through, so deploying this moved no figure and broke no bank
+file; `npm run jobs -- hrms-seal-ids --dry-run` then `hrms-seal-ids` converts
+what is already stored, prints counts and never a number, and a second pass
+writes nothing. Never hash or compare a sealed value — its IV is random — open
+it first, as `partValues` does for HR's verification tick. Rotating the app
+signing secret needs these re-sealed in the same breath, exactly as the Hire
+vault does. Production refuses to store a number where no signing secret exists;
+development stores it unsealed and says so once.
 
 **A date that can be read two ways says so rather than being guessed at.**
 The tab mixes `1-Nov-2024`, Google's month-first rendering of real dates, and

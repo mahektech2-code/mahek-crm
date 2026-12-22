@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
+import { openId, openRaw } from "@/lib/hrms/id-seal";
 import {
   attachments,
   employees,
@@ -75,10 +76,10 @@ export async function revealId(ctx: HrmsContext, employeeId: string, field: stri
   if (!e) return err("That employee no longer exists.", "not_found");
   let value = "";
   if (field === "aadhaar") {
-    const d = digits(e.aadhaarNumber) || digits(rawCell(e.raw, "adhar_number"));
+    const d = digits(openId(e.aadhaarNumber)) || digits(rawCell(openRaw(e.raw), "adhar_number"));
     value = d.length === 12 ? d.replace(/(\d{4})(?=\d)/g, "$1 ") : "";
-  } else if (field === "pan") value = (e.panNumber ?? "").toUpperCase();
-  else value = digits(e.accountNumber) || digits(rawCell(e.raw, "account_number"));
+  } else if (field === "pan") value = (openId(e.panNumber) ?? "").toUpperCase();
+  else value = digits(openId(e.accountNumber)) || digits(rawCell(openRaw(e.raw), "account_number"));
   if (!value) return err("Only the last digits are on file for this number — there is nothing more to reveal.", "not_found");
   await db.insert(hrmsIdReveals).values({ id: hrmsId("hidr"), employeeId, field, reason: reason.trim(), revealedById: ctx.user.id });
   await hrmsAudit(ctx, "hrms.record.reveal", "employees", employeeId, null, { field, reason: reason.trim() });
