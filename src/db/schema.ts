@@ -1339,6 +1339,71 @@ export const passwordResets = pgTable(
 );
 
 /**
+ * Two-factor sign-in on the web: the authenticator app's secret, sealed with the
+ * vault's envelope encryption. With `enabled_at` it is on; without, it is a
+ * setup nobody finished and signing in is unchanged. `last_step` is the last
+ * code used, so each works once. See `services/two-factor-service.ts`.
+ */
+export const twoFactorSecrets = pgTable(
+  "two_factor_secrets",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    ciphertext: text("ciphertext").notNull(),
+    wrappedDek: text("wrapped_dek").notNull(),
+    kekVersion: integer("kek_version").notNull(),
+    enabledAt: timestamp("enabled_at", { withTimezone: true }),
+    lastStep: bigint("last_step", { mode: "number" }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    tries: integer("tries").notNull().default(0),
+    triesSince: timestamp("tries_since", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("two_factor_secrets_live_key").on(t.userId).where(sql`${t.enabledAt} is not null`),
+    uniqueIndex("two_factor_secrets_pending_key").on(t.userId).where(sql`${t.enabledAt} is null`),
+  ],
+);
+
+/** Eight codes for a lost phone, each good once. Only a scrypt hash is kept. */
+export const twoFactorRecoveryCodes = pgTable(
+  "two_factor_recovery_codes",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("two_factor_recovery_codes_user_idx").on(t.userId)],
+);
+
+/** A sign-in whose password or OTP was right and whose 2FA code is still to come. Never a session. */
+export const twoFactorChallenges = pgTable(
+  "two_factor_challenges",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    remember: boolean("remember").notNull(),
+    method: text("method").$type<"sign-in" | "sign-in-code">().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("two_factor_challenges_token_key").on(t.tokenHash),
+    index("two_factor_challenges_user_idx").on(t.userId),
+  ],
+);
+
+/**
  * Sign-in-as-somebody links. Same shape as `password_resets` and the same
  * reason: only the SHA-256 of the token is stored, a link works once and
  * expires quickly, and `createdById` is who to hold responsible — an admin

@@ -340,7 +340,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 
 | Read | Before touching |
 |---|---|
-| `docs/agents/auth-and-modules.md` | sign-in, OTP, app_access, modules, module write levels, the field app |
+| `docs/agents/auth-and-modules.md` | sign-in, OTP, 2FA and /settings, app_access, modules, module write levels, the field app |
 | `docs/agents/mbos-maps-and-book.md` | Ola Maps keys, handset map, lead/customer cards on the handset |
 | `docs/agents/places-and-territory.md` | customers.city, place resolution, territories, territory filters |
 | `docs/agents/mbos-field-navigation.md` | pick lists, nearest ordering, Next Best Visit, navigate deep links |

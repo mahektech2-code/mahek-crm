@@ -207,6 +207,7 @@ export const AUDIT_GROUPS = [
       "reset-password",
       "reset-code-sent",
       "change-password",
+      "two-factor.",
     ],
   },
 ] as const;
@@ -1284,6 +1285,11 @@ const DESCRIBE: Record<string, Describer> = {
   "sign-in-code-sent": () => ({ says: ["asked for a sign-in code"], changes: false }),
   "reset-code-sent": () => ({ says: ["asked for a password reset code"], changes: false }),
   "change-password": () => ({ says: ["changed their password"], changes: false }),
+  "two-factor.on": () => ({ says: ["connected an authenticator app for 2FA"], changes: false }),
+  "two-factor.off": () => ({ says: ["turned off 2FA"], changes: false }),
+  "two-factor.reset": (c) => ({ says: ["reset 2FA for", c.user(c.e.entityId)], changes: false }),
+  "two-factor.codes": () => ({ says: ["made new 2FA recovery codes"], changes: false }),
+  "two-factor.recovery-used": () => ({ says: ["used a 2FA recovery code"], changes: false }),
 };
 
 const appName = (id: string) => APP_REGISTRY.find((a) => a.id === id)?.name ?? id;

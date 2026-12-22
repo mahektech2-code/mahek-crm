@@ -88,6 +88,8 @@ export type PersonCard = {
   openTasks: number;
   /** The last four digits of the HRMS personal mobile their codes go to. */
   otpLast4: string | null;
+  /** When they connected an authenticator app, or null with 2FA off. */
+  twoFactorSince: string | null;
   /** Where they work, from HRMS. */
   office: string | null;
 };
@@ -106,6 +108,7 @@ export async function personCard(userId: string, windowMinutes: number): Promise
       (select count(*)::int from customers c where c.owner_id = ${userId} and ${openLead("c")}) as "openLeads",
       (select count(*)::int from tasks t where t.assignee_id = ${userId} and t.status <> 'done' and t.status <> 'missed') as "openTasks",
       right(regexp_replace(coalesce(e.personal_mobile, ''), '\D', '', 'g'), 4) as "otpLast4",
+      (select t.enabled_at from two_factor_secrets t where t.user_id = ${userId} and t.enabled_at is not null) as "twoFactorSince",
       e.office_name as "office"
     from users u
     left join employees e on e.id = u.employee_id
@@ -118,6 +121,7 @@ export async function personCard(userId: string, windowMinutes: number): Promise
     openLeads: row?.openLeads ?? 0,
     openTasks: row?.openTasks ?? 0,
     otpLast4: row?.otpLast4 || null,
+    twoFactorSince: row?.twoFactorSince ?? null,
     office: row?.office ?? null,
   };
 }

@@ -34,6 +34,16 @@ import {
   verifyOtp,
 } from "@/lib/services/otp-service";
 import {
+  CHALLENGE_COOKIE,
+  CHALLENGE_MINUTES,
+  checkSecondFactor,
+  consumeChallenge,
+  findChallenge,
+  startChallenge,
+  twoFactorOn,
+  type SignInMethod,
+} from "@/lib/services/two-factor-service";
+import {
   accountKey,
   clearSignInFailures,
   clientAddress,
@@ -115,7 +125,48 @@ export async function signIn(
   }
   await clearSignInFailures(account);
 
-  return completeSignIn(user, parsed.data.remember, "sign-in");
+  return firstStepDone(user, parsed.data.remember, "sign-in");
+}
+
+/**
+ * The password or the OTP was right. With 2FA off that is the whole of it;
+ * with it on nothing opens yet — no session, no sign-in row — until the code
+ * from the person's app is right too.
+ */
+async function firstStepDone(
+  user: typeof users.$inferSelect,
+  remember: boolean,
+  method: SignInMethod,
+): Promise<ActionResult> {
+  if (!(await twoFactorOn(user.id))) return completeSignIn(user, remember, method);
+  (await cookies()).set(CHALLENGE_COOKIE, await startChallenge(user.id, remember, method), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/login",
+    maxAge: CHALLENGE_MINUTES * 60,
+  });
+  redirect("/login/code");
+}
+
+/** The second step: the app's code, or a recovery code. */
+export async function signInSecondStep(
+  _prev: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  const jar = await cookies();
+  const token = jar.get(CHALLENGE_COOKIE)?.value;
+  const challenge = await findChallenge(token);
+  if (!token || !challenge) return fail("This took too long. Go back and sign in again.");
+  const [user] = await db.select().from(users).where(eq(users.id, challenge.userId)).limit(1);
+  if (!user || !user.active) return fail("That account can no longer be signed in to.");
+
+  const checked = await checkSecondFactor(user.id, String(formData.get("code") ?? ""));
+  if (!checked.ok) return fail(checked.error);
+  if (!(await consumeChallenge(token))) return fail("This took too long. Go back and sign in again.");
+  jar.delete({ name: CHALLENGE_COOKIE, path: "/login" });
+  if (checked.recovery) await audit(user, "two-factor.recovery-used", "user", user.id);
+  return completeSignIn(user, challenge.remember, challenge.method);
 }
 
 /**
@@ -126,7 +177,7 @@ export async function signIn(
 async function completeSignIn(
   user: typeof users.$inferSelect,
   remember: boolean,
-  action: "sign-in" | "sign-in-code",
+  action: SignInMethod,
 ): Promise<ActionResult> {
   await createSession(user.id, remember, true);
   await recordSignIn(user.id, newId("att"));
@@ -378,7 +429,7 @@ export async function signInWithCode(
   }
   const verified = await verifyOtp(user.id, "login", parsed.data.code);
   if (!verified.ok) return fail(verified.error);
-  return completeSignIn(user, parsed.data.remember, "sign-in-code");
+  return firstStepDone(user, parsed.data.remember, "sign-in-code");
 }
 
 const codeReset = z
