@@ -36,6 +36,14 @@ export const CUSTOMER_EVENTS = [
     ],
   },
   {
+    key: "customers.classification.requested",
+    area: "customers",
+    label: "Classification or distributor change asked from a handset",
+    description:
+      "A salesman asked, in the field app, to change an existing shop's Direct/Third-party type or its distributor. It is not applied; Accounts decide.",
+    slots: [{ key: "accounts", label: "Every active Accounts manager" }],
+  },
+  {
     key: "customers.deactivation.requested",
     area: "customers",
     label: "Customer deactivation requested",

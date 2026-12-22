@@ -7,6 +7,7 @@ import { holidayAppliesSql } from "@/lib/holiday-sql";
 import { z } from "zod";
 import { db } from "@/db";
 import {
+  appAccess,
   thirdPartyActivities,
   attachmentParentEnum,
   attachments,
@@ -151,6 +152,7 @@ import {
 } from "../engines/leave";
 import type { EventKey, SlotOf } from "../notification-events";
 import { notifyEvent } from "../notify-event";
+import { canFor } from "@/lib/access-control";
 import {
   cleanTaskAnswers,
   expandTaskForm,
@@ -5421,6 +5423,101 @@ async function noteOnConvertedLead(
   return { kind: "accepted", value: { serverId: existing.id } };
 }
 
+/**
+ * A handset may CREATE a third-party shop, but changing an EXISTING shop's
+ * Direct/Third-party mark or its distributor is Accounts' and Admin's
+ * (`customer.classify`). Refusing would throw away the rest of what the
+ * salesman typed and park the item in his rejections; so the item is accepted,
+ * the classification is simply not applied, and the request is recorded —
+ * `sync_conflicts` (what he asked, what was kept, who) plus a bell for the
+ * Accounts managers — so no work is lost and nobody has to guess why the phone
+ * and the office disagree. Builds in the field resend the mark on every edit,
+ * so a request that changes nothing records nothing.
+ */
+async function withholdClassification<
+  T extends { thirdParty?: boolean | null; distributorCustomerId?: string | null; distributorSalesmanId?: string | null },
+>(
+  principal: MbosPrincipal,
+  existing: { id: string; name: string; thirdParty?: boolean | null },
+  p: T,
+): Promise<T> {
+  const wantsMark = p.thirdParty != null && p.thirdParty !== Boolean(existing.thirdParty);
+  let wantsDistributor = false;
+  let current: { id: string | null; name: string | null } = { id: null, name: null };
+  if (p.distributorCustomerId) {
+    const [link] = await db
+      .select({ id: customerDistributors.distributorCustomerId, name: customers.name })
+      .from(customerDistributors)
+      .innerJoin(customers, eq(customers.id, customerDistributors.distributorCustomerId))
+      .where(eq(customerDistributors.customerId, existing.id))
+      .limit(1);
+    current = { id: link?.id ?? null, name: link?.name ?? null };
+    wantsDistributor = p.distributorCustomerId !== current.id;
+  }
+  if (!wantsMark && !wantsDistributor) return p;
+  if (await canFor(principal.user, "customer.classify")) return p;
+
+  const now = new Date();
+  const asks: { field: string; asked: string; kept: string }[] = [];
+  if (wantsMark) {
+    asks.push({
+      field: "third_party",
+      asked: p.thirdParty ? "third-party customer" : "direct customer",
+      kept: existing.thirdParty ? "third-party customer" : "direct customer",
+    });
+  }
+  if (wantsDistributor) {
+    const [asked] = await db.select({ name: customers.name }).from(customers).where(eq(customers.id, p.distributorCustomerId!)).limit(1);
+    asks.push({
+      field: "distributor",
+      asked: `${asked?.name ?? "Unknown"} (${p.distributorCustomerId})`,
+      kept: current.id ? `${current.name} (${current.id})` : "none - Distributor Pending",
+    });
+  }
+  for (const a of asks) {
+    await db
+      .insert(syncConflicts)
+      .values({
+        id: `cfl_${randomUUID().slice(0, 12)}`,
+        entityType: "customers",
+        entityId: existing.id,
+        field: a.field,
+        sheetValue: a.asked,
+        appValue: a.kept,
+        decidedById: principal.user.id,
+        decidedAt: now,
+        resolution: "Asked from a handset; not applied - only Accounts and Admin change this.",
+      })
+      .onConflictDoNothing();
+  }
+  await db.insert(auditLog).values({
+    id: `aud_${randomUUID().slice(0, 12)}`,
+    actorId: principal.user.id,
+    action: "customer.classificationRequested",
+    entityType: "customer",
+    entityId: existing.id,
+    beforeState: Object.fromEntries(asks.map((a) => [a.field, a.kept])) as never,
+    afterState: Object.fromEntries(asks.map((a) => [a.field, a.asked])) as never,
+  });
+  const accounts = await db
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(appAccess, eq(appAccess.userId, users.id))
+    .where(and(eq(appAccess.app, "accounts"), eq(appAccess.role, "manager"), eq(users.active, true)));
+  await notifyEvent("customers.classification.requested", {
+    message: {
+      title: `Change requested for ${existing.name}`,
+      body: `${principal.user.name} asked from the field app: ${asks.map((a) => `${a.field === "distributor" ? "distributor" : "type"} ${a.asked}`).join("; ")}. Not applied - it is yours to decide.`,
+      kind: "warn",
+      href: `/accounts/customers/${existing.id}`,
+    },
+    to: { accounts: accounts.map((u) => u.id) },
+    actorId: principal.user.id,
+  }).catch(() => {});
+
+  return { ...p, thirdParty: undefined, distributorCustomerId: undefined, distributorSalesmanId: undefined };
+}
+
 async function handleLeadUpdate(
   principal: MbosPrincipal,
   item: SyncItem,
@@ -5431,7 +5528,7 @@ async function handleLeadUpdate(
      `convertedCustomerId`. Conversion is no longer a thing a button does (see
      below), so that `won` is dropped with it rather than parking a lead that
      never ordered on a rung that says it did. */
-  const p =
+  let p =
     parsed.data.convertedCustomerId != null && parsed.data.stage === "won"
       ? { ...parsed.data, stage: undefined }
       : parsed.data;
@@ -5476,6 +5573,10 @@ async function handleLeadUpdate(
      `leadWriteRefusal`. This row is loaded by the id the PAYLOAD names. */
   const refused = await leadWriteRefusal(principal, existing);
   if (refused) return { kind: "rejected", value: refused };
+
+  /* DIRECT / THIRD-PARTY AND THE DISTRIBUTOR ARE ACCOUNTS' (Dec 2026): a change
+     to an existing shop is accepted, not applied, and recorded for Accounts. */
+  p = await withholdClassification(principal, existing, p);
 
   /*
    * THE SALES MANAGER A LEAD IS UNDER DOES NOT FILL IN ITS QUALIFICATION.

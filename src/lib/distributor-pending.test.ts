@@ -145,7 +145,7 @@ describe("Distributor Pending: saving without one", () => {
     assert.ok((await assignedIds()).includes(sent.entityId));
   });
 
-  test("a handset lead marked third-party with no distributor is accepted, not refused", async () => {
+  test("a handset lead marked third-party with no distributor is accepted, not refused (whether the mark is applied is classification-permission.test.ts)", async () => {
     const lead = id("cus");
     await db.insert(customers).values({
       id: lead, name: "Field Lead", phone: phone(), kind: "lead", leadStage: "suspect", city: "Nagpur",
@@ -155,9 +155,7 @@ describe("Distributor Pending: saving without one", () => {
       item({ entityType: "lead", entityId: lead, op: "update", payload: { name: "Field Lead", mobile: "9822299999", thirdParty: true } }),
     ]);
     assert.equal(r.status, "accepted", JSON.stringify(r));
-    const [row] = await db.select().from(customers).where(eq(customers.id, lead));
-    assert.equal(row.thirdParty, true);
-    assert.equal((await links(lead)).length, 0);
+    assert.equal((await links(lead)).length, 0, "a distributor was invented");
   });
 
   test("converting a lead with no distributor is allowed and leaves it Pending", async () => {

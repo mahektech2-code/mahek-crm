@@ -25,6 +25,17 @@ up to every third-party shop.
 - Handset: a new shop or lead marked third-party with no distributor is accepted
   (Pending). Builds that send one are accepted exactly as before. The phone's
   own screens still ask for one until a new APK ships.
+- **Who changes it (Dec 2026): only Admin and the Accounts manager.**
+  `customer.classify` left the CRM and Sales managers (`CLASSIFY_DESK` in
+  `capability-matrix.ts`, named into the Accounts manager's decisions; an
+  administrator holds it by construction). A telecaller or salesman may still
+  CREATE a third-party shop. A handset update that changes an EXISTING shop's
+  mark or distributor is accepted and NOT applied (`withholdClassification` in
+  `handleLeadUpdate`): it is recorded in `sync_conflicts` (fields
+  `third_party`, `distributor`), the audit log, and a bell to the Accounts
+  managers, so the rest of what he typed is kept and nothing is lost. A resend
+  that changes nothing records nothing. The Telecaller's narrow
+  `nameLeadDistributor` (Qualification, add-only) is unchanged.
 - Lead Management is not redesigned: a Pending lead is still blocked at the
   ladder's `distributor_named` gate.
 

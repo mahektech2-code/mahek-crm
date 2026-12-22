@@ -56,7 +56,7 @@ export const ACTION_OWNERS: Record<Capability, Partial<Record<AppId, Owner[]>>> 
   "customer.write": { crm: [e("crm.customers")], sales: [e("sales.leads")], field: [e("field.accounts"), e("field.leads")] },
   "customer.export": { crm: [a("crm.customers")], sales: [a("sales.lead-oversight")] },
   "customer.deactivate": { crm: [e("crm.deactivations")], sales: [d("sales.leads")] },
-  "customer.classify": { crm: [e("crm.deactivations")], sales: [e("sales.lead-oversight")], accounts: [e("accounts.customers")] },
+  "customer.classify": { accounts: [e("accounts.customers")] },
   "customer.reassign": { accounts: [e("accounts.customers")] },
   "customer.assignSalesManager": { crm: [e("crm.sales-manager")], sales: [e("sales.lead-oversight")], accounts: [e("accounts.customers")] },
   "customer.handOver": { crm: [e("crm.lead-handovers")], sales: [e("sales.lead-handovers")] },

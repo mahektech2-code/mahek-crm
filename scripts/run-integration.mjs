@@ -44,6 +44,7 @@ const files = [
   // Third-party shops: orders and payments as activity only, no buying cycle or automatic status.
   "src/lib/third-party-activity.test.ts",
   "src/lib/distributor-pending.test.ts",
+  "src/lib/classification-permission.test.ts",
   "src/lib/mbos-lead-handlers.test.ts",
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",

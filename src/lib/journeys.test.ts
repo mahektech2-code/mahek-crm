@@ -10404,7 +10404,15 @@ describe("third-party customers and their distributors", () => {
     });
     assert.equal(asTelecaller.ok, false, "a telecaller reclassified an account");
 
+    /* A CRM manager is refused too: classifying is Accounts' and Admin's. */
     setTestUser(manager);
+    const asCrmManager = await convertToThirdParty({
+      customerIds: [shop.id],
+      distributors: [{ distributorId: distributor.id }],
+    });
+    assert.equal(asCrmManager.ok, false, "a CRM manager reclassified an account");
+
+    setTestUser(deepa);
     const asManager = await convertToThirdParty({
       customerIds: [shop.id],
       distributors: [{ distributorId: distributor.id, isPrimary: true }],
@@ -10428,7 +10436,7 @@ describe("third-party customers and their distributors", () => {
 
   test("a conversion with no distributor is allowed: the shop is Distributor Pending", async () => {
     const shop = await makeCustomer(priya.id, { kind: "lead" });
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const result = await convertToThirdParty({
       customerIds: [shop.id],
@@ -10447,7 +10455,7 @@ describe("third-party customers and their distributors", () => {
   test("a DIRECT CUSTOMER cannot be converted — we bill them ourselves", async () => {
     const customer = await makeCustomer(priya.id, { kind: "customer" });
     const distributor = await makeDistributor("Distributor Beta");
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const result = await convertToThirdParty({
       customerIds: [customer.id],
@@ -10470,7 +10478,7 @@ describe("third-party customers and their distributors", () => {
       thirdParty: true,
       name: "Also Delivered To",
     });
-    setTestUser(manager);
+    setTestUser(deepa);
 
     // A lead has never ordered, so it cannot bill anybody.
     assert.equal(
@@ -10518,7 +10526,7 @@ describe("third-party customers and their distributors", () => {
       status: "deactivated",
       name: "Candidate Gone",
     });
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const names = (await distributorCandidates("Candidate")).hits.map((c) => c.name);
     assert.deepEqual(names, ["Candidate Direct"]);
@@ -10543,7 +10551,7 @@ describe("third-party customers and their distributors", () => {
       name: "A Munsi Paint and zeta chemicals",
     });
     const shop = await makeCustomer(priya.id, { kind: "lead", name: "Some Shop" });
-    setTestUser(manager);
+    setTestUser(deepa);
     assert.equal(
       (await convertToThirdParty({
         customerIds: [shop.id],
@@ -10589,7 +10597,7 @@ describe("third-party customers and their distributors", () => {
     await makeCustomer(priya.id, { kind: "customer", name: "Chetan Traders" });
     await makeCustomer(priya.id, { kind: "customer", name: "A Munsi Paint and chemicals" });
     await makeCustomer(priya.id, { kind: "customer", name: "Acc Home Decor" });
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const one = await distributorCandidates("c");
     assert.deepEqual(
@@ -10620,7 +10628,7 @@ describe("third-party customers and their distributors", () => {
     const one = await makeCustomer(priya.id, { kind: "lead", name: "Route Shop One" });
     const two = await makeCustomer(priya.id, { kind: "lead", name: "Route Shop Two" });
     const distributor = await makeDistributor("Route Distributor");
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const result = await convertToThirdParty({
       customerIds: [one.id, two.id],
@@ -10642,7 +10650,7 @@ describe("third-party customers and their distributors", () => {
     const first = await makeDistributor("Distributor First");
     const second = await makeDistributor("Distributor Second");
     const third = await makeDistributor("Distributor Third");
-    setTestUser(manager);
+    setTestUser(deepa);
 
     assert.equal(
       (await convertToThirdParty({
@@ -10714,7 +10722,7 @@ describe("third-party customers and their distributors", () => {
       name: "Seen Only Shop",
     });
 
-    setTestUser(manager);
+    setTestUser(deepa);
     assert.equal(
       (await convertToThirdParty({
         customerIds: [recordedShop.id],
@@ -10779,7 +10787,7 @@ describe("third-party customers and their distributors", () => {
     // shop somebody else bills is not, and only a lead may be converted.
     const distributor = await makeCustomer(priya.id, { kind: "customer", name: "Dist A" });
     const alsoDirect = await makeCustomer(priya.id, { kind: "customer", name: "Also Direct" });
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const done = await recordDeliveryAddress({
       distributorId: distributor.id,
@@ -10804,7 +10812,7 @@ describe("third-party customers and their distributors", () => {
   test("the ONLY distributor can be removed: the shop stays third-party and becomes Distributor Pending", async () => {
     const shop = await makeCustomer(priya.id, { kind: "lead" });
     const distributor = await makeDistributor("Distributor Only");
-    setTestUser(manager);
+    setTestUser(deepa);
     assert.equal(
       (await convertToThirdParty({
         customerIds: [shop.id],
@@ -10829,7 +10837,7 @@ describe("third-party customers and their distributors", () => {
   test("reverting keeps who used to bill the shop", async () => {
     const shop = await makeCustomer(priya.id, { kind: "lead" });
     const distributor = await makeDistributor("Distributor Was");
-    setTestUser(manager);
+    setTestUser(deepa);
     assert.equal(
       (await convertToThirdParty({
         customerIds: [shop.id],
@@ -10863,7 +10871,7 @@ describe("third-party customers and their distributors", () => {
       name: "Marked Before",
     });
     await makeCustomer(priya.id, { kind: "lead", name: "Ordinary Lead" });
-    setTestUser(manager);
+    setTestUser(deepa);
 
     const waiting = await listCustomersPage({ thirdParty: "nodistributor" });
     assert.deepEqual(waiting.rows.map((w) => w.id), [orphan.id]);
@@ -10884,7 +10892,7 @@ describe("third-party customers and their distributors", () => {
       "a prospect was not on the list to begin with",
     );
 
-    setTestUser(manager);
+    setTestUser(deepa);
     assert.equal(
       (await convertToThirdParty({
         customerIds: [shop.id],
@@ -10920,7 +10928,7 @@ describe("third-party customers and their distributors", () => {
       name: "Real Distributor",
     });
 
-    setTestUser(manager);
+    setTestUser(deepa);
     const before = await listCustomersPage({});
     assert.equal(before.totals.thirdParties, 0);
     assert.ok(
