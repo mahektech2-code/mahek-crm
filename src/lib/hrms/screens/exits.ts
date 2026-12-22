@@ -43,7 +43,7 @@ import { endEmploymentTx } from "./people";
  * and what the statement recovered against advances is stored so the
  * advance balance stays derived (`advanceTotals`).
  *
- * THE CANVAS (Dec 2026, 0426): management (Prepare and approve salaries)
+ * THE CANVAS (Dec 2026, 0426): management (Approve payroll)
  * approves the statement between HR and accounts — never whoever prepared it
  * — and may bring the pay date forward; damage is SHOWN until HR decides it
  * (deduct with a signed authorisation, waive, or claim insurance); HR may
@@ -97,7 +97,7 @@ function exitForm(people: Awaited<ReturnType<typeof allPeople>>): FormSpec {
   };
 }
 
-const isMgmt = (ctx: HrmsContext) => has(ctx, "payroll");
+const isMgmt = (ctx: HrmsContext) => has(ctx, "payApprove");
 
 /** The actions one exit offers this person — the desk's buttons are these, so the screen and the server cannot disagree. */
 export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyPaise: number | null = null): ActionSpec[] {
@@ -220,7 +220,7 @@ export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyP
     });
   if (lines && !r.approvedAt) {
     const why = !isMgmt(ctx)
-      ? "Management approves the settlement (“Prepare and approve salaries”)"
+      ? "Management approves the settlement (“Approve payroll”)"
       : r.preparedById === ctx.user.id
         ? "You prepared this statement, so someone else approves it"
         : r.employeeId === ctx.employee?.id
@@ -518,7 +518,7 @@ export const exits: HrmsScreenModule = {
     async approve(ctx, id) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      if (!isMgmt(ctx)) return err("Approving a settlement needs the “Prepare and approve salaries” power.", "not_permitted");
+      if (!isMgmt(ctx)) return err("Approving a settlement needs the “Approve payroll” power.", "not_permitted");
       if (r.preparedById === ctx.user.id) return err("You prepared this statement, so someone else approves it.", "not_permitted");
       if (r.employeeId === ctx.employee?.id) return err("Your own settlement is approved by someone else.", "not_permitted");
       if (r.status !== "Notice") return err(`This exit is already ${r.status.toLowerCase()}.`);
@@ -548,7 +548,7 @@ export const exits: HrmsScreenModule = {
     async payEarlier(ctx, id, v: Values) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      if (!isMgmt(ctx)) return err("Bringing the pay date forward needs the “Prepare and approve salaries” power.", "not_permitted");
+      if (!isMgmt(ctx)) return err("Bringing the pay date forward needs the “Approve payroll” power.", "not_permitted");
       if (r.status !== "Notice") return err(`This exit is already ${r.status.toLowerCase()}.`);
       const on = text(v.on);
       if (!on || !DATE.test(on)) return fieldErr("on", "Enter a valid date");

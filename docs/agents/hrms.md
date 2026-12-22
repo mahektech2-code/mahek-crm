@@ -246,8 +246,9 @@ and paying stay accounts' (`pay`), and the three steps stay three people
 (`runStepRefusal`) with one more rule: **whoever approved a run, or a salary, never
 pays it** — even holding both powers. On the Access dialog it is `all(d("hrms.payroll"))`,
 Delete on Payroll with the Everyone position, so it can never travel with the
-clerks' Edit or Delete. Advances and exit settlements still read `payroll` for
-their management step.
+clerks' Edit or Delete. The management step of an advance (approve, change its EMI) and of
+an exit settlement (approve, bring the pay date forward) is the same power: the Owner's
+(admin and the CEO) decides, clerks calculate and check, accounts pays.
 
 **STATUTORY RATES CHANGE BY A VERSION, NOT BY AN EDIT.** PF, ESIC, the PT slabs
 and the February divisor were settings anybody with settings access saved, applied

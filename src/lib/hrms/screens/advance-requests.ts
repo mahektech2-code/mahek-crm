@@ -18,7 +18,7 @@ import { powerHolderUserIds, tell, usersOfEmployees } from "../services/notify";
  *
  * Anybody asks for their own advance; it then passes three desks, each a
  * different person: HR VERIFIES it (the HR power), management APPROVES it
- * (Prepare and approve salaries) and accounts PAYS it (Pay salaries). Paying
+ * (Approve payroll) and accounts PAYS it (Pay salaries). Paying
  * writes the `hrms_advances` row salaries recover from, so the balance stays
  * derived in one place (`screens/pay.ts`). Nobody acts on their own request,
  * and whoever verified a request cannot also approve it — the maker-checker
@@ -57,7 +57,7 @@ const monthFrom = (v: string | undefined) => {
 };
 
 /** Who may see everybody's requests: anyone holding one of the three desks. */
-const decides = (ctx: HrmsContext) => has(ctx, "hr") || has(ctx, "payroll") || has(ctx, "pay");
+const decides = (ctx: HrmsContext) => has(ctx, "hr") || has(ctx, "payApprove") || has(ctx, "pay");
 
 async function namesOf(ids: (string | null | undefined)[]): Promise<Map<string, string>> {
   const want = [...new Set(ids.filter((x): x is string => !!x))];
@@ -108,7 +108,7 @@ export function advanceRequestActions(ctx: HrmsContext, r: HrmsAdvanceRequest): 
       },
     });
   }
-  if (r.status === "Verified" && has(ctx, "payroll"))
+  if (r.status === "Verified" && has(ctx, "payApprove"))
     a.push({
       id: "approve",
       l: "Approve",
@@ -133,7 +133,7 @@ export function advanceRequestActions(ctx: HrmsContext, r: HrmsAdvanceRequest): 
         ],
       },
     });
-  const desk = (r.status === "Requested" && has(ctx, "hr")) || (r.status === "Verified" && has(ctx, "payroll")) || (r.status === "Approved" && has(ctx, "pay"));
+  const desk = (r.status === "Requested" && has(ctx, "hr")) || (r.status === "Verified" && has(ctx, "payApprove")) || (r.status === "Approved" && has(ctx, "pay"));
   if (desk && !own) {
     a.push({
       id: "sendBack",
@@ -301,7 +301,7 @@ export const advanceRequests: HrmsScreenModule = {
       const p = byId(await allPeople()).get(r.employeeId);
       await tell("hrms.advance.verified", {
         message: { title: `Advance to approve: ${p?.name ?? ""}`, body: `${money(amount)} · EMI ${money(emi)} · ${r.reason}`, kind: "warn", href: hrmsLink("advanceDesk", { req: id }) },
-        to: { approvers: (await powerHolderUserIds("payroll")).filter((u) => u !== ctx.user.id) },
+        to: { approvers: (await powerHolderUserIds("payApprove")).filter((u) => u !== ctx.user.id) },
         actorId: ctx.user.id,
       });
       await tellEmployee(ctx, r, "HR verified your advance request", `${money(amount)}${amount !== r.amountPaise ? ` of the ${money(r.amountPaise)} asked` : ""} · ${money(emi)} a month from the ${monLabel(firstMonth)} salary · now with management`);
@@ -310,7 +310,7 @@ export const advanceRequests: HrmsScreenModule = {
     async approve(ctx, id) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      if (!has(ctx, "payroll")) return err("Approving an advance needs the “Prepare and approve salaries” power.", "not_permitted");
+      if (!has(ctx, "payApprove")) return err("Approving an advance needs the “Approve payroll” power.", "not_permitted");
       if (r.employeeId === ctx.employee?.id) return err("Your own request is approved by someone else.", "not_permitted");
       if (r.verifiedById === ctx.user.id) return err("You verified this request, so someone else approves it.", "not_permitted");
       if (r.status !== "Verified") return err(r.status === "Requested" ? "HR verifies this request first." : `This request is already ${r.status.toLowerCase()}.`);
@@ -381,7 +381,7 @@ export const advanceRequests: HrmsScreenModule = {
     async decline(ctx, id, v: Values) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      const desk = (r.status === "Requested" && has(ctx, "hr")) || (r.status === "Verified" && has(ctx, "payroll")) || (r.status === "Approved" && has(ctx, "pay"));
+      const desk = (r.status === "Requested" && has(ctx, "hr")) || (r.status === "Verified" && has(ctx, "payApprove")) || (r.status === "Approved" && has(ctx, "pay"));
       if (!desk) return err(advanceOpen(r.status) ? "Only the desk this request is waiting on declines it." : `This request is already ${r.status.toLowerCase()}.`, "not_permitted");
       if (r.employeeId === ctx.employee?.id) return err("Your own request is decided by someone else.", "not_permitted");
       const remark = text(v.remark);
@@ -399,7 +399,7 @@ export const advanceRequests: HrmsScreenModule = {
     async sendBack(ctx, id, v: Values) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      const desk = (r.status === "Requested" && has(ctx, "hr")) || (r.status === "Verified" && has(ctx, "payroll")) || (r.status === "Approved" && has(ctx, "pay"));
+      const desk = (r.status === "Requested" && has(ctx, "hr")) || (r.status === "Verified" && has(ctx, "payApprove")) || (r.status === "Approved" && has(ctx, "pay"));
       if (!desk) return err(advanceOpen(r.status) ? "Only the desk this request is waiting on sends it back." : `This request is already ${r.status.toLowerCase()}.`, "not_permitted");
       if (r.employeeId === ctx.employee?.id) return err("Your own request is decided by someone else.", "not_permitted");
       const remark = text(v.remark);
@@ -419,7 +419,7 @@ export const advanceRequests: HrmsScreenModule = {
         await db.update(hrmsAdvanceRequests).set({ status: "Verified", approvedById: null, approvedAt: null, ...stamp }).where(eq(hrmsAdvanceRequests.id, id));
         await tell("hrms.advance.verified", {
           message: { title: `Advance sent back to management`, body: `${r.reqNo} · ${remark}`, kind: "warn", href: hrmsLink("advanceDesk", { req: id }) },
-          to: { approvers: (await powerHolderUserIds("payroll")).filter((u) => u !== ctx.user.id) },
+          to: { approvers: (await powerHolderUserIds("payApprove")).filter((u) => u !== ctx.user.id) },
           actorId: ctx.user.id,
         });
       }
@@ -428,11 +428,11 @@ export const advanceRequests: HrmsScreenModule = {
     },
     /**
      * Change a person's EMI, or pause it, from a salary month on — `id` is the
-     * EMPLOYEE. Management's ("Prepare and approve salaries"), and always with
+     * EMPLOYEE. Management's ("Approve payroll"), and always with
      * a reason: the ledger shows who, why and from when.
      */
     async emi(ctx, id, v: Values) {
-      if (!has(ctx, "payroll")) return err("Changing an EMI needs the “Prepare and approve salaries” power.", "not_permitted");
+      if (!has(ctx, "payApprove")) return err("Changing an EMI needs the “Approve payroll” power.", "not_permitted");
       if (id === ctx.employee?.id) return err("Your own EMI is changed by someone else.", "not_permitted");
       const p = byId(await allPeople()).get(id);
       if (!p) return err("That employee no longer exists.", "not_found");
