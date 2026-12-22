@@ -15,6 +15,7 @@ import { litresLabel, orderTotals } from '../src/lib/order-totals';
 import { isOnline } from '../src/sync/engine';
 import { orderDuplicateCheck, orderSameAsReport, type OrderDuplicate, type OrderDuplicateShape } from '../src/sync/api';
 import { DuplicateSheet } from '../src/components/duplicate-sheet';
+import { PartyConfirmSheet, type PartyChoice } from '../src/components/party-confirm-sheet';
 import { SkuChip } from '../src/components/ui/sku';
 import { color as C, tabular, type, weight } from '../src/theme/tokens';
 import { inr, inrFromPaise, plural } from '../src/lib/format';
@@ -24,6 +25,7 @@ import {
   billingChoicesFor,
   getCustomer,
   listCustomersPage,
+  lookalikeShops,
   productsByIds,
   searchOrderProducts,
   shopOrderBlock,
@@ -2090,6 +2092,42 @@ function ShopPicker({ current, onPick }: { current: Customer | null; onPick: (id
   const [rows, setRows] = React.useState<Customer[]>([]);
   const [total, setTotal] = React.useState<number | null>(null);
 
+  /*
+   * LOOKALIKES. Tapping a shop first asks whether another shop on his book has
+   * a name it could be mistaken for. None — the usual answer — and the pick goes
+   * straight through exactly as before; the check reads the phone's own book and
+   * takes a moment, not a step. Some, and he must choose between them: the
+   * shop he tapped is listed, unchosen, and cancelling leaves him on this list.
+   *
+   * A lookup that FAILS lets the pick through. It is a local read, so a failure
+   * is a broken phone and not a reason to stop him taking an order in a shop.
+   */
+  const [ask, setAsk] = React.useState<{ choices: PartyChoice[]; total: number } | null>(null);
+  const checking = React.useRef(false);
+  const choose = (r: Customer) => {
+    if (checking.current) return;
+    checking.current = true;
+    void lookalikeShops(r)
+      .then((found) => {
+        if (!found.parties.length) {
+          onPick(r.id);
+          return;
+        }
+        const as = (c: Customer, isFirstPick: boolean): PartyChoice => ({
+          id: c.id,
+          name: c.name,
+          city: c.city,
+          where: [c.territoryRegion, c.area].filter(Boolean).join(', ') || null,
+          isFirstPick,
+        });
+        setAsk({ choices: [as(r, true), ...found.parties.map((p) => as(p, false))], total: found.total });
+      })
+      .catch(() => onPick(r.id))
+      .finally(() => {
+        checking.current = false;
+      });
+  };
+
   React.useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
@@ -2139,7 +2177,7 @@ function ShopPicker({ current, onPick }: { current: Customer | null; onPick: (id
           return (
             <Pressable
               key={r.id}
-              onPress={() => onPick(r.id)}
+              onPress={() => choose(r)}
               accessibilityRole="button"
               accessibilityLabel={r.name + (r.isLead ? ', lead' : '') + (last ? ', last opened' : '')}
               style={({ pressed }) => ({
@@ -2182,6 +2220,15 @@ function ShopPicker({ current, onPick }: { current: Customer | null; onPick: (id
           {list.length + ' of ' + total + ' — search to narrow.'}
         </Tx>
       ) : null}
+      <PartyConfirmSheet
+        parties={ask?.choices ?? null}
+        totalMatches={ask?.total}
+        onConfirm={(id) => {
+          setAsk(null);
+          onPick(id);
+        }}
+        onCancel={() => setAsk(null)}
+      />
     </>
   );
 }

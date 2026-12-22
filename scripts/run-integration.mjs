@@ -48,6 +48,8 @@ const files = [
   "src/lib/lead-verify-after-approval.test.ts",
   // The call panel: area, transport name and standing instructions, and which source answered.
   "src/lib/customer-dispatch-facts.integration.test.ts",
+  // "Similar Party Names Found": which parties a pick could be mistaken for, and only those it may see.
+  "src/lib/party-lookalike.integration.test.ts",
   // The HR team keeps the expense policy in HRMS; an HRMS manager may not write it.
   "src/lib/expense-policy-access.integration.test.ts",
   "src/lib/cost-calculator.integration.test.ts",

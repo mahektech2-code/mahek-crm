@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Input } from "@/components/ui/primitives";
+import { usePartyConfirm } from "@/components/ui/use-party-confirm";
 
 /* ---------------------------------------------------------------------------
  * PICK A CUSTOMER BY TYPING, never from a list of the whole book.
@@ -24,6 +25,7 @@ export function CustomerSearchField({
   onChange: (c: PickedCustomer | null) => void;
   autoFocus?: boolean;
 }) {
+  const { guard, dialog } = usePartyConfirm();
   const [q, setQ] = React.useState("");
   const [hits, setHits] = React.useState<{ q: string; rows: PickedCustomer[] }>({ q: "", rows: [] });
   const term = q.trim();
@@ -79,8 +81,12 @@ export function CustomerSearchField({
               <button
                 key={c.id}
                 type="button"
-                onClick={() => {
-                  onChange(c);
+                onClick={async () => {
+                  // Another party with a like name? Then he chooses, and what
+                  // is carried on is the one he confirmed, not the one tapped.
+                  const sure = await guard({ id: c.id, name: c.name, city: c.city });
+                  if (!sure) return;
+                  onChange({ id: sure.id, name: sure.name, city: sure.city ?? undefined });
                   setQ("");
                 }}
                 className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-[7px] text-left hover:bg-canvas"
@@ -94,6 +100,7 @@ export function CustomerSearchField({
           )}
         </div>
       ) : null}
+      {dialog}
     </div>
   );
 }
