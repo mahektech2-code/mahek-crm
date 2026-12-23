@@ -140,7 +140,7 @@ export async function quickForm(ctx: Ctx, index: number): Promise<FormSpec> {
         title: "Create a lead or a customer",
         sub: "Matched against existing phone numbers and names before it is saved",
         submit: "Create",
-        consequence: "It is created as a lead either way: a shop becomes a customer on its first order, never by being typed in.",
+        consequence: "It is created as a lead either way: a shop becomes a customer when its first order is invoiced, never by being typed in.",
         fields: [
           { k: "type", label: "Create as", type: "select", req: true, options: [opt("Lead"), opt("Customer")] },
           { k: "name", label: "Business name", req: true, ph: "Siddhi Colour Centre" },
