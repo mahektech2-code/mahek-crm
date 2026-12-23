@@ -103,7 +103,7 @@ async function as(u: typeof users.$inferSelect) {
 const KEY = `probation|${MONTH}`;
 let sneha: typeof users.$inferSelect; /* HR: prepares */
 let deepa: typeof users.$inferSelect; /* accounts: checks and pays — and holds payroll too, to prove the checker still may not approve */
-let boss: typeof users.$inferSelect; /* management: approves */
+let boss: typeof users.$inferSelect; /* the Owner: holds only "Approve payroll" */
 let pooja: typeof employees.$inferSelect;
 let tejas: typeof employees.$inferSelect;
 let deepak: typeof employees.$inferSelect;
@@ -134,7 +134,7 @@ before(async () => {
   await db.insert(hrmsAttendanceDecisions).values({ id: id("hdec"), employeeId: pooja.id, date: `${MONTH}-15`, kind: "off_day", choice: "extra_pay" });
   sneha = await account("Sneha Joshi", ["payroll"]);
   deepa = await account("Deepa Accounts", ["pay", "payroll"]);
-  boss = await account("Mohan Management", ["payroll"]);
+  boss = await account("Mohan Management", ["payApprove"]);
 });
 
 after(async () => {
@@ -210,11 +210,15 @@ describe("the run", () => {
     assert.ok(flags.some((f) => /Nisha Open · not in this run/.test(f)));
   });
 
-  test("neither the maker nor the checker approves; management does", async () => {
+  test("only the Owner approves: not the maker, not the checker, whatever else they hold", async () => {
     const maker = await mod().actions!.approve(await as(sneha), runId, {});
-    assert.match(!maker.ok ? maker.error : "", /You calculated/);
+    assert.match(!maker.ok ? maker.error : "", /Owner/);
     const checker = await mod().actions!.approve(await as(deepa), runId, {});
-    assert.match(!checker.ok ? checker.error : "", /You checked/);
+    assert.match(!checker.ok ? checker.error : "", /Owner/);
+    const can = (await import("@/lib/hrms/services/payroll-runs")).runCan;
+    const [r] = await db.select().from(hrmsPayrollRuns).where(eq(hrmsPayrollRuns.id, runId));
+    assert.equal(can(await as(deepa), r).approve.ok, false);
+    assert.equal(can(await as(boss), r).approve.ok, true);
     assert.ok((await mod().actions!.approve(await as(boss), runId, {})).ok);
     const sal = await db.select().from(hrmsSalaries).where(eq(hrmsSalaries.runId, runId));
     assert.ok(sal.every((s) => s.status === "Approved" && s.approvedById === boss.id));
@@ -271,6 +275,12 @@ describe("the run", () => {
 
   test("accounts pays the run with one UTR: payslips out, the claim it settled closed, the run final", async () => {
     assert.equal((await mod().actions!.pay(await as(boss), runId, { utr: "UTR1", paidOn: "2026-12-16" })).ok, false, "paying is accounts’");
+    /* Even somebody who is both the Owner and accounts never pays what they approved. */
+    await db.insert(hrmsUserPowers).values({ userId: boss.id, power: "pay" });
+    const self = await mod().actions!.pay(await as(boss), runId, { utr: "UTR1", paidOn: "2026-12-16" });
+    assert.equal(self.ok, false);
+    assert.match(!self.ok ? self.error : "", /You approved this run/);
+    await db.delete(hrmsUserPowers).where(and(eq(hrmsUserPowers.userId, boss.id), eq(hrmsUserPowers.power, "pay")));
     const noUtr = await mod().actions!.pay(await as(deepa), runId, { utr: "", paidOn: "2026-12-16" });
     assert.equal(!noUtr.ok ? noUtr.fieldErrors?.[0]?.field : "", "utr");
     const r = await mod().actions!.pay(await as(deepa), runId, { utr: "HDFC77881", paidOn: "2026-12-16" });

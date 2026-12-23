@@ -1,6 +1,7 @@
 import "server-only";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
 import { employees, hrmsAdvanceRequests, hrmsAdvances, hrmsExpenses, hrmsPayrollCycleMembers, hrmsPayrollRuns, hrmsSalaries, type HrmsPayrollRun, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { inr, nf } from "@/lib/erp/ui";
@@ -272,20 +273,20 @@ export function reviewFlags(lines: RunLineView[], x: { changes: Map<string, stri
 export type StepState = { ok: boolean; why?: string };
 
 /** Whether this person may take each step on this run, and why not: powers here, people in `runStepRefusal`. */
-export function runCan(ctx: HrmsContext, run: Pick<HrmsPayrollRun, "status" | "preparedById" | "checkedById"> | null): Record<RunStep, StepState> {
-  const need: Record<RunStep, ["payroll" | "pay", string]> = {
-    calculate: ["payroll", "Calculating payroll needs the “Prepare and approve salaries” power"],
+export function runCan(ctx: HrmsContext, run: Pick<HrmsPayrollRun, "status" | "preparedById" | "checkedById" | "approvedById"> | null): Record<RunStep, StepState> {
+  const need: Record<RunStep, ["payroll" | "pay" | "payApprove", string]> = {
+    calculate: ["payroll", "Calculating payroll needs the “Prepare salaries” power"],
     check: ["pay", "Checking a run is accounts’ — it needs the “Pay salaries” power"],
-    approve: ["payroll", "Approving a run needs the “Prepare and approve salaries” power"],
-    sendBack: ["pay", "Sending a run back needs the “Pay salaries” or “Prepare and approve salaries” power"],
-    reopen: ["payroll", "Reopening a run needs the “Prepare and approve salaries” power"],
+    approve: ["payApprove", "Approving a run is the Owner’s step — it needs the “Approve payroll” power"],
+    sendBack: ["pay", "Sending a run back needs the “Pay salaries”, “Prepare salaries” or “Approve payroll” power"],
+    reopen: ["payApprove", "Reopening a run is the Owner’s step — it needs the “Approve payroll” power"],
     pay: ["pay", "Paying a run needs the “Pay salaries” power"],
   };
-  const people = { status: (run?.status as RunStatus | undefined) ?? null, preparedById: run?.preparedById ?? null, checkedById: run?.checkedById ?? null };
+  const people = { status: (run?.status as RunStatus | undefined) ?? null, preparedById: run?.preparedById ?? null, checkedById: run?.checkedById ?? null, approvedById: run?.approvedById ?? null };
   const out = {} as Record<RunStep, StepState>;
   for (const step of Object.keys(need) as RunStep[]) {
     const [power, msg] = need[step];
-    const holds = step === "sendBack" ? has(ctx, "pay") || has(ctx, "payroll") : has(ctx, power);
+    const holds = step === "sendBack" ? has(ctx, "pay") || has(ctx, "payroll") || has(ctx, "payApprove") : has(ctx, power);
     if (!holds) out[step] = { ok: false, why: msg };
     else {
       const why = runStepRefusal(people, step, ctx.user.id);
@@ -315,7 +316,7 @@ async function bankAccounts(ids: string[]): Promise<Map<string, { accountNumber:
     })
     .from(employees)
     .where(inArray(employees.id, ids));
-  return new Map(rows.map((r) => [r.id, { accountNumber: r.own || r.sheet || null, accountLast4: r.last4, ifsc: r.ifsc }]));
+  return new Map(rows.map((r) => [r.id, { accountNumber: openId(r.own) || openId(r.sheet) || null, accountLast4: r.last4, ifsc: r.ifsc }]));
 }
 
 /** Bank file readiness for a run's lines: who it carries and who it cannot. */

@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { eq, inArray, like } from "drizzle-orm";
 import { db } from "@/db";
+import { withAuditMaintenance } from "@/lib/audit-maintenance";
 import { appAccess, appSettings, auditLog, tallyCompanies, tallyLedgerRoles, tallyLedgers, tallySyncRuns, tallyVoucherLines, tallyVouchers, users } from "@/db/schema";
 import { confirmTallyLedgers, syncTallyFromAccounts } from "@/lib/actions/tally";
 import { setTestUser } from "@/lib/auth";
@@ -64,7 +65,7 @@ const wipe = async () => {
   for (const t of [tallyVoucherLines, tallyLedgerRoles, tallyCompanies, tallyVouchers, tallyLedgers]) await db.delete(t).where(inArray(t.company, [MAIN, OTHER]));
   await db.delete(tallySyncRuns);
   /* Counted below, so a second run on the same database must not see the first one's. */
-  await db.delete(auditLog).where(like(auditLog.entityId, "l:%"));
+  await withAuditMaintenance((tx) => tx.delete(auditLog).where(like(auditLog.entityId, "l:%")));
 };
 const setting = async (key: string, value: unknown, valueType: "text" | "boolean") => {
   await db.insert(appSettings).values({ key, value: storedSettingValue(value), valueType, category: "payments", label: key }).onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(value) } });

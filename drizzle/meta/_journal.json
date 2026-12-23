@@ -3067,6 +3067,41 @@
       "when": 1797400500000,
       "tag": "0445_two_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 439,
+      "version": "7",
+      "when": 1797400600000,
+      "tag": "0446_audit_log_append_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 440,
+      "version": "7",
+      "when": 1797400700000,
+      "tag": "0447_employee_hr_verification_gate",
+      "breakpoints": true
+    },
+    {
+      "idx": 441,
+      "version": "7",
+      "when": 1797400800000,
+      "tag": "0448_payroll_owner_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 442,
+      "version": "7",
+      "when": 1797400900000,
+      "tag": "0449_hrms_statutory_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 443,
+      "version": "7",
+      "when": 1797401000000,
+      "tag": "0450_hrms_salary_structures",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, gte, isNull, lt, ne } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
 import { employeeReporting, employees, hrmsAdvanceRequests, hrmsAssetAssignments, hrmsAssetStock, hrmsExpenses, hrmsHelp, hrmsLeaveRequests, hrmsSalaries, hrmsUserPowers, hrmsWorkdayClaims, hrmsAttendance, users } from "@/db/schema";
 import { holidayApplies } from "../engines/leave";
 import { addDaysISO } from "../time";
@@ -228,7 +229,7 @@ export async function myHr(employeeId: string): Promise<MyHr | null> {
     advanceOpen: moving ? { id: moving.id, reqNo: moving.reqNo, amountPaise: moving.amountPaise, months: moving.months, status: moving.status, appliedOn: moving.appliedOn } : null,
     documents: [
       { key: "aadhaar", label: "Aadhaar", status: e.aadhaarLast4 ? "checked" : "missing", detail: e.aadhaarLast4 ? `•••• ${e.aadhaarLast4}` : null },
-      { key: "pan", label: "PAN", status: e.panNumber ? "checked" : "missing", detail: e.panNumber ? `•••••${e.panNumber.slice(-4)}` : null },
+      { key: "pan", label: "PAN", status: e.panNumber ? "checked" : "missing", detail: e.panNumber ? `•••••${(openId(e.panNumber) ?? "").slice(-4)}` : null },
       { key: "bank", label: "Bank account", status: e.bankName && e.ifscCode && e.accountNumberLast4 ? "checked" : "missing", detail: e.bankName && e.accountNumberLast4 ? `${e.bankName} ••${e.accountNumberLast4}` : null },
       { key: "photo", label: "Photo", status: e.photoAttachmentId || e.photoPath ? "checked" : "missing", detail: null },
       { key: "address", label: "Address", status: e.address ? "checked" : "missing", detail: e.address },

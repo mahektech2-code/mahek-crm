@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, inArray, not, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openRaw, sealId, sealRaw } from "@/lib/hrms/id-seal";
 import { employees, sheetSyncRuns } from "@/db/schema";
 import { alignAccountNames, ensureEmployeeAccounts, placeByTitles, rememberSheetRenames } from "@/lib/services/person-identity-service";
 import { readTab, sheetsConfigured, type SheetTable } from "@/lib/sheets";
@@ -342,9 +343,9 @@ async function writeWindow(syncId: string, window: SheetTable, seen: Set<string>
         ifscCode: parsed.ifscCode,
         accountNumberLast4: parsed.accountNumberLast4,
         aadhaarLast4: parsed.aadhaarLast4,
-        panNumber: parsed.panNumber,
+        panNumber: sealId(parsed.panNumber),
         photoPath: parsed.photoPath,
-        raw: redactRaw(row.cells),
+        raw: sealRaw(redactRaw(row.cells)),
         rowHash: hash,
         sheetStatus: "present",
         lastSeenSyncId: syncId,
@@ -448,7 +449,7 @@ async function reparseStored(syncId: string): Promise<SyncCounts> {
     after = page[page.length - 1].id;
 
     for (const row of page) {
-      const parsed = parseEmployeeRow(row.raw);
+      const parsed = parseEmployeeRow(openRaw(row.raw));
       if (parsed.issues.length) withIssues++;
       updated++;
 
@@ -490,7 +491,7 @@ async function reparseStored(syncId: string): Promise<SyncCounts> {
           ifscCode: parsed.ifscCode,
           accountNumberLast4: parsed.accountNumberLast4,
           aadhaarLast4: parsed.aadhaarLast4,
-          panNumber: parsed.panNumber,
+          panNumber: sealId(parsed.panNumber),
           photoPath: parsed.photoPath,
           issues: parsed.issues,
           updatedAt: new Date(),

@@ -9,6 +9,7 @@ import { payDateOf, runStepRefusal, salaryBlock, type RunStatus, type RunStep } 
 import { monLabel, monthOf } from "../time";
 import { EXPENSE_PAID } from "../values";
 import { countsFor, payEmployees, payMany, payrollCfg, work } from "./pay";
+import { structuresFor } from "../services/salary-structure";
 import { extraDayPay } from "../services/attendance-register";
 import { membersOf, payrollSetup, reviewFlags, runBank, runChanges, runDefaults, runLines } from "../services/payroll-runs";
 
@@ -32,15 +33,32 @@ async function runById(id: string): Promise<HrmsPayrollRun | undefined> {
 
 /** The powers a step needs, then who may take it: refused before anything is read twice. */
 function stepRefusal(ctx: HrmsContext, run: HrmsPayrollRun | null, step: RunStep) {
+  /* Calculating is the payroll clerks' and HR's; checking and paying are accounts'; approving and reopening are the Owner's (admin and the CEO). */
   const holds =
-    step === "check" || step === "pay" ? has(ctx, "pay") : step === "sendBack" ? has(ctx, "pay") || has(ctx, "payroll") : has(ctx, "payroll");
+    step === "check" || step === "pay"
+      ? has(ctx, "pay")
+      : step === "approve" || step === "reopen"
+        ? has(ctx, "payApprove")
+        : step === "sendBack"
+          ? has(ctx, "pay") || has(ctx, "payroll") || has(ctx, "payApprove")
+          : has(ctx, "payroll");
   if (!holds)
     return err(
-      step === "check" || step === "pay" ? "Needs the “Pay salaries” power" : step === "sendBack" ? "Needs the “Pay salaries” or “Prepare and approve salaries” power" : "Needs the “Prepare and approve salaries” power",
+      step === "check" || step === "pay"
+        ? "Needs the “Pay salaries” power"
+        : step === "approve" || step === "reopen"
+          ? "Approving payroll is the Owner’s step: it needs the “Approve payroll” power"
+          : step === "sendBack"
+            ? "Needs the “Pay salaries”, “Prepare salaries” or “Approve payroll” power"
+            : "Needs the “Prepare salaries” power",
       "not_permitted",
     );
-  const why = runStepRefusal({ status: (run?.status as RunStatus | undefined) ?? null, preparedById: run?.preparedById ?? null, checkedById: run?.checkedById ?? null }, step, ctx.user.id);
-  return why ? err(why, step === "check" || step === "approve" || step === "sendBack" ? "not_permitted" : undefined) : null;
+  const why = runStepRefusal(
+    { status: (run?.status as RunStatus | undefined) ?? null, preparedById: run?.preparedById ?? null, checkedById: run?.checkedById ?? null, approvedById: run?.approvedById ?? null },
+    step,
+    ctx.user.id,
+  );
+  return why ? err(why, step === "check" || step === "approve" || step === "sendBack" || step === "pay" ? "not_permitted" : undefined) : null;
 }
 
 const stamp = () => new Date();
@@ -72,11 +90,12 @@ async function calculate(ctx: HrmsContext, key: string) {
   const [emps, current, cfg, defaults, extra] = await Promise.all([
     payEmployees(ids),
     ids.length ? db.select().from(hrmsSalaries).where(and(eq(hrmsSalaries.month, month), inArray(hrmsSalaries.employeeId, ids))) : Promise.resolve([]),
-    payrollCfg(),
+    payrollCfg(month),
     runDefaults(ids, month, existing?.id),
     extraDayPay(ids, month),
   ]);
   const counts = await countsFor(members.map((m) => ({ employeeId: m.id, office: m.office, month })));
+  const structures = await structuresFor(ids, month);
   const salaryOf = new Map(current.map((s) => [s.employeeId, s]));
 
   const held: HrmsPayrollRun["held"] = [];
@@ -92,12 +111,16 @@ async function calculate(ctx: HrmsContext, key: string) {
       held.push({ employeeId: m.id, name: m.name, why: "No salary is set on the employee record" });
       continue;
     }
+    if (e.needsVerification) {
+      held.push({ employeeId: m.id, name: m.name, why: "HR has not verified this employee record yet" });
+      continue;
+    }
     const outstanding = defaults.outstanding.get(m.id) ?? 0;
     /* Days off worked decided as extra-day pay on the register are paid; a maker's own higher figure stands. */
     const compDays = Math.max(sal?.compDays ?? 0, extra.get(m.id) ?? 0);
     const incentivePaise = sal?.incentivePaise ?? 0;
     const advanceDeductionPaise = Math.min(outstanding, defaults.emi.get(m.id) ?? 0);
-    const figures = work(e, month, counts.get(`${m.id}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg);
+    const figures = work(e, month, counts.get(`${m.id}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg, structures.get(m.id) ?? null);
     const block = salaryBlock(figures);
     if (block) {
       held.push({ employeeId: m.id, name: m.name, why: block });

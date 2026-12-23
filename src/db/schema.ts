@@ -5930,6 +5930,8 @@ export const employees = pgTable(
     yearlyMaximumLeave: integer("yearly_maximum_leave"),
 
     pfEsicApplicable: boolean("pf_esic_applicable"),
+    /* A record signed up in HRMS is not paid until HR has verified it (HRMS PRD §3, AC1). False on every row that existed before this, so no one already paid is held. */
+    needsHrVerification: boolean("needs_hr_verification").notNull().default(false),
     uanNo: text("uan_no"),
     esicNo: text("esic_no"),
 
@@ -22020,6 +22022,78 @@ export const hrmsPolicyAcks = pgTable(
  * THE EMPLOYEE RECORD (Dec 2026, the canvas's record page, `/hrms/employee/<id>`).
  * What HR checks about one person, and the trail of who looked at what.
  * ========================================================================= */
+
+/**
+ * AN EMPLOYEE'S SALARY STRUCTURE, EFFECTIVE-DATED (HRMS PRD §3.4, §8): the
+ * Basic part of their fixed monthly gross and whether PF and ESIC each apply,
+ * set by the admin. A month is worked on the latest revision whose date is on
+ * or before its first day; none means the employee record's own flag and the
+ * old rule, so nothing moved when this was added. Rows are history: never
+ * edited, never deleted.
+ */
+export const hrmsSalaryStructures = pgTable(
+  "hrms_salary_structures",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    effectiveFrom: date("effective_from").notNull(),
+    /** The Basic of the monthly gross, in paise; null = not set (the old rule). */
+    basicPaise: bigint("basic_paise", { mode: "number" }),
+    /** null = follow the employee record's PF/ESIC flag. */
+    pfApplicable: boolean("pf_applicable"),
+    esicApplicable: boolean("esic_applicable"),
+    reason: text("reason").notNull(),
+    setById: text("set_by_id").notNull(),
+    setByName: text("set_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_salary_structures_emp_date_key").on(t.employeeId, t.effectiveFrom),
+    check("hrms_salary_structures_basic", sql`${t.basicPaise} is null or ${t.basicPaise} >= 0`),
+  ],
+);
+export type HrmsSalaryStructure = typeof hrmsSalaryStructures.$inferSelect;
+
+/**
+ * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the
+ * February divisor, changed by Admin draft → HR review → Owner approval and
+ * effective from the first of a month. A month is worked on the latest
+ * approved version in force on its first day; until the first one, the stored
+ * settings are the baseline. Rows are never edited once decided.
+ */
+export const hrmsStatutoryVersions = pgTable(
+  "hrms_statutory_versions",
+  {
+    id: text("id").primaryKey(),
+    /** `STAT-0001` — the series. */
+    versionNo: text("version_no").notNull(),
+    effectiveFrom: date("effective_from").notNull(),
+    /** What the version carries, in paise and percent (`StatutoryValues`). */
+    values: jsonb("values").$type<Record<string, unknown>>().notNull(),
+    /** Why the rates change: the law, the notification, the date. */
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("draft"),
+    draftedById: text("drafted_by_id").notNull(),
+    draftedByName: text("drafted_by_name").notNull(),
+    reviewedById: text("reviewed_by_id"),
+    reviewedByName: text("reviewed_by_name"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    history: jsonb("history").$type<{ at: string; by: string; act: string; note: string }[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_statutory_versions_no_key").on(t.versionNo),
+    index("hrms_statutory_versions_effective_idx").on(t.status, t.effectiveFrom),
+    check("hrms_statutory_versions_status", sql`${t.status} in ('draft','in_review','awaiting_owner','approved','rejected','withdrawn')`),
+  ],
+);
+export type HrmsStatutoryVersion = typeof hrmsStatutoryVersions.$inferSelect;
 
 /**
  * HR's tick on one part of a record. A part is verified while what it holds

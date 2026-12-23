@@ -169,6 +169,18 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "register.actions.lock": "HR or payroll locks a finished month once nothing is left to settle; nothing in it changes after",
   "register.actions.unlock": "An HRMS administrator reopens a locked month, with the reason kept",
   "register.actions.decideOffDay": "A manager or HR decides a day off somebody worked: comp-off, extra-day pay, or neither",
+  /* Statutory rates by version (Dec 2026): Admin drafts, HR reviews, the Owner approves, from the first of a month no approved payroll has reached. */
+  "statutory.forms.new": "An Admin drafts a change to PF, ESIC, professional tax or the February divisor, with the reason and the month it starts",
+  "statutory.forms.edit": "The drafter changes their own draft before it goes to HR",
+  "statutory.formLoaders.edit": "The edit form opens with the draft's own values, only for its drafter while it is a draft",
+  "statutory.actions.submit": "The drafter sends a draft to HR for review",
+  "statutory.actions.withdraw": "The drafter withdraws a draft, or one still with HR, with the reason",
+  "statutory.actions.review": "HR reviews a change against the notification and sends it to the Owner (never the drafter)",
+  "statutory.actions.sendBack": "HR or the Owner sends a change back to its drafter with what to fix",
+  "statutory.actions.approve": "The Owner approves a reviewed change (neither its drafter nor its reviewer); payroll from its date is worked on it",
+  "salaryStructure.forms.edit": "An Admin sets a person's Basic and whether PF and ESIC apply, from the first of a month, with the reason; each is kept as history",
+  "salaryStructure.formLoaders.edit": "The structure form opens with what is in force today, only for an Admin",
+  "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 
 /**

@@ -29,6 +29,7 @@ import {
 } from "../server";
 import { allPeople, byId, isActive, offices, refList, visibleIds, type Person } from "../services/people";
 import { bindHrmsFiles } from "../attachments";
+import { openId, sealId } from "../id-seal";
 import { fdShort, tmin, WEEKDAYS, workingAge } from "../time";
 import { hrmsLink } from "../registry";
 import { availability, dutyDuration, officeDuration } from "../calcs/people";
@@ -227,7 +228,7 @@ function employeeRow(ctx: HrmsContext, e: Employee, counts: Record<string, numbe
     if (sales) add("Conveyance", e.conveyancePaise != null ? inr(e.conveyancePaise) : "");
     add("Other salary", e.otherSalaryPaise != null ? inr(e.otherSalaryPaise) : "");
     add("Bank", e.bankName);
-    add("Account", seesFullAccount(ctx, e) && e.accountNumber ? e.accountNumber : masked(e.accountNumberLast4));
+    add("Account", seesFullAccount(ctx, e) && e.accountNumber ? (openId(e.accountNumber) ?? masked(e.accountNumberLast4)) : masked(e.accountNumberLast4));
     add("IFSC", e.ifscCode);
   } else hidden += sales ? 6 : 5;
   add("PF / ESIC", yn(e.pfEsicApplicable));
@@ -235,7 +236,7 @@ function employeeRow(ctx: HrmsContext, e: Employee, counts: Record<string, numbe
     add("UAN", e.uanNo);
     add("ESIC number", e.esicNo);
   }
-  add("Aadhaar", has(ctx, "aadhaar") && e.aadhaarNumber ? spaced(e.aadhaarNumber) : masked(e.aadhaarLast4), true);
+  add("Aadhaar", has(ctx, "aadhaar") && e.aadhaarNumber ? spaced(openId(e.aadhaarNumber) ?? "") || masked(e.aadhaarLast4) : masked(e.aadhaarLast4), true);
   if (sales) {
     add("Sales area", e.areaAllocated);
     add("Target visits (month)", e.targetVisits?.toString());
@@ -440,12 +441,12 @@ async function employeeForm(ctx: HrmsContext, mode: EmpFormMode, e?: Employee): 
         conveyance: rupeesField(e.conveyancePaise),
         otherSalary: rupeesField(e.otherSalaryPaise),
         bank: e.bankName ?? "",
-        account: fullAccount ? (e.accountNumber ?? "") : "",
+        account: fullAccount ? (openId(e.accountNumber) ?? "") : "",
         ifsc: e.ifscCode ?? "",
         pf: e.pfEsicApplicable == null ? "" : e.pfEsicApplicable ? "Yes" : "No",
         uan: e.uanNo ?? "",
         esic: e.esicNo ?? "",
-        aadhaar: has(ctx, "aadhaar") ? (e.aadhaarNumber ?? "") : "",
+        aadhaar: has(ctx, "aadhaar") ? (openId(e.aadhaarNumber) ?? "") : "",
         aadhaarShown: masked(e.aadhaarLast4),
         area: e.areaAllocated ?? "",
         tVisits: e.targetVisits?.toString() ?? "",
@@ -572,7 +573,7 @@ async function readEmployee(
   if (!e && !account) return bad("account", "Required");
   if (account) {
     if (account.length < 6 || account.length > 20 || account !== String(h.account).trim()) return bad("account", "An account number is 6 to 20 digits, with no spaces or other characters");
-    cols.accountNumber = account;
+    cols.accountNumber = sealId(account);
     cols.accountNumberLast4 = account.slice(-4);
   }
 
@@ -581,7 +582,7 @@ async function readEmployee(
     const a = String(h.aadhaar ?? "").replace(/\s/g, "");
     if (a || !e) {
       if (!/^\d{12}$/.test(a)) return bad("aadhaar", "An Aadhaar number has 12 digits");
-      cols.aadhaarNumber = a;
+      cols.aadhaarNumber = sealId(a);
       cols.aadhaarLast4 = a.slice(-4);
     }
   }
@@ -790,6 +791,7 @@ const employeesScreen: HrmsScreenModule = {
           status: "active",
           statusRaw: "Active",
           source: "hrms",
+          needsHrVerification: true,
           rowNumber: 0,
           raw: {},
           rowHash: "hrms",

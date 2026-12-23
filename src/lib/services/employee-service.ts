@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
 import { employees, sheetSyncRuns, type SheetRowIssue } from "@/db/schema";
 import {
   EMPLOYEE_SOURCE,
@@ -208,7 +209,7 @@ export async function employeeMaster(): Promise<EmployeeMaster> {
     ifscCode: r.ifscCode,
     accountNumberLast4: r.accountNumberLast4,
     aadhaarLast4: r.aadhaarLast4,
-    panNumber: r.panNumber,
+    panNumber: openId(r.panNumber),
     // The path into the sheet's own images folder is not something this app
     // can serve, so the screen says whether HR has attached one and no more.
     hasPhoto: Boolean(r.photoPath),

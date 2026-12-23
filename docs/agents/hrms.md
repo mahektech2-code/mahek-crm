@@ -237,11 +237,82 @@ plaintext credentials to a different system, MahekOne has no use for it, and
 the raw snapshot is stored with it redacted. The hash is still taken over the
 sheet's own cells, so a changed password still reads as a changed row.
 
-**A bank account and an Aadhaar number are stored as four digits.** Enough to
+**APPROVING PAYROLL IS THE OWNER'S STEP, and `payroll` no longer does it.** The
+`payroll` power both prepared and approved, so any clerk holding it could approve
+a run. It prepares only now (calculating, preparing a salary). `payApprove`
+("Approve payroll") approves or reopens a run or a salary made on its own;
+administrators hold it without a row and the CEO is granted it (`0448`). Checking
+and paying stay accounts' (`pay`), and the three steps stay three people
+(`runStepRefusal`) with one more rule: **whoever approved a run, or a salary, never
+pays it** — even holding both powers. On the Access dialog it is `all(d("hrms.payroll"))`,
+Delete on Payroll with the Everyone position, so it can never travel with the
+clerks' Edit or Delete. Advances and exit settlements still read `payroll` for
+their management step.
+
+**STATUTORY RATES CHANGE BY A VERSION, NOT BY AN EDIT.** PF, ESIC, the PT slabs
+and the February divisor were settings anybody with settings access saved, applied
+to every calculation from that moment — a recalculated past month included. They
+now go Admin draft → HR review → Owner approval (`hrms_statutory_versions`,
+Pay → Statutory rates), three different people (`statutoryStepRefusal`), from the
+first of a month **after** the latest month an approved or paid payroll has reached
+(`effectiveFromRefusal`) — so a change can never reach back into money already
+approved. `payrollCfg(month)` works a month on the latest APPROVED version in force
+on its first day (`ratesFor`); with none approved the stored settings are the
+baseline, which is every deployment today, so adding this moved no figure. The
+eight keys (`STATUTORY_KEYS`) are refused by `updateSetting(s)` with a sentence
+naming the screen: the old way in is closed, not left beside the new one. The late
+bands, cycles and the rest of `hrms.payroll.*` are still ordinary settings.
+
+**AN EMPLOYEE'S BASIC AND THEIR PF AND ESIC ARE THE ADMIN'S, FROM A MONTH.** The
+whole fixed gross was "basic" and PF was hardcoded as 12% of half of it, with ESIC
+only ever computed for somebody PF applied to — one flag standing for two laws.
+`hrms_salary_structures` (Pay → Salary structure, the Admin's) holds, per person
+and from the first of a month, the Basic of their fixed gross and whether PF and
+ESIC each apply. PF is worked on that Basic, pro-rated by the days paid, still
+capped (`pfCapPaise`); ESIC is decided on its own and still only under the gross
+ceiling. A month is worked on the latest revision on or before its first day
+(`structuresFor`), and a revision never starts on or before a month already
+approved for that person (`lockedThroughFor`). **Nothing set means nothing moved:**
+no Basic keeps PF on half of the pay, and no PF/ESIC answer follows the employee
+record's `pf_esic_applicable` — so adding this changed no salary. A revision is a
+row with its reason and who set it, never an edit.
+
+**`audit_log` IS APPEND-ONLY, AND A DELIBERATE RESET SAYS SO.** The database refuses an
+UPDATE or DELETE on it (`0446`), like `hire_audit` and the locker's. The three things that
+legitimately remove rows — the demo seed's wipe, `scripts/tally-receipts-revert.ts` and a
+test's cleanup — do it inside `withAuditMaintenance` (`lib/audit-maintenance.ts`), which
+sets a transaction-local flag the trigger reads and nothing leaves open afterwards. It is
+not a wall — anybody who can run SQL as the app can set it, as they could drop the trigger
+— it stops the log being altered by accident or by code never meant to touch it. Never call
+it from a request handler. The first version of the trigger had no flag and broke exactly
+those three, which only CI caught: search the TESTS and the seed, not only `src/`, before
+making a table append-only.
+
+**A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
-screen. The full values stay in the row's `raw` snapshot, which no list query
-and no screen selects — a leak of this kind is never a breach, it is an
-ordinary query that selected everything.
+screen. A leak of this kind is never a breach, it is an ordinary query that
+selected everything.
+
+**AND THE FULL NUMBERS ARE ENCRYPTED AT REST.** Aadhaar, PAN and account numbers
+were plain text in `employees.aadhaar_number`, `pan_number` and
+`account_number`, and again in the sheet's `raw` snapshot, so a database dump or
+backup read every one. They are sealed now (`lib/hrms/id-seal.ts`) with the Hire
+vault's own cipher and key (`hire/services/vault-cipher.ts`), stored as
+`enc:v1:…`. Every write seals — the sign-up and edit forms and the HR sheet sync
+(`sealId`, and `sealRaw` for the identity cells of `raw`). Every read that needs
+the number opens it (`openId`, `openRaw`): the logged reveal, the bank file, the
+pay and record screens, and the sync's own reparse, which would otherwise parse
+ciphertext into wrong last-four digits.
+
+**Read is tolerant and write is not.** `openId` passes a value that is not
+sealed straight through, so deploying this moved no figure and broke no bank
+file; `npm run jobs -- hrms-seal-ids --dry-run` then `hrms-seal-ids` converts
+what is already stored, prints counts and never a number, and a second pass
+writes nothing. Never hash or compare a sealed value — its IV is random — open
+it first, as `partValues` does for HR's verification tick. Rotating the app
+signing secret needs these re-sealed in the same breath, exactly as the Hire
+vault does. Production refuses to store a number where no signing secret exists;
+development stores it unsealed and says so once.
 
 **A date that can be read two ways says so rather than being guessed at.**
 The tab mixes `1-Nov-2024`, Google's month-first rendering of real dates, and

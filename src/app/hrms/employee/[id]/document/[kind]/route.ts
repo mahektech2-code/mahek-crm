@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments } from "@/db/schema";
 import { has, hrmsContext } from "@/lib/hrms/access";
+import { hrmsAudit } from "@/lib/hrms/server";
 import { documentFor } from "@/lib/hrms/services/employee-record-ops";
 import { fileStorage } from "@/lib/storage";
 
@@ -24,6 +25,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const [row] = await db.select().from(attachments).where(eq(attachments.id, doc.attachmentId));
   if (!row || row.parentType !== "hrms_employee_document" || row.parentId !== doc.id) return notFound();
   if (row.status === "removed") return new NextResponse("This file has been deleted", { status: 410 });
+  /* An identity document is opened by a named person for a stated record, and that is written down — before the bytes leave (HRMS PRD acceptance 12). */
+  await hrmsAudit(ctx, "hrms.document.open", "employees", id, null, { kind, attachmentId: row.id });
   try {
     const bytes = await fileStorage.read(row.storedRef);
     return new NextResponse(bytes, {

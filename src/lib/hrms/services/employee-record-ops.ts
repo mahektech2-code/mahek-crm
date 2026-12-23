@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
+import { openId, openRaw } from "@/lib/hrms/id-seal";
 import {
   attachments,
   employees,
@@ -75,10 +76,10 @@ export async function revealId(ctx: HrmsContext, employeeId: string, field: stri
   if (!e) return err("That employee no longer exists.", "not_found");
   let value = "";
   if (field === "aadhaar") {
-    const d = digits(e.aadhaarNumber) || digits(rawCell(e.raw, "adhar_number"));
+    const d = digits(openId(e.aadhaarNumber)) || digits(rawCell(openRaw(e.raw), "adhar_number"));
     value = d.length === 12 ? d.replace(/(\d{4})(?=\d)/g, "$1 ") : "";
-  } else if (field === "pan") value = (e.panNumber ?? "").toUpperCase();
-  else value = digits(e.accountNumber) || digits(rawCell(e.raw, "account_number"));
+  } else if (field === "pan") value = (openId(e.panNumber) ?? "").toUpperCase();
+  else value = digits(openId(e.accountNumber)) || digits(rawCell(openRaw(e.raw), "account_number"));
   if (!value) return err("Only the last digits are on file for this number — there is nothing more to reveal.", "not_found");
   await db.insert(hrmsIdReveals).values({ id: hrmsId("hidr"), employeeId, field, reason: reason.trim(), revealedById: ctx.user.id });
   await hrmsAudit(ctx, "hrms.record.reveal", "employees", employeeId, null, { field, reason: reason.trim() });
@@ -108,7 +109,25 @@ export async function verifyPart(ctx: HrmsContext, employeeId: string, part: str
   if (p === "bank" && !(e.bankName && e.accountNumberLast4)) return err("There is no bank account to verify.", "rule_violation");
   await upsertVerification(ctx, employeeId, p, hashValues(partValues(p, e, family)));
   await hrmsAudit(ctx, "hrms.record.verify", "employees", employeeId, null, { part: p, label: PART_LABEL[p] });
+  await releaseForPayroll(ctx, e);
   return okVoid(`${PART_LABEL[p]} verified`);
+}
+
+/**
+ * A record signed up in HRMS is held out of payroll until HR has verified every
+ * part of it that holds data (HRMS PRD acceptance 1). Verifying the last one
+ * lifts the hold; the lift is audited.
+ */
+async function releaseForPayroll(ctx: HrmsContext, e: NonNullable<Awaited<ReturnType<typeof employeeOf>>>) {
+  if (!e.needsHrVerification) return;
+  const done = new Set((await db.select({ part: hrmsRecordVerifications.part }).from(hrmsRecordVerifications).where(eq(hrmsRecordVerifications.employeeId, e.id))).map((r) => r.part));
+  const owed: RecordPart[] = ["personal"];
+  if (e.address) owed.push("address_current");
+  if (e.permanentAddress) owed.push("address_permanent");
+  if (e.bankName && e.accountNumberLast4) owed.push("bank");
+  if (owed.some((x) => !done.has(x))) return;
+  await db.update(employees).set({ needsHrVerification: false }).where(eq(employees.id, e.id));
+  await hrmsAudit(ctx, "hrms.record.releasedForPayroll", "employees", e.id, { needsHrVerification: true }, { needsHrVerification: false });
 }
 
 async function upsertVerification(ctx: HrmsContext, employeeId: string, part: RecordPart, hash: string) {
