@@ -482,20 +482,27 @@ describe("the delivery record on the customer's page", () => {
     await deliver(d, ago(2));
     assert.ok((await page(d.token)).delivery);
     /* The same order number carries a second line that has not left. */
-    await db.execute(sql`insert into erp_orders select (jsonb_populate_record(o, jsonb_build_object('id', ${id("eord")}::text, 'status', 'Pending'))).* from erp_orders o where o.order_no = ${d.no} limit 1`);
+    await db.execute(sql`insert into erp_orders select (jsonb_populate_record(o, jsonb_build_object('id', ${id("eord")}::text, 'status', 'Under Process'))).* from erp_orders o where o.order_no = ${d.no} limit 1`);
     const p = await page(d.token);
     assert.equal(p.delivery, null);
     assert.equal(p.entries.some((e) => e.type === "received"), false);
   });
 
-  test("the update form cannot close a shipment, so it cannot lose the day", async () => {
+  test("the update form closes a shipment only with the day the goods arrived", async () => {
     const d = await onTheRoad();
     const values = { lr: "LR-X", stage: "Close - Received to Party", reminder: "", note: "" };
-    assert.match(msg(await mod("transport").actions!.update(d.ctx, d.tr.id, values)), /Mark delivered/);
-    const [t] = await db.select().from(erpTransports).where(eq(erpTransports.id, d.tr.id));
-    assert.notEqual(t.materialStage, "Close - Received to Party");
-    /* Once closed properly, its note can still be edited. */
-    await deliver(d, ago(1));
-    assert.equal(msg(await mod("transport").actions!.update(d.ctx, d.tr.id, { ...values, note: "signed copy filed" })), "ok");
+    const update = (v: Record<string, string>) => mod("transport").actions!.update(d.ctx, d.tr.id, v);
+    assert.equal(msg(await update(values)), "Pick the day the party received it");
+    assert.equal(msg(await update({ ...values, deliveredOn: addDays(TODAY, 1) })), "Delivery cannot be in the future");
+    assert.match(msg(await update({ ...values, deliveredOn: ago(12) })), /cannot arrive before/);
+    const row = async () => (await db.select().from(erpTransports).where(eq(erpTransports.id, d.tr.id)))[0];
+    assert.notEqual((await row()).materialStage, "Close - Received to Party");
+    assert.equal(msg(await update({ ...values, deliveredOn: ago(2) })), "ok");
+    assert.equal((await row()).deliveredOn, ago(2));
+    await T.syncOrderTracking([d.no]);
+    assert.deepEqual((await page(d.token)).delivery, { receivedOn: ago(10), deliveredOn: ago(2), days: 8 });
+    /* Once closed, its note can still be edited, and the day stays. */
+    assert.equal(msg(await update({ ...values, note: "signed copy filed" })), "ok");
+    assert.equal((await row()).deliveredOn, ago(2));
   });
 });

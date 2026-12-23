@@ -166,5 +166,6 @@ the factory would make the count a claim about half an order. **The delivery
 day is `erp_transports.delivered_on`, never a time somebody typed it in**: the
 Delivered row carries that day alone, a split order takes its LATEST shipment's
 (not the one raised last), and where any shipment has none the page says "Date
-not recorded" and counts nothing. "Update consignment" cannot move a shipment
-to closed, because it asks for no day; Mark delivered does.
+not recorded" and counts nothing. "Update consignment" still closes a shipment —
+it is the only door for a typed LR number with no LR file attached, which Mark
+delivered refuses — but only with the day the party received it.
