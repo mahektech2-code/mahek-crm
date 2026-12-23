@@ -186,7 +186,7 @@ function transportList(scope: TransportScope, key: string = scope): ScreenModule
                   submit: "Save",
                   fields: [
                     { k: "lr", l: "Despatch LR no", t: "text" },
-                    { k: "stage", l: "Material stage", t: "select", req: true, opts: MATERIAL_STAGES },
+                    { k: "stage", l: "Material stage", t: "select", req: true, opts: t.materialStage === CLOSED ? MATERIAL_STAGES : MATERIAL_STAGES.filter((s) => s !== CLOSED) },
                     { k: "reminder", l: "Reminder call", t: "date" },
                     { k: "note", l: "Note", t: "area", mic: true },
                   ],
@@ -215,6 +215,8 @@ function transportList(scope: TransportScope, key: string = scope): ScreenModule
         const track = onTheRoad({ lrNo: lr, materialStage: stage }) ? "Track" : "Don't Track";
         const [before] = await db.select().from(erpTransports).where(eq(erpTransports.id, id));
         if (!before) return err("That bill is not in transport follow-up.", "not_found");
+        /* Closing records the day the goods arrived, which this form does not ask for. */
+        if (stage === CLOSED && before.materialStage !== CLOSED) return fieldErr("stage", "Use “Mark delivered” to close this — it records the day the party received it");
         const after = { lrNo: lr, trackStatus: track, materialStage: stage, reminderDate: text(values.reminder), note: text(values.note), updatedAt: new Date(), updatedById: ctx.user.id };
         await db.update(erpTransports).set(after).where(eq(erpTransports.id, id));
         await erpAudit(ctx, "erp.transport.update", "erp_transport", id, before, after);

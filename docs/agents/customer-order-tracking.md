@@ -157,3 +157,14 @@ customer's journey never waits on pickup or names it unreported, and once pickup
 happens out-for-delivery is not waited on either. "Dispatched from godown" is not
 a stage — it saves In Transit plus the godown, and a corrected godown replaces
 the old start on the route rather than adding a second.
+
+**A DELIVERED ORDER SAYS HOW LONG IT TOOK.** Above the status card: order
+received (`erp_orders.order_date`), delivered, and the CALENDAR days between
+(15th to 22nd is 7), with an "Order Received" row opening the timeline. Only
+where every live line has left and every shipment is closed — a line still at
+the factory would make the count a claim about half an order. **The delivery
+day is `erp_transports.delivered_on`, never a time somebody typed it in**: the
+Delivered row carries that day alone, a split order takes its LATEST shipment's
+(not the one raised last), and where any shipment has none the page says "Date
+not recorded" and counts nothing. "Update consignment" cannot move a shipment
+to closed, because it asks for no day; Mark delivered does.
