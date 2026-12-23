@@ -22114,6 +22114,77 @@ export const hrmsExitDisputes = pgTable(
 export type HrmsExitDispute = typeof hrmsExitDisputes.$inferSelect;
 
 /**
+ * A DIWALI BONUS CYCLE (HRMS PRD §9): the company's discretionary annual
+ * scheme for one festival year. HR builds the list and management selects who
+ * is in it; the Owner approves it and accounts pays it, three different
+ * people. Statutory bonus is NOT here — the PRD keeps its ledger lines
+ * separate and it is not built — so an award is `kind = 'diwali'`.
+ */
+export const hrmsBonusCycles = pgTable(
+  "hrms_bonus_cycles",
+  {
+    id: text("id").primaryKey(),
+    /** `BON-0001`. */
+    cycleNo: text("cycle_no").notNull(),
+    year: integer("year").notNull(),
+    diwaliDate: date("diwali_date").notNull(),
+    /** draft · awaiting_owner · approved · paid. */
+    status: text("status").notNull().default("draft"),
+    preparedById: text("prepared_by_id").notNull(),
+    preparedByName: text("prepared_by_name").notNull(),
+    approvedById: text("approved_by_id"),
+    approvedByName: text("approved_by_name"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidById: text("paid_by_id"),
+    paidByName: text("paid_by_name"),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    history: jsonb("history").$type<{ at: string; by: string; act: string; note: string }[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_bonus_cycles_no_key").on(t.cycleNo),
+    uniqueIndex("hrms_bonus_cycles_year_key").on(t.year),
+    check("hrms_bonus_cycles_status", sql`${t.status} in ('draft','awaiting_owner','approved','paid')`),
+  ],
+);
+export type HrmsBonusCycle = typeof hrmsBonusCycles.$inferSelect;
+
+/** One person's line in a bonus cycle: what the formula gives, whether management selected them, and a factor override with its reason. */
+export const hrmsBonusAwards = pgTable(
+  "hrms_bonus_awards",
+  {
+    id: text("id").primaryKey(),
+    cycleId: text("cycle_id")
+      .notNull()
+      .references(() => hrmsBonusCycles.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    /** Only 'diwali' today; a statutory kind would be its own ledger line, never mixed in. */
+    kind: text("kind").notNull().default("diwali"),
+    selected: boolean("selected").notNull().default(false),
+    serviceMonths: integer("service_months").notNull(),
+    /** One month's fixed gross, in paise, as it stood when the list was built. */
+    salaryPaise: bigint("salary_paise", { mode: "number" }).notNull(),
+    sharePct: numeric("share_pct", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    /** What attendance gave, and what HR set instead with its reason. */
+    factorPct: numeric("factor_pct", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    factorOverridePct: numeric("factor_override_pct", { precision: 5, scale: 1, mode: "number" }),
+    overrideReason: text("override_reason"),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_bonus_awards_cycle_emp_key").on(t.cycleId, t.employeeId),
+    check("hrms_bonus_awards_kind", sql`${t.kind} = 'diwali'`),
+    check("hrms_bonus_awards_override", sql`${t.factorOverridePct} is null or (${t.factorOverridePct} >= 0 and ${t.factorOverridePct} <= 100)`),
+  ],
+);
+export type HrmsBonusAward = typeof hrmsBonusAwards.$inferSelect;
+
+/**
  * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the
  * February divisor, changed by Admin draft → HR review → Owner approval and
  * effective from the first of a month. A month is worked on the latest

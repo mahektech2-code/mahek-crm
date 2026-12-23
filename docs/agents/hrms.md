@@ -313,6 +313,22 @@ ERP cash) marked as not deducted, say they have seen it — recorded against a h
 figures, so it lapses when HR changes one — and may ask HR a question, one open at a time,
 which HR answers in writing (`Exit questions`). Seeing is not agreeing, and the page says so.
 
+**THE DIWALI BONUS IS THE DISCRETIONARY ONE, AND ONLY THAT.** `hrms_bonus_cycles` and
+`hrms_bonus_awards` (Pay → Diwali bonus, Bonus list) hold the company's annual scheme (PRD §9):
+HR opens a cycle for a festival year and the system lists everyone it can include on Diwali's
+date — not sales staff, not somebody leaving before Diwali, at least a month's service
+(`engines/bonus.ts`'s `eligibility`) — and **management selects**: nobody is on the list by
+default. The amount is one month's fixed gross × service share (months over twelve: 12 → 100%,
+6 → 50%, 3 → 25%) × an attendance factor. **The factor is attendance, never the performance
+score:** paid days over the days there were, over the months of service in the window, as
+payroll counted them (`countsFor`) — not `staffMonth`, whose punctuality part is built on the
+late mark that is switched off. HR may set a factor with a written reason. The list is HR's
+until it is sent for approval, then fixed; the Owner approves (never whoever prepared it), and
+accounts pays with one reference (never whoever approved it). **Statutory bonus is not here**:
+the PRD keeps its ledger lines separate because law, not the company, decides who is owed it,
+so it is not built, and a `check (kind = 'diwali')` stops one being filed here by mistake. A
+bonus is paid by its own reference, not through a payroll run yet.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

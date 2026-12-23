@@ -196,6 +196,9 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("statutory", "Statutory rates", "PF, ESIC, professional tax and the February divisor. An Admin drafts a change, HR reviews it, the Owner approves it.", "list", hr("hr", "payApprove")),
           /* The admin decides each person's Basic and whether PF and ESIC apply, from a month (`screens/salary-structure.ts`). */
           t("salaryStructure", "Salary structure", "Each person's Basic, and whether PF and ESIC apply — set by the Admin from the first of a month.", "list", hr("admin")),
+          /* The company's discretionary Diwali bonus: HR builds, management selects, the Owner approves, accounts pays (`screens/bonus.ts`). */
+          t("bonusCycles", "Diwali bonus", "The discretionary scheme, one cycle a year: build the list, select who gets it, approve, pay.", "list", hr("hr", "payApprove", "pay")),
+          t("bonusAwards", "Bonus list", "Who is on a Diwali bonus list, what the formula gives each and who management selected.", "list", hr("hr", "payApprove", "pay")),
           t("expenses", "Expenses", "Claims and payments, with the month’s balance."),
           /* The canvas's advances desk: the requests queue, the cap calculator,
              each person's ledger and EMI. The three desks' own, never an employee's. */

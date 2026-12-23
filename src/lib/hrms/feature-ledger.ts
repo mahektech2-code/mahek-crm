@@ -183,6 +183,18 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "resignations.actions.accept": "HR accepts an employee's resignation, setting the real last day and notice, which opens their exit",
   "resignations.actions.decline": "HR declines a resignation with the reason the person reads",
   "exitQuestions.actions.answer": "HR answers a leaver's question about their statement in writing",
+  /* The discretionary Diwali bonus (Dec 2026): HR builds and management selects, the Owner approves, accounts pays. */
+  "bonusCycles.forms.new": "HR opens a Diwali bonus for a festival year, listing everyone the scheme can include on Diwali's date",
+  "bonusCycles.actions.recalculate": "HR works a draft list out again from today's attendance; selections and overrides stay",
+  "bonusCycles.actions.submit": "HR sends the selected list for approval; it is fixed once it is with the Owner",
+  "bonusCycles.actions.approve": "The Owner approves a bonus cycle (never whoever prepared it)",
+  "bonusCycles.actions.sendBack": "The Owner sends a bonus cycle back to HR with what to change",
+  "bonusCycles.actions.pay": "Accounts pays an approved cycle with one reference (never whoever approved it)",
+  "bonusAwards.actions.select": "Management selects a person for the Diwali bonus",
+  "bonusAwards.actions.unselect": "Management takes a person off the Diwali bonus list",
+  "bonusAwards.actions.override": "HR sets a person's attendance factor, with the reason it is not what attendance gave",
+  "bonusAwards.bulk.select": "Management selects several people for the Diwali bonus at once",
+  "bonusAwards.bulk.unselect": "Management takes several people off the Diwali bonus list at once",
   "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 
