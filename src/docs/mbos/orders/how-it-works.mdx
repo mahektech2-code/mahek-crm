@@ -86,6 +86,6 @@ An order carries three parties' words: **status** is ours (accepted, dispatched,
 
 ## Where the code and the intent disagree today
 
-- AGENTS.md says a lead becomes a customer on the **first** order; the code converts on the **second** (`src/lib/services/lead-conversion-service.ts` `convertLeadOnSecondOrder`, called from `handleOrder`).
+- AGENTS.md says a lead becomes a customer on the **first** order; the code converts on the **second** (`src/lib/services/lead-conversion-service.ts` `convertLeadOnInvoicedOrder`, called from `handleOrder`).
 - AGENTS.md says a decline notification carries **no** handset link; the code sends `/orders`, which exists on the phone (`src/lib/services/order-approval-service.ts` `tellTheAuthor`).
 - The server accepts delivery and customer confirmations on an order update (`handleOrderProgress`), but no screen on the phone sends one.

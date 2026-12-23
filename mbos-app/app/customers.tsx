@@ -11,7 +11,7 @@ import { ChipRow, PageFooter, SearchBox, ToolButton } from '../src/components/ui
 import { AppFrame } from '../src/components/shell/AppFrame';
 import { useStore } from '../src/state/store';
 import { getConfig } from '../src/data/config';
-import { daysBetween, reorderState } from '../src/engines/leads';
+import { daysBetween, reorderStateOf } from '../src/engines/leads';
 import { distanceLabel, grouped, inrFromPaise, isoDate, plural, shopName } from '../src/lib/format';
 import { callNumber, openMaps, openWhatsApp } from '../src/lib/messaging';
 import {
@@ -43,7 +43,7 @@ import { LeadsBook } from '../src/components/leads/leads-book';
 import { AreaField, AreaPickerPage } from '../src/components/leads/area-picker';
 import { areaRule, hereChoice, matchPinArea, type AreaChoice, type AreaRule } from '../src/engines/lead-areas';
 import { placeHere } from '../src/data/lead-areas';
-import { opensLeadRecord } from '../src/lib/account-label';
+import { isClosedWord, opensLeadRecord, serverStatusWord } from '../src/lib/account-label';
 import { countLeads, openLeadCount } from '../src/data/leads';
 import { Appear, DUR, Stagger, animateLayoutFor } from '../src/components/ui/motion';
 import { STAGGER_CAP } from '../src/components/ui/route-motion';
@@ -135,7 +135,7 @@ function sqlSort(mode: SortMode): CustomerSort {
  * words to "Late · 41 d / every 30".
  */
 function dueWords(x: Customer, today: string): { text: string; long: string; tone: 'late' | 'due' | 'quiet' | 'today' } {
-  const state = reorderState(x.lastOrderDate, x.cycleDays, today);
+  const state = reorderStateOf(x, today);
   if (state) {
     const since = daysBetween(x.lastOrderDate, today) ?? 0;
     return {
@@ -274,12 +274,13 @@ const CustomerRow = React.memo(function CustomerRow({
             {/* `Closed` is somebody's decision to stop dealing with this shop,
                 and the band cannot say it — `recomputeInactivity` never writes
                 `deactivated`. An account nothing has measured draws nothing. */}
-            {stage === 'Closed' ? (
-              <Badge tone="danger">Closed</Badge>
-            ) : x.healthScore != null || x.healthBand ? (
+            {isClosedWord(stage) ? (
+              <Badge tone="danger">{stage}</Badge>
+            ) : x.healthScore != null || x.healthBand || (serverStatusWord(x) && x.kind !== 'lead' && !x.thirdParty) ? (
               <HealthPill
                 value={x.healthScore ?? null}
                 band={x.healthBand ?? null}
+                word={x.kind !== 'lead' && !x.thirdParty ? serverStatusWord(x) : null}
                 strongAtOrAbove={healthStrong}
                 watchBelow={healthWatch}
               />

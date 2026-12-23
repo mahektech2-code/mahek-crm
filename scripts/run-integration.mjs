@@ -41,6 +41,18 @@ const files = [
      it with "column … does not exist", and eleven journey failures is a worse
      place to start reading than one sentence naming the table. */
   "src/lib/mbos-columns.test.ts",
+  // Third-party shops: orders and payments as activity only, no buying cycle or automatic status.
+  "src/lib/third-party-activity.test.ts",
+  "src/lib/distributor-pending.test.ts",
+  // A lead converts on its first INVOICED order; New / Regular Customer from the invoiced count.
+  "src/lib/invoiced-conversion.test.ts",
+  // Buying predictability (derived from invoiced orders only).
+  "src/lib/buying-predictability.test.ts",
+  // Customer Lost / Dead (13.3, 13.5, 13.6).
+  "src/lib/customer-lost-dead.test.ts",
+  "src/lib/customer-status-resolver.test.ts",
+  "src/lib/classification-permission.test.ts",
+  "src/lib/customer-merge.test.ts",
   "src/lib/mbos-lead-handlers.test.ts",
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",

@@ -1,4 +1,5 @@
 import "server-only";
+import { isThirdPartyShop } from "@/lib/services/third-party-activity";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { DEAD_SKIP_REASON, deadLeadIds, recordDeadSkips, type DeadSkip } from "@/lib/services/lead-dead-service";
@@ -218,6 +219,12 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
   }
 
   const head = lines[0];
+  /* A third-party shop is not billed by Mahek: nothing NEW goes into the book
+     for it. What was already raised is still kept in step, so it can be
+     collected. */
+  const [mark] = await db.select({ thirdParty: customers.thirdParty }).from(customers).where(eq(customers.id, head.billing));
+  const notBilled = isThirdPartyShop({ thirdParty: mark?.thirdParty });
+  if (notBilled && !existing) return [head.billing, head.delivery, bill?.customerId].filter((x): x is string => !!x);
   const live = lines.filter((l) => l.status !== "Cancel");
   const status = bookStatus(lines, head.stage, existing ?? null);
   const items: BookLine[] = live.map((l) => {
@@ -272,7 +279,7 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
      the collections list like any other — unlike a sheet bill, which nobody
      has vouched for either way. */
   const sent = live.filter((l) => l.verification === "Verified");
-  if (sent.length) {
+  if (sent.length && (bill || !notBilled)) {
     const billNo = await freeBillNo(sent[0].tallyBillNo, orderNo, bill?.id ?? null);
     const billDate = sent.map((l) => l.dispatchDate ?? l.orderDate).sort()[0];
     const amount = roundedTotal(sent.reduce((n, l) => n + lineValue(l).gross, 0));
@@ -293,15 +300,14 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
   }
 
   /*
-   * AND IT MAY BE THE ORDER THAT MAKES THEM A CUSTOMER — the rule every other
-   * order path already asks (`lead-conversion-service.ts`: the CRM's save, the
-   * handset's order, Accounts' approval). The ERP was the one that did not, so
-   * a party created at the order desk (ERP → Customers writes a lead) stayed a
+   * AND IT MAY BE THE INVOICE THAT MAKES THEM A CUSTOMER — the rule every other
+   * path asks (`lead-conversion-service.ts`: the CRM's save, the handset's order,
+   * Accounts' approval, the sheet projection). The bill is written just above,
+   * so this is where an ERP order becomes invoiced. A party created at the order desk (ERP → Customers writes a lead) stayed a
    * lead through every order it ever placed: prospected by the Call Log,
    * credited to its owner rather than a salesperson, and missing from every
-   * conversion figure. The rule is the second order, counted from orders that
-   * count, with this one excluded by id; a cancelled or declined order is not
-   * one, so it is not asked.
+   * conversion figure. The rule is `meetsConversionRule` (invoiced orders); a
+   * cancelled or declined order is not one, so it is not asked.
    *
    * Asked after the book is written, so the recomputes that follow already
    * read the new `kind`. A failure is swallowed for the reason Accounts'
@@ -310,7 +316,7 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
    */
   if (orderId && status !== "cancelled" && status !== "declined") {
     try {
-      await convertIfNowQualified(db, head.billing, head.orderDate, head.createdById, "erp_order", orderId);
+      await convertIfNowQualified(db, head.billing, head.orderDate, head.createdById, "erp_order");
     } catch {
       /* A promotion that did not happen shows on the customer record and on the next order. */
     }

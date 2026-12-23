@@ -1,10 +1,12 @@
 "use client";
 
+import { predictabilityText } from "@/lib/predictability-labels";
 import { calendarDate } from "@/lib/business-date";
 import * as React from "react";
 import { Badge, Dot } from "@/components/ui/primitives";
 import { Drawer, DrawerHeader } from "@/components/ui/overlays";
 import { accountTypeLabel } from "@/lib/account-types";
+import { statusTone } from "@/lib/customer-status";
 import { customerStatusLabel, money, phoneDisplay, shortDate } from "@/lib/format";
 import { NEXT_STEP_LABELS, type NextStepKind } from "@/lib/next-step-labels";
 
@@ -58,7 +60,10 @@ type QuickViewInfo = {
     lastOrderDaysAgo: number | null;
     cycleDays: number;
     cycleIsDefault: boolean;
+    thirdParty: boolean;
     nextOrderDate: string | null;
+    predictability?: "predictable" | "variable" | "unpredictable" | null;
+    variationPct?: number | null;
   } | null;
   recentCalls: Array<{
     id: string;
@@ -158,16 +163,7 @@ function QuickViewBody({
   onClose: () => void;
 }) {
   const status = customerStatusLabel(c);
-  const statusTone =
-    status === "Deactivated"
-      ? "danger"
-      : status === "Inactive"
-        ? "warn"
-        : status === "Slow payer"
-          ? "warn"
-          : status === "New"
-            ? "neutral"
-            : "success";
+  const tone = statusTone(status);
 
   return (
     <>
@@ -175,7 +171,7 @@ function QuickViewBody({
         <div className="text-lg leading-6 font-semibold text-ink">{c.name}</div>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <Badge tone="neutral">{accountTypeLabel(c)}</Badge>
-          <Badge tone={statusTone}>{status}</Badge>
+          <Badge tone={tone}>{status}</Badge>
         </div>
       </DrawerHeader>
 
@@ -224,8 +220,11 @@ function QuickViewBody({
                 />
                 <Row
                   label="Buying cycle"
-                  value={`${info.purchase.cycleDays} days${info.purchase.cycleIsDefault ? " (default — not enough history)" : ""}`}
+                  value={info.purchase.thirdParty ? "Not tracked for third-party shops" : `${info.purchase.cycleDays} days${info.purchase.cycleIsDefault ? " (default — not enough history)" : ""}`}
                 />
+                {info.purchase.thirdParty ? null : (
+                  <Row label="Predictability" value={predictabilityText(info.purchase.predictability, info.purchase.variationPct)} />
+                )}
                 {info.purchase.nextOrderDate ? (
                   <Row label="Next order due" value={shortDate(info.purchase.nextOrderDate)} />
                 ) : null}

@@ -1,4 +1,5 @@
 import "server-only";
+import { isThirdPartyShop, mayTakeReceipt } from "./third-party-activity";
 import { cache } from "react";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -263,6 +264,15 @@ export async function recordReceipt(
   }
 
   const open = await openBillsFor(input.customerId);
+  /* A third-party shop owes Mahek only what Mahek already billed it. With
+     nothing open there is no receivable to raise a receipt against. */
+  if (isThirdPartyShop(customer) && !(await mayTakeReceipt(input.customerId))) {
+    return err(
+      `${customer.name} is a third-party shop with nothing owed to Mahek, so no receipt is raised. Money for its distributor's bill goes on the distributor's account.`,
+      "rule_violation",
+      [{ field: "amount", message: "Nothing owed by this shop." }],
+    );
+  }
   /*
    * A BILL OFFERS ITS WHOLE UNCONFIRMED BALANCE, and money somebody has merely
    * reported against it does not reduce that.

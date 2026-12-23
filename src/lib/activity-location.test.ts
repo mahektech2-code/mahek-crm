@@ -1766,11 +1766,11 @@ describe("A shop can be opened from the field", () => {
   });
 
   /**
-   * A shop marked as one we do not bill, with nobody recorded as billing it,
-   * is exactly the row the console already has a tidying list for. Creating
-   * those from the field would fill it faster than anybody empties it.
+   * A shop marked as one we do not bill, with nobody recorded as billing it, is
+   * Distributor Pending (Dec 2026): accepted, never refused — a refusal lost
+   * the salesman's whole shop. Accounts name the distributor later.
    */
-  test("a shop we do not bill must say who does", async () => {
+  test("a shop we do not bill may leave who does for Accounts: Distributor Pending", async () => {
     const entityId = id("cus");
     const [result] = await ingestSyncBatch(principal, [
       item({
@@ -1785,9 +1785,11 @@ describe("A shop can be opened from the field", () => {
         },
       }),
     ]);
-    assert.equal(result.status, "rejected");
+    assert.equal(result.status, "accepted", JSON.stringify(result));
     const [row] = await db.select().from(customers).where(eq(customers.id, entityId));
-    assert.equal(row, undefined, "a shop nobody bills was created anyway");
+    assert.equal(row?.thirdParty, true);
+    const links = await db.select().from(customerDistributors).where(eq(customerDistributors.customerId, entityId));
+    assert.equal(links.length, 0, "a distributor was invented");
   });
 
   test("the biller has to be an account we actually invoice", async () => {

@@ -3087,10 +3087,9 @@ describe("a shop we only deliver to", () => {
     assert.equal(buildQueue([shop], TODAY, C).entries.length, 1);
   });
 
-  test("and one that orders directly is chased on its own cycle", () => {
-    // The mark corrects itself: nobody has to remember to lift it when a shop
-    // starts buying from us, because the reason it is called changes from
-    // "never ordered" to "their order is due".
+  test("and it is never chased on a buying cycle, whatever an older run stored", () => {
+    // A third-party shop is billed by its distributor and has no cycle. Only
+    // the ordinary check-in remains for one we have served before.
     const buys = candidate({
       customerId: "buys",
       lastOrderDate: addDays(TODAY, -30),
@@ -3099,7 +3098,35 @@ describe("a shop we only deliver to", () => {
       thirdParty: true,
     });
     const r = buildQueue([buys], TODAY, C);
-    assert.equal(r.entries.length, 1, "a marked shop that buys directly was never called");
-    assert.match(r.entries[0].reasons[0].kind, /order/i);
+    assert.deepEqual(
+      r.entries.flatMap((e) => e.reasons.map((x) => x.kind)).filter((k) => !k.startsWith("checkIn")),
+      [],
+    );
+  });
+});
+
+describe("E2 queue: a Lost or Dead customer keeps PAYMENT recovery and nothing else", () => {
+  const overdue = { totalOverdue: 500000, daysOverdue: 40 };
+
+  test("payment overdue still reaches the list", () => {
+    const { entries } = buildQueue([candidate({ paymentOnly: true, paymentCallDue: overdue, lastOrderDate: addDays(TODAY, -200) })], TODAY, CP);
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0].reasons.map((r) => r.kind), ["paymentOverdue"]);
+  });
+
+  test("no order chasing, stock check or reminder is raised, even when one is due", () => {
+    const c = candidate({
+      paymentOnly: true,
+      lastOrderDate: addDays(TODAY, -200),
+      reminders: [{ id: "r1", dueDate: addDays(TODAY, -2), note: "Call back", holdOtherReasonsUntilDue: false }],
+    });
+    const { entries, suppressed } = buildQueue([c], TODAY, CP);
+    assert.equal(entries.length, 0);
+    assert.equal(suppressed.length, 0);
+  });
+
+  test("an ordinary customer in the same position is still chased (the control)", () => {
+    const c = candidate({ lastOrderDate: addDays(TODAY, -200) });
+    assert.equal(buildQueue([c], TODAY, C).entries.length, 1);
   });
 });

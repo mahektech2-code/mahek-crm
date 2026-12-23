@@ -185,7 +185,7 @@ export type PromoFilters = {
   /** A lead stage code. */
   stage: string | null;
   /** A customer status. */
-  status: "active" | "inactive" | "deactivated" | null;
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead" | null;
 };
 
 export type PromoFeedQuery = PromoFilters & { sort: PromoSort; page: number; pageSize: number };

@@ -23,6 +23,8 @@ import { getConfig } from "./config/store";
 import { personDirectory } from "./services/person-identity-service";
 import type { Config } from "./config/registry";
 import { buyingCycle, typicalOrderValue } from "./engines/buying-cycle";
+import { buyingPredictability, type BuyingPredictability, type PredictabilityResult } from "./engines/buying-predictability";
+import { invoicedOrderInstants, invoicedOrderInstantsByCustomer, lastInvoicedOrderDates } from "./services/invoiced-orders";
 import {
   escalationStage,
   effectiveDueDate,
@@ -30,7 +32,7 @@ import {
   type EscalationBill,
 } from "./engines/escalation";
 import { billCreditDaysSql } from "./bill-terms";
-import { evaluateInactivity } from "./engines/inactivity";
+import { resolveCustomerStatus, reorderFor } from "./engines/customer-status";
 import { resolveTarget } from "./engines/targets";
 import {
   APP_TIMEZONE,
@@ -159,6 +161,8 @@ type CycleValues = {
   lastOrder: string | null;
   avg: number;
   typical: number;
+  /** Buying predictability, from INVOICED orders only; null label = not enough history. */
+  predictability: PredictabilityResult;
 };
 
 /** What one customer's cycle columns should read — worked out, not written. */
@@ -166,6 +170,7 @@ function cycleValues(
   rows: Array<{ orderedAt: Date; totalAmount: number }>,
   config: Config,
   placedOn: string | null,
+  invoicedInstants: Date[] = [],
 ): CycleValues {
   // In Asia/Kolkata, never UTC. These dates become the INTERVALS the cycle is
   // the median of, so an order placed at 2am read as the previous day shortens
@@ -201,7 +206,9 @@ function cycleValues(
   // The latest order PLACED, which may be newer than the latest approved.
   const lastOrder = placedOn ?? dates.at(-1) ?? null;
 
-  return { days: cycle.days, isDefault: cycle.isDefault, confidence: cycle.confidence, lastOrder, avg, typical };
+  const predictability = buyingPredictability(invoicedInstants.map((d) => calendarDate(d)), config);
+
+  return { days: cycle.days, isDefault: cycle.isDefault, confidence: cycle.confidence, lastOrder, avg, typical, predictability };
 }
 
 async function writeCycle(
@@ -210,7 +217,25 @@ async function writeCycle(
   config: Config,
   placedOn: string | null,
 ): Promise<number> {
-  const v = cycleValues(rows, config, placedOn);
+  /* Only a Direct customer has a predictability label: never a lead, never a
+     third-party shop. */
+  const [mark] = await db.select({ thirdParty: customers.thirdParty, kind: customers.kind }).from(customers).where(eq(customers.id, customerId));
+  const direct = !!mark && mark.kind === "customer" && !mark.thirdParty;
+  const v = cycleValues(rows, config, placedOn, direct ? await invoicedOrderInstants(db, customerId) : []);
+
+  /*
+   * A THIRD-PARTY SHOP HAS NO BUYING CYCLE: its cycle columns are never
+   * written, whatever it has been billed in the past - every reader ignores
+   * what is stored. The last date they were served still moves, because a
+   * delivery is contact.
+   */
+  if (mark?.thirdParty) {
+    const moved = await db
+      .update(customers)
+      .set({ lastOrderDate: v.lastOrder, updatedAt: new Date() })
+      .where(and(eq(customers.id, customerId), sql`"customers"."last_order_date" is distinct from ${v.lastOrder}::date`));
+    return (moved as unknown as { count?: number }).count ?? 0;
+  }
 
   /*
    * A WRITE THAT CHANGES NOTHING IS STILL A WRITE, and this one ran over the
@@ -251,6 +276,8 @@ async function writeCycle(
       cycleDays: v.days,
       cycleIsDefault: v.isDefault,
       cycleConfidence: v.confidence,
+      cyclePredictability: v.predictability.label,
+      cycleVariationPct: v.predictability.variationPct,
       lastOrderDate: v.lastOrder,
       avgOrderValue: v.avg,
       typicalOrderPaise: v.typical,
@@ -263,6 +290,8 @@ async function writeCycle(
           "customers"."cycle_days" is distinct from ${v.days}::int
           or "customers"."cycle_is_default" is distinct from ${v.isDefault}::boolean
           or "customers"."cycle_confidence" is distinct from ${v.confidence}::int
+          or "customers"."cycle_predictability" is distinct from ${v.predictability.label}::text
+          or "customers"."cycle_variation_pct" is distinct from ${v.predictability.variationPct}::int
           or "customers"."last_order_date" is distinct from ${v.lastOrder}::date
           or "customers"."avg_order_value" is distinct from ${v.avg}::bigint
           or "customers"."typical_order_paise" is distinct from ${v.typical}::bigint
@@ -312,6 +341,8 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
   const placedBy = new Map(placed.map((r) => [r.customer_id, r.d]));
 
   const ids = await db.select({ id: customers.id }).from(customers);
+  /* Predictability is read from INVOICED orders, Direct customers only. */
+  const invoicedBy = await invoicedOrderInstantsByCustomer(db, config["buyingPredictability.minOrders"]);
   // The count is customers whose cycle actually MOVED, not customers visited.
   // Every one of these is a real tuple, and on a projection that runs every
   // thirty minutes the difference between the two numbers is the whole point:
@@ -329,28 +360,34 @@ export async function recomputeAllBuyingCycles(): Promise<number> {
   let written = 0;
   for (let i = 0; i < ids.length; i += 1000) {
     const batch = ids.slice(i, i + 1000).map(({ id }) => {
-      const v = cycleValues(byCustomer.get(id) ?? [], config, placedBy.get(id) ?? null);
-      return { id, cycle_days: v.days, cycle_is_default: v.isDefault, cycle_confidence: v.confidence, last_order_date: v.lastOrder, avg_order_value: v.avg, typical_order_paise: v.typical };
+      const v = cycleValues(byCustomer.get(id) ?? [], config, placedBy.get(id) ?? null, invoicedBy.get(id) ?? []);
+      return { id, cycle_days: v.days, cycle_is_default: v.isDefault, cycle_confidence: v.confidence, cycle_predictability: v.predictability.label, cycle_variation_pct: v.predictability.variationPct, last_order_date: v.lastOrder, avg_order_value: v.avg, typical_order_paise: v.typical };
     });
     const moved = (await db.execute(sql`
       update customers c
-         set cycle_days = v.cycle_days,
-             cycle_is_default = v.cycle_is_default,
-             cycle_confidence = v.cycle_confidence,
+         set cycle_days = case when c.third_party then c.cycle_days else v.cycle_days end,
+             cycle_is_default = case when c.third_party then c.cycle_is_default else v.cycle_is_default end,
+             cycle_confidence = case when c.third_party then c.cycle_confidence else v.cycle_confidence end,
+             cycle_predictability = case when c.third_party then c.cycle_predictability else v.cycle_predictability end,
+             cycle_variation_pct = case when c.third_party then c.cycle_variation_pct else v.cycle_variation_pct end,
              last_order_date = v.last_order_date,
-             avg_order_value = v.avg_order_value,
-             typical_order_paise = v.typical_order_paise,
+             avg_order_value = case when c.third_party then c.avg_order_value else v.avg_order_value end,
+             typical_order_paise = case when c.third_party then c.typical_order_paise else v.typical_order_paise end,
              updated_at = now()
         from jsonb_to_recordset(${JSON.stringify(batch)}::jsonb)
              as v(id text, cycle_days int, cycle_is_default boolean, cycle_confidence int,
+                  cycle_predictability text, cycle_variation_pct int,
                   last_order_date date, avg_order_value bigint, typical_order_paise bigint)
        where c.id = v.id
-         and (c.cycle_days is distinct from v.cycle_days
-              or c.cycle_is_default is distinct from v.cycle_is_default
-              or c.cycle_confidence is distinct from v.cycle_confidence
-              or c.last_order_date is distinct from v.last_order_date
-              or c.avg_order_value is distinct from v.avg_order_value
-              or c.typical_order_paise is distinct from v.typical_order_paise)
+         and (c.last_order_date is distinct from v.last_order_date
+              or (not c.third_party
+                  and (c.cycle_days is distinct from v.cycle_days
+                       or c.cycle_is_default is distinct from v.cycle_is_default
+                       or c.cycle_confidence is distinct from v.cycle_confidence
+                       or c.cycle_predictability is distinct from v.cycle_predictability
+                       or c.cycle_variation_pct is distinct from v.cycle_variation_pct
+                       or c.avg_order_value is distinct from v.avg_order_value
+                       or c.typical_order_paise is distinct from v.typical_order_paise)))
       returning c.id
     `)) as unknown as Array<{ id: string }>;
     written += moved.length;
@@ -963,9 +1000,12 @@ export async function recomputeInactivity(
   const config = await getConfig();
   const day = await today();
 
-  const rows = ids
-    ? await db.select().from(customers).where(inArray(customers.id, ids))
-    : await db.select().from(customers);
+  /* Third-party shops are left out altogether: no automatic status, and what
+     an older run stored is not changed here either. */
+  const rows = await db
+    .select()
+    .from(customers)
+    .where(and(eq(customers.thirdParty, false), ids ? inArray(customers.id, ids) : undefined));
   if (!rows.length) return 0;
 
   /*
@@ -993,36 +1033,61 @@ export async function recomputeInactivity(
   const toActive: string[] = [];
   let flagged = 0;
 
+  /* THE LAST INVOICED ORDER, per Direct customer: the clock the resolver
+     measures from. A pending, uninvoiced, cancelled, duplicate or fully
+     returned order is not in it (services/invoiced-orders.ts). */
+  const direct = rows.filter((c) => c.kind === "customer" && c.status !== "deactivated" && c.status !== "lost" && c.status !== "dead");
+  const invoicedLast = direct.length
+    ? await lastInvoicedOrderDates(db, ids ?? direct.map((c) => c.id))
+    : new Map<string, string>();
+
+  const cache: Array<{ id: string; status_word: string; reorder_due_on: string | null; reorder_state: string | null }> = [];
+
   for (const c of rows) {
-    const result = evaluateInactivity(
+    const r = resolveCustomerStatus(
       {
         status: c.status,
-        lastOrderDate: c.lastOrderDate,
+        kind: c.kind,
+        thirdParty: c.thirdParty,
+        lastInvoicedOrderDate: (invoicedLast.get(c.id) as BusinessDate | undefined) ?? null,
         cycleDays: c.cycleDays,
         cycleIsDefault: c.cycleIsDefault,
-        avgOrderValue: c.avgOrderValue,
+        predictability: (c.cyclePredictability as BuyingPredictability | null) ?? null,
       },
       day,
       config,
     );
+    const reorder = reorderFor(
+      {
+        status: c.status,
+        kind: c.kind,
+        thirdParty: c.thirdParty,
+        lastOrderDate: (c.lastOrderDate as BusinessDate | null) ?? null,
+        cycleDays: c.cycleDays,
+        cycleIsDefault: c.cycleIsDefault,
+      },
+      day,
+    );
+    cache.push({ id: c.id, status_word: r.word, reorder_due_on: reorder.dueOn, reorder_state: reorder.state });
 
-    if (result.inactive) {
+    if (r.word === "Inactive") {
       flagged++;
+      const daysSince = r.daysSinceInvoice ?? 0;
       upserts.push({
         customerId: c.id,
-        cyclesElapsed: String(result.cyclesElapsed),
-        daysSinceLastOrder: result.daysSinceLastOrder ?? 0,
-        valueAtRisk: result.valueAtRisk,
+        cyclesElapsed: String(Math.round((daysSince / Math.max(1, c.cycleDays)) * 10) / 10),
+        daysSinceLastOrder: daysSince,
+        valueAtRisk: Math.round((c.avgOrderValue * 180) / Math.max(1, c.cycleDays)),
       });
-      // The status is the flag, not a second opinion on it: crossing twice the
-      // cycle marks the customer inactive without anybody typing it.
+      // The stored status is the flag the queue and the watch read, not a
+      // second opinion on it.
       if (c.status === "active") toInactive.push(c.id);
     } else {
-      // An incoming order clears the flag automatically, with no manual action.
+      // A new valid invoiced order clears the flag automatically and puts the
+      // customer back to active (requirement 13.2). Only "inactive" is
+      // reversed: Deactivated, Lost and Dead are decisions and are never read
+      // past (the resolver returns them as they stand).
       if (existing.has(c.id)) clear.push(c.id);
-      // …and puts the customer back to active. Only "inactive" is reversed:
-      // deactivation was a decision somebody made, and an order does not undo
-      // it. A telecaller who wants them back asks for that separately.
       if (c.status === "inactive") toActive.push(c.id);
     }
   }
@@ -1066,6 +1131,26 @@ export async function recomputeInactivity(
       .update(customers)
       .set({ status: "active", updatedAt: new Date() })
       .where(inArray(customers.id, toActive.slice(i, i + 500)));
+  }
+
+  /* THE WORD AND THE REORDER DATE, written only where they MOVED: a row that
+     reads the same is not rewritten, and one that changed gets a new
+     `updated_at` so the handset's next pull carries it (a band that only
+     travelled when something else touched the row was the old staleness bug). */
+  for (let i = 0; i < cache.length; i += 1000) {
+    await db.execute(sql`
+      update customers c
+         set status_word = v.status_word,
+             reorder_due_on = v.reorder_due_on,
+             reorder_state = v.reorder_state,
+             updated_at = now()
+        from jsonb_to_recordset(${JSON.stringify(cache.slice(i, i + 1000))}::jsonb)
+             as v(id text, status_word text, reorder_due_on date, reorder_state text)
+       where c.id = v.id
+         and (c.status_word is distinct from v.status_word
+              or c.reorder_due_on is distinct from v.reorder_due_on
+              or c.reorder_state is distinct from v.reorder_state)
+    `);
   }
 
   return flagged;

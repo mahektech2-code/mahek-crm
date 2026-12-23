@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { appAccess, appModuleAccess, customers, orders, products, users } from "@/db/schema";
+import { appAccess, appModuleAccess, bills, customers, orders, products, users } from "@/db/schema";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { setTestUser } from "@/lib/auth";
 import { recordLeadValidationCall } from "@/lib/actions/leads";
 import { approveOrder } from "@/lib/services/order-approval-service";
+import { convertLeadsWithInvoicedOrders } from "@/lib/services/lead-conversion-service";
 import { verificationQueue } from "@/lib/services/lead-console-service";
 import { CRM_SALES_MANAGER_WORKSPACE } from "@/proxy";
 import { setTestWorkspace } from "@/lib/services/crm-sales-manager-scope";
@@ -60,6 +61,10 @@ const approve = async (orderId: string) => {
   setTestUser(acct);
   const r = await approveOrder(orderId);
   assert.equal(r.ok, true, r.ok ? "" : r.error);
+  /* An order converts a lead once it is INVOICED, and Accounts' approval is not an invoice: raise the bill, then ask the one shared rule. */
+  const [o] = await db.select().from(orders).where(eq(orders.id, orderId));
+  await db.insert(bills).values({ id: id("bil"), customerId: o.customerId, billNo: `B-${orderId}`, orderId, billDate: "2026-12-01", amount: 100000 });
+  await convertLeadsWithInvoicedOrders(db, { actorId: acct.id, how: "test: bill raised" });
 };
 
 before(() => {

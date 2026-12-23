@@ -494,9 +494,9 @@ export async function bandedCustomers(
          order by k2.started_at desc
          limit 1
       ) k on true
-     where c.status <> 'deactivated'
-       -- a third-party CUSTOMER is banded like any customer; the older
-       -- third-party shops are kind = 'lead' and never reach here
+     where c.status not in ('deactivated','lost','dead')
+       -- a third-party shop has no buying cycle and no automatic status
+       and not c.third_party
        and c.kind = 'customer'
        and ${where}
   `);

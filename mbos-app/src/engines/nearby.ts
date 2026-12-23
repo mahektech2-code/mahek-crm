@@ -1,5 +1,5 @@
 import { haversineMetres, type Coords } from './geo';
-import { reorderState } from './leads';
+import { reorderStateOf } from './leads';
 
 /**
  * What is worth walking to from where you are standing.
@@ -33,6 +33,9 @@ export type NearbyInput = {
   lastOrderDate: string | null;
   /** Their own measured rhythm, not a company default. */
   cycleDays: number | null;
+  /** The server's word and reorder answer; see `reorderStateOf`. Optional. */
+  statusWord?: string | null;
+  reorderState?: string | null;
   lastVisitDate: string | null;
   /** Null on a real customer; a stage means this is still a lead. */
   leadStage: string | null;
@@ -112,7 +115,7 @@ export function nearby<T extends NearbyInput>(
       worth += WORTH.openTask;
     }
 
-    const reorder = reorderState(shop.lastOrderDate, shop.cycleDays, options.today);
+    const reorder = reorderStateOf(shop, options.today);
     if (reorder === 'overdue') {
       reasons.push('Overdue to reorder');
       worth += WORTH.overdueReorder;

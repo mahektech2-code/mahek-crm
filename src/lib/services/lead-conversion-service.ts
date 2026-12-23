@@ -1,51 +1,35 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
-import { auditLog, customers, leadStageTransitions, mbosDeletions, orders } from "@/db/schema";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { auditLog, customers, leadStageTransitions, mbosDeletions } from "@/db/schema";
 import type { LeadSalesType, LeadStage } from "@/lib/lead-labels";
 import { assignedUserId } from "@/lib/access-control";
-import { orderCountsSql } from "@/lib/order-status";
+import { countInvoicedOrders, firstInvoicedOrderDate, invoicedOrderCountSql } from "@/lib/services/invoiced-orders";
 import { calendarDate } from "@/lib/business-date";
 import { gateTo, isShortFunnel } from "@/lib/engines/lead-gates";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import type { db } from "@/db";
 
 /* ---------------------------------------------------------------------------
- * A LEAD BECOMES A CUSTOMER ON ITS SECOND ORDER, and it is decided here for
- * both apps.
+ * A LEAD BECOMES A CUSTOMER ON ITS FIRST INVOICED ORDER, and it is decided here
+ * for every door.
  *
- * IT WAS THE FIRST, and the client has corrected us. The reasoning for the
- * first was that between order one and order two the account has been billed,
- * owes money and has a buying cycle, and a lead carries none of that
- * machinery — which is true, and is not what the word is being asked to mean.
- * A first order from a shop that has just finished a trial is a few cans to
- * try in their own booth. It is the last step of the trial rather than the
- * first step of a relationship, and it routinely does not repeat. Calling that
- * shop a customer inflates every conversion figure in the business with
- * accounts that ordered once and were never heard from again, which is exactly
- * the number §Q exists to measure honestly.
+ * WHAT COUNTS is `lib/services/invoiced-orders.ts` and nothing else: distinct
+ * successful orders that have a bill, less cancelled, declined, uninvoiced,
+ * duplicate and fully returned ones. An order is not a sale until it is
+ * invoiced, so approval, capture and "a row exists in the sheet" no longer
+ * convert anybody. (This file used to say "second order", then "first approved
+ * order"; both are gone.)
  *
- * `promotesToCustomerAt` in `lib/engines/lead-ladder.ts` has said
- * `second_order` all along; this file is what stopped agreeing with it.
+ * THE DOORS that ask — the CRM's interaction save, the handset's order handler,
+ * Accounts' approval, the ERP book, the sheet projection (which adopts leads by
+ * name and sweeps them after the bills land) and the manager's verification —
+ * all call `meetsConversionRule` / `convertIfNowQualified`, so they cannot
+ * disagree. The Accounts bypass (`lead-bypass.ts`) is a person's explicit
+ * decision with a recorded reason, not a counted one; it still converts, and the
+ * customer it makes simply has no relationship stage until its first invoice.
  *
- * WHAT COUNTS AS AN ORDER is `lib/order-status.ts` and nothing else. A
- * `pending_approval` row is the customer saying yes and not the business, and
- * a `declined` one is the business saying no — promoting an account on the
- * strength of an order accounts turned down would be the worst version of
- * this. `status <> 'cancelled'` is the spelling that counts both, and it is
- * why that phrase is banned here.
- *
- * The order being placed is EXCLUDED from the count by id and the rule is
- * "has this account ordered before". Counting it in would make the answer
- * depend on the status the caller happened to write the row with — the CRM and
- * the handset both write `pending_approval` today, so an inclusive count would
- * simply never reach two, and the first path to write `captured` would
- * silently start converting on the first order again.
- *
- * ONE DEFINITION, TWO CALLERS: the CRM's interaction save and the handset's
- * order handler. Two copies of "what happens when a lead orders" would drift
- * within a release, and the half that drifts is whichever nobody is looking
- * at, which on this team is the handset.
+ * THIRD-PARTY shops are activity only and never convert on an order.
  * ------------------------------------------------------------------------- */
 
 /** Anything that can write: `db` itself, or a transaction handle. */
@@ -57,21 +41,15 @@ type Reader = Pick<typeof db, "select">;
 /**
  * MAY THIS LEAD BECOME A CUSTOMER NOW — the whole of the conversion rule.
  *
- * Every lead except a distributor, one with no sales type included, becomes one
- * on its FIRST order that Accounts has APPROVED (`approved_at` set and the order
- * still counting), so nothing converts on capture. A distributor keeps the older
- * rule described above: it converts once it has ordered before.
- *
- * The name is kept because every conversion door already asks through it.
- *
- * `excludeOrderId` is the order being placed right now, which both callers
- * have already written into the transaction by the time they ask. Without it
- * the answer would include the row being decided about.
+ * Every lead except a distributor converts on its FIRST invoiced order, once the
+ * manager's verification (the §28 gate) has been given where the ladder asks
+ * for it. A distributor keeps its older exception: it converts on its SECOND
+ * invoiced order (it used to be "has ordered before", counted on the order being
+ * placed; it is now counted on invoices, like everything else).
  */
-export async function hasOrderedBefore(
+export async function meetsConversionRule(
   reader: Reader,
   customerId: string,
-  excludeOrderId: string | null,
 ): Promise<boolean> {
   const [lead] = await reader
     .select({
@@ -83,44 +61,23 @@ export async function hasOrderedBefore(
     .from(customers)
     .where(eq(customers.id, customerId));
 
+  /* A third-party shop's orders are activity, never a company sale. */
+  if (lead?.thirdParty) return false;
+
   if (isShortFunnel(lead?.salesType)) {
     /* The verification is compulsory on this path too. An order can reach
        Accounts from a door that never asked (the handset takes one at any
-       stage), and their approval of it is not the manager's verification. */
-    /* NO STAGE IS NOT VERIFIED. The one kind of lead left without one is a shop
-       already marked third-party (`0338` left those alone on purpose): an
-       account we serve, never in the funnel, so its approved order converts it
-       as before. Any other lead with no stage waits for a verification. */
+       stage), and an invoice is not the manager's verification. A lead with no
+       stage waits for a verification. */
     const verified = !lead?.stage
-      ? Boolean(lead?.thirdParty || lead?.verifiedAt)
+      ? Boolean(lead?.verifiedAt)
       : !gateTo({ salesType: lead.salesType, stage: lead.stage, verifiedAt: lead.verifiedAt }, "first_order")
           .missing.some((c) => c.id === "manager_verified");
     if (!verified) return false;
-    /* The order just approved IS the one that converts, so it is not excluded. */
-    const [approved] = await reader
-      .select({ n: sql<number>`count(*)::int` })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.customerId, customerId),
-          orderCountsSql("orders"),
-          isNotNull(orders.approvedAt),
-        ),
-      );
-    return (approved?.n ?? 0) >= 1;
+    return (await countInvoicedOrders(reader, customerId)) >= 1;
   }
 
-  const [row] = await reader
-    .select({ n: sql<number>`count(*)::int` })
-    .from(orders)
-    .where(
-      and(
-        eq(orders.customerId, customerId),
-        orderCountsSql("orders"),
-        excludeOrderId ? ne(orders.id, excludeOrderId) : undefined,
-      ),
-    );
-  return (row?.n ?? 0) >= 1;
+  return (await countInvoicedOrders(reader, customerId)) >= 2;
 }
 
 export type ConvertibleLead = {
@@ -138,7 +95,7 @@ export type ConvertibleLead = {
  * The columns a conversion sets, for a caller that is already building an
  * update — the CRM's interaction save writes twenty other fields in the same
  * statement and must not issue a second one. PURE: whether to convert is
- * `hasOrderedBefore`, asked separately, because this is spread into an update
+ * `meetsConversionRule`, asked separately, because this is spread into an update
  * that is being assembled synchronously.
  *
  * Empty where the record is already a customer, so a caller can spread it
@@ -286,7 +243,7 @@ export async function recordConversion(
  *
  * So approval asks the same question the save does. It is cheap — one count on
  * an indexed column, only where the row is still a lead — and it is idempotent:
- * `convertLeadOnSecondOrder` refuses a row that is already a customer, so a
+ * `convertLeadOnInvoicedOrder` refuses a row that is already a customer, so a
  * re-approval or a double-click converts nothing twice.
  *
  * `orderedOn` is the day the ORDER is for, not today, for the same reason the
@@ -301,7 +258,6 @@ export async function convertIfNowQualified(
      the sheet at the cut-over has no creator. The audit row then says so. */
   actorId: string | null,
   how: string,
-  approvedOrderId: string,
 ): Promise<boolean> {
   const [lead] = await tx
     .select({
@@ -317,7 +273,7 @@ export async function convertIfNowQualified(
   /* Not a lead any more, or never on a funnel — nothing to promote. */
   if (!lead || lead.kind !== "lead") return false;
 
-  return convertLeadOnSecondOrder(
+  return convertLeadOnInvoicedOrder(
     tx,
     {
       id: lead.id,
@@ -326,22 +282,19 @@ export async function convertIfNowQualified(
       salesAmId: lead.salesAmId ?? null,
       leadSource: lead.leadSource ?? null,
     },
-    orderedOn,
+    (await firstInvoicedOrderDate(tx, lead.id)) ?? orderedOn,
     actorId,
     how,
-    /* Excluded by id so the question stays "has it ordered BEFORE" — the order
-       just approved is the one being counted FOR, not against. */
-    approvedOrderId,
   );
 }
 
 /**
  * THE THIRD MOMENT: the Sales Manager verifying a shop lead whose order Accounts
- * had ALREADY approved. Approval asked, was told "not verified yet", and nothing
- * else would ever ask again — so the verification asks. Does nothing for an
- * unverified lead, a distributor, a lead with no approved order, or a customer.
+ * had ALREADY invoiced. The invoice asked, was told "not verified yet", and
+ * nothing else would ever ask again — so the verification asks. Does nothing for
+ * an unverified lead, a distributor, a lead with no invoiced order, or a customer.
  */
-export async function convertIfApprovedBeforeVerification(
+export async function convertIfInvoicedBeforeVerification(
   tx: Writer & Reader,
   customerId: string,
   actorId: string | null,
@@ -356,36 +309,60 @@ export async function convertIfApprovedBeforeVerification(
     .where(eq(customers.id, customerId));
   if (!lead || lead.kind !== "lead" || !lead.verifiedAt || !isShortFunnel(lead.salesType)) return false;
 
-  const [first] = await tx
-    .select({ id: orders.id, orderedAt: orders.orderedAt })
-    .from(orders)
-    .where(and(eq(orders.customerId, customerId), orderCountsSql("orders"), isNotNull(orders.approvedAt)))
-    .orderBy(orders.orderedAt)
-    .limit(1);
+  const first = await firstInvoicedOrderDate(tx, customerId);
   if (!first) return false;
 
-  return convertIfNowQualified(
-    tx,
-    customerId,
-    calendarDate(first.orderedAt ?? new Date()),
-    actorId,
-    "verified_after_order_approved",
-    first.id,
-  );
+  return convertIfNowQualified(tx, customerId, first, actorId, "verified_after_order_invoiced");
 }
 
-export async function convertLeadOnSecondOrder(
+/**
+ * THE SWEEP: every lead that now has the invoiced orders the rule asks for.
+ *
+ * What the sheet projection runs after bills land, because a bill is raised by
+ * a projection with no person and no call behind it, and the moment a lead
+ * gains its first invoice is the moment it converts. Idempotent — a lead already
+ * converted is not selected — and one lead failing never stops the rest. Pass
+ * `customerIds` to limit it to the shops a pass touched.
+ */
+export async function convertLeadsWithInvoicedOrders(
+  tx: Writer & Reader,
+  { customerIds, actorId, how }: { customerIds?: string[]; actorId: string | null; how: string },
+): Promise<number> {
+  if (customerIds && !customerIds.length) return 0;
+  const leads = await tx
+    .select({ id: customers.id })
+    .from(customers)
+    .where(
+      and(
+        eq(customers.kind, "lead"),
+        eq(customers.thirdParty, false),
+        isNull(customers.deletedAt),
+        customerIds ? inArray(customers.id, customerIds) : undefined,
+        sql`${invoicedOrderCountSql("customers.id")} >= 1`,
+      ),
+    );
+  let converted = 0;
+  for (const l of leads) {
+    try {
+      if (await convertIfNowQualified(tx, l.id, calendarDate(new Date()), actorId, how)) converted++;
+    } catch {
+      /* One shop that cannot be converted must not hold up the rest. */
+    }
+  }
+  return converted;
+}
+
+export async function convertLeadOnInvoicedOrder(
   tx: Writer & Reader,
   lead: ConvertibleLead,
   orderedOn: string,
   actorId: string | null,
   how: string,
-  placedOrderId: string | null = null,
 ): Promise<boolean> {
   if (lead.kind !== "lead") return false;
-  /* Which order converts is `hasOrderedBefore`'s to say: the first approved one
-     for every lead but a distributor, whose second does. */
-  if (!(await hasOrderedBefore(tx, lead.id, placedOrderId))) return false;
+  /* Whether it converts is `meetsConversionRule`'s to say: the first invoiced
+     order for every lead but a distributor, whose second does. */
+  if (!(await meetsConversionRule(tx, lead.id))) return false;
 
   /* Read before the update below overwrites it. */
   const [at] = await tx

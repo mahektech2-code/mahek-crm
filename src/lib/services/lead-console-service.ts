@@ -1407,7 +1407,8 @@ export async function leadRecord(customerId: string, day: string): Promise<LeadR
            c.lead_suspect_decided_at as "suspectDecidedAt",
 
            (select count(*)::int from customer_distributors cd
-             where cd.customer_id = c.id) as "distributorCount",
+              join customers dcx on dcx.id = cd.distributor_customer_id
+             where cd.customer_id = c.id and dcx.status <> 'deactivated') as "distributorCount",
            (select string_agg(dc.name, ', ' order by dc.name)
               from customer_distributors cd
               join customers dc on dc.id = cd.distributor_customer_id

@@ -814,7 +814,7 @@ async function bookGeography(): Promise<CustomerGeo[]> {
   const ids = await userIdsInScope();
   const rows = await db.execute<GeoRow>(sql`
     ${GEO_SELECT}
-    where c.kind = 'customer' and c.status <> 'deactivated' and ${bookClause(ids)}
+    where c.kind = 'customer' and c.status not in ('deactivated','lost','dead') and ${bookClause(ids)}
   `);
   return [...rows].map(toGeo);
 }
@@ -880,7 +880,7 @@ export async function pricingShiftWithout(
     activeScopesAndLists(),
     db.execute<GeoRow & { name: string }>(sql`
       select g.*, named.name
-        from (${GEO_SELECT} where c.status <> 'deactivated') g
+        from (${GEO_SELECT} where c.status not in ('deactivated','lost','dead')) g
         join customers named on named.id = g."customerId"
     `),
     resolveOptions(),
@@ -1221,7 +1221,7 @@ export async function coverageReport(todayIso: string): Promise<CoverageReport> 
            c.name,
            coalesce((select u.name from users u where u.id = c.sales_am_id), c.sales_person_name) as "salesmanName"
       from customers c
-     where c.kind = 'customer' and c.status <> 'deactivated' and ${bookClause(ids)}
+     where c.kind = 'customer' and c.status not in ('deactivated','lost','dead') and ${bookClause(ids)}
      order by c.name asc
   `);
 

@@ -74,7 +74,11 @@ export type DistributorInput = z.infer<typeof distributorInput>;
 
 const convertSchema = z.object({
   customerIds: z.array(z.string().min(1)).min(1),
-  distributors: z.array(distributorInput).min(1),
+  /**
+   * None is allowed: the shop is saved as Distributor Pending and Accounts name
+   * the distributor later. At most ONE — a shop has one distributor (Dec 2026).
+   */
+  distributors: z.array(distributorInput).max(1, "A shop has one distributor.").default([]),
 });
 
 /**
@@ -130,15 +134,12 @@ function checkOnePrimary(rows: DistributorInput[]): string | null {
  * — and it is why the dialog asks once rather than per shop.
  */
 export async function convertToThirdParty(
-  input: z.infer<typeof convertSchema>,
+  input: z.input<typeof convertSchema>,
 ): Promise<Result<{ converted: number; links: number }>> {
   try {
     const parsed = convertSchema.safeParse(input);
     if (!parsed.success) {
-      return err(
-        "Name at least one distributor before converting.",
-        "validation",
-      );
+      return err(parsed.error.issues[0]?.message ?? "Nothing to convert.", "validation");
     }
     const { customerIds, distributors } = parsed.data;
     const ctx = await requireCapability("customer.classify");
@@ -176,11 +177,33 @@ export async function convertToThirdParty(
       );
     }
 
-    const distributorProblem = await checkDistributors(
-      distributors.map((d) => d.distributorId),
-      customerIds,
-    );
+    const distributorProblem = distributors.length
+      ? await checkDistributors(
+          distributors.map((d) => d.distributorId),
+          customerIds,
+        )
+      : null;
     if (distributorProblem) return err(distributorProblem, "rule_violation");
+
+    /* ONE DISTRIBUTOR PER SHOP: a shop that already has a different one is
+       changed on its own record, never silently given a second. */
+    if (distributors.length) {
+      const held = await db
+        .select({
+          customerId: customerDistributors.customerId,
+          distributorId: customerDistributors.distributorCustomerId,
+        })
+        .from(customerDistributors)
+        .where(inArray(customerDistributors.customerId, customerIds));
+      const other = held.find((h) => h.distributorId !== distributors[0].distributorId);
+      if (other) {
+        const name = targets.find((t) => t.id === other.customerId)?.name ?? "A shop";
+        return err(
+          `${name} already has a distributor. A shop has one - change it on its own record.`,
+          "rule_violation",
+        );
+      }
+    }
 
     const now = new Date();
     let links = 0;
@@ -200,6 +223,8 @@ export async function convertToThirdParty(
 
       for (const customerId of customerIds) {
         for (const d of distributors) {
+          /* One per shop, so it is always the usual one. */
+          d.isPrimary = true;
           /*
            * A pair already named is left as it is rather than duplicated. The
            * ordinary way this happens is a second pass over a batch where two
@@ -240,6 +265,7 @@ export async function convertToThirdParty(
         afterState: {
           customerIds,
           distributorIds: distributors.map((d) => d.distributorId),
+          pending: distributors.length === 0,
         },
       });
     });
@@ -248,7 +274,7 @@ export async function convertToThirdParty(
     return ok(
       { converted: converted.length, links },
       converted.length
-        ? `${converted.length} converted to third-party customer${converted.length === 1 ? "" : "s"}. They keep their history and stop being chased for a first order.`
+        ? `${converted.length} converted to third-party customer${converted.length === 1 ? "" : "s"}${distributors.length ? "" : " - Distributor Pending"}. They keep their history and stop being chased for a first order.`
         : "Already third-party customers - the distributors were added to them.",
     );
   } catch (e) {
@@ -432,7 +458,7 @@ export async function addDistributor(
   try {
     const parsed = addSchema.safeParse(input);
     if (!parsed.success) return err("Pick a distributor.", "validation");
-    const { customerId, distributorId, isPrimary, note } = parsed.data;
+    const { customerId, distributorId, note } = parsed.data;
     const ctx = await requireCapability("customer.classify");
 
     const unreachable = await checkReachable(ctx.scope, [customerId]);
@@ -453,19 +479,28 @@ export async function addDistributor(
     if (existing.length) {
       return err("That distributor is already named for this shop.", "duplicate");
     }
+    /* ONE DISTRIBUTOR PER SHOP (Dec 2026): a second is refused, and the way
+       out is named. */
+    const [held] = await db
+      .select({ name: customers.name })
+      .from(customerDistributors)
+      .innerJoin(customers, eq(customers.id, customerDistributors.distributorCustomerId))
+      .where(eq(customerDistributors.customerId, customerId))
+      .limit(1);
+    if (held) {
+      return err(
+        `This shop already has a distributor (${held.name}). A shop has one - change it instead of adding another.`,
+        "rule_violation",
+      );
+    }
 
     const linkId = id("cd");
     await db.transaction(async (tx) => {
-      // One primary. Handing the badge over is what somebody means by ticking
-      // it on a second row, so the first is cleared rather than the save being
-      // refused — the unique index would refuse it, which is a 500 to a person
-      // who did something reasonable.
-      if (isPrimary) await clearPrimary(tx, customerId, ctx.user.id);
       await tx.insert(customerDistributors).values({
         id: linkId,
         customerId,
         distributorCustomerId: distributorId,
-        isPrimary: isPrimary ?? false,
+        isPrimary: true,
         note: note ?? null,
         createdById: ctx.user.id,
         updatedById: ctx.user.id,
@@ -479,7 +514,7 @@ export async function addDistributor(
         action: "customer.addDistributor",
         entityType: "customer",
         entityId: customerId,
-        afterState: { distributorId, isPrimary: isPrimary ?? false },
+        afterState: { distributorId, isPrimary: true },
       });
       /* A distributor link is a material Qualification answer: a Telecaller's
          verified review does not survive it (a manager's own edit does). */
@@ -491,20 +526,6 @@ export async function addDistributor(
   } catch (e) {
     return fromThrown(e);
   }
-}
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-async function clearPrimary(tx: Tx, customerId: string, actorId: string) {
-  await tx
-    .update(customerDistributors)
-    .set({ isPrimary: false, updatedAt: new Date(), updatedById: actorId })
-    .where(
-      and(
-        eq(customerDistributors.customerId, customerId),
-        eq(customerDistributors.isPrimary, true),
-      ),
-    );
 }
 
 const editSchema = z.object({
@@ -530,7 +551,7 @@ export async function updateDistributor(
   try {
     const parsed = editSchema.safeParse(input);
     if (!parsed.success) return err("Nothing to change.", "validation");
-    const { linkId, distributorId, isPrimary, note } = parsed.data;
+    const { linkId, distributorId, note } = parsed.data;
     const ctx = await requireCapability("customer.classify");
 
     const [link] = await db
@@ -568,12 +589,10 @@ export async function updateDistributor(
     }
 
     await db.transaction(async (tx) => {
-      if (isPrimary === true) await clearPrimary(tx, link.customerId, ctx.user.id);
       await tx
         .update(customerDistributors)
         .set({
           ...(distributorId ? { distributorCustomerId: distributorId } : {}),
-          ...(isPrimary === undefined ? {} : { isPrimary }),
           // `null` clears the note; omitting the key leaves it alone. Two
           // different intentions that a single optional string cannot tell
           // apart, which is the same distinction `salesAmId` draws next door.
@@ -592,7 +611,7 @@ export async function updateDistributor(
         entityType: "customer",
         entityId: link.customerId,
         beforeState: { distributorId: link.distributorId },
-        afterState: { distributorId: distributorId ?? link.distributorId, isPrimary, note },
+        afterState: { distributorId: distributorId ?? link.distributorId, note },
       });
       /* Only a change of WHICH distributor is material; the primary badge and the
          note are bookkeeping about an arrangement already there. */
@@ -611,11 +630,11 @@ export async function updateDistributor(
 /**
  * Remove an arrangement.
  *
- * THE LAST ONE IS REFUSED while the account is still marked, because a
- * third-party customer with nobody billing it is the state the conversion
- * rules exist to prevent — reached by deletion instead of by creation, which
- * makes it no better. The refusal says the way out: the shop either has
- * another distributor, or it is not a third-party customer any more.
+ * ALLOWED EVEN FOR THE ONLY ONE (Dec 2026). A shop with no distributor is
+ * Distributor Pending: still third-party, still activity-only, and Accounts
+ * name the next distributor when they know it. It used to be refused, which
+ * left no way to say "this distributor was wrong" without inventing another.
+ * The removal is in the audit log with who it was.
  */
 export async function removeDistributor(linkId: string, confirmation?: ImpactConfirmation): Promise<Result> {
   try {
@@ -627,27 +646,14 @@ export async function removeDistributor(linkId: string, confirmation?: ImpactCon
         id: customerDistributors.id,
         customerId: customerDistributors.customerId,
         distributorId: customerDistributors.distributorCustomerId,
-        thirdParty: customers.thirdParty,
-        remaining: sql<number>`(
-          select count(*)::int from customer_distributors d
-           where d.customer_id = customer_distributors.customer_id
-             and d.id <> ${linkId}
-        )`,
       })
       .from(customerDistributors)
-      .innerJoin(customers, eq(customers.id, customerDistributors.customerId))
       .where(eq(customerDistributors.id, linkId));
     if (!link) return err("That arrangement no longer exists.", "not_found");
 
     const unreachable = await checkReachable(ctx.scope, [link.customerId]);
     if (unreachable) return err(unreachable, "not_permitted");
 
-    if (link.thirdParty && Number(link.remaining) === 0) {
-      return err(
-        "A third-party customer has to have a parent customer billing it. Add another parent customer first, or use No longer third party on its record.",
-        "rule_violation",
-      );
-    }
     /* What the person was shown — the review it sets aside, the phones that
        list who bills the shop — is still the true picture. */
     const refusal = await confirmImpact("crm-distributor-link", linkId, confirmation);
@@ -665,6 +671,7 @@ export async function removeDistributor(linkId: string, confirmation?: ImpactCon
         entityType: "customer",
         entityId: link.customerId,
         beforeState: { distributorId: link.distributorId },
+        afterState: { distributorId: null, pending: true },
       });
       await voidReviewForDistributorChange(tx, link.customerId, ctx.user);
     });

@@ -1,12 +1,15 @@
 import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
+import { followAliases } from "@/lib/services/customer-alias-service";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { holidayAppliesSql } from "@/lib/holiday-sql";
 import { z } from "zod";
 import { db } from "@/db";
 import {
+  appAccess,
+  thirdPartyActivities,
   attachmentParentEnum,
   attachments,
   auditLog,
@@ -57,6 +60,8 @@ import {
 } from "@/db/schema";
 import { MBOS_EVENT, writeTimelineEvent, type TimelineWriter } from "../timeline";
 import { APP_TIMEZONE, calendarDate } from "../business-date";
+import { DEAD_NO_NEW_ORDERS } from "../customer-status";
+import { activityById, isThirdPartyShop, mayTakeReceipt, recordThirdPartyActivity } from "../services/third-party-activity";
 import { qualifyLead } from "../services/lead-qualification-service";
 import { canVerifyLeadById, orgDesignatedGate, qualificationCollectorRefusal } from "../services/lead-verifier";
 import { requestOf } from "../services/lead-prospect-request-service";
@@ -69,7 +74,7 @@ import {
 } from "../services/lead-qualification-flow-service";
 import { latestReopen } from "../services/lead-reopen-service";
 import { gstinChangeClear, materialOf, reviewVoidPatch } from "../lead-review-void";
-import { convertLeadOnSecondOrder } from "../services/lead-conversion-service";
+import { convertLeadOnInvoicedOrder } from "../services/lead-conversion-service";
 import { moveLeadForSample } from "../services/sample-stage";
 import { markProspectReturned, submitProspect } from "../services/lead-submit-service";
 import { canDecideProspect, prospectVerificationRefusal, verificationStageRefusal } from "../services/prospect-verifier";
@@ -149,6 +154,7 @@ import {
 } from "../engines/leave";
 import type { EventKey, SlotOf } from "../notification-events";
 import { notifyEvent } from "../notify-event";
+import { canFor } from "@/lib/access-control";
 import { managerOf, NO_MANAGER } from "@/lib/services/notification-recipients";
 import {
   cleanTaskAnswers,
@@ -505,8 +511,12 @@ export async function ingestSyncBatch(
       continue;
     }
 
+    /* A phone synced before a customer merge still names the losing id. The
+       handlers see the survivor; the receipt and the queue keep what was sent. */
+    const live = await followAliases(item);
+
     /* 2 — dependencies. Named but absent is `retry`, not `accepted`. */
-    const missing = await missingDependencies(item, acceptedHere, refusedHere);
+    const missing = await missingDependencies(live, acceptedHere, refusedHere);
     if (missing.blocked) {
       const refusal: SyncResult = {
         queueId: item.queueId,
@@ -535,7 +545,7 @@ export async function ingestSyncBatch(
     /* 3 — the write itself. */
     let handled: Handled;
     try {
-      handled = await handleItem(principal, item);
+      handled = await handleItem(principal, live);
     } catch (e) {
       // An unexpected failure is a RETRY, not a rejection. A rejection tells
       // the salesman their order was refused; a database that hiccuped has not
@@ -557,7 +567,7 @@ export async function ingestSyncBatch(
 
     if (result.status === "accepted") {
       acceptedHere.add(item.entityId);
-      const customerId = customerIdOf(item);
+      const customerId = customerIdOf(live);
       if (customerId) touchedCustomers.add(customerId);
       const moneyDay = moneyDayOf(item);
       if (moneyDay) moneyDays.add(moneyDay);
@@ -899,7 +909,9 @@ async function missingDependencies(
     const rows = await db.execute<{ n: number }>(
       sql`select count(*)::int as n from ${sql.raw(table)} where id = ${dep}`,
     );
-    if (Number(rows[0]?.n ?? 0) === 0) {
+    /* A third-party shop's order or payment is kept as activity, not as a row
+       of `orders` or `payment_receipts` - what waits on it must still go. */
+    if (Number(rows[0]?.n ?? 0) === 0 && !((entity === "order" || entity === "payment") && (await activityById(dep)))) {
       return {
         retry: true,
         blocked: false,
@@ -1144,6 +1156,8 @@ type ScopedCustomer = {
    * never asked the Suspect question, whatever stage a lead record left on it.
    */
   thirdParty: boolean;
+  /** The customer status: a Dead customer takes no new order (13.5). */
+  status: string;
   ownerId: string | null;
   salesAmId: string | null;
   creditBlocked: boolean;
@@ -1191,6 +1205,7 @@ export async function scopedCustomer(
       leadStage: customers.leadStage,
       leadSalesType: customers.leadSalesType,
       thirdParty: customers.thirdParty,
+      status: customers.status,
       /* Whose book it is, carried so a conversion can move the sales seat
          through `assignedUserId` rather than re-deriving a fallback. */
       ownerId: customers.ownerId,
@@ -2763,6 +2778,10 @@ async function handleOrderChangeRequest(principal: MbosPrincipal, item: SyncItem
   const parsed = orderChangeSchema.safeParse(item.payload);
   if (!parsed.success) return validationRejection(parsed.error);
   const p = parsed.data;
+  const activity = await activityById(p.orderId);
+  if (activity) {
+    return handleActivityOrderUpdate(principal, { ...item, payload: { lines: p.lines, totalAmountPaise: p.totalAmountPaise } }, activity);
+  }
   /* THE ORDER HUB: an order with its order number is not changed, so there is
      nothing to request. An older handset still sends these; it is told why. */
   if ((await getConfig())["erp.orders.live"] === true) {
@@ -3190,7 +3209,39 @@ const orderSchema = z.object({
   valueUnavailable: wireBoolean.nullish(),
 });
 
+/** The words a handset puts where an order or receipt number would go. */
+const ACTIVITY_NUMBER = "Activity only";
+
+/**
+ * AN EDIT, A CANCEL OR A PROGRESS MARK ON A THIRD-PARTY ACTIVITY ORDER.
+ * There is no order to move, so the activity is kept in step and the handset
+ * is told it is done - never a retry, which would wait for ever for a row that
+ * is not coming.
+ */
+async function handleActivityOrderUpdate(
+  principal: MbosPrincipal,
+  item: SyncItem,
+  activity: NonNullable<Awaited<ReturnType<typeof activityById>>>,
+): Promise<Handled> {
+  if (activity.userId !== principal.user.id) {
+    return { kind: "rejected", value: reject("not_permitted", "Only the person who recorded this can change it.") };
+  }
+  const payload = (item.payload ?? {}) as { cancelTo?: unknown; lines?: Array<{ productId?: string; quantityCans?: number; ratePaise?: number | null }>; totalAmountPaise?: number };
+  const changed: Partial<typeof thirdPartyActivities.$inferInsert> = { updatedAt: new Date() };
+  if (payload.cancelTo === true) changed.cancelledAt = new Date();
+  else if (Array.isArray(payload.lines)) {
+    changed.lineItems = payload.lines;
+    changed.amountPaise = payload.totalAmountPaise ?? activity.amountPaise;
+  }
+  await db.update(thirdPartyActivities).set(changed).where(eq(thirdPartyActivities.id, activity.id));
+  return { kind: "accepted", value: { serverId: item.entityId, serverNumber: ACTIVITY_NUMBER } };
+}
+
 async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  if (item.op === "update") {
+    const activity = await activityById(item.entityId);
+    if (activity) return handleActivityOrderUpdate(principal, item, activity);
+  }
   /* An update carrying LINES is an edit; anything else is the order moving
      along — dispatched, delivered, confirmed by the shop. */
   if (item.op === "update") {
@@ -3305,6 +3356,54 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
         }. Nothing was written twice.`,
       ),
     };
+  }
+
+  /*
+   * A THIRD-PARTY SHOP BILLED TO ITSELF IS ACTIVITY ONLY: no order, bill, TO or
+   * conversion. Converted rather than refused - an APK in the field cannot
+   * know, and his work must be kept. Billing its distributor with this shop as
+   * the delivery party is an ordinary order and never reaches here.
+   * No credit, overdue, price or minimum check: they judge a Mahek sale.
+   */
+  /*
+   * A DEAD CUSTOMER TAKES NO NEW ORDER (13.5), said in words and not as a
+   * generic failure. Payments and visits are not refused anywhere. Placed
+   * AFTER the idempotent-resend check above, so an order accepted before the
+   * closure that is sent again is still answered as accepted.
+   */
+  if (customer.status === "dead") {
+    return { kind: "rejected", value: reject("not_permitted", `${customer.name} ${DEAD_NO_NEW_ORDERS}`) };
+  }
+
+  const priorActivity = await activityById(item.entityId);
+  if (priorActivity || isThirdPartyShop(customer)) {
+    if (priorActivity && priorActivity.userId !== principal.user.id) {
+      return { kind: "rejected", value: reject("duplicate", `This has already been recorded for ${customer.name}. Nothing was written twice.`) };
+    }
+    const names = await db
+      .select({ id: products.id, name: products.name })
+      .from(products)
+      .where(inArray(products.id, p.lines.map((l) => l.productId)));
+    const nameOf = new Map(names.map((n) => [n.id, n.name]));
+    await db.transaction(async (tx) => {
+      await recordThirdPartyActivity(tx, {
+        id: item.entityId,
+        customerId: customer.id,
+        kind: "order",
+        source: "mbos",
+        userId: principal.user.id,
+        occurredAt: p.orderedAt ? new Date(p.orderedAt) : new Date(item.clientCreatedAt),
+        amountPaise: p.valueUnavailable ? null : p.totalAmountPaise || null,
+        lineItems: p.lines.map((l) => ({
+          productId: l.productId,
+          product: nameOf.get(l.productId) ?? l.productId,
+          quantity: l.quantityCans,
+          unitPrice: l.ratePaise ?? 0,
+        })),
+        visitId: p.visitId ?? null,
+      });
+    });
+    return { kind: "accepted", value: { serverId: item.entityId, serverNumber: ACTIVITY_NUMBER } };
   }
 
   /* --- credit block. A DECISION accounts made, not a derivation. --- */
@@ -3522,12 +3621,12 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
      * subsystems reading a column that has stopped meaning what it says. The
      * two either both happen or neither does.
      *
-     * On the SECOND order, which is §Q as the client has corrected it — a
-     * first order from a shop that has just finished a trial is a few cans to
-     * try in their own booth, and it routinely does not repeat. The order just
-     * written is passed so it can be excluded from that count by id: the
-     * question is strictly whether this account has ordered BEFORE, and what
-     * counts as an order is `lib/order-status.ts`, never a status literal.
+     * ONLY ON AN INVOICED ORDER. A field order is not invoiced when it is taken,
+     * so this asks `meetsConversionRule` — the one count every door shares
+     * (`lib/services/invoiced-orders.ts`) — and converts a lead that already has
+     * the invoices the rule wants (an older sheet order, say). The lead
+     * otherwise converts when its first bill lands: the sheet projection, the ERP
+     * book and Accounts all ask the same function.
      *
      * `customerSince` is the day the order is FOR rather than today, because a
      * salesman may state a past date and the account began when it began.
@@ -3542,7 +3641,7 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
        field order — the sales seat rewritten from `owner_id` past a decided
        reassignment, `customer_since` moved, a second audit row and tombstone. */
     if (customer.kind === "lead" && convertedOn) {
-      await convertLeadOnSecondOrder(
+      await convertLeadOnInvoicedOrder(
         tx,
         {
           id: customer.id,
@@ -3554,7 +3653,6 @@ async function handleOrder(principal: MbosPrincipal, item: SyncItem): Promise<Ha
         convertedOn,
         principal.user.id,
         `ordered in the field (${serverNumber})`,
-        item.entityId,
       );
     }
 
@@ -3699,6 +3797,22 @@ async function handlePaymentUpdate(
     .limit(1);
 
   if (!receipt) {
+    /* A third-party shop's payment is activity: what became of the cash is
+       noted on it, and no money figure moves. */
+    const activity = await activityById(item.entityId);
+    if (activity) {
+      if (activity.userId !== principal.user.id) {
+        const found = await scopedCustomer(principal, activity.customerId);
+        if (!found.ok) return { kind: "rejected", value: found.value };
+      }
+      const said = [p.deposited ? `Deposited ${await today()}` : null, p.bounced ? `Cheque returned unpaid ${await today()}` : null]
+        .filter((x): x is string => !!x && !activity.note?.includes(x));
+      await db
+        .update(thirdPartyActivities)
+        .set({ note: [activity.note, ...said].filter(Boolean).join("\n") || null, updatedAt: new Date() })
+        .where(eq(thirdPartyActivities.id, activity.id));
+      return { kind: "accepted", value: { serverId: item.entityId } };
+    }
     return {
       kind: "retry",
       message:
@@ -3808,6 +3922,36 @@ async function handlePayment(principal: MbosPrincipal, item: SyncItem): Promise<
         `This receipt from ${customer.name} has already been recorded. Nothing was written twice — check the customer's statement rather than collecting again.`,
       ),
     };
+  }
+
+  /*
+   * MONEY FROM A THIRD-PARTY SHOP IS A RECEIPT ONLY AGAINST SOMETHING MAHEK
+   * BILLED IT. With no open bill and none named, it is the distributor's money
+   * and is kept as activity. The handset is never refused: the cash is in his
+   * hand either way.
+   */
+  const priorActivity = await activityById(item.entityId);
+  if (priorActivity || (isThirdPartyShop(customer) && !(await mayTakeReceipt(customer.id, p.billIds ?? [])))) {
+    if (priorActivity && priorActivity.userId !== principal.user.id) {
+      return { kind: "rejected", value: reject("duplicate", `This has already been recorded for ${customer.name}. Nothing was written twice.`) };
+    }
+    await db.transaction(async (tx) => {
+      await recordThirdPartyActivity(tx, {
+        id: item.entityId,
+        customerId: customer.id,
+        kind: "payment",
+        source: "mbos",
+        userId: principal.user.id,
+        occurredAt: new Date(item.clientCreatedAt),
+        amountPaise: p.amountPaise,
+        mode: p.mode ?? "Cash",
+        reference: p.reference ?? null,
+        note: p.note ?? null,
+        visitId: p.visitId ?? null,
+      });
+    });
+    await bindMbosMedia(p.chequePhotoId, "payment_receipt", item.entityId, principal.user.id);
+    return { kind: "accepted", value: { serverId: item.entityId, serverNumber: ACTIVITY_NUMBER } };
   }
 
   const openBills = await db
@@ -5298,6 +5442,101 @@ async function noteOnConvertedLead(
   return { kind: "accepted", value: { serverId: existing.id } };
 }
 
+/**
+ * A handset may CREATE a third-party shop, but changing an EXISTING shop's
+ * Direct/Third-party mark or its distributor is Accounts' and Admin's
+ * (`customer.classify`). Refusing would throw away the rest of what the
+ * salesman typed and park the item in his rejections; so the item is accepted,
+ * the classification is simply not applied, and the request is recorded —
+ * `sync_conflicts` (what he asked, what was kept, who) plus a bell for the
+ * Accounts managers — so no work is lost and nobody has to guess why the phone
+ * and the office disagree. Builds in the field resend the mark on every edit,
+ * so a request that changes nothing records nothing.
+ */
+async function withholdClassification<
+  T extends { thirdParty?: boolean | null; distributorCustomerId?: string | null; distributorSalesmanId?: string | null },
+>(
+  principal: MbosPrincipal,
+  existing: { id: string; name: string; thirdParty?: boolean | null },
+  p: T,
+): Promise<T> {
+  const wantsMark = p.thirdParty != null && p.thirdParty !== Boolean(existing.thirdParty);
+  let wantsDistributor = false;
+  let current: { id: string | null; name: string | null } = { id: null, name: null };
+  if (p.distributorCustomerId) {
+    const [link] = await db
+      .select({ id: customerDistributors.distributorCustomerId, name: customers.name })
+      .from(customerDistributors)
+      .innerJoin(customers, eq(customers.id, customerDistributors.distributorCustomerId))
+      .where(eq(customerDistributors.customerId, existing.id))
+      .limit(1);
+    current = { id: link?.id ?? null, name: link?.name ?? null };
+    wantsDistributor = p.distributorCustomerId !== current.id;
+  }
+  if (!wantsMark && !wantsDistributor) return p;
+  if (await canFor(principal.user, "customer.classify")) return p;
+
+  const now = new Date();
+  const asks: { field: string; asked: string; kept: string }[] = [];
+  if (wantsMark) {
+    asks.push({
+      field: "third_party",
+      asked: p.thirdParty ? "third-party customer" : "direct customer",
+      kept: existing.thirdParty ? "third-party customer" : "direct customer",
+    });
+  }
+  if (wantsDistributor) {
+    const [asked] = await db.select({ name: customers.name }).from(customers).where(eq(customers.id, p.distributorCustomerId!)).limit(1);
+    asks.push({
+      field: "distributor",
+      asked: `${asked?.name ?? "Unknown"} (${p.distributorCustomerId})`,
+      kept: current.id ? `${current.name} (${current.id})` : "none - Distributor Pending",
+    });
+  }
+  for (const a of asks) {
+    await db
+      .insert(syncConflicts)
+      .values({
+        id: `cfl_${randomUUID().slice(0, 12)}`,
+        entityType: "customers",
+        entityId: existing.id,
+        field: a.field,
+        sheetValue: a.asked,
+        appValue: a.kept,
+        decidedById: principal.user.id,
+        decidedAt: now,
+        resolution: "Asked from a handset; not applied - only Accounts and Admin change this.",
+      })
+      .onConflictDoNothing();
+  }
+  await db.insert(auditLog).values({
+    id: `aud_${randomUUID().slice(0, 12)}`,
+    actorId: principal.user.id,
+    action: "customer.classificationRequested",
+    entityType: "customer",
+    entityId: existing.id,
+    beforeState: Object.fromEntries(asks.map((a) => [a.field, a.kept])) as never,
+    afterState: Object.fromEntries(asks.map((a) => [a.field, a.asked])) as never,
+  });
+  const accounts = await db
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(appAccess, eq(appAccess.userId, users.id))
+    .where(and(eq(appAccess.app, "accounts"), eq(appAccess.role, "manager"), eq(users.active, true)));
+  await notifyEvent("customers.classification.requested", {
+    message: {
+      title: `Change requested for ${existing.name}`,
+      body: `${principal.user.name} asked from the field app: ${asks.map((a) => `${a.field === "distributor" ? "distributor" : "type"} ${a.asked}`).join("; ")}. Not applied - it is yours to decide.`,
+      kind: "warn",
+      href: `/accounts/customers/${existing.id}`,
+    },
+    to: { accounts: accounts.map((u) => u.id) },
+    actorId: principal.user.id,
+  }).catch(() => {});
+
+  return { ...p, thirdParty: undefined, distributorCustomerId: undefined, distributorSalesmanId: undefined };
+}
+
 async function handleLeadUpdate(
   principal: MbosPrincipal,
   item: SyncItem,
@@ -5308,7 +5547,7 @@ async function handleLeadUpdate(
      `convertedCustomerId`. Conversion is no longer a thing a button does (see
      below), so that `won` is dropped with it rather than parking a lead that
      never ordered on a rung that says it did. */
-  const p =
+  let p =
     parsed.data.convertedCustomerId != null && parsed.data.stage === "won"
       ? { ...parsed.data, stage: undefined }
       : parsed.data;
@@ -5353,6 +5592,10 @@ async function handleLeadUpdate(
      `leadWriteRefusal`. This row is loaded by the id the PAYLOAD names. */
   const refused = await leadWriteRefusal(principal, existing);
   if (refused) return { kind: "rejected", value: refused };
+
+  /* DIRECT / THIRD-PARTY AND THE DISTRIBUTOR ARE ACCOUNTS' (Dec 2026): a change
+     to an existing shop is accepted, not applied, and recorded for Accounts. */
+  p = await withholdClassification(principal, existing, p);
 
   /*
    * THE SALES MANAGER A LEAD IS UNDER DOES NOT FILL IN ITS QUALIFICATION.
@@ -5402,22 +5645,10 @@ async function handleLeadUpdate(
       };
     }
     billerToLink = { id: biller.id, name: biller.name };
-  } else if (p.thirdParty === true && !existing.thirdParty) {
-    const [linked] = await db
-      .select({ id: customerDistributors.id })
-      .from(customerDistributors)
-      .where(eq(customerDistributors.customerId, item.entityId))
-      .limit(1);
-    if (!linked) {
-      return {
-        kind: "rejected",
-        value: reject(
-          "validation",
-          `${existing.name} was marked as billed by a distributor without naming one. Say who bills it under "Who bills this shop".`,
-        ),
-      };
-    }
   }
+  /* A shop marked third-party with NO distributor named is saved as Distributor
+     Pending (Dec 2026) — it used to be refused here, which lost the salesman's
+     whole update. Accounts name the distributor later. */
 
   /*
    * A LOSS DECIDED BEFORE THE OFFICE REOPENED THE LEAD IS NOT A LOSS OF THE LEAD
@@ -5771,8 +6002,8 @@ async function handleLeadUpdate(
   }
   /*
    * `convertedCustomerId` no longer CONVERTS. This set `kind`, `won` and the converted mark on
-   * the say-so of a button that asked no gate; a lead now becomes a customer at
-   * its first order and nowhere else (`promotesToCustomerAt`). An older handset
+   * the say-so of a button that asked no gate; a lead now becomes a customer on
+   * its first INVOICED order and nowhere else (`meetsConversionRule`). An older handset
    * still sends the field — it is read as nothing, and the rest of the update
    * (a note, a stage, a fix) lands as it would have.
    */
@@ -5948,36 +6179,35 @@ async function handleLeadUpdate(
   if (billerToLink) {
     const biller = billerToLink;
     await db.transaction(async (tx) => {
+      /* ONE DISTRIBUTOR PER SHOP (Dec 2026): naming a different one CHANGES the
+         single arrangement rather than adding a second. */
       const [already] = await tx
-        .select({ id: customerDistributors.id })
+        .select({ id: customerDistributors.id, distributorId: customerDistributors.distributorCustomerId })
         .from(customerDistributors)
-        .where(
-          and(
-            eq(customerDistributors.customerId, item.entityId),
-            eq(customerDistributors.distributorCustomerId, biller.id),
-          ),
-        )
+        .where(eq(customerDistributors.customerId, item.entityId))
         .limit(1);
-      await tx
-        .update(customerDistributors)
-        .set({ isPrimary: false, updatedAt: new Date(), updatedById: principal.user.id })
-        .where(
-          and(
-            eq(customerDistributors.customerId, item.entityId),
-            eq(customerDistributors.isPrimary, true),
-            sql`${customerDistributors.distributorCustomerId} <> ${biller.id}`,
-          ),
-        );
       if (already) {
         await tx
           .update(customerDistributors)
           .set({
+            distributorCustomerId: biller.id,
             isPrimary: true,
             ...(p.distributorSalesmanId != null ? { distributorSalesmanId: p.distributorSalesmanId } : {}),
             updatedAt: new Date(),
             updatedById: principal.user.id,
           })
           .where(eq(customerDistributors.id, already.id));
+        if (already.distributorId !== biller.id) {
+          await tx.insert(auditLog).values({
+            id: `aud_${randomUUID().slice(0, 12)}`,
+            actorId: principal.user.id,
+            action: "customer.updateDistributor",
+            entityType: "customer",
+            entityId: item.entityId,
+            beforeState: { distributorId: already.distributorId },
+            afterState: { distributorId: biller.id, via: "handset" },
+          });
+        }
       } else {
         await tx.insert(customerDistributors).values({
           id: `cd_${randomUUID().slice(0, 12)}`,
@@ -10316,16 +10546,10 @@ async function handleCustomerCreate(
    * another shop is an arrangement that cannot be acted on.
    */
   let distributor: { id: string; name: string } | null = null;
-  if (p.thirdParty) {
-    if (!p.distributorCustomerId) {
-      return {
-        kind: "rejected",
-        value: reject(
-          "validation",
-          `${p.name} was opened as a shop we deliver to but nobody was named as billing it. Say who is invoiced and add it again.`,
-        ),
-      };
-    }
+  /* No distributor named is allowed: the shop is saved as Distributor Pending
+     (Dec 2026). One that IS named is still checked, below. Builds before this
+     always send one, and are accepted exactly as before. */
+  if (p.thirdParty && p.distributorCustomerId) {
     const [biller] = await db
       .select({
         id: customers.id,
@@ -10412,8 +10636,8 @@ async function handleCustomerCreate(
      * customer under its own id that existed nowhere here, so every order and
      * visit taken against it was refused as "not on MahekOne".
      *
-     * A lead becomes a customer when its first order is taken
-     * (`promotesToCustomerAt`), and an order can be taken against a lead. So
+     * A lead becomes a customer when its first order is INVOICED
+     * (`meetsConversionRule`), and an order can be taken against a lead. So
      * the conversion is REFUSED in words that say exactly that — and because
      * the refusal is a rejection of the create, the order queued behind it is
      * held as blocked with this sentence beside it, rather than refused later
@@ -10429,8 +10653,8 @@ async function handleCustomerCreate(
       value: reject(
         "validation",
         lead && lead.kind !== "lead"
-          ? `${lead.name} is already a customer — its first order made it one. Open it from Customers and take the order there; nothing needs converting.`
-          : `${lead?.name ?? p.name} becomes a customer when its first order is taken. Open the lead and take the order there — converting it by hand is no longer how it works.`,
+          ? `${lead.name} is already a customer. Open it from Customers and take the order there; nothing needs converting.`
+          : `${lead?.name ?? p.name} becomes a customer when its first order is invoiced. Open the lead and take the order there — converting it by hand is no longer how it works.`,
       ),
     };
   }
@@ -10891,12 +11115,14 @@ export async function recomputeHealthScore(customerId: string): Promise<void> {
     overdue: string;
     complaintsOpened: number;
     complaintsOpen: number;
+    thirdParty: boolean;
   }>(sql`
     select c.last_order_date::text as "lastOrderDate",
            c.last_visit_date::text as "lastVisitDate",
            c.cycle_days as "cycleDays",
            c.visit_frequency_days as "visitFrequencyDays",
            c.outstanding as "outstanding",
+           c.third_party as "thirdParty",
            -- What counts is lib/order-status.ts: three statuses spelled out here
            -- dropped an order once it was in transit or delivered, so a
            -- customer whose ERP orders had arrived read as buying less.
@@ -10928,7 +11154,8 @@ export async function recomputeHealthScore(customerId: string): Promise<void> {
      where c.id = ${customerId}
   `);
 
-  if (!row) return;
+  /* A third-party shop gets no automatic verdict. */
+  if (!row || row.thirdParty) return;
 
   const facts: HealthFacts = {
     lastOrderDate: row.lastOrderDate,

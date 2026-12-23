@@ -6,7 +6,7 @@ import { sampleEligibility } from "@/lib/services/lead-qualification-flow-servic
 import { deadFactsOf } from "@/lib/services/lead-dead-service";
 import { DeadRecordBar } from "@/components/leads/dead/dead-record-bar";
 import { ActingOnBehalfBar } from "@/components/leads/acting-on-behalf-bar";
-import { type LeadWorkspace } from "@/lib/lead-workspace";
+import { leadHref, type LeadWorkspace } from "@/lib/lead-workspace";
 import { qualificationAccess } from "@/lib/lead-qualification-access";
 import { canOpenModule } from "@/lib/access";
 import { canLogQualificationCall } from "@/lib/services/lead-reach-service";
@@ -14,7 +14,8 @@ import { FOLLOWUP_MATERIALS, type FollowUpDocs } from "@/lib/lead-followup";
 import { workableLeadIds } from "@/lib/services/lead-reach-service";
 import { DESK_MODULE, ownerChoices } from "@/lib/services/lead-desk-assignment-service";
 import { deskLeadRecord } from "@/lib/services/lead-calling-desk-service";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { resolveCustomerId } from "@/lib/services/customer-alias-service";
 import { requireUser } from "@/lib/auth";
 import { canFor } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
@@ -116,6 +117,9 @@ export async function Body({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
+  /* An id merged into another customer opens the survivor, wherever it was bookmarked. */
+  const survivor = await resolveCustomerId(id);
+  if (survivor !== id) redirect(leadHref(workspace, `leads/${survivor}`));
   /* A permanently Dead lead is read-only: every control below that would act on
      it is withheld, and the server and the database refuse it regardless. */
   const dead = Boolean((await deadFactsOf(id)).deadAt);

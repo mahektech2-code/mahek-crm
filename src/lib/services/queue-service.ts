@@ -53,9 +53,11 @@ export type QueueRow = QueueResult["entries"][number] & {
   assignedToName: string | null;
   kind: "lead" | "customer";
   /** Active, or gone quiet past twice their own cycle. Never `deactivated`. */
-  status: "active" | "inactive" | "deactivated";
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead";
   /** Asked for already, and waiting on a manager. Stops a second request. */
   deactivationRequested: boolean;
+  /** The resolver's cached display word (adds "At Risk"); null = not computed yet. */
+  statusWord: string | null;
   slowPayer: boolean;
   lastOrderDate: string | null;
   lastOrderValue: number;
@@ -184,6 +186,7 @@ async function queueInputs(
         lastConfirmedWhatsappDate: customers.lastConfirmedWhatsappDate,
         creditTermDays: customers.creditTermDays,
         outstanding: customers.outstanding,
+        statusWord: customers.statusWord,
         slowPayer: customers.slowPayer,
         doNotContact: customers.doNotContact,
         thirdParty: customers.thirdParty,
@@ -460,6 +463,8 @@ async function queueInputs(
       lastConfirmedWhatsappDate: c.lastConfirmedWhatsappDate,
       activeInOrderSystem: c.activeInOrderSystem,
       thirdParty: c.thirdParty,
+      // Lost and Dead keep PAYMENT recovery and nothing else (13.3 / 13.5 / 14).
+      paymentOnly: c.status === "lost" || c.status === "dead",
       // Which funnel ladder the field team is working this lead up, if any.
       // Null is every lead in the book before the funnel existed, and it is
       // chased on the prospect cadence exactly as it always was.
@@ -970,6 +975,7 @@ export async function getQueue(): Promise<QueueView> {
       // telecaller which conversation they are about to have.
       status: c.status,
       deactivationRequested: c.deactivationRequested,
+      statusWord: c.statusWord ?? null,
       slowPayer: c.slowPayer,
       lastOrderDate: c.lastOrderDate,
       lastOrderValue: c.lastOrderValue,

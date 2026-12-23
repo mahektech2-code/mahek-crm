@@ -19,6 +19,7 @@ import {
   mbosVisits,
   paymentReceipts,
 } from "@/db/schema";
+import { activityById } from "./third-party-activity";
 import { resolveScope, assertCustomerInScope, canFor } from "../access-control";
 import { canSeeFeedback, feedbackBehindMessage } from "./feedback-access";
 import { getConfig } from "../config/store";
@@ -893,7 +894,11 @@ async function customerBehind(
     .select({ customerId: table.customerId })
     .from(table)
     .where(eq(table.id, parentId));
-  return row?.customerId ?? null;
+  if (row) return row.customerId;
+  /* A cheque photographed against a third-party payment, which is activity and
+     has no receipt row. */
+  if (parentType === "payment_receipt") return (await activityById(parentId))?.customerId ?? null;
+  return null;
 }
 
 /**

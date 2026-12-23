@@ -4,6 +4,7 @@
  * ------------------------------------------------------------------------- */
 
 import { APP_TIMEZONE } from "./business-date";
+import { closedDisplayStatus, type DisplayStatus } from "./customer-status";
 
 const MONTHS = [
   "Jan",
@@ -393,23 +394,29 @@ export function phoneDisplay(phone: string): string {
 }
 
 /**
- * The status badge on the customer screens. The stored status is one lower-case
- * word and says nothing about slow payment or a customer who has not started
- * yet, so the label the screens were written against is derived here — in one
- * place, so the list and the record cannot disagree.
+ * The status word on every customer screen (requirement 13): Active, At Risk,
+ * Inactive, Lost, Deactivated or Dead - one list (`DISPLAY_STATUSES`), one
+ * order, one tone map. The CALCULATED part (At Risk) is the server resolver's
+ * cached `statusWord`; the closed statuses are decisions and always win. This
+ * is the TypeScript statement of the rule `STATUS_LABEL_SQL` states in SQL.
+ *
+ * "New" (never ordered) is not a status and "Slow payer" is a flag drawn beside
+ * it, so neither is ever returned here; `slowPayer` and `lastOrderDate` are
+ * still accepted so existing callers keep compiling.
  */
 export function customerStatusLabel(customer: {
   status: string;
+  statusWord?: string | null;
   slowPayer?: boolean;
   lastOrderDate?: string | null;
-}): "Active" | "Inactive" | "Deactivated" | "Slow payer" | "New" {
-  if (customer.status === "deactivated") return "Deactivated";
-  // Inactive outranks slow payer: it is the one that says stop and think. The
-  // record screen still shows the slow-payer badge beside it.
+  thirdParty?: boolean;
+}): DisplayStatus {
+  const closed = closedDisplayStatus(customer.status);
+  if (closed) return closed;
+  /* A third-party shop gets no automatic status. */
+  if (customer.thirdParty) return "Active";
   if (customer.status === "inactive") return "Inactive";
-  if (!customer.lastOrderDate) return "New";
-  if (customer.slowPayer) return "Slow payer";
-  return "Active";
+  return customer.statusWord === "At Risk" ? "At Risk" : "Active";
 }
 
 export function ageLabel(days: number): string {

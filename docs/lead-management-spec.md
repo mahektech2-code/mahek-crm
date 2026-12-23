@@ -80,9 +80,9 @@ eight).
 `lib/services/sample-service.ts` — `samplesAwaitingApproval`,
 `samplesAwaitingDispatch`, `samplesOverdueInTransit`, `samplesAwaitingReview`,
 `sampleFeedbackFor`, `sampleDeskCounts`, `sampleDetail`, `samplesForCustomer`.
-`lib/services/lead-conversion-service.ts` — `hasOrderedBefore`,
+`lib/services/lead-conversion-service.ts` — `meetsConversionRule`,
 `conversionColumns`, `recordConversion`, `convertIfNowQualified`,
-`convertLeadOnSecondOrder`.
+`convertLeadOnInvoicedOrder`.
 `lib/services/lead-qualification-service.ts` — `lineManagerFor`, `qualifyLead`.
 
 **Writes.** `lib/actions/leads.ts` — `advanceLeadStage`, `setLeadSalesType`,
@@ -714,7 +714,7 @@ first order**, so an account on this screen is already a customer in the
 ledger while still climbing the funnel's last three rungs. The screen says so
 rather than letting somebody discover it.
 
-*Reads* `leadOrders`, `leadReceipts`, `hasOrderedBefore`, `promotesToCustomerAt`.
+*Reads* `leadOrders`, `leadReceipts`, `meetsConversionRule`, `promotesToCustomerAt`.
 *Writes* `askForFirstOrder`, `advanceLeadStage`.
 *Modals* **M-15**, **M-01**.
 

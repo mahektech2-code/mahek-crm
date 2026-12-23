@@ -87,6 +87,10 @@ export const customerStatusEnum = pgEnum("customer_status", [
   "active",
   "inactive",
   "deactivated",
+  // 13.3 / 13.5: customer Lost and Dead (added by 0458; SEPARATE from a lead's
+  // lost/dead, which live in lead_stage and the lead trash).
+  "lost",
+  "dead",
 ]);
 
 export const callDirectionEnum = pgEnum("call_direction", ["outbound", "inbound"]);
@@ -2488,6 +2492,28 @@ export const customers = pgTable(
      * on.
      */
     cycleConfidence: integer("cycle_confidence"),
+    /**
+     * Buying predictability: predictable | variable | unpredictable, or null
+     * where there is not enough invoiced history (or the shop is third-party /
+     * a lead). DERIVED by `recomputeBuyingCycle` through
+     * `engines/buying-predictability.ts` and never typed. `cycleVariationPct`
+     * is the coefficient of variation of the gaps behind it, in whole percent.
+     */
+    cyclePredictability: text("cycle_predictability"),
+    cycleVariationPct: integer("cycle_variation_pct"),
+    /**
+     * THE DISPLAY STATUS, a DERIVED CACHE (requirement 13): Active | At Risk |
+     * Inactive | Lost | Deactivated | Dead, written by `recomputeInactivity`
+     * through the one resolver `engines/customer-status.ts` and never typed.
+     * `status` stays the stored enum the queue and the watch read; "At Risk"
+     * lives only here. Null = not computed yet, and every reader falls back to
+     * `status`. `reorderDueOn` / `reorderState` ('due' | 'overdue') are the
+     * Call Log's reorder rule, cached for the web list and the handset; a
+     * change in any of the three touches `updated_at` so a pull carries it.
+     */
+    statusWord: text("status_word"),
+    reorderDueOn: date("reorder_due_on"),
+    reorderState: text("reorder_state"),
     lastOrderDate: date("last_order_date"),
     lastOrderValue: bigint("last_order_value", { mode: "number" }).notNull().default(0),
     lastContactDate: date("last_contact_date"),
@@ -2555,6 +2581,15 @@ export const customers = pgTable(
     deletedById: text("deleted_by_id"),
     deletedByName: text("deleted_by_name"),
     deletedReason: text("deleted_reason"),
+    /**
+     * MERGED INTO another customer (requirements 19). Set means this row is the
+     * LOSING half of an Admin merge: it is hidden exactly like a trashed lead
+     * (`deleted_at` is set in the same write) but is never in the trash and
+     * never restorable — the survivor holds everything, and `customer_aliases`
+     * keeps the old id resolving. The row itself is never deleted.
+     */
+    mergedIntoId: text("merged_into_id"),
+    mergedAt: timestamp("merged_at", { withTimezone: true }),
 
     /* ------------------------------------------------------------------
      * MBOS — field sales.
@@ -5528,6 +5563,9 @@ export const customerDistributors = pgTable(
       .on(t.customerId)
       .where(sql`${t.isPrimary}`),
     index("customer_distributors_distributor_idx").on(t.distributorCustomerId),
+    // ONE DISTRIBUTOR PER SHOP (Dec 2026). Built by 0456 only where no shop
+    // already has two — see that migration for what happens otherwise.
+    uniqueIndex("customer_distributors_one_per_shop").on(t.customerId),
   ],
 );
 
@@ -6783,6 +6821,155 @@ function mbosColumns() {
 
 /** Which app wrote the event. Deliberately not a role — apps write, people act. */
 export const timelineSourceAppEnum = pgEnum("timeline_source_app", ["crm", "mbos", "hrms"]);
+
+/**
+ * WHAT A THIRD-PARTY SHOP ORDERED OR PAID, AS ACTIVITY ONLY.
+ *
+ * A third-party shop is billed by its distributor, so an order it gives us and
+ * money it hands over are not Mahek's sale: no `orders` row, no bill, no
+ * receivable, no receipt, no ERP order, and nothing that counts towards a
+ * figure. This is where they are kept instead - so the salesman's work is not
+ * lost and a future Distributor App has the history. Written only by
+ * `lib/services/third-party-activity.ts`; `id` is the caller's own id (the
+ * handset's order or payment id), which is what makes a resend a no-op.
+ */
+export const thirdPartyActivities = pgTable(
+  "third_party_activities",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** The distributor serving the shop when it was recorded, if one was named. */
+    distributorCustomerId: text("distributor_customer_id").references(() => customers.id, { onDelete: "set null" }),
+    /** `order` or `payment`. */
+    kind: text("kind").notNull(),
+    /** `crm`, `mbos` or `sheet`. */
+    source: text("source").notNull(),
+    userId: text("user_id").references(() => users.id),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    /** What was said it was worth, or paid. Never summed into any sales or money figure. */
+    amountPaise: bigint("amount_paise", { mode: "number" }),
+    lineItems: jsonb("line_items"),
+    mode: text("mode"),
+    reference: text("reference"),
+    note: text("note"),
+    visitId: text("visit_id"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("third_party_activities_customer_idx").on(t.customerId, t.occurredAt.desc()),
+    index("third_party_activities_user_idx").on(t.userId, t.updatedAt),
+  ],
+);
+
+/**
+ * CUSTOMER LOST / DEAD REQUESTS (requirements 13.3 and 13.5).
+ *
+ * A customer's `status` is `lost` or `dead` only after somebody with the
+ * authority approved a request recorded here, so the table is also the history:
+ * who asked, why, who decided, what they wrote, when, and what the customer
+ * owed at that moment. SEPARATE from a LEAD's lost/dead, which live in the
+ * lead ladder and the lead trash and are never touched by this.
+ *
+ * kind: `lost` (a Salesman asks; the Sales Manager of the team or an Admin
+ * decides), `reactivate_lost` (a Lost customer comes back: team Manager or
+ * Admin), `dead` (a Manager asks; ONLY an Admin decides).
+ * status: `pending`, `approved`, `rejected`, `withdrawn`.
+ * One pending request per customer and kind (partial unique index).
+ */
+export const customerStatusRequests = pgTable(
+  "customer_status_requests",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("pending"),
+    reason: text("reason").notNull(),
+    remarks: text("remarks"),
+    /** The customer's status when it was asked, for the audit trail. */
+    statusAtRequest: text("status_at_request"),
+    requestedById: text("requested_by_id").references(() => users.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionRemarks: text("decision_remarks"),
+    /** What the customer owed (paise) when it was decided: a Dead decision is made seeing this. */
+    outstandingAtDecision: bigint("outstanding_at_decision", { mode: "number" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("customer_status_requests_customer_idx").on(t.customerId, t.requestedAt.desc()),
+    uniqueIndex("customer_status_requests_pending_key")
+      .on(t.customerId, t.kind)
+      .where(sql`status = 'pending'`),
+  ],
+);
+
+/**
+ * ADMIN MERGE OF TWO CUSTOMER RECORDS (requirements 19), and the ids it keeps alive.
+ *
+ * `customer_merges` is the record of one merge: who, why, which id survived,
+ * what the losing row looked like (`before_snapshot` — enough to undo it by
+ * hand), what moved from which table, and which rows could NOT move because
+ * the survivor already had one (`clashes`). `customer_aliases` is the lookup
+ * that keeps an old id resolving — the record route, the handset's pushes and
+ * the sheet projection all ask it — and one old id can only point at one
+ * survivor.
+ */
+export const customerMerges = pgTable(
+  "customer_merges",
+  {
+    id: text("id").primaryKey(),
+    survivorId: text("survivor_id")
+      .notNull()
+      .references(() => customers.id),
+    loserId: text("loser_id")
+      .notNull()
+      .references(() => customers.id),
+    reason: text("reason").notNull(),
+    mergedById: text("merged_by_id").references(() => users.id),
+    mergedAt: timestamp("merged_at", { withTimezone: true }).notNull().defaultNow(),
+    /** `direct` or `third_party` — what the Admin chose where the two disagreed. */
+    classificationChoice: text("classification_choice"),
+    /** The whole losing row as it was, and the survivor's, before anything moved. */
+    beforeSnapshot: jsonb("before_snapshot").$type<Record<string, unknown>>().notNull(),
+    survivorSnapshot: jsonb("survivor_snapshot").$type<Record<string, unknown>>().notNull(),
+    /** `{ "<table>.<column>": rowsMoved }` */
+    moved: jsonb("moved").$type<Record<string, number>>().notNull().default({}),
+    /** Rows left on the losing record because the survivor already held one, by table. */
+    clashes: jsonb("clashes").$type<Record<string, number>>().notNull().default({}),
+    /** Outstanding and billed paise of each side before, and the survivor after. */
+    totals: jsonb("totals").$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    index("customer_merges_survivor_idx").on(t.survivorId),
+    uniqueIndex("customer_merges_loser_key").on(t.loserId),
+  ],
+);
+
+export const customerAliases = pgTable(
+  "customer_aliases",
+  {
+    oldId: text("old_id")
+      .primaryKey()
+      .references(() => customers.id),
+    survivorId: text("survivor_id")
+      .notNull()
+      .references(() => customers.id),
+    mergeId: text("merge_id")
+      .notNull()
+      .references(() => customerMerges.id),
+    mergedById: text("merged_by_id").references(() => users.id),
+    mergedAt: timestamp("merged_at", { withTimezone: true }).notNull().defaultNow(),
+    reason: text("reason").notNull(),
+  },
+  (t) => [index("customer_aliases_survivor_idx").on(t.survivorId)],
+);
 
 /**
  * One chronological stream per customer, written by BOTH apps (brief §1.1).

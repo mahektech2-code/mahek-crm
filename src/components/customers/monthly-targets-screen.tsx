@@ -44,12 +44,7 @@ const PER_PAGE = [25, 50, 100] as const;
  * `targetFilterClause`), so it would be a filter that always finds
  * nothing.
  */
-const STATUS_OPTIONS = [
-  { value: "Active", label: "Active" },
-  { value: "Slow payer", label: "Slow payer" },
-  { value: "Inactive", label: "Inactive" },
-  { value: "New", label: "New" },
-];
+const STATUS_OPTIONS = ["Active", "At Risk", "Inactive", "Lost", "Dead"].map((w) => ({ value: w, label: w }));
 
 type Source = "hand" | "carried" | "default";
 

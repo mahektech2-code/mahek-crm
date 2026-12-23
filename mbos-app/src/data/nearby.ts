@@ -68,6 +68,8 @@ export async function whatIsNearby(radiusMetres?: number): Promise<NearbyAnswer>
     outstandingPaise: number;
     lastOrderDate: string | null;
     cycleDays: number | null;
+    statusWord: string | null;
+    reorderState: string | null;
     lastVisitDate: string | null;
     leadStage: string | null;
     isLead: number;
@@ -81,7 +83,7 @@ export async function whatIsNearby(radiusMetres?: number): Promise<NearbyAnswer>
        record. The rung is still read — the engine weighs an open lead — but
        only for a row the rule says is one. */
     `SELECT c.id, c.name, c.phone, c.gpsLat, c.gpsLng,
-            c.outstandingPaise, c.lastOrderDate, c.cycleDays, c.lastVisitDate,
+            c.outstandingPaise, c.lastOrderDate, c.cycleDays, c.statusWord, c.reorderState, c.lastVisitDate,
             l.stage AS leadStage,
             ${leadCustomerClause('c')} AS isLead,
             ${filedLeadClause('c')} AS isFiledLead,
@@ -100,6 +102,8 @@ export async function whatIsNearby(radiusMetres?: number): Promise<NearbyAnswer>
     outstandingPaise: r.outstandingPaise ?? 0,
     lastOrderDate: r.lastOrderDate,
     cycleDays: r.cycleDays,
+    statusWord: r.statusWord,
+    reorderState: r.reorderState,
     lastVisitDate: r.lastVisitDate,
     leadStage: r.isLead ? r.leadStage : null,
     isLead: Number(r.isLead ?? 0),

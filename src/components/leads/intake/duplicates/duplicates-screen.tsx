@@ -64,6 +64,7 @@ export function DuplicatesScreen({
   dismissed,
   nameThreshold,
   canWork,
+  isAdmin = false,
 }: {
   /** Which app is drawing this. See `lib/lead-workspace.ts`. */
   workspace: LeadWorkspace;
@@ -73,6 +74,8 @@ export function DuplicatesScreen({
   dismissed: number;
   nameThreshold: number;
   canWork: boolean;
+  /** Only an Admin is offered the merge; the server checks it again. */
+  isAdmin?: boolean;
 }) {
   const { push } = useToast();
   const [answering, setAnswering] = React.useState<string | null>(null);
@@ -106,63 +109,26 @@ export function DuplicatesScreen({
     <div>
       <ScreenHeader
         title="Duplicates"
-        subtitle="Two records for one shop, found three ways. This screen can find them and cannot join them — which is stated below rather than left to be discovered."
+        subtitle="Two records for one shop, found three ways. Finding a pair never joins it: only an Admin merges, after looking at both."
       />
 
-      {/* ─────────────────────────────── the gap, named, above everything else */}
-      <Card className="mb-4 border-l-[3px] border-l-warn p-5">
-        <h2 className="text-base font-semibold text-ink">
-          There is no merge in MahekOne, and this screen will not pretend there is
-        </h2>
+      <Card className="mb-4 border-l-[3px] border-l-brand p-5">
+        <h2 className="text-base font-semibold text-ink">Merging is an Admin decision</h2>
         <p className="mt-1.5 max-w-[820px] text-[13px] leading-[19px] text-pretty text-body">
-          Joining two <code className="font-mono text-[12px]">customers</code> rows means
-          deciding what becomes of two sets of orders, bills, receipts, visits,
-          tasks and timeline entries — and one of those answers is a business
-          decision rather than a technical one:{" "}
-          <strong className="font-medium text-ink">
-            a merged lead&rsquo;s stage history is two histories
-          </strong>
-          , and <code className="font-mono text-[12px]">lead_stage_transitions</code> is
-          append-only by design. A transition recorded wrongly is corrected by a
-          further transition, never by an edit. Nothing here has an answer to what
-          two of them fused together would mean, and a merge function would be
-          deciding that by accident.
+          Two records that are the same real customer can be merged by an Admin. Nothing is merged
+          automatically, and never because a GSTIN, name or number matches: the Admin looks at both
+          records and their history, chooses the one that stays, says why and types a confirmation.
+          Every call, visit, order, bill, payment and complaint moves to the surviving record, the
+          old record is kept hidden, and its old id keeps opening the survivor.{" "}
+          {isAdmin ? (
+            <span>Use <strong className="font-medium text-ink">Review merge</strong> on a pair below.</span>
+          ) : (
+            <span>Ask an Admin to review a pair you believe is one customer.</span>
+          )}
         </p>
-
-        <div className="mt-4 text-[11px] font-medium tracking-[0.04em] text-muted uppercase">
-          What it needs before it can merge
-        </div>
-        <ol className="mt-2 max-w-[820px] list-decimal space-y-1.5 pl-5 text-[13px] text-body">
-          <li>
-            <strong className="font-medium text-ink">
-              A <code className="font-mono text-[12px]">customer_merges</code> table.
-            </strong>{" "}
-            Which record won, which lost, who decided and when — so a balance
-            somebody queries next year can be traced back through the join.
-          </li>
-          <li>
-            <strong className="font-medium text-ink">A decision on history.</strong>{" "}
-            Whether the losing row&rsquo;s stage transitions are carried over,
-            kept where they are and pointed at the survivor, or left behind with
-            the merge row as the only link. Somebody at Mahek answers this, not a
-            function.
-          </li>
-          <li>
-            <strong className="font-medium text-ink">
-              A <code className="font-mono text-[12px]">mergeCustomers</code> action.
-            </strong>{" "}
-            One write, audited, with its own capability — the same shape every
-            other irreversible decision in this product has.
-          </li>
-        </ol>
-
         <p className="mt-3 max-w-[820px] text-[13px] text-pretty text-muted">
-          Until those exist the only thing offered here is &ldquo;these are two
-          different shops&rdquo;, which takes a pair off the list. That answer is
-          recorded in the audit log, with the person and the reason, because there
-          is no table for it either — when{" "}
-          <code className="font-mono text-[12px]">customer_merges</code> lands it
-          should move there.
+          &ldquo;Not a duplicate&rdquo; takes a pair off the list and is recorded in the audit log with
+          the person and the reason.
         </p>
       </Card>
 
@@ -283,10 +249,16 @@ export function DuplicatesScreen({
                     >
                       Not a duplicate
                     </Button>
+                    {isAdmin ? (
+                      <Link
+                        href={`/crm/customers/merge?a=${pair.left.id}&b=${pair.right.id}`}
+                        className="text-[13px] font-medium text-brand no-underline hover:underline"
+                      >
+                        Review merge
+                      </Link>
+                    ) : null}
                     <span className="text-[13px] text-muted">
-                      There is nothing else to offer here — see the note above.
-                      Whichever record is the one being worked, the other stays
-                      exactly where it is.
+                      Nothing is joined until an Admin reviews the pair and confirms.
                     </span>
                   </div>
                 )}

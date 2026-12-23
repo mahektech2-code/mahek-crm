@@ -17,7 +17,7 @@ import type { Config } from "../config/registry";
  * ------------------------------------------------------------------------- */
 
 export type InactivityInput = {
-  status: "active" | "inactive" | "deactivated";
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead";
   lastOrderDate: BusinessDate | null;
   /** From E1. */
   cycleDays: number;
@@ -112,11 +112,12 @@ export function healthBand(
  * retention figure. `null` says so instead of picking a band.
  */
 export function bandFor(
-  input: { lastOrderDate: BusinessDate | null; cycleDays: number },
+  input: { lastOrderDate: BusinessDate | null; cycleDays: number; thirdParty?: boolean },
   today: BusinessDate,
   config: InactivityConfig,
 ): { band: HealthBand; cyclesElapsed: number; daysOverdue: number } | null {
-  if (!input.lastOrderDate || input.cycleDays <= 0) return null;
+  /* A third-party shop has no buying cycle, so no band. */
+  if (input.thirdParty || !input.lastOrderDate || input.cycleDays <= 0) return null;
   const daysSince = daysBetween(input.lastOrderDate, today);
   const cyclesElapsed = Math.round((daysSince / input.cycleDays) * 100) / 100;
   return {
@@ -172,7 +173,8 @@ export function evaluateInactivity(
   // evaluate as inactive: the status is this engine's own output, written back
   // by recomputeInactivity(), so treating it as a reason to skip would make
   // every flag erase itself on the following night.
-  if (customer.status === "deactivated") {
+  // Deactivated, Lost and Dead are decisions: automatic calculation never reads past them (13.6).
+  if (customer.status === "deactivated" || customer.status === "lost" || customer.status === "dead") {
     return NOT_INACTIVE(
       `Customer is ${customer.status}`,
       customer.cycleDays,

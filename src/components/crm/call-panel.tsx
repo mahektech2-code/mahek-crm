@@ -1,5 +1,6 @@
 "use client";
 
+import { predictabilityText } from "@/lib/predictability-labels";
 import { calendarDate } from "@/lib/business-date";
 import * as React from "react";
 import { productMatches } from "@/lib/product-match";
@@ -323,7 +324,10 @@ export type CustomerInfo = {
     lastOrderDaysAgo: number | null;
     cycleDays: number;
     cycleIsDefault: boolean;
+    thirdParty: boolean;
     nextOrderDate: string | null;
+    predictability?: "predictable" | "variable" | "unpredictable" | null;
+    variationPct?: number | null;
     lastCallDate: string | null;
     lastCallDaysAgo: number | null;
   } | null;
@@ -2355,10 +2359,12 @@ function CallPanelForm({
                             />
                             <Figure
                               label="Purchase cycle"
-                              value={`${info.purchase.cycleDays} days`}
+                              value={info.purchase.thirdParty ? "—" : `${info.purchase.cycleDays} days`}
                               sub={
-                                info.purchase.nextOrderDate
-                                  ? `Next order: ${shortDate(info.purchase.nextOrderDate)}`
+                                info.purchase.thirdParty
+                                  ? "Not tracked for third-party shops"
+                                  : info.purchase.nextOrderDate
+                                  ? `Next order: ${shortDate(info.purchase.nextOrderDate)} · ${predictabilityText(info.purchase.predictability, info.purchase.variationPct)}`
                                   : info.purchase.cycleIsDefault
                                     ? "Default - too little history"
                                     : "No order to count from"

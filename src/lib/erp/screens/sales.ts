@@ -97,6 +97,7 @@ import { bindInvoiceFile, closeHold, holdSentences, invoiceFileFor, invoiceFiles
 import { reasonByLabel } from "../engines/order-tracking";
 import { loadCustomers, partyStatus, type CustomerRow } from "./masters";
 import { gateRefusal, lineCleared } from "../engines/order-hub";
+import { THIRD_PARTY_NOT_BILLED } from "@/lib/services/third-party-activity";
 import { approvalLinesRefusal, createIntake, describeDuplicate, DuplicateFoundError, editIntake, type Intake, type IntakeLine } from "../order-hub";
 import { confirmImpact } from "@/lib/impact/registry";
 import { impactBatchKey } from "@/lib/impact/batch-key";
@@ -3062,6 +3063,7 @@ export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: 
   const godownId = await godownIdByName(text(h.godown));
   if (!godownId) return fieldErr("godown", "Godown is required");
   const billing = await partyByName(text(h.billing));
+  if (billing && billing.thirdParty) return fieldErr("billing", `${billing.name} ${THIRD_PARTY_NOT_BILLED}`);
   if (!billing) return fieldErr("billing", "Billing party is required");
   if (partyStatus(billing) === "Deactive") return fieldErr("billing", "This party is deactivated");
   /* A draft read off a WhatsApp message came by WhatsApp, whatever the form was sent with. */
@@ -3276,6 +3278,7 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
   const billing = await partyByName(text(h.billing) ?? head.billing.name);
   if (!billing) return fieldErr("billing", "Pick a billing party from the list");
   if (billing.id !== head.billing.id && partyStatus(billing) === "Deactive") return fieldErr("billing", "This party is deactivated");
+  if (billing.id !== head.billing.id && billing.thirdParty) return fieldErr("billing", `${billing.name} ${THIRD_PARTY_NOT_BILLED}`);
   const named = await deliveryByName(text(h.delivery), billing);
   if (!named.ok) return named;
   const delivery = named.data;

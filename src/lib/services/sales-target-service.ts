@@ -157,7 +157,7 @@ export async function existingCustomerTargetTotals(
       from monthly_targets mt
       join customers c on c.id = mt.customer_id
      where mt.year = ${year} and mt.month = ${month}
-       and c.status <> 'deactivated'
+       and c.status not in ('deactivated','lost','dead')
      group by 1
   `);
   const out: Record<string, number> = {};

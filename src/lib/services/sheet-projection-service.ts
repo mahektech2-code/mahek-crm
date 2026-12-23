@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { recordThirdPartyActivity, thirdPartyShopIds } from "./third-party-activity";
 import { DEAD_SKIP_REASON, deadLeadIds, recordDeadSkips, type DeadSkip } from "./lead-dead-service";
 import { db } from "@/db";
 import {
@@ -15,9 +16,8 @@ import {
   type OrderLine,
 } from "@/db/schema";
 import { isReceived, netOfTaxPaise } from "@/lib/sheet-parse";
-import { calendarDate } from "@/lib/business-date";
 import type { LeadSalesType, LeadStage } from "@/lib/lead-labels";
-import { conversionColumns, recordConversion } from "./lead-conversion-service";
+import { convertLeadsWithInvoicedOrders } from "./lead-conversion-service";
 import { getConfig } from "@/lib/config/store";
 import {
   recomputeAllBillPaid,
@@ -268,6 +268,7 @@ export async function projectCustomers(
           creditDays: customers.creditDays,
           ownerId: customers.ownerId,
           salesAmId: customers.salesAmId,
+          mergedIntoId: customers.mergedIntoId,
         })
         .from(customers)
         .where(inArray(customers.externalCode, codes))
@@ -353,6 +354,12 @@ export async function projectCustomers(
 
   for (const party of parties) {
     const known = byCode.get(partyKey(party.name));
+    /* A party whose customer was MERGED into another keeps its external code on
+       the losing row, so the sheet still finds it and must leave it alone: it is
+       neither updated (the survivor holds the account) nor created again (the
+       code is taken). Its orders and bills reach the survivor through the
+       alias, below. */
+    if (known?.mergedIntoId) continue;
 
     // This source carries no phone number at all. A new record therefore gets
     // none, and an existing one keeps whatever a person has since typed. The
@@ -455,41 +462,21 @@ export async function projectCustomers(
       adoptedLeads++;
       if (options.dryRun) continue;
 
-      const orderedOn = party.firstOrder ?? calendarDate(new Date());
-      const convertible = {
-        id: lead.id,
-        kind: "lead" as const,
-        ownerId: lead.ownerId,
-        salesAmId: lead.salesAmId,
-        leadSource: lead.leadSource,
-        leadStage: lead.leadStage,
-        salesType: lead.salesType,
-      };
-      const columns = conversionColumns(convertible, orderedOn);
-      await db.transaction(async (tx) => {
-        const moved = await tx
-          .update(customers)
-          .set({
-            ...columns,
-            externalCode: partyKey(party.name),
-            customerSince: lead.customerSince ?? orderedOn,
-            creditTermDays: party.creditDays ?? 30,
-            creditDays: party.creditDays,
-            updatedAt: new Date(),
-          })
-          // Guarded, so a lead an order converted between the read and this
-          // write is not recorded as converted a second time.
-          .where(and(eq(customers.id, lead.id), eq(customers.kind, "lead")))
-          .returning({ id: customers.id });
-        if (!moved.length) return;
-        await recordConversion(
-          tx,
-          convertible,
-          options.assignToUserId ?? null,
-          columns.salesAmId ?? null,
-          "its first order reached the order sheet",
-        );
-      });
+      /* ADOPTED, NOT CONVERTED. A row for this shop on the order sheet is not an
+         invoice: the lead is linked to the party (so its orders and bills find
+         it) and keeps its kind. It becomes a customer in the sweep at the end
+         of `projectSheet`, once a bill for one of its orders has landed and
+         the shared rule (`meetsConversionRule`) says so. */
+      await db
+        .update(customers)
+        .set({
+          externalCode: partyKey(party.name),
+          creditTermDays: party.creditDays ?? 30,
+          creditDays: party.creditDays,
+          updatedAt: new Date(),
+        })
+        // Still a lead: a conversion that landed in between is not touched.
+        .where(and(eq(customers.id, lead.id), eq(customers.kind, "lead")));
     } else {
       toInsert.push({
         id: newId("cus"),
@@ -599,11 +586,12 @@ export async function projectOrders(
   ].filter(Boolean) as string[];
   const known = codes.length
     ? await db
-        .select({ id: customers.id, externalCode: customers.externalCode })
+        .select({ id: customers.id, externalCode: customers.externalCode, mergedIntoId: customers.mergedIntoId })
         .from(customers)
         .where(inArray(customers.externalCode, codes))
     : [];
-  const customerByCode = new Map(known.map((c) => [c.externalCode!, c.id]));
+  /* A merged customer's code resolves to the SURVIVOR: its orders land there. */
+  const customerByCode = new Map(known.map((c) => [c.externalCode!, c.mergedIntoId ?? c.id]));
 
   const refs = [...grouped.keys()].map((n) => `SHEET-${n}`);
   const existing = refs.length
@@ -613,6 +601,7 @@ export async function projectOrders(
         .where(inArray(orders.externalRef, refs))
     : [];
   const orderByRef = new Map(existing.map((o) => [o.externalRef!, o.id]));
+  const thirdParty = await thirdPartyShopIds();
 
   let created = 0;
   let updated = 0;
@@ -650,6 +639,26 @@ export async function projectOrders(
     // The order's value: the sum of its lines, GST and discount included, which
     // is what Final Amount is per line.
     const total = group.reduce((sum, l) => sum + (l.finalAmountPaise ?? 0), 0);
+
+    /* A NEW sheet order billed to a third-party shop is kept as activity: no
+       order and (below) no bill. One already in the book is left in step. */
+    if (thirdParty.has(customerId) && !orderByRef.has(`SHEET-${orderNumber}`)) {
+      skip("billed to a third-party shop - kept as activity, no order or bill");
+      if (!options.dryRun) {
+        await recordThirdPartyActivity(db, {
+          id: `tpa_sheet_${orderNumber}`,
+          customerId,
+          kind: "order",
+          source: "sheet",
+          userId: null,
+          occurredAt: istNoon(head.orderDate),
+          amountPaise: total,
+          lineItems: group.map((l) => ({ product: l.description ?? "(not named)", quantity: l.cans ?? 0 })),
+          reference: orderNumber,
+        });
+      }
+      continue;
+    }
     // And the same sale in the unit a target is written in. See
     // `orders.net_amount_paise`, and `netOfTaxPaise` for why it is Amount AFTER
     // the discount rather than Amount.
@@ -1144,6 +1153,7 @@ export async function projectBillsFromOrders(
   const billByRef = new Map(
     existing.filter((b) => b.externalRef).map((b) => [b.externalRef!, b]),
   );
+  const thirdParty = await thirdPartyShopIds();
   const billByNo = new Map(existing.map((b) => [b.billNo, b]));
   /*
    * The `decided` guard that used to sit here is gone with the thing it
@@ -1213,6 +1223,8 @@ export async function projectBillsFromOrders(
     };
 
     const stored = billByRef.get(externalRef);
+    /* No new bill to a third-party shop; one already raised stays in step. */
+    if (!stored && thirdParty.has(order.customerId)) continue;
     // Reported as unchanged rather than as updated, here and on a real run,
     // because "565 updated" on a pass that wrote nothing is what let this run
     // for as long as it did.
@@ -1305,11 +1317,12 @@ export async function projectBills(
   ];
   const known = names.length
     ? await db
-        .select({ id: customers.id, externalCode: customers.externalCode })
+        .select({ id: customers.id, externalCode: customers.externalCode, mergedIntoId: customers.mergedIntoId })
         .from(customers)
         .where(inArray(customers.externalCode, names.map(partyKey)))
     : [];
-  const customerByKey = new Map(known.map((c) => [c.externalCode!, c.id]));
+  const customerByKey = new Map(known.map((c) => [c.externalCode!, c.mergedIntoId ?? c.id]));
+  const thirdParty = await thirdPartyShopIds();
 
   // Which orders exist, so a bill is never attached to a customer the order
   // does not belong to.
@@ -1401,6 +1414,8 @@ export async function projectBills(
 
     const stored = billByRef.get(externalRef);
     const noop = stored ? billUnchanged(stored, values) : false;
+    /* No new bill to a third-party shop; one already raised stays in step. */
+    if (!stored && thirdParty.has(customerId)) continue;
 
     if (options.dryRun) {
       if (stored) {
@@ -1496,6 +1511,14 @@ export async function projectSheet(
     : await projectBillsFromOrders(options);
 
   if (!options.dryRun) {
+    /* THE LEADS THAT NOW HAVE AN INVOICE. A bill raised here has no person or
+       call behind it, so this sweep is where the sheet converts a lead: the same
+       rule every other door asks, over every lead with a counting invoiced order. */
+    await convertLeadsWithInvoicedOrders(db, {
+      actorId: options.assignToUserId ?? null,
+      how: "its first invoiced order reached the order sheet",
+    });
+
     // Derived values are never written by hand — they are rebuilt from the
     // rows that just landed. Order matters: statuses come from paid_amount,
     // outstanding from the bills, and the follow-up stage from what is

@@ -70,8 +70,12 @@ const createSchema = z.object({
   application: z.string().trim().max(200).optional(),
   ownerId: z.string().min(1).nullable().optional(),
   notes: z.string().trim().max(2000).optional(),
-  /** The parent customer we bill. Required: it is what makes this a third party. */
-  parentId: z.string().min(1, "Pick the parent customer who bills them."),
+  /**
+   * The distributor who bills them. OPTIONAL (Dec 2026): a shop saved without
+   * one is Distributor Pending — still third-party, still activity-only, and
+   * Accounts name the distributor later.
+   */
+  parentId: z.string().min(1).nullish(),
   allowDuplicate: z.boolean().optional(),
 });
 
@@ -110,8 +114,10 @@ export async function createThirdPartyCustomer(
       ]);
     }
 
-    const parentProblem = await checkDistributors([v.parentId], []);
-    if (parentProblem) return err(parentProblem, "rule_violation", [{ field: "parentId", message: parentProblem }]);
+    if (v.parentId) {
+      const parentProblem = await checkDistributors([v.parentId], []);
+      if (parentProblem) return err(parentProblem, "rule_violation", [{ field: "parentId", message: parentProblem }]);
+    }
 
     /* Whose book it is in, as for any customer: the named owner, or the person
        adding it. The sales seat is left for Accounts, who decide whose book an
@@ -148,11 +154,13 @@ export async function createThirdPartyCustomer(
       }
     }
 
-    const [parent] = await db
-      .select({ id: customers.id, name: customers.name, salesAmId: customers.salesAmId })
-      .from(customers)
-      .where(eq(customers.id, v.parentId))
-      .limit(1);
+    const [parent] = v.parentId
+      ? await db
+          .select({ id: customers.id, name: customers.name, salesAmId: customers.salesAmId })
+          .from(customers)
+          .where(eq(customers.id, v.parentId))
+          .limit(1)
+      : [];
 
     const day = await today();
     const customerId = gen("cus");
@@ -188,15 +196,17 @@ export async function createThirdPartyCustomer(
         updatedAt: now,
       });
 
-      await tx.insert(customerDistributors).values({
-        id: gen("cd"),
-        customerId,
-        distributorCustomerId: v.parentId,
-        isPrimary: true,
-        note: "Added as a third-party customer",
-        createdById: ctx.user.id,
-        updatedById: ctx.user.id,
-      });
+      if (v.parentId) {
+        await tx.insert(customerDistributors).values({
+          id: gen("cd"),
+          customerId,
+          distributorCustomerId: v.parentId,
+          isPrimary: true,
+          note: "Added as a third-party customer",
+          createdById: ctx.user.id,
+          updatedById: ctx.user.id,
+        });
+      }
 
       await tx.insert(auditLog).values({
         id: gen("aud"),
@@ -218,15 +228,20 @@ export async function createThirdPartyCustomer(
     await notifyEvent("customers.third_party.created", {
       message: {
         title: `New third-party customer: ${v.name}`,
-        body: `${ctx.user.name} added ${v.name} (${v.city}) under ${parent?.name ?? "its parent customer"}.`,
+        body: parent
+          ? `${ctx.user.name} added ${v.name} (${v.city}) under ${parent.name}.`
+          : `${ctx.user.name} added ${v.name} (${v.city}) - Distributor Pending.`,
         href: `/crm/customers/${customerId}`,
       },
       to: { owner: notMe(ownerId), parentSales: notMe(parent?.salesAmId) },
       actorId: ctx.user.id,
     }).catch(() => {});
 
-    refresh(`/crm/third-parties/${v.parentId}`);
-    return ok({ customerId, parentName: parent?.name ?? "" }, `${v.name} added under ${parent?.name ?? "its parent customer"}`);
+    refresh(...(v.parentId ? [`/crm/third-parties/${v.parentId}`] : []));
+    return ok(
+      { customerId, parentName: parent?.name ?? "" },
+      parent ? `${v.name} added under ${parent.name}` : `${v.name} added - Distributor Pending`,
+    );
   } catch (e) {
     return fromThrown(e);
   }
@@ -311,6 +326,18 @@ export async function linkCustomersAsThirdParty(
     for (const r of rows) {
       const refusal = linkRefusal(r, parentId);
       if (refusal) return err(`${r.name}: ${refusal}`, "rule_violation");
+    }
+
+    /* ONE DISTRIBUTOR PER SHOP: a shop that already has a different one is
+       changed on its own record, not given a second. */
+    const held = await db
+      .select({ customerId: customerDistributors.customerId, distributorId: customerDistributors.distributorCustomerId })
+      .from(customerDistributors)
+      .where(inArray(customerDistributors.customerId, customerIds));
+    const other = held.find((h) => h.distributorId !== parentId);
+    if (other) {
+      const name = rows.find((r) => r.id === other.customerId)?.name ?? "A shop";
+      return err(`${name} already has a distributor. A shop has one - change it on its own record.`, "rule_violation");
     }
 
     await db.transaction(async (tx) => {
@@ -414,13 +441,14 @@ export async function moveOlderThirdPartyLeads(
             updatedById: ctx.user.id,
           })
           .where(eq(customers.id, m.customerId));
-        await tx
+        /* One per shop: an arrangement already there is CHANGED, never added to. */
+        const updated = await tx
           .update(customerDistributors)
-          .set({ isPrimary: false })
-          .where(eq(customerDistributors.customerId, m.customerId));
-        await tx
-          .insert(customerDistributors)
-          .values({
+          .set({ distributorCustomerId: m.parentId, isPrimary: true, updatedAt: new Date(), updatedById: ctx.user.id })
+          .where(eq(customerDistributors.customerId, m.customerId))
+          .returning({ id: customerDistributors.id });
+        if (!updated.length) {
+          await tx.insert(customerDistributors).values({
             id: gen("cd"),
             customerId: m.customerId,
             distributorCustomerId: m.parentId,
@@ -428,11 +456,8 @@ export async function moveOlderThirdPartyLeads(
             note: "Moved from Lead Management",
             createdById: ctx.user.id,
             updatedById: ctx.user.id,
-          })
-          .onConflictDoUpdate({
-            target: [customerDistributors.customerId, customerDistributors.distributorCustomerId],
-            set: { isPrimary: true, updatedAt: new Date(), updatedById: ctx.user.id },
           });
+        }
         await tx.insert(auditLog).values({
           id: gen("aud"),
           actorId: ctx.user.id,

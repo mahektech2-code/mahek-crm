@@ -12,7 +12,7 @@ The order form is `mbos-app/app/order.tsx`. It prices and assesses the cart with
 | Engines | `mbos-app/src/engines/schemes.ts`; `src/lib/sku-lines.ts` | Scheme discounts; SKU line words |
 | Server | `src/app/api/mbos/order-products/route.ts` | Usual products and best sellers for one shop (a request, not a pull channel) |
 | Server | `src/lib/actions/mbos.ts` | `orderSchema`, `handleOrder`, `checkOrderLines`, `handleOrderEdit`, `handleOrderChangeRequest`, `handleOrderProgress` |
-| Server | `src/lib/services/lead-conversion-service.ts` | `convertLeadOnSecondOrder` |
+| Server | `src/lib/services/lead-conversion-service.ts` | `convertLeadOnInvoicedOrder` |
 | Server | `src/lib/services/order-approval-service.ts` | `approveOrder`, `declineOrder`, `tellTheAuthor` |
 
 ## The phone's assessment
@@ -53,7 +53,7 @@ Then, in one transaction: the order number from the series, `status: 'pending_ap
 
 <Code file="src/lib/actions/mbos.ts" symbol="checkOrderLines" collapsed />
 
-<Code file="src/lib/services/lead-conversion-service.ts" symbol="convertLeadOnSecondOrder" />
+<Code file="src/lib/services/lead-conversion-service.ts" symbol="convertLeadOnInvoicedOrder" />
 
 <DbTable name="orders" only={["customer_id", "delivery_customer_id", "user_id", "source", "order_no", "approved_by_id", "approved_at", "decline_reason", "customer_confirmed_at", "delivery_confirmed_at", "delivery_discrepancy", "ordered_at"]} note={{
   customer_id: "Who we invoice. Every credit and outstanding figure is read from this account.",
@@ -110,7 +110,7 @@ Any new raw SQL in `handleOrder` takes ISO strings.
 
 | Gap | Where |
 |---|---|
-| Conversion is on the second order; AGENTS.md says first | `lead-conversion-service.ts` `convertLeadOnSecondOrder` |
+| Conversion is on the second order; AGENTS.md says first | `lead-conversion-service.ts` `convertLeadOnInvoicedOrder` |
 | No handset screen sends customer/delivery confirmation; `handleOrderProgress` is server-only in practice | `src/lib/actions/mbos.ts`; no `customerConfirmedAt` in `mbos-app/` |
 | AGENTS.md says the decline notice carries no `mbosHref`; it carries `/orders` | `order-approval-service.ts` `tellTheAuthor` |
 | The handset's fallback for `mbos.orders.approvalThresholdPaise` differs between `data/orders.ts` and `data/config.ts` | `mbos-app/src/data/orders.ts`, `mbos-app/src/data/config.ts` |

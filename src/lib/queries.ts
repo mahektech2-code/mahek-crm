@@ -40,6 +40,8 @@ import { NOTHING_RECORDED, type OrderProducts } from "./order-lines";
 import { orderProductsFor } from "./services/order-lines-service";
 import type { CallDetailView } from "./call-detail";
 import { getConfig } from "./config/store";
+import { invoicedOrderCountSql } from "./services/invoiced-orders";
+import { NEW_CUSTOMER_AT, REGULAR_CUSTOMER_AT, relationshipStageFor, type RelationshipStage } from "./relationship-stage";
 import { upcomingBirthdays, type UpcomingBirthday } from "./customer-contacts";
 
 /* ---------------------------------------------------------------------------
@@ -223,6 +225,9 @@ export async function hasOwnStatusRequest(userId: string): Promise<boolean> {
       select 1 from customers
        where (deactivation_requested and deactivation_requested_by_id = ${userId})
           or (reactivation_requested and reactivation_requested_by_id = ${userId})
+       union all
+      select 1 from customer_status_requests
+       where status = 'pending' and requested_by_id = ${userId}
     ) as yes
   `);
   return Boolean(row?.yes);
@@ -421,6 +426,10 @@ export type StoredNextStep = {
 };
 
 export type CustomerRow = typeof customers.$inferSelect & {
+  /** Distinct successful invoiced orders; null where the read did not ask. */
+  invoicedOrders?: number;
+  /** New / Regular Customer, derived from `invoicedOrders`. Null: none yet, a lead, or third-party. */
+  relationshipStage?: RelationshipStage | null;
   ownerName: string | null;
   salesAmName: string | null;
   salesManagerName: string | null;
@@ -477,16 +486,19 @@ export const PLACE_NAMES_SQL = sql<PlaceNames>`json_build_object(
  * of one rule is a drift risk, so an integration test asserts they agree for
  * every combination rather than trusting that they do.
  *
- * Order matters and matches the original: deactivated, then inactive (which
- * outranks slow payer, because it is the one that says stop and think), then
- * never-ordered, then slow payer.
+ * The closed statuses win, a third-party shop gets no automatic status, a
+ * stored `inactive` is Inactive, and `status_word` (the resolver's cache)
+ * adds the one word the stored enum cannot carry: At Risk. "New" and "Slow
+ * payer" are not statuses and are no longer produced.
  */
 export const STATUS_LABEL_SQL = sql<string>`
   case
     when customers.status = 'deactivated' then 'Deactivated'
+    when customers.status = 'dead'        then 'Dead'
+    when customers.status = 'lost'        then 'Lost'
+    when customers.third_party            then 'Active'
     when customers.status = 'inactive'    then 'Inactive'
-    when customers.last_order_date is null then 'New'
-    when customers.slow_payer             then 'Slow payer'
+    when customers.status_word = 'At Risk' then 'At Risk'
     else 'Active'
   end
 `;
@@ -521,6 +533,12 @@ export type CustomerListFilters = {
    * than one, validated by `accountTypeParam` before it ever reaches here.
    */
   thirdParty?: string;
+  /**
+   * THE RELATIONSHIP STAGE: "new" (1-2 invoiced orders), "regular" (3 or more),
+   * `,`-separated for both. Derived from the invoiced-order count, never stored
+   * (`lib/relationship-stage.ts`); direct customers only.
+   */
+  relationship?: string;
   /** "column:asc" or "column:desc" — see `resolveSort`. Absent sorts by name. */
   sort?: string;
   page?: number;
@@ -931,6 +949,19 @@ export function customerFiltersOnly(
     else if (picked.length > 1) where.push(sql`(${or(...picked)})`);
   }
 
+  if (filters.relationship) {
+    const picked = splitMulti(filters.relationship).flatMap((w) =>
+      w === "new"
+        ? [sql`(${invoicedOrderCountSql("customers.id")} between ${NEW_CUSTOMER_AT} and ${REGULAR_CUSTOMER_AT - 1})`]
+        : w === "regular"
+          ? [sql`(${invoicedOrderCountSql("customers.id")} >= ${REGULAR_CUSTOMER_AT})`]
+          : [],
+    );
+    if (picked.length) {
+      where.push(sql`(customers.kind = 'customer' and not customers.third_party and (${sql.join(picked, sql` or `)}))`);
+    }
+  }
+
   return where.length ? and(...where) : undefined;
 }
 
@@ -1068,6 +1099,14 @@ export const TARGETABLE_CUSTOMER_SQL = sql`customers.kind = 'customer'`;
  */
 export const NOT_A_LEAD_SQL = sql`not (customers.kind = 'lead' and not customers.third_party)`;
 
+/** The shop has a distributor we can still bill: linked, and that account is neither deactivated nor deleted. */
+const ACTIVE_DISTRIBUTOR_SQL = sql`exists (
+  select 1 from customer_distributors d
+    join customers dc on dc.id = d.distributor_customer_id
+   where d.customer_id = customers.id
+     and dc.status not in ('deactivated','lost','dead') and dc.deleted_at is null
+)`;
+
 /** One account-type filter's own clause — the value `customerFilterClause` used to inline directly. */
 function thirdPartyClause(value: string): SQL {
   switch (value) {
@@ -1089,15 +1128,16 @@ function thirdPartyClause(value: string): SQL {
       return DIRECT_CUSTOMER_SQL;
     case "nodistributor":
       /*
-       * Converted, and nobody recorded as billing them. It should be empty —
-       * `convertToThirdParty` writes the mark and the arrangement in one
-       * transaction — and what fills it is the accounts marked before that
-       * was true. A row nobody can account for is worse than one that says
-       * why it is there, so it is a filter rather than a report nobody opens.
+       * DISTRIBUTOR PENDING (Dec 2026): third-party, and nobody who can bill
+       * them is on record — no arrangement at all, or the one there names a
+       * distributor that has since been deactivated or removed. Derived, never
+       * stored, so deactivating a distributor moves its shops here by itself
+       * and none of them becomes a direct customer.
        */
-      return sql`customers.third_party and not exists (
-        select 1 from customer_distributors d where d.customer_id = customers.id
-      )`;
+      return sql`customers.third_party and not ${ACTIVE_DISTRIBUTOR_SQL}`;
+    case "assigned":
+      /* The other half, so Pending + Assigned is every third-party shop. */
+      return sql`customers.third_party and ${ACTIVE_DISTRIBUTOR_SQL}`;
     case "delivered":
       // Goods actually went here, on somebody else's bill. `customers.id`
       // spelled out: Drizzle renders the column reference bare, and a bare
@@ -1205,6 +1245,9 @@ export async function listCustomersPage(
          where complaints.customer_id = customers.id
            and ${complaints.status} in ('open','in_progress','awaiting_customer')
       )`,
+      // How many distinct successful invoiced orders: the relationship stage is
+      // derived from it and stored nowhere (`lib/relationship-stage.ts`).
+      invoicedOrders: invoicedOrderCountSql("customers.id"),
       // `customers.id` spelled out for the reason the file already documents:
       // Drizzle renders the reference bare, and a bare `id` inside a correlated
       // subquery binds to the inner table and quietly matches everything.
@@ -1266,6 +1309,12 @@ export async function listCustomersPage(
       salesManagerName: r.salesManagerName,
       backOfficeAmName: r.backOfficeAmName,
       openComplaints: Number(r.openComplaints),
+      invoicedOrders: Number(r.invoicedOrders),
+      relationshipStage: relationshipStageFor({
+        kind: r.customer.kind,
+        thirdParty: r.customer.thirdParty,
+        invoicedOrders: Number(r.invoicedOrders),
+      }),
       deliveredOrders: Number(r.deliveredOrders),
       servedShops: Number(r.servedShops),
       nextStep: r.nextStep ?? null,
@@ -1588,7 +1637,17 @@ function timelineBranch(
                  concat('₹', to_char(round(o.total_amount / 100.0), 'FM9G99G99G999')),
                  o.decline_reason)
           from orders o left join users u on u.id = o.user_id
-         where o.customer_id = ${customerId}`;
+         where o.customer_id = ${customerId}
+        union all
+        /* A third-party shop's order is activity, never a Mahek sale, and says so. */
+        select a.id, 'Order', a.occurred_at, coalesce(u.name, 'Order sheet'),
+               case when a.cancelled_at is null then 'Third-party activity order (not a Mahek sale)'
+                    else 'Third-party activity order cancelled' end,
+               concat_ws(' · ',
+                 case when a.amount_paise is not null then concat('₹', to_char(round(a.amount_paise / 100.0), 'FM9G99G99G999')) end,
+                 a.note)
+          from third_party_activities a left join users u on u.id = a.user_id
+         where a.customer_id = ${customerId} and a.kind = 'order'`;
     case "Reminder":
       return sql`
         select r.id, 'Reminder', r.created_at, u.name, r.note,
@@ -1628,7 +1687,13 @@ function timelineBranch(
                    when 'rejected' then pr.reject_reason
                  end)
           from payment_receipts pr left join users u on u.id = pr.reported_by_id
-         where pr.customer_id = ${customerId}`;
+         where pr.customer_id = ${customerId}
+        union all
+        select a.id, 'Payment', a.occurred_at, coalesce(u.name, 'Order sheet'),
+               concat('Third-party activity payment ₹', to_char(round(coalesce(a.amount_paise, 0) / 100.0), 'FM9G99G99G999'), ' (not Mahek money)'),
+               concat_ws(' · ', a.mode, a.reference, a.note)
+          from third_party_activities a left join users u on u.id = a.user_id
+         where a.customer_id = ${customerId} and a.kind = 'payment'`;
     case "Bill":
       return sql`
         select b.id, 'Bill',
@@ -1768,10 +1833,12 @@ export async function customerTimelineCounts(
       ((select count(*)::int from wa_messages where customer_id = ${customerId})
         + (select count(*)::int from studio_activities a join studio_wa_messages sm on sm.id = a.wa_message_id
             where a.customer_id = ${customerId} and a.channel = 'kapso' and a.action = 'kapso_handed')) as "WhatsApp",
-      (select count(*)::int from orders where customer_id = ${customerId}) as "Order",
+      ((select count(*)::int from orders where customer_id = ${customerId})
+        + (select count(*)::int from third_party_activities where customer_id = ${customerId} and kind = 'order')) as "Order",
       (select count(*)::int from reminders where customer_id = ${customerId}) as "Reminder",
       (select count(*)::int from complaints where customer_id = ${customerId}) as "Complaint",
-      (select count(*)::int from payment_receipts where customer_id = ${customerId}) as "Payment",
+      ((select count(*)::int from payment_receipts where customer_id = ${customerId})
+        + (select count(*)::int from third_party_activities where customer_id = ${customerId} and kind = 'payment')) as "Payment",
       (select count(*)::int from bills where customer_id = ${customerId}) as "Bill",
       (select count(*)::int from reminders r
         where r.customer_id = ${customerId} and ${FOLDED_REMINDER_SQL}) as "folded"

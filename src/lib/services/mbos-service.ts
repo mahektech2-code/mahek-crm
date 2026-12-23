@@ -45,6 +45,7 @@ import { addDays, addMonths, asDate, APP_TIMEZONE, monthKey, type BusinessDate }
 import { approvedAmountSql, decisionNoteSql, expenseStateSql, isAllowanceSql, paidPaiseSql } from "@/lib/expense-money-sql";
 import { customerTargetsCreditedTo } from "./worklist-services";
 import { bandFor } from "../engines/inactivity";
+import { customerStatusLabel } from "../format";
 import {
   leaveBalances as computeLeaveBalances,
   leaveDebitDays,
@@ -76,6 +77,8 @@ import {
 import { orderCountsSql, orderDeliveredSql, orderValueSql, PURCHASE_STATUSES } from "../order-status";
 import { nextPullCursorAt } from "../mbos/pull-cursor";
 import { withoutResentLeads } from "./lead-tombstone-rules";
+import { invoicedOrderCountSql } from "./invoiced-orders";
+import { relationshipStageFor } from "../relationship-stage";
 /* §3.4 — a commitment is a day AND a size, in one place. */
 import { confirmedCommitmentSql } from "../lead-commitment";
 
@@ -1548,6 +1551,16 @@ async function customersForDevice(ids: string[]) {
            c.last_visit_date as "lastVisitDate",
            c.visit_frequency_days as "visitFrequencyDays",
            c.cycle_days as "cycleDays",
+           -- The server's own status word and reorder date (requirement 13): the
+           -- resolver's cache, tidied in JS below. OPTIONAL on the wire - an
+           -- older handset has no column for them and drops them, and keeps its
+           -- local reckoning.
+           c.status_word as "statusWord",
+           c.reorder_due_on as "reorderDueOn",
+           c.reorder_state as "reorderState",
+           -- Buying predictability (derived on the server; optional on the wire)
+           c.cycle_predictability as "cyclePredictability",
+           c.cycle_variation_pct as "cycleVariationPct",
            -- who we bill for this one; see the note above the function
            c.third_party as "thirdParty",
            coalesce((
@@ -1585,18 +1598,65 @@ async function customersForDevice(ids: string[]) {
    */
   const config = await getConfig();
   const day = await today();
-  return rows.map((r) => ({
+  /* THE RELATIONSHIP STAGE (New / Regular Customer), derived on the server from
+     the invoiced-order count so the phone and the web say the same word. It is
+     OPTIONAL on the wire: an older build has no column for it and drops it, and
+     null means no invoiced order yet, a lead, or a third-party shop. Added here
+     in JS like `healthBand`, so there is one answer and one place it is made. */
+  const counted = await db.execute<{ id: string; n: number }>(sql`
+    select c.id, ${invoicedOrderCountSql("c.id")} as n
+      from customers c
+     where c.id in ${sql`(${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`}
+       and c.kind = 'customer' and not c.third_party
+  `);
+  const invoicedBy = new Map(counted.map((c) => [c.id, Number(c.n)]));
+  return rows.map((r) => {
+    /* ONE WORD, ONE DATE, made on the server by the same functions the web
+       reads (`customerStatusLabel` over the resolver's cache; the reorder
+       columns are `reorderFor`, the Call Log's rule). The handset prefers these
+       and falls back to its own band / reorder arithmetic only where they are
+       absent. A third-party shop has no reorder date, and a closed account is
+       not chased for orders, whatever an older run cached. */
+    const noReorder = Boolean(r.thirdParty) || r.status === "deactivated" || r.status === "lost" || r.status === "dead";
+    /* NOT COMPUTED YET (an `active` customer whose cache column is still
+       null, before the first recompute after this shipped) is sent as null for
+       all three, which tells the handset to keep its local reckoning. A
+       non-null `statusWord` means the server has decided, and then a null
+       reorder date is an answer too ("not due, or not measurable"). */
+    const computed = r.statusWord != null || Boolean(r.thirdParty) || r.status !== "active";
+    return {
     ...r,
+    statusWord: computed
+      ? customerStatusLabel({
+          status: String(r.status),
+          statusWord: (r.statusWord as string | null) ?? null,
+          thirdParty: Boolean(r.thirdParty),
+        })
+      : null,
+    reorderDueOn: !computed || noReorder ? null : (r.reorderDueOn ?? null),
+    reorderState: !computed || noReorder ? null : (r.reorderState ?? null),
+    relationshipStage: relationshipStageFor({
+      kind: r.kind as string,
+      thirdParty: Boolean(r.thirdParty),
+      invoicedOrders: invoicedBy.get(r.id as string) ?? 0,
+    }),
+    /* No buying cycle, score, band or automatic status for a third-party shop,
+       whatever an older run stored. Only a person's own close is a status. */
+    ...(r.thirdParty
+      ? { cycleDays: null, cyclePredictability: null, cycleVariationPct: null, healthScore: null, healthComponents: null, status: r.status === "deactivated" || r.status === "lost" || r.status === "dead" ? r.status : "active" }
+      : {}),
     healthBand:
       bandFor(
         {
           lastOrderDate: (r.lastOrderDate as BusinessDate | null) ?? null,
           cycleDays: Number(r.cycleDays ?? 0),
+          thirdParty: Boolean(r.thirdParty),
         },
         day,
         config,
       )?.band ?? null,
-  }));
+    };
+  });
 }
 
 /**
@@ -1661,11 +1721,12 @@ async function myOrderStates(userId: string, sinceIso?: string) {
      order by o.updated_at asc
      limit 500
   `);
+  const activity = await myActivityOrders(userId, sinceIso);
   const list = [...rows] as Record<string, unknown>[];
-  if (!list.length) return list;
+  if (!list.length) return activity;
   const { journeysForOrders } = await import("./order-journey-service");
   const journeys = await journeysForOrders(list.map((r) => String(r.id)));
-  return list.map((r) => {
+  return [...activity, ...list.map((r) => {
     const j = journeys.get(String(r.id))?.journey;
     if (!j) return r;
     return {
@@ -1683,7 +1744,33 @@ async function myOrderStates(userId: string, sinceIso?: string) {
       journeyReason: j.reason,
       duplicateOfToNo: j.duplicateOfToNo,
     };
-  });
+  })];
+}
+
+/**
+ * HIS ORDERS AT THIRD-PARTY SHOPS, which are activity and not orders. Sent in
+ * the same shape so a handset in the field stops calling one "With office":
+ * the words travel as `journeyStatus`, which every build that shows a journey
+ * draws, and the status is one no build counts towards the day's sales.
+ */
+async function myActivityOrders(userId: string, sinceIso?: string): Promise<Record<string, unknown>[]> {
+  const rows = await db.execute<{ id: string; cancelled: boolean }>(sql`
+    select a.id, (a.cancelled_at is not null) as cancelled
+      from third_party_activities a
+     where a.kind = 'order' and a.source = 'mbos' and a.user_id = ${userId}
+       and ${sinceIso ? sql`a.updated_at > ${sinceIso}` : sql`a.created_at > now() - interval '90 days'`}
+     order by a.updated_at asc
+     limit 500
+  `);
+  return rows.map((a) => ({
+    id: a.id,
+    status: a.cancelled ? "cancelled" : "activity",
+    orderNo: "Activity only",
+    journeyStatus: a.cancelled ? "Cancelled" : "Activity only",
+    journeyTone: "muted",
+    journeyBanner: "Third-party shop: recorded as activity, not a Mahek order. Its distributor bills it.",
+    journeyEditable: false,
+  }));
 }
 
 /** The changes he asked for on approved orders, and what accounts said. */
@@ -2296,7 +2383,8 @@ async function openLeads(
            -- already given a distributor was refused its sample in the words
            -- "Say which distributor invoices this shop".
            (select count(*)::int from customer_distributors cd
-             where cd.customer_id = c.id) as "distributorCount",
+              join customers dcx on dcx.id = cd.distributor_customer_id
+             where cd.customer_id = c.id and dcx.status <> 'deactivated') as "distributorCount",
            -- And WHO, for the two columns this table has had since the funnel
            -- landed and never once received: the usual one where somebody has
            -- said which is usual, and any of them where nobody has.

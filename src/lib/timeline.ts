@@ -139,6 +139,8 @@ export const CRM_EVENT = {
    * in HRMS can be read off the leads themselves.
    */
   verifierFallback: "verifier_fallback",
+  /** Two records of one customer joined by an Admin (`customer_merges` holds the detail). */
+  customerMerged: "customer_merged",
 } as const;
 
 /**

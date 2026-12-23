@@ -421,6 +421,22 @@ export function reorderState(
 }
 
 /**
+ * THE SERVER'S REORDER ANSWER WHERE IT HAS GIVEN ONE. The web Call Log's rule
+ * (last placed order + measured cycle; overdue a whole cycle later) is applied
+ * on the server and arrives as `reorderState` / `reorderDueOn`; a non-null
+ * `statusWord` says the server has decided, so a null state is then an answer
+ * ("not due, or not measurable"). Only without it - an older server, or a row
+ * not computed yet - does the phone use its own arithmetic above.
+ */
+export function reorderStateOf(
+  c: { lastOrderDate: string | null; cycleDays: number | null; statusWord?: string | null; reorderState?: string | null },
+  today: string,
+): ReorderState {
+  if (c.statusWord != null) return c.reorderState === 'due' || c.reorderState === 'overdue' ? c.reorderState : null;
+  return reorderState(c.lastOrderDate, c.cycleDays, today);
+}
+
+/**
  * The one line a customer card carries about it, or none.
  *
  * It says the CYCLE as well as the verdict, because "due" on its own invites

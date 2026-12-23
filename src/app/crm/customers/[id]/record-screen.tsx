@@ -1,11 +1,14 @@
 "use client";
 
+import { predictabilityText } from "@/lib/predictability-labels";
+import { CustomerLostDeadPanel, type LostDeadPanelProps } from "@/components/crm/customer-lost-dead-panel";
 import { LedgerTab } from "./ledger-tab";
 import { OrderThreads } from "@/components/orders/order-journey";
 import type { OrderRow } from "@/lib/services/order-journey-service";
 import * as React from "react";
 import { placeLine } from "@/lib/place-tree";
 import { accountTypeLabel } from "@/lib/account-types";
+import { RELATIONSHIP_STAGE_LABEL, type RelationshipStage } from "@/lib/relationship-stage";
 import type { PlaceNames } from "@/lib/place-filters";
 import { seatLabel, type AmRole } from "@/lib/seat-labels";
 import { categoryLabel } from "@/lib/complaint-labels";
@@ -35,6 +38,7 @@ import { FilterPills, Modal, RowMenu, Tabs } from "@/components/ui/overlays";
 import { LogComplaintDialog } from "@/components/crm/log-complaint-dialog";
 import { VoiceTextarea } from "@/components/ui/dictate";
 import { useToast } from "@/components/ui/toast";
+import { err } from "@/lib/result";
 import { Icon } from "@/components/shell/icons";
 import { CallPanel } from "@/components/crm/call-panel-lazy";
 import {
@@ -92,6 +96,7 @@ import {
   stamp,
   today,
 } from "@/lib/format";
+import { statusTone } from "@/lib/customer-status";
 
 /**
  * The confidence bands, in words. The number alone is not something anybody
@@ -148,6 +153,7 @@ const KIND_TONE: Record<
 };
 
 export function RecordScreen({
+  lostDead,
   orderThreads,
   viewerId,
   detail,
@@ -159,6 +165,7 @@ export function RecordScreen({
   deliveryAddresses,
   distributorSuggestions,
   canClassify,
+  isAdmin,
   canReassign,
   canAssignSalesManager,
   canHandOver,
@@ -195,6 +202,8 @@ export function RecordScreen({
   userName,
   products,
 }: {
+  /** Lost / Dead: the status, what is pending, and which requests this viewer may raise. */
+  lostDead: Omit<LostDeadPanelProps, "customerId" | "customerName">;
   /** Bills, receipts, orders and the rest — see customer-record-service. */
   detail: CustomerRecordDetail;
   /**
@@ -216,6 +225,8 @@ export function RecordScreen({
   distributorSuggestions: Array<{ id: string; name: string; orders: number }>;
   /** `customer.classify` — converting, and editing an arrangement. */
   canClassify: boolean;
+  /** An Admin may open the merge screen from here; the server checks it again. */
+  isAdmin: boolean;
   /**
    * `customer.reassign` — moving the sales and back office seats. Accounts'
    * and admin's, deliberately: whose book an account is in decides whose
@@ -307,6 +318,9 @@ export function RecordScreen({
     cycleIsDefault: boolean;
     /** 0–100, or null where the cycle is a default. */
     cycleConfidence?: number | null;
+    /** Predictable / Variable / Unpredictable, or null = not enough invoiced history. */
+    cyclePredictability?: string | null;
+    cycleVariationPct?: number | null;
     /** Last order + the cycle. Null for a customer who has never ordered. */
     expectedOrderDate?: string | null;
     /** What the screen told whoever logged the last call — see `NextCallCell`. */
@@ -324,6 +338,9 @@ export function RecordScreen({
     dealerCode: string | null;
     /** A shop we deliver to, billed by its distributor. */
     thirdParty: boolean;
+    /** New / Regular Customer — derived from invoiced orders, separate from status and lead stage. */
+    relationshipStage: RelationshipStage | null;
+    invoicedOrders: number;
     doNotContact: boolean;
     whatsappDnd: boolean;
     whatsappDndReason: string | null;
@@ -467,7 +484,7 @@ export function RecordScreen({
   const visible = entries;
 
   const overCycle =
-    daysSinceOrder !== null && daysSinceOrder > customer.cycleDays;
+    !customer.thirdParty && daysSinceOrder !== null && daysSinceOrder > customer.cycleDays;
   const paysLate = customer.paysInDays > customer.creditTermDays;
 
   const alert = followUpStage?.held
@@ -592,27 +609,22 @@ export function RecordScreen({
         <div className="min-w-0">
           <h1 className="m-0 flex flex-wrap items-center gap-2.5 text-[26px] leading-8 font-semibold text-ink">
             <span className="min-w-0 break-words">{customer.name}</span>
-            <Badge
-              tone={
-                customer.status === "Slow payer"
-                  ? "warn"
-                  : customer.status === "Inactive"
-                    ? "muted"
-                    : customer.status === "New"
-                      ? "brand"
-                      : "success"
-              }
-            >
-              {customer.status}
-            </Badge>
-            {/* The status already says "Slow payer" where that is the status;
-                drawn again only where it says something else. */}
-            {customer.slowPayer && customer.status !== "Slow payer" ? (
+            <Badge tone={statusTone(customer.status)}>{customer.status}</Badge>
+            {/* Slow payer is a flag beside the status, never the status. */}
+            {customer.slowPayer ? (
               <SlowPayerBadge />
             ) : null}
             <Badge tone={customer.thirdParty ? "warn" : customer.kind === "lead" ? "brand" : "neutral"}>
               {typeLabel}
             </Badge>
+            {customer.relationshipStage ? (
+              <Badge
+                tone={customer.relationshipStage === "regular" ? "brand" : "neutral"}
+                title={`${customer.invoicedOrders} distinct successful invoiced order${customer.invoicedOrders === 1 ? "" : "s"}`}
+              >
+                {RELATIONSHIP_STAGE_LABEL[customer.relationshipStage]}
+              </Badge>
+            ) : null}
             {customer.doNotContact ? <Badge tone="danger">Do not contact</Badge> : null}
             {birthdays.length ? (
               <button
@@ -713,6 +725,15 @@ export function RecordScreen({
             not bill with us is a contradiction — the menu is absent rather
             than drawn and refused.
           */}
+          {isAdmin ? (
+            <Link
+              href={`/crm/customers/merge?a=${customer.id}`}
+              className="inline-flex h-9 items-center rounded-[6px] border border-divider px-3.5 text-sm font-medium text-body no-underline hover:bg-canvas"
+              title="Admin only: join this record with another record of the same customer."
+            >
+              Merge duplicate
+            </Link>
+          ) : null}
           {canClassify && (customer.thirdParty || customer.kind === "lead" || customer.kind === "customer") ? (
             <RowMenu
               items={
@@ -769,7 +790,9 @@ export function RecordScreen({
           sub={
             daysSinceOrder === null
               ? "Has not ordered yet"
-              : `${ageLabel(daysSinceOrder)} ago · cycle ${customer.cycleDays} days`
+              : customer.thirdParty
+                ? `${ageLabel(daysSinceOrder)} ago`
+                : `${ageLabel(daysSinceOrder)} ago · cycle ${customer.cycleDays} days`
           }
           subTone={overCycle ? "danger" : undefined}
         />
@@ -1215,12 +1238,15 @@ export function RecordScreen({
 
         {/* --------------------------------------------------- the account */}
         <div className="flex flex-col gap-4">
+          <CustomerLostDeadPanel customerId={customer.id} customerName={customer.name} {...lostDead} />
           <SideCard title="Buying pattern">
             <dl className={FACTS}>
               <Fact
                 label="Buying cycle"
                 value={
-                  customer.cycleIsDefault
+                  customer.thirdParty
+                    ? "Not tracked for third-party shops"
+                    : customer.cycleIsDefault
                     ? `${customer.cycleDays} days (default — not enough order history)`
                     : `${customer.cycleDays} days${
                         customer.cycleConfidence === null || customer.cycleConfidence === undefined
@@ -1228,6 +1254,10 @@ export function RecordScreen({
                           : ` · ${confidenceWord(customer.cycleConfidence).toLowerCase()} confidence (${customer.cycleConfidence}%)`
                       }`
                 }
+              />
+              <Fact
+                label="Predictability"
+                value={customer.thirdParty ? "Not tracked for third-party shops" : predictabilityText(customer.cyclePredictability, customer.cycleVariationPct)}
               />
               <Fact
                 label="Order expected"
@@ -1409,6 +1439,10 @@ export function RecordScreen({
           /* A customer we bill is LINKED, not converted: it stays a customer
              with everything it has and gains its parent customers. */
           if (customer.kind === "customer" && !customer.thirdParty) {
+            if (!chosen.length) {
+              await run(Promise.resolve(err("A customer we bill needs a distributor to become a third-party customer. Pick one.", "validation")));
+              return false;
+            }
             const ordered = [...chosen].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
             for (const d of ordered) {
               const linked = await run(
@@ -1864,9 +1898,7 @@ function Fact({
 function billedBy(relations: Array<{ recorded: boolean; isPrimary: boolean; name: string }>): string | null {
   const recorded = relations.filter((r) => r.recorded);
   if (!recorded.length) {
-    // The state the conversion rules prevent, reachable only on an account
-    // converted before distributors were recorded.
-    return "nobody recorded yet";
+    return "Distributor Pending";
   }
   const first = recorded.find((r) => r.isPrimary) ?? recorded[0];
   const others = recorded.length - 1;

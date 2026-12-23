@@ -167,13 +167,13 @@ export async function eodMetricsForRange(
       (select coalesce(sum(t.target_amount),0) from monthly_targets t
         join customers cu on cu.id = t.customer_id
         where ${creditedToSql("cu")} = ${userId}
-          and cu.kind = 'customer' and not cu.third_party and cu.status <> 'deactivated'
+          and cu.kind = 'customer' and not cu.third_party and cu.status not in ('deactivated','lost','dead')
           and t.year = ${year} and t.month = ${month}) as target_amount,
       -- Measured against the SAME customers the target above sums, by bill
       -- date, net of GST — billedInMonthSql, what Monthly Targets reads.
       (select coalesce(sum(${billedInMonthSql("cu.id", period)}),0) from customers cu
         where ${creditedToSql("cu")} = ${userId}
-          and cu.kind = 'customer' and not cu.third_party and cu.status <> 'deactivated') as target_achieved
+          and cu.kind = 'customer' and not cu.third_party and cu.status not in ('deactivated','lost','dead')) as target_achieved
   `);
 
   const n = (k: string) => Number(row?.[k] ?? 0);

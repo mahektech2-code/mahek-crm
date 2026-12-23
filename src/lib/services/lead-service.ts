@@ -247,7 +247,8 @@ export async function leadGateInput(customerId: string): Promise<LeadGateInput |
     db
       .select({ n: sql<number>`count(*)::int` })
       .from(customerDistributors)
-      .where(eq(customerDistributors.customerId, customerId)),
+      .innerJoin(customers, eq(customers.id, customerDistributors.distributorCustomerId))
+      .where(and(eq(customerDistributors.customerId, customerId), sql`${customers.status} <> 'deactivated'`)),
 
     /* §5 — the reason is recorded ON the transition that made it a Prospect,
        so the gate reads that row rather than a column nothing would ever

@@ -81,7 +81,7 @@ export async function ask(p: PeriodState, userId: string, question: string): Pro
     const r = o.retention.counts;
     const prev = o.previousRetention?.counts;
     return {
-      text: `${num(r["at-risk"])} customers are Slowing and ${num(r.dormant + r.lost)} have lapsed past twice their buying cycle.${prev ? ` ${num(Math.abs(r["at-risk"] - prev["at-risk"]))} ${r["at-risk"] >= prev["at-risk"] ? "more" : "fewer"} are Slowing than at the last month end.` : " There is no month-end snapshot yet to compare with."}`,
+      text: `${num(r["at-risk"])} customers are At Risk and ${num(r.dormant + r.lost)} are Inactive, past twice their buying cycle.${prev ? ` ${num(Math.abs(r["at-risk"] - prev["at-risk"]))} ${r["at-risk"] >= prev["at-risk"] ? "more" : "fewer"} are At Risk than at the last month end.` : " There is no month-end snapshot yet to compare with."}`,
       go: "customers",
       goLabel: "Open Customers",
     };

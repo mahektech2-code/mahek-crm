@@ -497,10 +497,10 @@ export type FirstOrderRow = {
   /**
    * THE SENTENCE PEOPLE GET WRONG, as a column.
    *
-   * `kind` flips at the SECOND order — `promotesToCustomerAt()` is the one
-   * place that is decided — so an account on this screen is still a lead in
-   * the ledger with its first order behind it (one converted at the first
-   * order before the rule moved is a customer, and is off this desk).
+   * `kind` flips on the first INVOICED order — `meetsConversionRule()` is the
+   * one place that is decided — so an account on this screen is still a lead in
+   * the ledger with an order behind it that has not been invoiced yet (one
+   * already converted is a customer, and is off this desk).
    * It is selected rather than inferred from the rung because the two really
    * can disagree: an order declined by accounts leaves a lead on
    * `first_order` with `kind` still `lead`, and a screen that guessed would
@@ -552,7 +552,7 @@ export type FirstOrderRow = {
  * counts below are that list and its complement rather than statuses typed out
  * here.
  *
- * **`kind` flips at the SECOND order**, as §22 asks (`promotesToCustomerAt`).
+ * **`kind` flips on the first INVOICED order** (`meetsConversionRule`).
  * An account here may carry an order, a bill and a confirmed receipt and still
  * be `kind = 'lead'`; once it converts it leaves this desk with every other
  * Lead Management list (`openLead`). `kind` rides on every row so the screen

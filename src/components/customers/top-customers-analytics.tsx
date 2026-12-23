@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { DISPLAY_STATUSES, statusTone } from "@/lib/customer-status";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, EmptyState, Input, MetricStrip, Select, Td, Textarea, Th, Tr } from "@/components/ui/primitives";
@@ -33,12 +34,8 @@ function Change({ value, current, previous }: { value: number | null; current: n
   );
 }
 
-const STATUS_TONE: Record<string, "success" | "warn" | "danger" | "neutral"> = {
-  Active: "success",
-  "At risk": "warn",
-  Dormant: "danger",
-  Lost: "danger",
-};
+/* One tone map for every screen (lib/customer-status.ts); the two non-statuses stay neutral. */
+const toneOf = (word: string) => (DISPLAY_STATUSES.includes(word as never) ? statusTone(word) : "neutral");
 
 const matches: Record<Movement, (r: AnalyticsRow) => boolean> = {
   all: () => true,
@@ -265,7 +262,7 @@ export function TopCustomersAnalytics({
                     </Td>
                     <Td align="right">{share(r.rankedValuePaise)}</Td>
                     <Td>{r.lastOrder ? shortDate(r.lastOrder) : "—"}</Td>
-                    <Td><Badge tone={STATUS_TONE[r.status] ?? "neutral"}>{r.status}</Badge></Td>
+                    <Td><Badge tone={toneOf(r.status)}>{r.status}</Badge></Td>
                     <Td className="min-w-[200px] max-w-[240px] whitespace-normal">
                       {note ? (
                         <button type="button" onClick={() => setNoteFor(r.id)} className="cursor-pointer text-left">

@@ -40,7 +40,7 @@ export function bookPinTone(row: {
   thirdParty: boolean;
   status?: string;
 }): BookPinTone {
-  if (row.status === "deactivated") return "closed";
+  if (row.status === "deactivated" || row.status === "lost" || row.status === "dead") return "closed";
   if (row.thirdParty) return "third";
   return row.kind === "lead" ? "lead" : "customer";
 }
@@ -111,7 +111,8 @@ export function shortPinName(name: string, max = 18): string {
  * described two ways.
  */
 export function bookPinLabel(pin: ShopPin): string {
-  const status = pin.status === "active" ? "" : ` · ${customerStatusLabel(pin)}`;
+  const word = customerStatusLabel(pin);
+  const status = word === "Active" ? "" : ` · ${word}`;
   return (
     `${pin.name} · ${accountTypeLabel(pin)}${status}` +
     (pin.city ? ` · ${pin.city}` : "") +

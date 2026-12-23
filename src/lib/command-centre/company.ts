@@ -350,8 +350,8 @@ export async function companyPayload(p: PeriodState): Promise<CompanyPayload> {
   const prevRet = o.previousRetention;
   const active = ret.total;
   const moveLine = prevRet
-    ? `${ret.counts.active - prevRet.counts.active >= 0 ? "▲" : "▼"} ${num(Math.abs(ret.counts.active - prevRet.counts.active))} Healthy · ${ret.counts["at-risk"] - prevRet.counts["at-risk"] >= 0 ? "▲" : "▼"} ${num(Math.abs(ret.counts["at-risk"] - prevRet.counts["at-risk"]))} Slowing since the last month end`
-    : `${num(ret.counts.active)} Healthy · ${num(ret.counts["at-risk"])} Slowing · no month-end snapshot to compare with yet`;
+    ? `${ret.counts.active - prevRet.counts.active >= 0 ? "▲" : "▼"} ${num(Math.abs(ret.counts.active - prevRet.counts.active))} Active · ${ret.counts["at-risk"] - prevRet.counts["at-risk"] >= 0 ? "▲" : "▼"} ${num(Math.abs(ret.counts["at-risk"] - prevRet.counts["at-risk"]))} At Risk since the last month end`
+    : `${num(ret.counts.active)} Active · ${num(ret.counts["at-risk"])} At Risk · no month-end snapshot to compare with yet`;
   const lastSync = r.people.lastSync?.at ?? null;
   const hrAgeDays = lastSync ? Math.floor((Date.now() - new Date(lastSync).getTime()) / 86_400_000) : null;
   const avgScore = scored.length ? scoreText(scored.reduce((s, x) => s + x.score.totalBp, 0) / scored.length) : null;

@@ -63,23 +63,16 @@ export function ThirdPartyDialog({
 
   function add(c: DistributorCandidate | { id: string; name: string; city?: string }) {
     setError(null);
-    setChosen((prev) =>
-      prev.some((p) => p.id === c.id)
-        ? prev
-        : [
-            ...prev,
-            {
-              id: c.id,
-              name: c.name,
-              city: "city" in c && c.city ? c.city : "",
-              // The first one named is the usual one until somebody says
-              // otherwise. A single distributor that is not marked as the
-              // usual one is a distinction without a difference.
-              isPrimary: prev.length === 0,
-              note: "",
-            },
-          ],
-    );
+    /* ONE DISTRIBUTOR PER SHOP: picking another replaces the one chosen. */
+    setChosen((prev) => [
+      {
+        id: c.id,
+        name: c.name,
+        city: "city" in c && c.city ? c.city : "",
+        isPrimary: true,
+        note: prev.find((p) => p.id === c.id)?.note ?? "",
+      },
+    ]);
   }
 
   function drop(id: string) {
@@ -97,12 +90,6 @@ export function ThirdPartyDialog({
   }
 
   async function save() {
-    if (!chosen.length) {
-      setError(
-        "Name at least one distributor. A third-party customer is a shop somebody else bills, and this is where we say who.",
-      );
-      return;
-    }
     setSaving(true);
     try {
       const done = await onConfirm(chosen);
@@ -136,11 +123,11 @@ export function ThirdPartyDialog({
           <Button
             variant="primary"
             onClick={save}
-            disabled={saving || busy || !chosen.length}
+            disabled={saving || busy}
             title={
               chosen.length
                 ? undefined
-                : "Name at least one distributor first"
+                : "Saved as Distributor Pending - Accounts name the distributor later"
             }
           >
             {saving || busy ? "Converting…" : "Convert"}
@@ -202,8 +189,9 @@ export function ThirdPartyDialog({
           onPick={add}
         />
         <p className="mt-1 text-[13px] text-muted">
-          Who buys from us and bills this shop. At least one, and a distributor
-          is always an account we invoice directly.
+          Who buys from us and bills this shop. Optional - leave it empty and the
+          shop is Distributor Pending. One distributor per shop, always an
+          account we invoice directly.
         </p>
       </div>
 

@@ -1,6 +1,8 @@
 "use client";
 
 import { accountTypeLabel } from "@/lib/account-types";
+import { DISPLAY_STATUSES } from "@/lib/customer-status";
+import { customerStatusLabel } from "@/lib/format";
 import * as React from "react";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -68,8 +70,9 @@ const PIN_TONE: maplibregl.ExpressionSpecification = [
   PIN_CUSTOMER,
 ];
 
-/** `active` is open for business; everything else is shut in some way. */
-const isClosed = (status: string) => status !== "active";
+/** Only the three CLOSED statuses are drawn shut. Inactive and At Risk shops are still customers, so they keep the customer colour. */
+const isClosed = (word: string) => word === "Lost" || word === "Deactivated" || word === "Dead";
+const shopWord = (s: ShopPin) => customerStatusLabel(s);
 
 const TONE_COLOUR: Record<string, string> = {
   positive: "#2E7D32",
@@ -116,9 +119,12 @@ export function ShopMap({
     lead: true,
   });
   const [statusOn, setStatusOn] = React.useState<Record<string, boolean>>({
-    active: true,
-    inactive: true,
-    deactivated: true,
+    Active: true,
+    "At Risk": true,
+    Inactive: true,
+    Lost: true,
+    Deactivated: true,
+    Dead: true,
   });
   const [styleMode, setStyleMode] = React.useState<OlaMapsStyleMode>("map");
   const [selectedShopId, setSelectedShopId] = React.useState<string | null>(null);
@@ -128,7 +134,7 @@ export function ShopMap({
      otherwise vanish from the map the day it is added, which is the failure
      this whole change exists to undo. */
   const visibleShops = React.useMemo(
-    () => shops.filter((s) => kindOn[s.kind] !== false && statusOn[s.status] !== false),
+    () => shops.filter((s) => kindOn[s.kind] !== false && statusOn[shopWord(s)] !== false),
     [shops, kindOn, statusOn],
   );
 
@@ -537,8 +543,8 @@ export function ShopMap({
                 <FilterBox
                   key={st.key}
                   label={st.label}
-                  swatch={st.key === "active" ? null : PIN_CLOSED}
-                  count={shops.filter((s) => s.status === st.key).length}
+                  swatch={isClosed(st.key) ? PIN_CLOSED : null}
+                  count={shops.filter((s) => shopWord(s) === st.key).length}
                   checked={statusOn[st.key] !== false}
                   onChange={(on) => setStatusOn((prev) => ({ ...prev, [st.key]: on }))}
                 />
@@ -547,7 +553,7 @@ export function ShopMap({
                 type="button"
                 onClick={() => {
                   setKindOn({ customer: true, lead: true });
-                  setStatusOn({ active: true, inactive: true, deactivated: true });
+                  setStatusOn(Object.fromEntries(DISPLAY_STATUSES.map((w) => [w, true])));
                 }}
                 className="mt-2 w-full cursor-pointer rounded-[4px] border border-line px-2 py-1 text-[12px] text-ink hover:bg-wash"
               >
@@ -575,11 +581,7 @@ const KINDS = [
   { key: "lead", label: "Leads", swatch: PIN_LEAD },
 ] as const;
 
-const STATUSES = [
-  { key: "active", label: "Active" },
-  { key: "inactive", label: "Inactive" },
-  { key: "deactivated", label: "Deactivated" },
-] as const;
+const STATUSES = DISPLAY_STATUSES.map((w) => ({ key: w, label: w }));
 
 /** One row of the filter: a box, a swatch where the colour means something,
  *  the label, and how many there are. The count is of the WHOLE book rather
@@ -629,11 +631,11 @@ function shopFeatures(list: ShopPin[]): GeoJSON.FeatureCollection {
         shopId: s.id,
         approximate: s.approximate,
         kind: s.kind,
-        closed: isClosed(s.status),
+        closed: isClosed(shopWord(s)),
         label:
           `${s.name} · ${s.city}${s.salesmanName ? ` · ${s.salesmanName}` : ""}` +
           ` · ${accountTypeLabel(s).toLowerCase()}` +
-          (isClosed(s.status) ? ` · ${s.status}` : "") +
+          (shopWord(s) !== "Active" ? ` · ${shopWord(s)}` : "") +
           (s.approximate ? " · approximate, from the address" : ""),
       },
       geometry: { type: "Point" as const, coordinates: [s.lng, s.lat] },

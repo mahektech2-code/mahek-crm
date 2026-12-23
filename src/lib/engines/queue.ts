@@ -89,6 +89,13 @@ export type QueueCandidate = {
    */
   openOrderStatus: string | null;
 
+  /**
+   * A LOST or DEAD customer (13.3 / 13.5 / 14): normal SALES follow-up has
+   * stopped, PAYMENT RECOVERY has not. Only the payment-overdue reason is
+   * raised for them — no order chasing, prospecting, check-in or reminder.
+   */
+  paymentOnly?: boolean;
+
   /** The collections cadence says a payment call is due today. */
   paymentCallDue: { totalOverdue: number; daysOverdue: number } | null;
 
@@ -426,6 +433,8 @@ function reasonsFor(
     });
   }
 
+  if (c.paymentOnly) return reasons;
+
   /* ---- an order already on its way ---- */
   //
   // NOT a reason to ask for another one. The customer's requirement is
@@ -483,7 +492,8 @@ function reasonsFor(
   // Only a MEASURED cycle earns this treatment. Applying "call on day 18" to
   // a cycle we guessed from one order is false precision — those customers
   // fall through to the check-in rule below.
-  if (c.lastOrderDate && !c.cycleIsDefault) {
+  // A third-party shop has no buying cycle, whatever an older run stored.
+  if (c.lastOrderDate && !c.cycleIsDefault && !c.thirdParty) {
     const expected = addDays(c.lastOrderDate, c.cycleDays);
     const sinceOrder = daysBetween(c.lastOrderDate, today);
 
@@ -565,9 +575,8 @@ function reasonsFor(
   // category of work on the Call Log — 125 rows a day against 67 for the next
   // reason — and every one of them was speculative.
   //
-  // Only this reason is suppressed. If a marked account does place an order
-  // with us directly it gains a cycle and is chased on it like anybody else,
-  // so the mark corrects itself and nobody has to remember to lift it.
+  // A marked account is never billed directly, so it never gains a cycle; the
+  // mark is lifted by a person if the shop starts buying from us.
   if (!c.lastOrderDate && !c.thirdParty) {
     const since = c.lastContactDate ?? c.createdDate;
     const daysSince = daysBetween(since, today);
@@ -601,7 +610,7 @@ function reasonsFor(
   // Customers with a measured cycle of 15 days or more never had this: their
   // cycle already says when to call, and a weekly check-in on top would ring a
   // 60-day buyer eight times before their order was due.
-  if (c.lastOrderDate && c.cycleIsDefault) {
+  if (c.lastOrderDate && (c.cycleIsDefault || c.thirdParty)) {
     // When contact was last made, as well as it can be known. An ORDER is
     // contact — somebody spoke to them to take it — and for a book imported
     // from elsewhere it is the only evidence there is. Falling straight to the
@@ -620,7 +629,9 @@ function reasonsFor(
     if (daysSince > interval * 1.5) {
       reasons.push({
         kind: "checkInOverdue",
-        label: `No contact for ${daysSince} days - cycle not established yet`,
+        label: c.thirdParty
+          ? `No contact for ${daysSince} days - third-party shop`
+          : `No contact for ${daysSince} days - cycle not established yet`,
         weight: weightOf(weights, "checkInOverdue"),
       });
     } else if (daysSince >= interval) {

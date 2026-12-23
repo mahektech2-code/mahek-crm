@@ -2027,7 +2027,7 @@ const LEAD_ROW_SELECT = sql`
            case when c.lead_converted_at is not null then c.health_score end as "customerHealthScore",
            case when c.lead_converted_at is not null then c.status::text end as "customerStatus",
            case when c.lead_converted_at is not null then c.last_order_date::text end as "customerLastOrderDate",
-           case when c.lead_converted_at is not null then c.cycle_days end as "customerCycleDays",
+           case when c.lead_converted_at is not null and not c.third_party then c.cycle_days end as "customerCycleDays",
            case when c.lead_converted_at is not null then c.outstanding end as "customerOutstandingPaise",
            /* §7's five facts. They are here rather than in a read of their own
             * because the instruction a lead carries is wanted on EVERY row of
@@ -5586,11 +5586,14 @@ export async function fieldBook(filter?: {
      shops has gone quiet without opening each one. */
   return rows.map((r) => ({
     ...r,
+    /* No buying cycle, score or band for a third-party shop. */
+    ...(r.thirdParty ? { cycleDays: null, healthScore: null } : {}),
     healthBand:
       bandFor(
         {
           lastOrderDate: (r.lastOrderDate as BusinessDate | null) ?? null,
           cycleDays: Number(r.cycleDays ?? 0),
+          thirdParty: r.thirdParty,
         },
         day,
         config,
@@ -5612,6 +5615,8 @@ export async function beats(): Promise<string[]> {
 
 export type ShopPin = {
   id: string;
+  /** The resolver's cached display word; null until computed. */
+  statusWord?: string | null;
   name: string;
   city: string;
   area: string | null;
@@ -5749,7 +5754,7 @@ export async function shopPins(options?: {
            /* Both columns, because the WORD for an account is decided from
               the pair and lib/account-types.ts is the one place that
               decision lives — the mark wins over the kind. */
-           c.kind, c.third_party as "thirdParty", c.status,
+           c.kind, c.third_party as "thirdParty", c.status, c.status_word as "statusWord",
            /* The field pin first, then the looked-up one. 503 shops carry an
               address and no pin, and they were absent from this map entirely
               — a shop nobody can see is a shop nobody plans a day around. */

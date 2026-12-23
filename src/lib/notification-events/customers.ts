@@ -36,11 +36,36 @@ export const CUSTOMER_EVENTS = [
     ],
   },
   {
+    key: "customers.classification.requested",
+    area: "customers",
+    label: "Classification or distributor change asked from a handset",
+    description:
+      "A salesman asked, in the field app, to change an existing shop's Direct/Third-party type or its distributor. It is not applied; Accounts decide.",
+    slots: [{ key: "accounts", label: "Every active Accounts manager" }],
+  },
+  {
     key: "customers.deactivation.requested",
     area: "customers",
     label: "Customer deactivation requested",
     description: "Somebody asked for one or more customers to be deactivated; a manager decides.",
     slots: [{ key: "managers", label: "The customer's sales manager (else platform admins)" }],
+  },
+  {
+    key: "customers.status_request.raised",
+    area: "customers",
+    label: "Customer Lost / Dead request raised",
+    description: "A Lost, Dead or bring-back-from-Lost request was raised; the team's Sales Manager (Lost) or an Admin (Dead) decides.",
+    slots: [{ key: "deciders", label: "Who can decide it: the team's Sales Manager and Admins (Admins only for Dead)" }],
+  },
+  {
+    key: "customers.status_request.decided",
+    area: "customers",
+    label: "Customer Lost / Dead request decided",
+    description: "A Lost, Dead or bring-back request was approved or rejected.",
+    slots: [
+      { key: "requester", label: "Whoever asked" },
+      { key: "salesman", label: "The account's salesman" },
+    ],
   },
   {
     key: "customers.reactivation.requested",

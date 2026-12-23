@@ -243,7 +243,8 @@ export async function leadBoard(
            (select count(*)::int from mbos_visits vi
              where vi.customer_id = c.id) as "suspectVisitCount",
            (select count(*)::int from customer_distributors cd
-             where cd.customer_id = c.id) as "distributorCount",
+              join customers dcx on dcx.id = cd.distributor_customer_id
+             where cd.customer_id = c.id and dcx.status <> 'deactivated') as "distributorCount",
 
            to_jsonb(dp.*) as "distributorProfile",
            dp.commercial_terms_agreed_at as "commercialTermsAgreedAt",

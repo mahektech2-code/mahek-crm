@@ -1,6 +1,6 @@
 import "server-only";
 import { isShortFunnel } from "@/lib/engines/lead-gates";
-import { convertIfApprovedBeforeVerification } from "@/lib/services/lead-conversion-service";
+import { convertIfInvoicedBeforeVerification } from "@/lib/services/lead-conversion-service";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -449,7 +449,7 @@ export async function openQualificationAfterVerification(
      whatever the rung did: a lead already standing at Qualified is verified
      through here too. It cannot fail the call, which is already recorded. */
   try {
-    await db.transaction((tx) => convertIfApprovedBeforeVerification(tx, customerId, actor.userId));
+    await db.transaction((tx) => convertIfInvoicedBeforeVerification(tx, customerId, actor.userId));
   } catch (e) {
     console.error("conversion after verification failed", customerId, e);
   }

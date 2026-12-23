@@ -5,6 +5,7 @@ import { getConfig } from "@/lib/config/store";
 import { bandFor, type HealthBand } from "@/lib/engines/inactivity";
 import { bandedCustomers, type BandedCustomer } from "@/lib/services/owner-dashboard-service";
 import { customerTimeline } from "@/lib/queries";
+import { customerStatusLabel } from "@/lib/format";
 import { updateAccountManagers } from "@/lib/actions/account-manager";
 import {
   auditFor,
@@ -28,8 +29,8 @@ import type { ActSpec, Bar, Cell, FigureDrawer, Metric, RecordView, Row, TableDe
  * customer live, off their own buying cycle, and `customer_health_snapshots`
  * is where the band at the end of last month survives — the same two reads
  * `movementSince` compares. The design's three words are a reading of the
- * engine's four bands: active is Healthy, at-risk is Slowing, and dormant and
- * lost are both Lapsed. The record view names the real band beside it.
+ * engine's four bands: active is Active, at-risk is At Risk, and dormant and
+ * lost are both Inactive (the approved words, requirement 13). The record view names the real band beside it.
  *
  * "Assign" moves the SALES seat through `updateAccountManagers` — the
  * Accounts desk's own action, `customer.reassign`, with a coded reason from
@@ -42,10 +43,10 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 /** The design's word for each of the engine's four bands. */
 export const BAND_WORD: Record<HealthBand, { word: string; tone: Tone }> = {
-  active: { word: "Healthy", tone: "good" },
-  "at-risk": { word: "Slowing", tone: "warn" },
-  dormant: { word: "Lapsed", tone: "bad" },
-  lost: { word: "Lapsed", tone: "bad" },
+  active: { word: "Active", tone: "good" },
+  "at-risk": { word: "At Risk", tone: "warn" },
+  dormant: { word: "Inactive", tone: "bad" },
+  lost: { word: "Inactive", tone: "bad" },
 };
 
 /** The engine's own name for the band, said in words (never the code). */
@@ -180,6 +181,8 @@ function bandCell(band: HealthBand): Cell {
 /** Why a customer carries no band, in words. */
 function noBandCell(r: BookRow): Cell {
   if (r.status === "deactivated") return { t: "Deactivated", pill: "muted" };
+  if (r.status === "lost") return { t: "Lost", pill: "muted" };
+  if (r.status === "dead") return { t: "Dead", pill: "muted" };
   if (r.thirdParty) return { t: "Third party", pill: "muted" };
   if (!r.lastOrderDate) return { t: "Never ordered", pill: "muted" };
   return { t: "No band", pill: "muted" };
@@ -309,7 +312,7 @@ function metricsOf(book: Book): Metric[] {
     },
     {
       key: "healthy",
-      label: "Healthy",
+      label: "Active",
       value: num(c.now.active),
       sub: book.before
         ? d === 0
@@ -321,7 +324,7 @@ function metricsOf(book: Book): Metric[] {
     },
     {
       key: "slowing",
-      label: "Slowing",
+      label: "At Risk",
       value: num(c.now["at-risk"]),
       sub: book.before
         ? c.movedIntoSlowing
@@ -333,7 +336,7 @@ function metricsOf(book: Book): Metric[] {
     },
     {
       key: "lapsed",
-      label: "Lapsed",
+      label: "Inactive",
       value: num(lapsed),
       sub: `past ${multiplierWords(Number(book.config["inactive.cycleMultiplier"]))} their buying cycle`,
       kind: "Now",
@@ -365,9 +368,9 @@ const DEFS: Record<string, string> = {
 
 const TITLES: Record<string, string> = {
   active: "Active customers",
-  healthy: "Healthy",
-  slowing: "Slowing",
-  lapsed: "Lapsed",
+  healthy: "Active",
+  slowing: "At Risk",
+  lapsed: "Inactive",
   never: "Never ordered",
 };
 
@@ -437,7 +440,7 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
   const [rows, config] = await Promise.all([
     db.execute<Record<string, unknown>>(sql`
       select c.id, c.name, c.city, c.region, c.area, c.contact_person, c.phone, c.email, c.gstin,
-             c.kind::text as kind, c.status::text as status, c.third_party,
+             c.kind::text as kind, c.status::text as status, c.status_word, c.third_party,
              to_char(c.last_order_date, 'YYYY-MM-DD') as last_order_date, c.last_order_value,
              c.cycle_days, c.cycle_confidence, c.outstanding, c.credit_term_days, c.credit_limit_paise,
              to_char(c.customer_since, 'YYYY-MM-DD') as customer_since,
@@ -461,7 +464,7 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
   const s = (k: string) => (c[k] === null || c[k] === undefined ? null : String(c[k]));
   const today = ctx.period.today;
   const cycleDays = Number(c.cycle_days ?? 0);
-  const eligible = s("status") !== "deactivated" && s("kind") === "customer";
+  const eligible = !["deactivated", "lost", "dead"].includes(s("status") ?? "") && s("kind") === "customer" && !c.third_party;
   const band = eligible ? bandFor({ lastOrderDate: s("last_order_date"), cycleDays }, today, config) : null;
   const expected =
     s("last_order_date") && cycleDays > 0
@@ -474,15 +477,14 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
 
   const healthLine = band
     ? `${BAND_WORD[band.band].word} — the Reports band is ${BAND_REAL[band.band]}: ${band.cyclesElapsed.toFixed(2)} cycles since the last order${band.daysOverdue ? `, ${plural(band.daysOverdue, "day")} past due` : ""}`
-    : s("status") === "deactivated"
-      ? "No band — the account is deactivated"
+    : s("status") === "deactivated" || s("status") === "lost" || s("status") === "dead"
+      ? `No band — the account is ${s("status") === "deactivated" ? "deactivated" : s("status")}`
       : c.third_party
         ? "No band — a third-party shop, billed through a distributor"
         : !s("last_order_date")
           ? "No band — never ordered"
           : "No band";
 
-  const statusWord: Record<string, string> = { active: "Active", inactive: "Inactive", deactivated: "Deactivated" };
   const fields = [
     { label: "Customer", value: s("name")! },
     { label: "Town", value: [s("city"), s("area"), s("region")].filter(Boolean).join(" · ") || "Not recorded" },
@@ -507,7 +509,7 @@ async function customerRecord(ctx: Ctx, id: string): Promise<RecordView> {
     { label: "Back office", value: s("back_office") ?? "Nobody" },
     { label: "Sales manager", value: s("sales_manager") ?? "Nobody" },
     { label: "Relationship owner", value: s("relationship_owner") ?? "Nobody" },
-    { label: "Status", value: statusWord[s("status") ?? ""] ?? "Not recorded" },
+    { label: "Status", value: s("status") ? customerStatusLabel({ status: s("status")!, statusWord: s("status_word"), thirdParty: Boolean(c.third_party) }) : "Not recorded" },
     { label: "Third party", value: c.third_party ? "Yes — delivered to, billed through a distributor" : "No" },
     { label: "Slow payer", value: c.slow_payer ? "Yes" : "No" },
     { label: "Do not contact", value: c.do_not_contact ? "Yes" : "No" },
@@ -575,7 +577,7 @@ export const provider: SectionProvider = {
                to_char((c.created_at at time zone ${TZ})::date, 'YYYY-MM-DD') as created_on,
                coalesce(u.name, c.sales_person_name) as who
           from customers c left join users u on u.id = c.sales_am_id
-         where c.kind = 'customer' and c.status <> 'deactivated'
+         where c.kind = 'customer' and c.status not in ('deactivated','lost','dead')
            and c.last_order_date is null
          order by c.created_at desc limit 8
       `);

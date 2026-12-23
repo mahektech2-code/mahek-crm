@@ -189,7 +189,7 @@ export const userDisableImpact: ImpactSource = {
       db.execute<{ name: string; n: number }>(sql`
         select customers.name, count(*) over ()::int as n
           from customers
-         where (${ASSIGNED_TO_SQL}) = ${id} and customers.status <> 'deactivated'
+         where (${ASSIGNED_TO_SQL}) = ${id} and customers.status not in ('deactivated','lost','dead')
          order by customers.name
          limit 5
       `),
@@ -285,7 +285,7 @@ export const offboardImpact: ImpactSource = {
       db.execute<{ name: string; n: number }>(sql`
         select customers.name, count(*) over ()::int as n
           from customers
-         where (${ASSIGNED_TO_SQL}) = ${id} and customers.status <> 'deactivated'
+         where (${ASSIGNED_TO_SQL}) = ${id} and customers.status not in ('deactivated','lost','dead')
          order by customers.name
          limit 5`),
       db

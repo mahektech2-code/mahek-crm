@@ -373,22 +373,26 @@ const ACCOUNTS_OR_MANAGER: ReadonlySet<Capability> = new Set<Capability>([
    * read went and why.
    */
   "target.set",
-  /*
-   * Marking an account as a shop we deliver to, or unmarking one — the same
-   * action that reverts a third-party account back to reading as a plain
-   * lead again, since only a lead is ever converted in the first place.
-   *
-   * Manager-only from the day it shipped, on the reasoning that it decides
-   * who gets CALLED, which is the work of the team a manager runs — and that
-   * reasoning does not go away here, it just stops being the WHOLE reasoning.
-   * A converted shop is also who bills it (`customer_distributors`), which is
-   * exactly the kind of account fact accounts already maintain when they
-   * change who a customer's account manager is. Added rather than moved, for
-   * the same reason `target.set` was: a manager coaching a telecaller through
-   * which shops are worth marking still needs to be able to do it themselves.
-   */
-  "customer.classify",
 ]);
+
+/**
+ * CLASSIFYING AN ACCOUNT — Direct or Third-party, and who the distributor is.
+ * The Accounts desk's and the Admin Console's, and NOBODY else's (Dec 2026).
+ *
+ * It was `MANAGER_ONLY` and then `ACCOUNTS_OR_MANAGER`, on the reasoning that
+ * marking a shop decides who gets called, which is the work of the team a
+ * manager runs. Mahek's decision reverses that: classification and the
+ * distributor are an account fact, they decide whose bill a shop is on, and a
+ * CRM or Sales manager may not change them. A salesman may still CREATE a new
+ * third-party shop (`lead.work`), and a handset change to an existing shop is
+ * accepted but not applied — see `handleLeadUpdate`.
+ *
+ * Granted by name to the Accounts MANAGER (with the other ledger decisions);
+ * an administrator holds every capability by construction. It is in
+ * `restricted` below so it never falls into `BOOK_WORK`, which is what every
+ * associate gets.
+ */
+const CLASSIFY_DESK: ReadonlySet<Capability> = new Set<Capability>(["customer.classify"]);
 
 /**
  * Held by every signed-in role, including accounts.
@@ -672,6 +676,7 @@ const restricted = new Set<Capability>([
   ...DESK_CHECKS,
   ...PRICE_DESK,
   ...FOUNDER_DESK,
+  ...CLASSIFY_DESK,
 ]);
 
 /**
@@ -740,6 +745,7 @@ const LEDGER_WORK = [
 const LEDGER_DECISIONS: readonly Capability[] = [
   ...ACCOUNTS_ONLY,
   ...ACCOUNTS_OR_MANAGER,
+  ...CLASSIFY_DESK,
 ];
 
 /** What a senior person standing in a shop decides on the handset. */

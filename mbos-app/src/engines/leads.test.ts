@@ -352,3 +352,14 @@ test('the sentence names WHICH of the three days it is', () => {
     'Late. Hold ended on 2026-09-14',
   );
 });
+
+test('reorderStateOf: the server answer where it has given one, the phone own arithmetic only without it', async () => {
+  const { reorderStateOf } = await import('./leads');
+  const today = '2026-09-09';
+  const c = { lastOrderDate: '2026-08-10', cycleDays: 30 as number | null };
+  // No server word: the local rule (30 days since = due).
+  assert.equal(reorderStateOf({ ...c }, today), 'due');
+  // The server has decided and says not due (e.g. a default cycle, a closed or third-party shop): a null is an answer.
+  assert.equal(reorderStateOf({ ...c, statusWord: 'Active', reorderState: null }, today), null);
+  assert.equal(reorderStateOf({ ...c, statusWord: 'Active', reorderState: 'overdue' }, today), 'overdue');
+});

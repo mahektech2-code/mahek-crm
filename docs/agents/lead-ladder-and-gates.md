@@ -40,8 +40,8 @@ all draw the seven. The gates still ask per rung — nothing about §28 moved.
 
 **ONE FLOW, NOT ONLY ONE LADDER (Dec 2026).** A lead with no sales type now takes
 the short funnel's GATES as well: manager verification before anything past
-Prospect, no Qualification checklist, and the first order Accounts APPROVE makes
-it a customer (it was the second). A distributor is the only exception.
+Prospect, no Qualification checklist, and the first INVOICED order makes
+it a customer (it was the second, then the first approved one). A distributor is the only exception.
 `isShortFunnel()` in `lead-gates.ts` is the one place that says so — never
 compare `lead_sales_type` with "direct" and "third_party" again; in SQL it is
 `is distinct from 'distributor'`, because the column is nullable.
@@ -82,13 +82,32 @@ checklist people learn to complete.
 put the reason a lead is stuck inside the function that draws its progress, and
 the console needs the second without the first.
 
-**A LEAD BECOMES A CUSTOMER AT ITS SECOND ORDER, as §22 says — and that is a
+**A LEAD BECOMES A CUSTOMER ON ITS FIRST INVOICED ORDER (Dec 2026) — the
+latest of several reversals, and the older text below is history.** One count,
+`lib/services/invoiced-orders.ts`: distinct orders that have a bill, less
+cancelled, declined, uninvoiced, duplicate (same customer, day and total from a
+different source, matched one-to-one) and fully returned (an ERP return of every
+can, or credit notes covering the whole bill). Every door asks
+`meetsConversionRule` — CRM save, handset order, Accounts approval, ERP book,
+the sheet projection (which adopts a lead by name and CONVERTS it only in the
+sweep after bills land, `convertLeadsWithInvoicedOrders`) and the manager's
+verification (`convertIfInvoicedBeforeVerification`). The §28 manager-verification
+gate is unchanged; a distributor still converts on its SECOND invoiced order.
+Third-party shops never convert on an order. The Accounts bypass is a person's
+decision, not a count: it converts without an invoice and the customer has no
+relationship stage until its first. **New Customer (1-2 invoiced orders) and
+Regular Customer (3 or more)** are a derived relationship stage
+(`lib/relationship-stage.ts`), separate from the status (Active/At Risk/…) and
+from `lead_stage`; nothing is stored, and the handset gets an optional
+`relationshipStage` beside `healthBand`.
+
+The older reasoning, kept because the history explains the shape: **A LEAD BECOMES A CUSTOMER AT ITS SECOND ORDER, as §22 says — and that is a
 reversal of what this paragraph used to say.** It said `kind` flipped at the
 FIRST order, on the reasoning that about thirty readers of `customers.kind`
 mean "has never ordered" by `lead`. The client corrected it: a shop that has
 ordered once is still a lead being won, and `promotesToCustomerAt` now answers
 `second_order` (`distributor_approval` for a distributor), with
-`convertLeadOnSecondOrder` the one writer of the conversion. So a `kind = 'lead'`
+`convertLeadOnInvoicedOrder` the one writer of the conversion. So a `kind = 'lead'`
 row may carry one order, one bill and one confirmed payment, and a reader of
 `kind` must not read `lead` as "never ordered" — `lead_converted_at`, the
 order counts and `notConverted` are what say whether it has converted. Accounts

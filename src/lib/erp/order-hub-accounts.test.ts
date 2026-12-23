@@ -24,6 +24,7 @@ import {
   erpUserPowers,
   finishedGoods,
   notifications,
+  bills,
   orders,
   productBrands,
   productFormulations,
@@ -37,6 +38,7 @@ import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { testPhone } from "@/lib/test-phone";
 import { approveIntake, checkForDuplicate, createIntake, declineIntake, DuplicateFoundError, holdIntake, releaseIntake, sameOrdersFor, sendBackIntake } from "./order-hub";
+import { convertLeadsWithInvoicedOrders } from "@/lib/services/lead-conversion-service";
 import { approveTo, accountsTos, declineTo, holdTo } from "@/lib/services/to-approval-service";
 import { openPlanFor, planBoard, planExpected, planPrint, printPicks, savePlanLine } from "./production-plan";
 import { printMarks } from "./engines/production-plan";
@@ -196,7 +198,7 @@ describe("Accounts decide the TO", () => {
     assert.ok(!(await approveIntake(ledger.id, t.id, null)).ok, "approved once");
   });
 
-  test("a verified lead whose ERP-punched TO Accounts approve becomes a customer", async () => {
+  test("a verified lead whose ERP-punched TO is approved and then invoiced becomes a customer", async () => {
     await db.insert(customers).values({
       id: "cus_oha_lead", name: `OHA Lead ${tag}`, city: "Pune", phone: "9876511009", kind: "lead", ownerId: taker.id, creditDays: 30,
       leadStage: "qualification", leadSalesType: "direct", leadVerifiedAt: new Date(), leadVerifiedById: admin.id,
@@ -207,6 +209,10 @@ describe("Accounts decide the TO", () => {
     assert.ok(r.ok, JSON.stringify(r));
     const [b] = await db.select().from(orders).where(eq(orders.externalRef, `ERP-${r.data.orderNo}`));
     assert.equal(b.approvedById, ledger.id, "Accounts' approval travels with the order");
+    const [approvedOnly] = await db.select().from(customers).where(eq(customers.id, "cus_oha_lead"));
+    assert.equal(approvedOnly.kind, "lead", "approved is not invoiced");
+    await db.insert(bills).values({ id: id("bil"), customerId: "cus_oha_lead", billNo: `B-${tag}-oha`, orderId: b.id, billDate: "2026-11-10", amount: 100000 });
+    await convertLeadsWithInvoicedOrders(db, { actorId: null, how: "test: bill raised" });
     const [after] = await db.select().from(customers).where(eq(customers.id, "cus_oha_lead"));
     assert.equal(after.kind, "customer");
   });

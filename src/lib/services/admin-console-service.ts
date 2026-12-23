@@ -118,13 +118,14 @@ export async function dataHealthChecks(links: {
     select
       (select count(*)::int from sync_conflicts where resolved_at is null) as conflicts,
       (select count(*)::int from customers c
-        where c.third_party and c.status <> 'deactivated'
-          and not exists (select 1 from customer_distributors d where d.customer_id = c.id)) as third_party,
+        where c.third_party and c.status not in ('deactivated','lost','dead')
+          and not exists (select 1 from customer_distributors d join customers dc on dc.id = d.distributor_customer_id
+                           where d.customer_id = c.id and dc.status not in ('deactivated','lost','dead'))) as third_party,
       (select count(*)::int from customers c
-        where c.status <> 'deactivated' and c.resolved_state_id is null
+        where c.status not in ('deactivated','lost','dead') and c.resolved_state_id is null
           and coalesce(trim(c.region), '') = '') as no_state,
       (select count(*)::int from customers c
-        where c.status <> 'deactivated' and c.resolved_state_id is null) as unplaced,
+        where c.status not in ('deactivated','lost','dead') and c.resolved_state_id is null) as unplaced,
       (select count(*)::int from attachments a
         where a.parent_id is null and a.status <> 'removed'
           and a.created_at < now() - interval '1 day') as orphan_files,
@@ -133,11 +134,11 @@ export async function dataHealthChecks(links: {
     { id: "conflicts", label: "Sheet conflicts unresolved", n: r.conflicts, tone: "danger", href: links.sheets },
     {
       id: "third-party",
-      label: "Third-party shops with nobody billing them",
+      label: "Distributor Pending shops",
       n: r.third_party,
-      tone: "danger",
+      tone: "warn",
       href: links.customers,
-      hint: "A shop we deliver to with no distributor recorded",
+      hint: "A third-party shop with no distributor on record, or whose distributor was deactivated",
     },
     { id: "duplicates", label: "SKUs waiting for a canonical ID", n: r.held_skus, tone: "warn", href: links.catalogue },
     {

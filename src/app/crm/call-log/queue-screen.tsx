@@ -27,7 +27,8 @@ import {
   type ScriptOption,
 } from "@/components/crm/call-panel";
 import { rebuildQueue, requestDeactivation, skipQueueItem } from "@/lib/actions/crm";
-import { money, phoneDisplay, shortDateWithYear } from "@/lib/format";
+import { customerStatusLabel, money, phoneDisplay, shortDateWithYear } from "@/lib/format";
+import { statusTone } from "@/lib/customer-status";
 
 type Reason = { kind: string; label: string; weight: number };
 
@@ -43,9 +44,10 @@ type Row = {
   outstanding: number;
   kind: "lead" | "customer";
   /** Active, or gone quiet past twice their own cycle. */
-  status: "active" | "inactive" | "deactivated";
+  status: "active" | "inactive" | "deactivated" | "lost" | "dead";
   /** Somebody has already asked for this one, and a manager has yet to decide. */
   deactivationRequested: boolean;
+  statusWord?: string | null;
   slowPayer: boolean;
   lastOrderDate: string | null;
   lastNote: string | null;
@@ -589,9 +591,7 @@ export function QueueScreen({
                       Active is earned by buying and then not stopping, which
                       is not a thing a lead has had the chance to do. */}
                   {r.kind === "customer" || r.status === "inactive" ? (
-                    <Badge tone={r.status === "inactive" ? "warn" : "neutral"}>
-                      {r.status === "inactive" ? "Inactive" : "Active"}
-                    </Badge>
+                    <Badge tone={statusTone(customerStatusLabel(r))}>{customerStatusLabel(r)}</Badge>
                   ) : null}
                   {r.slowPayer ? <SlowPayerBadge /> : null}
                 </div>

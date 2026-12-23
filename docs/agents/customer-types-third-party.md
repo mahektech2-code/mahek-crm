@@ -2,6 +2,63 @@
 
 <!-- Moved verbatim out of AGENTS.md so it loads only when needed. Read AGENTS.md first. -->
 
+**A THIRD-PARTY SHOP MAY HAVE NO DISTRIBUTOR, AND HAS AT MOST ONE (Dec 2026) —
+a REVERSAL of "a marked account with nobody billing it is not a state that
+exists", "the last distributor cannot be removed" and "a LIST rather than a
+column".** A shop saved without one is **Distributor Pending**: still
+third-party, still activity-only, and Accounts name the distributor when it is
+known. Pending is DERIVED, never stored — third-party and no link to an account
+that is still billable — so deactivating a distributor shows every shop under it
+as Pending by itself, keeps the link as history and turns none of them into a
+direct customer (`ACTIVE_DISTRIBUTOR_SQL` in `queries.ts`; the lead gate's
+`distributorCount` reads the same rule). The type filter offers **Distributor
+Pending** (`nodistributor`) and **Distributor assigned** (`assigned`); they add
+up to every third-party shop.
+
+- Web: the distributor is optional on New lead (third-party), the convert dialog
+  and `convertToThirdParty`; `removeDistributor` may remove the only one.
+- **One per shop**: unique index `customer_distributors_one_per_shop` (migration
+  0456 builds it only when no shop has two — otherwise it WARNs and changes
+  nothing; see that file for the list query). `addDistributor` refuses a second
+  and says to change it; `updateDistributor` is the change (the audit row holds
+  both); the handset naming a different one changes the single link.
+- Handset: a new shop or lead marked third-party with no distributor is accepted
+  (Pending). Builds that send one are accepted exactly as before. The phone's
+  own screens still ask for one until a new APK ships.
+- **Who changes it (Dec 2026): only Admin and the Accounts manager.**
+  `customer.classify` left the CRM and Sales managers (`CLASSIFY_DESK` in
+  `capability-matrix.ts`, named into the Accounts manager's decisions; an
+  administrator holds it by construction). A telecaller or salesman may still
+  CREATE a third-party shop. A handset update that changes an EXISTING shop's
+  mark or distributor is accepted and NOT applied (`withholdClassification` in
+  `handleLeadUpdate`): it is recorded in `sync_conflicts` (fields
+  `third_party`, `distributor`), the audit log, and a bell to the Accounts
+  managers, so the rest of what he typed is kept and nothing is lost. A resend
+  that changes nothing records nothing. The Telecaller's narrow
+  `nameLeadDistributor` (Qualification, add-only) is unchanged.
+- Lead Management is not redesigned: a Pending lead is still blocked at the
+  ladder's `distributor_named` gate.
+
+**A THIRD-PARTY SHOP'S ORDERS AND PAYMENTS ARE ACTIVITY ONLY (Dec 2026), and
+that REVERSES "it behaves like a direct customer" and "what the mark means is
+narrow" below.** A shop carrying `third_party` (either `kind`) is never billed:
+no order, bill, receivable, receipt, ERP order or sale. What it orders or pays is
+a row in `third_party_activities` (`services/third-party-activity.ts`), with its
+line on the timeline; nothing sums it. Billing the DISTRIBUTOR with the shop as
+the delivery party is an ordinary sale and is untouched.
+
+- Handset: an order or payment is accepted and converted, never refused; its
+  number reads "Activity only", and edits, cancels, deposits and dependencies on
+  it are answered from the activity. No credit, overdue or price check.
+- CRM call order and "confirm first order": saved as activity. ERP: a TO cannot
+  be billed to the shop. Order sheet and bill CSV: no NEW order or bill.
+- Bills already raised stay, and money against them is a real receipt
+  (`mayTakeReceipt`). With nothing open and no bill named, it is activity; the
+  ledger desk is refused instead.
+- No buying cycle, health score, band, reorder task, order reason or automatic
+  status. Recompute does not write those columns; every reader ignores what an
+  older run stored. The weekly check-in stays.
+
 **A THIRD-PARTY CUSTOMER is a shop we deliver to and do not bill.** A
 distributor buys from us, is invoiced, and sells the goods on; the shop is
 where the drums actually go. Most of what this CRM called a lead is one of
@@ -46,7 +103,7 @@ It promoted a lead to `kind = 'customer'` on one tap — a Suspect included, no
 It also could not work: the handset created a customer under its own id and
 the office promoted the LEAD's row instead, so every order taken against the
 phone's copy was refused as "not on MahekOne". A lead becomes a customer at its
-second order (`promotesToCustomerAt`) and an order can be taken against a lead,
+first invoiced order (`meetsConversionRule`) and an order can be taken against a lead,
 so `handleCustomerCreate` refuses a `fromLeadId` in words that say so, and
 `convertedCustomerId` on a lead update converts nothing.
 

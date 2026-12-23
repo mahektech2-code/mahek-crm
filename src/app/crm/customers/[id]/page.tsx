@@ -1,5 +1,6 @@
 import { priceListDoorCanManage } from "@/lib/price-list-door";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { resolveCustomerId } from "@/lib/services/customer-alias-service";
 import { customerRecordDetail } from "@/lib/services/customer-record-service";
 import { orderCountsSql } from "@/lib/order-status";
 import { and, eq, sql } from "drizzle-orm";
@@ -45,7 +46,10 @@ import { categoryLabel, categoryValue } from "@/lib/complaint-labels";
 import { TIMELINE_PAGE } from "@/lib/timeline-kinds";
 import { addDays, calendarDate } from "@/lib/business-date";
 import { RecordScreen } from "./record-screen";
+import { pendingStatusRequestsFor, statusRequestAuthority } from "@/lib/services/customer-status-request-service";
 import { customerOrderThreads } from "@/lib/services/order-journey-service";
+import { countInvoicedOrders } from "@/lib/services/invoiced-orders";
+import { relationshipStageFor } from "@/lib/relationship-stage";
 import { listCustomerContacts } from "@/lib/services/customer-contact-service";
 
 export async function generateMetadata({
@@ -66,8 +70,16 @@ export default async function CustomerRecordPage({
   const { id } = await params;
   const user = await requireUser();
 
+  /* An id merged into another customer opens the survivor, wherever it was bookmarked. */
+  const survivor = await resolveCustomerId(id);
+  if (survivor !== id) redirect(`/crm/customers/${survivor}`);
+
   const customer = await getCustomer(id);
   if (!customer) notFound();
+
+  /* New / Regular Customer, derived from the invoiced-order count — not stored. */
+  const invoicedOrders = customer.thirdParty ? 0 : await countInvoicedOrders(db, id);
+  const relationshipStage = relationshipStageFor({ kind: customer.kind, thirdParty: customer.thirdParty, invoicedOrders });
 
   /*
    * A record this person may not read is ABSENT to them, never a crash.
@@ -233,8 +245,21 @@ export default async function CustomerRecordPage({
   const bills = followUp?.bills ?? [];
   const overdue = bills.filter((b) => b.balance > 0 && b.overdueDays > 0);
 
+  const lostDeadAuthority = await statusRequestAuthority(user, customer);
+  const lostDeadPending = await pendingStatusRequestsFor(customer.id);
+
   return (
     <RecordScreen
+      lostDead={{
+        status: customer.status,
+        outstanding: Number(customer.outstanding ?? 0),
+        can: {
+          requestLost: lostDeadAuthority.requestLost,
+          requestReactivateLost: lostDeadAuthority.requestReactivateLost,
+          requestDead: lostDeadAuthority.requestDead,
+        },
+        pending: lostDeadPending,
+      }}
       detail={detail}
       amChanges={amChanges}
       customer={{
@@ -277,6 +302,8 @@ export default async function CustomerRecordPage({
         cycleDays: customer.cycleDays,
         cycleIsDefault: customer.cycleIsDefault,
         cycleConfidence: customer.cycleConfidence,
+        cyclePredictability: customer.cyclePredictability,
+        cycleVariationPct: customer.cycleVariationPct,
         // The stored answer from the last call logged against them — see
         // `NextCallCell` for why this is read rather than derived live.
         nextStep: customer.nextStep,
@@ -286,7 +313,7 @@ export default async function CustomerRecordPage({
          * to keep in step every time either half moves.
          */
         expectedOrderDate:
-          customer.lastOrderDate && !customer.cycleIsDefault
+          customer.lastOrderDate && !customer.cycleIsDefault && !customer.thirdParty
             ? addDays(customer.lastOrderDate, customer.cycleDays)
             : null,
         avgOrderValue: customer.avgOrderValue,
@@ -300,6 +327,8 @@ export default async function CustomerRecordPage({
         territoryRegion: customer.territoryRegion,
         dealerCode: customer.dealerCode,
         thirdParty: customer.thirdParty,
+        relationshipStage,
+        invoicedOrders,
         doNotContact: customer.doNotContact,
         whatsappDnd: customer.whatsappDnd,
         whatsappDndReason: customer.whatsappDndReason,
@@ -318,6 +347,7 @@ export default async function CustomerRecordPage({
       // The same question the action asks, so a drawn control and a permitted
       // action cannot disagree. The action checks again regardless.
       canClassify={await canFor(user, "customer.classify")}
+      isAdmin={user.role === "admin"}
       canReassign={await canFor(user, "customer.reassign")}
       // A different question, and a more generous answer: the sales manager
       // seat drives no queue, no scope and no target, so a manager may set it

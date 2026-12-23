@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   customerDistributors,
@@ -65,7 +65,7 @@ export async function checkDistributors(
     if (r.thirdParty) {
       return `${r.name} is itself a third-party customer — we deliver to it and somebody else bills it, so it cannot be a distributor.`;
     }
-    if (r.status === "deactivated") {
+    if (r.status === "deactivated" || r.status === "lost" || r.status === "dead") {
       return `${r.name} is deactivated, so it cannot be named as who bills a shop from today.`;
     }
   }
@@ -324,7 +324,7 @@ export async function distributorCandidates(
   const where = [
     eq(customers.kind, "customer"),
     eq(customers.thirdParty, false),
-    ne(customers.status, "deactivated"),
+    notInArray(customers.status, ["deactivated", "lost", "dead"]),
   ];
   if (opts.excludeCustomerId) where.push(ne(customers.id, opts.excludeCustomerId));
   /*
@@ -428,7 +428,7 @@ export async function distributorOptions(): Promise<
       and(
         eq(customers.kind, "customer"),
         eq(customers.thirdParty, false),
-        ne(customers.status, "deactivated"),
+        notInArray(customers.status, ["deactivated", "lost", "dead"]),
       ),
     )
     .orderBy(asc(customers.name), asc(customers.id));
