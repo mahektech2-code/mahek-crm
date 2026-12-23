@@ -61,12 +61,13 @@ import {
   type ScanPurpose,
   type ScanResult,
 } from "@/lib/factory/rules";
-import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type Task, type Team, type LtField, type LtLot } from "@/lib/factory/types";
+import { CHECK_ITEMS, DOWN, MIX_BATCH_MAX, MIX_BATCH_MIN, MIX_BATCH_STEP, OFFLINE_HOURS, SUBMISSION_VERSION, type CheckStage, type CheckUnit, type QcLot, type Draft, type FactoryData, type LorryBoard, type LorryHalf, type Lot, type Proc, type ReqDept, type ReqItem, type ReqLine, type SubmitResult, HISTORY_DAYS, type HistoryKind, type HistoryItem, type HistoryMade, type HistoryOrder, type Task, type Team, type LtField, type LtLot } from "@/lib/factory/types";
 import { clock12, clockText, dayLine, hhmm } from "@/lib/factory/time";
 import { distanceWords, judgeReach, nearestFirst, pinsOfGodowns, reachMatches } from "@/lib/factory/reach-rules";
 import type { RtGroup } from "@/lib/factory/types";
 import { openDirections, watchFix, type GeoWatch } from "./geo";
 import { addDays } from "@/lib/business-date";
+import { boxesLoaded, EMPTY_TAB, firstTab, HISTORY_TABS, madeOn, tabCount, tabTotal, type HistoryTab } from "@/lib/factory/history-view";
 import type { Me } from "@/lib/actions/factory";
 import { trouble, call, NotReceived, PAGE_BUILD, watchBuild } from "./api";
 import { art, ic, qr } from "./art";
@@ -4841,13 +4842,14 @@ export class FactoryApp extends Component<Props, State> {
   /* ---------------------------------------------------------------- my history */
 
   async openHistory(day: string | null = null) {
-    this.setState({ route: "history", hist: { day, loading: true, err: null, got: this.state.hist?.got ?? null } });
+    this.setState({ route: "history", hist: { day, loading: true, err: null, got: this.state.hist?.got ?? null, tab: this.state.hist?.tab } });
     try {
       const r = await call("history", day);
       if (this.state.route !== "history") return;
-      this.setState({ hist: r.ok ? { day: r.day, loading: false, err: null, got: r } : { day, loading: false, err: r.error, got: this.state.hist?.got ?? null } });
+      const tab = this.state.hist?.tab;
+      this.setState({ hist: r.ok ? { day: r.day, loading: false, err: null, got: r, tab } : { day, loading: false, err: r.error, got: this.state.hist?.got ?? null, tab } });
     } catch {
-      this.setState({ hist: { day, loading: false, err: "No network. Your history needs the network — check the Wi-Fi and try again.", got: this.state.hist?.got ?? null } });
+      this.setState({ hist: { day, loading: false, err: "No network. Your history needs the network — check the Wi-Fi and try again.", got: this.state.hist?.got ?? null, tab: this.state.hist?.tab } });
     }
   }
 
@@ -4860,13 +4862,33 @@ export class FactoryApp extends Component<Props, State> {
     const ICON: Record<HistoryKind, string> = { in: "badge", job: "check", work: "list", load: "truck", stock: "chart", buy: "cart", problem: "alert" };
     const items = got?.items ?? [];
     const count = (k: HistoryKind) => items.filter((i) => i.kind === k).length;
-    const sums = ([["job", "job sent", "jobs sent"], ["load", "loaded or unloaded", "loaded or unloaded"], ["stock", "count", "counts"], ["buy", "requirement", "requirements"], ["problem", "problem reported", "problems reported"]] as const)
+    /* An older server sends only the lines, and they are listed as they always were. */
+    const work = got?.work ?? null;
+    const tab: HistoryTab = h?.tab ?? (work ? firstTab(work) : "mixing");
+    const made = work && h?.open?.startsWith("m:") ? work.made.find((m) => "m:" + m.id === h.open) : undefined;
+    const order = work && h?.open?.startsWith("o:") ? work.orders.find((o) => "o:" + o.order === h.open) : undefined;
+    if (made || order) return this.renderHistoryCard(made, order);
+    const sums = work ? [] : ([["job", "job sent", "jobs sent"], ["load", "loaded or unloaded", "loaded or unloaded"], ["stock", "count", "counts"], ["buy", "requirement", "requirements"], ["problem", "problem reported", "problems reported"]] as const)
       .map(([k, one, many]) => [count(k), one, many] as const).filter(([n]) => n > 0).map(([n, one, many]) => n + " " + (n === 1 ? one : many));
     const oldest = today ? addDays(today, -HISTORY_DAYS) : null;
     const canBack = !!day && !!oldest && day > oldest && !h?.loading;
     const canFwd = !!day && !!today && day < today && !h?.loading;
     const words = (d: string) => (d === today ? T.today : today && d === addDays(today, -1) ? "Yesterday" : dayLine(new Date(d + "T12:00:00Z")));
     const step = (n: number) => day && void this.openHistory(addDays(day, n));
+    const [totalLabel, total] = work ? tabTotal(work, tab) : ["", ""];
+    const time = (iso: string) => clock12(hhmm(new Date(iso)));
+    const setHist = (p: { tab?: HistoryTab; open?: string }) => h && this.setState({ hist: { ...h, ...p } });
+    const empty = (text: string) => <div style={{ ...card, padding: "20px", fontSize: "15px", color: "#6B7385", textAlign: "center" }}>{text}</div>;
+    const press: CSSProperties = { ...card, cursor: "pointer", color: "#1A1E28", font: "inherit" };
+    const line = (it: HistoryItem, i: number) => (
+      <div key={it.at + i} style={{ ...card, padding: "12px 14px", display: "flex", alignItems: "flex-start", gap: "12px", opacity: h?.loading ? 0.5 : 1 }}>
+        <span style={{ width: "40px", height: "40px", borderRadius: "12px", background: it.kind === "problem" ? "#FCECEC" : "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>{ic(ICON[it.kind], 20, it.kind === "problem" ? "#B3261E" : "#5223E0")}</span>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontSize: "13px", lineHeight: "18px", fontWeight: 700, color: "#6B7385" }}>{time(it.at)}</span>
+          <span style={{ display: "block", fontSize: "16px", lineHeight: "22px", color: "#1A1E28", marginTop: "2px" }}>{clockText(it.text)}</span>
+        </span>
+      </div>
+    );
     const round = { width: "48px", height: "48px", borderRadius: "24px", border: "none", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" as const };
     return (
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px 16px 24px 16px", display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -4890,16 +4912,120 @@ export class FactoryApp extends Component<Props, State> {
         {h?.loading && !items.length && <div style={{ ...card, padding: "20px", fontSize: "15px", color: "#6B7385", textAlign: "center" }}>Loading…</div>}
         {got && !h?.loading && !items.length && <div style={{ ...card, padding: "20px", fontSize: "15px", lineHeight: "21px", color: "#6B7385", textAlign: "center" }}>{day === today ? "Nothing yet today." : "You did nothing in the app on this day."}</div>}
         {!!sums.length && <div style={{ fontSize: "15px", lineHeight: "21px", fontWeight: 600, color: "#3D14A8", padding: "2px 4px" }}>{sums.join(" · ")}</div>}
-        {items.map((it, i) => (
-          <div key={it.at + i} style={{ ...card, padding: "12px 14px", display: "flex", alignItems: "flex-start", gap: "12px", opacity: h?.loading ? 0.5 : 1 }}>
-            <span style={{ width: "40px", height: "40px", borderRadius: "12px", background: it.kind === "problem" ? "#FCECEC" : "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>{ic(ICON[it.kind], 20, it.kind === "problem" ? "#B3261E" : "#5223E0")}</span>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: "13px", lineHeight: "18px", fontWeight: 700, color: "#6B7385" }}>{clock12(hhmm(new Date(it.at)))}</span>
-              <span style={{ display: "block", fontSize: "16px", lineHeight: "22px", color: "#1A1E28", marginTop: "2px" }}>{clockText(it.text)}</span>
-            </span>
+        {!work && items.map(line)}
+        {!!work && !!items.length && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px", opacity: h?.loading ? 0.5 : 1 }}>
+            <div role="tablist" style={{ display: "flex", gap: "6px" }}>
+              {HISTORY_TABS.map(([t, l]) => {
+                const on = t === tab;
+                const fill = t === "transport" ? "#2B5CBF" : "#5223E0";
+                return (
+                  <button key={t} role="tab" aria-selected={on} onClick={() => setHist({ tab: t })} style={{ flex: 1, minWidth: 0, minHeight: "52px", borderRadius: "14px", border: "1px solid " + (on ? fill : "#DDE1E8"), background: on ? fill : "#FFFFFF", color: on ? "#FFFFFF" : "#3D4453", fontSize: "13px", fontWeight: 700, cursor: "pointer", padding: "4px 2px" }}>
+                    <span style={{ display: "block" }}>{l}</span>
+                    <span style={{ display: "block", fontSize: "12px", opacity: 0.85 }}>{tabCount(work, t)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ ...card, padding: "14px 16px", textAlign: "center" }}>
+              <span style={{ display: "block", fontSize: "13px", lineHeight: "18px", fontWeight: 700, color: "#6B7385" }}>{totalLabel + (day === today ? " today" : "")}</span>
+              <span style={{ display: "block", fontSize: "30px", lineHeight: "36px", fontWeight: 700, color: tab === "transport" ? "#2B5CBF" : "#5223E0" }}>{total}</span>
+            </div>
+            {tab === "transport" ? (
+              boxesLoaded(work) ? work.orders.map((o) => (
+                <button key={o.order} onClick={() => setHist({ open: "o:" + o.order })} style={{ ...press, padding: "14px", display: "flex", alignItems: "center", gap: "12px", textAlign: "left", width: "100%" }}>
+                  <span style={{ width: "48px", height: "48px", borderRadius: "14px", background: "#F1ECFF", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>{ic("truck", 24, "#2B5CBF")}</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: "block", fontSize: "16px", lineHeight: "22px", fontWeight: 700 }}>{o.transporter ?? "No transporter named"}</span>
+                    <span style={{ display: "block", fontSize: "13px", lineHeight: "18px", color: "#6B7385" }}>{(o.city ? o.city + " · " : "") + "Order " + o.order}</span>
+                    <span style={{ display: "block", fontSize: "13px", lineHeight: "18px", color: "#6B7385" }}>{time(o.from) === time(o.at) ? time(o.at) : time(o.from) + " – " + time(o.at)}</span>
+                  </span>
+                  <span style={{ fontSize: "18px", fontWeight: 700, color: "#2B5CBF", flex: "none" }}>{o.boxes.length + (o.boxes.length === 1 ? " box" : " boxes")}</span>
+                </button>
+              )) : empty(EMPTY_TAB.transport)
+            ) : madeOn(work, tab).length ? (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px" }}>
+                {madeOn(work, tab).map((m) => (
+                  <button key={m.id} onClick={() => setHist({ open: "m:" + m.id })} style={{ ...press, padding: "14px 10px", display: "flex", flexDirection: "column", alignItems: "center", gap: "4px", textAlign: "center", overflowWrap: "anywhere" }}>
+                    {art(m.proc === "mixing" ? "drum" : m.proc === "filling" ? "can" : "box", "#6835FB", "", 56)}
+                    <span style={{ fontSize: "15px", lineHeight: "20px", fontWeight: 700 }}>{m.name}</span>
+                    <span style={{ fontSize: "22px", lineHeight: "28px", fontWeight: 700, color: "#5223E0" }}>{nf(m.qty) + " " + m.unit}</span>
+                    {!!m.lot && <span style={{ fontSize: "13px", lineHeight: "18px", color: "#6B7385" }}>{"Lot " + m.lot}</span>}
+                    {!!m.status && <span style={{ fontSize: "13px", lineHeight: "18px", fontWeight: 700, color: m.status === "Approved" ? "#1D7A45" : m.status === "Rejected" ? "#B3261E" : "#8A5C05" }}>{m.status === "Approved" ? "✓ Approved" : m.status}</span>}
+                    <span style={{ fontSize: "12px", lineHeight: "17px", color: "#6B7385" }}>{time(m.at)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : empty(EMPTY_TAB[tab])}
+            {!!work.other.length && <div style={{ fontSize: "16px", lineHeight: "22px", fontWeight: 700, padding: "2px 4px" }}>{day === today ? "Other work today" : "Other work"}</div>}
+            {work.other.map(line)}
           </div>
-        ))}
+        )}
         {got?.more && <div style={{ fontSize: "13px", lineHeight: "18px", color: "#6B7385", textAlign: "center" }}>{"Showing the latest " + items.length + ". Earlier ones from this day are not shown."}</div>}
+      </div>
+    );
+  }
+
+  /** One history card opened: everything the job or the order holds. */
+  renderHistoryCard(made: HistoryMade | undefined, order: HistoryOrder | undefined): ReactNode {
+    const h = this.state.hist!;
+    const time = (iso: string) => clock12(hhmm(new Date(iso)));
+    const title = made ? made.name : order!.transporter ?? "No transporter named";
+    const sub = made ? (made.lot ? "Lot " + made.lot : "") : (order!.city ? order!.city + " · " : "") + "Order " + order!.order;
+    const box: CSSProperties = { ...card, padding: "14px 16px", display: "flex", flexDirection: "column", gap: "10px" };
+    const head: CSSProperties = { fontSize: "16px", lineHeight: "22px", fontWeight: 700 };
+    const small: CSSProperties = { display: "block", fontSize: "13px", lineHeight: "18px", color: "#6B7385" };
+    const row: CSSProperties = { display: "flex", alignItems: "center", gap: "12px", paddingTop: "10px", borderTop: "1px solid #EDEFF3" };
+    const fact = (l: string, v: string) => (
+      <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: "12px", fontSize: "15px", lineHeight: "21px" }}>
+        <span style={{ color: "#6B7385" }}>{l}</span>
+        <span style={{ fontWeight: 700, textAlign: "right", overflowWrap: "anywhere" }}>{v}</span>
+      </div>
+    );
+    return (
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px 16px 24px 16px", display: "flex", flexDirection: "column", gap: "10px" }}>
+        {this.pageHead(title, sub, () => this.setState({ hist: { ...h, open: null } }))}
+        {made && (
+          <>
+            <div style={{ ...card, padding: "14px 16px", textAlign: "center" }}>
+              <span style={{ display: "block", fontSize: "30px", lineHeight: "36px", fontWeight: 700, color: "#5223E0" }}>{nf(made.qty) + " " + made.unit}</span>
+              {!!made.status && <span style={{ display: "block", fontSize: "14px", fontWeight: 700, color: made.status === "Approved" ? "#1D7A45" : made.status === "Rejected" ? "#B3261E" : "#8A5C05" }}>{made.status}</span>}
+            </div>
+            <div style={box}>{made.facts.map(([l, v]) => fact(l, v))}</div>
+            {!!made.used.length && (
+              <div style={box}>
+                <span style={head}>What was used</span>
+                {made.used.map((u, i) => (
+                  <div key={i} style={row}>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: "block", fontSize: "15px", lineHeight: "21px", fontWeight: 600 }}>{u.name}</span>
+                      <span style={small}>{"Lot " + u.lot}</span>
+                    </span>
+                    {!!u.qty && <span style={{ fontSize: "15px", fontWeight: 700 }}>{u.qty}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={box}>
+              <span style={head}>Time</span>
+              {made.times.map(([l, at]) => fact(l, time(at)))}
+            </div>
+          </>
+        )}
+        {order && (
+          <div style={box}>
+            <span style={head}>{order.boxes.length + (order.boxes.length === 1 ? " box loaded" : " boxes loaded")}</span>
+            {order.boxes.map((b, i) => (
+              <div key={b.code} style={row}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: "15px", lineHeight: "21px", fontWeight: 600, overflowWrap: "anywhere" }}>{b.code}</span>
+                  <span style={small}>{"Box " + (i + 1) + " of " + order.boxes.length + (b.sticker ? " · Sticker " + b.sticker : "")}</span>
+                </span>
+                <span style={{ fontSize: "13px", fontWeight: 700, color: "#6B7385" }}>{time(b.at)}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

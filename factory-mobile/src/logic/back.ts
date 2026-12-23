@@ -30,6 +30,7 @@ export const onBack = () => {
   if (st.route === "rt" && st.rt) return rtBack(), true;
   if (st.route === "lot" && st.lt) return ltBack(), true;
   if (st.route === "req" && st.req) return reqBack(), true;
+  if (st.route === "history" && st.hist?.open) return set({ hist: { ...st.hist, open: null } }), true;
   if (st.route === "history") return set({ route: "more", hist: null }), true;
   if (st.me && st.signStep !== "newpin" && st.route !== (st.me.head ? "today" : "home")) return set({ route: st.me.head ? "today" : "home" }), true;
   if (!st.me && (st.signStep === "pin" || st.signStep === "otp")) return set({ signStep: "id", pinFor: null }), true;
