@@ -53,7 +53,7 @@ async function attend(employeeId: string, month: string, only?: number) {
 }
 
 before(async () => {
-  await db.execute(sql`truncate users, employees, hrms_attendance, hrms_bonus_awards, hrms_bonus_cycles, hrms_exits, hrms_user_powers, audit_log restart identity cascade`);
+  await db.execute(sql`truncate users, employees, hrms_attendance, hrms_holidays, hrms_leave_requests, hrms_attendance_decisions, hrms_bonus_awards, hrms_bonus_cycles, hrms_exits, hrms_user_powers, audit_log restart identity cascade`);
   hr = await account("Bonus HR", ["hr"]);
   owner = await account("Bonus Owner", ["payApprove"]);
   accts = await account("Bonus Accounts", ["pay"]);

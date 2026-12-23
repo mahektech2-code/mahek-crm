@@ -55,7 +55,7 @@ async function task(assigneeId: string, createdById: string, title: string, due:
 }
 
 before(async () => {
-  await db.execute(sql`truncate users, employees, hrms_attendance, hrms_scorecards, hrms_scorecard_inputs, hrms_scorecard_appeals, hrms_sales_imports, tasks, hrms_user_powers, audit_log restart identity cascade`);
+  await db.execute(sql`truncate users, employees, hrms_attendance, hrms_holidays, hrms_leave_requests, hrms_attendance_decisions, hrms_scorecards, hrms_scorecard_inputs, hrms_scorecard_appeals, hrms_sales_imports, tasks, hrms_user_powers, audit_log restart identity cascade`);
   hr = (await person("Card HR", "SC-HR", "Office Staff", "HR Manager", ["hr"])).u;
   olivia = await person("Olivia Office", "SC-1", "Office Staff", "Accountant");
   sam = await person("Sam Sales", "SC-2", "Sales", "Sales Executive");
