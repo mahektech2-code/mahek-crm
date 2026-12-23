@@ -847,6 +847,13 @@ const DESCRIBE: Record<string, Describer> = {
   "hrms.attendance.unlockMonth": () => ({ says: ["reopened a month locked for payroll"], changes: false }),
   "hrms.attendance.offDay": () => ({ says: ["decided a day off somebody worked"], changes: false }),
   /* ---- the employee record page */
+  "hrms.scorecard.build": () => ["built a month's performance scorecards"],
+  "hrms.scorecard.enter": () => ["entered a scorecard result with its evidence"],
+  "hrms.scorecard.exclude": () => ["left a task out of a person's scorecard"],
+  "hrms.scorecard.publish": () => ["published a performance scorecard"],
+  "hrms.scorecard.appeal": () => ["appealed a part of their scorecard"],
+  "hrms.scorecard.upheld": () => ["upheld a scorecard appeal and corrected the figure"],
+  "hrms.scorecard.rejected": () => ["answered a scorecard appeal: the figure stands"],
   "hrms.salesImport.run": () => ["imported a month of scores and kilometres from the field app"],
   "hrms.salesImport.verify": () => ["verified a salesman's kilometres for a month"],
   "hrms.bonus.build": () => ["opened a Diwali bonus and listed who it can include"],

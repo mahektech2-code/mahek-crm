@@ -198,6 +198,13 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   /* Sales from the field app (Dec 2026): the Salesman App's own figures, imported and never recomputed. */
   "salesImports.actions.verify": "HR verifies a salesman's month of kilometres imported from the field app (never their own)",
   "salesImports.tools.import": "HR imports a month's final scores and kilometres from the field app; running it again adds nothing twice",
+  /* Scorecards (Dec 2026): the PRD's weights, evidence for every part, and an appeal. */
+  "scorecards.tools.build": "HR builds a month's draft scorecards from attendance, the Tasks app and the field app's imported figures; a published card is never touched",
+  "scorecards.actions.enter": "HR enters an accuracy or production result with the evidence it rests on (never their own)",
+  "scorecards.actions.exclude": "HR leaves a task out of a person's tasks score because the delay was not theirs, with the reason",
+  "scorecards.actions.publish": "HR publishes a scorecard so the person can read it and appeal it (never their own)",
+  "scorecardAppeals.actions.uphold": "HR upholds an appeal, correcting that part's figure and keeping the original beside it",
+  "scorecardAppeals.actions.reject": "HR answers an appeal that the figure stands, with the reason the person reads",
   "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 

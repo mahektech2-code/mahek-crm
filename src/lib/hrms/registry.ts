@@ -233,6 +233,9 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("staffPerf", "Monthly score", "Each month’s working hours and punctuality."),
           /* The Salesman App's own final score and kilometres, imported and never recomputed (`services/sales-import.ts`). */
           t("salesImports", "Sales from the field app", "Each salesman's final score and kilometres as the Salesman App worked them out. HR imports and verifies; nothing is recalculated here.", "list", hr("hr", "perfAdmin")),
+          /* The PRD's scorecards, one per person per month, with their evidence and an appeal (`services/scorecard.ts`). */
+          t("scorecards", "Scorecards", "Each person's month on the PRD's weights: attendance, tasks and the results somebody verified. A part nothing can score is left out and its weight shared.", "list", hr("hr", "perfAdmin")),
+          t("scorecardAppeals", "Scorecard appeals", "What people questioned on their published scorecard, and HR's answers.", "list", hr("hr")),
           t("eom", "Employee of the month", "Everyone at the Employee of the Month mark or above."),
           t("points", "Period review", "Points for any period, with the review questions and a PDF report.", "list", hr("perfAdmin")),
         ],
@@ -274,6 +277,8 @@ export const HRMS_GROUPS: HrmsGroup[] = [
       s("policies", "policies", "Policies", "doc", "Every rule HRMS applies, with its version, where it applies and who signed it off.", { view: "custom" }),
       /* The employee's own side of leaving: resign, and read and question the full and final statement (`services/my-exit.ts`). Always open: it is about their own record. */
       s("leaving", "leaving", "Leaving", "file", "Give your resignation, and read your full and final statement when it is ready.", { view: "custom" }),
+      /* The employee's own published scorecards, and an appeal against a part of one (`services/scorecard.ts`). Always open: it is about their own record. */
+      s("scorecard", "scorecard", "My scorecard", "chart", "Each month HR has published, what every part is made of, and an appeal.", { view: "custom" }),
       s("settings", "settings", "Settings", "gear", "", {
         ...hr("admin"),
         views: [
@@ -378,7 +383,7 @@ export function hrmsKeysOf(screen: HrmsScreen): string[] {
  * the replies to what they sent in. Policies too: an employee must be able to
  * read and acknowledge what applies to them, whatever else they were given.
  */
-export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses", "leaving"]);
+export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses", "leaving", "scorecard"]);
 
 /**
  * The first build's URLs, and the list each now lives on. `next.config.ts`

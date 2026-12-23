@@ -22225,6 +22225,97 @@ export const hrmsSalesImports = pgTable(
 export type HrmsSalesImport = typeof hrmsSalesImports.$inferSelect;
 
 /**
+ * A PERFORMANCE SCORECARD (HRMS PRD §7): one per person per month, with the
+ * weights it was scored with kept on it — so changing them later never rewrites
+ * a month already published. A part nothing could score is left out and the
+ * rest restated to 100; an upheld appeal replaces a figure and keeps the
+ * original beside it. `components` is `engines/scorecard.ts`'s `Component[]`.
+ */
+export const hrmsScorecards = pgTable(
+  "hrms_scorecards",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    /** office · sales · production_head · attendance_only. */
+    roleKey: text("role_key").notNull(),
+    components: jsonb("components").$type<Record<string, unknown>[]>().notNull().default([]),
+    total: numeric("total", { precision: 5, scale: 1, mode: "number" }),
+    /** Tasks whose delay was not the person's doing, left out with the reason. */
+    excluded: jsonb("excluded").$type<{ taskId: string; title: string; reason: string; by: string }[]>().notNull().default([]),
+    /** draft · published. */
+    status: text("status").notNull().default("draft"),
+    /** Counts up each time an appeal changes a published card. */
+    version: integer("version").notNull().default(1),
+    builtAt: timestamp("built_at", { withTimezone: true }).notNull().defaultNow(),
+    publishedById: text("published_by_id"),
+    publishedByName: text("published_by_name"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    history: jsonb("history").$type<{ at: string; by: string; act: string; note: string }[]>().notNull().default([]),
+  },
+  (t) => [
+    uniqueIndex("hrms_scorecards_emp_month_key").on(t.employeeId, t.month),
+    index("hrms_scorecards_month_idx").on(t.month, t.status),
+    check("hrms_scorecards_status", sql`${t.status} in ('draft','published')`),
+    check("hrms_scorecards_role", sql`${t.roleKey} in ('office','sales','production_head','attendance_only')`),
+  ],
+);
+export type HrmsScorecard = typeof hrmsScorecards.$inferSelect;
+
+/** A result nobody can derive — accuracy, production — entered with the evidence for it, never guessed (HRMS PRD §7). */
+export const hrmsScorecardInputs = pgTable(
+  "hrms_scorecard_inputs",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    /** accuracy · production. */
+    key: text("key").notNull(),
+    score: numeric("score", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    evidence: text("evidence").notNull(),
+    enteredById: text("entered_by_id").notNull(),
+    enteredByName: text("entered_by_name").notNull(),
+    enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_scorecard_inputs_key").on(t.employeeId, t.month, t.key),
+    check("hrms_scorecard_inputs_key_check", sql`${t.key} in ('accuracy','production')`),
+    check("hrms_scorecard_inputs_score", sql`${t.score} >= 0 and ${t.score} <= 100`),
+  ],
+);
+
+/** An employee's appeal against one part of a published scorecard, answered by HR in writing. */
+export const hrmsScorecardAppeals = pgTable(
+  "hrms_scorecard_appeals",
+  {
+    id: text("id").primaryKey(),
+    scorecardId: text("scorecard_id")
+      .notNull()
+      .references(() => hrmsScorecards.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id").notNull(),
+    component: text("component").notNull(),
+    body: text("body").notNull(),
+    /** open · upheld · rejected. */
+    status: text("status").notNull().default("open"),
+    response: text("response"),
+    correctedScore: numeric("corrected_score", { precision: 5, scale: 1, mode: "number" }),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_scorecard_appeals_one_open").on(t.scorecardId).where(sql`${t.status} = 'open'`),
+    check("hrms_scorecard_appeals_status", sql`${t.status} in ('open','upheld','rejected')`),
+  ],
+);
+export type HrmsScorecardAppeal = typeof hrmsScorecardAppeals.$inferSelect;
+
+/**
  * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the
  * February divisor, changed by Admin draft → HR review → Owner approval and
  * effective from the first of a month. A month is worked on the latest

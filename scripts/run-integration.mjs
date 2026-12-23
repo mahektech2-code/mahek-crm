@@ -223,6 +223,8 @@ const files = [
   "src/lib/hrms/integration/bonus.test.ts",
   // The field app's final scores and kilometres, imported by source id; importing again adds nothing.
   "src/lib/hrms/integration/sales-import.test.ts",
+  // The PRD scorecards: weights per role, attendance and tasks from their sources, results with evidence, an appeal.
+  "src/lib/hrms/integration/scorecard.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

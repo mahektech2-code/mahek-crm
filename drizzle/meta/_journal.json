@@ -3123,6 +3123,13 @@
       "when": 1797401300000,
       "tag": "0453_hrms_sales_imports",
       "breakpoints": true
+    },
+    {
+      "idx": 447,
+      "version": "7",
+      "when": 1797401400000,
+      "tag": "0454_hrms_scorecards",
+      "breakpoints": true
     }
   ]
 }

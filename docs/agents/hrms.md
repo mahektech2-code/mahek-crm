@@ -343,6 +343,24 @@ jsonb back in its own — or every re-import reports a change that is not one. N
 schedule yet: HR presses Import, which is safe to repeat. Verified kilometres are not yet fed
 into payroll's reimbursement.
 
+**THE SCORECARD IS THE PRD'S, WITH EVIDENCE FOR EVERY PART AND AN APPEAL.** One card per person per
+month (`hrms_scorecards`), scored on the PRD's weights (`engines/scorecard.ts` `WEIGHTS`): office,
+HR and accounts attendance 34 · tasks 33 · accuracy 33; sales sales-target 60 · attendance 25 ·
+tasks 15; Production Head attendance 34 · tasks 33 · production 33; the floor roles attendance only.
+**A telecaller has no card** — the PRD leaves its weights as an open decision. Each card keeps the
+weights it was scored with, so changing them later never rewrites a published month. The parts are
+read from where they live: attendance as payroll counts it; tasks from the Tasks app (on time 100,
+late 50, not done 0 — an ordinary task is never "missed", it stays open past its due — with a delay
+that was not theirs left out, and the reason kept); a salesman's sales target and tasks from the
+Salesman App's own imported figures, never recomputed; and **accuracy and production are entered with
+the evidence they rest on, never guessed**. **A part nothing can score is DROPPED and its weight
+shared out** (the card says so) rather than scored 0 or 100. HR publishes; the person reads it on My
+scorecard and may appeal one part, one open at a time; HR answers in writing, and upholding replaces
+that figure while the original stays beside it and the version counts up. Known approximation: the
+field app's total already includes its own tasks share, so a salesman's tasks part is counted once in
+the sales target and once on its own — a small overlap that is the field app's own figure and not
+worked out again here. The weights are the PRD's and are code, not yet a setting.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that
