@@ -41,6 +41,7 @@ import { setTestUser } from "@/lib/auth";
 import { invalidateConfig } from "@/lib/config/store";
 import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
+import { today } from "@/lib/erp/screens/common";
 import { bookStatus, bookStatusForStage, syncAllBookOrders, syncBookOrders } from "@/lib/erp/book";
 import { approveOrder, declineOrder } from "@/lib/services/order-approval-service";
 import { projectSheet } from "@/lib/services/sheet-projection-service";
@@ -215,7 +216,7 @@ describe("an ERP order in the book", () => {
     const [t] = (await db.execute(sql`select id from erp_transports where order_no = ${o.orderNo}`)) as unknown as { id: string }[];
     assert.ok((await mod("transport").actions!.update(ctx, t.id, { lr: "LR-9", stage: "In Transit" })).ok);
     assert.equal((await book(o.orderNo)).status, "in_transit");
-    assert.ok((await mod("transport").actions!.update(ctx, t.id, { lr: "LR-9", stage: "Close - Received to Party" })).ok);
+    assert.ok((await mod("transport").actions!.update(ctx, t.id, { lr: "LR-9", stage: "Close - Received to Party", deliveredOn: today() })).ok);
     assert.equal((await book(o.orderNo)).status, "delivered");
     const [c] = await db.select().from(customers).where(eq(customers.id, "cus_shree"));
     assert.equal(c.lastOrderDate, "2026-09-10", "a delivered order still counts as ordered");
