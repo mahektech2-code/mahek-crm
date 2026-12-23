@@ -65,6 +65,19 @@ TeleCRM": the Order Hub's adoption rewrites it to `erp` before Accounts have
 decided, so the TO's `origin` is asked too. It is not a limit on ordering — Call
 → Order Received is unchanged.
 
+**BY DEFAULT ONLY THE PERSON CONCERNED, OR THE ONE WHO MUST ACT, IS TOLD.**
+Never "every active manager and admin": `users.role` is the widest level held in
+ANY app, so that list told an HRMS or Accounts manager about salesmen and
+customers that are nothing to do with them. `lib/services/notification-recipients.ts`
+is the one place the defaults live. A salesman's field activity goes to his own
+manager (`managerOf`: Reports to, else the org chart, active accounts only); a
+deactivation or reactivation request and an overdue complaint go to that
+customer's sales manager, each told about their own customers; a feedback update
+goes to whoever holds the report. Where nobody can be named, platform admins
+(an `admin` grant on the Admin Console) are told and the message says "No
+manager set". Team queues go to everybody who may act on them. Anybody extra is
+the admin's to add.
+
 **WHO IS TOLD IS THE ADMIN CONSOLE'S DECISION, NOT THE CALL SITE'S (Dec 2026).**
 Every notification is an EVENT in `lib/notification-events/<area>.ts` and is
 sent only through `notifyEvent` (`lib/notify-event.ts`); `catalogue.test.ts`

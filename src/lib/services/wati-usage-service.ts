@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
 import { notifyEvent } from "@/lib/notify-event";
+import { platformAdminIds } from "./notification-recipients";
 import { ADMIN } from "@/lib/admin-routes";
 import {
   admit,
@@ -195,8 +196,6 @@ async function warnAdmins(): Promise<void> {
   const kind = `wati-quota:${m.key}:${top}`;
   const said = (await db.execute(sql`select 1 from notifications where kind = ${kind} limit 1`)) as unknown as unknown[];
   if (said.length) return;
-  const admins = (await db.execute<{ id: string }>(sql`
-    select id from users where role = 'admin' and active = true`)) as unknown as Array<{ id: string }>;
   /* The kind is the once-a-month mark, so everybody told carries it — admins a rule adds included. */
   await notifyEvent("platform.wati_quota.crossed", {
     message: {
@@ -205,7 +204,7 @@ async function warnAdmins(): Promise<void> {
       body: `${m.total.toLocaleString("en-IN")} of ${quota.toLocaleString("en-IN")} calls used. When the quota runs out, every WhatsApp send fails until the 1st, sign-in codes included. See Admin › Integrations for what is using it.`,
       href: `${ADMIN.integrations}?tab=messaging`,
     },
-    to: { admins: admins.map((a) => a.id) },
+    to: { admins: await platformAdminIds() },
   });
 }
 

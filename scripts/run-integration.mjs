@@ -45,6 +45,8 @@ const files = [
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",
   "src/lib/journeys.test.ts",
+  // Who is told by default: the one who must act, never every manager.
+  "src/lib/notification-recipients.db.test.ts",
   "src/lib/lead-verify-after-approval.test.ts",
   // The call panel: area, transport name and standing instructions, and which source answered.
   "src/lib/customer-dispatch-facts.integration.test.ts",

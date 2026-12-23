@@ -60,7 +60,7 @@ sequenceDiagram
 
 ## The deadline job
 
-`runHourly` selects complaints with `sla_due_at` in the past, `resolved_at` null and `sla_escalated_at` null, stamps `sla_escalated_at`, and notifies managers and admins. It runs once per complaint.
+`runHourly` selects complaints with `sla_due_at` in the past, `resolved_at` null and `sla_escalated_at` null, stamps `sla_escalated_at`, and notifies the customer's sales manager (platform admins where there is none). It runs once per complaint.
 
 ## The tables
 

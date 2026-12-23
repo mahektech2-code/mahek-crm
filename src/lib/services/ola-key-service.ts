@@ -1,6 +1,6 @@
 import "server-only";
 import { ADMIN } from "@/lib/admin-routes";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appAccess, olaKeyHealth, users } from "@/db/schema";
 import { readSecrets, type SecretName } from "@/lib/secrets";
@@ -319,13 +319,8 @@ async function announce(name: OlaKeyName, now: Date): Promise<void> {
   const admins = await db
     .selectDistinct({ id: users.id })
     .from(users)
-    .leftJoin(appAccess, and(eq(appAccess.userId, users.id), eq(appAccess.app, "admin")))
-    .where(
-      and(
-        eq(users.active, true),
-        or(sql`${users.role} = 'admin'`, sql`${appAccess.id} is not null`),
-      ),
-    );
+    .innerJoin(appAccess, and(eq(appAccess.userId, users.id), eq(appAccess.app, "admin")))
+    .where(eq(users.active, true));
 
   const title = chosen
     ? `Ola Maps key ${position} has run out`

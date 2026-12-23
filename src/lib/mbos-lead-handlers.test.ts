@@ -167,6 +167,8 @@ beforeEach(async () => {
   salesman = await makeUser("Mahesh", "associate");
   other = await makeUser("Rahul", "associate");
   manager = await makeUser("Vikram", "manager");
+  /* A salesman's own manager is who is told about his day. */
+  await db.update(users).set({ reportsToId: manager.id }).where(eq(users.id, salesman.id));
   await db.insert(appAccess).values([
     { id: id("aa"), userId: salesman.id, app: "field" },
     { id: id("aa"), userId: other.id, app: "field" },

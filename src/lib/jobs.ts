@@ -84,6 +84,7 @@ import {
 import { syncCustomerMasterSheet } from "./services/customer-master-sync-service";
 import { projectCustomerMaster } from "./services/customer-master-projection-service";
 import { notifyEvent } from "./notify-event";
+import { NO_MANAGER, platformAdminIds, salesManagersOf } from "./services/notification-recipients";
 import { markMissedRoutineTasks, writeRoutineTasks } from "./tasks/routine-service";
 import { syncAutomations } from "./tasks/automation-service";
 import { syncCovers } from "./tasks/cover-service";
@@ -1194,25 +1195,27 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
         );
 
       if (breached.length) {
-        const managers = await db
-          .select({ id: users.id })
-          .from(users)
-          // Active managers only: one who has left cannot act on it.
-          .where(sql`${users.role} in ('manager','admin') and ${users.active} = true`);
+        const admins = await platformAdminIds();
 
         for (const c of breached) {
           await db
             .update(complaints)
             .set({ slaEscalatedAt: new Date() })
             .where(eq(complaints.id, c.id));
+          const { byManager } = await salesManagersOf([c.customerId]);
+          const message = {
+            title: "Complaint past its SLA",
+            body: "A complaint has passed its resolution deadline and needs attention.",
+            kind: "danger" as const,
+            href: "/crm/complaints",
+          };
           await notifyEvent("customers.complaint.overdue", {
-            message: {
-              title: "Complaint past its SLA",
-              body: "A complaint has passed its resolution deadline and needs attention.",
-              kind: "danger",
-              href: "/crm/complaints",
+            message,
+            to: {
+              managers: byManager.size
+                ? [...byManager.keys()]
+                : admins.map((userId) => ({ userId, ...message, body: `${message.body} ${NO_MANAGER}.` })),
             },
-            to: { managers: managers.map((m) => m.id) },
           });
         }
       }

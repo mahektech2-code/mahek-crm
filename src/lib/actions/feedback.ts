@@ -40,6 +40,7 @@ import {
 } from "@/lib/feedback-labels";
 import { err as fail, ok, type Result } from "@/lib/result";
 import { notifyEvent } from "../notify-event";
+import { activeIds, platformAdminIds } from "@/lib/services/notification-recipients";
 import { ADMIN } from "@/lib/admin-routes";
 
 /* ---------------------------------------------------------------------------
@@ -238,7 +239,7 @@ export async function submitFeedback(
       body: `${feedbackRef(sameAs.number)} · ${sameAs.title}`,
       kind: "info",
       href: triageHref(sameAs.id),
-      alsoUserId: sameAs.assigneeId,
+      holderId: sameAs.assigneeId,
     });
   } else {
     // What it needs is read while triage is still opening the bell, so the
@@ -573,7 +574,7 @@ export async function replyToFeedback(input: {
       body: `${root.title}${files.attached ? ` · ${files.attached} screenshot${files.attached === 1 ? "" : "s"}` : ""}`,
       kind: "info",
       href: triageHref(root.id),
-      onlyUserId: root.assigneeId,
+      holderId: root.assigneeId,
     });
   } else {
     await notifyReporters(
@@ -650,7 +651,7 @@ export async function answerFix(input: {
     body: `${feedbackRef(root.number)} · ${user.name}${note ? ` — ${note.slice(0, 120)}` : ""}`,
     kind: still ? "warn" : "success",
     href: triageHref(root.id),
-    onlyUserId: still ? null : root.assigneeId ?? root.handledById,
+    holderId: root.assigneeId ?? root.handledById,
   });
 
   refresh();
@@ -722,9 +723,10 @@ export async function myFeedbackSummary(): Promise<
 /* ---------------------------------------------------------------- notifying */
 
 /**
- * Tells the people who may triage. `onlyUserId` narrows it to whoever is
- * holding the report, when somebody is; `alsoUserId` adds one person to the
- * whole set. Nobody is told about something they did themselves.
+ * The team's side of a thread: whoever is holding the report, and where nobody
+ * is (or their account is off), platform admins. Not everybody who MAY triage —
+ * that is a permission, and ringing all of them tells each about other people's
+ * work. Nobody is told about something they did themselves.
  */
 async function notifyTriagers(
   key: "platform.feedback.submitted" | "platform.feedback.same_problem" | "platform.feedback.reporter_replied" | "platform.feedback.fix_checked",
@@ -733,19 +735,17 @@ async function notifyTriagers(
     body: string;
     kind: string;
     href: string;
-    onlyUserId?: string | null;
-    alsoUserId?: string | null;
+    holderId?: string | null;
   },
 ) {
   const actor = await requireUser().catch(() => null);
   const notMe = (ids: (string | null | undefined)[]) => ids.filter((id): id is string => !!id && id !== actor?.id);
-  /* Whoever holds the report is its own slot, so "only the holder" and "the
-     triagers, and the holder too" read the same on the console. */
+  const holder = note.holderId && (await activeIds([note.holderId])).size ? note.holderId : null;
   await notifyEvent(key, {
     message: { title: note.title, body: note.body, kind: note.kind, href: note.href },
     to: {
-      triagers: note.onlyUserId ? [] : notMe(await triagerIds()),
-      holder: notMe([note.onlyUserId ?? note.alsoUserId]),
+      triagers: holder ? [] : notMe(await platformAdminIds()),
+      holder: notMe([holder]),
     },
     actorId: actor?.id,
   });
