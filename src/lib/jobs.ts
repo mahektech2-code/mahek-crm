@@ -84,6 +84,7 @@ import {
 import { syncCustomerMasterSheet } from "./services/customer-master-sync-service";
 import { projectCustomerMaster } from "./services/customer-master-projection-service";
 import { notifyEvent } from "./notify-event";
+import { NO_MANAGER, platformAdminIds, salesManagersOf } from "./services/notification-recipients";
 import { markMissedRoutineTasks, writeRoutineTasks } from "./tasks/routine-service";
 import { syncAutomations } from "./tasks/automation-service";
 import { syncCovers } from "./tasks/cover-service";
@@ -232,6 +233,8 @@ export type JobName =
   /** One shop, one identity: finishes half-saved conversions, lists what a person must decide. Nightly; `--dry-run` writes nothing. */
   | "identity-check"
   /** Person ids (0353) filled from the names stored beside them, through the person directory. `--dry-run` first; never guesses, idempotent. */
+  /** Seals Aadhaar, PAN and account numbers already stored in plain text (columns and the sheet `raw`). `--dry-run` first; idempotent. */
+  | "hrms-seal-ids"
   | "person-ids-backfill"
   /** Files stored in the database, copied to the attachments bucket and read back; with `clear`, the database copies proven to be there are deleted. */
   | "attachments-to-bucket"
@@ -1192,25 +1195,27 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
         );
 
       if (breached.length) {
-        const managers = await db
-          .select({ id: users.id })
-          .from(users)
-          // Active managers only: one who has left cannot act on it.
-          .where(sql`${users.role} in ('manager','admin') and ${users.active} = true`);
+        const admins = await platformAdminIds();
 
         for (const c of breached) {
           await db
             .update(complaints)
             .set({ slaEscalatedAt: new Date() })
             .where(eq(complaints.id, c.id));
+          const { byManager } = await salesManagersOf([c.customerId]);
+          const message = {
+            title: "Complaint past its SLA",
+            body: "A complaint has passed its resolution deadline and needs attention.",
+            kind: "danger" as const,
+            href: "/crm/complaints",
+          };
           await notifyEvent("customers.complaint.overdue", {
-            message: {
-              title: "Complaint past its SLA",
-              body: "A complaint has passed its resolution deadline and needs attention.",
-              kind: "danger",
-              href: "/crm/complaints",
+            message,
+            to: {
+              managers: byManager.size
+                ? [...byManager.keys()]
+                : admins.map((userId) => ({ userId, ...message, body: `${message.body} ${NO_MANAGER}.` })),
             },
-            to: { managers: managers.map((m) => m.id) },
           });
         }
       }
@@ -1829,6 +1834,18 @@ export async function runJob(
       return [await runSheetLotCosting(triggeredById, options)];
     case "sheet-extra-expenses":
       return [await runSheetExtraExpenses(triggeredById, options)];
+    case "hrms-seal-ids":
+      return [
+        await run(
+          "hrms-seal-ids",
+          async () => {
+            const { sealStoredIds, sealReportLine } = await import("./hrms/services/seal-ids-backfill");
+            const r = await sealStoredIds({ dryRun: options.dryRun });
+            return { recordsAffected: r.dryRun ? 0 : r.employees, detail: sealReportLine(r) };
+          },
+          triggeredById,
+        ),
+      ];
     case "person-ids-backfill":
       return [
         await run(

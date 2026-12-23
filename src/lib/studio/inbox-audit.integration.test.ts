@@ -16,6 +16,7 @@ import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 
 import { db } from "@/db";
+import { withAuditMaintenance } from "@/lib/audit-maintenance";
 import { appAccess, appModuleAccess, auditLog, customers, studioWaConversations, users, waMessages, whatsappServiceEvents } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
@@ -295,7 +296,7 @@ describe("the manual refresh from Kapso", () => {
   test("after the interval it works again", async () => {
     assert.ok((await refreshFromKapso()).ok);
     resetRefreshThrottle();
-    await db.delete(auditLog).where(eq(auditLog.action, "studio.inbox.synced"));
+    await withAuditMaintenance((tx) => tx.delete(auditLog).where(eq(auditLog.action, "studio.inbox.synced")));
     const r = await refreshFromKapso();
     assert.equal(r.ok ? r.data.refreshed : false, true);
   });

@@ -26,7 +26,7 @@ BEGIN
     SELECT customer_id FROM "customer_distributors" GROUP BY customer_id HAVING count(*) > 1
   ) x;
   IF shops > 0 THEN
-    RAISE WARNING 'customer_distributors_one_per_shop NOT created: % shop(s) have more than one distributor. No data was changed. List them with the query in 0447_one_distributor_per_shop.sql, resolve them, then create the index by hand.', shops;
+    RAISE WARNING 'customer_distributors_one_per_shop NOT created: % shop(s) have more than one distributor. No data was changed. List them with the query in 0456_one_distributor_per_shop.sql, resolve them, then create the index by hand.', shops;
   ELSE
     CREATE UNIQUE INDEX IF NOT EXISTS "customer_distributors_one_per_shop" ON "customer_distributors" ("customer_id");
   END IF;

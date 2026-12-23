@@ -48,6 +48,15 @@ export type SalaryInput = {
   conveyancePaise: number;
   otherSalaryPaise: number;
   pfApplies: boolean;
+  /** ESIC eligibility on its own. Left out, it follows `pfApplies` — how every employee has been treated until an admin sets one. */
+  esicApplies?: boolean;
+  /**
+   * The Basic part of the fixed monthly gross, set by the admin (`hrms_salary_structures`).
+   * PF is worked on it, pro-rated by the days paid like the rest. Left out, PF
+   * is worked on half of the pro-rated gross, as it always was — so setting
+   * no Basic moves no figure.
+   */
+  fixedBasicPaise?: number | null;
   gender: string | null;
   /** Distinct attendance dates that were Full Days / Half Days. */
   fullDays: number;
@@ -109,22 +118,27 @@ export type SalaryFigures = {
 
 export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
   const days = daysInSalaryMonth(x.month, cfg);
-  const attendanceCount = x.fullDays + x.halfDays / 2 + x.officialHolidays + x.paidLeave - x.holidaysInsideLeave - x.compDays;
+  /* A month cannot be paid for more days than it has, whatever the counts say. */
+  const attendanceCount = Math.min(days, x.fullDays + x.halfDays / 2 + x.officialHolidays + x.paidLeave - x.holidaysInsideLeave - x.compDays);
   const accounted = x.fullDays + x.halfDays + x.leaveDays + x.officialHolidays - x.holidaysInsideLeave - x.compDays;
   const perDay = x.salaryPaise / days;
   const basicPaise = Math.round(perDay * attendanceCount);
   const conveyancePaise = Math.round((x.conveyancePaise / days) * attendanceCount);
   const specialPaise = Math.round(perDay * x.compDays);
   const grossPaise = basicPaise + x.incentivePaise + conveyancePaise + specialPaise;
-  const halfBasic = basicPaise / 2;
-  const pfPaise = x.pfApplies ? Math.round(Math.min((halfBasic * cfg.pfRatePercent) / 100, cfg.pfCapPaise)) : 0;
-  const underCeiling = x.pfApplies && grossPaise < cfg.esicCeilingPaise;
+  /* The wage PF is worked on: the admin's Basic, pro-rated by the days paid, or — with none set — half the pro-rated gross. */
+  const pfWagePaise = x.fixedBasicPaise != null ? (x.fixedBasicPaise / days) * attendanceCount : basicPaise / 2;
+  const pfPaise = x.pfApplies ? Math.round(Math.min((pfWagePaise * cfg.pfRatePercent) / 100, cfg.pfCapPaise)) : 0;
+  const underCeiling = (x.esicApplies ?? x.pfApplies) && grossPaise < cfg.esicCeilingPaise;
   const esicPaise = underCeiling ? Math.round((grossPaise * cfg.esicEmployeePercent) / 100) : 0;
   const ptPaise = professionalTax(grossPaise, x.gender, x.month, cfg.ptSlabs);
   const half = lateHalfDays(x.lateCount, cfg.lateBands);
   const lateDeductionPaise = Math.round((perDay / 2) * half);
-  const grossDeductionPaise = x.advanceDeductionPaise + lateDeductionPaise + pfPaise + ptPaise + esicPaise;
-  const employerPfPaise = x.pfApplies ? pfPaise + Math.round((halfBasic * cfg.employerPfExtraPercent) / 100) : 0;
+  /* Pay never goes negative: the advance recovers what the month's pay can bear after the statutory cuts, and the rest stays owed. */
+  const statutoryPaise = lateDeductionPaise + pfPaise + ptPaise + esicPaise;
+  const advanceDeductionPaise = Math.max(0, Math.min(x.advanceDeductionPaise, grossPaise - statutoryPaise));
+  const grossDeductionPaise = advanceDeductionPaise + statutoryPaise;
+  const employerPfPaise = x.pfApplies ? pfPaise + Math.round((pfWagePaise * cfg.employerPfExtraPercent) / 100) : 0;
   const employerEsicPaise = underCeiling ? Math.round((grossPaise * cfg.esicEmployerPercent) / 100) : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return {
@@ -151,7 +165,7 @@ export function computeSalary(x: SalaryInput, cfg: PayrollCfg): SalaryFigures {
     pfPaise,
     esicPaise,
     ptPaise,
-    advanceDeductionPaise: x.advanceDeductionPaise,
+    advanceDeductionPaise,
     lateCount: x.lateCount,
     lateHalfDays: half,
     lateDeductionPaise,
@@ -236,7 +250,7 @@ export function openRunMonth(todayDate: string, paid: (month: string) => boolean
 
 export type RunStatus = "Calculated" | "Checked" | "Approved" | "Paid";
 export type RunStep = "calculate" | "check" | "approve" | "sendBack" | "reopen" | "pay";
-export type RunPeople = { status: RunStatus | null; preparedById: string | null; checkedById: string | null };
+export type RunPeople = { status: RunStatus | null; preparedById: string | null; checkedById: string | null; approvedById?: string | null };
 
 /**
  * MAKER AND CHECKER, as one rule both the screen and the handlers read: why
@@ -247,7 +261,8 @@ export type RunPeople = { status: RunStatus | null; preparedById: string | null;
  *  - approve: management, neither the maker nor the checker.
  *  - sendBack: the checker or the approver, never the maker.
  *  - reopen: an approved, unpaid run, with a reason.
- *  - pay: an approved run.
+ *  - pay: an approved run, by somebody other than the person who approved it
+ *    — the Owner releases nothing they approved (HRMS PRD §2, §8.1).
  */
 export function runStepRefusal(run: RunPeople, step: RunStep, userId: string): string | null {
   const s = run.status;
@@ -273,6 +288,7 @@ export function runStepRefusal(run: RunPeople, step: RunStep, userId: string): s
       return null;
     case "pay":
       if (s !== "Approved") return s === "Paid" ? "This run is already paid." : "Management approves the run before it is paid.";
+      if (run.approvedById && run.approvedById === userId) return "You approved this run, so somebody else pays it.";
       return null;
   }
 }

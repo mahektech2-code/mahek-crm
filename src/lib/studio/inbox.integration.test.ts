@@ -12,6 +12,7 @@ import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 
 import { db } from "@/db";
+import { withAuditMaintenance } from "@/lib/audit-maintenance";
 import { appAccess, appModuleAccess, auditLog, customers, studioWaConversations, studioWaMessages, users, whatsappServiceEvents } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
@@ -347,7 +348,7 @@ describe("refresh from Kapso", () => {
     assert.equal(conv?.unread, 0, "a first fill does not make every old message unread");
     /* The minimum interval is real, so a second refresh is one made later. */
     resetRefreshThrottle();
-    await db.delete(auditLog).where(eq(auditLog.action, "studio.inbox.synced"));
+    await withAuditMaintenance((tx) => tx.delete(auditLog).where(eq(auditLog.action, "studio.inbox.synced")));
     const again = await refreshFromKapso();
     assert.ok(again.ok);
     assert.equal(await count(), 2);

@@ -18,7 +18,7 @@ up to every third-party shop.
 - Web: the distributor is optional on New lead (third-party), the convert dialog
   and `convertToThirdParty`; `removeDistributor` may remove the only one.
 - **One per shop**: unique index `customer_distributors_one_per_shop` (migration
-  0447 builds it only when no shop has two — otherwise it WARNs and changes
+  0456 builds it only when no shop has two — otherwise it WARNs and changes
   nothing; see that file for the list query). `addDistributor` refuses a second
   and says to change it; `updateDistributor` is the change (the audit row holds
   both); the handset naming a different one changes the single link.

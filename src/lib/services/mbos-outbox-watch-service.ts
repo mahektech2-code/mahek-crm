@@ -69,20 +69,20 @@ export async function watchOutboxes(): Promise<{ recordsAffected: number; detail
   }[];
 
   if (overdue.length) {
-    const { lineManagerFor } = await import("./lead-qualification-service");
+    const { managerOf, NO_MANAGER } = await import("./notification-recipients");
     for (const o of overdue) {
       const hours = Math.max(1, Math.floor(o.waitedSeconds / 3600));
       const records = `${o.unsent} record${o.unsent === 1 ? "" : "s"}`;
-      const manager = await lineManagerFor(o.userId).catch(() => null);
-      if (!manager || manager === o.userId) continue;
+      const manager = await managerOf(o.userId).catch(() => null);
+      if (!manager?.ids.length) continue;
       await notifyEvent("field.outbox.stuck", {
         message: {
           title: `${o.name}'s phone is holding ${records}`,
-          body: `The oldest was saved ${hours} hours ago and has not reached the office. Their phone has reminded them to open MBOS where there is signal.`,
+          body: `The oldest was saved ${hours} hours ago and has not reached the office. Their phone has reminded them to open MBOS where there is signal.${manager.missing ? ` ${NO_MANAGER}.` : ""}`,
           kind: "warn",
           href: "/sales/sync-health",
         },
-        to: { manager },
+        to: { manager: manager.ids },
       }).catch(() => []);
     }
   }

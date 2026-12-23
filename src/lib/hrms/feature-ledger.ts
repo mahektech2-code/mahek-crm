@@ -169,6 +169,43 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "register.actions.lock": "HR or payroll locks a finished month once nothing is left to settle; nothing in it changes after",
   "register.actions.unlock": "An HRMS administrator reopens a locked month, with the reason kept",
   "register.actions.decideOffDay": "A manager or HR decides a day off somebody worked: comp-off, extra-day pay, or neither",
+  /* Statutory rates by version (Dec 2026): Admin drafts, HR reviews, the Owner approves, from the first of a month no approved payroll has reached. */
+  "statutory.forms.new": "An Admin drafts a change to PF, ESIC, professional tax or the February divisor, with the reason and the month it starts",
+  "statutory.forms.edit": "The drafter changes their own draft before it goes to HR",
+  "statutory.formLoaders.edit": "The edit form opens with the draft's own values, only for its drafter while it is a draft",
+  "statutory.actions.submit": "The drafter sends a draft to HR for review",
+  "statutory.actions.withdraw": "The drafter withdraws a draft, or one still with HR, with the reason",
+  "statutory.actions.review": "HR reviews a change against the notification and sends it to the Owner (never the drafter)",
+  "statutory.actions.sendBack": "HR or the Owner sends a change back to its drafter with what to fix",
+  "statutory.actions.approve": "The Owner approves a reviewed change (neither its drafter nor its reviewer); payroll from its date is worked on it",
+  "salaryStructure.forms.edit": "An Admin sets a person's Basic and whether PF and ESIC apply, from the first of a month, with the reason; each is kept as history",
+  "salaryStructure.formLoaders.edit": "The structure form opens with what is in force today, only for an Admin",
+  "resignations.actions.accept": "HR accepts an employee's resignation, setting the real last day and notice, which opens their exit",
+  "resignations.actions.decline": "HR declines a resignation with the reason the person reads",
+  "exitQuestions.actions.answer": "HR answers a leaver's question about their statement in writing",
+  /* The discretionary Diwali bonus (Dec 2026): HR builds and management selects, the Owner approves, accounts pays. */
+  "bonusCycles.forms.new": "HR opens a Diwali bonus for a festival year, listing everyone the scheme can include on Diwali's date",
+  "bonusCycles.actions.recalculate": "HR works a draft list out again from today's attendance; selections and overrides stay",
+  "bonusCycles.actions.submit": "HR sends the selected list for approval; it is fixed once it is with the Owner",
+  "bonusCycles.actions.approve": "The Owner approves a bonus cycle (never whoever prepared it)",
+  "bonusCycles.actions.sendBack": "The Owner sends a bonus cycle back to HR with what to change",
+  "bonusCycles.actions.pay": "Accounts pays an approved cycle with one reference (never whoever approved it)",
+  "bonusAwards.actions.select": "Management selects a person for the Diwali bonus",
+  "bonusAwards.actions.unselect": "Management takes a person off the Diwali bonus list",
+  "bonusAwards.actions.override": "HR sets a person's attendance factor, with the reason it is not what attendance gave",
+  "bonusAwards.bulk.select": "Management selects several people for the Diwali bonus at once",
+  "bonusAwards.bulk.unselect": "Management takes several people off the Diwali bonus list at once",
+  /* Sales from the field app (Dec 2026): the Salesman App's own figures, imported and never recomputed. */
+  "salesImports.actions.verify": "HR verifies a salesman's month of kilometres imported from the field app (never their own)",
+  "salesImports.tools.import": "HR imports a month's final scores and kilometres from the field app; running it again adds nothing twice",
+  /* Scorecards (Dec 2026): the PRD's weights, evidence for every part, and an appeal. */
+  "scorecards.tools.build": "HR builds a month's draft scorecards from attendance, the Tasks app and the field app's imported figures; a published card is never touched",
+  "scorecards.actions.enter": "HR enters an accuracy or production result with the evidence it rests on (never their own)",
+  "scorecards.actions.exclude": "HR leaves a task out of a person's tasks score because the delay was not theirs, with the reason",
+  "scorecards.actions.publish": "HR publishes a scorecard so the person can read it and appeal it (never their own)",
+  "scorecardAppeals.actions.uphold": "HR upholds an appeal, correcting that part's figure and keeping the original beside it",
+  "scorecardAppeals.actions.reject": "HR answers an appeal that the figure stands, with the reason the person reads",
+  "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 
 /**

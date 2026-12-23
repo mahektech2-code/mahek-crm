@@ -1,7 +1,7 @@
 -- A Dead lead's lock must let the NEW derived caches through.
 --
 -- 0355's customers_dead_lead_lock refuses any change to a Dead row except a short
--- allow-list of derived caches. 0448 and 0452 added five more derived caches
+-- allow-list of derived caches. 0457 and 0461 added five more derived caches
 -- (cycle_predictability, cycle_variation_pct, status_word, reorder_due_on,
 -- reorder_state) that the recompute writes on every customer row, so a Dead lead in
 -- the book made the nightly fail with "read-only". They are caches, never a person's

@@ -57,9 +57,13 @@ const files = [
   "src/lib/lead-visit-manager-screens.test.ts",
   "src/lib/lead-handset-tombstones.test.ts",
   "src/lib/journeys.test.ts",
+  // Who is told by default: the one who must act, never every manager.
+  "src/lib/notification-recipients.db.test.ts",
   "src/lib/lead-verify-after-approval.test.ts",
   // The call panel: area, transport name and standing instructions, and which source answered.
   "src/lib/customer-dispatch-facts.integration.test.ts",
+  // "Similar Party Names Found": which parties a pick could be mistaken for, and only those it may see.
+  "src/lib/party-lookalike.integration.test.ts",
   // The HR team keeps the expense policy in HRMS; an HRMS manager may not write it.
   "src/lib/expense-policy-access.integration.test.ts",
   "src/lib/cost-calculator.integration.test.ts",
@@ -216,6 +220,27 @@ const files = [
   // by three different people, the bank file only once approved, reopening
   // with a reason, paying closes the claims it settled.
   "src/lib/hrms/integration/payroll-runs.test.ts",
+  // HR verification gates payroll for a record signed up in HRMS; the audit trail
+  // cannot be edited or deleted.
+  "src/lib/hrms/integration/payroll-gate.test.ts",
+  // Aadhaar, PAN and bank numbers sealed at rest: the backfill, every read that
+  // still needs the number, the sign-up and edit forms, and the HR sheet sync.
+  "src/lib/hrms/integration/id-seal.test.ts",
+  // Statutory rates by version: Admin drafts, HR reviews, the Owner approves, from the
+  // first of a month no approved payroll has reached; the settings no longer save them.
+  "src/lib/hrms/integration/statutory.test.ts",
+  // The admin sets a Basic and PF / ESIC eligibility from a month; payroll works PF on it.
+  "src/lib/hrms/integration/salary-structure.test.ts",
+  // Company cash the ERP handed a person: shown with their advances, a line on the exit statement, settling waits.
+  "src/lib/hrms/integration/erp-cash.test.ts",
+  // Leaving from the employee's side: resign, HR accepts, the approved statement is theirs to read, and questions.
+  "src/lib/hrms/integration/resignation.test.ts",
+  // The discretionary Diwali bonus: eligibility, the amount, selection, HR -> Owner -> accounts.
+  "src/lib/hrms/integration/bonus.test.ts",
+  // The field app's final scores and kilometres, imported by source id; importing again adds nothing.
+  "src/lib/hrms/integration/sales-import.test.ts",
+  // The PRD scorecards: weights per role, attendance and tasks from their sources, results with evidence, an appeal.
+  "src/lib/hrms/integration/scorecard.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

@@ -1,6 +1,9 @@
 import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { openId } from "@/lib/hrms/id-seal";
+import { ratesFor } from "../services/statutory";
+import { structuresFor, type Structure } from "../services/salary-structure";
 import { employees, hrmsAdvances, hrmsExits, hrmsExpenses, hrmsPayrollRuns, hrmsSalaries, users, type HrmsSalary } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { fdLong, inr, nf, type ActionSpec, type ColSpec, type FieldSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
@@ -35,17 +38,24 @@ import { emiPlans } from "../services/advances-emi";
 
 /* ================================================================ shared */
 
-export async function payrollCfg(): Promise<PayrollCfg> {
-  const c = await getConfig();
+/**
+ * The payroll configuration a month is worked on. The statutory part — PF,
+ * ESIC, PT and the February divisor — is the approved version in force on the
+ * month's first day (`services/statutory.ts`), so a change made later never
+ * reaches a month it did not start in; the late bands stay the stored setting.
+ */
+export async function payrollCfg(month: string): Promise<PayrollCfg> {
+  const [c, rates] = await Promise.all([getConfig(), ratesFor(month)]);
+  const r = rates.values;
   return {
-    pfRatePercent: c["hrms.payroll.pfRatePercent"],
-    pfCapPaise: c["hrms.payroll.pfCapPaise"],
-    employerPfExtraPercent: c["hrms.payroll.employerPfExtraPercent"],
-    esicEmployeePercent: c["hrms.payroll.esicEmployeePercent"],
-    esicEmployerPercent: c["hrms.payroll.esicEmployerPercent"],
-    esicCeilingPaise: c["hrms.payroll.esicCeilingPaise"],
-    februaryDays: c["hrms.payroll.februaryDays"],
-    ptSlabs: c["hrms.payroll.ptSlabs"],
+    pfRatePercent: r.pfRatePercent,
+    pfCapPaise: r.pfCapPaise,
+    employerPfExtraPercent: r.employerPfExtraPercent,
+    esicEmployeePercent: r.esicEmployeePercent,
+    esicEmployerPercent: r.esicEmployerPercent,
+    esicCeilingPaise: r.esicCeilingPaise,
+    februaryDays: r.februaryDays,
+    ptSlabs: r.ptSlabs,
     lateBands: c["hrms.payroll.lateBands"],
   };
 }
@@ -87,6 +97,7 @@ export type PayEmployee = {
   ifsc: string | null;
   accountNumber: string | null;
   accountLast4: string | null;
+  needsVerification: boolean;
 };
 
 export async function payEmployees(ids: string[]): Promise<Map<string, PayEmployee>> {
@@ -110,10 +121,11 @@ export async function payEmployees(ids: string[]): Promise<Map<string, PayEmploy
       ifsc: employees.ifscCode,
       accountNumber: employees.accountNumber,
       accountLast4: employees.accountNumberLast4,
+      needsVerification: employees.needsHrVerification,
     })
     .from(employees)
     .where(inArray(employees.id, ids));
-  return new Map(rows.map((r) => [r.id, r]));
+  return new Map(rows.map((r) => [r.id, { ...r, accountNumber: openId(r.accountNumber) }]));
 }
 
 /** "Name · Bank · A/c ••••1234 · IFSC …" — the account number never leaves as more than its last four. */
@@ -174,21 +186,27 @@ export function work(
   c: Counts,
   x: { compDays: number; incentivePaise: number; advanceDeductionPaise: number },
   cfg: PayrollCfg,
+  structure?: Structure | null,
 ): StoredFigures {
+  /* The admin's structure for this month decides PF and ESIC each, and the Basic PF is worked on; without one, the record's own flag and the old rule. */
+  const pfApplies = structure?.pfApplicable ?? !!e.pfEsic;
+  const esicApplies = structure?.esicApplicable ?? !!e.pfEsic;
   const f = computeSalary(
     {
       month,
       salaryPaise: e.salaryPaise ?? 0,
       conveyancePaise: e.conveyancePaise ?? 0,
       otherSalaryPaise: e.otherSalaryPaise ?? 0,
-      pfApplies: !!e.pfEsic,
+      pfApplies,
+      esicApplies,
+      fixedBasicPaise: structure?.basicPaise ?? null,
       gender: e.gender,
       ...c,
       ...x,
     },
     cfg,
   );
-  return { ...f, pfEsic: e.pfEsic ? "Yes" : "No", uanNo: e.uanNo ?? "", esicNo: e.esicNo ?? "", bank: bankLine(e) };
+  return { ...f, pfEsic: pfApplies || esicApplies ? "Yes" : "No", uanNo: e.uanNo ?? "", esicNo: e.esicNo ?? "", bank: bankLine(e) };
 }
 
 /** Advances given less advance deductions on salaries, per employee (spec §10.4). */
@@ -317,7 +335,7 @@ function salaryActions(ctx: HrmsContext, s: HrmsSalary, f: StoredFigures, name: 
     if (wide && s.status === "Prepared" && run.status === "Calculated")
       a.push({ id: "edit", l: "Edit", loadsForm: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
   } else if (wide && s.status === "Prepared") {
-    a.push({ id: "approve", l: "Approve", primary: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
+    a.push({ id: "approve", l: "Approve", primary: true, why: has(ctx, "payApprove") ? undefined : "Approving payroll is the Owner’s step: it needs the “Approve payroll” power" });
     a.push({ id: "edit", l: "Edit", loadsForm: true, why: has(ctx, "payroll") ? undefined : "Needs the “Prepare and approve salaries” power" });
   }
   if (wide && s.status === "Approved" && !run)
@@ -478,6 +496,7 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
   const e = (await payEmployees([employeeId])).get(employeeId);
   if (!e) return fieldErr("emp", "That employee’s record could not be found");
   if (!e.salaryPaise) return fieldErr("emp", `No salary is set on ${e.name}’s employee record. Add it there first.`);
+  if (e.needsVerification) return fieldErr("emp", `${e.name}’s record has not been verified by HR yet.`);
 
   /* Blank: the days off worked that the register decided as extra-day pay (`extraDayPay`). */
   const compDays = num(h.comp) ?? (await extraDayPay([employeeId], month)).get(employeeId) ?? 0;
@@ -492,8 +511,9 @@ async function saveSalary(ctx: HrmsContext, h: Values, recordId?: string) {
   if (advanceDeductionPaise < 0) return fieldErr("adv", "The advance deduction can’t be less than zero");
   if (advanceDeductionPaise > outstanding) return fieldErr("adv", `Can’t be more than the outstanding advance of ${money(outstanding)}`);
 
-  const [cfg, counts] = await Promise.all([payrollCfg(), countsFor([{ employeeId, office: e.office, month }])]);
-  const figures = work(e, month, counts.get(`${employeeId}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg);
+  const [cfg, counts] = await Promise.all([payrollCfg(month), countsFor([{ employeeId, office: e.office, month }])]);
+  const structure = (await structuresFor([employeeId], month)).get(employeeId) ?? null;
+  const figures = work(e, month, counts.get(`${employeeId}|${month}`)!, { compDays, incentivePaise, advanceDeductionPaise }, cfg, structure);
   const block = salaryBlock(figures);
   if (block) return fieldErr(recordId ? "comp" : "emp", block);
   if (figures.inHandPaise < 0) return fieldErr("adv", `Total deductions come to more than the gross earnings of ${money(figures.grossPaise)}. Lower the advance deduction.`);
@@ -685,7 +705,7 @@ const payroll: HrmsScreenModule = {
   },
   actions: {
     async approve(ctx, id) {
-      if (!has(ctx, "payroll")) return err("Needs the “Prepare and approve salaries” power", "not_permitted");
+      if (!has(ctx, "payApprove")) return err("Approving payroll is the Owner’s step: it needs the “Approve payroll” power", "not_permitted");
       const s = await salaryById(id);
       if (!s) return err("That salary no longer exists.", "not_found");
       const why = await approveOne(ctx, s);
@@ -698,6 +718,7 @@ const payroll: HrmsScreenModule = {
       if (!s) return err("That salary no longer exists.", "not_found");
       if (s.status !== "Approved") return err("Only an approved salary can be paid");
       if (s.runId) return err("This salary is part of a payroll run. It is paid with the run, on Pay → Payroll.");
+      if (s.approvedById && s.approvedById === ctx.user.id) return err("You approved this salary, so somebody else pays it.", "not_permitted");
       const c = checkPayment(v);
       if ("field" in c) return fieldErr(c.field, c.msg);
       const paid = await payMany(ctx, [s], c.utr, c.paidOn);
@@ -734,7 +755,7 @@ const payroll: HrmsScreenModule = {
   },
   bulk: {
     async approve(ctx, ids) {
-      if (!has(ctx, "payroll")) return err("Needs the “Prepare and approve salaries” power", "not_permitted");
+      if (!has(ctx, "payApprove")) return err("Approving payroll is the Owner’s step: it needs the “Approve payroll” power", "not_permitted");
       const list = await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids));
       let done = 0;
       const refused: string[] = [];
@@ -756,7 +777,7 @@ const payroll: HrmsScreenModule = {
       const c = checkPayment(v);
       if ("field" in c) return fieldErr(c.field, c.msg);
       /* A run's salaries are paid with their run, never picked out of it. */
-      const list = (await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids))).filter((s) => s.status === "Approved" && !s.runId);
+      const list = (await db.select().from(hrmsSalaries).where(inArray(hrmsSalaries.id, ids))).filter((s) => s.status === "Approved" && !s.runId && s.approvedById !== ctx.user.id);
       const paid = await payMany(ctx, list, c.utr, c.paidOn);
       const skipped = ids.length - paid.length;
       return okVoid(`${paid.length} salar${paid.length === 1 ? "y" : "ies"} paid · payslips ready${skipped ? ` · ${skipped} were not approved, or are paid with their payroll run` : ""}`);

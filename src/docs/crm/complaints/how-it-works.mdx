@@ -82,7 +82,7 @@ The deadline is a promise about how long the **customer** waits, not about how l
 </Callout>
 
 <Rule title="Breaching the deadline">
-Once an hour, every unresolved complaint past its deadline that has not been escalated before is marked escalated, and every manager and admin gets a notification: *Complaint past its SLA*. Each complaint escalates **once**. On the list, the complaint's age turns red; in the drawer the badge reads *SLA breached*.
+Once an hour, every unresolved complaint past its deadline that has not been escalated before is marked escalated, and the customer's sales manager gets a notification: *Complaint past its SLA*. Where the customer has no sales manager with an account, platform admins get it, marked *No manager set*. Anybody else is added on Admin Console → Notifications. Each complaint escalates **once**. On the list, the complaint's age turns red; in the drawer the badge reads *SLA breached*.
 </Rule>
 
 A complaint still open after <Setting k="dashboard.complaintUnresolvedFlagDays" /> days is counted on the manager's red-flag strip on the dashboard.
@@ -189,7 +189,7 @@ Every change — raised, raised again on a call, reassigned, priority changed, r
 - **Reassign is offered on a resolved complaint, and re-opens it.** For somebody holding *complaint.resolve*, reassigning a resolved complaint moves it back to In progress.
 - **Awaiting customer, Closed and Rejected cannot be set from any CRM screen.** Only Resolve and Reassign are offered.
 - **The deadline checks look at "resolved at", not the status.** A complaint moved to Closed or Rejected by any other route would still read as breached and still escalate.
-- **Every manager and admin is notified of every breach**, whatever their team.
+- **Only the customer's sales manager is notified of a breach** (else platform admins).
 - **Raising from the Complaints dialog does not check the customer is in your book.** The search narrows who you can pick; the save does not check again.
 - **Large photographs.** Photographs travel with the form's save, which has a 1 MB body limit by default; a phone photograph over that may fail to arrive with no clear message.
 - **The record's "open complaint" alert** treats a Closed or Rejected complaint as still open.

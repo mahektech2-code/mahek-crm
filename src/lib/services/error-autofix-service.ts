@@ -8,6 +8,7 @@ import { APP_TIMEZONE, asDate } from "@/lib/business-date";
 import { ADMIN } from "@/lib/admin-routes";
 import { stamp } from "@/lib/format";
 import { notifyEvent } from "@/lib/notify-event";
+import { platformAdminIds } from "./notification-recipients";
 import { readStructured } from "@/lib/structured-read";
 import { confidencePct, commitIsInBuild, isCommitBuild } from "@/lib/feedback-fix";
 import { DERIVED_FIGURES, type DerivedFigure } from "@/lib/admin-derived";
@@ -312,11 +313,6 @@ const consoleUrl = (id: number) => {
   return base ? `${base}${ADMIN.errorProblem(id)}` : null;
 };
 
-async function platformAdmins(): Promise<string[]> {
-  const rows = await many(sql`select u.id from users u where u.active and u.role = 'admin'`);
-  return rows.map((r) => String(r.id));
-}
-
 /* ------------------------------------------------------------- the steps */
 
 /** Read it: by rule where a rule can tell, else by Claude (or the fallback model). */
@@ -442,7 +438,7 @@ async function rebuild(p: Problem, figure: string, actorId: string | null): Prom
 }
 
 async function tellAdmins(p: Problem): Promise<string> {
-  const admins = await platformAdmins();
+  const admins = await platformAdminIds();
   const kind = p.kind ? KIND_LABELS[p.kind] : "Error";
   await notifyEvent("platform.error.needs_admin", {
     message: {
@@ -473,7 +469,7 @@ async function resolve(p: Problem, actorId: string | null): Promise<string> {
 async function regress(p: Problem): Promise<string> {
   await update(p.id, sql`regressed_at = now(), resolved_at = null`);
   await audit(p.id, "error.regressed", null, { liveBuild: p.liveBuild, pr: p.prNumber });
-  const admins = await platformAdmins();
+  const admins = await platformAdminIds();
   await notifyEvent("platform.error.came_back", {
     message: {
       title: `Came back after its fix: ${p.title}`.slice(0, 160),
@@ -634,7 +630,7 @@ export async function syncErrorFixes(): Promise<ErrorFixSyncResult> {
             kind: "info",
             href: ADMIN.errorProblem(p.id),
           },
-          to: { admins: await platformAdmins() },
+          to: { admins: await platformAdminIds() },
         });
       }
       const before = live

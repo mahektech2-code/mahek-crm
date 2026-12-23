@@ -4,7 +4,11 @@ import {
   buildJourney,
   customerHolds,
   customerProductName,
+  daysTaken,
+  deliveredDay,
+  deliveryRecord,
   deriveSteps,
+  withDeliveryDays,
   holdRefusal,
   isConfirmed,
   itemsLine,
@@ -352,5 +356,32 @@ describe("the status card", () => {
     assert.equal(statusCard(facts({ current: "at_transport" })).expectedOn, null);
     const held = statusCard(facts({ current: "preparing", hold: { kind: "hold", text: "On hold." } }));
     assert.deepEqual([held.heading, held.expectedOn], ["Order on Hold", null]);
+  });
+});
+
+describe("the delivery record", () => {
+  test("calendar days, Sundays included: the 15th to the 22nd is 7", () => {
+    assert.equal(deliveryRecord("2026-12-15", "2026-12-22").days, 7);
+    assert.equal(deliveryRecord("2026-12-29", "2027-01-02").days, 4);
+    assert.deepEqual([0, 1, 7].map(daysTaken), ["Same day", "1 day", "7 days"]);
+  });
+
+  test("no count without a delivery day, or with one before the order", () => {
+    assert.deepEqual(deliveryRecord("2026-12-15", null), { receivedOn: "2026-12-15", deliveredOn: null, days: null });
+    assert.equal(deliveryRecord("2026-12-15", "2026-12-14").days, null);
+  });
+
+  test("a split order arrives with its last shipment, and not at all while one has no day", () => {
+    assert.equal(deliveredDay(["2026-12-22", "2026-12-18"]), "2026-12-22");
+    assert.equal(deliveredDay(["2026-12-22", null]), null);
+    assert.equal(deliveredDay([]), null);
+  });
+
+  test("the Delivered row takes the day, never the time it was typed", () => {
+    const entries = buildJourney([{ step: "delivered", at: "2026-12-25T10:00:00.000Z" }], []).entries;
+    const [first, last] = withDeliveryDays(entries, "2026-12-22", "2026-12-15");
+    assert.deepEqual([first.type, first.at, "day" in first && first.day], ["received", null, "2026-12-15"]);
+    assert.deepEqual([last.at, "day" in last && last.day], [null, "2026-12-22"]);
+    assert.equal(withDeliveryDays(entries, null, null).length, entries.length, "no received row unless the whole order arrived");
   });
 });

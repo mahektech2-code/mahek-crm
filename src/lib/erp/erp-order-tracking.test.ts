@@ -44,6 +44,7 @@ import { today } from "@/lib/erp/screens/common";
 import { addDays } from "@/lib/erp/engines/logistics";
 import * as L from "@/lib/erp/logistics";
 import * as T from "@/lib/erp/order-tracking";
+import { impactReport } from "@/lib/impact/registry";
 import { testPhone } from "@/lib/test-phone";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
@@ -393,5 +394,115 @@ describe("customer order tracking", () => {
       else process.env.WATI_API_TOKEN = realToken;
       await db.delete(whatsappServiceEvents);
     }
+  });
+});
+
+describe("the delivery record on the customer's page", () => {
+  const ago = (n: number) => addDays(TODAY, -n);
+  let n = 20;
+
+  /** Ordered ten days ago, billed and dispatch-verified, sitting on its LR. */
+  async function onTheRoad() {
+    const ctx = await as(admin);
+    const qty = ++n;
+    const o = await takeOrder(qty);
+    await clearGates(o.orderNo);
+    assert.ok((await mod("orders").actions!.ready(ctx, o.id, {})).ok);
+    assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG7BH", qty: String(qty) }, [], o.id)).ok);
+    const [pdf] = await db.insert(attachments).values({ id: id("att"), filename: "d.pdf", storedRef: `pg:${tag}d${qty}`, contentType: "application/pdf", sizeBytes: 10, status: "available", uploadedById: admin.id }).returning();
+    assert.ok((await billIt(ctx, [o.id], { invoiceNo: `MMI/${tag}/${qty}`, invoiceDate: TODAY, invoiceFile: pdf.id })).ok);
+    assert.ok((await mod("orders").actions!.approveInvoice(ctx, o.id, {})).ok);
+    assert.ok((await mod("orderDetails").actions!.verify(ctx, o.id, { date: TODAY })).ok);
+    await db.execute(sql`update erp_orders set order_date = ${ago(10)}::date where order_no = ${o.orderNo}`);
+    await db.execute(sql`update erp_transports set bill_date = ${ago(9)}::date where order_no = ${o.orderNo}`);
+    const [tr] = await db.select().from(erpTransports).where(eq(erpTransports.orderNo, o.orderNo));
+    assert.ok((await L.markAtTransport(ctx, [tr.id])).ok);
+    const up = await L.uploadLrs(ctx, [{ lrNo: `LRD-${tag}-${qty}`, lrDate: ago(9), transporter: "VRL", destination: "Pune", packages: 1 }]);
+    assert.ok(up.ok);
+    assert.ok((await L.attachLr(ctx, up.data.ids[0], [tr.id], { notify: false })).ok);
+    return { ctx, o, no: o.orderNo, tr, token: (await tokenOf(o.orderNo)).token };
+  }
+  const page = async (token: string) => (await T.publicOrderTracking(token))!;
+  const deliveredRow = (p: Awaited<ReturnType<typeof page>>) => p.entries.find((e) => e.type === "step" && e.step === "delivered")!;
+  const dayOf = (e: unknown) => (e as { day?: string | null }).day;
+  const deliver = async (d: Awaited<ReturnType<typeof onTheRoad>>, date: string) =>
+    assert.equal(msg(await L.markDelivered(d.ctx, [d.tr.id], { date, receivedBy: "Ramesh", notify: false })), "ok");
+
+  test("on the road: no summary, no received row", async () => {
+    const d = await onTheRoad();
+    const p = await page(d.token);
+    assert.equal(p.delivery, null);
+    assert.equal(p.entries.some((e) => e.type === "received" || "day" in e), false);
+  });
+
+  test("entered days later: the page shows the day the goods arrived, 15th to 22nd style", async () => {
+    const d = await onTheRoad();
+    await deliver(d, ago(3));
+    const p = await page(d.token);
+    assert.deepEqual(p.delivery, { receivedOn: ago(10), deliveredOn: ago(3), days: 7 });
+    assert.deepEqual([p.entries[0].type, dayOf(p.entries[0])], ["received", ago(10)]);
+    assert.deepEqual([deliveredRow(p).at, dayOf(deliveredRow(p))], [null, ago(3)]);
+  });
+
+  test("reopened, the summary goes; delivered again, it takes the new day", async () => {
+    const d = await onTheRoad();
+    await deliver(d, ago(5));
+    const rep = await impactReport("erp-delivery-reopen", d.tr.id);
+    assert.ok(rep.ok, JSON.stringify(rep));
+    assert.ok((await L.reopen(d.ctx, d.tr.id, "not received yet", { typed: rep.data.confirmWord, fingerprint: rep.data.fingerprint })).ok);
+    let p = await page(d.token);
+    assert.equal(p.delivery, null);
+    assert.equal(p.status.delivered, false);
+    assert.equal(p.entries.some((e) => e.type === "received"), false);
+    await deliver(d, ago(1));
+    p = await page(d.token);
+    assert.deepEqual(p.delivery, { receivedOn: ago(10), deliveredOn: ago(1), days: 9 });
+    assert.equal(dayOf(deliveredRow(p)), ago(1));
+  });
+
+  test("a split order arrives with its latest shipment; one without a day leaves it not recorded", async () => {
+    const d = await onTheRoad();
+    await deliver(d, ago(2));
+    const second = id("etr");
+    /* Raised later, arrived earlier. */
+    await db.execute(sql`insert into erp_transports (id, order_no, billing_customer_id, transporter, material_stage, delivered_on, received_by, created_at) values (${second}, ${d.no}, 'cus_shree', 'VRL', 'Close - Received to Party', ${ago(6)}::date, 'Suresh', now() + interval '1 minute')`);
+    let p = await page(d.token);
+    assert.deepEqual(p.delivery, { receivedOn: ago(10), deliveredOn: ago(2), days: 8 });
+    assert.match(p.card.text, /received by Ramesh/);
+    await db.execute(sql`update erp_transports set delivered_on = null where id = ${second}`);
+    p = await page(d.token);
+    assert.deepEqual(p.delivery, { receivedOn: ago(10), deliveredOn: null, days: null });
+    assert.equal(p.deliveredOn, null);
+    assert.equal(p.card.deliveredOn, null);
+    assert.deepEqual([deliveredRow(p).at, dayOf(deliveredRow(p))], [null, null]);
+  });
+
+  test("a line still at the factory: no summary, whatever the shipments say", async () => {
+    const d = await onTheRoad();
+    await deliver(d, ago(2));
+    assert.ok((await page(d.token)).delivery);
+    /* The same order number carries a second line that has not left. */
+    await db.execute(sql`insert into erp_orders select (jsonb_populate_record(o, jsonb_build_object('id', ${id("eord")}::text, 'status', 'Under Process'))).* from erp_orders o where o.order_no = ${d.no} limit 1`);
+    const p = await page(d.token);
+    assert.equal(p.delivery, null);
+    assert.equal(p.entries.some((e) => e.type === "received"), false);
+  });
+
+  test("the update form closes a shipment only with the day the goods arrived", async () => {
+    const d = await onTheRoad();
+    const values = { lr: "LR-X", stage: "Close - Received to Party", reminder: "", note: "" };
+    const update = (v: Record<string, string>) => mod("transport").actions!.update(d.ctx, d.tr.id, v);
+    assert.equal(msg(await update(values)), "Pick the day the party received it");
+    assert.equal(msg(await update({ ...values, deliveredOn: addDays(TODAY, 1) })), "Delivery cannot be in the future");
+    assert.match(msg(await update({ ...values, deliveredOn: ago(12) })), /cannot arrive before/);
+    const row = async () => (await db.select().from(erpTransports).where(eq(erpTransports.id, d.tr.id)))[0];
+    assert.notEqual((await row()).materialStage, "Close - Received to Party");
+    assert.equal(msg(await update({ ...values, deliveredOn: ago(2) })), "ok");
+    assert.equal((await row()).deliveredOn, ago(2));
+    await T.syncOrderTracking([d.no]);
+    assert.deepEqual((await page(d.token)).delivery, { receivedOn: ago(10), deliveredOn: ago(2), days: 8 });
+    /* Once closed, its note can still be edited, and the day stays. */
+    assert.equal(msg(await update({ ...values, note: "signed copy filed" })), "ok");
+    assert.equal((await row()).deliveredOn, ago(2));
   });
 });

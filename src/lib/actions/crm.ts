@@ -30,7 +30,6 @@ import {
   erpCustomerProfiles,
   eodReports,
   notifications,
-  users,
 } from "@/db/schema";
 import {
   bindAttachments,
@@ -126,6 +125,7 @@ import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
 import { initialsOf, parseRupees as parseRupeesStrict } from "@/lib/format";
 import { notifyEvent } from "../notify-event";
+import { customerRequestRecipients } from "@/lib/services/notification-recipients";
 import { gstinChangeClear, reviewVoidPatch } from "../lead-review-void";
 import { leadRow } from "../services/lead-service";
 import { isReviewer, recordReviewVoid } from "../services/lead-qualification-flow-service";
@@ -1277,23 +1277,20 @@ export async function requestDeactivation(
       })
       .where(inArray(customers.id, customerIds));
 
-    // Active managers only: a manager who has left is not the one to decide.
-    const managers = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(inArray(users.role, ["manager", "admin"]), eq(users.active, true)));
+    const request = {
+      title: "Deactivation requested",
+      kind: "warn" as const,
+      // The customer list, which marks a row whose deactivation has been
+      // asked for. It was the Inactive Watch until that screen went — and a
+      // bell landing on a route that no longer exists is worse than one with
+      // no href at all.
+      href: "/crm/customers",
+    };
+    const asked = (what: string) => `${ctx.user.name} asked to deactivate ${what}: ${reason.trim()}`;
+    // Each customer's own sales manager, told about their own customers.
     await notifyEvent("customers.deactivation.requested", {
-      message: {
-        title: "Deactivation requested",
-        body: `${ctx.user.name} asked to deactivate ${customerIds.length} customer${customerIds.length === 1 ? "" : "s"}: ${reason.trim()}`,
-        kind: "warn",
-        // The customer list, which marks a row whose deactivation has been
-        // asked for. It was the Inactive Watch until that screen went — and a
-        // bell landing on a route that no longer exists is worse than one with
-        // no href at all.
-        href: "/crm/customers",
-      },
-      to: { managers: managers.map((m) => m.id) },
+      message: { ...request, body: asked(`${customerIds.length} customer${customerIds.length === 1 ? "" : "s"}`) },
+      to: { managers: await customerRequestRecipients(customerIds, (what) => ({ ...request, body: asked(what) })) },
       actorId: ctx.user.id,
     });
 
@@ -1442,18 +1439,16 @@ export async function requestReactivation(
         ),
       );
 
-    // Active managers only: a manager who has left is not the one to decide.
-    const managers = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(inArray(users.role, ["manager", "admin"]), eq(users.active, true)));
+    const request = { title: "Reactivation requested", href: "/crm/status-requests" };
+    const asked = (what: string) => `${ctx.user.name} asked to bring back ${what}: ${reason.trim()}`;
     await notifyEvent("customers.reactivation.requested", {
-      message: {
-        title: "Reactivation requested",
-        body: `${ctx.user.name} asked to bring back ${deactivated.length} customer${deactivated.length === 1 ? "" : "s"}: ${reason.trim()}`,
-        href: "/crm/status-requests",
+      message: { ...request, body: asked(`${deactivated.length} customer${deactivated.length === 1 ? "" : "s"}`) },
+      to: {
+        managers: await customerRequestRecipients(
+          deactivated.map((r) => r.id),
+          (what) => ({ ...request, body: asked(what) }),
+        ),
       },
-      to: { managers: managers.map((m) => m.id) },
       actorId: ctx.user.id,
     });
 

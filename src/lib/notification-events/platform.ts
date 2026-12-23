@@ -51,7 +51,7 @@ export const PLATFORM_EVENTS = [
     label: "Feedback submitted",
     description: "Somebody reported a bug or sent feedback.",
     slots: [
-      { key: "triagers", label: "Who may answer feedback" },
+      { key: "triagers", label: "Platform admins, when nobody holds the report" },
       { key: "holder", label: "Who is holding the report" },
     ],
   },
@@ -61,7 +61,7 @@ export const PLATFORM_EVENTS = [
     label: "Same problem reported again",
     description: "Somebody said an existing report is their problem too.",
     slots: [
-      { key: "triagers", label: "Who may answer feedback" },
+      { key: "triagers", label: "Platform admins, when nobody holds the report" },
       { key: "holder", label: "Who is holding the report" },
     ],
   },
@@ -71,7 +71,7 @@ export const PLATFORM_EVENTS = [
     label: "Reporter replied on feedback",
     description: "Somebody who reported a problem replied on its thread.",
     slots: [
-      { key: "triagers", label: "Who may answer feedback, when nobody holds the report" },
+      { key: "triagers", label: "Platform admins, when nobody holds the report" },
       { key: "holder", label: "Who is holding the report" },
     ],
   },
@@ -81,7 +81,7 @@ export const PLATFORM_EVENTS = [
     label: "Reporter checked a fix",
     description: "The reporter confirmed a fix works, or said it is still happening and reopened it.",
     slots: [
-      { key: "triagers", label: "Who may answer feedback" },
+      { key: "triagers", label: "Platform admins, when nobody holds the report" },
       { key: "holder", label: "Who held or handled the report" },
     ],
   },

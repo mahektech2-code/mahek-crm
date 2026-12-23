@@ -4,8 +4,8 @@
  * `users.reports_to_id` is one line on the account and it carries more than
  * it looks: a CRM manager's team scope is the people pointing at them
  * (`scopeForUser`), a sales manager's managed salesmen start from it, and the
- * handset tells this person's manager about their day — falling back to EVERY
- * manager when the line is empty. For years nothing but the seed wrote it, so
+ * handset tells this person's manager about their day — falling back to the org
+ * chart, then platform admins, when the line is empty. For years nothing but the seed wrote it, so
  * the Admin Console now does, through `setReportsTo`.
  *
  * The checks live here rather than in the action so the person page can say

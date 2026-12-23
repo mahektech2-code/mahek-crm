@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { opensTheBook } from "@/app/api/book-door";
-import { paymentSearch } from "@/lib/services/receipt-service";
+import { paymentHitFor, paymentSearch } from "@/lib/services/receipt-service";
 
 /**
  * One box over every way a payment names its customer — the customer, a bill
@@ -18,7 +18,18 @@ export async function GET(request: Request) {
     return NextResponse.json({ hits: [] }, { status: 403 });
   }
 
-  const q = new URL(request.url).searchParams.get("q") ?? "";
+  const params = new URL(request.url).searchParams;
+  /* One customer by id — the party confirmed in the similar-names pop-up. */
+  const id = params.get("id");
+  if (id) {
+    try {
+      const hit = await paymentHitFor(id);
+      return NextResponse.json({ hits: hit ? [hit] : [] });
+    } catch {
+      return NextResponse.json({ hits: [] });
+    }
+  }
+  const q = params.get("q") ?? "";
   try {
     return NextResponse.json({ hits: await paymentSearch(q) });
   } catch {

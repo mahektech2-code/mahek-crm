@@ -25,6 +25,7 @@
  */
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { db } from "../src/db";
+import { withAuditMaintenance } from "../src/lib/audit-maintenance";
 import { auditLog, bills, customers, paymentReceipts } from "../src/db/schema";
 import {
   recomputeBillPaid,
@@ -81,7 +82,7 @@ async function main() {
     );
     if (!apply) continue;
 
-    await db.transaction(async (tx) => {
+    await withAuditMaintenance(async (tx) => {
       if (created.length) {
         // `payments` rows go with them: the foreign key is ON DELETE CASCADE.
         await tx.delete(auditLog).where(

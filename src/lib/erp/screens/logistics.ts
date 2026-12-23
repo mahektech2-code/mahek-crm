@@ -187,6 +187,7 @@ function transportList(scope: TransportScope, key: string = scope): ScreenModule
                   fields: [
                     { k: "lr", l: "Despatch LR no", t: "text" },
                     { k: "stage", l: "Material stage", t: "select", req: true, opts: MATERIAL_STAGES },
+                    ...(t.materialStage === CLOSED ? [] : [{ k: "deliveredOn", l: "Received by the party on (needed to close)", t: "date" as const }]),
                     { k: "reminder", l: "Reminder call", t: "date" },
                     { k: "note", l: "Note", t: "area", mic: true },
                   ],
@@ -215,7 +216,15 @@ function transportList(scope: TransportScope, key: string = scope): ScreenModule
         const track = onTheRoad({ lrNo: lr, materialStage: stage }) ? "Track" : "Don't Track";
         const [before] = await db.select().from(erpTransports).where(eq(erpTransports.id, id));
         if (!before) return err("That bill is not in transport follow-up.", "not_found");
-        const after = { lrNo: lr, trackStatus: track, materialStage: stage, reminderDate: text(values.reminder), note: text(values.note), updatedAt: new Date(), updatedById: ctx.user.id };
+        /* A shipment never closes without the day the goods arrived: the customer's page counts to it. */
+        const closing = stage === CLOSED && before.materialStage !== CLOSED;
+        const arrived = text(values.deliveredOn);
+        if (closing) {
+          if (!arrived || !/^\d{4}-\d{2}-\d{2}$/.test(arrived)) return fieldErr("deliveredOn", "Pick the day the party received it");
+          if (arrived > today()) return fieldErr("deliveredOn", "Delivery cannot be in the future");
+          if (before.billDate && arrived < before.billDate) return fieldErr("deliveredOn", `This left on ${before.billDate}; it cannot arrive before that`);
+        }
+        const after = { lrNo: lr, trackStatus: track, materialStage: stage, ...(closing ? { deliveredOn: arrived } : {}), reminderDate: text(values.reminder), note: text(values.note), updatedAt: new Date(), updatedById: ctx.user.id };
         await db.update(erpTransports).set(after).where(eq(erpTransports.id, id));
         await erpAudit(ctx, "erp.transport.update", "erp_transport", id, before, after);
         /* Where the goods are is what everybody else reads the order for. */

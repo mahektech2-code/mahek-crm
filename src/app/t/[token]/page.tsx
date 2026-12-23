@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Icon } from "@/components/shell/icons";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { publicOrderTracking, type OrderTrackingView } from "@/lib/erp/order-tracking";
-import { longDay } from "@/lib/erp/engines/order-tracking";
+import { daysTaken, longDay, shortDay } from "@/lib/erp/engines/order-tracking";
 
 /**
  * THE CUSTOMER'S ORDER TRACKING PAGE — the link in the order confirmation and
@@ -53,6 +53,7 @@ function TrackView({ v }: { v: OrderTrackingView }) {
       </header>
 
       <div className="mx-auto grid max-w-[560px] gap-3 px-4 py-4">
+        {v.delivery ? <DeliveryTimes d={v.delivery} /> : null}
         <CurrentStatus v={v} />
         <Transport v={v} />
 
@@ -62,7 +63,7 @@ function TrackView({ v }: { v: OrderTrackingView }) {
               const dot =
                 e.type === "hold"
                   ? "bg-danger"
-                  : e.type === "resolved"
+                  : e.type === "resolved" || e.type === "received"
                     ? "bg-success"
                     : e.state === "done"
                       ? "bg-success"
@@ -79,9 +80,10 @@ function TrackView({ v }: { v: OrderTrackingView }) {
                       {e.label}
                       {pending ? <span className="sr-only"> — pending</span> : null}
                     </div>
-                    {e.words && !(pending && !e.optional) ? <div className="text-xs text-body">{e.words}</div> : null}
+                    {e.type !== "received" && e.words && !(pending && !e.optional) ? <div className="text-xs text-body">{e.words}</div> : null}
                     {e.type === "step" && e.step === "in_transit" && !pending ? <Route v={v} /> : null}
                     {e.at ? <div className="text-xs text-muted">{whenShort(e.at)}</div> : null}
+                    {"day" in e && e.day !== undefined ? <div className="text-xs text-muted">{e.day ? shortDay(e.day) : "Date not recorded"}</div> : null}
                   </div>
                 </li>
               );
@@ -123,6 +125,23 @@ function TrackView({ v }: { v: OrderTrackingView }) {
         <p className="text-xs text-muted">Updates on this page are entered by our team. It does not show the vehicle&apos;s live location. Questions? Reply to our WhatsApp message.</p>
       </div>
     </main>
+  );
+}
+
+/** A delivered order: when it was received, when it arrived, and the calendar days between. */
+function DeliveryTimes({ d }: { d: NonNullable<OrderTrackingView["delivery"]> }) {
+  return (
+    <section aria-label="Delivery time" className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-card border border-line bg-surface px-4 py-3">
+      <div>
+        <div className="text-xs text-muted">Order received</div>
+        <div className="text-base font-semibold text-ink tabular-nums">{shortDay(d.receivedOn)}</div>
+      </div>
+      <span className={`rounded-full px-3 py-1 text-xs font-bold whitespace-nowrap ${d.days === null ? "bg-divider text-muted" : "bg-success-soft text-success"}`}>{d.days === null ? "Delivered" : daysTaken(d.days)}</span>
+      <div className="text-right">
+        <div className="text-xs text-muted">Delivered</div>
+        <div className="text-base font-semibold text-ink tabular-nums">{d.deliveredOn ? shortDay(d.deliveredOn) : "Date not recorded"}</div>
+      </div>
+    </section>
   );
 }
 

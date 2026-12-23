@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Icon } from "@/components/shell/icons";
+import { usePartyConfirm } from "@/components/ui/use-party-confirm";
 
 export type DistributorCandidate = {
   id: string;
@@ -46,6 +47,7 @@ export function DistributorPicker({
   autoFocus?: boolean;
   placeholder?: string;
 }) {
+  const { guard, dialog } = usePartyConfirm();
   const [query, setQuery] = React.useState("");
   /*
    * The answer, TAGGED WITH THE QUESTION it answers — the same shape the
@@ -149,7 +151,14 @@ export function DistributorPicker({
             <button
               key={h.id}
               type="button"
-              onClick={() => onPick(h)}
+              onClick={async () => {
+                // Only an account we bill ourselves may be a distributor, so the
+                // lookalikes offered are only those. If he confirms another, the
+                // context shown beside the first (shops served) is not carried.
+                const sure = await guard({ id: h.id, name: h.name, city: h.city }, { billedDirectly: true });
+                if (!sure) return;
+                onPick(sure.id === h.id ? h : { id: sure.id, name: sure.name, city: sure.city ?? "", shops: 0, deliveries: 0 });
+              }}
               className="flex w-full items-center justify-between gap-3 border-b border-divider px-3 py-2 text-left last:border-b-0 hover:bg-canvas"
             >
               <span className="min-w-0">
@@ -187,6 +196,7 @@ export function DistributorPicker({
           </p>
         ) : null}
       </div>
+      {dialog}
     </div>
   );
 }

@@ -255,7 +255,10 @@ export function customerHolds<T extends { customerVisible?: boolean | null }>(ho
 }
 
 export type JourneyEntry =
-  | { type: "step"; step: Step; label: string; state: "done" | "current" | "pending"; at: string | null; words: string | null; optional: boolean }
+  /** `day` is set only on the Delivered row of a delivered order: the day the goods arrived, or null where nobody recorded it. */
+  | { type: "step"; step: Step; label: string; state: "done" | "current" | "pending"; at: string | null; words: string | null; optional: boolean; day?: string | null }
+  /** The day the order was taken. Drawn only on an order wholly delivered. */
+  | { type: "received"; label: string; at: null; day: string }
   | { type: "hold"; label: string; at: string; words: string }
   | { type: "resolved"; label: string; at: string; words: string | null };
 
@@ -347,6 +350,43 @@ export function buildJourney(
     entries: [...timed, ...pending],
     folded,
   };
+}
+
+/* ====================================================== the delivery record */
+
+/**
+ * The day the goods reached the customer: the latest of the shipments' days,
+ * and only where EVERY shipment has one — with one missing, nobody knows which
+ * arrived last.
+ */
+export function deliveredDay(days: (string | null)[]): string | null {
+  return days.length && days.every((d): d is string => !!d) ? [...days].sort().at(-1)! : null;
+}
+
+export type DeliveryRecord = { receivedOn: string; deliveredOn: string | null; days: number | null };
+
+/**
+ * Calendar days from the order to the delivery. No count where the delivery
+ * day is missing, or is before the order date (an order typed in after the
+ * goods had gone).
+ */
+export function deliveryRecord(receivedOn: string, deliveredOn: string | null): DeliveryRecord {
+  const days = deliveredOn && deliveredOn >= receivedOn ? Math.round((Date.parse(deliveredOn) - Date.parse(receivedOn)) / 86_400_000) : null;
+  return { receivedOn, deliveredOn, days };
+}
+
+export function daysTaken(days: number): string {
+  return days === 0 ? "Same day" : days === 1 ? "1 day" : `${days} days`;
+}
+
+/**
+ * The timeline of a delivered order: the Delivered row carries the day the
+ * goods arrived, never the moment somebody typed it in; an order wholly
+ * delivered also opens with the day it was received.
+ */
+export function withDeliveryDays(entries: JourneyEntry[], deliveredOn: string | null, receivedOn: string | null): JourneyEntry[] {
+  const out: JourneyEntry[] = entries.map((e) => (e.type === "step" && e.step === "delivered" ? { ...e, at: null, day: deliveredOn } : e));
+  return receivedOn ? [{ type: "received", label: "Order Received", at: null, day: receivedOn }, ...out] : out;
 }
 
 /* ======================================================== the status card */
@@ -565,6 +605,12 @@ export type TrackMessageFacts = {
 };
 
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "28 Oct" — the delivery summary and the two dated rows of its timeline. */
+export function shortDay(day: string): string {
+  const [, m, d] = day.split("-").map(Number);
+  return `${d} ${MO[m - 1]}`;
+}
+
 /** "28 Oct 2026" for a YYYY-MM-DD date. */
 export function longDay(day: string): string {
   const [y, m, d] = day.split("-").map(Number);

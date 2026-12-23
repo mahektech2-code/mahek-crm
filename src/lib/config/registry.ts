@@ -6244,6 +6244,17 @@ export const SETTINGS = [
     max: 24,
   },
   {
+    key: "hrms.exit.standardNoticeDays",
+    type: "integer",
+    category: "hrms",
+    label: "Standard notice period",
+    description:
+      "Calendar days of notice the company expects from somebody who resigns. It proposes the last working day on a resignation; the contract, the employee's category and the law can all differ, and HR decides the real date when it accepts the resignation.",
+    default: 30,
+    min: 0,
+    max: 365,
+  },
+  {
     key: "hrms.inbox.slaDays",
     type: "integer",
     category: "hrms",
@@ -9338,6 +9349,7 @@ export type Config = {
   "hrms.payroll.journalLedgers": Record<"salaries" | "employerPf" | "employerEsic" | "reimbursements" | "pfPayable" | "esicPayable" | "ptPayable" | "advances" | "net", string>;
   "hrms.advance.capTiers": { fromMonths: number; times: number }[];
   "hrms.advance.maxMonths": number;
+  "hrms.exit.standardNoticeDays": number;
   "hrms.inbox.slaDays": number;
   "hrms.performance.weights": Record<"visits" | "timeCust" | "noteLen" | "hours" | "km" | "amount" | "litres" | "outstanding" | "tasks", number>;
   "hrms.performance.staffOffices": string[];

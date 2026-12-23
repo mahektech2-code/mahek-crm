@@ -7,6 +7,7 @@ import { fdLong, inr, type ActionSpec, type FormSpec, type ListRow, type RowFiel
 import { has, type HrmsContext } from "../access";
 import { err, fieldErr, hrmsAudit, hrmsId, inTx, nextSeries, okVoid, paise, refuse, rupeesField, stampLine, text, today, type HrmsScreenModule, type Values } from "../server";
 import { allPeople, byId, isActive } from "../services/people";
+import { cashHeldBy, cashTotal } from "../services/erp-cash";
 import { advanceStanding } from "../services/advances";
 import {
   CLEARANCE,
@@ -43,7 +44,7 @@ import { endEmploymentTx } from "./people";
  * and what the statement recovered against advances is stored so the
  * advance balance stays derived (`advanceTotals`).
  *
- * THE CANVAS (Dec 2026, 0426): management (Prepare and approve salaries)
+ * THE CANVAS (Dec 2026, 0426): management (Approve payroll)
  * approves the statement between HR and accounts — never whoever prepared it
  * — and may bring the pay date forward; damage is SHOWN until HR decides it
  * (deduct with a signed authorisation, waive, or claim insurance); HR may
@@ -97,10 +98,10 @@ function exitForm(people: Awaited<ReturnType<typeof allPeople>>): FormSpec {
   };
 }
 
-const isMgmt = (ctx: HrmsContext) => has(ctx, "payroll");
+const isMgmt = (ctx: HrmsContext) => has(ctx, "payApprove");
 
 /** The actions one exit offers this person — the desk's buttons are these, so the screen and the server cannot disagree. */
-export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyPaise: number | null = null): ActionSpec[] {
+export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyPaise: number | null = null, cashOpen: { label: string; paise: number }[] = []): ActionSpec[] {
   const hr = has(ctx, "hr");
   const a: ActionSpec[] = [];
   if (r.status === "Settled") {
@@ -220,7 +221,7 @@ export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyP
     });
   if (lines && !r.approvedAt) {
     const why = !isMgmt(ctx)
-      ? "Management approves the settlement (“Prepare and approve salaries”)"
+      ? "Management approves the settlement (“Approve payroll”)"
       : r.preparedById === ctx.user.id
         ? "You prepared this statement, so someone else approves it"
         : r.employeeId === ctx.employee?.id
@@ -250,7 +251,7 @@ export function exitActions(ctx: HrmsContext, r: HrmsExit, out: number, monthlyP
       ],
     },
   });
-  const blockers = settleBlockers({ clearance: c, lines, assetsOut: out, approved: !!r.approvedAt });
+  const blockers = settleBlockers({ clearance: c, lines, assetsOut: out, approved: !!r.approvedAt, cashOpen });
   const t = lines ? fnfTotals(lines) : null;
   a.push({
     id: "settle",
@@ -315,15 +316,39 @@ export async function grossOf(employeeIds: string[]): Promise<Map<string, number
 
 export { assetsOut as exitAssetsOut, namesOf as exitNames };
 
+/**
+ * Opens an exit — the one way one is made, whether HR records a leaver or
+ * accepts somebody's own resignation. Refuses a second exit under way for the
+ * same person. The caller has checked who may do it and that the dates read.
+ */
+export async function raiseExit(
+  ctx: HrmsContext,
+  x: { employeeId: string; name: string; code: string; kind: string; noticeOn: string; lastDay: string; noticeDays: number | null; reason: string | null },
+): Promise<{ ok: true; id: string; exitNo: string } | { ok: false; error: string; field?: boolean }> {
+  const [open] = await db.select({ id: hrmsExits.id }).from(hrmsExits).where(and(eq(hrmsExits.employeeId, x.employeeId), eq(hrmsExits.status, "Notice")));
+  if (open) return { ok: false, error: `${x.name} already has an exit under way`, field: true };
+  const id = hrmsId("hext");
+  const box = { no: "" };
+  const res = await inTx(async (tx) => {
+    box.no = `EX-${String(await nextSeries(tx, "exit")).padStart(4, "0")}`;
+    await tx.insert(hrmsExits).values({ id, exitNo: box.no, employeeId: x.employeeId, kind: x.kind, noticeOn: x.noticeOn, lastDay: x.lastDay, noticeDays: x.noticeDays, reason: x.reason, createdById: ctx.user.id });
+    return okVoid();
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  await hrmsAudit(ctx, "hrms.exit.raise", "hrms_exits", id, null, { employee: x.code, kind: x.kind, lastDay: x.lastDay, noticeDays: x.noticeDays });
+  return { ok: true, id, exitNo: box.no };
+}
+
 export const exits: HrmsScreenModule = {
   key: "exits",
   async load(ctx) {
     const [rows, people] = await Promise.all([db.select().from(hrmsExits).orderBy(desc(hrmsExits.lastDay)), allPeople()]);
     const pb = byId(people);
-    const [out, names, gross] = await Promise.all([
+    const [out, names, gross, cash] = await Promise.all([
       assetsOut(rows.map((r) => r.employeeId)),
       namesOf(rows.flatMap((r) => [r.preparedById, r.approvedById, r.settledById, ...Object.values(r.clearance ?? {}).map((v) => v?.by)])),
       grossOf(rows.map((r) => r.employeeId)),
+      cashHeldBy(rows.filter((r) => r.status === "Notice").map((r) => r.employeeId)),
     ]);
     return {
       spec: {
@@ -387,7 +412,7 @@ export const exits: HrmsScreenModule = {
           title: `${p?.name ?? ""} · ${r.kind}`,
           header: `${r.exitNo} · last day ${fdLong(r.lastDay)} · ${r.status === "Notice" ? (lines ? (r.approvedAt ? "approved, to pay" : "with management") : "clearance under way") : r.status.toLowerCase()}`,
           fields,
-          actions: exitActions(ctx, r, n, gross.get(r.employeeId) ?? null),
+          actions: exitActions(ctx, r, n, gross.get(r.employeeId) ?? null, cash.get(r.employeeId) ?? []),
           by: stampLine(names.get(r.createdById ?? ""), r.createdAt),
         };
       }),
@@ -409,18 +434,9 @@ export const exits: HrmsScreenModule = {
       const nd = text(h.noticeDays);
       const noticeDays = nd ? Number(nd) : null;
       if (noticeDays != null && (!Number.isInteger(noticeDays) || noticeDays < 0 || noticeDays > 365)) return fieldErr("noticeDays", "Enter whole days, 0 to 365");
-      const [open] = await db.select({ id: hrmsExits.id }).from(hrmsExits).where(and(eq(hrmsExits.employeeId, p.id), eq(hrmsExits.status, "Notice")));
-      if (open) return fieldErr("emp", `${p.name} already has an exit under way`);
-      const id = hrmsId("hext");
-      const box = { no: "" };
-      const res = await inTx(async (tx) => {
-        box.no = `EX-${String(await nextSeries(tx, "exit")).padStart(4, "0")}`;
-        await tx.insert(hrmsExits).values({ id, exitNo: box.no, employeeId: p.id, kind, noticeOn, lastDay, noticeDays, reason: text(h.reason), createdById: ctx.user.id });
-        return okVoid();
-      });
-      if (!res.ok) return res;
-      await hrmsAudit(ctx, "hrms.exit.raise", "hrms_exits", id, null, { employee: p.code, kind, lastDay, noticeDays });
-      return okVoid(`${box.no} · ${p.name} leaves on ${fdLong(lastDay)}`);
+      const made = await raiseExit(ctx, { employeeId: p.id, name: p.name, code: p.code, kind, noticeOn, lastDay, noticeDays, reason: text(h.reason) });
+      if (!made.ok) return made.field ? fieldErr("emp", made.error) : err(made.error);
+      return okVoid(`${made.exitNo} · ${p.name} leaves on ${fdLong(lastDay)}`);
     },
   },
   actions: {
@@ -466,6 +482,8 @@ export const exits: HrmsScreenModule = {
       const served = noticeServed(r.noticeOn, r.lastDay);
       const unserved = r.noticeDays != null ? Math.max(0, r.noticeDays - served) : 0;
       const trainingPaise = toPaise(v.training);
+      /* Company cash the ERP handed them: shown, never deducted — account for the bills or return it in the ERP. */
+      const erpCash = cashTotal((await cashHeldBy([r.employeeId])).get(r.employeeId));
       const lines: FnfLine[] = [
         { key: "salary", label: text(v.salaryLabel) ?? "Salary for days worked", kind: "pay", paise: toPaise(v.salary), ...(note ? { note } : {}) },
         { key: "leave", label: leaveDays ? `Earned leave encashed, ${leaveDays} day${leaveDays === "1" ? "" : "s"}` : "Leave encashment", kind: "pay", paise: toPaise(v.leave) },
@@ -475,6 +493,7 @@ export const exits: HrmsScreenModule = {
         { key: "otherRecover", label: "Other recovery", kind: "recover", paise: toPaise(v.otherRecover) },
         { key: "notice", label: unserved ? `Unserved notice, ${unserved} day${unserved === 1 ? "" : "s"}` : "Notice-period recovery", kind: "shown", paise: toPaise(v.notice), note: "Draft policy · not deducted" },
         { key: "training", label: "Training cost", kind: "shown", paise: trainingPaise, note: text(v.trainingNote) ?? (trainingPaise ? "legal review · not deducted" : "no contract clause — left blank") },
+        { key: "erpCash", label: "Company cash not accounted for (ERP cash advance)", kind: "shown", paise: erpCash, note: erpCash ? "from the ERP · not deducted — account for it there" : "no open cash advance" },
       ];
       const t = fnfTotals(lines);
       await db
@@ -518,7 +537,7 @@ export const exits: HrmsScreenModule = {
     async approve(ctx, id) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      if (!isMgmt(ctx)) return err("Approving a settlement needs the “Prepare and approve salaries” power.", "not_permitted");
+      if (!isMgmt(ctx)) return err("Approving a settlement needs the “Approve payroll” power.", "not_permitted");
       if (r.preparedById === ctx.user.id) return err("You prepared this statement, so someone else approves it.", "not_permitted");
       if (r.employeeId === ctx.employee?.id) return err("Your own settlement is approved by someone else.", "not_permitted");
       if (r.status !== "Notice") return err(`This exit is already ${r.status.toLowerCase()}.`);
@@ -548,7 +567,7 @@ export const exits: HrmsScreenModule = {
     async payEarlier(ctx, id, v: Values) {
       const r = await fetchRow(id);
       if (!r) return gone();
-      if (!isMgmt(ctx)) return err("Bringing the pay date forward needs the “Prepare and approve salaries” power.", "not_permitted");
+      if (!isMgmt(ctx)) return err("Bringing the pay date forward needs the “Approve payroll” power.", "not_permitted");
       if (r.status !== "Notice") return err(`This exit is already ${r.status.toLowerCase()}.`);
       const on = text(v.on);
       if (!on || !DATE.test(on)) return fieldErr("on", "Enter a valid date");
@@ -567,7 +586,8 @@ export const exits: HrmsScreenModule = {
       if (r.employeeId === ctx.employee?.id) return err("Your own settlement is paid by someone else.", "not_permitted");
       if (r.status !== "Notice") return err(`This exit is already ${r.status.toLowerCase()}.`);
       const out = (await assetsOut([r.employeeId])).get(r.employeeId) ?? 0;
-      const blockers = settleBlockers({ clearance: (r.clearance ?? {}) as Clearance, lines: r.lines ?? null, assetsOut: out, approved: !!r.approvedAt });
+      const cashOpen = (await cashHeldBy([r.employeeId])).get(r.employeeId) ?? [];
+      const blockers = settleBlockers({ clearance: (r.clearance ?? {}) as Clearance, lines: r.lines ?? null, assetsOut: out, approved: !!r.approvedAt, cashOpen });
       if (blockers.length) return err(`Not yet: ${blockers.join(", ")}.`);
       const paidOn = text(v.paidOn);
       if (!paidOn || !DATE.test(paidOn)) return fieldErr("paidOn", "Enter the date it was paid");

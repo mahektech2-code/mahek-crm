@@ -20,6 +20,7 @@ Every kind of notification MahekOne sends — about 190 of them, from "Order dec
 There are two kinds of recipient, and the screen keeps them apart:
 
 - **People the record names.** "Who took the order", "the customer's sales manager", "holders of the Check invoices power". They are filled in from the order, lead or request each time it happens. These can be switched off, but not invented. A few are marked **Always**: the person a decision is about, such as the salesman whose order was declined. Those cannot be switched off.
+- **By default, only the person concerned or the person who must act.** A salesman's field activity goes to his own manager (Reports to, else the org chart); a customer request or overdue complaint to that customer's sales manager; a feedback update to whoever holds the report. Where nobody can be named, platform admins are told and the message says *No manager set*. Team approval queues go to everybody who can act on them.
 - **People added on top.** Platform admins, everyone holding an app at a level (for example Accounts managers and admins), one named person, or somebody's manager from the org chart (the manager of whoever took the order, or of whoever did it).
 
 Until somebody changes a notification it goes to exactly the people it was built to tell. **Reset to how it was built** puts it back. Every change is in the audit log under Settings.

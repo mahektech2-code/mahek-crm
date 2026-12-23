@@ -73,6 +73,8 @@ export const HRMS_POWER_OWNERS: Record<HrmsPower, Owner[]> = {
   entitle: [d("hrms.leave")],
   aadhaar: [d("hrms.employees")],
   payroll: [e("hrms.payroll")],
+  /* The Owner's step, on its own owner so it never travels with the clerks' Edit or Delete on Payroll: Delete there AND the Everyone position. */
+  payApprove: [all(d("hrms.payroll"))],
   pay: [d("hrms.payroll")],
   advance: [d("hrms.payroll")],
   verifyExp: [e("hrms.payroll")],

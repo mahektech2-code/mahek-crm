@@ -1,5 +1,5 @@
 -- Customer Lost / Dead requests (13.3, 13.5): the request and its decision, one
--- row each. Additive: one new table. Names no enum value (0449 added them).
+-- row each. Additive: one new table. Names no enum value (0458 added them).
 CREATE TABLE IF NOT EXISTS "customer_status_requests" (
 	"id" text PRIMARY KEY NOT NULL,
 	"customer_id" text NOT NULL REFERENCES "customers"("id") ON DELETE cascade,

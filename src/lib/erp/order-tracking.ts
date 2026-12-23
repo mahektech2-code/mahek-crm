@@ -12,7 +12,11 @@ import type { ErpContext } from "./access";
 import { messageOrigin, skipReason, staffNumbers, watiRoute } from "./customer-messaging";
 import {
   buildJourney,
+  deliveredDay,
+  deliveryRecord,
   deriveSteps,
+  withDeliveryDays,
+  type DeliveryRecord,
   holdRefusal,
   holdTitle,
   longDay,
@@ -206,7 +210,7 @@ async function readTransports(orderNos: number[]): Promise<Map<number, Transport
            coalesce(t.destination, l.destination) as destination, t.pickup_point as "pickupPoint", t.pickup_contact as "pickupContact",
            coalesce((select json_agg(json_build_object('kind', e.kind, 'city', e.city, 'at', e.at) order by e.at)
                        from erp_transport_events e where e.transport_id = t.id and e.shared and e.city is not null and (e.kind = 'checkpoint' or e.id = (select min(d.id) from erp_transport_events d where d.transport_id = t.id and d.kind = 'dispatched' and d.city = t.dispatched_from))), '[]'::json) as route,
-           (select min(e.at) from erp_transport_events e where e.transport_id = t.id and e.kind = 'delivered') as "deliveredAt",
+           (select max(e.at) from erp_transport_events e where e.transport_id = t.id and e.kind = 'delivered') as "deliveredAt",
            coalesce((select json_agg(json_build_object('kind', e.kind, 'stage', e.stage, 'at', e.at, 'recordedAt', e.recorded_at) order by e.at)
                        from erp_transport_events e where e.transport_id = t.id and e.shared), '[]'::json) as events
       from erp_transports t
@@ -693,6 +697,8 @@ export type OrderTrackingView = {
   expectedOn: string | null;
   deliveredOn: string | null;
   receivedBy: string | null;
+  /** Received, delivered and the days between — only once every line has left and every shipment is closed. */
+  delivery: DeliveryRecord | null;
   transporter: string | null;
   lrNo: string | null;
   hold: { title: string; text: string; at: string; nextUpdateOn: string | null; revisedOn: string | null } | null;
@@ -763,6 +769,12 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
   const journey = buildJourney(rec, holdRecords, reasonLabel, { ownVehicle, scheduledNow, updates: ts.flatMap((x) => x.updates) });
   const delivered = journey.current === "delivered";
   const latest = ts.at(-1) ?? null;
+  /* A split order arrived when its LAST shipment did, which need not be the one raised last. */
+  const arrivedOn = delivered ? deliveredDay(ts.map((x) => x.deliveredOn)) : null;
+  const arrived = arrivedOn ? (ts.findLast((x) => x.deliveredOn === arrivedOn) ?? null) : null;
+  const signedBy = (arrived ?? latest)?.receivedBy ?? null;
+  /* A line still at the factory makes "days taken" a claim about half an order. */
+  const wholly = delivered && o.lines.every((l) => l.dispatched);
   const hold = journey.openHold;
   const invoiceLive = rec.some((r) => r.step === "invoice");
   const inv = view === "full" && invoiceLive && cfg["erp.tracking.showInvoice"] ? await invoiceFile(no) : null;
@@ -783,8 +795,8 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
     firstExpectedOn: latest?.firstExpectedOn ?? null,
     expectedOn: latest?.currentExpectedOn ?? null,
     revisedOn: hold?.kind === "delay" ? hold.revisedDeliveryOn : null,
-    deliveredOn: latest?.deliveredOn ?? null,
-    receivedBy: latest?.receivedBy ?? null,
+    deliveredOn: arrivedOn,
+    receivedBy: signedBy,
     today: calendarDate(now),
   });
   return {
@@ -797,8 +809,9 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
     billingParty: o.billingName,
     status: { label: journey.currentLabel, current: journey.current, lastUpdated: journey.lastUpdated, delivered },
     expectedOn: card.expectedOn,
-    deliveredOn: delivered ? (latest?.deliveredOn ?? null) : null,
-    receivedBy: delivered ? (latest?.receivedBy ?? null) : null,
+    deliveredOn: arrivedOn,
+    receivedBy: delivered ? signedBy : null,
+    delivery: wholly ? deliveryRecord(o.orderDate, arrivedOn) : null,
     transporter: dispatched ? (latest?.transporter ?? null) : null,
     lrNo: latest?.lrNo ?? null,
     hold: hold ? { title: holdTitle(hold.kind), text: hold.customerText, at: hold.raisedAt, nextUpdateOn: hold.nextUpdateOn, revisedOn: hold.revisedDeliveryOn } : null,
@@ -806,7 +819,7 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
     destination: dispatched && !delivered ? (latest?.destination ?? null) : null,
     pickup: !delivered && latest?.stage === "Ready for Pickup" && latest.pickupPoint ? { point: latest.pickupPoint, contact: latest.pickupContact } : null,
     products: productRows(o.lines.map((l) => l.product)),
-    entries: journey.entries,
+    entries: delivered ? withDeliveryDays(journey.entries, arrivedOn, wholly ? o.orderDate : null) : journey.entries,
     folded: journey.folded,
     unreported: journey.unreported.map((s) => STEP_LABEL[s]),
     documents: {
@@ -818,7 +831,7 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
             : { available: false, label: "Sales Invoice", detail: invoiceLive && cfg["erp.tracking.showInvoice"] ? "Your invoice will be shared with you separately." : "Will appear here when available" },
       lr: ownVehicle
         ? signedFile
-          ? { available: true, label: "Signed delivery copy", detail: [latest?.receivedBy ? `Received by ${latest.receivedBy}` : null, latest?.deliveredOn ? longDay(latest.deliveredOn) : null].filter(Boolean).join(" · ") || null }
+          ? { available: true, label: "Signed delivery copy", detail: [signedBy ? `Received by ${signedBy}` : null, arrivedOn ? longDay(arrivedOn) : null].filter(Boolean).join(" · ") || null }
           : { available: false, label: "Signed delivery copy", detail: "Will appear here after delivery" }
         : lrFile
           ? { available: true, label: "LR Copy (Lorry Receipt)", detail: [latest?.lrNo ? `LR ${latest.lrNo}` : null, latest?.lrDate ? longDay(latest.lrDate) : null].filter(Boolean).join(" · ") || null }
