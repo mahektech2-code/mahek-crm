@@ -60,7 +60,7 @@ before(async () => {
   await db.insert(sessions).values({ id: id("ses"), userId: leaverUser.id, expiresAt: new Date(Date.now() + 86400000) });
   hrUser = await account("Hema HR", null, ["hr"]);
   accounts = await account("Anil Accounts", null, ["pay"]);
-  boss = await account("Mohan Management", null, ["payroll"]);
+  boss = await account("Mohan Management", null, ["payApprove"]);
   await db.insert(hrmsAdvances).values({ id: id("hadv"), employeeId: leaver.id, date: addDaysISO(today(), -60), amountPaise: 600000 });
   const [stock] = await db.insert(hrmsAssetStock).values({ id: id("hast"), code: "A-1", purchaseDate: "2025-01-01", name: "Redmi 13C", category: "Equipment", qty: 1 }).returning();
   assignmentId = id("hasa");
@@ -125,6 +125,10 @@ describe("exit and full and final", () => {
     const unapproved = await mod().actions!.settle(await as(accounts), exitId, { paidOn: today(), utr: "UTR1" });
     assert.match(!unapproved.ok ? unapproved.error : "", /management has not approved/);
     assert.equal((await mod().actions!.approve(await as(hrUser), exitId, {})).ok, false, "HR prepared it");
+    /* A payroll clerk calculates and checks; approving a settlement is the Owner's (admin and the CEO). */
+    const clerkOnly = await mod().actions!.approve(await as(await account("Clerk Only", null, ["payroll"])), exitId, {});
+    assert.equal(clerkOnly.ok, false);
+    assert.match(!clerkOnly.ok ? clerkOnly.error : "", /Approve payroll/);
     assert.ok((await mod().actions!.sendBack(await as(boss), exitId, { remark: "Add the expense claims" })).ok);
     assert.match((await exitDesk(await as(hrUser), { open: exitId })).open?.checklist.find((c) => c.key === "statement")?.sub ?? "", /Add the expense claims/);
     assert.ok((await mod().actions!.approve(await as(boss), exitId, {})).ok);

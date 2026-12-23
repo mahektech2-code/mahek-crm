@@ -131,6 +131,9 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("timings", "Working hours", "Each person’s start and finish time for every day of the week.", "list", hr("hr", "timings")),
           /* Drawn as the canvas's exit screen (`_ui/exit-desk.tsx`); its server module still holds every write. */
           t("exits", "Exits & full and final", "One checklist per exit. Statutory deadlines override the default pay date.", "custom", hr("hr", "pay", "payroll")),
+          /* What the employee does about leaving, and HR's answers (`screens/resignations.ts`, `services/my-exit.ts`). */
+          t("resignations", "Resignations", "Resignations people have given. Accepting one opens their exit.", "list", hr("hr")),
+          t("exitQuestions", "Exit questions", "Questions leavers asked about their full and final statement.", "list", hr("hr")),
         ],
       }),
       /* The canvas's onboarding board, READ from Hire: Hire runs onboarding
@@ -193,6 +196,9 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("statutory", "Statutory rates", "PF, ESIC, professional tax and the February divisor. An Admin drafts a change, HR reviews it, the Owner approves it.", "list", hr("hr", "payApprove")),
           /* The admin decides each person's Basic and whether PF and ESIC apply, from a month (`screens/salary-structure.ts`). */
           t("salaryStructure", "Salary structure", "Each person's Basic, and whether PF and ESIC apply — set by the Admin from the first of a month.", "list", hr("admin")),
+          /* The company's discretionary Diwali bonus: HR builds, management selects, the Owner approves, accounts pays (`screens/bonus.ts`). */
+          t("bonusCycles", "Diwali bonus", "The discretionary scheme, one cycle a year: build the list, select who gets it, approve, pay.", "list", hr("hr", "payApprove", "pay")),
+          t("bonusAwards", "Bonus list", "Who is on a Diwali bonus list, what the formula gives each and who management selected.", "list", hr("hr", "payApprove", "pay")),
           t("expenses", "Expenses", "Claims and payments, with the month’s balance."),
           /* The canvas's advances desk: the requests queue, the cap calculator,
              each person's ledger and EMI. The three desks' own, never an employee's. */
@@ -225,6 +231,11 @@ export const HRMS_GROUPS: HrmsGroup[] = [
       s("kpi", "performance", "Performance", "chart", "", {
         views: [
           t("staffPerf", "Monthly score", "Each month’s working hours and punctuality."),
+          /* The Salesman App's own final score and kilometres, imported and never recomputed (`services/sales-import.ts`). */
+          t("salesImports", "Sales from the field app", "Each salesman's final score and kilometres as the Salesman App worked them out. HR imports and verifies; nothing is recalculated here.", "list", hr("hr", "perfAdmin")),
+          /* The PRD's scorecards, one per person per month, with their evidence and an appeal (`services/scorecard.ts`). */
+          t("scorecards", "Scorecards", "Each person's month on the PRD's weights: attendance, tasks and the results somebody verified. A part nothing can score is left out and its weight shared.", "list", hr("hr", "perfAdmin")),
+          t("scorecardAppeals", "Scorecard appeals", "What people questioned on their published scorecard, and HR's answers.", "list", hr("hr")),
           t("eom", "Employee of the month", "Everyone at the Employee of the Month mark or above."),
           t("points", "Period review", "Points for any period, with the review questions and a PDF report.", "list", hr("perfAdmin")),
         ],
@@ -264,6 +275,10 @@ export const HRMS_GROUPS: HrmsGroup[] = [
          route and opened by role there. Everybody reads the policies meant
          for them, so it is always open; HR manages. */
       s("policies", "policies", "Policies", "doc", "Every rule HRMS applies, with its version, where it applies and who signed it off.", { view: "custom" }),
+      /* The employee's own side of leaving: resign, and read and question the full and final statement (`services/my-exit.ts`). Always open: it is about their own record. */
+      s("leaving", "leaving", "Leaving", "file", "Give your resignation, and read your full and final statement when it is ready.", { view: "custom" }),
+      /* The employee's own published scorecards, and an appeal against a part of one (`services/scorecard.ts`). Always open: it is about their own record. */
+      s("scorecard", "scorecard", "My scorecard", "chart", "Each month HR has published, what every part is made of, and an appeal.", { view: "custom" }),
       s("settings", "settings", "Settings", "gear", "", {
         ...hr("admin"),
         views: [
@@ -368,7 +383,7 @@ export function hrmsKeysOf(screen: HrmsScreen): string[] {
  * the replies to what they sent in. Policies too: an employee must be able to
  * read and acknowledge what applies to them, whatever else they were given.
  */
-export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses"]);
+export const HRMS_ALWAYS_OPEN = new Set(["home", "feedback", "inbox", "policies", "myExpenses", "leaving", "scorecard"]);
 
 /**
  * The first build's URLs, and the list each now lives on. `next.config.ts`

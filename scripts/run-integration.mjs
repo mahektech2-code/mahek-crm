@@ -215,6 +215,16 @@ const files = [
   "src/lib/hrms/integration/statutory.test.ts",
   // The admin sets a Basic and PF / ESIC eligibility from a month; payroll works PF on it.
   "src/lib/hrms/integration/salary-structure.test.ts",
+  // Company cash the ERP handed a person: shown with their advances, a line on the exit statement, settling waits.
+  "src/lib/hrms/integration/erp-cash.test.ts",
+  // Leaving from the employee's side: resign, HR accepts, the approved statement is theirs to read, and questions.
+  "src/lib/hrms/integration/resignation.test.ts",
+  // The discretionary Diwali bonus: eligibility, the amount, selection, HR -> Owner -> accounts.
+  "src/lib/hrms/integration/bonus.test.ts",
+  // The field app's final scores and kilometres, imported by source id; importing again adds nothing.
+  "src/lib/hrms/integration/sales-import.test.ts",
+  // The PRD scorecards: weights per role, attendance and tasks from their sources, results with evidence, an appeal.
+  "src/lib/hrms/integration/scorecard.test.ts",
   // The employee record page: HR sees all, a manager their team without IDs
   // or pay; a reveal needs a reason and is logged without the number; HR's
   // tick lapses when a fact changes; an employee's address change waits for

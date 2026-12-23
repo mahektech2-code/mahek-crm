@@ -16849,6 +16849,9 @@ export const hrmsExits = pgTable(
     letterById: text("letter_by_id"),
     acknowledgedOn: date("acknowledged_on"),
     acknowledgedById: text("acknowledged_by_id"),
+    /** The leaver saw the statement figures, and which: a hash of the lines, so a changed statement is not "seen". */
+    employeeSeenAt: timestamp("employee_seen_at", { withTimezone: true }),
+    employeeSeenHash: text("employee_seen_hash"),
     /** A written undertaking for a shortfall the settlement could not cover (`engines/exit.ts`). */
     undertaking: jsonb("undertaking").$type<{ paise: number; dueOn: string; receipts: { on: string; paise: number; by: string }[] }>(),
     ...hrmsStamps(),
@@ -22055,6 +22058,262 @@ export const hrmsSalaryStructures = pgTable(
   ],
 );
 export type HrmsSalaryStructure = typeof hrmsSalaryStructures.$inferSelect;
+
+/**
+ * A RESIGNATION THE EMPLOYEE GIVES (HRMS PRD §11): they say when they intend to
+ * leave and why; HR accepts it — which opens the exit and its full and final —
+ * or declines it. Kept whatever happens to it, so "who resigned when" can be
+ * answered later. At most one waiting per person.
+ */
+export const hrmsResignations = pgTable(
+  "hrms_resignations",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    /** What they asked for; HR records the real one on the exit. */
+    intendedLastDay: date("intended_last_day").notNull(),
+    reason: text("reason").notNull(),
+    /** submitted · accepted · declined · withdrawn. */
+    status: text("status").notNull().default("submitted"),
+    exitId: text("exit_id"),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+  },
+  (t) => [
+    uniqueIndex("hrms_resignations_one_waiting").on(t.employeeId).where(sql`${t.status} = 'submitted'`),
+    check("hrms_resignations_status", sql`${t.status} in ('submitted','accepted','declined','withdrawn')`),
+  ],
+);
+export type HrmsResignation = typeof hrmsResignations.$inferSelect;
+
+/** A leaver's question or objection about their statement (HRMS PRD §11 "dispute channel"), answered by HR in writing. */
+export const hrmsExitDisputes = pgTable(
+  "hrms_exit_disputes",
+  {
+    id: text("id").primaryKey(),
+    exitId: text("exit_id")
+      .notNull()
+      .references(() => hrmsExits.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id").notNull(),
+    raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+    body: text("body").notNull(),
+    /** open · answered. */
+    status: text("status").notNull().default("open"),
+    reply: text("reply"),
+    repliedById: text("replied_by_id"),
+    repliedByName: text("replied_by_name"),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
+  },
+  (t) => [index("hrms_exit_disputes_exit_idx").on(t.exitId, t.raisedAt), check("hrms_exit_disputes_status", sql`${t.status} in ('open','answered')`)],
+);
+export type HrmsExitDispute = typeof hrmsExitDisputes.$inferSelect;
+
+/**
+ * A DIWALI BONUS CYCLE (HRMS PRD §9): the company's discretionary annual
+ * scheme for one festival year. HR builds the list and management selects who
+ * is in it; the Owner approves it and accounts pays it, three different
+ * people. Statutory bonus is NOT here — the PRD keeps its ledger lines
+ * separate and it is not built — so an award is `kind = 'diwali'`.
+ */
+export const hrmsBonusCycles = pgTable(
+  "hrms_bonus_cycles",
+  {
+    id: text("id").primaryKey(),
+    /** `BON-0001`. */
+    cycleNo: text("cycle_no").notNull(),
+    year: integer("year").notNull(),
+    diwaliDate: date("diwali_date").notNull(),
+    /** draft · awaiting_owner · approved · paid. */
+    status: text("status").notNull().default("draft"),
+    preparedById: text("prepared_by_id").notNull(),
+    preparedByName: text("prepared_by_name").notNull(),
+    approvedById: text("approved_by_id"),
+    approvedByName: text("approved_by_name"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidById: text("paid_by_id"),
+    paidByName: text("paid_by_name"),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    history: jsonb("history").$type<{ at: string; by: string; act: string; note: string }[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_bonus_cycles_no_key").on(t.cycleNo),
+    uniqueIndex("hrms_bonus_cycles_year_key").on(t.year),
+    check("hrms_bonus_cycles_status", sql`${t.status} in ('draft','awaiting_owner','approved','paid')`),
+  ],
+);
+export type HrmsBonusCycle = typeof hrmsBonusCycles.$inferSelect;
+
+/** One person's line in a bonus cycle: what the formula gives, whether management selected them, and a factor override with its reason. */
+export const hrmsBonusAwards = pgTable(
+  "hrms_bonus_awards",
+  {
+    id: text("id").primaryKey(),
+    cycleId: text("cycle_id")
+      .notNull()
+      .references(() => hrmsBonusCycles.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    /** Only 'diwali' today; a statutory kind would be its own ledger line, never mixed in. */
+    kind: text("kind").notNull().default("diwali"),
+    selected: boolean("selected").notNull().default(false),
+    serviceMonths: integer("service_months").notNull(),
+    /** One month's fixed gross, in paise, as it stood when the list was built. */
+    salaryPaise: bigint("salary_paise", { mode: "number" }).notNull(),
+    sharePct: numeric("share_pct", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    /** What attendance gave, and what HR set instead with its reason. */
+    factorPct: numeric("factor_pct", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    factorOverridePct: numeric("factor_override_pct", { precision: 5, scale: 1, mode: "number" }),
+    overrideReason: text("override_reason"),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_bonus_awards_cycle_emp_key").on(t.cycleId, t.employeeId),
+    check("hrms_bonus_awards_kind", sql`${t.kind} = 'diwali'`),
+    check("hrms_bonus_awards_override", sql`${t.factorOverridePct} is null or (${t.factorOverridePct} >= 0 and ${t.factorOverridePct} <= 100)`),
+  ],
+);
+export type HrmsBonusAward = typeof hrmsBonusAwards.$inferSelect;
+
+/**
+ * WHAT THE FIELD APP ALREADY WORKED OUT, imported (HRMS PRD §7, §8.3, AC4): a
+ * salesman's final monthly score and the kilometres he rode. The field app is
+ * the authority and HRMS does not recompute either, so a row keeps the id of
+ * the row it came from — importing again updates it and never adds a second —
+ * and says when HR verified it. A kilometre figure HR verified lapses if the
+ * field app later changes it.
+ */
+export const hrmsSalesImports = pgTable(
+  "hrms_sales_imports",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** score · km. */
+    kind: text("kind").notNull(),
+    month: text("month").notNull(),
+    /** Where it came from — `mbos` today — and the id of the row there. */
+    source: text("source").notNull().default("mbos"),
+    sourceId: text("source_id").notNull(),
+    /** The final score out of 100, or the kilometres. */
+    value: numeric("value", { precision: 12, scale: 2, mode: "number" }).notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+    importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+    verifiedById: text("verified_by_id"),
+    verifiedByName: text("verified_by_name"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    /** What the figure was when HR verified it. */
+    verifiedValue: numeric("verified_value", { precision: 12, scale: 2, mode: "number" }),
+  },
+  (t) => [
+    uniqueIndex("hrms_sales_imports_source_key").on(t.source, t.kind, t.sourceId),
+    index("hrms_sales_imports_emp_idx").on(t.employeeId, t.month),
+    check("hrms_sales_imports_kind", sql`${t.kind} in ('score','km')`),
+  ],
+);
+export type HrmsSalesImport = typeof hrmsSalesImports.$inferSelect;
+
+/**
+ * A PERFORMANCE SCORECARD (HRMS PRD §7): one per person per month, with the
+ * weights it was scored with kept on it — so changing them later never rewrites
+ * a month already published. A part nothing could score is left out and the
+ * rest restated to 100; an upheld appeal replaces a figure and keeps the
+ * original beside it. `components` is `engines/scorecard.ts`'s `Component[]`.
+ */
+export const hrmsScorecards = pgTable(
+  "hrms_scorecards",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    /** office · sales · production_head · attendance_only. */
+    roleKey: text("role_key").notNull(),
+    components: jsonb("components").$type<Record<string, unknown>[]>().notNull().default([]),
+    total: numeric("total", { precision: 5, scale: 1, mode: "number" }),
+    /** Tasks whose delay was not the person's doing, left out with the reason. */
+    excluded: jsonb("excluded").$type<{ taskId: string; title: string; reason: string; by: string }[]>().notNull().default([]),
+    /** draft · published. */
+    status: text("status").notNull().default("draft"),
+    /** Counts up each time an appeal changes a published card. */
+    version: integer("version").notNull().default(1),
+    builtAt: timestamp("built_at", { withTimezone: true }).notNull().defaultNow(),
+    publishedById: text("published_by_id"),
+    publishedByName: text("published_by_name"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    history: jsonb("history").$type<{ at: string; by: string; act: string; note: string }[]>().notNull().default([]),
+  },
+  (t) => [
+    uniqueIndex("hrms_scorecards_emp_month_key").on(t.employeeId, t.month),
+    index("hrms_scorecards_month_idx").on(t.month, t.status),
+    check("hrms_scorecards_status", sql`${t.status} in ('draft','published')`),
+    check("hrms_scorecards_role", sql`${t.roleKey} in ('office','sales','production_head','attendance_only')`),
+  ],
+);
+export type HrmsScorecard = typeof hrmsScorecards.$inferSelect;
+
+/** A result nobody can derive — accuracy, production — entered with the evidence for it, never guessed (HRMS PRD §7). */
+export const hrmsScorecardInputs = pgTable(
+  "hrms_scorecard_inputs",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    /** accuracy · production. */
+    key: text("key").notNull(),
+    score: numeric("score", { precision: 5, scale: 1, mode: "number" }).notNull(),
+    evidence: text("evidence").notNull(),
+    enteredById: text("entered_by_id").notNull(),
+    enteredByName: text("entered_by_name").notNull(),
+    enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_scorecard_inputs_key").on(t.employeeId, t.month, t.key),
+    check("hrms_scorecard_inputs_key_check", sql`${t.key} in ('accuracy','production')`),
+    check("hrms_scorecard_inputs_score", sql`${t.score} >= 0 and ${t.score} <= 100`),
+  ],
+);
+
+/** An employee's appeal against one part of a published scorecard, answered by HR in writing. */
+export const hrmsScorecardAppeals = pgTable(
+  "hrms_scorecard_appeals",
+  {
+    id: text("id").primaryKey(),
+    scorecardId: text("scorecard_id")
+      .notNull()
+      .references(() => hrmsScorecards.id, { onDelete: "cascade" }),
+    employeeId: text("employee_id").notNull(),
+    component: text("component").notNull(),
+    body: text("body").notNull(),
+    /** open · upheld · rejected. */
+    status: text("status").notNull().default("open"),
+    response: text("response"),
+    correctedScore: numeric("corrected_score", { precision: 5, scale: 1, mode: "number" }),
+    decidedById: text("decided_by_id"),
+    decidedByName: text("decided_by_name"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_scorecard_appeals_one_open").on(t.scorecardId).where(sql`${t.status} = 'open'`),
+    check("hrms_scorecard_appeals_status", sql`${t.status} in ('open','upheld','rejected')`),
+  ],
+);
+export type HrmsScorecardAppeal = typeof hrmsScorecardAppeals.$inferSelect;
 
 /**
  * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the

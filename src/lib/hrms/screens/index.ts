@@ -12,6 +12,10 @@ import { exits } from "./exits";
 import { payrollRuns } from "./payroll-runs";
 import { statutory } from "./statutory";
 import { salaryStructure } from "./salary-structure";
+import { exitQuestions, resignations } from "./resignations";
+import { bonusAwards, bonusCycles } from "./bonus";
+import { salesImports } from "./sales-import";
+import { scorecardAppeals, scorecards } from "./scorecard";
 
 /* ---------------------------------------------------------------------------
  * Every HRMS list screen's server module, by screen key. A registry key with
@@ -31,6 +35,13 @@ const ALL: HrmsScreenModule[] = [
   payrollRuns,
   statutory,
   salaryStructure,
+  resignations,
+  exitQuestions,
+  bonusCycles,
+  bonusAwards,
+  salesImports,
+  scorecards,
+  scorecardAppeals,
 ];
 
 const BY_KEY = new Map(ALL.map((m) => [m.key, m]));

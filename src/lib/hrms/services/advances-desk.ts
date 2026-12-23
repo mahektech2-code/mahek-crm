@@ -9,6 +9,7 @@ import { has, type HrmsContext } from "../access";
 import { today } from "../server";
 import { monLabel, monthName, monthOf } from "../time";
 import { allPeople, byId } from "./people";
+import { cashHeldBy, type CashHeld } from "./erp-cash";
 import { emiPlans } from "./advances-emi";
 import { advanceOpen, bandIndex, capMultiple, emiFor, monthlyRecovery, monthsOfService, tierBands, type EmiPlan, type TierBand } from "../engines/advance";
 import { advanceTotals } from "../screens/pay";
@@ -69,6 +70,8 @@ export type OpenRequest = {
   actions: ActionSpec[];
   ledger: LedgerRow[];
   emiAction: ActionSpec | null;
+  /** Open ERP cash advances they hold — company cash to account for, never part of the salary-advance cap. */
+  cashHeld: CashHeld[];
 };
 
 export type AdvanceDeskData = {
@@ -86,7 +89,7 @@ async function namesOf(ids: (string | null | undefined)[]): Promise<Map<string, 
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
-const onDesk = (ctx: HrmsContext, status: string) => (status === "Requested" && has(ctx, "hr")) || (status === "Verified" && has(ctx, "payroll")) || (status === "Approved" && has(ctx, "pay"));
+const onDesk = (ctx: HrmsContext, status: string) => (status === "Requested" && has(ctx, "hr")) || (status === "Verified" && has(ctx, "payApprove")) || (status === "Approved" && has(ctx, "pay"));
 
 function stagesOf(ctx: HrmsContext, status: string): DeskStage[] {
   const at = { Requested: 1, Verified: 2, Approved: 3, Paid: 4 }[status] ?? 0;
@@ -94,7 +97,7 @@ function stagesOf(ctx: HrmsContext, status: string): DeskStage[] {
   return [
     { label: "Request", state: "done", you: false },
     { label: "HR verify", state: at > 1 ? "done" : at === 1 && !closed ? "now" : "later", you: has(ctx, "hr") },
-    { label: "Management", state: at > 2 ? "done" : at === 2 ? "now" : "later", you: has(ctx, "payroll") },
+    { label: "Management", state: at > 2 ? "done" : at === 2 ? "now" : "later", you: has(ctx, "payApprove") },
     { label: "Accounts pays", state: at > 3 ? "done" : at === 3 ? "now" : "later", you: has(ctx, "pay") },
   ];
 }
@@ -106,7 +109,7 @@ function emiActionFor(ctx: HrmsContext, personId: string, name: string, owed: nu
   return {
     id: "emi",
     l: "Change EMI",
-    why: !has(ctx, "payroll") ? "Changing an EMI needs management (“Prepare and approve salaries”)" : personId === ctx.employee?.id ? "Your own EMI is changed by someone else" : undefined,
+    why: !has(ctx, "payApprove") ? "Changing an EMI needs management (“Approve payroll”)" : personId === ctx.employee?.id ? "Your own EMI is changed by someone else" : undefined,
     prompt: {
       title: `Change ${name}’s EMI`,
       sub: `${money(owed)} still to recover.${now ? (now.paused ? " The EMI is paused now." : ` ${money(now.emiPaise)} a month now.`) : " No EMI is set: each salary recovers the whole balance."} Every change is kept on the ledger with who, why and from when.`,
@@ -250,6 +253,7 @@ export async function advanceDesk(ctx: HrmsContext, sp: Record<string, string | 
     const myPlans = plans.get(chosen.employeeId) ?? [];
     const now = emiFor(myPlans, month);
     const owed = owedOf(chosen.employeeId);
+    const cashHeld = (await cashHeldBy([chosen.employeeId])).get(chosen.employeeId) ?? [];
     const pendingOther = requests.filter((r) => r.employeeId === chosen.employeeId && r.id !== chosen.id && advanceOpen(r.status)).reduce((a, r) => a + sanctioned(r), 0);
     const own = chosen.employeeId === ctx.employee?.id;
     const names = await namesOf([chosen.authorisedById]);
@@ -273,6 +277,7 @@ export async function advanceDesk(ctx: HrmsContext, sp: Record<string, string | 
       actions: advanceRequestActions(ctx, chosen),
       ledger: await advanceLedger(chosen.employeeId, myPlans),
       emiAction: emiActionFor(ctx, chosen.employeeId, name.split(/\s+/)[0] ?? name, owed, now),
+      cashHeld,
     };
   }
 

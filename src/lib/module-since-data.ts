@@ -234,6 +234,8 @@ export const MODULE_SINCE: Readonly<Record<string, string>> = {
   "hrms.inbox": "2026-12-17",
   "hrms.onboarding": "2026-12-17",
   "hrms.policies": "2026-12-17",
+  "hrms.leaving": "2026-12-23",
+  "hrms.scorecard": "2026-12-23",
   "factory.app": "2026-10-10",
   "website.products": "2026-10-06",
   "website.industries": "2026-10-06",

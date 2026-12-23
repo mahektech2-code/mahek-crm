@@ -102,9 +102,9 @@ before(async () => {
   newbie = await account("Nikhil New", newbieEmp);
   giver = await account("Gita Giver", null, ["advance"]);
   hrUser = await account("Hema HR", null, ["hr"]);
-  boss = await account("Mohan Management", null, ["payroll"]);
+  boss = await account("Mohan Management", null, ["payApprove"]);
   accounts = await account("Anil Accounts", null, ["pay"]);
-  both = await account("Bina Both", null, ["hr", "payroll"]);
+  both = await account("Bina Both", null, ["hr", "payApprove"]);
 });
 
 after(async () => {
@@ -160,6 +160,14 @@ describe("the three desks", () => {
     const self = await mod().actions!.approve(await as(both), req.id, {});
     assert.equal(self.ok, false);
     assert.match(!self.ok ? self.error : "", /verified this request/);
+    /* A payroll clerk calculates and checks; approving an advance, or changing its EMI, is the Owner's. */
+    const clerkCtx = await as(await account("Clerk Only", null, ["payroll"]));
+    const byClerk = await mod().actions!.approve(clerkCtx, req.id, {});
+    assert.equal(byClerk.ok, false);
+    assert.match(!byClerk.ok ? byClerk.error : "", /Approve payroll/);
+    const emiByClerk = await mod().actions!.emi(clerkCtx, req.id, { amount: "100", from: "2027-01" });
+    assert.equal(emiByClerk.ok, false);
+    assert.match(!emiByClerk.ok ? emiByClerk.error : "", /Approve payroll/);
     assert.ok((await mod().actions!.approve(await as(boss), req.id, {})).ok);
 
     const noUtr = await mod().actions!.pay(await as(accounts), req.id, { paidOn: today(), utr: "" });

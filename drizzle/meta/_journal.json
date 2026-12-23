@@ -3102,6 +3102,34 @@
       "when": 1797401000000,
       "tag": "0450_hrms_salary_structures",
       "breakpoints": true
+    },
+    {
+      "idx": 444,
+      "version": "7",
+      "when": 1797401100000,
+      "tag": "0451_resignations_and_exit_disputes",
+      "breakpoints": true
+    },
+    {
+      "idx": 445,
+      "version": "7",
+      "when": 1797401200000,
+      "tag": "0452_hrms_diwali_bonus",
+      "breakpoints": true
+    },
+    {
+      "idx": 446,
+      "version": "7",
+      "when": 1797401300000,
+      "tag": "0453_hrms_sales_imports",
+      "breakpoints": true
+    },
+    {
+      "idx": 447,
+      "version": "7",
+      "when": 1797401400000,
+      "tag": "0454_hrms_scorecards",
+      "breakpoints": true
     }
   ]
 }

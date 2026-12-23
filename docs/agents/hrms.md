@@ -246,8 +246,9 @@ and paying stay accounts' (`pay`), and the three steps stay three people
 (`runStepRefusal`) with one more rule: **whoever approved a run, or a salary, never
 pays it** — even holding both powers. On the Access dialog it is `all(d("hrms.payroll"))`,
 Delete on Payroll with the Everyone position, so it can never travel with the
-clerks' Edit or Delete. Advances and exit settlements still read `payroll` for
-their management step.
+clerks' Edit or Delete. The management step of an advance (approve, change its EMI) and of
+an exit settlement (approve, bring the pay date forward) is the same power: the Owner's
+(admin and the CEO) decides, clerks calculate and check, accounts pays.
 
 **STATUTORY RATES CHANGE BY A VERSION, NOT BY AN EDIT.** PF, ESIC, the PT slabs
 and the February divisor were settings anybody with settings access saved, applied
@@ -287,6 +288,78 @@ not a wall — anybody who can run SQL as the app can set it, as they could drop
 it from a request handler. The first version of the trigger had no flag and broke exactly
 those three, which only CI caught: search the TESTS and the seed, not only `src/`, before
 making a table append-only.
+
+**COMPANY CASH FROM THE ERP IS LINKED, AND IT IS NOT A SALARY ADVANCE.** An ERP cash
+advance is a float somebody spends and accounts for with bills; it is never recovered
+from their pay. So `services/erp-cash.ts` reads the ERP's own position (`advanceRows`) and
+HRMS shows it where it looks at what a person holds — a line under their ledger on the
+advances desk, a "shown, never deducted" line on the exit statement (`erpCash`) and a
+checklist item — but it is **not** in the salary-advance cap or the owed figure
+(`advanceStanding`): counting it would stop somebody asking for a salary advance because
+they carry petty cash. A leaver with one still OPEN is not settled (`settleBlockers`'
+`cashOpen`) until the bills are accounted for or the money returned in the ERP.
+
+**LEAVING HAS AN EMPLOYEE'S SIDE.** HR was the only one who could start an exit, and a
+leaver could not see what they were owed or question it. `/hrms/leaving` (always open: it is
+about the signed-in person's own record, and no function there takes an employee id) lets
+them give a resignation with the day they intend to go — proposed from
+`hrms.exit.standardNoticeDays` (30), which is a standard and not a rule: HR sets the real
+date and notice when it accepts, and nothing is deducted automatically — and withdraw it
+while it waits. Accepting (`Resignations`, HR's) opens the exit through the same
+`raiseExit` the HR form uses. **The statement is the leaver's to read only once
+management has approved it** (`statementOpenToLeaver`): before that the figures are a
+draft. They read it line by line, with what is only SHOWN (unserved notice, training cost,
+ERP cash) marked as not deducted, say they have seen it — recorded against a hash of the
+figures, so it lapses when HR changes one — and may ask HR a question, one open at a time,
+which HR answers in writing (`Exit questions`). Seeing is not agreeing, and the page says so.
+
+**THE DIWALI BONUS IS THE DISCRETIONARY ONE, AND ONLY THAT.** `hrms_bonus_cycles` and
+`hrms_bonus_awards` (Pay → Diwali bonus, Bonus list) hold the company's annual scheme (PRD §9):
+HR opens a cycle for a festival year and the system lists everyone it can include on Diwali's
+date — not sales staff, not somebody leaving before Diwali, at least a month's service
+(`engines/bonus.ts`'s `eligibility`) — and **management selects**: nobody is on the list by
+default. The amount is one month's fixed gross × service share (months over twelve: 12 → 100%,
+6 → 50%, 3 → 25%) × an attendance factor. **The factor is attendance, never the performance
+score:** paid days over the days there were, over the months of service in the window, as
+payroll counted them (`countsFor`) — not `staffMonth`, whose punctuality part is built on the
+late mark that is switched off. HR may set a factor with a written reason. The list is HR's
+until it is sent for approval, then fixed; the Owner approves (never whoever prepared it), and
+accounts pays with one reference (never whoever approved it). **Statutory bonus is not here**:
+the PRD keeps its ledger lines separate because law, not the company, decides who is owed it,
+so it is not built, and a `check (kind = 'diwali')` stops one being filed here by mistake. A
+bonus is paid by its own reference, not through a payroll run yet.
+
+**THE FIELD APP'S SCORE AND KILOMETRES ARE IMPORTED, NEVER RECOMPUTED.** The Salesman App
+already works out a person's final monthly score (`sales_performance`) and the kilometres the
+policy engine pays on (`mbos_travel_legs.chosen_metres`); HRMS reads them (`services/sales-import.ts`,
+Performance → Sales from the field app) and does not do the sums again. Each row of
+`hrms_sales_imports` keeps the id of the row it came from — the performance row, or the expense
+day — so importing again updates what changed and never adds a second line (acceptance 4). The
+legs the field app marks `claim_excluded` are left out: on a meter day the visits are movement,
+and counting them as well would pay the same ride twice. HR verifies a month's kilometres, and
+that verification lapses if the field app later changes the figure, because HR verified THAT
+number. Comparing the stored `detail` JSON must be done in a fixed key order — Postgres hands a
+jsonb back in its own — or every re-import reports a change that is not one. Nothing runs it on a
+schedule yet: HR presses Import, which is safe to repeat. Verified kilometres are not yet fed
+into payroll's reimbursement.
+
+**THE SCORECARD IS THE PRD'S, WITH EVIDENCE FOR EVERY PART AND AN APPEAL.** One card per person per
+month (`hrms_scorecards`), scored on the PRD's weights (`engines/scorecard.ts` `WEIGHTS`): office,
+HR and accounts attendance 34 · tasks 33 · accuracy 33; sales sales-target 60 · attendance 25 ·
+tasks 15; Production Head attendance 34 · tasks 33 · production 33; the floor roles attendance only.
+**A telecaller has no card** — the PRD leaves its weights as an open decision. Each card keeps the
+weights it was scored with, so changing them later never rewrites a published month. The parts are
+read from where they live: attendance as payroll counts it; tasks from the Tasks app (on time 100,
+late 50, not done 0 — an ordinary task is never "missed", it stays open past its due — with a delay
+that was not theirs left out, and the reason kept); a salesman's sales target and tasks from the
+Salesman App's own imported figures, never recomputed; and **accuracy and production are entered with
+the evidence they rest on, never guessed**. **A part nothing can score is DROPPED and its weight
+shared out** (the card says so) rather than scored 0 or 100. HR publishes; the person reads it on My
+scorecard and may appeal one part, one open at a time; HR answers in writing, and upholding replaces
+that figure while the original stays beside it and the version counts up. Known approximation: the
+field app's total already includes its own tasks share, so a salesman's tasks part is counted once in
+the sales target and once on its own — a small overlap that is the field app's own figure and not
+worked out again here. The weights are the PRD's and are code, not yet a setting.
 
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
