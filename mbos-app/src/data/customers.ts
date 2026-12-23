@@ -1,4 +1,5 @@
 import { productMatches } from '../lib/product-match';
+import { findLookalikes, identifyingWords } from '../lib/party-match';
 import { all, getKv, newId, one, run } from '../db';
 import {
   CUSTOMER_PAGE,
@@ -188,6 +189,32 @@ export async function listCustomersPage(args: {
   const rows = await all<Customer>(page.sql, page.params);
 
   return { rows, total, hasMore: offset + rows.length < total };
+}
+
+/**
+ * The shops on HIS book that `picked` could be mistaken for — see
+ * `lib/party-match.ts` for what counts.
+ *
+ * A lead is checked against leads and a customer against customers, never
+ * across: `view` is the whole of that rule, and it reuses the SAME EXISTS the
+ * Customers/Leads chips filter on, so what counts as a lead here cannot differ
+ * from what the list calls one.
+ *
+ * It reads the phone's own book, so it needs no signal — and it can only see
+ * what is on THIS book. A shop of the same name that belongs to another
+ * salesman's territory is not on his phone and is not offered.
+ *
+ * The scan asks the search for the first identifying word, cut to its first
+ * three letters where the word is long enough for a one-letter slip to count
+ * (`Bhawani` must find `Bhavani`), then lets the pure engine decide.
+ */
+export async function lookalikeShops(picked: Customer): Promise<{ parties: Customer[]; total: number }> {
+  const words = identifyingWords(picked.name);
+  if (!words.length) return { parties: [], total: 0 };
+  const first = words[0];
+  const query = first.length >= 6 ? first.slice(0, 3) : first;
+  const page = await listCustomersPage({ query, view: picked.isLead ? 'leads' : 'customers', limit: 400 });
+  return findLookalikes(picked, page.rows);
 }
 
 /** How many shops each chip on the Customers tab would show. See the query. */

@@ -11,6 +11,7 @@ import {
 import { Modal } from "@/components/ui/overlays";
 import { VoiceTextarea } from "@/components/ui/dictate";
 import { ImagePicker } from "@/components/crm/image-picker";
+import { usePartyConfirm } from "@/components/ui/use-party-confirm";
 import {
   COMPLAINT_PRIORITIES,
   DEFAULT_COMPLAINT_PRIORITY,
@@ -119,6 +120,7 @@ function LogComplaintDialogBody({
   onClose: () => void;
   onSubmit: (input: LogComplaintInput) => Promise<void>;
 }) {
+  const { guard, dialog } = usePartyConfirm();
   const [customerQuery, setCustomerQuery] = React.useState("");
   const [customerHits, setCustomerHits] = React.useState<CustomerHit[]>([]);
   const [picked, setPicked] = React.useState<ComplaintCustomer | null>(null);
@@ -252,8 +254,13 @@ function LogComplaintDialogBody({
                       key={c.id}
                       type="button"
                       className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-[7px] text-left hover:bg-canvas"
-                      onClick={() => {
-                        setPicked({ id: c.id, name: c.name, phone: c.phone });
+                      onClick={async () => {
+                        // A complaint filed against the wrong account is
+                        // expensive: another party with a like name is asked
+                        // about first, and the one he confirms is what is filed.
+                        const sure = await guard({ id: c.id, name: c.name, city: c.city, phone: c.phone });
+                        if (!sure) return;
+                        setPicked({ id: sure.id, name: sure.name, phone: sure.phone ?? "" });
                         setCustomerHits([]);
                         setCustomerQuery("");
                       }}
@@ -348,6 +355,7 @@ function LogComplaintDialogBody({
           </div>
         </Field>
       </div>
+      {dialog}
     </Modal>
   );
 }

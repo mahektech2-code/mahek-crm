@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { money } from "@/lib/format";
+import { usePartyConfirm } from "@/components/ui/use-party-confirm";
 import { AccountsIcon } from "./icons";
 
 export type Hit = {
@@ -31,6 +32,7 @@ export function CustomerSearch({
   placeholder: string;
   onPick: (hit: Hit) => void;
 }) {
+  const { guard, dialog } = usePartyConfirm();
   const [query, setQuery] = React.useState("");
   const [remote, setRemote] = React.useState<{ q: string; hits: Hit[] } | null>(null);
 
@@ -101,7 +103,23 @@ export function CustomerSearch({
             <li key={hit.customerId}>
               <button
                 type="button"
-                onClick={() => onPick(hit)}
+                onClick={async () => {
+                  // Money against the wrong customer is the costliest of these
+                  // mistakes: another customer with a like name is asked about
+                  // first, and the one he confirms is the one carried on.
+                  const sure = await guard({ id: hit.customerId, name: hit.customerName });
+                  if (!sure) return;
+                  if (sure.id === hit.customerId) return onPick(hit);
+                  try {
+                    const res = await fetch(`/api/payments/search?id=${encodeURIComponent(sure.id)}`);
+                    const other = ((await res.json()) as { hits?: Hit[] }).hits?.[0];
+                    // Not found means not his to see: nothing is picked, rather
+                    // than the party he turned down.
+                    if (other) onPick(other);
+                  } catch {
+                    /* the box stays as it was; he can tap again */
+                  }
+                }}
                 className="flex w-full cursor-pointer items-center gap-4 border-t border-canvas px-4 py-3 text-left first:border-t-0 hover:bg-canvas"
               >
                 <span className="min-w-0 flex-1">
@@ -129,6 +147,7 @@ export function CustomerSearch({
           ))}
         </ul>
       )}
+      {dialog}
     </div>
   );
 }

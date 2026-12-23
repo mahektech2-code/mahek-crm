@@ -2373,6 +2373,37 @@ export type PaymentSearchHit = {
  * reference on a receipt already recorded. All four land on the same answer —
  * a customer — because that is what the next screen needs.
  */
+/**
+ * ONE customer in the shape the payment search answers with, for the party
+ * somebody CONFIRMED in "Similar Party Names Found" and who therefore was not
+ * among the hits they tapped. Same scope as the search: a customer outside the
+ * person's book answers nothing.
+ */
+export async function paymentHitFor(customerId: string): Promise<PaymentSearchHit | null> {
+  const ctx = await resolveScope();
+  const [r] = await db
+    .select({
+      id: customers.id,
+      name: customers.name,
+      outstanding: customers.outstanding,
+      openBills: sql<number>`(
+        select count(*) from bills b
+         where b.customer_id = customers.id and b.amount > b.paid_amount
+      )::int`,
+    })
+    .from(customers)
+    .where(and(eq(customers.id, customerId), scopedToUsers(scopedUserIds(ctx.scope))))
+    .limit(1);
+  if (!r) return null;
+  return {
+    customerId: r.id,
+    customerName: r.name,
+    outstanding: Number(r.outstanding ?? 0),
+    openBills: Number(r.openBills ?? 0),
+    matchedOn: "Party you confirmed",
+  };
+}
+
 export async function paymentSearch(query: string): Promise<PaymentSearchHit[]> {
   const q = query.trim();
   if (q.length < 2) return [];
