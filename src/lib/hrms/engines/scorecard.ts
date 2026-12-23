@@ -21,10 +21,11 @@
  * are never guessed: they are entered with the evidence for them. PURE.
  * ------------------------------------------------------------------------- */
 
-export type RoleKey = "office" | "sales" | "production_head" | "attendance_only" | "telecaller";
+/** "calling" is the telecaller's card type: it has no weights because the PRD leaves them open, so nobody is built a card on it. */
+export type RoleKey = "office" | "sales" | "production_head" | "attendance_only" | "calling";
 export type ComponentKey = "attendance" | "tasks" | "accuracy" | "salesTarget" | "production";
 
-export const WEIGHTS: Record<Exclude<RoleKey, "telecaller">, Partial<Record<ComponentKey, number>>> = {
+export const WEIGHTS: Record<Exclude<RoleKey, "calling">, Partial<Record<ComponentKey, number>>> = {
   office: { attendance: 34, tasks: 33, accuracy: 33 },
   sales: { salesTarget: 60, attendance: 25, tasks: 15 },
   production_head: { attendance: 34, tasks: 33, production: 33 },
@@ -46,7 +47,7 @@ export const MANUAL: ComponentKey[] = ["accuracy", "production"];
 export function roleOf(x: { department: string | null | undefined; position: string | null | undefined }): RoleKey {
   const dept = String(x.department ?? "").toLowerCase();
   const pos = String(x.position ?? "").toLowerCase();
-  if (/telecall|tele call/.test(pos)) return "telecaller";
+  if (/telecall|tele call/.test(pos)) return "calling";
   if (/sales|field/.test(dept) || /sales (executive|officer|manager)|salesman|salesperson/.test(pos)) return "sales";
   if (/production head/.test(pos)) return "production_head";
   if (/mixing|blending|refilling|packing|dispatch|helper|loader/.test(pos)) return "attendance_only";
@@ -113,7 +114,7 @@ export function totalOf(components: Component[]): Total {
 }
 
 /** A card's components for a role, from what each source gave. */
-export function componentsFor(role: Exclude<RoleKey, "telecaller">, parts: Partial<Record<ComponentKey, { score: number | null; source: string; evidence: string }>>): Component[] {
+export function componentsFor(role: Exclude<RoleKey, "calling">, parts: Partial<Record<ComponentKey, { score: number | null; source: string; evidence: string }>>): Component[] {
   const w = WEIGHTS[role];
   return (Object.keys(w) as ComponentKey[]).map((key) => {
     const p = parts[key];

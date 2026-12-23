@@ -19,7 +19,7 @@ test("who is on which card, and the telecaller on none", () => {
   assert.equal(roleOf({ department: "Other", position: "Production Head" }), "production_head");
   assert.equal(roleOf({ department: "Other", position: "Packing Helper" }), "attendance_only");
   assert.equal(roleOf({ department: "Office Staff", position: "Dispatch Loader" }), "attendance_only");
-  assert.equal(roleOf({ department: "Office Staff", position: "Telecaller" }), "telecaller", "the PRD leaves its weights open");
+  assert.equal(roleOf({ department: "Office Staff", position: "Telecaller" }), "calling", "the PRD leaves its weights open");
   assert.equal(roleOf({ department: null, position: null }), "office");
 });
 

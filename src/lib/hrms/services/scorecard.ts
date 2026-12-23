@@ -113,7 +113,7 @@ export async function buildMonth(ctx: HrmsContext, month: string): Promise<Resul
   const last = `${month}-${String(daysIn(month)).padStart(2, "0")}`;
   const all = await db.select({ id: employees.id, name: employees.name, office: employees.officeName, department: employees.department, position: employees.position, joined: employees.dateOfJoining, left: employees.dateOfLeaving, status: employees.status }).from(employees);
   const here = all.filter((p) => (!p.joined || p.joined <= last) && (p.status === "active" || (p.left && p.left >= `${month}-01`)) && (!p.left || p.left >= `${month}-01`));
-  const withCard = here.filter((p) => roleOf(p) !== "telecaller");
+  const withCard = here.filter((p) => roleOf(p) !== "calling");
   const existing = await db.select().from(hrmsScorecards).where(eq(hrmsScorecards.month, month));
   const byEmp = new Map(existing.map((c) => [c.employeeId, c]));
   const excluded = new Map(existing.map((c) => [c.employeeId, new Set(c.excluded.map((x) => x.taskId))]));
@@ -125,7 +125,7 @@ export async function buildMonth(ctx: HrmsContext, month: string): Promise<Resul
       report.kept += 1;
       continue;
     }
-    const role = roleOf(p) as Exclude<RoleKey, "telecaller">;
+    const role = roleOf(p) as Exclude<RoleKey, "calling">;
     const comps = componentsFor(role, g.get(p.id)!.parts);
     const t = totalOf(comps);
     if (!old) {
@@ -146,7 +146,7 @@ export const componentsOf = (c: HrmsScorecard) => c.components as unknown as Com
 async function rebuildOne(ctx: HrmsContext, c: HrmsScorecard, act: string, note: string): Promise<void> {
   const [p] = await db.select({ id: employees.id, name: employees.name, office: employees.officeName, department: employees.department, position: employees.position, joined: employees.dateOfJoining, left: employees.dateOfLeaving, status: employees.status }).from(employees).where(eq(employees.id, c.employeeId));
   const g = await gather(c.month, [p], new Map([[c.employeeId, new Set(c.excluded.map((x) => x.taskId))]]));
-  const comps = componentsFor(c.roleKey as Exclude<RoleKey, "telecaller">, g.get(c.employeeId)!.parts);
+  const comps = componentsFor(c.roleKey as Exclude<RoleKey, "calling">, g.get(c.employeeId)!.parts);
   await db.update(hrmsScorecards).set({ components: comps as unknown as Record<string, unknown>[], total: totalOf(comps).total, builtAt: stamp(), history: hist(c, ctx, act, note) }).where(eq(hrmsScorecards.id, c.id));
 }
 
@@ -156,7 +156,7 @@ export async function enterResult(ctx: HrmsContext, cardId: string, x: { score: 
   const c = await cardById(cardId);
   if (!c) return err("That scorecard no longer exists.", "not_found");
   if (c.status !== "draft") return err("A published scorecard changes only through an appeal.", "rule_violation");
-  const key = (WEIGHTS[c.roleKey as Exclude<RoleKey, "telecaller">] as Record<string, number | undefined>).accuracy != null ? "accuracy" : (WEIGHTS[c.roleKey as Exclude<RoleKey, "telecaller">] as Record<string, number | undefined>).production != null ? "production" : null;
+  const key = (WEIGHTS[c.roleKey as Exclude<RoleKey, "calling">] as Record<string, number | undefined>).accuracy != null ? "accuracy" : (WEIGHTS[c.roleKey as Exclude<RoleKey, "calling">] as Record<string, number | undefined>).production != null ? "production" : null;
   if (!key) return err("This card has no part that is entered by hand.", "rule_violation");
   const n = Number(x.score);
   if (!x.score.trim() || !Number.isFinite(n) || n < 0 || n > 100) return fieldErr("score", "A figure from 0 to 100");

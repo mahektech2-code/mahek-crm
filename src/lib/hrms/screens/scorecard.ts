@@ -7,6 +7,7 @@ import { has, type HrmsContext } from "../access";
 import { fieldErr, ok, text, today, type HrmsScreenModule, type Values } from "../server";
 import { COMPONENT_LABEL, WEIGHTS, effectiveScore, totalOf, type RoleKey } from "../engines/scorecard";
 import { buildMonth, componentsOf, decideAppeal, dueProblems, enterResult, excludeTask, publishCard } from "../services/scorecard";
+import { calendarDate } from "@/lib/business-date";
 import { fdShort, monLabel } from "../time";
 
 /* ---------------------------------------------------------------------------
@@ -21,7 +22,7 @@ const ROLE: Record<string, string> = { office: "Office / back office", sales: "S
 const TASK_ID = /\[([^\]]+)\]\s*$/;
 
 const keyEnteredByHand = (role: string): "accuracy" | "production" | null => {
-  const w = WEIGHTS[role as Exclude<RoleKey, "telecaller">] as Record<string, number | undefined> | undefined;
+  const w = WEIGHTS[role as Exclude<RoleKey, "calling">] as Record<string, number | undefined> | undefined;
   return w?.accuracy != null ? "accuracy" : w?.production != null ? "production" : null;
 };
 
@@ -146,7 +147,7 @@ export const scorecardAppeals: HrmsScreenModule = {
         { l: "Scorecard", v: c ? `${monLabel(c.month)} · ${c.total ?? "—"} / 100` : "" },
         { l: "The part questioned", v: `${label}${k ? ` — scored ${k.score ?? "not scored"}: ${k.evidence || k.source}` : ""}`, der: true },
         { l: "What they say", v: a.body },
-        { l: "Raised", v: fdShort(a.raisedAt.toISOString().slice(0, 10)) },
+        { l: "Raised", v: fdShort(calendarDate(a.raisedAt)) },
         { l: "Answer", v: a.response ?? "" },
         { l: "Corrected to", v: a.correctedScore != null ? String(a.correctedScore) : "" },
         { l: "Answered by", v: a.decidedByName ?? "" },
