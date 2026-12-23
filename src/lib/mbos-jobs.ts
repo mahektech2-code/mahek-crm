@@ -30,7 +30,7 @@ import { recomputeHomeTime } from "@/lib/services/home-time-service";
 import { recomputeSalesPerformance } from "@/lib/services/performance-service";
 import { isLeadDead } from "@/lib/services/lead-dead-service";
 import { notifyEvent } from "./notify-event";
-import { lineManagerFor } from "./services/lead-qualification-service";
+import { managerOf, NO_MANAGER, type ManagerOf } from "./services/notification-recipients";
 import { tombstoneLeadFor } from "./services/lead-tombstone";
 import { collectPushReceipts, prunePushFailures } from "./mbos/push";
 
@@ -260,10 +260,10 @@ export async function escalateOverdueTasks(): Promise<Counted> {
     if (!t.assignedToUserId) continue;
     /* The salesman is told "your manager has been told", so the manager is
        told. A lookup that fails costs the manager's bell, never the job. */
-    let managerId: string | null = null;
+    let manager: ManagerOf = { ids: [], missing: false };
     let assigneeName = "the salesman";
     try {
-      managerId = await lineManagerFor(t.assignedToUserId);
+      manager = await managerOf(t.assignedToUserId);
       const [u] = await db.select({ name: users.name }).from(users).where(eq(users.id, t.assignedToUserId)).limit(1);
       if (u?.name) assigneeName = u.name;
     } catch (err) {
@@ -286,7 +286,15 @@ export async function escalateOverdueTasks(): Promise<Counted> {
           kind: "warn",
           mbosHref: "/tasks",
         },
-        manager: managerId !== t.assignedToUserId ? managerId : null,
+        manager: manager.ids
+          .filter((id) => id !== t.assignedToUserId)
+          .map((userId) => ({
+            userId,
+            title: "Task overdue",
+            body: `${t.title} assigned to ${assigneeName} is past its date.${manager.missing ? ` ${NO_MANAGER}.` : ""}`,
+            kind: "warn" as const,
+            href: "/sales/tasks",
+          })),
       },
     });
   }

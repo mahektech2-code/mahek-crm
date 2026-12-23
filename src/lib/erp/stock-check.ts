@@ -510,8 +510,7 @@ export async function notifyStockFlag(p: {
       select u.id from users u
        where u.active and u.id <> ${p.byId}
          and exists (select 1 from app_access a where a.user_id = u.id and a.app::text = 'erp')
-         and (u.role = 'admin'
-              or exists (select 1 from app_access a where a.user_id = u.id and a.app::text = 'erp' and a.role = 'admin')
+         and (exists (select 1 from app_access a where a.user_id = u.id and a.app::text = 'erp' and a.role = 'admin')
               or exists (select 1 from erp_user_powers w where w.user_id = u.id and w.power = 'stockControl')
               or u.id = (select r.created_by_id from erp_requisitions r where r.id = ${p.requirementId}))`);
     const fmt = (n: number) => String(Math.round(n * 1000) / 1000);

@@ -5,6 +5,7 @@ import { auditLog, mcpAuthCodes, mcpCalls, mcpPreviews } from "@/db/schema";
 import { ADMIN } from "@/lib/admin-routes";
 import { getConfig } from "@/lib/config/store";
 import { notifyEvent } from "@/lib/notify-event";
+import { platformAdminIds } from "@/lib/services/notification-recipients";
 import { today } from "@/lib/recompute";
 import { randomUUID } from "node:crypto";
 import { detectUnusual, type PersonUse } from "./unusual";
@@ -77,7 +78,7 @@ export async function watchConnector(): Promise<{ swept: Awaited<ReturnType<type
   const day = await today();
   const found = detectUnusual(await figures(day));
   if (!found.length) return { swept, flagged: 0 };
-  const admins = (await db.execute<{ id: string }>(sql`select id from users where role = 'admin' and active = true`)) as unknown as Array<{ id: string }>;
+  const admins = await platformAdminIds();
   let flagged = 0;
   for (const u of found) {
     const kind = `mcp-unusual:${day}:${u.kind}:${u.userId}`;
@@ -90,7 +91,7 @@ export async function watchConnector(): Promise<{ swept: Awaited<ReturnType<type
         body: `${u.person} ${u.what}. Look at their requests on the AI connector page; you can block them there.`,
         href: ADMIN.connector,
       },
-      to: { admins: admins.map((a) => a.id) },
+      to: { admins },
     });
     await db.insert(auditLog).values({
       id: `aud_${randomUUID().slice(0, 12)}`,

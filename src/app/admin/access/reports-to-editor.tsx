@@ -87,7 +87,7 @@ export function ReportsToEditor({
     <Card className="mt-5 overflow-hidden shadow-[0_1px_2px_rgba(22,22,22,0.06)]">
       <CardHeader
         title="Reporting line"
-        hint="Who this account reports to. It decides a CRM manager's team, a sales manager's salesmen, and who the handset tells about their day — with nobody set, the handset tells every manager. The HRMS org chart is HR's own answer and is kept separately (see Set elsewhere on the Apps tab)."
+        hint="Who this account reports to. It decides a CRM manager's team, a sales manager's salesmen, and who is told about their field work — with nobody set, their manager on the HRMS org chart is told, and where there is none either, platform admins. The HRMS org chart is HR's own answer and is kept separately (see Set elsewhere on the Apps tab)."
       />
       <div className="grid gap-5 px-5 py-4 md:grid-cols-2">
         <div>

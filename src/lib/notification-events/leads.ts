@@ -114,7 +114,7 @@ export const LEAD_EVENTS = [
     area: "leads",
     label: "Qualified Prospect has no Lead Manager",
     description: "A lead was qualified in the field but nobody could be named to run it.",
-    slots: [{ key: "reportsTo", label: "Who the salesman reports to" }],
+    slots: [{ key: "reportsTo", label: "The salesman's manager (else platform admins)" }],
   },
   {
     key: "leads.prospect.lead_manager_seated",

@@ -149,6 +149,7 @@ import {
 } from "../engines/leave";
 import type { EventKey, SlotOf } from "../notification-events";
 import { notifyEvent } from "../notify-event";
+import { managerOf, NO_MANAGER } from "@/lib/services/notification-recipients";
 import {
   cleanTaskAnswers,
   expandTaskForm,
@@ -1416,7 +1417,7 @@ async function recordWorkAfterMove(principal: MbosPrincipal, item: SyncItem): Pr
 
   const Word = note.what[0].toUpperCase() + note.what.slice(1);
   const body = `${principal.user.name} sent a ${note.what} for ${note.customerName}, made before the shop moved out of his book. It is saved against the shop. Check it.`;
-  const managers = await managerIdsOf(principal.user.id).catch(() => [] as string[]);
+  const managers = await managerOf(principal.user.id).catch(() => ({ ids: [] as string[], missing: false }));
   await notifyEvent("field.work.after_reassignment", {
     message: { title: `${Word} after a reassignment`, body, kind: "info", href: `/crm/customers/${note.customerId}`, mbosHref: "/notifications" },
     to: {
@@ -1428,10 +1429,10 @@ async function recordWorkAfterMove(principal: MbosPrincipal, item: SyncItem): Pr
         href: `/crm/customers/${note.customerId}`,
         mbosHref: "/notifications",
       },
-      manager: managers.map((userId) => ({
+      manager: managers.ids.map((userId) => ({
         userId,
         title: `${Word} after a reassignment`,
-        body,
+        body: managers.missing ? `${body} ${NO_MANAGER}.` : body,
         kind: "info",
         href: "/sales",
         mbosHref: "/notifications",
@@ -10760,27 +10761,11 @@ export async function raiseRejectionTask(
 }
 
 /**
- * Who hears about a salesman's act: the person he reports to, or — where the
- * account names nobody — every active manager and admin.
- */
-async function managerIdsOf(actorId: string): Promise<string[]> {
-  const [actor] = await db.select().from(users).where(eq(users.id, actorId)).limit(1);
-  const targets = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(
-      actor?.reportsToId
-        ? eq(users.id, actor.reportsToId)
-        : and(inArray(users.role, ["manager", "admin"]), eq(users.active, true)),
-    );
-  return targets.map((t) => t.id);
-}
-
-/**
  * The salesman's manager, told — as the event `key`, in its `slot`.
  *
- * `ownBody` is the managers' own wording where it says "you"; `body` is what
- * anybody a rule adds reads.
+ * Reports to, else the org chart, else platform admins with "No manager set"
+ * (`managerOf`). `ownBody` is the manager's own wording where it says "you";
+ * `body` is what anybody a rule adds reads.
  */
 async function notifyManagers<K extends EventKey>(
   key: K,
@@ -10793,10 +10778,12 @@ async function notifyManagers<K extends EventKey>(
 ) {
   /* A manager working from the phone hears it there too. */
   const where = { href, mbosHref: "/notifications" };
-  const ids = await managerIdsOf(actorId);
+  const { ids, missing } = await managerOf(actorId);
+  /* Admins standing in read the onlooker's wording, never the one that says "you". */
+  const theirs = missing ? `${body} ${NO_MANAGER}.` : (ownBody ?? body);
   await notifyEvent(key, {
     message: { title, body, kind: "info", ...where },
-    to: { [slot]: ownBody ? ids.map((userId) => ({ userId, title, body: ownBody, kind: "info", ...where })) : ids } as never,
+    to: { [slot]: ids.map((userId) => ({ userId, title, body: theirs, kind: "info", ...where })) } as never,
     actorId,
   }).catch(() => {});
 }

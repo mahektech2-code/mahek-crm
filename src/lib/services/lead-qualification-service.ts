@@ -144,22 +144,28 @@ export async function qualifyLead(
      * MahekOne itself — which is a different question the account can answer.
      */
     const [salesman] = await db
-      .select({ reportsToId: users.reportsToId, name: users.name })
+      .select({ name: users.name })
       .from(users)
       .where(eq(users.id, salesmanId))
       .limit(1);
-    if (salesman?.reportsToId) {
-      await tell(
-        "leads.prospect.no_lead_manager",
-        "reportsTo",
-        salesman.reportsToId,
-        "A Prospect has no Lead Manager",
+    if (salesman) {
+      const { managerOf, NO_MANAGER } = await import("./notification-recipients");
+      const { ids, missing } = await managerOf(salesmanId);
+      const body =
         fieldRoute.kind === "refuse"
           ? `${salesman.name} qualified ${customerName}, but it cannot be routed to a verifier: ${fieldRoute.message}`
-          : `${salesman.name} qualified ${customerName}, and the org chart names nobody above them. Assign somebody to run it, or it sits.`,
-        "/sales/leads",
-        "/leads",
-      );
+          : `${salesman.name} qualified ${customerName}, and the org chart names nobody above them. Assign somebody to run it, or it sits.`;
+      for (const id of ids) {
+        await tell(
+          "leads.prospect.no_lead_manager",
+          "reportsTo",
+          id,
+          "A Prospect has no Lead Manager",
+          missing ? `${body} ${NO_MANAGER}.` : body,
+          "/sales/leads",
+          "/leads",
+        );
+      }
     }
     return { leadManagerId: null, taskId: null, assigned: false };
   }
