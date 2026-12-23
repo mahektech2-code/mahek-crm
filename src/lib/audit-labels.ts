@@ -847,6 +847,8 @@ const DESCRIBE: Record<string, Describer> = {
   "hrms.attendance.unlockMonth": () => ({ says: ["reopened a month locked for payroll"], changes: false }),
   "hrms.attendance.offDay": () => ({ says: ["decided a day off somebody worked"], changes: false }),
   /* ---- the employee record page */
+  "hrms.salesImport.run": () => ["imported a month of scores and kilometres from the field app"],
+  "hrms.salesImport.verify": () => ["verified a salesman's kilometres for a month"],
   "hrms.bonus.build": () => ["opened a Diwali bonus and listed who it can include"],
   "hrms.bonus.recalculate": () => ["worked a Diwali bonus list out again"],
   "hrms.bonus.select": () => ["selected people for the Diwali bonus"],

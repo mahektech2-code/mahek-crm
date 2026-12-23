@@ -3116,6 +3116,13 @@
       "when": 1797401200000,
       "tag": "0452_hrms_diwali_bonus",
       "breakpoints": true
+    },
+    {
+      "idx": 446,
+      "version": "7",
+      "when": 1797401300000,
+      "tag": "0453_hrms_sales_imports",
+      "breakpoints": true
     }
   ]
 }

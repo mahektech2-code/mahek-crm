@@ -329,6 +329,20 @@ the PRD keeps its ledger lines separate because law, not the company, decides wh
 so it is not built, and a `check (kind = 'diwali')` stops one being filed here by mistake. A
 bonus is paid by its own reference, not through a payroll run yet.
 
+**THE FIELD APP'S SCORE AND KILOMETRES ARE IMPORTED, NEVER RECOMPUTED.** The Salesman App
+already works out a person's final monthly score (`sales_performance`) and the kilometres the
+policy engine pays on (`mbos_travel_legs.chosen_metres`); HRMS reads them (`services/sales-import.ts`,
+Performance → Sales from the field app) and does not do the sums again. Each row of
+`hrms_sales_imports` keeps the id of the row it came from — the performance row, or the expense
+day — so importing again updates what changed and never adds a second line (acceptance 4). The
+legs the field app marks `claim_excluded` are left out: on a meter day the visits are movement,
+and counting them as well would pay the same ride twice. HR verifies a month's kilometres, and
+that verification lapses if the field app later changes the figure, because HR verified THAT
+number. Comparing the stored `detail` JSON must be done in a fixed key order — Postgres hands a
+jsonb back in its own — or every re-import reports a change that is not one. Nothing runs it on a
+schedule yet: HR presses Import, which is safe to repeat. Verified kilometres are not yet fed
+into payroll's reimbursement.
+
 **A bank account and an Aadhaar number are shown as four digits.** Enough to
 recognise the account against a passbook, useless to whoever photographs the
 screen. A leak of this kind is never a breach, it is an ordinary query that

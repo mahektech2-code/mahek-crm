@@ -195,6 +195,9 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "bonusAwards.actions.override": "HR sets a person's attendance factor, with the reason it is not what attendance gave",
   "bonusAwards.bulk.select": "Management selects several people for the Diwali bonus at once",
   "bonusAwards.bulk.unselect": "Management takes several people off the Diwali bonus list at once",
+  /* Sales from the field app (Dec 2026): the Salesman App's own figures, imported and never recomputed. */
+  "salesImports.actions.verify": "HR verifies a salesman's month of kilometres imported from the field app (never their own)",
+  "salesImports.tools.import": "HR imports a month's final scores and kilometres from the field app; running it again adds nothing twice",
   "statutory.actions.reject": "The Owner rejects a reviewed change with the reason; it never applies",
 };
 

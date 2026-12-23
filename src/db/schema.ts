@@ -22185,6 +22185,46 @@ export const hrmsBonusAwards = pgTable(
 export type HrmsBonusAward = typeof hrmsBonusAwards.$inferSelect;
 
 /**
+ * WHAT THE FIELD APP ALREADY WORKED OUT, imported (HRMS PRD §7, §8.3, AC4): a
+ * salesman's final monthly score and the kilometres he rode. The field app is
+ * the authority and HRMS does not recompute either, so a row keeps the id of
+ * the row it came from — importing again updates it and never adds a second —
+ * and says when HR verified it. A kilometre figure HR verified lapses if the
+ * field app later changes it.
+ */
+export const hrmsSalesImports = pgTable(
+  "hrms_sales_imports",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** score · km. */
+    kind: text("kind").notNull(),
+    month: text("month").notNull(),
+    /** Where it came from — `mbos` today — and the id of the row there. */
+    source: text("source").notNull().default("mbos"),
+    sourceId: text("source_id").notNull(),
+    /** The final score out of 100, or the kilometres. */
+    value: numeric("value", { precision: 12, scale: 2, mode: "number" }).notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+    importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+    verifiedById: text("verified_by_id"),
+    verifiedByName: text("verified_by_name"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    /** What the figure was when HR verified it. */
+    verifiedValue: numeric("verified_value", { precision: 12, scale: 2, mode: "number" }),
+  },
+  (t) => [
+    uniqueIndex("hrms_sales_imports_source_key").on(t.source, t.kind, t.sourceId),
+    index("hrms_sales_imports_emp_idx").on(t.employeeId, t.month),
+    check("hrms_sales_imports_kind", sql`${t.kind} in ('score','km')`),
+  ],
+);
+export type HrmsSalesImport = typeof hrmsSalesImports.$inferSelect;
+
+/**
  * A VERSION OF THE STATUTORY RATES (HRMS PRD §8, §15): PF, ESIC, PT and the
  * February divisor, changed by Admin draft → HR review → Owner approval and
  * effective from the first of a month. A month is worked on the latest

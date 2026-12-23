@@ -231,6 +231,8 @@ export const HRMS_GROUPS: HrmsGroup[] = [
       s("kpi", "performance", "Performance", "chart", "", {
         views: [
           t("staffPerf", "Monthly score", "Each month’s working hours and punctuality."),
+          /* The Salesman App's own final score and kilometres, imported and never recomputed (`services/sales-import.ts`). */
+          t("salesImports", "Sales from the field app", "Each salesman's final score and kilometres as the Salesman App worked them out. HR imports and verifies; nothing is recalculated here.", "list", hr("hr", "perfAdmin")),
           t("eom", "Employee of the month", "Everyone at the Employee of the Month mark or above."),
           t("points", "Period review", "Points for any period, with the review questions and a PDF report.", "list", hr("perfAdmin")),
         ],
