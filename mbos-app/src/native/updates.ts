@@ -1,5 +1,6 @@
 import * as Updates from 'expo-updates';
 import { reloadIsSafe } from './reload-guard';
+import { closeForRestart } from '../db';
 import * as Application from 'expo-application';
 
 /**
@@ -78,6 +79,7 @@ export async function fetchUpdateInBackground(): Promise<'none' | 'ready' | 'app
        makes that true rather than assumed: an open camera or sheet, or any
        screen past Home, holds it off. See `reload-guard.ts`. */
     if (Date.now() - LOADED_AT <= APPLY_WINDOW_MS && reloadIsSafe()) {
+      await closeForRestart();
       await Updates.reloadAsync();
       return 'applied';
     }
@@ -161,6 +163,7 @@ export function canRestart(): boolean {
 export async function restartApp(): Promise<boolean> {
   if (!canRestart()) return false;
   try {
+    await closeForRestart();
     await Updates.reloadAsync();
     return true;
   } catch {

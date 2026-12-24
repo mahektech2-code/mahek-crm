@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { heldAnswer, heldDependency, retryKind, shouldHoldRetry, splitBatch } from "./hold-rules";
+import { heldAnswer, heldDependency, plainHeldMessage, saveFailureCause, saveFailureMessage, retryKind, shouldHoldRetry, splitBatch } from "./hold-rules";
 import type { SyncItem } from "./types";
 
 const item = (entityId: string, dependsOn: string[] = []): SyncItem => ({
@@ -81,4 +81,35 @@ test("only dependency_missing is a missing parent; every other retry is the serv
   /* Older servers spelt a thrown save `validation`. */
   assert.equal(retryKind("validation"), "server_error");
   assert.equal(retryKind(undefined), "server_error");
+});
+
+/* ═══════════════════════════════════════════ what a person reads */
+
+const thrown = (cause: Record<string, unknown>) =>
+  Object.assign(new Error('Failed query: insert into "mbos_travel_legs" ("id") values ($1) params: mbos_leg_1,Prajapathi Hardware Store'), {
+    cause: Object.assign(new Error("duplicate key value"), cause),
+  });
+
+test("a save that threw never shows the statement or its values", () => {
+  const dup = thrown({ code: "23505", constraint_name: "mbos_travel_legs_one_open_per_user" });
+  assert.equal(
+    saveFailureMessage(dup),
+    "The server could not save this yet (mbos_travel_legs_one_open_per_user). It will be tried again.",
+  );
+  assert.doesNotMatch(saveFailureCause(dup), /insert into|Prajapathi/);
+  assert.match(
+    saveFailureMessage(thrown({ code: "23503", constraint_name: "mbos_travel_legs_odometer_end_photo_id_attachments_id_fk" })),
+    /photograph has not reached the office/,
+  );
+  assert.equal(saveFailureMessage(new Error("Failed query: select 1")), "The server could not save this yet. It will be tried again.");
+});
+
+test("a sentence stored with the statement in it is read without it", () => {
+  const stored =
+    "The server failed to save this 4 times in a row, so it was taken off the phone and kept here. Last error: The server could not save this yet: Failed query: insert into \"x\" values ($1)\nparams: mbos_leg_1,A shop. It will be tried again.";
+  assert.equal(
+    plainHeldMessage(stored),
+    "The server failed to save this 4 times in a row, so it was taken off the phone and kept here. Last error: The server could not save this yet. It will be tried again.",
+  );
+  assert.equal(plainHeldMessage("Kolkata is outside your area."), "Kolkata is outside your area.");
 });

@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, customers, mbosHeldItems, mbosSyncFailures, mbosSyncReceipts, users } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
@@ -10,6 +10,9 @@ import {
   heldBehindMessage,
   heldDependency,
   heldRetryMessage,
+  plainHeldMessage,
+  RETRIED_HELD_CODES,
+  RETRIED_HELD_ENTITIES,
   retryKind,
   shouldHoldRetry,
   splitBatch,
@@ -289,7 +292,69 @@ export async function heldFromHandsets(salesmanIds: string[] | null): Promise<He
     )
     .orderBy(asc(mbosHeldItems.heldAt))
     .limit(500);
-  return rows.map(({ item, ...r }) => ({ ...r, summary: summarise(item as unknown as SyncItem) }));
+  return rows.map(({ item, ...r }) => ({
+    ...r,
+    message: plainHeldMessage(r.message),
+    summary: summarise(item as unknown as SyncItem),
+  }));
+}
+
+/** How many are held in all — the list above stops at five hundred. */
+export async function countHeld(salesmanIds: string[] | null): Promise<number> {
+  if (salesmanIds && !salesmanIds.length) return 0;
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(mbosHeldItems)
+    .where(and(eq(mbosHeldItems.status, "held"), salesmanIds ? inArray(mbosHeldItems.userId, salesmanIds) : undefined));
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * WHAT THE SERVER FAILED TO SAVE IS TRIED AGAIN BY THE SERVER, every hour.
+ *
+ * A record held because a save threw waits on nobody in the office: there is
+ * nothing for them to correct, and pressing Apply once per record is not an
+ * answer to eighteen hundred. A photograph that arrived after its record, or a
+ * fault since fixed, clears here. See `RETRIED_HELD_ENTITIES` for what is
+ * deliberately left to a person.
+ *
+ * A held departure whose journey has since arrived CLOSED is finished without
+ * being run: the closing record carried the whole journey.
+ */
+export async function retryServerHeld(limit = 200): Promise<{ landed: number; applied: number; stillHeld: number }> {
+  const done = await db.execute<{ id: string }>(sql`
+    update mbos_held_items h
+       set status = 'applied', resolved_at = now(),
+           resolution_note = 'The journey had already arrived, closed.'
+      from mbos_travel_legs l
+     where h.status = 'held' and h.entity_type = 'travel_leg' and h.op = 'create'
+       and h.code = 'server_error' and h.item->'payload'->>'endedAt' is null
+       and l.id = h.entity_id and l.user_id = h.user_id and l.ended_at is not null
+    returning h.id
+  `);
+
+  const rows = await db
+    .select({ id: mbosHeldItems.id })
+    .from(mbosHeldItems)
+    .where(
+      and(
+        eq(mbosHeldItems.status, "held"),
+        isNull(mbosHeldItems.heldBehind),
+        inArray(mbosHeldItems.code, [...RETRIED_HELD_CODES]),
+        inArray(mbosHeldItems.entityType, [...RETRIED_HELD_ENTITIES]),
+      ),
+    )
+    /* The least recently tried first, so a few that never land cannot keep the rest waiting. */
+    .orderBy(asc(mbosHeldItems.lastTriedAt), asc(mbosHeldItems.heldAt))
+    .limit(limit);
+  let applied = 0;
+  let stillHeld = 0;
+  for (const r of rows) {
+    const outcome = await applyHeld(r.id, null).catch(() => ({ applied: 0, stillHeld: "failed" }));
+    applied += outcome.applied;
+    if (outcome.stillHeld) stillHeld++;
+  }
+  return { landed: done.length, applied, stillHeld };
 }
 
 export type HeldOutcome = { applied: number; stillHeld: string | null };
@@ -297,9 +362,9 @@ export type HeldOutcome = { applied: number; stillHeld: string | null };
 /**
  * Sends a held record through the rules again, as the salesman, now that the
  * office has corrected what it tripped on — and, once it lands, everything
- * held behind it, in the order it was held.
+ * held behind it, in the order it was held. No actor is the hourly pass.
  */
-export async function applyHeld(heldId: string, actorId: string): Promise<HeldOutcome> {
+export async function applyHeld(heldId: string, actorId: string | null): Promise<HeldOutcome> {
   const [row] = await db.select().from(mbosHeldItems).where(eq(mbosHeldItems.id, heldId)).limit(1);
   if (!row || row.status !== "held") return { applied: 0, stillHeld: "That record is no longer held." };
   if (row.heldBehind && (await heldEntityIds([row.heldBehind])).size) {
@@ -377,14 +442,14 @@ export async function discardHeld(heldId: string, actorId: string, note: string)
   return gone;
 }
 
-async function resolve(id: string, status: "applied" | "discarded", actorId: string, note: string | null) {
+async function resolve(id: string, status: "applied" | "discarded", actorId: string | null, note: string | null) {
   await db
     .update(mbosHeldItems)
     .set({ status, resolvedAt: new Date(), resolvedById: actorId, resolutionNote: note })
     .where(eq(mbosHeldItems.id, id));
 }
 
-async function audit(actorId: string, action: string, row: typeof mbosHeldItems.$inferSelect, note?: string) {
+async function audit(actorId: string | null, action: string, row: typeof mbosHeldItems.$inferSelect, note?: string) {
   await db.insert(auditLog).values({
     id: gen("aud"),
     actorId,

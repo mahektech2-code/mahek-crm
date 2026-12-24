@@ -250,6 +250,8 @@ export type JobName =
   | "wa-reply-media"
   | "mbos-nightly"
   | "mbos-hourly"
+  /** Handset records the server itself failed to save, tried again — hourly. */
+  | "mbos-held-retry"
   /** Relearn the office's shorthand from logged calls, for the call assistant. */
   | "call-intel-train"
   /** Run the call assistant over logged calls and report how often it agrees. */
@@ -1087,6 +1089,16 @@ async function orderHoldsStep() {
   return { recordsAffected: h.newlyHeld + h.released, detail: `${h.held} held · ${h.newlyHeld} newly held · ${h.released} released` };
 }
 
+/** Handset records the server itself failed to save, tried again — see `retryServerHeld`. */
+async function heldRetryStep() {
+  const { retryServerHeld } = await import("./services/mbos-held-service");
+  const r = await retryServerHeld();
+  return {
+    recordsAffected: r.landed + r.applied,
+    detail: `${r.applied} saved · ${r.landed} had already arrived · ${r.stillHeld} still held`,
+  };
+}
+
 export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   const results: JobResult[] = [];
 
@@ -1114,6 +1126,12 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   results.push(await run("order-tracking-sync", orderTrackingSyncStep, triggeredById));
 
   results.push(await run("mbos-hourly", mbosHourly, triggeredById));
+  /* Guarded: a phone record that still will not save must never cost the hourly the steps after it. */
+  try {
+    results.push(await run("mbos-held-retry", heldRetryStep, triggeredById));
+  } catch (e) {
+    console.error("Hourly: retrying held handset records failed:", e instanceof Error ? e.message : e);
+  }
 
   // Feedback whose fix is merged and now in the serving build closes itself.
   results.push(await run("feedback-fixes", feedbackFixesStep, triggeredById));
@@ -1679,6 +1697,8 @@ export async function runJob(
       ];
     case "mbos-nightly":
       return [await run("mbos-nightly", mbosNightly, triggeredById)];
+    case "mbos-held-retry":
+      return [await run("mbos-held-retry", heldRetryStep, triggeredById)];
     case "mbos-hourly":
       return [await run("mbos-hourly", mbosHourly, triggeredById)];
     case "sheet-append":

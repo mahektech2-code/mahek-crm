@@ -2,8 +2,9 @@ import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
 import { followAliases } from "@/lib/services/customer-alias-service";
+import { saveFailureCause, saveFailureMessage } from "@/lib/mbos/hold-rules";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { holidayAppliesSql } from "@/lib/holiday-sql";
 import { z } from "zod";
 import { db } from "@/db";
@@ -513,7 +514,7 @@ export async function ingestSyncBatch(
 
     /* A phone synced before a customer merge still names the losing id. The
        handlers see the survivor; the receipt and the queue keep what was sent. */
-    const live = await followAliases(item);
+    const live = await followExpenseDay(principal.user.id, await followAliases(item));
 
     /* 2 — dependencies. Named but absent is `retry`, not `accepted`. */
     const missing = await missingDependencies(live, acceptedHere, refusedHere);
@@ -551,13 +552,12 @@ export async function ingestSyncBatch(
       // the salesman their order was refused; a database that hiccuped has not
       // refused anything, and saying so would send them back to a shop for no
       // reason.
+      console.error(`MBOS sync: ${item.entityType} ${item.entityId} (${item.op}) could not be saved:`, saveFailureCause(e));
       results.push({
         queueId: item.queueId,
         status: "retry",
         code: "server_error",
-        message: `The server could not save this yet: ${
-          e instanceof Error ? e.message : "unknown error"
-        }. It will be tried again.`,
+        message: saveFailureMessage(e),
       });
       continue;
     }
@@ -854,6 +854,43 @@ const DEPENDENCY_TABLES: Record<string, string> = {
 function entityOfClientId(id: string): string | null {
   const match = /^mbos_([a-z_]+)_/.exec(id);
   return match ? match[1] : null;
+}
+
+/**
+ * THE PHONE'S ID FOR A DAY, READ AS THE ONE THE OFFICE KEPT.
+ *
+ * `handleExpenseDay` is idempotent on (person, day), so a day the office
+ * already has is accepted under the OFFICE's id and the phone's own id is in
+ * no table. Everything the phone then files under that day still names its
+ * own id: an expense waited for a parent that would never come, and a journey
+ * broke the foreign key. The accepted receipt is where the two ids meet.
+ */
+async function followExpenseDay(userId: string, item: SyncItem): Promise<SyncItem> {
+  const named = (item.payload as Record<string, unknown> | null)?.expenseDayId;
+  const ids = [
+    ...new Set([...(item.dependsOn ?? []), ...(typeof named === "string" ? [named] : [])].filter((d) => d.startsWith("mbos_expday_"))),
+  ];
+  if (!ids.length) return item;
+  const moved = new Map<string, string>();
+  for (const id of ids) {
+    const [row] = await db.execute<{ kept: string }>(sql`
+      select d.id as kept
+        from mbos_sync_receipts r
+        join mbos_expense_days d on d.id = r.result_json->>'serverId' and d.user_id = r.user_id
+       where r.entity_id = ${id} and r.entity_type = 'expense_day' and r.user_id = ${userId}
+         and r.result_json->>'status' = 'accepted'
+         and not exists (select 1 from mbos_expense_days o where o.id = ${id})
+       limit 1
+    `);
+    if (row) moved.set(id, row.kept);
+  }
+  if (!moved.size) return item;
+  return {
+    ...item,
+    dependsOn: item.dependsOn?.map((d) => moved.get(d) ?? d),
+    payload:
+      typeof named === "string" && moved.has(named) ? { ...item.payload, expenseDayId: moved.get(named) } : item.payload,
+  };
 }
 
 async function missingDependencies(
@@ -8415,10 +8452,18 @@ async function handleTravelLeg(principal: MbosPrincipal, item: SyncItem): Promis
       claimExcluded: mbosTravelLegs.claimExcluded,
       claimExcludedReason: mbosTravelLegs.claimExcludedReason,
       manualReason: mbosTravelLegs.manualReason,
+      endedAt: mbosTravelLegs.endedAt,
     })
     .from(mbosTravelLegs)
     .where(and(eq(mbosTravelLegs.id, item.entityId), eq(mbosTravelLegs.userId, principal.user.id)))
     .limit(1);
+  /* A DEPARTURE THAT ARRIVES AFTER ITS OWN ARRIVAL CHANGES NOTHING. The phone
+     sends the whole journey again when it closes, so the closed row already
+     holds everything the departure said — and writing it now would blank the
+     arrival and open the journey again. */
+  if (priorLeg?.endedAt && p.endedAt == null) {
+    return { kind: "accepted", value: { serverId: item.entityId } };
+  }
   const wantExcluded = p.claimExcluded ?? priorLeg?.claimExcluded ?? false;
   const wantExcludedReason = p.claimExcludedReason ?? priorLeg?.claimExcludedReason ?? null;
   const excludedVisit = p.origin === "visit" && wantExcluded === true;
@@ -8499,17 +8544,65 @@ async function handleTravelLeg(principal: MbosPrincipal, item: SyncItem): Promis
     updatedById: principal.user.id,
   };
 
-  await db
-    .insert(mbosTravelLegs)
-    .values({
-      id: item.entityId,
-      userId: principal.user.id,
-      clientCreatedAt: new Date(item.clientCreatedAt),
-      createdById: principal.user.id,
-      deviceId: principal.deviceId,
-      ...values,
-    })
-    .onConflictDoUpdate({ target: mbosTravelLegs.id, set: values });
+  /*
+   * ONE JOURNEY NEVER CLOSED MUST NOT REFUSE EVERY JOURNEY AFTER IT.
+   *
+   * The database allows one open journey and one open session per person. A
+   * phone whose close never arrived left one open here in October, and every
+   * departure for the next two months broke the index: 1,800 records from
+   * five salesmen were held for the office over five old rows. He cannot be
+   * on two journeys, so the later departure ends the earlier one, exactly as
+   * the phone does (`closeAbandoned`): at its own reading and its own start,
+   * so it measures nothing and claims nothing. Whichever of the two ARRIVES
+   * first, it is the one that STARTED first that is closed. If the phone's
+   * own close turns up later, it overwrites this.
+   */
+  await db.transaction(async (tx) => {
+    let stored = values;
+    if (values.endedAt == null) {
+      const sameKind =
+        values.origin === "session" ? eq(mbosTravelLegs.origin, "session") : ne(mbosTravelLegs.origin, "session");
+      const others = and(eq(mbosTravelLegs.userId, principal.user.id), ne(mbosTravelLegs.id, item.entityId), sameKind);
+      const startedIso = (values.startedAt ?? new Date(item.clientCreatedAt)).toISOString();
+      const [later] = await tx
+        .select({ id: mbosTravelLegs.id })
+        .from(mbosTravelLegs)
+        /* The same origin only: a journey typed into the day log is not him setting off again. */
+        .where(and(others, eq(mbosTravelLegs.origin, values.origin), sql`${mbosTravelLegs.startedAt} > ${startedIso}::timestamptz`))
+        .limit(1);
+      if (later) {
+        stored = {
+          ...values,
+          startedAt: new Date(startedIso),
+          endedAt: new Date(startedIso),
+          odometerEndKm: values.odometerStartKm,
+          note: values.note ? `${values.note} · ${LEG_NEVER_CLOSED}` : LEG_NEVER_CLOSED,
+        };
+      } else {
+        await tx
+          .update(mbosTravelLegs)
+          .set({
+            endedAt: sql`coalesce(${mbosTravelLegs.startedAt}, ${mbosTravelLegs.serverCreatedAt})`,
+            odometerEndKm: sql`${mbosTravelLegs.odometerStartKm}`,
+            note: sql`concat_ws(' · ', ${mbosTravelLegs.note}, ${LEG_NEVER_CLOSED}::text)`,
+            updatedAt: new Date(),
+            updatedById: principal.user.id,
+          })
+          .where(and(others, isNull(mbosTravelLegs.endedAt)));
+      }
+    }
+    await tx
+      .insert(mbosTravelLegs)
+      .values({
+        id: item.entityId,
+        userId: principal.user.id,
+        clientCreatedAt: new Date(item.clientCreatedAt),
+        createdById: principal.user.id,
+        deviceId: principal.deviceId,
+        ...stored,
+      })
+      .onConflictDoUpdate({ target: mbosTravelLegs.id, set: stored });
+  });
 
   /* The meter and the ticket, filed under the leg they evidence — the camera
      may have closed before the leg reached the office. */
@@ -8519,6 +8612,9 @@ async function handleTravelLeg(principal: MbosPrincipal, item: SyncItem): Promis
 
   return { kind: "accepted", value: { serverId: item.entityId } };
 }
+
+/** Said on a journey the server closed because the next one had begun. */
+const LEG_NEVER_CLOSED = "Closed by MahekOne: the next journey had begun and no arrival was saved.";
 
 const submitSchema = z.object({
   day: z.string(),
