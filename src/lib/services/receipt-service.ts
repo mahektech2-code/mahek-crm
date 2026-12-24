@@ -157,6 +157,8 @@ export const receiptSchema = z.object({
   selectedBillIds: z.array(z.string()).default([]),
   /** Paise against each bill id, for a custom split. */
   custom: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  /** `auto` only: spread over these bills and no others. Empty with it given: all on account. */
+  onlyBillIds: z.array(z.string()).optional(),
   source: z
     .enum(["accounts", "collections_call", "bills_screen", "sheet_import"])
     .default("accounts"),
@@ -296,7 +298,8 @@ export async function recordReceipt(
    *
    * What is claimed is still carried on the row, and every screen shows it.
    */
-  const allocatable: AllocatableBill[] = open.map((b) => ({
+  const among = input.onlyBillIds && input.allocation === "auto" ? new Set(input.onlyBillIds) : null;
+  const allocatable: AllocatableBill[] = open.filter((b) => !among || among.has(b.id)).map((b) => ({
     id: b.id,
     billNo: b.billNo,
     billDate: b.billDate,
@@ -1498,6 +1501,8 @@ export type ReceiptForEdit = {
   reference: string | null;
   instrumentDate: string | null;
   note: string | null;
+  /** How much of it is not against any bill, paise. */
+  onAccount: number;
   correct: { modes: string[]; datedModes: string[]; today: string };
 };
 
@@ -1518,6 +1523,7 @@ export async function receiptForEdit(receiptId: string): Promise<Result<ReceiptF
   if (!accounts && !(r.receipt.reportedById === ctx.user.id && r.receipt.status === "reported")) {
     return err("Only Accounts, or the person who recorded it while it waits, can edit this payment.", "not_permitted");
   }
+  const [loose] = await db.select({ paise: sql<string>`coalesce(sum(${payments.amount}), 0)` }).from(payments).where(and(eq(payments.receiptId, receiptId), isNull(payments.billId)));
   const config = await getConfig();
   return ok({
     receiptId,
@@ -1529,6 +1535,7 @@ export async function receiptForEdit(receiptId: string): Promise<Result<ReceiptF
     mode: r.receipt.mode,
     reference: r.receipt.reference,
     instrumentDate: (r.receipt.instrumentDate as string | null) ?? null,
+    onAccount: Number(loose?.paise ?? 0),
     note: r.receipt.note,
     correct: { modes: config["payments.modes"], datedModes: config["payments.datedModes"], today: await today() },
   });

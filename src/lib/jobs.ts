@@ -176,6 +176,8 @@ export type JobName =
   | "website-review-expiry"
   /** Expense approvals still waiting past `expenses.approvalReminderHours`: whoever can approve is reminded, again each interval. Hourly. */
   | "expense-approval-reminders"
+  /** Accounts told once a month about each regular bill that is late or higher than usual. Hourly. */
+  | "regular-bills"
   /** Phones still holding unsent records: a silent push to wake the quiet ones, and the salesman and his manager told past the alert hours. Half-hourly, from the cycle. */
   | "mbos-outbox-watch"
   | "accounts-sla"
@@ -931,6 +933,15 @@ async function expenseApprovalRemindersStep() {
   return { recordsAffected: n, detail: n ? `${n} waiting approval${n === 1 ? "" : "s"} reminded` : "nothing due a reminder" };
 }
 
+async function regularBillsStep() {
+  const { istNow } = await import("./whatsapp-rules");
+  /* Tally has the day's payments by the morning, and nobody is told at midnight. */
+  if (istNow(new Date()).hour < 10) return { recordsAffected: 0, detail: "waits until 10 in the morning" };
+  const { tellRegularBills } = await import("./services/regular-bills-service");
+  const n = await tellRegularBills();
+  return { recordsAffected: n, detail: n ? `Accounts told about ${n} regular bill${n === 1 ? "" : "s"}` : "no regular bill to tell about" };
+}
+
 async function websiteReviewExpiryStep() {
   const { sweepExpiredApprovals } = await import("./website-cms/review-service");
   const expired = await sweepExpiredApprovals();
@@ -1117,6 +1128,12 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
   // Website review: approvals past their seven days.
   results.push(await run("website-review-expiry", websiteReviewExpiryStep, triggeredById));
   results.push(await run("expense-approval-reminders", expenseApprovalRemindersStep, triggeredById));
+  /* Guarded: reading Tally's copy must never cost the hourly the steps after it. */
+  try {
+    results.push(await run("regular-bills", regularBillsStep, triggeredById));
+  } catch (e) {
+    console.error("Hourly: regular bills failed:", e instanceof Error ? e.message : e);
+  }
   results.push(await run("accounts-sla", accountsSlaStep, triggeredById));
   results.push(await run("price-lists-supersede", priceListsSupersedeStep, triggeredById));
 
@@ -1688,6 +1705,8 @@ export async function runJob(
       return [await run("erp-alerts", erpAlertsStep, triggeredById)];
     case "website-review-expiry":
       return [await run("website-review-expiry", websiteReviewExpiryStep, triggeredById)];
+    case "regular-bills":
+      return [await run("regular-bills", regularBillsStep, triggeredById)];
     case "expense-approval-reminders":
       return [await run("expense-approval-reminders", expenseApprovalRemindersStep, triggeredById)];
     case "accounts-sla":

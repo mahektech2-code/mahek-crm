@@ -14,11 +14,12 @@ import type { ExpenseDetail, ExpenseFilter, ExpenseFormKit, ExpenseRow } from "@
 import type { Settlement } from "@/lib/engines/expense-matching";
 import type { AssignmentView, ExpenseMatching, PaymentFilter, paymentsToMatch, expensesForPayment } from "@/lib/services/expense-matching-service";
 import { ExpenseForm } from "./expense-form";
+import { RegularBills, type RegularData } from "./regular-bills";
 import { AskedOfUs, PaymentsPanel, PaymentsToMatch } from "./matching-parts";
 import { ApprovalHistory, ApprovalsInbox, DepartmentLimits, LimitsDesk } from "./limits-parts";
 import type { ApprovalView, LimitLine } from "@/lib/services/expense-limits-service";
 
-type Tab = "mine" | "team" | "all" | "payments" | "categories" | "limits";
+type Tab = "mine" | "team" | "all" | "payments" | "regular" | "categories" | "limits";
 type Shown = { label: string; tone: "neutral" | "warn" | "danger" | "muted" | "success" };
 type Row = ExpenseRow & { settlement: Settlement; shown: Shown; approval: string | null };
 type Rule = SubcategoryRule & { active: boolean };
@@ -64,6 +65,9 @@ export function ExpensesScreen(props: {
     pay: Awaited<ReturnType<typeof expensesForPayment>>;
     payKey: string | null;
   } | null;
+  /** Ledgers that are regular bills, for the badge on Payments to match. */
+  regularKeys: string[];
+  regular: RegularData | null;
   assignments: AssignmentView[];
   mineOpen: ExpenseRow[];
   totals: ExpenseTotals;
@@ -81,7 +85,8 @@ export function ExpensesScreen(props: {
   const { base, tab, filter, rows, totals, kit, detail, viewerId } = props;
   const router = useRouter();
   const [form, setForm] = React.useState<"new" | ExpenseDetail | AssignmentView | null>(null);
-  const desk = tab === "all" || tab === "payments" || tab === "categories" || tab === "limits";
+  const [adding, setAdding] = React.useState(false);
+  const desk = tab === "all" || tab === "payments" || tab === "regular" || tab === "categories" || tab === "limits";
 
   const link = (over: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -94,6 +99,7 @@ export function ExpensesScreen(props: {
       ? ([
           [base, "Expenses", "all"],
           [`${base}?tab=payments`, "Payments to match", "payments"],
+          [`${base}?tab=regular`, "Regular bills", "regular"],
           [`${base}?tab=limits`, "Limits", "limits"],
           [`${base}?tab=categories`, "Categories", "categories"],
         ] as Array<[string, string, Tab]>)
@@ -106,7 +112,11 @@ export function ExpensesScreen(props: {
     <div className="w-full min-w-0 px-6 pt-5 pb-12">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[22px] font-bold text-heading">{desk ? "Expenses" : "My expenses"}</h1>
-        {tab !== "categories" && tab !== "payments" && tab !== "limits" ? (
+        {tab === "regular" ? (
+          <Button variant="primary" disabled={!props.mayReturn} title={props.mayReturn ? undefined : "Only someone who records payments in Accounts can do this."} onClick={() => setAdding(true)}>
+            Add a regular bill
+          </Button>
+        ) : tab !== "categories" && tab !== "payments" && tab !== "limits" ? (
           <Button variant="primary" onClick={() => setForm("new")}>
             Add expense
           </Button>
@@ -127,6 +137,8 @@ export function ExpensesScreen(props: {
         <Categories rules={props.rules ?? []} may={props.maySetUp} />
       ) : tab === "limits" && props.limits ? (
         <LimitsDesk base={base} month={props.limits.month} lines={props.limits.lines} kit={props.limits.kit} may={props.maySetUp} />
+      ) : tab === "regular" && props.regular ? (
+        <RegularBills data={props.regular} may={props.mayReturn} adding={adding} closeAdd={() => setAdding(false)} />
       ) : tab === "payments" && props.payments ? (
         <PaymentsToMatch
           base={base}
@@ -136,6 +148,7 @@ export function ExpensesScreen(props: {
           payKey={props.payments.payKey}
           departments={kit.departments}
           rules={kit.rules}
+          regular={props.regularKeys}
           mayMatch={props.maySetUp}
           mayAssign={props.mayReturn}
         />

@@ -1333,6 +1333,48 @@ export const SETTINGS = [
     default: "",
   },
   {
+    key: "expenses.regularBillCategories",
+    type: "text",
+    category: "payments",
+    label: "Regular bills: categories to look in",
+    description:
+      "Accounts → Expenses → Regular bills finds ledgers of these categories that Tally shows paid every month. Category or subcategory codes, separated by commas. Any other ledger can be added on the screen.",
+    default: "EXP-01, EXP-02, EXP-09, EXP-07-01, EXP-22-03",
+  },
+  {
+    key: "expenses.regularBillMaxPerMonth",
+    type: "integer",
+    category: "payments",
+    label: "Regular bills: most payments in a month",
+    description:
+      "A ledger paid more often than this in any month is ordinary spending, not a regular bill.",
+    default: 4,
+    min: 1,
+    max: 31,
+  },
+  {
+    key: "expenses.regularBillHigherPercent",
+    type: "integer",
+    category: "payments",
+    label: "Regular bills: higher than usual by (percent)",
+    description:
+      "Accounts are told when a regular bill comes to this much more than its usual amount. A bill whose last months differ by more than this has no usual amount.",
+    default: 25,
+    min: 1,
+    max: 1000,
+  },
+  {
+    key: "expenses.regularBillGraceDays",
+    type: "integer",
+    category: "payments",
+    label: "Regular bills: days of grace",
+    description:
+      "A regular bill is late this many days after the day it is usually paid by.",
+    default: 2,
+    min: 0,
+    max: 28,
+  },
+  {
     key: "expenses.managerApprovalCapPaise",
     type: "integer",
     category: "payments",
@@ -1382,6 +1424,70 @@ export const SETTINGS = [
     default: 100,
     min: 0,
     max: 100000,
+  },
+  {
+    key: "tally.receiptsFrom",
+    type: "text",
+    category: "payments",
+    label: "Compare Tally's receipts from this date",
+    description:
+      "Accounts → Tally → Receipts starts here (YYYY-MM-DD). Payments before October 2026 came from the sheet, which kept them another way.",
+    default: "2026-10-01",
+  },
+  {
+    key: "tally.receiptTolerancePaise",
+    type: "integer",
+    category: "payments",
+    label: "Receipts this close are the same amount (paise)",
+    description:
+      "Tally's receipts are often in whole rupees and MahekOne's keep the paise. A receipt that differs by this much or less is the same amount. 500 is five rupees.",
+    default: 500,
+    min: 0,
+    max: 100000,
+  },
+  {
+    key: "tally.receiptSameDays",
+    type: "integer",
+    category: "payments",
+    label: "Days apart the same receipt may be",
+    description:
+      "A Tally receipt and a payment here of the same amount are the same money when their dates are this many days apart or fewer.",
+    default: 7,
+    min: 0,
+    max: 60,
+  },
+  {
+    key: "tally.receiptNearDays",
+    type: "integer",
+    category: "payments",
+    label: "Days apart a different amount may be",
+    description:
+      "A payment here of another amount is read as the same money, with its amount wrong, only when it is this many days or fewer from Tally's receipt. Also how close a receipt must be before Record a payment points at it.",
+    default: 3,
+    min: 0,
+    max: 30,
+  },
+  {
+    key: "tally.cashWarnPaise",
+    type: "integer",
+    category: "payments",
+    label: "Cash box to be counted above (paise)",
+    description:
+      "Cash flow → Position asks for a cash box to be counted when Tally says it holds more than this and more than any other box. In paise: 50,000,000 is ₹5 lakh.",
+    default: 50000000,
+    min: 0,
+    max: 100000000000,
+  },
+  {
+    key: "tally.bankCheckDays",
+    type: "integer",
+    category: "payments",
+    label: "Bank not checked for (days)",
+    description:
+      "Cash flow → Position says so when a bank account was reconciled in Tally before but not within this many days.",
+    default: 45,
+    min: 1,
+    max: 3650,
   },
   {
     key: "tally.expectedByHour",
@@ -9123,11 +9229,21 @@ export type Config = {
   "expenses.adjustCapPaise": number;
   "expenses.matchWindowDays": number;
   "expenses.matchFrom": string;
+  "expenses.regularBillCategories": string;
+  "expenses.regularBillMaxPerMonth": number;
+  "expenses.regularBillHigherPercent": number;
+  "expenses.regularBillGraceDays": number;
   "expenses.managerApprovalCapPaise": number;
   "expenses.approvalReminderHours": number;
   "tally.timeoutSeconds": number;
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;
+  "tally.receiptsFrom": string;
+  "tally.receiptTolerancePaise": number;
+  "tally.receiptSameDays": number;
+  "tally.receiptNearDays": number;
+  "tally.cashWarnPaise": number;
+  "tally.bankCheckDays": number;
   "tally.expectedByHour": number;
   "tally.createBills": boolean;
   "tally.onlineWithinMinutes": number;

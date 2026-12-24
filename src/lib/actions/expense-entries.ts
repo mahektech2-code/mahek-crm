@@ -14,8 +14,10 @@ import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
 import { canSeeExpense, expenseDesk, expenseRules, myExpensesHome, myExpensesLink, similarExpenses } from "@/lib/services/expense-entry-service";
-import { inDepartment, lockRefusal } from "@/lib/services/expense-matching-service";
-import { expenseCompanyOfTally } from "@/lib/engines/expense-matching";
+import { inDepartment, lockRefusal, takenOfSources, tallyOutLines } from "@/lib/services/expense-matching-service";
+import { expenseCompanyOfTally, parseSourceKey } from "@/lib/engines/expense-matching";
+import { ledgerRoles } from "@/lib/services/tally-read-service";
+import { matchPayment } from "@/lib/actions/expense-matching";
 import { firstDay, type Breach, type Route } from "@/lib/engines/expense-limits";
 import { breachesFor, namesOf, routeFor } from "@/lib/services/expense-limits-service";
 
@@ -52,6 +54,11 @@ function refresh() {
 
 /** New (`id` null) or a correction by whoever entered it. A correction of one sent back submits it again. */
 export async function saveExpense(id: string | null, x: ExpenseInput): Promise<Result<{ id: string }>> {
+  return save(id, x, false);
+}
+
+/** `billLater`: Accounts entered it from a payment already in Tally, so a missing bill does not refuse it. The expense still says the bill is missing. */
+async function save(id: string | null, x: ExpenseInput, billLater: boolean): Promise<Result<{ id: string }>> {
   try {
     const user = await requireUser();
     if (!(await listUserApps(user.id)).length) return err("No app is on your account.", "not_permitted");
@@ -69,7 +76,7 @@ export async function saveExpense(id: string | null, x: ExpenseInput): Promise<R
       sent.length ? db.select({ id: attachments.id }).from(attachments).where(and(inArray(attachments.id, sent), isNull(attachments.parentId), eq(attachments.uploadedById, user.id))) : [],
       db.select({ n: sql<number>`count(*)::int` }).from(attachments).where(and(eq(attachments.parentType, "expense_entry"), eq(attachments.parentId, id ?? ""), eq(attachments.status, "available"))),
     ]);
-    const problems = expenseProblems(x, usable, await today(), mine.length + Number(held?.n ?? 0));
+    const problems = expenseProblems(x, usable, await today(), billLater ? 1 : mine.length + Number(held?.n ?? 0));
     if (problems.length) return { ok: false, error: problems[0].message, code: "validation", fieldErrors: problems };
     if (id) {
       const locked = await lockRefusal(id, { amountPaise: x.amountPaise!, company: x.company });
@@ -302,6 +309,81 @@ export async function returnExpense(id: string, reason: string): Promise<Result>
       actorId: ctx.user.id,
     });
     return ok(undefined, `${entryLabel(row.entryNo)} sent back`);
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+export type FromTallyInput = { key: string; subcategory?: string | null; department?: string | null; payee?: string; description?: string; separate?: boolean; overLimitReason?: string };
+
+/**
+ * PAYMENTS TO MATCH → ENTER FROM TALLY. Tally has the payment, so the expense
+ * is written from it and matched to it in one press. What the ledger is for
+ * says the category; the bill can be added later. Pressed twice it is one
+ * expense: the payment is its request key.
+ */
+export async function enterExpenseFromTally(x: FromTallyInput): Promise<Result<{ id: string }>> {
+  try {
+    const ctx = await requireCapability("payment.confirm");
+    if (!(await expenseDesk(ctx.user)).maySetUp) return err("Only whoever confirms payments in Accounts enters them from Tally.", "not_permitted");
+    const source = parseSourceKey(x.key);
+    const [line] = source?.source === "tally" ? await tallyOutLines({ keys: [source] }) : [];
+    if (!line) return err("That payment is not in Tally any more. Reload and look again.", "not_found");
+    const left = line.absPaise - ((await takenOfSources([x.key])).get(x.key)?.usedPaise ?? 0);
+    if (left <= 0) return err("That payment is already matched.", "conflict");
+    const role = (await ledgerRoles(line.company)).find((l) => l.guid === line.otherGuid)?.role;
+    const subcategory = x.subcategory || role?.subcategory || "";
+    const said = [line.paidTo, line.narration].filter(Boolean).join(": ");
+    const base = `tally|${x.key}`;
+    const earlier = await db.select({ key: expenseEntries.requestKey, status: expenseEntries.status, by: expenseEntries.enteredById }).from(expenseEntries).where(sql`starts_with(${expenseEntries.requestKey}, ${base})`);
+    const live = earlier.find((e) => e.status !== "cancelled");
+    if (live && live.by !== ctx.user.id) return err("Somebody else has entered this payment. Match it to their expense instead.", "conflict");
+    const saved = await save(
+      null,
+      {
+        requestKey: live?.key ?? (earlier.length ? `${base}#${earlier.length}` : base),
+        date: line.date,
+        company: expenseCompanyOfTally(line.company),
+        department: x.department?.trim() || null,
+        subcategory,
+        amountPaise: left,
+        description: (x.description?.trim() || said).slice(0, 500),
+        payee: (x.payee?.trim() || line.narration || line.paidTo || "").slice(0, 200),
+        forEmployeeId: null,
+        billNo: "",
+        paidBy: line.isCash ? "petty_cash" : "bank",
+        reference: line.reference ?? "",
+        files: [],
+        separate: !!x.separate,
+        overLimitReason: x.overLimitReason ?? null,
+        emergency: true,
+      },
+      true,
+    );
+    if (!saved.ok) return saved;
+    const matched = await matchPayment({ expenseId: saved.data.id, key: x.key, amountPaise: left, via: "suggestion" });
+    if (!matched.ok) return { ...matched, error: `The expense is entered, but not matched: ${matched.error}` };
+    return ok({ id: saved.data.id }, `${saved.message?.split(" saved")[0] ?? "Expense"} entered from Tally and matched`);
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** The ticked ones, one after the other. One that is refused says why and does not stop the rest. */
+export async function enterExpensesFromTally(keys: string[]): Promise<Result<{ entered: number; refused: Array<{ key: string; why: string }> }>> {
+  try {
+    const all = [...new Set(keys)];
+    if (!all.length || all.length > 100) return err("Tick up to 100 payments.");
+    const refused: Array<{ key: string; why: string }> = [];
+    for (const key of all) {
+      const r = await enterExpenseFromTally({ key });
+      if (r.ok) continue;
+      if (r.code === "not_permitted") return r;
+      refused.push({ key, why: r.error });
+    }
+    const entered = all.length - refused.length;
+    if (!entered) return err(refused[0].why, "rule_violation");
+    return ok({ entered, refused }, `${entered} expense${entered === 1 ? "" : "s"} entered and matched${refused.length ? `. ${refused.length} not entered` : ""}`);
   } catch (e) {
     return fromThrown(e);
   }

@@ -1,9 +1,11 @@
 import "server-only";
-import { and, desc, eq, gt, gte, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { cache } from "react";
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { bills, customers, expenseCategories, expenseSubcategories, tallyCompanies, tallyLedgerRoles, tallyLedgers, tallyVoucherLines, tallyVouchers, users } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { compareDebtors, compareSales, linkParties, summariseSales, type DebtorRow, type MahekDebtor, type SaleRow } from "@/lib/engines/tally-compare";
+import { billPrefix } from "@/lib/engines/tally-receipts";
 import { isLedgerKind, isMoneyLedger, movementsOf, suggestLedger, type LedgerRole, type Movement } from "@/lib/tally/ledger-map";
 import { lastGoodTallyRun } from "@/lib/services/tally-sync-service";
 
@@ -14,14 +16,14 @@ import { lastGoodTallyRun } from "@/lib/services/tally-sync-service";
  * ------------------------------------------------------------------------- */
 
 /** The company the last good read was of — the one every screen shows. */
-export async function currentTallyCompany(): Promise<{ company: string; readAt: Date } | null> {
+export const currentTallyCompany = cache(async (): Promise<{ company: string; readAt: Date } | null> => {
   const run = await lastGoodTallyRun();
   return run?.company ? { company: run.company, readAt: run.finishedAt ?? run.startedAt } : null;
-}
+});
 
 const salesTypes = (raw: string) => raw.split(",").map((s) => s.trim()).filter(Boolean);
 
-async function liveSales(company: string) {
+const liveSales = cache(async (company: string) => {
   const config = await getConfig();
   const types = salesTypes(config["tally.salesVoucherTypes"]);
   return db
@@ -42,10 +44,10 @@ async function liveSales(company: string) {
         isNull(tallyVouchers.removedAt),
       ),
     );
-}
+});
 
 /** Every Tally bill against every MahekOne bill of the same books. */
-export async function tallySalesComparison(company: string) {
+export const tallySalesComparison = cache(async (company: string) => {
   const config = await getConfig();
   const sales = await liveSales(company);
   // The books start where Tally's earliest voucher does; a bill before that
@@ -64,7 +66,24 @@ export async function tallySalesComparison(company: string) {
     .where(gte(bills.billDate, from));
   const rows = compareSales({ vouchers: sales, bills: mahek, from, tolerancePaise: config["tally.amountTolerancePaise"] });
   return { rows, summary: summariseSales(rows), from };
-}
+});
+
+/**
+ * Which company's books a bill number is in, by its first word: `M/…` is
+ * Melody's because Melody's own Tally bills under it. One no other company
+ * bills under is the main company's.
+ */
+export const companyOfBill = cache(async (): Promise<(billNo: string) => string | null> => {
+  const companies = await tallyMoneyCompanies();
+  const main = (await currentTallyCompany())?.company ?? companies[0]?.company ?? null;
+  const by = new Map<string, string>();
+  for (const c of companies) {
+    if (c.company === main) continue;
+    for (const s of await liveSales(c.company)) if (s.number) by.set(billPrefix(s.number), c.company);
+  }
+  if (main) for (const s of await liveSales(main)) if (s.number) by.delete(billPrefix(s.number));
+  return (billNo) => by.get(billPrefix(billNo)) ?? main;
+});
 
 /** What each customer owes, in Tally and here, linked through the bills both agree on. */
 export async function tallyDebtors(company: string, sales?: SaleRow[]): Promise<DebtorRow[]> {
@@ -75,12 +94,22 @@ export async function tallyDebtors(company: string, sales?: SaleRow[]): Promise<
     .select({ guid: tallyLedgers.guid, name: tallyLedgers.name, parent: tallyLedgers.parent, closingPaise: tallyLedgers.closingPaise })
     .from(tallyLedgers)
     .where(and(eq(tallyLedgers.company, company), eq(tallyLedgers.primaryGroup, "Sundry Debtors"), isNull(tallyLedgers.removedAt)));
-  const linkedIds = [...new Set(links.values())];
-  const owing = await db
-    .select({ customerId: customers.id, name: customers.name, outstanding: customers.outstanding })
-    .from(customers)
-    .where(and(isNull(customers.deletedAt), linkedIds.length ? or(gt(customers.outstanding, 0), inArray(customers.id, linkedIds)) : gt(customers.outstanding, 0)));
-  const debtors = new Map<string, MahekDebtor>(owing.map((c) => [c.customerId, c]));
+  /* Only this company's bills: a customer billed by both owes each its own. */
+  const mine = await companyOfBill();
+  const open = await db
+    .select({ customerId: bills.customerId, name: customers.name, billNo: bills.billNo, left: sql<string>`${bills.amount} - ${bills.paidAmount}` })
+    .from(bills)
+    .innerJoin(customers, eq(customers.id, bills.customerId))
+    .where(and(isNull(customers.deletedAt), eq(bills.paymentPosition, "stated"), sql`${bills.amount} > ${bills.paidAmount}`));
+  const debtors = new Map<string, MahekDebtor>();
+  for (const b of open) {
+    if (mine(b.billNo) !== company) continue;
+    const d = debtors.get(b.customerId) ?? { customerId: b.customerId, name: b.name, outstanding: 0 };
+    d.outstanding += Number(b.left);
+    debtors.set(b.customerId, d);
+  }
+  const quiet = [...new Set(links.values())].filter((id) => !debtors.has(id));
+  if (quiet.length) for (const c of await db.select({ id: customers.id, name: customers.name }).from(customers).where(inArray(customers.id, quiet))) debtors.set(c.id, { customerId: c.id, name: c.name, outstanding: 0 });
   return compareDebtors({ ledgers, links, debtors, tolerancePaise: config["tally.amountTolerancePaise"] });
 }
 

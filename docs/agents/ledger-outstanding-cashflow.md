@@ -125,3 +125,9 @@ register's and the sync writes them back, so it is corrected in the ERP; a paid
 one is a record (Undo paid first); a cancelled one is a record. A payee changed
 away from the PO's supplier takes the PO off. Dates are not in the edit — the
 payment day moves on the calendar.
+
+**CASH FLOW → POSITION IS TALLY'S FIGURES, AND ONLY FOR WHO CONFIRMS PAYMENTS**
+(24 December 2026, `cash-position-service.ts`). Bank and cash balances, what is
+owed each way, loans, suspense and six months of money in and out. The page
+checks `payment.confirm` before it reads; everybody else opens on Overview.
+Nothing here is added to our own outstanding.

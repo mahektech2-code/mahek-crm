@@ -310,3 +310,36 @@ LIVE (`probeTallyHosts`, 3 seconds), never of the last read: a read 40 minutes
 old says nothing about a Create that just failed, and the whole point of the
 hand tab is that billing never stops. Pure rule: `handWhileOnlineRefusal` in
 `manual-bill.ts`; the preview's `handLimited` tells the clerk up front.
+
+## Receipts (24 December 2026)
+
+Accounts → Tally → Receipts sets each Tally receipt from a customer beside the
+payment entered here (`engines/tally-receipts.ts`, pure;
+`tally-receipts-service.ts`). A party is a customer through the bills both
+sides hold, never by its name. Statuses: not entered here, amount differs, on
+another customer, only in MahekOne, match. A receipt entered here in parts is
+one receipt. It starts at `tally.receiptsFrom`: earlier payments came from the
+sheet, which kept them another way.
+
+**NOTHING IS ENTERED UNTIL A PERSON PRESSES THE BUTTON.** Enter it fills the
+payment from Tally and saves it through the ordinary receipt path, confirmed,
+and remembers which Tally receipt it came from (`entered_for`), so it is never
+offered twice. Correct it is the ordinary edit: the old entry is reversed with
+a reason. "Leave it as it is" / "Not ours to enter" needs a reason, is kept in
+`tally_receipt_reviews`, and Look again takes it back.
+
+**100 TIMES TOO BIG COMES FIRST.** A payment typed without its decimal point is
+exactly 100 times Tally's; the dialog offers what was typed with its point back.
+
+**Debtors are compared per company on that company's own bills.** M/ bills
+belong to MELODY MARKETING, MMI/ to MAHEK. Comparing a customer's whole
+outstanding with one company's ledger made both look wrong.
+
+## Supplier payments (24 December 2026)
+
+Bills Cash flow still shows unpaid, beside what Tally says we owe
+(`engines/tally-suppliers.ts`). A supplier is linked by two or more purchase
+bills with the same number AND amount, or by hand (`tally_supplier_links`). A
+bill is ticked only when Tally paid exactly its amount after its date. Bills
+from before Tally's books began are closed only by their own tick box. Marking
+paid goes through the ordinary vendor payout and is audited.

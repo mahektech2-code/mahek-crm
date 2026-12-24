@@ -135,6 +135,13 @@ export const ORDER_EVENTS = [
     slots: [{ key: "department", label: "Everybody in that department", locked: true }],
   },
   {
+    key: "orders.regularBill.look",
+    area: "orders",
+    label: "Regular bill late or higher than usual",
+    description: "A bill Tally shows every month — rent, electricity, internet — has not been paid by its usual day, or came to much more than usual. Told once a month for each bill.",
+    slots: [{ key: "accounts", label: "Accounts managers and admins with Expenses" }],
+  },
+  {
     key: "orders.expense.assignmentReturned",
     area: "orders",
     label: "Payment sent back as not theirs",

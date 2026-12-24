@@ -11,8 +11,10 @@ import {
   matchesForEntryAction,
   recordReceiptAction,
 } from "@/lib/actions/payments";
+import { tallyReceiptsWaiting } from "@/lib/actions/tally-receipts";
+import { receiptHint, type ReceiptRules, type TallyReceipt } from "@/lib/engines/tally-receipts";
 import type { ReceiptMatchView } from "@/lib/services/receipt-service";
-import { cleanDecimal, longDate, money, parseRupees, rupeesFromPaise } from "@/lib/format";
+import { cleanDecimal, longDate, money, parseRupees, rupeesFromPaise, shortDate } from "@/lib/format";
 import {
   allocate,
   type AllocatableBill,
@@ -52,6 +54,7 @@ export function RecordScreen({
   referenceRequiredModes,
   datedModes,
   allowOnAccount,
+  tallyRules,
 }: {
   confirmsOnSave: boolean;
   today: string;
@@ -60,6 +63,8 @@ export function RecordScreen({
   /** Modes whose instrument carries a date of its own — see payments.datedModes. */
   datedModes: string[];
   allowOnAccount: boolean;
+  /** How close a Tally receipt has to be for the typed amount to be checked against it. */
+  tallyRules: ReceiptRules;
 }) {
   const [picked, setPicked] = React.useState<Hit | null>(null);
 
@@ -87,6 +92,7 @@ export function RecordScreen({
             referenceRequiredModes={referenceRequiredModes}
             datedModes={datedModes}
             allowOnAccount={allowOnAccount}
+            tallyRules={tallyRules}
             onBack={() => setPicked(null)}
           />
         ) : (
@@ -112,6 +118,7 @@ function PaymentForm({
   referenceRequiredModes,
   datedModes,
   allowOnAccount,
+  tallyRules,
   onBack,
 }: {
   customer: Hit;
@@ -122,6 +129,7 @@ function PaymentForm({
   /** Modes whose instrument carries a date of its own — see payments.datedModes. */
   datedModes: string[];
   allowOnAccount: boolean;
+  tallyRules: ReceiptRules;
   onBack: () => void;
 }) {
   const router = useRouter();
@@ -192,7 +200,22 @@ function PaymentForm({
     return () => controller.abort();
   }, [customer.customerId]);
 
+  /* What Tally has received from this customer that nobody has entered: a
+     mistyped amount is caught here, while the bank's own figure is on hand. */
+  const [inTally, setInTally] = React.useState<TallyReceipt[]>([]);
+  const [differs, setDiffers] = React.useState("");
+  React.useEffect(() => {
+    if (!confirmsOnSave) return;
+    let live = true;
+    tallyReceiptsWaiting(customer.customerId).then((r) => live && setInTally(r), () => {});
+    return () => {
+      live = false;
+    };
+  }, [customer.customerId, confirmsOnSave]);
+
   const amount = parseRupees(amountText) ?? 0;
+  const tally = amount > 0 ? receiptHint(inTally, { amountPaise: amount, receivedAt }, tallyRules) : null;
+  const differsMissing = !!tally && differs.trim().length < 5;
 
   /*
    * Asked as the amount is typed, debounced, and re-asked when the reference
@@ -305,9 +328,11 @@ function PaymentForm({
           ? "A reference is required"
           : instrumentDateMissing
             ? `Enter the date on the ${mode.toLowerCase()}`
-            : busy
-              ? "Saving…"
-              : undefined;
+            : differsMissing
+              ? "Use Tally’s amount, or say why this one is different"
+              : busy
+                ? "Saving…"
+                : undefined;
 
   const hint =
     allocation === "settle"
@@ -335,6 +360,29 @@ function PaymentForm({
           Someone else
         </button>
       </div>
+
+      {tally ? (
+        <Banner
+          tone="danger"
+          title={`Tally received ${money(tally.receipt.amountPaise)} on ${shortDate(tally.receipt.date)}, not ${money(amount)}`}
+          action={
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setAmountText(rupeesFromPaise(tally.receipt.amountPaise));
+                setReceivedAt(tally.receipt.date);
+                if (tally.receipt.reference && !reference.trim()) setReference(tally.receipt.reference);
+                setDiffers("");
+              }}
+            >
+              Use {money(tally.receipt.amountPaise)}
+            </Button>
+          }
+        >
+          {tally.kind === "hundred" ? "What you typed is 100 times Tally’s receipt. " : ""}Use Tally’s amount, or say why it is different when you save.
+        </Banner>
+      ) : null}
 
       <div className="grid items-start gap-4 [grid-template-columns:minmax(0,1fr)_360px]">
         {/* ---------------------------------------------------- the bills */}
@@ -440,6 +488,12 @@ function PaymentForm({
               );
             })
           )}
+          {bills?.length && preview.onAccount > 0 ? (
+            <div className="flex items-center justify-between border-t border-divider px-3.5 py-2.5 text-sm">
+              <span>Left over, on account</span>
+              <b className={cx("font-semibold tabular-nums", tally ? "text-danger" : "text-warn-ink")}>{money(preview.onAccount)}</b>
+            </div>
+          ) : null}
         </section>
 
         {/* ---------------------------------------------------- the money */}
@@ -450,7 +504,7 @@ function PaymentForm({
             </div>
 
             <Label>Amount received</Label>
-            <span className="flex h-9.5 items-center rounded-[4px] border border-line bg-surface px-2.5 focus-within:border-brand">
+            <span className={cx("flex h-9.5 items-center rounded-[4px] border bg-surface px-2.5 focus-within:border-brand", tally ? "border-danger" : "border-line")}>
               <span className="mr-1 text-muted">₹</span>
               <input
                 autoFocus
@@ -687,6 +741,12 @@ function PaymentForm({
                 }}
               />
             ) : null}
+            {tally ? (
+              <div className="mt-3">
+                <Label>Why it is different from Tally</Label>
+                <input value={differs} onChange={(e) => setDiffers(e.target.value)} maxLength={200} placeholder="Two payments on one day…" className={FIELD} />
+              </div>
+            ) : null}
             <button
               disabled={Boolean(blocked)}
               title={blocked}
@@ -719,7 +779,7 @@ function PaymentForm({
                       ),
                       source: "accounts",
                       idempotencyKey,
-                    }),
+                    }, confirmsOnSave ? { differs } : undefined),
                   );
                   if (r.ok) {
                     onBack();

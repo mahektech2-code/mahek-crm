@@ -417,3 +417,9 @@ offered "I banked it" or "It bounced".
 deposited or bounced.** A receipt id is not permission: `handlePaymentUpdate`
 asks whose money it was first and `scopedCustomer` second, so cash already in
 somebody's hand stays theirs to bank after the shop moves to somebody else.
+
+**RECORD A PAYMENT IS CHECKED AGAINST TALLY WHILE IT IS TYPED** (24 December
+2026). If Tally has a receipt from this customer near that date and the amount
+differs, the screen says so and offers Tally's amount; saving a different one
+needs a reason, which `recordReceiptAction` checks on the server too. No Tally
+receipt means no warning: Tally may simply not have it yet.
