@@ -747,6 +747,12 @@ export type ListSpec = {
   /** Columns withheld by a power, named so the screen can say which. */
   hidden: { l: string; power: string }[];
   groups?: string[];
+  /**
+   * Which groups come first, by the group's own heading ("Active"). Groups not
+   * named follow, in the order their first row appears, which is also the
+   * whole rule where this is unset.
+   */
+  groupOrder?: string[];
   /** Aggregate on each group — one, or several drawn side by side ("12 stickers · 480 kg"). */
   agg?: ListAgg | ListAgg[];
   groupSel?: boolean;

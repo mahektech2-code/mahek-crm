@@ -402,7 +402,7 @@ function byFilter(rows: ListRow[], c: ColSpec, v: string): ListRow[] {
 
 /** The rows the filters, chip and search leave, sorted and grouped — every page of them. */
 export function queryRows(
-  spec0: Pick<ListSpec, "cols" | "chips" | "godownKey" | "sortDefault" | "groups" | "fold" | "filters" | "colFilters" | "subtabs" | "subGroup">,
+  spec0: Pick<ListSpec, "cols" | "chips" | "godownKey" | "sortDefault" | "groups" | "groupOrder" | "fold" | "filters" | "colFilters" | "subtabs" | "subGroup">,
   rows: ListRow[],
   query: ListQuery,
   flagWords: Record<string, [string, Tone]>,
@@ -456,7 +456,10 @@ export function queryRows(
   }
   /* A second level (`subGroup`) keeps its rows together inside their group. */
   if (spec.subGroup) for (const [g, rs] of by) by.set(g, clusterBySubGroup(spec.subGroup, rs));
-  return { list: Array.from(by.values()).flat(), beforeFx, beforeCf, beforeSubtab, beforeChip, sort, gk, gOf, by };
+  const order = spec.groupOrder;
+  const rank = (g: string) => (order?.includes(g) ? order.indexOf(g) : (order?.length ?? 0));
+  const ordered = order ? new Map([...by].sort(([a], [b]) => rank(a) - rank(b))) : by;
+  return { list: Array.from(ordered.values()).flat(), beforeFx, beforeCf, beforeSubtab, beforeChip, sort, gk, gOf, by: ordered };
 }
 
 /**
