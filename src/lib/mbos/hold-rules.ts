@@ -61,6 +61,15 @@ export function heldBehindMessage(behind: string): string {
 
 /* ═══════════════════════════════════════════ a retry that never comes good */
 
+/**
+ * What the hourly pass sends through the rules again by itself. Only records
+ * the SERVER failed on, never one a rule refused — that waits for somebody to
+ * correct something. And only the record of a day: an order or a payment held
+ * for a fortnight may have been taken again by phone, so a person decides.
+ */
+export const RETRIED_HELD_CODES: readonly string[] = ["server_error", "dependency_missing"];
+export const RETRIED_HELD_ENTITIES: readonly string[] = ["travel_leg", "expense_day", "expense", "visit", "attendance"];
+
 /** The two `retry` answers that are counted: the save threw, or the parent never came. */
 export type RetryKind = "server_error" | "dependency_missing";
 
@@ -86,6 +95,53 @@ export function shouldHoldRetry(
 ): boolean {
   if (f.kind === "server_error") return f.failures >= rules.holdAfterServerErrors;
   return f.failures >= rules.holdAfterServerErrors && now - f.firstFailedAt.getTime() >= rules.holdMissingParentHours * 3_600_000;
+}
+
+/** The database's own error under Drizzle's wrapper, which repeats the whole statement and its values. */
+function databaseError(e: unknown): { code?: string; constraint?: string; message?: string } | null {
+  let at = e as { cause?: unknown; code?: unknown; constraint_name?: unknown; constraint?: unknown; message?: unknown } | undefined;
+  for (let i = 0; at && i < 5; i++) {
+    if (typeof at.code === "string") {
+      const constraint = at.constraint_name ?? at.constraint;
+      return {
+        code: at.code,
+        constraint: typeof constraint === "string" ? constraint : undefined,
+        message: typeof at.message === "string" ? at.message : undefined,
+      };
+    }
+    at = at.cause as typeof at;
+  }
+  return null;
+}
+
+/** For the log: what went wrong, and never the statement or anybody's details in it. */
+export function saveFailureCause(e: unknown): string {
+  const d = databaseError(e);
+  if (d) return [d.code, d.constraint, d.message].filter(Boolean).join(" ");
+  return plainHeldMessage(e instanceof Error ? e.message : String(e));
+}
+
+/**
+ * WHAT A SAVE THAT THREW SAYS TO A PERSON. The error's own message is the
+ * whole SQL statement and every value in it, and it was put in front of a
+ * manager on Sync health. The constraint's name is kept: it is the one word
+ * that tells whoever fixes it where to look.
+ */
+export function saveFailureMessage(e: unknown): string {
+  const d = databaseError(e);
+  if (d?.code === "23503" && /photo|attachment/i.test(d.constraint ?? "")) {
+    return "Its photograph has not reached the office yet. It will be tried again.";
+  }
+  const ref = d?.constraint ?? d?.code;
+  return `The server could not save this yet${ref ? ` (${ref})` : ""}. It will be tried again.`;
+}
+
+/** The same, for a sentence stored before `saveFailureMessage` existed. */
+export function plainHeldMessage(message: string): string {
+  return message.replace(
+    /(: )?Failed query:[\s\S]*?(\. It will be tried again\.|$)/,
+    (_all, colon: string | undefined, tail: string) => (colon ? tail || "." : "The database refused it."),
+  );
 }
 
 /** The sentence a held retry carries on Sync health. */

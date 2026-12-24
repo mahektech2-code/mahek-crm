@@ -1,7 +1,7 @@
 import { nowMs, stamp } from "@/lib/format";
 import { getConfig } from "@/lib/config/store";
 import { managerScope, syncHealth } from "@/lib/services/sales-service";
-import { heldFromHandsets } from "@/lib/services/mbos-held-service";
+import { countHeld, heldFromHandsets } from "@/lib/services/mbos-held-service";
 import { requireUser } from "@/lib/auth";
 import { isPlatformAdmin, levelInApp } from "@/lib/access-control";
 import { HeldList } from "./held-list";
@@ -52,7 +52,7 @@ export default async function Page({
     levelInApp(user, "sales"),
     isPlatformAdmin(user),
   ]);
-  const held = await heldFromHandsets(scope.salesmanIds);
+  const [held, heldCount] = await Promise.all([heldFromHandsets(scope.salesmanIds), countHeld(scope.salesmanIds)]);
   const canDecide = platformAdmin || level === "manager" || level === "admin";
   const quietHours = config["mbos.sync.quietHours"];
   const alertHours = config["mbos.sync.outboxAlertHours"];
@@ -105,9 +105,9 @@ export default async function Page({
         metrics={[
           {
             label: "Held for the office",
-            value: String(held.length),
+            value: String(heldCount),
             sub: "taken off the phone, waiting on you",
-            tone: held.length ? "warn" : undefined,
+            tone: heldCount ? "warn" : undefined,
           },
           {
             label: "Still on phones",
@@ -141,7 +141,9 @@ export default async function Page({
           <p className="mb-3 text-[13px] text-muted">
             A rule would have refused these, so they were taken off the phone and kept here rather than left
             stuck on it. Correct what the reason names — the credit, the product, the shop — and Apply; or
-            Discard, and the salesman is told why. Anything that waited on a held record goes in after it.
+            Discard, and the salesman is told why. Anything that waited on a held record goes in after it. Visits,
+            journeys and expenses the server itself failed to save are tried again every hour on their own.
+            {heldCount > held.length ? ` The oldest ${held.length} of ${heldCount} are listed.` : null}
           </p>
           <HeldList rows={held} canDecide={canDecide} />
         </section>

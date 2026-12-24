@@ -85,6 +85,31 @@ export function resetHandle() {
   opening = null;
 }
 
+/**
+ * CLOSE THE STORE BEFORE THE APP RESTARTS ITSELF.
+ *
+ * `reloadAsync` replaces the JavaScript and keeps the process, so a write the
+ * old runtime was in the middle of stayed open on its native connection — and
+ * the new runtime, which opens a connection of its own, met "database is
+ * locked" for as long as the app lived. That is what "Mahek MBOS could not
+ * open" was on 24 Dec 2026, a few minutes after an over-the-air update.
+ *
+ * Queued behind any transaction still running, so nothing half-written is cut
+ * off, and bounded: a pull that will not finish must not stop a restart.
+ */
+export async function closeForRestart(waitMs = 4000): Promise<void> {
+  const handle = db;
+  if (!handle) return;
+  const closing = serialiser.run(
+    async () => {
+      resetHandle();
+      await handle.closeAsync();
+    },
+    (body) => body(),
+  );
+  await Promise.race([closing.catch(() => {}), new Promise((r) => setTimeout(r, waitMs))]);
+}
+
 /** The loop and why it is shaped the way it is live in `./migrate`. */
 async function migrate(handle: SQLite.SQLiteDatabase) {
   const userVersion = async () =>

@@ -35,6 +35,7 @@ import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { ingestSyncBatch, storeMbosMedia } from "@/lib/actions/mbos";
 import { canRead } from "@/lib/services/attachment-service";
+import { ingestHoldingRefusals, retryServerHeld } from "@/lib/services/mbos-held-service";
 import type { MbosPrincipal } from "@/lib/services/mbos-service";
 import type { SyncItem } from "@/lib/mbos/types";
 import { testPhone } from "@/lib/test-phone";
@@ -653,5 +654,111 @@ describe("An odometer photograph is evidence about the salesman", () => {
 
     setTestUser(manager);
     assert.equal(await canRead(leg.odometerPhotoId!), true, "his manager's to check");
+  });
+});
+
+describe("One journey never closed does not refuse every journey after it", () => {
+  const HOUR = 3_600_000;
+
+  test("a later departure closes the one left open, at nothing", async () => {
+    const first = id("leg");
+    const second = id("leg");
+    await depart(first, { startedAt: Date.now() - 5 * HOUR });
+    const [r] = await depart(second, { startedAt: Date.now() - HOUR });
+    assert.equal(r.status, "accepted", JSON.stringify(r));
+    const old = await stored(first);
+    assert.equal(old.endedAt?.getTime(), old.startedAt?.getTime(), "closed where it began");
+    assert.equal(old.odometerEndKm, old.odometerStartKm, "and measuring nothing");
+    assert.match(old.note ?? "", /next journey had begun/);
+    assert.equal((await stored(second)).endedAt, null, "the new one is running");
+  });
+
+  test("an old departure arriving late is kept closed, and the running one is left alone", async () => {
+    const running = id("leg");
+    const late = id("leg");
+    await depart(running, { startedAt: Date.now() - HOUR });
+    const [r] = await depart(late, { startedAt: Date.now() - 50 * HOUR });
+    assert.equal(r.status, "accepted", JSON.stringify(r));
+    assert.ok((await stored(late)).endedAt);
+    assert.equal((await stored(running)).endedAt, null);
+  });
+
+  test("the punch-in session is not a journey, and stays open", async () => {
+    const session = id("leg");
+    await depart(session, { origin: "session", customerId: null, startedAt: Date.now() - 6 * HOUR });
+    await depart(id("leg"));
+    assert.equal((await stored(session)).endedAt, null);
+  });
+
+  test("a departure arriving after its own arrival does not reopen it", async () => {
+    const legId = id("leg");
+    const endedAt = Date.now();
+    await depart(legId, { endedAt, odometerEndKm: 41220 });
+    const [r] = await depart(legId);
+    assert.equal(r.status, "accepted");
+    const row = await stored(legId);
+    assert.equal(row.endedAt?.getTime(), endedAt);
+    assert.equal(row.odometerEndKm, 41220);
+  });
+});
+
+describe("The day the phone names is the day the office kept", () => {
+  test("a journey and an expense under the phone's own day id land under the office's", async () => {
+    const day = "2026-09-10";
+    const kept = `mbos_expday_${randomUUID()}`;
+    const phones = `mbos_expday_${randomUUID()}`;
+    for (const entityId of [kept, phones]) {
+      const [r] = await ingestSyncBatch(principal, [item({ entityType: "expense_day", entityId, payload: { day } })]);
+      assert.equal(r.status === "accepted" && r.serverId, kept);
+    }
+    const legId = id("leg");
+    const [r] = await ingestSyncBatch(principal, [
+      item({
+        entityType: "travel_leg",
+        entityId: legId,
+        dependsOn: [phones],
+        payload: { day, expenseDayId: phones, modeKey: "walking", origin: "visit", startedAt: Date.now(), endedAt: null },
+      }),
+    ]);
+    assert.equal(r.status, "accepted", JSON.stringify(r));
+    assert.equal((await stored(legId)).expenseDayId, kept);
+  });
+});
+
+describe("What the server failed to save, the server tries again", () => {
+  test("a journey held for a photograph still on the phone lands by itself once it has arrived", async () => {
+    await db.execute(sql`truncate table mbos_held_items, mbos_sync_failures`);
+    const legId = id("leg");
+    const photoId = `mbos_travel_${randomUUID().slice(0, 12)}`;
+    const leg = item({
+      entityType: "travel_leg",
+      entityId: legId,
+      payload: { day: "2026-09-10", modeKey: "own_bike", origin: "visit", startedAt: Date.now(), odometerStartKm: 5, odometerPhotoId: photoId },
+    });
+    let last;
+    for (let i = 0; i < 4; i++) [last] = await ingestHoldingRefusals(principal, [{ ...leg, queueId: id("q") }]);
+    assert.equal(last?.status, "accepted", "held after four tries");
+    const [held] = await db.execute<{ message: string }>(sql`select message from mbos_held_items`);
+    assert.match(held.message, /photograph has not reached the office/);
+    assert.equal((await retryServerHeld()).stillHeld, 1, "still on the phone");
+
+    const out = await storeMbosMedia(principal, {
+      clientId: photoId, kind: "odometer_photo", parentType: "travel_leg", parentId: legId, filename: "a.jpg", bytes: JPEG,
+    });
+    assert.ok(out.ok);
+    assert.deepEqual(await retryServerHeld(), { landed: 0, applied: 1, stillHeld: 0 });
+    assert.equal((await stored(legId)).odometerPhotoId, photoId);
+  });
+
+  test("a held departure whose journey has arrived closed is finished without touching it", async () => {
+    await db.execute(sql`truncate table mbos_held_items, mbos_sync_failures`);
+    const legId = id("leg");
+    await depart(legId, { endedAt: Date.now(), odometerEndKm: 41220 });
+    await db.execute(sql`
+      insert into mbos_held_items (id, idempotency_key, user_id, entity_type, entity_id, op, item, code, message)
+      values (${id("held")}, ${id("key")}, ${salesman.id}, 'travel_leg', ${legId}, 'create',
+              '{"payload":{"endedAt":null}}'::jsonb, 'server_error', 'x')`);
+    assert.deepEqual(await retryServerHeld(), { landed: 1, applied: 0, stillHeld: 0 });
+    assert.equal((await stored(legId)).odometerEndKm, 41220);
   });
 });

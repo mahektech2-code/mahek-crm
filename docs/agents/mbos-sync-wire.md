@@ -372,6 +372,19 @@ person.
   A retry leaves no receipt, so holding one WRITES a receipt (`held: true`)
   — that is what answers the phone's resend "taken" instead of counting it.
   Codes `server_error` / `dependency_missing` on the held row.
+- **And what the SERVER failed on, the server tries again, hourly**
+  (`retryServerHeld`, the `mbos-held-retry` step). Journeys, days, expenses,
+  visits and attendance only: an order or a payment held for days may have been
+  taken again by phone, so a person applies those. In Dec 2026 1,893 records
+  sat held behind three faults of ours. (1) `mbos_travel_legs_one_open_per_user`:
+  one journey never closed refused every departure after it, so
+  `handleTravelLeg` now closes whichever STARTED first, at its own reading, and
+  a departure arriving after its own arrival changes nothing. (2) A day the
+  office already had is accepted under the office's id, so what the phone files
+  under its own id is read through the receipt (`followExpenseDay`). (3) A photo
+  still uploading breaks the foreign key; the hourly retry lands it. What a
+  person reads is `saveFailureMessage`, never the error's own text, which is
+  the whole SQL statement and its values.
 - **A busy server turns phones away before reading anything.** The sync route
   counts in-flight requests in the process (`inFlight`); past
   `mbos.sync.maxConcurrent` it answers 503 `{code: "busy", retryInSeconds}`
