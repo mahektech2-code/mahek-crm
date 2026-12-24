@@ -170,3 +170,17 @@ every other rule is still checked.
 
 **Not built yet:** the financial budget and dashboards (step 5); moving HRMS
 claims onto this form.
+
+## Enter from Tally, and Regular bills (24 December 2026)
+
+Payments to match offers "Enter from Tally": the expense Tally's payment looks
+like (category from what its ledger is for), entered AND matched to that
+payment in one step, singly or ticked together. The bill can be added later —
+only on this path; an expense typed by hand still follows the bill rule.
+
+Regular bills (`engines/regular-bills.ts`, tables `regular_bills`,
+`regular_bill_alerts`) are ledgers of the `expenses.regularBillCategories`
+paid in each of the last three months, or added by hand. Taking one off is
+remembered. The hourly job `regular-bills` tells Accounts from 10 am, once per
+bill, month and state (event `orders.regularBill.look`), when one is late,
+short of its usual number, or above usual by `expenses.regularBillHigherPercent`.

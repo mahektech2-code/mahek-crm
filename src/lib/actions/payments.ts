@@ -18,11 +18,14 @@ import {
   type ReceiptMatchView,
   type RecordReceiptInput,
 } from "@/lib/services/receipt-service";
-import { fromThrown, type Result } from "@/lib/result";
+import { err, fromThrown, type Result } from "@/lib/result";
+import { receiptHint } from "@/lib/engines/tally-receipts";
+import { money, shortDate } from "@/lib/format";
+import { receiptRules, unenteredFor } from "@/lib/services/tally-receipts-service";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { paymentReceipts } from "@/db/schema";
-import { requireCapability } from "@/lib/access-control";
+import { checkCapability, requireCapability } from "@/lib/access-control";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
 
@@ -48,10 +51,33 @@ function refresh() {
   }
 }
 
+/** What Tally received from this customer instead, if anything. A Tally copy that cannot be read never stops a payment. */
+async function tallyHintFor(input: RecordReceiptInput) {
+  try {
+    if (!(await checkCapability("payment.confirm")).allowed) return null;
+    const [unentered, rules] = await Promise.all([unenteredFor(input.customerId), receiptRules()]);
+    return receiptHint(unentered, { amountPaise: input.amount, receivedAt: input.receivedAt }, rules);
+  } catch {
+    return null;
+  }
+}
+
 export async function recordReceiptAction(
   input: RecordReceiptInput,
+  /** From a screen that showed what Tally received: the reason for a different amount, if there is one. */
+  tally?: { differs: string },
 ): Promise<Result<{ receiptId: string; status: string; onAccount: number }>> {
   try {
+    if (tally) {
+      const hint = await tallyHintFor(input);
+      const why = tally.differs.trim();
+      if (hint && why.length < 5) {
+        return err(`Tally received ${money(hint.receipt.amountPaise)} on ${shortDate(hint.receipt.date)}. Use that amount, or say why this one is different.`, "rule_violation", [
+          { field: "differs", message: "Say why it is different." },
+        ]);
+      }
+      if (hint) input = { ...input, note: [input.note, `Tally has ${money(hint.receipt.amountPaise)} on ${shortDate(hint.receipt.date)}: ${why}`].filter(Boolean).join(". ") };
+    }
     const r = await recordReceipt(input);
     if (r.ok) refresh();
     return r.ok

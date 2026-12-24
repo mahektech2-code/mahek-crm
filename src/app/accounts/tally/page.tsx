@@ -1,12 +1,19 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { cx } from "@/components/ui/primitives";
 import { calendarDate } from "@/lib/business-date";
-import { clock, money, nowMs, shortDate } from "@/lib/format";
-import { currentTallyCompany, tallyDebtors, tallySalesComparison, tallyVoucherList } from "@/lib/services/tally-read-service";
+import { clock, daysBetween, money, nowMs, shortDate } from "@/lib/format";
+import { currentTallyCompany, tallyDebtors, tallyMoneyCompanies, tallySalesComparison, tallyVoucherList } from "@/lib/services/tally-read-service";
 import { tallyBillsNeedingAttention } from "@/lib/services/tally-bill-service";
 import { requireUser } from "@/lib/auth";
 import { canFor } from "@/lib/access-control";
+import { billPrefix } from "@/lib/engines/tally-receipts";
+import { receiptsToLookAt } from "@/lib/services/tally-receipts-service";
+import { Banner } from "../parts";
+import { Receipts } from "./receipts-view";
 import { SyncNow } from "./sync-now";
+import { Suppliers } from "./suppliers-view";
+import { act, Cards, href, num, Pill, td, th, type Params } from "./ui";
 import { MoneyInAndOut, WhatLedgersAreFor } from "./money-view";
 import type { DebtorStatus, SaleStatus } from "@/lib/engines/tally-compare";
 
@@ -15,16 +22,17 @@ export const metadata = { title: "Tally — Accounts — MahekOne" };
 /* ---------------------------------------------------------------------------
  * ACCOUNTS → TALLY. TallyPrime's books beside MahekOne's, read-only.
  *
- * Five views of one stored copy (docs/agents/tally.md): Bills — every Tally
+ * Seven views of one stored copy (docs/agents/tally.md): Bills — every Tally
  * sales voucher against MahekOne's bill of the same number; Debtors — what
- * each customer owes in both; Vouchers — Tally's own day book; Money in and out
- * — its bank and cash, line by line; What ledgers are for — those lines named
- * in Mahek's expense categories. Read from the
- * copy, never from Tally, so it opens when the office PCs are off, and says
- * how old the copy is at the top. Nothing on it changes either side.
+ * each customer owes in both; Receipts — money Tally received against the
+ * payments entered here; Supplier payments — bills unpaid here against what
+ * Tally says we owe; Vouchers — Tally's own day book; Money in and out — its
+ * bank and cash, line by line; What ledgers are for — those lines named in
+ * Mahek's expense categories. One company at a time. Read from the copy, never
+ * from Tally, so it opens when the office PCs are off, and says how old the
+ * copy is at the top. Nothing on it changes Tally; a payment entered here from
+ * a Tally receipt is entered by the person who presses the button.
  * ------------------------------------------------------------------------- */
-
-type Params = Record<string, string | undefined>;
 
 const SALE_STATUS: Record<SaleStatus, { label: string; tone: string; say: string }> = {
   amount: { label: "Amount differs", tone: "bg-danger-soft text-danger", say: "Same bill number, different money." },
@@ -44,28 +52,17 @@ const DEBTOR_STATUS: Record<DebtorStatus, { label: string; tone: string; say: st
 const DEBTOR_ORDER: DebtorStatus[] = ["differs", "not_linked", "no_ledger", "match"];
 
 const SHOW = 300;
-const th = "border-b border-line bg-[#fafbfc] px-3 py-[9px] text-left text-[11px] font-bold tracking-[0.06em] whitespace-nowrap text-muted uppercase";
-const td = "border-b border-divider px-3 py-2 text-[12.8px] whitespace-nowrap text-body";
-const num = "text-right tabular-nums";
-
-const href = (p: Params) => {
-  const u = new URLSearchParams();
-  for (const [k, v] of Object.entries(p)) if (v) u.set(k, v);
-  const q = u.toString();
-  return q ? `/accounts/tally?${q}` : "/accounts/tally";
-};
-
 /** A signed Tally balance the way Tally says it. */
 const drcr = (p: number | null) => (p == null ? "—" : p === 0 ? "₹0" : `${money(p)} ${p > 0 ? "Dr" : "Cr"}`);
 const signedMoney = (p: number) => (p === 0 ? "₹0" : `${p > 0 ? "+" : "−"}${money(p)}`);
 
 export default async function TallyPage({ searchParams }: { searchParams: Promise<Params> }) {
   const p = await searchParams;
-  const view = (["debtors", "vouchers", "money", "ledgers"] as const).find((v) => v === p.view) ?? "bills";
+  const view = (["debtors", "receipts", "suppliers", "vouchers", "money", "ledgers"] as const).find((v) => v === p.view) ?? "bills";
   const [current, stuck] = await Promise.all([currentTallyCompany(), tallyBillsNeedingAttention()]);
   const now = nowMs();
   const user = await requireUser();
-  const mayRecord = await canFor(user, "payment.record");
+  const [mayRecord, mayConfirm] = await Promise.all([canFor(user, "payment.record"), canFor(user, "payment.confirm")]);
 
   if (!current) {
     return (
@@ -82,13 +79,20 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
     );
   }
 
-  const readAt = current.readAt;
+  const companies = await tallyMoneyCompanies();
+  const chosen = companies.find((c) => c.company === p.company);
+  const company = chosen?.company ?? current.company;
+  const readAt = chosen && chosen.readAt && company !== current.company ? chosen.readAt : current.readAt;
+  const today = calendarDate(new Date(now));
+  const daysOld = daysBetween(calendarDate(readAt), today);
   const ageH = (now - readAt.getTime()) / 3_600_000;
-  const readLabel = calendarDate(readAt) === calendarDate(new Date(now)) ? `${clock(readAt)} today` : `${shortDate(readAt)}, ${clock(readAt)}`;
+  const readLabel = daysOld === 0 ? `${clock(readAt)} today` : `${shortDate(readAt)}, ${clock(readAt)}`;
 
   const tabs: Array<[string, string]> = [
     ["bills", "Bills"],
     ["debtors", "Debtors"],
+    ["receipts", "Receipts"],
+    ["suppliers", "Supplier payments"],
     ["vouchers", "Vouchers"],
     ["money", "Money in and out"],
     ["ledgers", "What ledgers are for"],
@@ -100,9 +104,9 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
         <div>
           <h1 className="text-[22px] font-bold text-heading">Tally</h1>
           <div className="mt-0.5 text-[12.5px] text-muted">
-            {current.company} · read {readLabel}
-            {ageH > 24 ? <b className="ml-1 text-danger">— over a day old; the office PCs may be off</b> : null}
-            {" · read-only: nothing here changes Tally or MahekOne"}
+            {company} · read {readLabel}
+            {ageH > 24 && company === current.company ? <b className="ml-1 text-danger">— over a day old; the office PCs may be off</b> : null}
+            {" · nothing here changes Tally"}
           </div>
         </div>
         <div className="ml-auto">
@@ -132,63 +136,61 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
         {tabs.map(([slug, label]) => (
           <Link
             key={slug}
-            href={href({ view: slug === "bills" ? undefined : slug })}
+            href={href({ view: slug === "bills" ? undefined : slug, company: chosen?.company })}
             className={cx(
               "-mb-px border-b-2 px-3.5 py-2 text-[13px] font-[650] no-underline hover:no-underline",
               view === slug ? "border-brand text-brand-deep" : "border-transparent text-muted hover:text-ink",
             )}
           >
             {label}
+            {slug === "receipts" ? (
+              <Suspense fallback={null}>
+                <ToLookAt company={company} />
+              </Suspense>
+            ) : null}
           </Link>
         ))}
       </div>
 
-      {view === "bills" ? <Bills company={current.company} p={p} /> : view === "debtors" ? <Debtors company={current.company} p={p} /> : null}
-      {view === "vouchers" ? <Vouchers company={current.company} p={p} /> : null}
-      {view === "money" ? <MoneyInAndOut p={p} seesBalances={await canFor(user, "payment.confirm")} /> : null}
-      {view === "ledgers" ? <WhatLedgersAreFor p={p} canConfirm={mayRecord} /> : null}
+      {companies.length > 1 ? (
+        <div className="mb-3 flex flex-wrap gap-2">
+          {companies.map((c) => (
+            <Link
+              key={c.company}
+              href={href({ view: view === "bills" ? undefined : view, company: c.company })}
+              className={cx(
+                "rounded-full border px-3 py-1 text-[12.5px] font-[650] no-underline hover:no-underline",
+                c.company === company ? "border-brand bg-[#f3f1ff] text-brand-deep" : "border-line bg-surface text-muted hover:text-ink",
+              )}
+            >
+              {c.company}
+            </Link>
+          ))}
+        </div>
+      ) : null}
+
+      {company !== current.company && daysOld >= 1 ? (
+        <Banner tone="warn" title={`${company} was last read ${daysOld === 1 ? "yesterday" : `${daysOld} days ago`}`}>
+          Tally reads a company only while it is open on an office PC. Open {company} in Tally, then Sync now.
+        </Banner>
+      ) : null}
+
+      {view === "bills" ? <Bills company={company} p={p} /> : null}
+      {view === "debtors" ? <Debtors company={company} main={current.company} companies={companies.map((c) => c.company)} p={p} /> : null}
+      {view === "receipts" ? <Receipts company={company} p={p} may={{ enter: mayConfirm, leave: mayRecord }} /> : null}
+      {view === "suppliers" ? <Suppliers company={company} main={current.company} p={p} may={{ link: mayRecord, settle: mayConfirm }} /> : null}
+      {view === "vouchers" ? <Vouchers company={company} p={p} /> : null}
+      {view === "money" ? <MoneyInAndOut p={{ ...p, company }} seesBalances={mayConfirm} /> : null}
+      {view === "ledgers" ? <WhatLedgersAreFor p={{ ...p, company }} canConfirm={mayRecord} /> : null}
     </div>
   );
 }
 
-function Cards<S extends string>({
-  order,
-  meta,
-  counts,
-  active,
-  link,
-}: {
-  order: S[];
-  meta: Record<S, { label: string; say: string }>;
-  counts: Record<S, { count: number; sub: string }>;
-  active: S | null;
-  link: (s: S | null) => string;
-}) {
-  return (
-    <div className="mb-3.5 flex overflow-hidden rounded-[12px] border border-line bg-surface">
-      {order.map((s, i) => (
-        <Link
-          key={s}
-          href={link(active === s ? null : s)}
-          title={meta[s].say}
-          className={cx(
-            "flex-1 px-4 py-3 no-underline hover:bg-[#f7f9fc] hover:no-underline",
-            i < order.length - 1 && "border-r border-divider",
-            active === s && "bg-[#f3f1ff]",
-          )}
-        >
-          <div className="text-[11.5px] font-semibold text-muted">{meta[s].label}</div>
-          <div className="text-[19px] font-[750] text-heading tabular-nums">{counts[s].count.toLocaleString("en-IN")}</div>
-          <div className="text-[11.5px] text-muted tabular-nums">{counts[s].sub}</div>
-        </Link>
-      ))}
-    </div>
-  );
+/** How many receipts want a look, streamed: the page does not wait for the comparison to draw its tabs. */
+async function ToLookAt({ company }: { company: string }) {
+  const n = await receiptsToLookAt(company);
+  return n ? <span className="ml-1.5 rounded-full bg-brand-soft px-1.5 text-[11px] text-brand-deep tabular-nums">{n.toLocaleString("en-IN")}</span> : null;
 }
-
-const Pill = ({ tone, children }: { tone: string; children: React.ReactNode }) => (
-  <span className={cx("inline-flex h-[22px] items-center rounded-full px-2 text-[11.5px] font-semibold", tone)}>{children}</span>
-);
 
 async function Bills({ company, p }: { company: string; p: Params }) {
   const { rows, summary, from } = await tallySalesComparison(company);
@@ -205,9 +207,10 @@ async function Bills({ company, p }: { company: string; p: Params }) {
 
   return (
     <>
-      <Cards order={SALE_ORDER} meta={SALE_STATUS} counts={counts} active={status} link={(s) => href({ status: s ?? undefined, q: p.q })} />
+      <Cards order={SALE_ORDER} meta={SALE_STATUS} counts={counts} active={status} link={(s) => href({ company, status: s ?? undefined, q: p.q })} />
       <div className="overflow-hidden rounded-[12px] border border-line bg-surface">
         <form className="flex items-center gap-2 border-b border-divider px-3 py-2.5" action="/accounts/tally">
+          <input type="hidden" name="company" value={company} />
           {status ? <input type="hidden" name="status" value={status} /> : null}
           <input name="q" defaultValue={p.q ?? ""} placeholder="Bill number, party or customer…" className="h-8 w-[280px] rounded-[8px] border border-line px-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-brand" />
           <span className="ml-auto text-[12px] text-muted">
@@ -281,8 +284,17 @@ async function Bills({ company, p }: { company: string; p: Params }) {
   );
 }
 
-async function Debtors({ company, p }: { company: string; p: Params }) {
-  const rows = await tallyDebtors(company);
+/** "M/" and "MMI/": how each company's bill numbers start. */
+const series = (rows: Array<{ number: string }>) => {
+  const n = new Map<string, number>();
+  for (const r of rows) if (/^[A-Z]+\//.test(r.number)) n.set(`${billPrefix(r.number)}/`, (n.get(`${billPrefix(r.number)}/`) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+};
+
+async function Debtors({ company, main, companies, p }: { company: string; main: string; companies: string[]; p: Params }) {
+  const [rows, sales] = await Promise.all([tallyDebtors(company), tallySalesComparison(company)]);
+  const own = companies.length > 1 ? series(sales.rows.filter((r) => r.tally)) : null;
+  const other = company === main ? null : series((await tallySalesComparison(main)).rows.filter((r) => r.tally));
   const status = DEBTOR_ORDER.includes(p.status as DebtorStatus) ? (p.status as DebtorStatus) : null;
   const q = (p.q ?? "").trim().toUpperCase();
   const shown = rows.filter(
@@ -300,14 +312,17 @@ async function Debtors({ company, p }: { company: string; p: Params }) {
 
   return (
     <>
-      <Cards order={DEBTOR_ORDER} meta={DEBTOR_STATUS} counts={counts} active={status} link={(s) => href({ view: "debtors", status: s ?? undefined, q: p.q })} />
+      <Cards order={DEBTOR_ORDER} meta={DEBTOR_STATUS} counts={counts} active={status} link={(s) => href({ view: "debtors", company, status: s ?? undefined, q: p.q })} />
       <div className="overflow-hidden rounded-[12px] border border-line bg-surface">
         <form className="flex items-center gap-2 border-b border-divider px-3 py-2.5" action="/accounts/tally">
           <input type="hidden" name="view" value="debtors" />
+          <input type="hidden" name="company" value={company} />
           {status ? <input type="hidden" name="status" value={status} /> : null}
           <input name="q" defaultValue={p.q ?? ""} placeholder="Party or customer…" className="h-8 w-[280px] rounded-[8px] border border-line px-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-brand" />
           <span className="ml-auto text-[12px] text-muted">
-            Owed in Tally {money(tallyOwed)} · in MahekOne {money(mahekOwed)}. A Tally party is linked to a customer through the bills both agree on — never by its name.
+            {company !== main && own && other
+              ? `Only ${own} bills are compared here. The same customer’s ${other} bills are compared under ${main}.`
+              : `Owed in Tally ${money(tallyOwed)} · in MahekOne ${money(mahekOwed)}. A Tally party is linked to a customer through the bills both agree on — never by its name.`}
           </span>
         </form>
         <table className="w-full border-collapse">
@@ -316,10 +331,12 @@ async function Debtors({ company, p }: { company: string; p: Params }) {
               <th className={th}>Tally party</th>
               <th className={th}>MahekOne customer</th>
               <th className={cx(th, "text-right")}>Tally balance</th>
-              <th className={cx(th, "text-right")}>MahekOne outstanding</th>
+              <th className={cx(th, "text-right")}>{own ? `MahekOne, ${own} bills` : "MahekOne outstanding"}</th>
+
               <th className={cx(th, "text-right")} title="What Tally says is owed (a credit balance counts as nothing) minus MahekOne's outstanding">
                 Difference
               </th>
+              <th className={th} />
               <th className={th} />
             </tr>
           </thead>
@@ -351,11 +368,16 @@ async function Debtors({ company, p }: { company: string; p: Params }) {
                 <td className={td}>
                   <Pill tone={DEBTOR_STATUS[r.status].tone}>{DEBTOR_STATUS[r.status].label}</Pill>
                 </td>
+                <td className={cx(td, "text-right")}>
+                  <Link href={href({ view: "receipts", company, status: "all", q: r.party ?? r.customerName ?? undefined })} className={act}>
+                    See receipts
+                  </Link>
+                </td>
               </tr>
             ))}
             {shown.length === 0 ? (
               <tr>
-                <td className={cx(td, "py-6 text-center text-muted")} colSpan={6}>
+                <td className={cx(td, "py-6 text-center text-muted")} colSpan={7}>
                   Nothing here.
                 </td>
               </tr>
@@ -378,6 +400,7 @@ async function Vouchers({ company, p }: { company: string; p: Params }) {
     <div className="overflow-hidden rounded-[12px] border border-line bg-surface">
       <form className="flex flex-wrap items-center gap-2 border-b border-divider px-3 py-2.5" action="/accounts/tally">
         <input type="hidden" name="view" value="vouchers" />
+        <input type="hidden" name="company" value={company} />
         <select name="type" defaultValue={f.type ?? ""} className={input}>
           <option value="">Every type</option>
           {types.map((t) => (

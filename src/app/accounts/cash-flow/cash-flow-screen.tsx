@@ -4,24 +4,28 @@ import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { cx } from "@/components/ui/primitives";
 import type { PayoutPo, PayoutSupplier, PayoutView } from "@/lib/services/vendor-payout-service";
+import type { CashPosition } from "@/lib/services/cash-position-service";
 import { InfoTip } from "./info-tip";
 import { MoneyInSection, type CashInProps } from "./money-in-section";
 import { OverviewSection } from "./overview-section";
 import { PayoutsSection } from "./payouts-section";
+import { PositionSection } from "./position-section";
 
 /* ---------------------------------------------------------------------------
  * CASH FLOW — one screen for money going out and money coming in.
  *
- * Three tabs on one URL (`?view=`): the Overview is inflows against outflows
+ * Four tabs on one URL (`?view=`): Position is what Tally has in the bank and
+ * the cash boxes today, and only whoever confirms payments has it; the Overview is inflows against outflows
  * on one daily axis; Receivables is the collections forecast, customer by
  * date; Payables is the vendor payouts, vendor by date, dragged between
  * payment runs. Explanations live behind an "i", not on the screen.
  * ------------------------------------------------------------------------- */
 
-export type CashFlowView = "overview" | "in" | "out";
+export type CashFlowView = "position" | "overview" | "in" | "out";
 
 export function CashFlowScreen({
   view: initialView,
+  position,
   today,
   cashIn,
   payouts,
@@ -34,6 +38,8 @@ export function CashFlowScreen({
   canSettle,
 }: {
   view: CashFlowView;
+  /** Null for whoever may not see bank balances, or before Tally is read. */
+  position: CashPosition;
   today: string;
   cashIn: CashInProps;
   payouts: PayoutView[];
@@ -51,7 +57,7 @@ export function CashFlowScreen({
 
   function go(next: CashFlowView) {
     setView(next);
-    router.replace(next === "overview" ? pathname : `${pathname}?view=${next}`, { scroll: false });
+    router.replace(next === (position ? "position" : "overview") ? pathname : `${pathname}?view=${next}`, { scroll: false });
   }
 
   const counts = {
@@ -72,6 +78,7 @@ export function CashFlowScreen({
         <nav className="flex rounded-[8px] border border-line bg-canvas p-1" aria-label="Cash flow views">
           {(
             [
+              ...(position ? ([["position", "Position", null]] as const) : []),
               ["overview", "Overview", null],
               ["in", "Receivables", counts.in],
               ["out", "Payables", counts.out],
@@ -103,7 +110,9 @@ export function CashFlowScreen({
         </nav>
       </div>
 
-      {view === "overview" ? (
+      {view === "position" && position ? (
+        <PositionSection at={position} />
+      ) : view === "overview" || view === "position" ? (
         <OverviewSection ins={cashIn.items} outs={payouts} today={today} onGo={go} />
       ) : view === "in" ? (
         <MoneyInSection data={cashIn} today={today} />

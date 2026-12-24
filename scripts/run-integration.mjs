@@ -75,6 +75,8 @@ const files = [
   "src/lib/expense-limits.integration.test.ts",
   // Tally's bank and cash line by line, both companies, on a fake Tally; and what a ledger is for, confirmed.
   "src/lib/tally/money-lines.integration.test.ts",
+  // What that copy suggests: receipts, supplier payments, expenses, regular bills and the cash position.
+  "src/lib/tally-suggestions.integration.test.ts",
   // The Tasks app: closing with proof, transfers with consent, a manager's move.
   "src/lib/tasks/tasks.integration.test.ts",
   // The Studio: posters only for your own book, recipes that redraw, bulk skips

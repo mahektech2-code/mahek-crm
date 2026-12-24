@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/ui/overlays";
 import { Modal } from "@/components/ui/modal";
 import { Badge, Button, Card, Checkbox, controlClass, cx, Field, Input, PaiseInput, Select } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
+import { enterExpenseFromTally, enterExpensesFromTally } from "@/lib/actions/expense-entries";
 import { acceptClaim, answerAssignment, askAdjustmentApproval, assignPayment, matchPayment, reverseMatch, withdrawAssignment } from "@/lib/actions/expense-matching";
 import { entryLabel, EXPENSE_COMPANIES, type SubcategoryRule } from "@/lib/engines/expense-entries";
 import { ALLOCATION_KINDS, LINE_STATES, PAYMENT_STATES, type AllocationKind } from "@/lib/engines/expense-matching";
@@ -227,6 +228,7 @@ export function PaymentsToMatch({
   payKey,
   departments,
   rules,
+  regular,
   mayMatch,
   mayAssign,
 }: {
@@ -237,12 +239,29 @@ export function PaymentsToMatch({
   payKey: string | null;
   departments: string[];
   rules: SubcategoryRule[];
+  /** Ledgers that are regular bills, as "company|guid". */
+  regular: string[];
   mayMatch: boolean;
   mayAssign: boolean;
 }) {
   const router = useRouter();
   const { run } = useToast();
   const [assigning, setAssigning] = React.useState<PaymentRow | null>(null);
+  const [entering, setEntering] = React.useState<PaymentRow | null>(null);
+  const [ticked, setTicked] = React.useState<ReadonlySet<string>>(new Set());
+  const [refused, setRefused] = React.useState<Array<{ key: string; why: string }>>([]);
+  const [busy, go] = React.useTransition();
+  const names = new Map(rules.map((r) => [r.code, r.name]));
+  const follows = new Set(regular);
+  /* Nobody was asked for it, nothing is on it, and what its ledger is for is known: one press can enter it. */
+  const enterable = (r: PaymentRow) => mayMatch && r.state === "unmatched" && !r.usedPaise && !!r.subcategory && !r.likely.length;
+  const chosen = data.rows.filter((r) => ticked.has(r.key) && enterable(r));
+  const flip = (key: string) =>
+    setTicked((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const link = (over: Record<string, string | undefined>) => {
     const u = new URLSearchParams({ tab: "payments" });
     for (const [k, v] of Object.entries({ ...filter, ...over })) if (v) u.set(k, v);
@@ -257,14 +276,49 @@ export function PaymentsToMatch({
   ];
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-1.5">
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
         {segs.map(([k, label, n]) => (
           <Link key={k} href={link({ show: k || undefined })} className={cx("rounded-full border px-3 py-1 text-[12.5px] no-underline hover:no-underline", show === k ? "border-brand bg-brand-soft text-brand-deep" : "border-line text-body")}>
             {label}
             {n !== null ? ` · ${n}` : ""}
           </Link>
         ))}
+        {chosen.length ? (
+          <span className="ml-auto flex items-center gap-2 text-[12.5px] text-muted">
+            {chosen.length} ticked, {money(chosen.reduce((a, r) => a + r.leftPaise, 0))}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              onClick={() =>
+                go(async () => {
+                  const r = await run(enterExpensesFromTally(chosen.map((c) => c.key)));
+                  if (!r.ok) return;
+                  setTicked(new Set());
+                  setRefused(r.data.refused);
+                  router.refresh();
+                })
+              }
+            >
+              {busy ? "Entering…" : "Enter these from Tally"}
+            </Button>
+          </span>
+        ) : null}
       </div>
+      {refused.length ? (
+        <Card className="mb-3 px-4 py-3 text-[13px] text-body">
+          <b className="text-danger">
+            {refused.length} {refused.length === 1 ? "was" : "were"} not entered
+          </b>
+          <ul className="mt-1 mb-0 list-disc pl-5">
+            {refused.map((x) => (
+              <li key={x.key}>
+                {data.rows.find((r) => r.key === x.key)?.label ?? "A payment"}: {x.why}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
       <Card className="overflow-x-auto">
         <form key={JSON.stringify(filter)} action={base} className="flex flex-wrap items-center gap-2 border-b border-divider px-3 py-2.5">
           <input type="hidden" name="tab" value="payments" />
@@ -286,12 +340,22 @@ export function PaymentsToMatch({
         <table className="w-full border-collapse">
           <thead>
             <tr>
+              <th className={th}>
+                {data.rows.some(enterable) ? (
+                  <input
+                    type="checkbox"
+                    aria-label="Tick every payment that can be entered"
+                    checked={chosen.length > 0 && chosen.length === data.rows.filter(enterable).length}
+                    onChange={(e) => setTicked(new Set(e.target.checked ? data.rows.filter(enterable).map((r) => r.key) : []))}
+                    className="h-[15px] w-[15px] accent-brand"
+                  />
+                ) : null}
+              </th>
               <th className={th}>Date</th>
-              <th className={th}>From</th>
               <th className={th}>Paid to</th>
               <th className={cx(th, "text-right")}>Amount</th>
-              <th className={th}>Where it stands</th>
-              <th className={th}>Likely expense</th>
+              <th className={th}>Expense MahekOne would enter</th>
+              <th className={th}>Bill</th>
               <th className={th} />
             </tr>
           </thead>
@@ -300,45 +364,66 @@ export function PaymentsToMatch({
               const st = LINE_STATES[r.state];
               return (
                 <tr key={r.key} className="align-top hover:bg-canvas">
+                  <td className={cx(td, "w-8")}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Tick ${r.paidTo ?? "payment"}`}
+                      disabled={!enterable(r)}
+                      title={enterable(r) ? undefined : !mayMatch ? "Only whoever confirms payments in Accounts enters them from Tally." : r.state !== "unmatched" || r.usedPaise ? "Already matched or with a department." : r.likely.length ? "Match it to the expense already entered." : "Say what this ledger is for first."}
+                      checked={ticked.has(r.key) && enterable(r)}
+                      onChange={() => flip(r.key)}
+                      className="h-[15px] w-[15px] accent-brand"
+                    />
+                  </td>
                   <td className={cx(td, "whitespace-nowrap")}>
                     {shortDate(r.date)}
-                    <div className={small}>{r.type}{r.number ? ` ${r.number}` : ""}</div>
+                    <div className={small}>{r.account} payment</div>
                   </td>
-                  <td className={cx(td, "max-w-[160px]")}>{r.account}</td>
                   <td className={cx(td, "max-w-[280px]")}>
                     <b className="font-[650] text-ink">{r.paidTo ?? "—"}</b>
-                    <div className={small}>
-                      {r.kindLabel}
-                      {r.narration ? ` · ${r.narration}` : ""}
-                      {r.reference ? ` · ${r.reference}` : ""}
-                    </div>
+                    <div className={small}>{[r.narration, r.reference].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td className={cx(td, "text-right whitespace-nowrap tabular-nums")}>
                     <b className="font-[650] text-ink">{money(r.absPaise)}</b>
                     {r.usedPaise ? <div className={small}>{money(r.leftPaise)} left</div> : null}
                   </td>
-                  <td className={cx(td, "max-w-[220px]")}>
-                    <Badge tone={st.tone}>{st.label}</Badge>
-                    {r.assignment && r.state !== "matched" ? (
-                      <div className={small}>
-                        {r.assignment.department}
-                        {r.assignment.expenseNo ? ` entered ${entryLabel(r.assignment.expenseNo)}` : ""}
-                        {r.assignment.returnReason ? `: ${r.assignment.returnReason}` : ""}
-                        {r.assignment.suggestedDepartment ? ` (try ${r.assignment.suggestedDepartment})` : ""}
-                      </div>
-                    ) : null}
-                  </td>
-                  <td className={cx(td, "max-w-[220px]")}>
-                    {r.likely[0] ? (
+                  <td className={cx(td, "max-w-[260px]")}>
+                    {r.state !== "unmatched" ? (
                       <>
-                        <b className="font-[650] text-ink">{r.likely[0].label}</b>
+                        <Badge tone={st.tone}>{st.label}</Badge>
+                        {r.assignment && r.state !== "matched" ? (
+                          <div className={small}>
+                            {r.assignment.department}
+                            {r.assignment.expenseNo ? ` entered ${entryLabel(r.assignment.expenseNo)}` : ""}
+                            {r.assignment.returnReason ? `: ${r.assignment.returnReason}` : ""}
+                            {r.assignment.suggestedDepartment ? ` (try ${r.assignment.suggestedDepartment})` : ""}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : r.likely[0] ? (
+                      <>
+                        Already entered: <b className="font-[650] text-ink">{r.likely[0].label}</b>
                         <div className={small}>{r.likely[0].reasons.join(" · ")}</div>
                       </>
                     ) : (
-                      <span className="text-muted">—</span>
+                      <>
+                        {r.subcategory ? (names.get(r.subcategory) ?? r.kindLabel) : r.kindLabel}
+                        {r.otherGuid && follows.has(`${r.company}|${r.otherGuid}`) ? (
+                          <span className="ml-2">
+                            <Badge tone="brand">Regular bill</Badge>
+                          </span>
+                        ) : null}
+                        <div className={small}>{r.subcategory ? "From what this ledger is for" : "Choose the category when you enter it"}</div>
+                      </>
                     )}
                   </td>
+                  <td className={cx(td, "whitespace-nowrap text-muted")}>{r.state === "unmatched" && !r.likely.length ? "To add" : ""}</td>
                   <td className={cx(td, "text-right whitespace-nowrap")}>
+                    {r.state === "unmatched" && !r.usedPaise && mayMatch ? (
+                      <button type="button" className="mr-3 text-[12.5px] font-semibold text-brand-deep" onClick={() => setEntering(r)}>
+                        Enter from Tally
+                      </button>
+                    ) : null}
                     {r.state !== "matched" && mayMatch ? (
                       <Link href={link({ pay: r.key })} scroll={false} className="mr-3 text-[12.5px] font-semibold">
                         Match
@@ -369,12 +454,107 @@ export function PaymentsToMatch({
         </table>
         {data.more ? <div className="px-3 py-2.5 text-[12px] text-muted">{data.more} more. Narrow by dates or search.</div> : null}
         <div className="border-t border-divider px-3 py-2 text-[11.5px] text-muted">
-          From {shortDate(data.from)}. Supplier, customer and salary payments, and money moved between our own accounts, show only with Every kind of payment.
+          Entering from Tally makes the expense and matches it to this payment in one step. The bill can be added later. From {shortDate(data.from)}. Supplier, customer and salary payments, and money moved between our own accounts, show only with Every kind of payment.
         </div>
       </Card>
       {pay && payKey ? <PayDialog key={payKey} payKey={payKey} pay={pay} close={() => router.push(link({}), { scroll: false })} /> : null}
+      {entering ? <EnterDialog key={entering.key} row={entering} departments={departments} rules={rules} close={() => setEntering(null)} /> : null}
       {assigning ? <AssignDialog key={assigning.key} row={assigning} departments={departments} rules={rules} close={() => setAssigning(null)} /> : null}
     </>
+  );
+}
+
+/** One payment entered as an expense, with what Tally does not know: the department, and the category where its ledger has none. */
+function EnterDialog({ row, departments, rules, close }: { row: PaymentRow; departments: string[]; rules: SubcategoryRule[]; close: () => void }) {
+  const router = useRouter();
+  const { run } = useToast();
+  const [subcategory, setSubcategory] = React.useState(row.subcategory ?? "");
+  const [department, setDepartment] = React.useState("");
+  const [payee, setPayee] = React.useState(row.narration || row.paidTo || "");
+  const [description, setDescription] = React.useState([row.paidTo, row.narration].filter(Boolean).join(": "));
+  const [separate, setSeparate] = React.useState(false);
+  const [over, setOver] = React.useState("");
+  const [error, setError] = React.useState<{ text: string; code?: string } | null>(null);
+  const [busy, go] = React.useTransition();
+  const groups = [...new Map(rules.map((r) => [r.categoryCode, r.category]))];
+  return (
+    <Modal
+      open
+      onClose={close}
+      width={560}
+      title={`Enter ${money(row.leftPaise)} to ${row.paidTo ?? "somebody"} as an expense`}
+      footer={
+        <>
+          <Button onClick={close}>Close</Button>
+          <Button
+            variant="primary"
+            disabled={busy || !subcategory}
+            title={subcategory ? undefined : "Choose what it was for."}
+            onClick={() =>
+              go(async () => {
+                const r = await run(enterExpenseFromTally({ key: row.key, subcategory, department: department || null, payee, description, separate, overLimitReason: over }));
+                if (!r.ok) return setError({ text: r.error, code: r.code });
+                close();
+                router.refresh();
+              })
+            }
+          >
+            {busy ? "Entering…" : "Enter expense"}
+          </Button>
+        </>
+      }
+    >
+      <p className="mt-0 mb-3 text-[13px] text-pretty text-muted">
+        Paid from {row.account} on {shortDate(row.date)}. The expense is matched to this payment as it is entered, and the bill can be added later.
+      </p>
+      {error ? (
+        <p role="alert" className="mb-3 text-[13px] text-danger">
+          {error.text}
+        </p>
+      ) : null}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+        <Field label="What for" required>
+          <Select value={subcategory} onChange={(e) => setSubcategory(e.target.value)}>
+            <option value="">Choose…</option>
+            {groups.map(([code, name]) => (
+              <optgroup key={code} label={name}>
+                {rules.filter((r) => r.categoryCode === code).map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Department" optional>
+          <Select value={department} onChange={(e) => setDepartment(e.target.value)}>
+            <option value="">None</option>
+            {departments.map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Paid to">
+          <Input value={payee} onChange={(e) => setPayee(e.target.value)} />
+        </Field>
+        <Field label="Description">
+          <Input value={description} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        {error?.code === "duplicate" ? (
+          <div className="col-span-2">
+            <Checkbox label="This is a separate expense" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+          </div>
+        ) : null}
+        {error && /limit/i.test(error.text) ? (
+          <div className="col-span-2">
+            <Field label="Why it goes over the limit" required>
+              <Input value={over} onChange={(e) => setOver(e.target.value)} />
+            </Field>
+          </div>
+        ) : null}
+      </div>
+    </Modal>
   );
 }
 

@@ -13,7 +13,6 @@ export function SyncNow({ allowed }: { allowed: boolean }) {
   const [busy, start] = React.useTransition();
   return (
     <Button
-      variant="primary"
       disabled={!allowed || busy}
       title={allowed ? undefined : "Only someone who records payments in Accounts can do this."}
       onClick={() =>

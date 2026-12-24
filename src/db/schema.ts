@@ -21738,6 +21738,72 @@ export const tallyPartyLinks = pgTable("tally_party_links", {
 });
 
 /**
+ * A TALLY RECEIPT SOMEBODY LOOKED AT AND LEFT AS IT IS — not ours to enter, or
+ * different for a reason. Holds only while both amounts stay what they were
+ * then: a voucher or a payment changed since is asked about again.
+ */
+export const tallyReceiptReviews = pgTable(
+  "tally_receipt_reviews",
+  {
+    company: text("company").notNull(),
+    voucherGuid: text("voucher_guid").notNull(),
+    ledgerGuid: text("ledger_guid").notNull(),
+    reason: text("reason").notNull(),
+    tallyPaise: bigint("tally_paise", { mode: "number" }).notNull(),
+    /** What was entered here then. Zero: nothing. */
+    mahekPaise: bigint("mahek_paise", { mode: "number" }).notNull(),
+    reviewedById: text("reviewed_by_id").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "tally_receipt_reviews_pk", columns: [t.company, t.voucherGuid, t.ledgerGuid] })],
+);
+
+/** WHICH TALLY LEDGER A SUPPLIER IS, said by a person. Without a row it is read off purchase bills both sides have. */
+export const tallySupplierLinks = pgTable("tally_supplier_links", {
+  supplierId: text("supplier_id")
+    .primaryKey()
+    .references(() => erpSuppliers.id, { onDelete: "cascade" }),
+  ledgerName: text("ledger_name").notNull(),
+  linkedById: text("linked_by_id").references(() => users.id),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * WHAT ACCOUNTS SAID ABOUT A BILL THAT COMES EVERY MONTH. Most are found from
+ * Tally and have no row; a row adds one, names it, or (`followed` false) says
+ * a found one is not a regular bill.
+ */
+export const regularBills = pgTable(
+  "regular_bills",
+  {
+    company: text("company").notNull(),
+    ledgerGuid: text("ledger_guid").notNull(),
+    name: text("name"),
+    usualPaise: bigint("usual_paise", { mode: "number" }),
+    byDay: integer("by_day"),
+    followed: boolean("followed").notNull().default(true),
+    updatedById: text("updated_by_id").references(() => users.id),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "regular_bills_pk", columns: [t.company, t.ledgerGuid] }), check("regular_bills_by_day", sql`${t.byDay} is null or ${t.byDay} between 1 and 31`)],
+);
+
+/** Each thing Accounts were told about a regular bill, once a month. */
+export const regularBillAlerts = pgTable(
+  "regular_bill_alerts",
+  {
+    company: text("company").notNull(),
+    ledgerGuid: text("ledger_guid").notNull(),
+    /** YYYY-MM */
+    month: text("month").notNull(),
+    /** late | higher | short */
+    kind: text("kind").notNull(),
+    toldAt: timestamp("told_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "regular_bill_alerts_pk", columns: [t.company, t.ledgerGuid, t.month, t.kind] })],
+);
+
+/**
  * EVERY SALES VOUCHER MAHEKONE SENT TO TALLY, and what became of it. Written
  * BEFORE the voucher is sent, so a send that timed out — Tally may or may not
  * have made it — is on record and the next Confirm looks for it in Tally

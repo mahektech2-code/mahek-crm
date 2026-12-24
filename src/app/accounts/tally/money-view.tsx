@@ -21,28 +21,10 @@ const num = "text-right tabular-nums";
 const input = "h-8 rounded-[8px] border border-line px-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-brand";
 const day = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null);
 
-/** Which company, said as chips — nothing to choose with only one. */
-async function pickCompany(p: Params, view: string) {
+/** Which company's money: the page's chips say it. */
+async function pickCompany(p: Params) {
   const companies = await tallyMoneyCompanies();
-  const at = companies.find((c) => c.company === p.company) ?? companies[0] ?? null;
-  const chips =
-    companies.length > 1 ? (
-      <div className="mb-3 flex flex-wrap gap-2">
-        {companies.map((c) => (
-          <Link
-            key={c.company}
-            href={`/accounts/tally?${new URLSearchParams({ view, company: c.company })}`}
-            className={cx(
-              "rounded-full border px-3 py-1 text-[12.5px] font-[650] no-underline hover:no-underline",
-              c.company === at?.company ? "border-brand bg-[#f3f1ff] text-brand-deep" : "border-line bg-surface text-muted hover:text-ink",
-            )}
-          >
-            {c.company}
-          </Link>
-        ))}
-      </div>
-    ) : null;
-  return { at, chips };
+  return companies.find((c) => c.company === p.company) ?? companies[0] ?? null;
 }
 
 const NotYet = () => (
@@ -52,11 +34,10 @@ const NotYet = () => (
 );
 
 export async function MoneyInAndOut({ p, seesBalances }: { p: Params; seesBalances: boolean }) {
-  const { at, chips } = await pickCompany(p, "money");
+  const at = await pickCompany(p);
   if (!at?.linesReadAt)
     return (
       <>
-        {chips}
         {at?.linesError ? <div className="mb-3 rounded-[12px] border border-danger bg-danger-soft/40 px-4 py-3 text-[13px] text-body">Tally was asked and refused: {at.linesError}</div> : null}
         <NotYet />
       </>
@@ -90,7 +71,6 @@ export async function MoneyInAndOut({ p, seesBalances }: { p: Params; seesBalanc
 
   return (
     <>
-      {chips}
       <div className="mb-3 text-[12.5px] text-muted">
         {at.company} · entries read {calendarDate(at.linesReadAt) === today ? "today" : shortDate(at.linesReadAt)}, {clock(at.linesReadAt)}. These are entries made in Tally; they do not show the money has cleared the bank.
         {at.linesError ? <b className="ml-1 text-danger">{at.linesError}.</b> : null}
@@ -236,13 +216,11 @@ export async function MoneyInAndOut({ p, seesBalances }: { p: Params; seesBalanc
 }
 
 export async function WhatLedgersAreFor({ p, canConfirm }: { p: Params; canConfirm: boolean }) {
-  const { at, chips } = await pickCompany(p, "ledgers");
+  const at = await pickCompany(p);
   if (!at) return <NotYet />;
   const [ledgers, subs] = await Promise.all([tallyLedgerPurposes(at.company), expenseCategoryNames()]);
   return (
-    <>
-      {chips}
-      <LedgerPurposes
+    <LedgerPurposes
         key={at.company}
         company={at.company}
         canConfirm={canConfirm}
@@ -256,7 +234,6 @@ export async function WhatLedgersAreFor({ p, canConfirm }: { p: Params; canConfi
           subcategory: l.role.subcategory,
           confirmed: l.confirmed ? `${l.confirmed.by ?? "Somebody"}, ${shortDate(l.confirmed.at)}` : null,
         }))}
-      />
-    </>
+    />
   );
 }
