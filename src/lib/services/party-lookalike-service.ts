@@ -39,10 +39,13 @@ const SCAN = 400;
 export async function lookalikesOf(
   partyId: string,
   /** Where only a party we bill ourselves may be chosen — a distributor. */
-  opts: { billedDirectly?: boolean } = {},
+  opts: {
+    billedDirectly?: boolean;
+    /** The ERP offers the whole book to whoever holds its order screen; the caller has checked that. */
+    wholeBook?: boolean;
+  } = {},
 ): Promise<{ parties: PartyLookalike[]; total: number }> {
-  const ctx = await resolveScope();
-  const scope = scopedToUsers(scopedUserIds(ctx.scope));
+  const scope = opts.wholeBook ? undefined : scopedToUsers(scopedUserIds((await resolveScope()).scope));
 
   const [picked] = await db
     .select({

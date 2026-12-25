@@ -1,7 +1,7 @@
 "use client";
 
 import { resultError } from "./use-act";
-import { Fragment, createContext, useCallback, useContext, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Callout, cx, SectionLabel, Td, Th, Tr, buttonClass } from "@/components/ui/primitives";
 import { labelClass, LinkButton } from "./look";
@@ -31,6 +31,8 @@ import { formSub, promptSub } from "./quiet-copy";
 import { DuplicateDialog } from "@/components/orders/duplicate-dialog";
 import { reportSameOrderAction } from "@/lib/actions/order-duplicate";
 import type { DuplicateFound } from "@/lib/erp/order-hub";
+import { erpPartyLookalikes } from "@/lib/actions/erp";
+import { usePartyConfirm } from "@/components/ui/use-party-confirm";
 
 /* ---------------------------------------------------------------------------
  * The ERP's overlays, held once for the whole app: the form dialog, the prompt
@@ -592,6 +594,10 @@ function FormDialog({
   const [laidOut, setLaidOut] = useState<string | null>(() => (spec.initLines?.length ? JSON.stringify(spec.initLines.map((l) => ({ ...blankLine(), ...l }))) : null));
   const data = spec.data ?? {};
   const kit = useKit();
+  const findParty = useCallback((key: string, opts: { billedDirectly?: boolean }) => erpPartyLookalikes(spec.screen, key, opts.billedDirectly === true), [spec.screen]);
+  const { guard: guardParty, dialog: partyDialog } = usePartyConfirm(findParty);
+  /* The pick is applied after the check answers, onto the form as it then stands. */
+  const applyHeader = useRef<(f: FieldSpec, v: string) => void>(() => undefined);
 
   /* A line's `fillBy` fields, refreshed after `changed` moved — header or line. */
   const fillLine = (l: Record<string, string>, hdr: Record<string, string>, changed: string) => {
@@ -709,6 +715,48 @@ function FormDialog({
   const summary = runCalc(`${spec.screen}.summary`, { h, l: {}, lines, i: -1, data });
   const errored = new Set(Object.entries(errs).filter(([, m]) => m).map(([k]) => pageOfError(pages, k)).filter((i) => i >= 0));
 
+  const setHeader = (f: FieldSpec, v: string) => {
+    let nh = { ...h, [f.k]: v };
+    /* A header field filled from another (a PO item fills the item it
+       names). It moves too, so the lines reading it refill: the billing
+       party fills its price list, and the list fills each line's rate. */
+    const moved = [f.k];
+    for (const g of spec.header) {
+      if (!g.fillBy || !g.fillBy.by.includes(f.k)) continue;
+      const x = refillOf(g, h, nh);
+      if (x != null) {
+        nh = { ...nh, [g.k]: x };
+        moved.push(g.k);
+      }
+    }
+    /* A pick that brings its own lines (an SFG product its recipe). */
+    const from = spec.linesFrom?.by === f.k ? spec.linesFrom.map[v] : undefined;
+    if (from?.length) {
+      for (const [k, x] of Object.entries(spec.linesFrom!.set ?? {})) if (!nh[k]) nh = { ...nh, [k]: x };
+      const nextLines = from.map((l) => ({ ...blankLine(), ...l }));
+      const blank = JSON.stringify(blankLine());
+      const untouched = lines.every((l) => JSON.stringify(l) === blank) || JSON.stringify(lines) === laidOut;
+      const lay = () => {
+        setLines(nextLines);
+        setLaidOut(JSON.stringify(nextLines));
+      };
+      if (untouched) lay();
+      else confirm(`Replace these lines with ${v}'s ${from.length === 1 ? "line" : `${from.length} lines`}? What you have entered on them is cleared.`, lay);
+    }
+    setH(nh);
+    if (!from?.length && spec.line?.some((x) => x.fillBy?.by.some((k) => moved.includes(k)))) setLines((s) => s.map((x) => moved.reduce((l, k) => fillLine(l, nh, k), x)));
+    setErrs((s) => ({ ...s, [`h.${f.k}`]: "" }));
+  };
+  useEffect(() => {
+    applyHeader.current = setHeader;
+  });
+
+  const pickHeader = async (f: FieldSpec, v: string) => {
+    if (!v || !spec.confirmParty?.includes(f.k)) return setHeader(f, v);
+    const party = await guardParty({ id: v, name: v }, { billedDirectly: f.k === "billing" });
+    if (party) applyHeader.current(f, party.id);
+  };
+
   const headerField = (f: FieldSpec, i: number, shown: FieldSpec[], drawSec: boolean) => (
     <Fragment key={f.k}>
       {/* A section named after its own first field ("Purchase rule" over
@@ -727,38 +775,7 @@ function FormDialog({
           const target = f.k.replace(/^ai/, "").replace(/^./, (c) => c.toLowerCase());
           setH((s) => ({ ...s, [target]: v }));
         }}
-        onChange={(v) => {
-          let nh = { ...h, [f.k]: v };
-          /* A header field filled from another (a PO item fills the item it
-             names). It moves too, so the lines reading it refill: the billing
-             party fills its price list, and the list fills each line's rate. */
-          const moved = [f.k];
-          for (const g of spec.header) {
-            if (!g.fillBy || !g.fillBy.by.includes(f.k)) continue;
-            const x = refillOf(g, h, nh);
-            if (x != null) {
-              nh = { ...nh, [g.k]: x };
-              moved.push(g.k);
-            }
-          }
-          /* A pick that brings its own lines (an SFG product its recipe). */
-          const from = spec.linesFrom?.by === f.k ? spec.linesFrom.map[v] : undefined;
-          if (from?.length) {
-            for (const [k, x] of Object.entries(spec.linesFrom!.set ?? {})) if (!nh[k]) nh = { ...nh, [k]: x };
-            const nextLines = from.map((l) => ({ ...blankLine(), ...l }));
-            const blank = JSON.stringify(blankLine());
-            const untouched = lines.every((l) => JSON.stringify(l) === blank) || JSON.stringify(lines) === laidOut;
-            const lay = () => {
-              setLines(nextLines);
-              setLaidOut(JSON.stringify(nextLines));
-            };
-            if (untouched) lay();
-            else confirm(`Replace these lines with ${v}'s ${from.length === 1 ? "line" : `${from.length} lines`}? What you have entered on them is cleared.`, lay);
-          }
-          setH(nh);
-          if (!from?.length && spec.line?.some((x) => x.fillBy?.by.some((k) => moved.includes(k)))) setLines((s) => s.map((x) => moved.reduce((l, k) => fillLine(l, nh, k), x)));
-          setErrs((s) => ({ ...s, [`h.${f.k}`]: "" }));
-        }}
+        onChange={(v) => void pickHeader(f, v)}
       />
     </Fragment>
   );
@@ -966,6 +983,7 @@ function FormDialog({
           }}
         />
       ) : null}
+      {partyDialog}
     </ErpDialog>
   );
 }

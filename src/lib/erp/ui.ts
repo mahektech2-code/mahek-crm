@@ -244,6 +244,8 @@ export type FormSpec = {
   /** Multi-line documents (a PR, an SFG batch, an order). */
   line?: FieldSpec[];
   lineLabel?: string;
+  /** Header fields naming a party: a pick with lookalikes asks "Similar Party Names Found" first. */
+  confirmParty?: string[];
   /**
    * How the lines are drawn. `cards` (the default) is a block of fields per
    * line, right for a document of a few lines; `table` is one compact row per
