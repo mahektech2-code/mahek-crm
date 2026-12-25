@@ -1530,12 +1530,7 @@ function orderList(scope: Scope): ScreenModule {
                   ? [
                       { id: "unbill", l: "Undo billing", why: dispatched ? "It has been dispatch-verified" : "", impact: { kind: "erp-order-unbill", id: l.o.id } } as ActionSpec,
                       { id: "invoiceFile", l: hasPdf ? "Replace invoice PDF" : "Add invoice PDF", primary: checking && !hasPdf, prompt: INVOICE_FILE_PROMPT(l.o.orderNo, hasPdf) } as ActionSpec,
-                      {
-                        id: "changeInvoice",
-                        l: "Change invoice",
-                        why: dispatched ? "It has been dispatch-verified" : "",
-                        prompt: invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, "An approved invoice goes back to the checker.", { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() }),
-                      } as ActionSpec,
+                      changeInvoiceAction(ctx, l, dispatched),
                     ]
                   : billRequestActions(l, live, blockers, requester)),
                 ...(checker && l.inDetails && !l.dispatched
@@ -2069,6 +2064,22 @@ async function doInvoiceFile(ctx: ErpContext, id: string, values: Record<string,
  * backslash-s is cooked to a plain "s", so spaces were never stripped and
  * "MMI/26-27/ 900" did not match "MMI/26-27/900".
  */
+/**
+ * CHANGE INVOICE, as both menus offer it. Before dispatch anybody on the screen
+ * corrects it; once the goods have left only an administrator does, and says
+ * why, because the number is on a bill Accounts are collecting against.
+ */
+function changeInvoiceAction(ctx: ErpContext, l: OrderLine, dispatched: boolean): ActionSpec {
+  const sub = dispatched
+    ? "This order has been dispatch-verified: the bill in Accounts takes the new number. Correct it in Tally too."
+    : "An approved invoice goes back to the checker.";
+  const prompt = invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, sub, { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() });
+  /* The field is there for an administrator even before dispatch: an order
+     sharing this invoice may already have left, and the reason is asked then. */
+  if (ctx.administrator) prompt.fields.push({ k: "reason", l: "Reason (needed once dispatched)", t: "area", req: dispatched });
+  return { id: "changeInvoice", l: "Change invoice", why: dispatched && !ctx.administrator ? "Dispatch-verified: only an administrator changes it" : "", prompt };
+}
+
 async function invoiceHolders(except: number[], key: string): Promise<(InvoiceHolder & { spelled: string })[]> {
   const rows = (await db.execute(sql`
     select distinct on (o.order_no) o.order_no as n, o.billing_customer_id as "billingId", c.name as "billingName",
@@ -2799,6 +2810,12 @@ async function doUnbill(ctx: ErpContext, ids: string[]) {
  * moves every order on it — one Tally document has one number and one date,
  * and correcting it on one order would leave the others disagreeing. Taking a
  * single order off a shared invoice is Undo billing, then Bill it again.
+ *
+ * AFTER DISPATCH it is an administrator's, with a reason. The order book is
+ * rewritten from the ERP below, so the bill in Accounts takes the new number
+ * without anybody retyping it there, and keeps its payments — it is the same
+ * row. The transport record and the bill request hold their own copy of the
+ * number, so those move with it.
  */
 async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<string, string>) {
   const inv = readInvoice(values);
@@ -2806,7 +2823,6 @@ async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<strin
   const [order] = [...(await wholeOrders([id])).values()];
   const billed = (order ?? []).filter((l) => l.inDetails);
   if (!billed.length) return err("The order is not billed; Bill it records the invoice.", "rule_violation");
-  if (billed.some((l) => l.dispatched)) return err("The order has been dispatch-verified.", "rule_violation");
   const no = billed[0].o.orderNo;
   const party = billed[0].billing;
   const oldKey = invoiceKey(billed[0].o.tallyBillNo);
@@ -2814,19 +2830,46 @@ async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<strin
   const byNo = new Map<number, OrderLine[]>([[no, order]]);
   if (sharing.length) for (const l of await orderLines({ orderNos: sharing })) byNo.set(l.o.orderNo, [...(byNo.get(l.o.orderNo) ?? []), l]);
   const left = [...byNo.entries()].filter(([, ls]) => ls.some((l) => l.inDetails && l.dispatched)).map(([n]) => n);
-  if (left.length) return err(`Invoice ${billed[0].o.tallyBillNo} is shared with order${left.length === 1 ? "" : "s"} ${left.join(", ")}, already dispatch-verified, so it cannot change now.`, "rule_violation");
+  const reason = text(values.reason);
+  if (left.length) {
+    if (!ctx.administrator) return err(`Invoice ${billed[0].o.tallyBillNo} is on order${left.length === 1 ? "" : "s"} ${left.join(", ")}, already dispatch-verified, so only an administrator changes it now.`, "not_permitted");
+    if (!reason) return fieldErr("reason", "Say why the number is changing after dispatch");
+  }
   const nos = [...byNo.keys()];
   const refusal = invoiceShareRefusal(inv.no, party.id, inv.date, await invoiceHolders(nos, inv.key));
   if (refusal) return fieldErr("invoiceNo", refusal);
+  if (left.length) {
+    /* Another party's bill already under this number would leave ours suffixed
+       in Accounts, silently differing from what was typed. */
+    const [held] = (await db.execute(sql`
+      select c.name from bills b join customers c on c.id = b.customer_id
+       where b.customer_id <> ${party.id}
+         and upper(regexp_replace(b.bill_no, '[[:space:]]', '', 'g')) = ${inv.key}
+       limit 1`)) as unknown as { name: string }[];
+    if (held) return fieldErr("invoiceNo", `Accounts already have bill ${inv.no} for ${held.name}.`);
+  }
   const before = new Map(nos.map((n) => [n, invoiceSnapshot(byNo.get(n)!)]));
   await db
     .update(erpOrders)
     .set({ tallyBillNo: inv.no, invoiceDate: inv.date, updatedAt: new Date(), updatedById: ctx.user.id })
     .where(inArray(erpOrders.id, [...byNo.values()].flat().filter((l) => l.inDetails).map((l) => l.o.id)));
+  if (oldKey) {
+    await db.execute(sql`update erp_transports set bill_no = ${inv.no}
+       where order_no in ${nos} and upper(regexp_replace(coalesce(bill_no, ''), '[[:space:]]', '', 'g')) = ${oldKey}`);
+    await db.execute(sql`update erp_bill_requests set tally_bill_no = ${inv.no}, invoice_date = ${inv.date}
+       where order_no in ${nos} and upper(regexp_replace(coalesce(tally_bill_no, ''), '[[:space:]]', '', 'g')) = ${oldKey}`);
+  }
   const was = before.get(no)!;
-  await erpAudit(ctx, "erp.order.invoice", "erp_order", nos.join(","), { invoiceNo: was.invoiceNo, invoiceDate: was.invoiceDate }, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos });
+  await erpAudit(ctx, "erp.order.invoice", "erp_order", nos.join(","), { invoiceNo: was.invoiceNo, invoiceDate: was.invoiceDate }, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos, ...(left.length ? { reason, afterDispatch: left } : {}) });
   for (const n of nos) await reopenInvoiceCheck(ctx, n, before.get(n)!);
-  await syncBookOrders(nos);
+  /* Accounts allow one bill per number, so orders sharing an invoice have one
+     bill under it and the rest suffixed. The bill holding the plain number is
+     written first, or a rename would hand it to a different order. */
+  const plain = (await db.execute(sql`
+    select external_ref as ref from bills
+     where external_ref in ${nos.map((n) => `ERPBILL-${n}`)} and bill_no not like '%/ERP%'`)) as unknown as { ref: string }[];
+  const holds = new Set(plain.map((p) => p.ref));
+  await syncBookOrders([...nos].sort((a, b) => Number(holds.has(`ERPBILL-${b}`)) - Number(holds.has(`ERPBILL-${a}`)) || a - b));
   return okVoid(nos.length === 1 ? `Invoice on order ${no} is now ${inv.no}` : `Invoice on orders ${nos.join(", ")} is now ${inv.no}`);
 }
 
@@ -4025,12 +4068,7 @@ const orderDetails: ScreenModule = {
             { id: "gst", l: "Change GST", why: d.verification === "Verified" ? "The line has been dispatch-verified" : "", prompt: { title: "GST", submit: "Save", fields: [{ k: "gst", l: "GST", t: "select", req: true, opts: ["18%", "0%"] }], init: { gst: d.gstBp ? "18%" : "0%" } } },
             /* The same two the Orders tabs carry, so a bill found here is undone or corrected here (`lineHandlers`). Both refuse once the order has left. */
             { id: "unbill", l: "Undo billing", why: d.verification === "Verified" ? "It has been dispatch-verified" : "", impact: { kind: "erp-order-unbill", id: l.o.id } },
-            {
-              id: "changeInvoice",
-              l: "Change invoice",
-              why: d.verification === "Verified" ? "It has been dispatch-verified" : "",
-              prompt: invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, "An approved invoice goes back to the checker.", { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() }),
-            },
+            changeInvoiceAction(ctx, l, d.verification === "Verified"),
             { id: "select", l: "Show the whole order", href: erpLink("orderDetails", { f: (byNo.get(l.o.orderNo) ?? []).join(","), fl: `Order ${l.o.orderNo}` }) },
             { id: "view", l: "Open the order", href: erpLink("orders", { open: l.o.id }) },
             { id: "scan", l: gate ? "Scan its boxes" : "Dispatch desk", primary: !!gate, href: erpDispatchHref(l.o.orderNo) },
