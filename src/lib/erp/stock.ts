@@ -387,7 +387,58 @@ async function allSfgRates(): Promise<Map<string, number | null>> {
   }
   const out = new Map<string, number | null>();
   for (const [k, v] of by) out.set(k, sfgRate(v));
+  await addReworkRates(out);
   return out;
+}
+
+/**
+ * A rework's recovered litres cost the liquid that went into it, at its source
+ * lot's thinner rate, plus that material's share of the return transport. The
+ * can and the box it came back in are not recovered, so they are not carried.
+ * Oldest first: a rework can only draw from a lot made before it.
+ */
+async function addReworkRates(out: Map<string, number | null>): Promise<void> {
+  const reworks = await rows<{ sfgLot: string; output: number; fg: string | null; lot: string; cans: number; transport: number }>(
+    sql`select w.sfg_lot_code as "sfgLot", w.output_litres::float8 as output, r.finished_good_id as fg, r.lot_code as lot,
+               (d.quantity * case when r.lot_from = 'pack' then coalesce(p.cans_per_box, 1) else 1 end)::float8 as cans,
+               coalesce(r.transport_cost_paise * d.quantity / nullif(r.received_qty, 0), 0)::float8 as transport
+          from erp_rework_orders w
+          join erp_return_dispositions d on d.id = w.disposition_id
+          join erp_customer_returns r on r.id = d.customer_return_id
+          join products p on p.id = r.sku_id
+         where w.status = 'completed' and w.output_litres > 0
+         order by w.rework_no`,
+    db,
+    false,
+  );
+  if (!reworks.length) return;
+  const fills = await rows<{ fg: string; lot: string; sfgLot: string; canSize: number; cans: number }>(
+    sql`select finished_good_id as fg, lot_code as lot, sfg_lot_code as "sfgLot", can_size::float8 as "canSize", cans::float8 as cans from erp_fg_fills`,
+    db,
+    false,
+  );
+  const packed = await rows<PackedFrom>(
+    sql`select batch_no as "batchNo", finished_good_id as "finishedGoodId", fg_lot_code as "fgLotCode", cans::float8 as cans from erp_pack_lines`,
+    db,
+    false,
+  );
+  const lines = packed.map((l) => ({ ...l, cans: num(l.cans) }));
+  for (const w of reworks) {
+    if (!w.fg) continue;
+    const liquid = new Map<string, LotCost>();
+    for (const f of fills) {
+      const k = fgKey(f.fg, f.lot);
+      const a = liquid.get(k) ?? { cost: 0, cans: 0, litres: 0, basis: "can" as const, unknown: false };
+      const rate = out.get(f.sfgLot);
+      if (rate == null || rate <= 0) a.unknown = true;
+      else a.cost += rate * num(f.canSize) * num(f.cans);
+      a.cans += num(f.cans);
+      liquid.set(k, a);
+    }
+    const key = fgKey(w.fg, w.lot);
+    const src = returnedLotCosts(liquid, [key], lines).get(key);
+    out.set(w.sfgLot, src && !src.unknown && src.cans > 0 && src.cost > 0 ? Math.round(((src.cost / src.cans) * num(w.cans) + num(w.transport)) / num(w.output)) : null);
+  }
 }
 
 export async function sfgLots(ex: Ex = db, pick: LotPick = {}): Promise<SfgLot[]> {
@@ -470,12 +521,38 @@ export type FgLot = {
 const fgKey = (fg: string, lot: string) => `${fg}|${lot}`;
 
 /** The rate of these FG lot codes (every lot, with no list), from their filling records' costing. */
-export async function fgRates(lotCodes?: string[]): Promise<Map<string, { ratePaise: number | null; perCanPaise: number | null }>> {
+/** `transportPerCanPaise`: how much of the per-can cost is return transport. */
+export type FgRate = { ratePaise: number | null; perCanPaise: number | null; transportPerCanPaise: number };
+
+/**
+ * Return transport that is part of product cost, by the lot it went back into:
+ * reused cans by their FG lot, reused boxes by their packing batch.
+ */
+async function reusedTransport(): Promise<{ fg: Map<string, number>; pack: Map<string, number> }> {
+  const found = await rows<{ fg: string | null; lot: string; lotFrom: string; paise: number }>(
+    sql`select r.finished_good_id as fg, r.lot_code as lot, r.lot_from as "lotFrom",
+               sum(r.transport_cost_paise * d.quantity / r.received_qty)::float8 as paise
+          from erp_return_dispositions d join erp_customer_returns r on r.id = d.customer_return_id
+         where d.kind = 'reuse' and d.status = 'active' and r.status = 'open' and r.transport_cost_paise > 0 and r.received_qty > 0
+         group by 1, 2, 3`,
+    db,
+    false,
+  );
+  const fg = new Map<string, number>();
+  const pack = new Map<string, number>();
+  for (const x of found) {
+    if (x.lotFrom === "pack") pack.set(x.lot, (pack.get(x.lot) ?? 0) + num(x.paise));
+    else if (x.fg) fg.set(fgKey(x.fg, x.lot), num(x.paise));
+  }
+  return { fg, pack };
+}
+
+export async function fgRates(lotCodes?: string[]): Promise<Map<string, FgRate>> {
   if (lotCodes && !lotCodes.length) return new Map();
   return pick(await ledgerDerived("fgRates", allFgRates), lotCodes, (k) => k.slice(k.indexOf("|") + 1));
 }
 
-async function allFgRates(): Promise<Map<string, { ratePaise: number | null; perCanPaise: number | null }>> {
+async function allFgRates(): Promise<Map<string, FgRate>> {
   const fills = await rows<Row>(sql`
       select f.finished_good_id as fg, f.lot_code as lot, f.sfg_lot_code as "sfgLot", f.can_size::float8 as "canSize",
              f.cans, f.can_adjusted as "canAdjusted", f.packing_type as "packingType", m.price_paise::float8 as "packingRate"
@@ -500,7 +577,7 @@ async function allFgRates(): Promise<Map<string, { ratePaise: number | null; per
     a.litres += fig.useLitres;
     acc.set(k, a);
   }
-  const out = new Map<string, { ratePaise: number | null; perCanPaise: number | null }>();
+  const out = new Map<string, FgRate>();
   /* Cans that came back from a packing batch are stocked under its number, with no filling record. */
   const returned = await rows<{ fg: string; lot: string }>(
     sql`select distinct finished_good_id as fg, lot_code as lot from erp_fg_entries where source_type = 'return'`,
@@ -514,13 +591,15 @@ async function allFgRates(): Promise<Map<string, { ratePaise: number | null; per
         false,
       )
     : [];
-  const all = returnedLotCosts(acc, returned.map((r) => fgKey(r.fg, r.lot)), packed.map((l) => ({ ...l, cans: num(l.cans) })));
+  const transport = (await reusedTransport()).fg;
+  const all = returnedLotCosts(acc, returned.map((r) => fgKey(r.fg, r.lot)), packed.map((l) => ({ ...l, cans: num(l.cans) })), transport);
   for (const [k, a] of all) {
-    if (a.unknown || a.cans <= 0) out.set(k, { ratePaise: null, perCanPaise: null });
+    if (a.unknown || a.cans <= 0) out.set(k, { ratePaise: null, perCanPaise: null, transportPerCanPaise: 0 });
     else
       out.set(k, {
         ratePaise: a.basis === "can" ? Math.round(a.cost / a.cans) : a.litres > 0 ? Math.round(a.cost / a.litres) : null,
         perCanPaise: Math.round(a.cost / a.cans),
+        transportPerCanPaise: Math.round((transport.get(k) ?? 0) / a.cans),
       });
   }
   return out;
@@ -603,7 +682,7 @@ export async function packBatchCosting(batchNos?: string[]): Promise<Map<string,
   return pick(await ledgerDerived("packBatchCosting", allPackBatchCosting), batchNos);
 }
 
-type PackCosting = { amountPaise: number | null; cans: number; boxes: number; lines: Map<string, number | null> };
+type PackCosting = { amountPaise: number | null; cans: number; boxes: number; transportPaise: number; lines: Map<string, number | null> };
 
 async function allPackBatchCosting(): Promise<Map<string, PackCosting>> {
   const lines = await rows<Row>(sql`
@@ -619,17 +698,19 @@ async function allPackBatchCosting(): Promise<Map<string, PackCosting>> {
     by.set(String(l.batchNo), a);
   }
   const out = new Map<string, PackCosting>();
+  const transport = (await reusedTransport()).pack;
   for (const [batch, ls] of by) {
     const first = ls[0];
     const boxes = num(first.boxes);
     const { boxAmountPaise } = boxFigures(boxes, num(first.emptyBoxes), first.boxRate == null ? null : Number(first.boxRate));
     const costs = packCosting(
       ls.map((l) => ({ id: String(l.id), cans: num(l.cans), fgRatePaise: rates.get(fgKey(String(l.fg), String(l.lot)))?.perCanPaise ?? null })),
-      boxAmountPaise,
+      /* Returned boxes reused into the batch: their transport is shared over the whole batch, as the empty boxes are. */
+      boxAmountPaise == null ? null : boxAmountPaise + (transport.get(batch) ?? 0),
     );
     const vals = [...costs.values()];
     const amount = vals.some((v) => v == null) ? null : vals.reduce<number>((a, v) => a + (v ?? 0), 0);
-    out.set(batch, { amountPaise: amount, cans: ls.reduce((a, l) => a + num(l.cans), 0), boxes, lines: costs });
+    out.set(batch, { amountPaise: amount, cans: ls.reduce((a, l) => a + num(l.cans), 0), boxes, transportPaise: transport.get(batch) ?? 0, lines: costs });
   }
   return out;
 }

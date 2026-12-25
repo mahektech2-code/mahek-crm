@@ -19291,6 +19291,9 @@ export const erpCustomerReturns = pgTable(
     transporter: text("transporter"),
     vehicleNo: text("vehicle_no"),
     lrNo: text("lr_no"),
+    /** What bringing the goods back cost; 0 is an answer. Part of the lot cost of what is reused or reworked, a loss on what is not. */
+    transportCostPaise: bigint("transport_cost_paise", { mode: "number" }).notNull().default(0),
+    transportNote: text("transport_note"),
     /** open | rejected | cancelled — the stage is derived from what was received and decided. */
     status: text("status").notNull().default("open"),
     receivedQty: erpQty("received_qty"),

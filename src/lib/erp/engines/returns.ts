@@ -296,6 +296,21 @@ export function reworkFigures(inputLitres: number, outputLitres: number): Rework
 /** The SFG lot code a rework's recovered liquid is posted under: its own, so QC decides it like any batch. */
 export const reworkLotCode = (reworkNo: number) => `RW${reworkNo}`;
 
+/* -------------------------------------------------------------- transport */
+
+/**
+ * Where a return's transport goes, by what QC did with what arrived: into the
+ * product cost of what is reused or reworked, a loss on what is scrapped or
+ * wasted, and nowhere yet for what is still waiting. Spread by quantity.
+ */
+export function transportSplit(transportPaise: number, received: number | null, decided: { kind: string; qty: number; status: string }[]): { productPaise: number; lossPaise: number; waitingPaise: number } {
+  const live = decided.filter((d) => d.status !== "reversed");
+  const of = (kinds: string[]) => (received && received > 0 ? Math.round((transportPaise * live.filter((d) => kinds.includes(d.kind)).reduce((a, d) => a + d.qty, 0)) / received) : 0);
+  const productPaise = of(["reuse", "rework"]);
+  const lossPaise = of(["scrap", "waste"]);
+  return { productPaise, lossPaise, waitingPaise: Math.max(0, transportPaise - productPaise - lossPaise) };
+}
+
 /* ------------------------------------------------------------------ labels */
 
 export const purchaseReturnLabel = (n: number) => `PRN-${n}`;

@@ -146,7 +146,7 @@ export type PackedFrom = { batchNo: string; finishedGoodId: string; fgLotCode: s
  * the chain. A batch that matches nothing is left out, and one with a source of
  * unknown or zero cost is unknown: never read as free.
  */
-export function returnedLotCosts(filled: Map<string, LotCost>, returned: string[], packed: PackedFrom[]): Map<string, LotCost> {
+export function returnedLotCosts(filled: Map<string, LotCost>, returned: string[], packed: PackedFrom[], extra: Map<string, number> = new Map()): Map<string, LotCost> {
   const lines = new Map<string, PackedFrom[]>();
   for (const l of packed) {
     const k = `${l.finishedGoodId}|${l.batchNo}`;
@@ -154,7 +154,8 @@ export function returnedLotCosts(filled: Map<string, LotCost>, returned: string[
     if (a) a.push(l);
     else lines.set(k, [l]);
   }
-  const out = new Map(filled);
+  /* `extra` is paise added to a lot as a whole — its return transport — so whatever is packed out of it carries its share. */
+  const out = new Map([...filled].map(([k, v]) => [k, extra.has(k) ? { ...v, cost: v.cost + extra.get(k)! } : v]));
   const seen = new Set<string>();
   const isReturned = new Set(returned);
   const resolve = (key: string): LotCost | undefined => {
@@ -175,6 +176,7 @@ export function returnedLotCosts(filled: Map<string, LotCost>, returned: string[
       sum.litres += (src.litres / src.cans) * l.cans;
       sum.basis = src.basis;
     }
+    sum.cost += extra.get(key) ?? 0;
     out.set(key, sum);
     return sum;
   };

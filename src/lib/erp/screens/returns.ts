@@ -47,6 +47,7 @@ import {
   dispositionRefusal,
   purchaseReturnLabel,
   quarantineLeft,
+  transportSplit,
   reasonByLabel,
   reasonLabel,
   returnLitres,
@@ -895,6 +896,8 @@ export type CustomerRow = {
   transporter: string | null;
   vehicle: string | null;
   lr: string | null;
+  transportPaise: number;
+  transportNote: string | null;
   received: number | null;
   receivedGodownId: string | null;
   receivedGodown: string | null;
@@ -926,6 +929,7 @@ export async function customerRows(where = sql`true`, ex: Tx | typeof db = db): 
            coalesce(p.cans_per_box, 1) as "cansPerBox", coalesce(fg.millilitres, 0) as millilitres,
            pk.box_type as "boxType", r.rate_paise::float8 as "ratePaise", r.discount_bp as "discountBp", r.gst_bp as "gstBp",
            r.total_paise::float8 as total, r.reason_code as reason, r.customer_remarks as remarks, r.transporter, r.vehicle_no as vehicle, r.lr_no as lr,
+           r.transport_cost_paise::float8 as "transportPaise", r.transport_note as "transportNote",
            r.received_qty::float8 as received, r.received_godown_id as "receivedGodownId", rg.name as "receivedGodown", ur.name as receiver,
            r.received_at as "receivedAt", r.needs_owner as "needsOwner", r.approved_at as "approvedAt", ua.name as approver,
            r.owner_approved_at as "ownerApprovedAt", r.complaint_id as "complaintId", cm.cn_status as "cnStatus",
@@ -945,7 +949,7 @@ export async function customerRows(where = sql`true`, ex: Tx | typeof db = db): 
      where ${where}
      order by r.created_at desc
   `)) as unknown as CustomerRow[];
-  return rows.map((r) => ({ ...r, no: Number(r.no), orderNo: Number(r.orderNo), cansPerBox: Number(r.cansPerBox) || 1, millilitres: Number(r.millilitres) || 0 }));
+  return rows.map((r) => ({ ...r, no: Number(r.no), orderNo: Number(r.orderNo), cansPerBox: Number(r.cansPerBox) || 1, millilitres: Number(r.millilitres) || 0, transportPaise: Number(r.transportPaise) || 0 }));
 }
 
 export async function decisionRows(where = sql`true`, ex: Tx | typeof db = db): Promise<DecisionRow[]> {
@@ -975,6 +979,19 @@ const receivedValue = (r: CustomerRow, received: number) =>
 
 /** The credit's value as it stands: on the received quantity once there is one, frozen once it is raised. */
 const creditTotal = (r: CustomerRow) => (r.complaintId || r.received == null ? r.total : receivedValue(r, r.received));
+
+/** The two boxes under Transporter, on the raise and the edit alike. */
+const TRANSPORT_FIELDS: FieldSpec[] = [
+  { k: "transportCost", l: "Transport cost (₹)", t: "num", min: 0, def: "0", hint: "What bringing it back cost; 0 if nothing. Part of the product cost of what is reused or reworked, a loss on what is scrapped or wasted. Not on the credit note." },
+  { k: "transportNote", l: "Transport note", t: "area", mic: true, wide: true },
+];
+
+/** The typed transport cost in paise: blank is 0, and below 0 is refused. */
+function transportPaise(v: string | undefined): number | null {
+  if (text(v) == null) return 0;
+  const n = paise(v);
+  return n == null || n < 0 ? null : n;
+}
 
 const unallocatedDays = async () => Number((await getConfig())["erp.returns.unallocatedDays"] ?? 180);
 
@@ -1024,6 +1041,7 @@ async function customerForm() {
       { k: "reason", l: "Return reason", t: "select", req: true, opts: CUSTOMER_REASON_LABELS },
       { k: "remarks", l: "Customer remarks", t: "area", mic: true, wide: true },
       { k: "transporter", l: "Transporter", t: "select", opts: await transporterChoices(), sec: "Transport", hint: "From ERP → Logistics → Transporters." },
+      ...TRANSPORT_FIELDS,
       { k: "vehicle", l: "Vehicle number", t: "text" },
       { k: "lr", l: "LR / transport details", t: "text" },
       { k: "photo", l: "Photo / document", t: "photo" },
@@ -1111,9 +1129,34 @@ function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], god
       /* The report is about the decision picked: what it put into stock, scrap, rework or waste comes back out. */
       impact: { kind: "erp-qc-decision", id: r.id, withValue: "decision" },
     });
+  if (r.status === "open" && r.received != null)
+    out.push({
+      id: "editTransport",
+      l: "Edit transport cost",
+      why: why(can, "Changing the transport cost after receipt needs the returns power"),
+      prompt: {
+        title: `Transport · ${customerReturnLabel(r.no)}`,
+        sub: "The bill often arrives after the goods. Product cost follows the new figure; the credit note does not.",
+        submit: "Save transport",
+        init: { transportCost: String(r.transportPaise / 100), transportNote: r.transportNote ?? "" },
+        fields: TRANSPORT_FIELDS,
+      },
+    });
   if (r.status === "open" && !ds.some((d) => d.status === "active") && r.cnStatus !== "issued")
     out.push({ id: "cancel", l: "Cancel return", why: can || (own && r.received == null) ? "" : "Cancelling a received return needs the returns power", prompt: { title: `Cancel ${customerReturnLabel(r.no)}`, sub: r.complaintId ? "Its credit-note request is refused with it." : "", submit: "Cancel return", fields: [{ k: "reason", l: "Why", t: "area", req: true }] }, impact: { kind: "erp-customer-return", id: r.id } });
   return out;
+}
+
+/** Where the transport has gone, once there is any to place. */
+function transportLines(r: CustomerRow, ds: DecisionRow[]): RowField[] {
+  if (!r.transportPaise || r.status !== "open" || r.received == null) return [];
+  const t = transportSplit(r.transportPaise, r.received, ds);
+  return [
+    {
+      l: "Transport goes to",
+      v: [t.productPaise ? `product cost ${inr(t.productPaise)}` : "", t.lossPaise ? `loss ${inr(t.lossPaise)}` : "", t.waitingPaise ? `waiting for QC ${inr(t.waitingPaise)}` : ""].filter(Boolean).join(" · "),
+    },
+  ];
 }
 
 function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[]): ListRow {
@@ -1147,6 +1190,8 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       { l: "Reason", v: reasonLabel(r.reason, "customer") },
       ...(r.remarks ? [{ l: "Customer remarks", v: r.remarks }] : []),
       ...(r.transporter || r.vehicle || r.lr ? [{ l: "Transport", v: [r.transporter, r.vehicle, r.lr].filter(Boolean).join(" · ") }] : []),
+      { l: "Transport cost", v: `${inr(r.transportPaise)}${r.transportNote ? ` · ${r.transportNote}` : ""}` },
+      ...transportLines(r, ds),
       { l: "Return inward", v: r.receivedAt ? `${nf(r.received ?? 0)} ${unit} at ${r.receivedGodown} · ${r.receiver ?? "—"} · ${stampLine(null, r.receivedAt).replace(/^Created /, "")}` : "Not received yet" },
       { l: "In quarantine", v: `${nf(left)} ${unit} — not saleable stock` },
       { l: "Credit note", v: r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : creditTotal(r) == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(creditTotal(r))} on ${r.received == null ? "the quantity returned" : "the quantity received"}` },
@@ -1401,6 +1446,7 @@ async function customerEditForm(_ctx: ErpContext, id: string) {
     { k: "reason", l: "Return reason", t: "select", req: true, opts: CUSTOMER_REASON_LABELS },
     { k: "remarks", l: "Customer remarks", t: "area", mic: true, wide: true },
     { k: "transporter", l: "Transporter", t: "select", opts: await transporterChoices(), sec: "Transport", hint: "From ERP → Logistics → Transporters." },
+    ...TRANSPORT_FIELDS,
     { k: "vehicle", l: "Vehicle number", t: "text" },
     { k: "lr", l: "LR / transport details", t: "text" },
     { k: "photo", l: "Add a photo / document", t: "photo" },
@@ -1423,6 +1469,8 @@ async function customerEditForm(_ctx: ErpContext, id: string) {
       reason: reasonLabel(r.reason, "customer"),
       remarks: r.remarks ?? "",
       transporter: r.transporter ?? "",
+      transportCost: String(r.transportPaise / 100),
+      transportNote: r.transportNote ?? "",
       vehicle: r.vehicle ?? "",
       lr: r.lr ?? "",
     },
@@ -1439,6 +1487,8 @@ async function editCustomerReturn(ctx: ErpContext, h: Record<string, string>, id
   if (!date) return fieldErr("date", "Enter the return date.");
   const carrier = await listedTransporterName(db, text(h.transporter));
   if (!carrier.ok) return fieldErr("transporter", carrier.error);
+  const transport = transportPaise(h.transportCost);
+  if (transport == null) return fieldErr("transportCost", "Enter what the transport cost, or 0.");
   let before: Record<string, unknown> = {};
   let after: Record<string, unknown> = {};
   const res = await inTx(async (tx) => {
@@ -1461,8 +1511,8 @@ async function editCustomerReturn(ctx: ErpContext, h: Record<string, string>, id
       /* Valued at the rate it was recorded at, as the credit note will be. */
       total = returnValue({ qty: valuedQty(line, qty), ratePaise: stored.ratePaise == null ? null : Number(stored.ratePaise), gstBp: Number(stored.gstBp), discountBp: stored.discountBp })?.totalPaise ?? null;
     }
-    before = { date: r.date, qty: r.qty, lot: r.lot, reason: r.reason, remarks: r.remarks, transporter: r.transporter, vehicle: r.vehicle, lr: r.lr, total: r.total };
-    after = { date, qty, lot: lotCode, reason, remarks: text(h.remarks), transporter: carrier.name, vehicle: text(h.vehicle), lr: text(h.lr), total };
+    before = { date: r.date, qty: r.qty, lot: r.lot, reason: r.reason, remarks: r.remarks, transporter: r.transporter, vehicle: r.vehicle, lr: r.lr, total: r.total, transport: r.transportPaise, transportNote: r.transportNote };
+    after = { date, qty, lot: lotCode, reason, remarks: text(h.remarks), transporter: carrier.name, vehicle: text(h.vehicle), lr: text(h.lr), total, transport, transportNote: text(h.transportNote) };
     await tx
       .update(erpCustomerReturns)
       .set({
@@ -1474,6 +1524,8 @@ async function editCustomerReturn(ctx: ErpContext, h: Record<string, string>, id
         reasonCode: reason,
         customerRemarks: text(h.remarks),
         transporter: carrier.name,
+        transportCostPaise: transport,
+        transportNote: text(h.transportNote),
         vehicleNo: text(h.vehicle),
         lrNo: text(h.lr),
         updatedAt: new Date(),
@@ -1518,6 +1570,20 @@ const customerActionHandlers: ScreenModule["actions"] = {
     if (!done.length) return err("Only a return not yet received can be rejected.", "conflict");
     await erpAudit(ctx, "erp.customerReturn.reject", "erp_customer_return", id, null, { note });
     return okVoid(`${customerReturnLabel(done[0].no)} rejected`);
+  },
+  async editTransport(ctx, id, v) {
+    if (!approves(ctx)) return err("Changing the transport cost after receipt needs the returns power.", "not_permitted");
+    const transport = transportPaise(v.transportCost);
+    if (transport == null) return fieldErr("transportCost", "Enter what the transport cost, or 0.");
+    const [was] = await customerRows(sql`r.id = ${id}`);
+    const done = await db
+      .update(erpCustomerReturns)
+      .set({ transportCostPaise: transport, transportNote: text(v.transportNote), updatedAt: new Date() })
+      .where(and(eq(erpCustomerReturns.id, id), eq(erpCustomerReturns.status, "open")))
+      .returning({ no: erpCustomerReturns.returnNo });
+    if (!done.length) return err("That return is not open.", "conflict");
+    await erpAudit(ctx, "erp.customerReturn.transport", "erp_customer_return", id, { transport: was?.transportPaise, note: was?.transportNote }, { transport, note: text(v.transportNote) });
+    return okVoid(`${customerReturnLabel(done[0].no)}: transport ${inr(transport)}`);
   },
   approveCredit: (ctx, id) => approveCredit(ctx, id, 1),
   ownerApproveCredit: (ctx, id) => approveCredit(ctx, id, 2),
@@ -1573,6 +1639,8 @@ const customerReturns: ScreenModule = {
       if (!reason) return fieldErr("reason", "Choose a reason.");
       const carrier = await listedTransporterName(db, text(h.transporter));
       if (!carrier.ok) return fieldErr("transporter", carrier.error);
+      const transport = transportPaise(h.transportCost);
+      if (transport == null) return fieldErr("transportCost", "Enter what the transport cost, or 0.");
       const litres = returnLitres({ qty, lotFrom: line.lotFrom, cansPerBox: line.cansPerBox, millilitres: line.millilitres });
       const v = returnValue({ qty: valuedQty(line, qty), ratePaise: line.ratePaise, gstBp: line.gstBp, discountBp: line.discountBp });
       const id = erpId("ecr");
@@ -1599,6 +1667,8 @@ const customerReturns: ScreenModule = {
           reasonCode: reason,
           customerRemarks: text(h.remarks),
           transporter: carrier.name,
+          transportCostPaise: transport,
+          transportNote: text(h.transportNote),
           vehicleNo: text(h.vehicle),
           lrNo: text(h.lr),
           createdById: ctx.actor.id,

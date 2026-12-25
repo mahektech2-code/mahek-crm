@@ -25,6 +25,8 @@ import {
   erpBatchCodes,
   erpCustomerReturns,
   erpDebitNotes,
+  erpReturnDispositions,
+  erpReworkOrders,
   erpFgEntries,
   erpFgFills,
   erpOrderDetails,
@@ -49,7 +51,7 @@ import { invalidateConfig } from "@/lib/config/store";
 import { erpContext } from "@/lib/erp/access";
 import { lineOption, lotOption, returnableLines, returnableLots, returnsSummary } from "@/lib/erp/returns";
 import { screenModule } from "@/lib/erp/screens";
-import { fgLots, fgRates, packBatchCosting, rmLots } from "@/lib/erp/stock";
+import { fgLots, fgRates, packBatchCosting, rmLots, sfgRates } from "@/lib/erp/stock";
 import { traceCode } from "@/lib/erp/traceability";
 import { impactPart } from "@/lib/erp/ui";
 import { impactReport } from "@/lib/impact/registry";
@@ -282,6 +284,19 @@ describe("customer side", () => {
     assert.equal(await fgStock(), before);
   });
 
+  test("the transport cost takes 0, and changes after receipt only with the returns power", async () => {
+    const [ret] = await db.select().from(erpCustomerReturns);
+    const act = async (who: typeof users.$inferSelect, transportCost: string) => mod("customerReturns").actions!.editTransport(await as(who), ret.id, { transportCost, transportNote: "Paid at the gate" });
+    assert.equal((await act(clerk, "900")).ok, false);
+    assert.equal((await act(head, "-1")).ok, false);
+    assert.ok((await act(head, "0")).ok);
+    const r = await act(head, "900");
+    assert.ok(r.ok, msg(r));
+    const [now] = await db.select().from(erpCustomerReturns).where(eq(erpCustomerReturns.id, ret.id));
+    assert.equal(Number(now.transportCostPaise), 90_000);
+    assert.equal(Number(now.totalPaise), Number(ret.totalPaise), "never on the credit note");
+  });
+
   test("a short receipt is credited on what arrived, and the rest is free to return again", async () => {
     const line = async () => (await returnableLines()).find((l) => l.lotCode === "FG9BH")!;
     const before = (await line()).returned;
@@ -396,5 +411,25 @@ describe("cost of returned cans", () => {
 
     await back("TYPEDWRONG", 2);
     assert.equal(await perCan("TYPEDWRONG"), undefined, "a batch that matches nothing is not costed at zero");
+  });
+
+  test("return transport joins the cost of what is reused or reworked, over the whole lot; scrap carries none", async () => {
+    const [p] = await db.select().from(products).where(eq(products.finishedGoodId, fgId));
+    const rate = async (lot: string) => (await fgRates([lot])).get(`${fgId}|${lot}`)!;
+    const before = (await rate("FGC")).perCanPaise!;
+    const thinner = (await sfgRates(["SFGC"])).get("SFGC")!;
+    await db.insert(erpCustomerReturns).values({ id: "ecr_t", returnNo: 900, returnDate: "2026-09-06", customerId: "cus_r", orderId: "ord_r", skuId: p.id, finishedGoodId: fgId, lotFrom: "fg", lotCode: "FGC", quantity: 10, unit: "Cans", litres: 10, reasonCode: "other", receivedQty: 10, transportCostPaise: 90_000 });
+    const decide = (i: string, kind: "reuse" | "rework" | "scrap", quantity: number) => db.insert(erpReturnDispositions).values({ id: i, customerReturnId: "ecr_t", kind, quantity, litres: quantity, godownId: BHW });
+    await decide("erd_t1", "reuse", 4);
+    assert.equal((await rate("FGC")).perCanPaise, before + 900, "4 of 10 cans carry ₹360, over the 40 cans of the lot");
+    assert.equal((await rate("FGC")).transportPerCanPaise, 900);
+    await decide("erd_t2", "scrap", 2);
+    assert.equal((await rate("FGC")).perCanPaise, before + 900, "what is scrapped adds nothing");
+    await decide("erd_t3", "rework", 4);
+    await db.insert(erpReworkOrders).values({ id: "erw_t", reworkNo: 900, dispositionId: "erd_t3", customerReturnId: "ecr_t", formulationId: p.formulationId!, godownId: BHW, inputLitres: 4, outputLitres: 2, sfgLotCode: "RW900", status: "completed" });
+    assert.equal((await sfgRates(["RW900"])).get("RW900"), Math.round((thinner * 4 + 36_000) / 2), "the thinner that went in and its ₹360, over the 2 L recovered");
+    await db.update(erpCustomerReturns).set({ transportCostPaise: 0 }).where(eq(erpCustomerReturns.id, "ecr_t"));
+    assert.equal((await rate("FGC")).perCanPaise, before, "0 is an answer");
+    assert.equal((await sfgRates(["RW900"])).get("RW900"), thinner * 2);
   });
 });
