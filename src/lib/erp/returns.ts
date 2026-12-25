@@ -232,6 +232,22 @@ export function valuedQty(line: Pick<ReturnableLine, "boxType" | "lotFrom" | "ca
   return line.lotFrom === "pack" ? qty * line.cansPerBox : qty;
 }
 
+/**
+ * The batches that exist for a finished good — filled, packed or sent — which
+ * is what a batch read off a returned can may be. Keyed by finished good.
+ */
+export async function realBatches(ex: Ex = db): Promise<Map<string, string[]>> {
+  const rows = await q<{ fg: string; lot: string }>(ex, sql`
+    select finished_good_id as fg, lot_code as lot from erp_fg_fills
+    union select finished_good_id, batch_no from erp_pack_lines
+    union select finished_good_id, lot_code from erp_fg_entries
+    union select finished_good_id, lot_code from erp_batch_codes where lot_from = 'fg' and finished_good_id is not null
+    order by 1, 2`);
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.fg, [...(out.get(r.fg) ?? []), r.lot]);
+  return out;
+}
+
 /* ========================================================= unit register */
 
 /**
@@ -346,6 +362,19 @@ export async function returnRowsForTrace(kind: string, code: string, ex: Ex = db
         sub: `${r.date} · ${r.status === "cancelled" ? "cancelled" : r.status === "rejected" ? "rejected" : r.outward === "confirmed" ? "returned, stock reduced" : r.status === "approved" ? "debit note issued, goods not yet sent" : "awaiting approval"}`,
         href: erpLink("vendorReturns", { open: String(r.id) }),
         tone: r.outward === "confirmed" ? "warn" : undefined,
+      });
+  }
+  if (kind === "sfg") {
+    const rows = await q<Row>(ex, sql`
+      select r.id, r.return_no as no, p.quantity::float8 as qty, p.status, c.name as customer
+        from erp_return_replacements p join erp_customer_returns r on r.id = p.customer_return_id join customers c on c.id = r.customer_id
+       where p.sfg_lot_code = ${code} and p.status <> 'reversed' order by p.created_at`);
+    for (const r of rows)
+      out.push({
+        text: `${nf3(Number(r.qty))} L replaced spoiled thinner on ${customerReturnLabel(Number(r.no))} from ${r.customer}`,
+        sub: r.status === "pending" ? "replacement pending" : "taken from this lot",
+        href: erpLink("customerReturns", { open: String(r.id) }),
+        tone: "warn",
       });
   }
   if (kind === "fg" || kind === "pack" || kind === "order") {

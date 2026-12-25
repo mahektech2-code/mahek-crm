@@ -8,9 +8,8 @@ import {
   complaints,
   erpCustomerReturns,
   erpDebitNotes,
-  erpFgEntries,
-  erpPackEntries,
   erpPurchaseReturns,
+  erpReturnReplacements,
   erpReturnDispositions,
   erpReturnOutwards,
   erpReworkOrders,
@@ -23,6 +22,7 @@ import { err, fieldErr, okVoid, type Result } from "@/lib/result";
 import { createComplaint } from "@/lib/services/complaint-create";
 import type { ErpContext } from "../access";
 import { bindErpFiles } from "../attachments";
+import { approvedSfgLots, boxItem, canItem, postGood, settle, sfgDensity, sfgLotOption, sourceFill, unwindInspection, type InspectedReturn } from "../return-inspection";
 import { bookBillRef } from "../book";
 import { scrapLeft, scrapStock } from "../drums";
 import { confirmImpact } from "@/lib/impact/registry";
@@ -48,6 +48,10 @@ import {
   purchaseReturnLabel,
   quarantineLeft,
   transportSplit,
+  inspectionPlan,
+  PACKING_SCRAP,
+  DAMAGE_REASONS,
+  DAMAGE_FAULTS,
   reasonByLabel,
   reasonLabel,
   returnLitres,
@@ -64,11 +68,11 @@ import {
   type Disposition,
 } from "../engines/returns";
 import { erpLink } from "../registry";
-import { lineOption, lotOption, moveReturnUnits, returnableLines, returnableLots, valuedQty } from "../returns";
+import { lineOption, lotOption, moveReturnUnits, realBatches, returnableLines, returnableLots, valuedQty } from "../returns";
 import { erpAudit, erpId, nextNumber, num, paise, stampLine, text, type ScreenModule } from "../server";
 import { newFormIn } from "../lazy-forms";
 import type { LoadScope } from "../window";
-import { fgLotStock, lockLot, packLotStock, rmLots } from "../stock";
+import { lockLot, rmLots, sfgRates } from "../stock";
 import type { ActionSpec, ColSpec, FieldSpec, ListRow, RowField, StatSpec } from "../ui";
 import { fd, impactPart, inr, nf } from "../ui";
 import { godownIdByName, godownOptions, inTx, refuse, today, type Tx } from "./common";
@@ -104,6 +108,8 @@ const ownerLimit = async () => Number((await getConfig())["erp.returns.ownerAppr
 const VENDOR_REASON_LABELS = VENDOR_RETURN_REASONS.map((r) => r.label);
 const CUSTOMER_REASON_LABELS = CUSTOMER_RETURN_REASONS.map((r) => r.label);
 const why = (b: boolean, reason: string) => (b ? "" : reason);
+/** Whoever approves or inspects returns takes them in. */
+const receives = (ctx: ErpContext) => approves(ctx) || decidesQc(ctx);
 
 /* ====================================================================
  * VENDOR RETURNS
@@ -918,7 +924,11 @@ export type CustomerRow = {
   createdAt: Date;
 };
 
-export type DecisionRow = { id: string; returnId: string; kind: Disposition; qty: number; litres: number; godown: string | null; scrapKg: number | null; status: string; note: string | null; by: string | null; at: Date; reworkNo: number | null; reworkStatus: string | null; wasteNo: number | null; wasteStatus: string | null };
+export type DecisionRow = { id: string; returnId: string; kind: Disposition; qty: number; litres: number; godown: string | null; scrapKg: number | null; status: string; note: string | null; by: string | null; at: Date; reworkNo: number | null; reworkStatus: string | null; wasteNo: number | null; wasteStatus: string | null;
+  /* the inspection a reuse records */
+  damagedBoxes: number; damagedCans: number; spoiledLitres: number; damageReason: string | null; fault: string | null; heldQty: number; needsQc: boolean; qcPassedAt: Date | null;
+  /** Replacements still waiting for stock. */
+  pending: number; pendingText: string | null; lossPaise: number };
 
 export async function customerRows(where = sql`true`, ex: Tx | typeof db = db): Promise<CustomerRow[]> {
   const rows = (await ex.execute(sql`
@@ -956,12 +966,21 @@ export async function decisionRows(where = sql`true`, ex: Tx | typeof db = db): 
   return (await ex.execute(sql`
     select d.id, d.customer_return_id as "returnId", d.kind, d.quantity::float8 as qty, d.litres::float8 as litres, g.name as godown,
            d.scrap_kg::float8 as "scrapKg", d.status, d.note, u.name as by, d.decided_at as at,
-           w.rework_no as "reworkNo", w.status as "reworkStatus", x.waste_no as "wasteNo", x.status as "wasteStatus"
+           w.rework_no as "reworkNo", w.status as "reworkStatus", x.waste_no as "wasteNo", x.status as "wasteStatus",
+           d.damaged_boxes as "damagedBoxes", d.damaged_cans as "damagedCans", d.spoiled_litres::float8 as "spoiledLitres", d.damage_reason as "damageReason", d.fault,
+           d.held_qty::float8 as "heldQty", d.needs_qc as "needsQc", d.qc_passed_at as "qcPassedAt",
+           coalesce(rp.pending, 0)::int as pending, rp.text as "pendingText", coalesce(rp.loss, 0)::float8 as "lossPaise"
       from erp_return_dispositions d
       left join erp_godowns g on g.id = d.godown_id
       left join users u on u.id = d.decided_by_id
       left join erp_rework_orders w on w.disposition_id = d.id
       left join erp_waste_disposals x on x.disposition_id = d.id
+      left join lateral (
+        select count(*) filter (where p.status = 'pending') as pending,
+               string_agg(p.quantity::float8 || case p.kind when 'box' then ' box' when 'can' then ' can' else ' L thinner' end, ', ') filter (where p.status = 'pending') as text,
+               sum(p.scrapped_cost_paise) filter (where p.status <> 'reversed') as loss
+          from erp_return_replacements p where p.disposition_id = d.id
+      ) rp on true
      where ${where}
      order by d.decided_at
   `)) as unknown as DecisionRow[];
@@ -970,8 +989,16 @@ export async function decisionRows(where = sql`true`, ex: Tx | typeof db = db): 
 const cStage = (r: CustomerRow, ds: DecisionRow[]) =>
   customerReturnStage({ status: r.status, received: r.received, disposed: ds.filter((d) => d.status === "active").reduce((a, d) => a + d.qty, 0) });
 
+/** Waiting for stock, waiting for QC on what was refilled, or nothing. */
+const holdOf = (d: DecisionRow): "pending" | "qc" | null => (d.status !== "active" ? null : d.pending > 0 ? "pending" : d.heldQty > 0 && d.needsQc && !d.qcPassedAt ? "qc" : null);
+
+const damageLine = (d: DecisionRow) =>
+  [d.damagedBoxes ? `${d.damagedBoxes} torn box` : "", d.damagedCans ? `${d.damagedCans} damaged can` : "", d.spoiledLitres ? `${nf(d.spoiledLitres)} L thinner spoiled` : "", d.damageReason ?? "", d.fault ? `fault: ${d.fault}` : ""].filter(Boolean).join(" · ");
+
 export const decisionLine = (d: DecisionRow, unit: string) =>
-  `${dispositionLabel(d.kind)} · ${nf(d.qty)} ${unit}${d.godown ? ` · ${d.godown}` : ""}${d.scrapKg ? ` · ${nf(d.scrapKg)} kg` : ""}${d.reworkNo ? ` · ${reworkLabel(d.reworkNo)}` : ""}${d.wasteNo ? ` · ${wasteLabel(d.wasteNo)}` : ""} · ${fd(d.at.toISOString?.() ?? String(d.at))}${d.status === "reversed" ? " · reversed" : ""}`;
+  `${dispositionLabel(d.kind)} · ${nf(d.qty)} ${unit}${d.godown ? ` · ${d.godown}` : ""}${d.scrapKg ? ` · ${nf(d.scrapKg)} kg` : ""}${d.reworkNo ? ` · ${reworkLabel(d.reworkNo)}` : ""}${d.wasteNo ? ` · ${wasteLabel(d.wasteNo)}` : ""} · ${fd(d.at.toISOString?.() ?? String(d.at))}${damageLine(d) ? ` · ${damageLine(d)}` : ""}${holdOf(d) === "pending" ? ` · replacement pending (${d.pendingText})` : holdOf(d) === "qc" ? ` · ${nf(d.heldQty)} ${unit} awaiting QC` : ""}${d.status === "reversed" ? " · reversed" : ""}`;
+
+const inspected = (r: CustomerRow): InspectedReturn => ({ id: r.id, no: r.no, orderId: r.orderId, skuId: r.skuId, fgId: r.fgId, formulationId: r.formulationId, lotFrom: r.lotFrom, lot: r.lot, cansPerBox: r.cansPerBox, millilitres: r.millilitres });
 
 /** What the credit note is worth: what ARRIVED, at the rate the return was recorded at. */
 const receivedValue = (r: CustomerRow, received: number) =>
@@ -998,6 +1025,8 @@ const unallocatedDays = async () => Number((await getConfig())["erp.returns.unal
 async function customerForm() {
   const lines = (await returnableLines(undefined, { unallocatedDays: await unallocatedDays() })).filter((l) => l.sent - l.returned > 0);
   const noLot = lines.filter((l) => l.lotCode == null).map((l) => lineOption(l));
+  const batches = noLot.length ? await realBatches() : new Map<string, string[]>();
+  const batchMap = Object.fromEntries(lines.filter((l) => l.lotCode == null).map((l) => [lineOption(l), batches.get(l.finishedGoodId ?? "") ?? []]));
   const opt = (l: (typeof lines)[number]) => lineOption(l);
   const fill = (f: (l: (typeof lines)[number]) => string) => ({ by: ["line"], map: Object.fromEntries(lines.map((l) => [opt(l), f(l)])) });
   const unitOf = (l: (typeof lines)[number]) => (l.lotFrom === "pack" ? "boxes" : "cans");
@@ -1028,8 +1057,10 @@ async function customerForm() {
             {
               k: "batch",
               l: "Batch on the returned cans",
-              t: "text" as const,
-              hint: "No lot was allocated on this line, so read the batch off the label of the cans that came back.",
+              t: "select" as const,
+              typed: "Type the batch printed on the can",
+              optsBy: { by: "line", map: batchMap },
+              hint: "No lot was allocated on this line: read the batch off the returned cans and pick it. Only batches of this product are listed.",
               when: { k: "line", in: noLot },
               reqWhen: { k: "line", in: noLot },
             },
@@ -1049,7 +1080,34 @@ async function customerForm() {
   };
 }
 
-function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[]): ActionSpec[] {
+/** Approved SFG lots by the godown they are at, for one formulation. */
+type SfgChoices = Map<string, Record<string, string[]>>;
+
+async function sfgChoicesFor(rows: CustomerRow[]): Promise<SfgChoices> {
+  const out: SfgChoices = new Map();
+  for (const f of new Set(rows.flatMap((r) => (r.formulationId ? [r.formulationId] : [])))) {
+    const map: Record<string, string[]> = {};
+    for (const l of await approvedSfgLots(f, db)) (map[l.godown] ??= []).push(sfgLotOption(l));
+    out.set(f, map);
+  }
+  return out;
+}
+
+/** What the inspection asks when the decision is "Reusable as is". */
+function inspectionFields(r: CustomerRow, sfg: SfgChoices): FieldSpec[] {
+  const reuse = { k: "kind", eq: "Reusable as is" };
+  return [
+    ...(r.lotFrom === "pack" ? [{ k: "tornBoxes", l: "Torn boxes", t: "num" as const, min: 0, def: "0", when: reuse }] : []),
+    { k: "damagedCans", l: "Damaged cans", t: "num", min: 0, def: "0", when: reuse },
+    { k: "spoiledLitres", l: "Spoiled thinner (litres)", t: "num", min: 0, def: "0", when: reuse, hint: "Replaced from an approved SFG lot and scrapped as chemical, in kg by its density." },
+    { k: "sfgLot", l: "Replacement thinner from SFG lot", t: "select", when: reuse, optsBy: { by: "godown", map: (r.formulationId && sfg.get(r.formulationId)) || {} }, hint: "Needed where thinner is spoiled." },
+    { k: "damageReason", l: "What happened", t: "select", opts: [...DAMAGE_REASONS], when: reuse, hint: "Needed where anything is damaged." },
+    { k: "fault", l: "Whose fault", t: "select", opts: [...DAMAGE_FAULTS], when: reuse },
+    { k: "photo", l: "Photo of the damage", t: "photo", when: reuse },
+  ];
+}
+
+function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[], sfgChoices: SfgChoices): ActionSpec[] {
   const stage = cStage(r, ds);
   const left = quarantineLeft(r.received, ds);
   const can = approves(ctx);
@@ -1062,6 +1120,7 @@ function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], god
       id: "receive",
       l: "Receive into quarantine",
       primary: true,
+      why: why(receives(ctx), "Receiving returned material needs the returns or returns QC power"),
       prompt: {
         title: `Return inward · ${customerReturnLabel(r.no)}`,
         sub: "Received into Customer Return / Quarantine. It stays out of saleable stock until QC decides.",
@@ -1105,12 +1164,19 @@ function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], god
           { k: "kind", l: "Decision", t: "select", req: true, opts: DISPOSITIONS.map((d) => d.label) },
           { k: "qty", l: `Quantity (${unit})`, t: "num", req: true, min: 1, max: left },
           { k: "godown", l: "To godown", t: "select", opts: godowns, when: { k: "kind", in: ["Reusable as is", "Rework", "Chemical scrap"] }, reqWhen: { k: "kind", in: ["Reusable as is", "Rework", "Chemical scrap"] } },
-          { k: "scrapKg", l: "Chemical scrap weight (kg)", t: "num", min: 0.001, when: { k: "kind", eq: "Chemical scrap" }, reqWhen: { k: "kind", eq: "Chemical scrap" } },
+          { k: "scrapKg", l: "Chemical scrap weight (kg)", t: "num", min: 0.001, when: { k: "kind", in: ["Chemical scrap", "Reusable as is"] }, reqWhen: { k: "kind", eq: "Chemical scrap" }, hint: "Under Reusable as is, only where the lot records no density." },
           { k: "wasteReason", l: "Why it cannot be reused or sold as scrap", t: "area", when: { k: "kind", eq: "Waste disposal" }, reqWhen: { k: "kind", eq: "Waste disposal" } },
+          ...inspectionFields(r, sfgChoices),
           { k: "note", l: "QC note", t: "area" },
         ],
       },
     });
+  if (ds.some((d) => holdOf(d) === "pending"))
+    out.push({ id: "addReplacement", l: "Add replacement (stock arrived)", primary: true, why: why(decidesQc(ctx), "Adding a replacement needs the returns QC power"), confirm: `Take the pending replacement for ${customerReturnLabel(r.no)} out of stock now?` });
+  if (ds.some((d) => holdOf(d) === "qc"))
+    out.push({ id: "passQc", l: "Pass QC on refilled material", primary: true, why: why(decidesQc(ctx), "Passing QC needs the returns QC power"), confirm: `Pass QC on what was refilled for ${customerReturnLabel(r.no)}? It becomes saleable stock.` });
+  if (ds.some((d) => d.status === "active" && (d.damagedBoxes || d.damagedCans || d.spoiledLitres)))
+    out.push({ id: "stickers", l: "Print box stickers", href: `/erp/print-labels?${r.lotFrom === "pack" ? "batch" : "lot"}=${encodeURIComponent(r.lot)}` });
   const reversible = ds.filter((d) => d.status === "active" && (d.kind === "reuse" || d.kind === "scrap" || (d.kind === "rework" && d.reworkStatus === "open") || (d.kind === "waste" && d.wasteStatus === "pending")));
   if (reversible.length)
     out.push({
@@ -1159,7 +1225,7 @@ function transportLines(r: CustomerRow, ds: DecisionRow[]): RowField[] {
   ];
 }
 
-function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[]): ListRow {
+function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[], sfgChoices: SfgChoices): ListRow {
   const stage = cStage(r, ds);
   const left = quarantineLeft(r.received, ds);
   const unit = r.unit.toLowerCase();
@@ -1178,7 +1244,7 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       total: creditTotal(r),
       date: r.date,
     },
-    flags: [...(left > 0 ? ["quarantine"] : []), ...(r.needsOwner && r.approvedAt && !r.ownerApprovedAt ? ["ownerApproval"] : []), ...(r.complaintId && r.cnStatus !== "issued" ? ["creditRaised"] : [])],
+    flags: [...(left > 0 ? ["quarantine"] : []), ...(ds.some((d) => holdOf(d) === "pending") ? ["replacementPending"] : []), ...(ds.some((d) => holdOf(d) === "qc") ? ["awaitingQc"] : []), ...(r.needsOwner && r.approvedAt && !r.ownerApprovedAt ? ["ownerApproval"] : []), ...(r.complaintId && r.cnStatus !== "issued" ? ["creditRaised"] : [])],
     title: `${customerReturnLabel(r.no)} · ${r.customer}`,
     header: `${r.sku} · lot ${r.lot} · ${CUSTOMER_STAGE_LABEL[stage]}`,
     fields: [
@@ -1193,13 +1259,14 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       { l: "Transport cost", v: `${inr(r.transportPaise)}${r.transportNote ? ` · ${r.transportNote}` : ""}` },
       ...transportLines(r, ds),
       { l: "Return inward", v: r.receivedAt ? `${nf(r.received ?? 0)} ${unit} at ${r.receivedGodown} · ${r.receiver ?? "—"} · ${stampLine(null, r.receivedAt).replace(/^Created /, "")}` : "Not received yet" },
+      ...(ds.some((d) => d.status === "active" && d.lossPaise > 0) && seesMoney(ctx) ? [{ l: "Damaged material (loss)", v: inr(ds.filter((d) => d.status === "active").reduce((a, d) => a + d.lossPaise, 0)) }] : []),
       { l: "In quarantine", v: `${nf(left)} ${unit} — not saleable stock` },
       { l: "Credit note", v: r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : creditTotal(r) == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(creditTotal(r))} on ${r.received == null ? "the quantity returned" : "the quantity received"}` },
       ...ds.map((d, i) => ({ l: i === 0 ? "QC decisions" : "", v: decisionLine(d, unit) })),
       ...(r.note ? [{ l: "Note", v: r.note }] : []),
       ...(r.cancelReason ? [{ l: "Cancelled because", v: r.cancelReason }] : []),
     ],
-    actions: customerActions(ctx, r, ds, godowns),
+    actions: customerActions(ctx, r, ds, godowns, sfgChoices),
     by: stampLine(r.requester, r.createdAt),
     panel: { kind: "returnFlow", data: { steps: ["Customer return", "Return inward", "Quarantine", "QC decision", "Credit note", "Closed"], step: stage === "awaiting_receipt" ? 1 : stage === "in_quarantine" ? 2 : stage === "partly_disposed" ? 3 : stage === "closed" ? (r.complaintId ? 6 : 4) : 0, stopped: stage === "cancelled" || stage === "rejected" ? CUSTOMER_STAGE_LABEL[stage] : null } },
   };
@@ -1212,7 +1279,7 @@ async function customerScreen(ctx: ErpContext, key: "customerReturns" | "returnQ
   for (const d of ds) byReturn.set(d.returnId, [...(byReturn.get(d.returnId) ?? []), d]);
   const list = rows
     .map((r) => ({ r, d: byReturn.get(r.id) ?? [] }))
-    .filter(({ r, d }) => key === "customerReturns" || (r.status === "open" && quarantineLeft(r.received, d) > 0));
+    .filter(({ r, d }) => key === "customerReturns" || (r.status === "open" && (quarantineLeft(r.received, d) > 0 || d.some((x) => holdOf(x) != null))));
   const money = seesMoney(ctx);
   const cols: ColSpec[] = [
     { k: "no", l: "Return", t: "mono" },
@@ -1241,6 +1308,8 @@ async function customerScreen(ctx: ErpContext, key: "customerReturns" | "returnQ
         { l: "In quarantine", kind: "sum", k: "quarantine" },
         { l: "Credit value", kind: "sum", k: "total", missing: "without a rate" },
         ...(key === "customerReturns" ? [{ l: "Awaiting receipt", where: { k: "stage", in: ["Awaiting receipt"] }, tone: "warn" }] : []),
+        { l: "Replacement pending", where: { flag: "replacementPending" }, tone: "warn" },
+        { l: "Refilled · awaiting QC", where: { flag: "awaitingQc" }, tone: "warn" },
         { l: "Credit not issued", where: { flag: "creditRaised" }, tone: "warn" },
         { l: "Owner approval", where: { flag: "ownerApproval" }, tone: "danger" },
       ],
@@ -1252,7 +1321,7 @@ async function customerScreen(ctx: ErpContext, key: "customerReturns" | "returnQ
           ? "No customer returns. Record one against the dispatched order line."
           : "Nothing in quarantine. Returned material waits here until QC decides.",
     },
-    rows: list.map(({ r, d }) => customerRowFor(ctx, r, d, godowns)),
+    rows: await sfgChoicesFor(list.map((x) => x.r)).then((sfg) => list.map(({ r, d }) => customerRowFor(ctx, r, d, godowns, sfg))),
   };
 }
 
@@ -1326,40 +1395,156 @@ async function decide(ctx: ErpContext, id: string, v: Record<string, string>): P
     const litres = returnLitres({ qty, lotFrom: r.lotFrom, cansPerBox: r.cansPerBox, millilitres: r.millilitres });
     const day = today();
     let scrapEntryId: string | null = null;
+    if (kind === "reuse") {
+      const done = await inspect(ctx, tx, r, v, { dispId, qty, litres, godownId: godownId! });
+      if (done.ok) summary = done.message ?? "";
+      return done;
+    }
     if (kind === "scrap") {
       scrapEntryId = erpId("scr");
       await tx.insert(erpScrapEntries).values({ id: scrapEntryId, entryDate: day, category: CHEMICAL_SCRAP, godownId: godownId!, quantity: r3(scrapKg!), unit: "Kg", note: `From customer return ${customerReturnLabel(r.no)} · ${r.sku} lot ${r.lot}`, createdById: ctx.actor.id });
     }
     await tx.insert(erpReturnDispositions).values({ id: dispId, customerReturnId: id, kind, quantity: qty, litres, godownId, scrapKg: kind === "scrap" ? r3(scrapKg!) : null, scrapEntryId, note: text(v.note), decidedById: ctx.actor.id });
-    if (kind === "reuse") {
-      /* The EXISTING FG item and lot: no new master, no new lot. */
-      if (r.lotFrom === "pack") {
-        await tx.insert(erpPackEntries).values({ id: erpId("epe"), sourceType: "return", sourceId: dispId, entryDate: day, skuId: r.skuId, batchNo: r.lot, godownId: godownId!, boxes: qty });
-      } else {
-        if (!r.fgId) refuse(err("This line names no finished good, so it cannot go back into FG stock.", "rule_violation"));
-        const [last] = (await tx.execute(sql`select can_use_id as "canUseId", packing_type as "packingType", sku_id as "skuId" from erp_fg_entries where finished_good_id = ${r.fgId} and lot_code = ${r.lot} order by posted_at desc limit 1`)) as unknown as { canUseId: string | null; packingType: string | null; skuId: string | null }[];
-        await tx.insert(erpFgEntries).values({ id: erpId("efe"), sourceType: "return", sourceId: dispId, entryDate: day, finishedGoodId: r.fgId!, lotCode: r.lot, godownId: godownId!, quantity: qty, canUseId: last?.canUseId ?? null, packingType: last?.packingType ?? null, skuId: last?.skuId ?? r.skuId });
-      }
-      await moveReturnUnits(tx, { orderId: r.orderId, lotFrom: r.lotFrom, lotCode: r.lot, qty, from: "returned", to: "available", godownId, note: `Reused from ${customerReturnLabel(r.no)}`, byId: ctx.actor.id });
-      summary = `${nf(qty)} ${r.unit.toLowerCase()} back in FG stock (lot ${r.lot}) after QC`;
+    await moveReturnUnits(tx, { orderId: r.orderId, lotFrom: r.lotFrom, lotCode: r.lot, qty, from: "returned", to: "rejected", note: `${dispositionLabel(kind)} — ${customerReturnLabel(r.no)}`, byId: ctx.actor.id });
+    if (kind === "rework") {
+      if (!r.formulationId) refuse(err("This product names no SFG formulation, so it cannot be reworked through the SFG process.", "rule_violation"));
+      const reworkNo = await nextNumber(tx, "reworkOrder");
+      await tx.insert(erpReworkOrders).values({ id: erpId("erw"), reworkNo, dispositionId: dispId, customerReturnId: id, formulationId: r.formulationId!, godownId: godownId!, inputLitres: litres, sfgLotCode: reworkLotCode(reworkNo), createdById: ctx.actor.id });
+      summary = `${reworkLabel(reworkNo)} opened for ${nf(litres)} L — complete it with the litres recovered`;
+    } else if (kind === "scrap") {
+      summary = `${nf(scrapKg!)} kg of Chemical Scrap recorded — it can be sold from Scrap sales`;
     } else {
-      await moveReturnUnits(tx, { orderId: r.orderId, lotFrom: r.lotFrom, lotCode: r.lot, qty, from: "returned", to: "rejected", note: `${dispositionLabel(kind)} — ${customerReturnLabel(r.no)}`, byId: ctx.actor.id });
-      if (kind === "rework") {
-        if (!r.formulationId) refuse(err("This product names no SFG formulation, so it cannot be reworked through the SFG process.", "rule_violation"));
-        const reworkNo = await nextNumber(tx, "reworkOrder");
-        await tx.insert(erpReworkOrders).values({ id: erpId("erw"), reworkNo, dispositionId: dispId, customerReturnId: id, formulationId: r.formulationId!, godownId: godownId!, inputLitres: litres, sfgLotCode: reworkLotCode(reworkNo), createdById: ctx.actor.id });
-        summary = `${reworkLabel(reworkNo)} opened for ${nf(litres)} L — complete it with the litres recovered`;
-      } else if (kind === "scrap") {
-        summary = `${nf(scrapKg!)} kg of Chemical Scrap recorded — it can be sold from Scrap sales`;
-      } else {
-        const wasteNo = await nextNumber(tx, "wasteDisposal");
-        await tx.insert(erpWasteDisposals).values({ id: erpId("ewd"), wasteNo, dispositionId: dispId, customerReturnId: id, litres, reason: text(v.wasteReason)!, createdById: ctx.actor.id });
-        summary = `${wasteLabel(wasteNo)} raised for ${nf(litres)} L — record the disposal when it is done`;
-      }
+      const wasteNo = await nextNumber(tx, "wasteDisposal");
+      await tx.insert(erpWasteDisposals).values({ id: erpId("ewd"), wasteNo, dispositionId: dispId, customerReturnId: id, litres, reason: text(v.wasteReason)!, createdById: ctx.actor.id });
+      summary = `${wasteLabel(wasteNo)} raised for ${nf(litres)} L — record the disposal when it is done`;
     }
     return okVoid(summary);
   });
-  if (res.ok) await erpAudit(ctx, "erp.customerReturn.decide", "erp_return_disposition", dispId, null, { return: id, kind, qty, godownId, scrapKg });
+  if (res.ok) await erpAudit(ctx, "erp.customerReturn.decide", "erp_return_disposition", dispId, null, { return: id, kind, qty, godownId, scrapKg, tornBoxes: num(v.tornBoxes), damagedCans: num(v.damagedCans), spoiledLitres: num(v.spoiledLitres), sfgLot: text(v.sfgLot) });
+  return res;
+}
+
+/**
+ * "Reusable as is", with what the inspection found. Sound units go straight
+ * back; torn boxes, damaged cans and spoiled thinner go to scrap, and their
+ * replacements come out of stock as far as it allows.
+ */
+async function inspect(ctx: ErpContext, tx: Tx, r: CustomerRow, v: Record<string, string>, d: { dispId: string; qty: number; litres: number; godownId: string }): Promise<Result<unknown>> {
+  const torn = num(v.tornBoxes) ?? 0;
+  const damaged = num(v.damagedCans) ?? 0;
+  const spoiled = num(v.spoiledLitres) ?? 0;
+  const plan = inspectionPlan({ qty: d.qty, lotFrom: r.lotFrom, cansPerBox: r.cansPerBox, millilitres: r.millilitres, tornBoxes: torn, damagedCans: damaged, spoiledLitres: spoiled });
+  if ("refusal" in plan) return fieldErr(plan.field, plan.refusal);
+  const hurt = torn > 0 || damaged > 0 || spoiled > 0;
+  const reason = text(v.damageReason);
+  const fault = text(v.fault);
+  if (hurt && !reason) return fieldErr("damageReason", "Say what happened to it.");
+  if (hurt && !fault) return fieldErr("fault", "Say whose fault it was.");
+  if (hurt && !r.fgId) return err("This line names no finished good, so nothing can be replaced on it.", "rule_violation");
+
+  const source = hurt ? await sourceFill(r.fgId!, r.lot, tx) : null;
+  const reps: (typeof erpReturnReplacements.$inferInsert)[] = [];
+  const base = { dispositionId: d.dispId, customerReturnId: r.id, godownId: d.godownId };
+  const scrapNote = `From customer return ${customerReturnLabel(r.no)} · ${r.sku} lot ${r.lot}`;
+  let pieces = 0;
+  if (torn > 0) {
+    const box = await boxItem(r.skuId, tx);
+    if (!box) return fieldErr("tornBoxes", "This product names no empty box in its packing, so a box cannot be replaced.");
+    const quantity = torn * box.perBox;
+    const cost = box.ratePaise == null ? null : Math.round(quantity * box.ratePaise);
+    reps.push({ ...base, id: erpId("err"), kind: "box", rawMaterialId: box.id, quantity, costPaise: cost, scrappedCostPaise: cost });
+    pieces += quantity;
+  }
+  if (damaged > 0) {
+    const can = source?.canItem ? await canItem(source.canItem, tx) : null;
+    if (!can) return fieldErr("damagedCans", "The filling of this lot names no empty can, so there is nothing to replace one with.");
+    const cost = can.pricePaise == null ? null : Math.round(damaged * can.pricePaise);
+    reps.push({ ...base, id: erpId("err"), kind: "can", rawMaterialId: can.id, quantity: damaged, costPaise: cost, scrappedCostPaise: cost });
+    pieces += damaged;
+  }
+  let scrapKg: number | null = null;
+  if (spoiled > 0) {
+    if (!r.formulationId) return fieldErr("spoiledLitres", "This product names no SFG formulation, so there is no thinner to replace it with.");
+    const lots = (await approvedSfgLots(r.formulationId, tx)).filter((l) => l.godownId === d.godownId);
+    const lot = lots.find((l) => sfgLotOption(l) === v.sfgLot);
+    if (!lot) return fieldErr("sfgLot", lots.length ? "Choose the approved SFG lot the replacement thinner comes from." : "No approved SFG lot of this product is in stock at that godown.");
+    const density = source ? await sfgDensity(source.sfgLot, tx) : null;
+    scrapKg = density ? r3(spoiled * density) : num(v.scrapKg);
+    if (!(scrapKg && scrapKg > 0)) return fieldErr("scrapKg", "No density is recorded for this lot: weigh the spoiled thinner and enter its kg.");
+    const rates = await sfgRates([lot.lotCode, ...(source ? [source.sfgLot] : [])]);
+    const rate = (code: string | undefined) => (code == null ? null : (rates.get(code) ?? null));
+    const to = rate(lot.lotCode);
+    const from = rate(source?.sfgLot);
+    reps.push({ ...base, id: erpId("err"), kind: "thinner", sfgLotCode: lot.lotCode, quantity: r3(spoiled), costPaise: to == null ? null : Math.round(to * spoiled), scrappedCostPaise: from == null ? null : Math.round(from * spoiled) });
+  }
+
+  const day = today();
+  const scrap = async (category: string, quantity: number, unit: "Kg" | "Pcs") => {
+    const scrapId = erpId("scr");
+    await tx.insert(erpScrapEntries).values({ id: scrapId, entryDate: day, category, godownId: d.godownId, quantity, unit, note: scrapNote, createdById: ctx.actor.id });
+    return scrapId;
+  };
+  const packingScrapEntryId = pieces > 0 ? await scrap(PACKING_SCRAP, pieces, "Pcs") : null;
+  const scrapEntryId = scrapKg ? await scrap(CHEMICAL_SCRAP, scrapKg, "Kg") : null;
+  await tx.insert(erpReturnDispositions).values({
+    id: d.dispId,
+    customerReturnId: r.id,
+    kind: "reuse",
+    quantity: d.qty,
+    litres: d.litres,
+    godownId: d.godownId,
+    scrapKg,
+    scrapEntryId,
+    packingScrapEntryId,
+    damagedBoxes: torn,
+    damagedCans: damaged,
+    spoiledLitres: r3(spoiled),
+    damageReason: hurt ? reason : null,
+    fault: hurt ? fault : null,
+    heldQty: plan.affected,
+    needsQc: plan.needsQc,
+    note: text(v.note),
+    decidedById: ctx.actor.id,
+  });
+  if (reps.length) await tx.insert(erpReturnReplacements).values(reps);
+  const back = inspected(r);
+  const failed = await postGood(tx, back, d.dispId, plan.good, d.godownId, ctx.actor.id);
+  if (failed) refuse(failed as Result<never>);
+  const done = await settle(tx, back, d.dispId, ctx.actor.id);
+  if (!done.ok) refuse(done);
+  await bindErpFiles(tx as unknown as typeof db, [text(v.photo)], "erp_customer_return", r.id, ctx.actor.id);
+  const unit = r.unit.toLowerCase();
+  const said = [`${nf(plan.good)} ${unit} back in stock (lot ${r.lot})`];
+  if (done.ok && plan.affected) said.push(done.data.short.length ? `replacement pending, short of ${done.data.short.join(", ")}` : done.data.awaitingQc ? `${nf(plan.affected)} ${unit} refilled, waiting for QC before sale` : `${nf(plan.affected)} ${unit} made good and back in stock`);
+  if (done.ok && done.data.loose) said.push(`${nf(done.data.loose)} sound cans kept as loose stock`);
+  return okVoid(said.join(" · "));
+}
+
+/** Retries what was short, or passes QC on what was refilled: either can make held units sellable. */
+async function release(ctx: ErpContext, id: string, what: "replace" | "qc"): Promise<Result<unknown>> {
+  if (!decidesQc(ctx)) return err(what === "qc" ? "Passing QC on refilled material needs the returns QC power." : "Adding a replacement needs the returns QC power.", "not_permitted");
+  const res = await inTx(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:customerReturn:" + id}))`);
+    const [r] = await customerRows(sql`r.id = ${id}`, tx);
+    if (!r || r.status !== "open") return err("That return is not open.", "conflict");
+    const held = (await decisionRows(sql`d.customer_return_id = ${id}`, tx)).filter((d) => holdOf(d) === (what === "qc" ? "qc" : "pending"));
+    if (!held.length) return err(what === "qc" ? "Nothing on this return is waiting for QC." : "No replacement is pending on this return.", "conflict");
+    const short: string[] = [];
+    let waiting = 0;
+    for (const d of held) {
+      if (what === "qc") await tx.update(erpReturnDispositions).set({ qcPassedAt: new Date(), qcPassedById: ctx.actor.id }).where(eq(erpReturnDispositions.id, d.id));
+      const done = await settle(tx, inspected(r), d.id, ctx.actor.id);
+      if (!done.ok) refuse(done);
+      else {
+        short.push(...done.data.short);
+        if (done.data.awaitingQc) waiting += done.data.held;
+      }
+    }
+    if (what === "qc") return okVoid(`${customerReturnLabel(r.no)}: QC passed, back in stock`);
+    if (short.length) return err(`Still short of ${short.join(", ")}.`, "rule_violation");
+    return okVoid(waiting ? `${customerReturnLabel(r.no)}: replaced — QC passes it before it can be sold` : `${customerReturnLabel(r.no)}: replaced and back in stock`);
+  });
+  if (res.ok) await erpAudit(ctx, what === "qc" ? "erp.customerReturn.passQc" : "erp.customerReturn.addReplacement", "erp_customer_return", id, null, {});
   return res;
 }
 
@@ -1373,18 +1558,8 @@ async function reverseDecision(ctx: ErpContext, dispId: string, reason: string):
     const [r] = await customerRows(sql`r.id = ${d.customerReturnId}`, tx);
     const qty = Number(d.quantity);
     if (d.kind === "reuse") {
-      if (r.lotFrom === "pack") {
-        await lockLot(tx, "pack", r.lot, d.godownId!);
-        const have = await packLotStock(r.lot, d.godownId!, tx);
-        if (have + 1e-9 < qty) return err(`Only ${nf(have)} boxes of ${r.lot} are left at that godown — the rest has been used, so it cannot come back into quarantine.`, "rule_violation");
-        await tx.delete(erpPackEntries).where(and(eq(erpPackEntries.sourceType, "return"), eq(erpPackEntries.sourceId, dispId)));
-      } else {
-        await lockLot(tx, "fg", r.lot, d.godownId!);
-        const have = await fgLotStock(r.fgId!, r.lot, d.godownId!, tx);
-        if (have + 1e-9 < qty) return err(`Only ${nf(have)} cans of ${r.lot} are left at that godown — the rest has been used, so it cannot come back into quarantine.`, "rule_violation");
-        await tx.delete(erpFgEntries).where(and(eq(erpFgEntries.sourceType, "return"), eq(erpFgEntries.sourceId, dispId)));
-      }
-      await moveReturnUnits(tx, { orderId: r.orderId, lotFrom: r.lotFrom, lotCode: r.lot, qty, from: "available", to: "returned", note: `QC decision reversed — ${customerReturnLabel(r.no)}`, byId: ctx.actor.id });
+      const failed = await unwindInspection(tx, inspected(r), d, ctx.actor.id, reason);
+      if (failed) refuse(failed as Result<never>);
     } else {
       if (d.kind === "scrap" && d.scrapEntryId) {
         const [e] = await tx.select().from(erpScrapEntries).where(eq(erpScrapEntries.id, d.scrapEntryId));
@@ -1436,11 +1611,12 @@ async function customerEditForm(_ctx: ErpContext, id: string) {
   if (!r) return null;
   const line = await lineOf(r);
   const unit = r.unit.toLowerCase();
+  const known = r.batchCodeId ? [] : ((await realBatches()).get(r.fgId ?? "") ?? []);
   const header: FieldSpec[] = [
     { k: "line", l: "Original order line and lot", t: "text", readOnly: true, wide: true, hint: "The line stays: for another, cancel this and record a new one." },
     { k: "customer", l: "Customer", t: "text", readOnly: true },
     { k: "sent", l: "Sent · on other returns", t: "text", readOnly: true },
-    ...(r.batchCodeId == null ? [{ k: "batch", l: "Batch on the returned cans", t: "text" as const, req: true, hint: "No lot was allocated on this line, so it is read off the label of the cans that came back." }] : []),
+    ...(r.batchCodeId == null ? [{ k: "batch", l: "Batch on the returned cans", t: "select" as const, typed: "Type the batch printed on the can", opts: known.includes(r.lot) ? known : [r.lot, ...known], req: true, hint: "No lot was allocated on this line, so it is read off the label of the cans that came back." }] : []),
     { k: "date", l: "Return date", t: "date", req: true, sec: "The return" },
     { k: "qty", l: "Return quantity", t: "num", req: true, min: 1, hint: "Whole cans, or whole boxes on a boxed line.", qtyUnit: { base: unit } },
     { k: "reason", l: "Return reason", t: "select", req: true, opts: CUSTOMER_REASON_LABELS },
@@ -1499,6 +1675,7 @@ async function editCustomerReturn(ctx: ErpContext, h: Record<string, string>, id
     if (refusal) return err(`${refusal}.`, refusal.startsWith("Only") ? "not_permitted" : "conflict");
     const lotCode = r.batchCodeId ? r.lot : (text(h.batch)?.toUpperCase() ?? null);
     if (!lotCode) return fieldErr("batch", "No lot was allocated on this line — enter the batch printed on the returned cans.");
+    if (!r.batchCodeId && lotCode !== r.lot && !(await realBatches(tx)).get(r.fgId ?? "")?.includes(lotCode)) return fieldErr("batch", `There is no batch ${lotCode} of this product. Pick the one printed on the cans.`);
     let litres = Number(stored.litres);
     let total = stored.totalPaise == null ? null : Number(stored.totalPaise);
     if (qty !== r.qty) {
@@ -1540,6 +1717,7 @@ async function editCustomerReturn(ctx: ErpContext, h: Record<string, string>, id
 
 const customerActionHandlers: ScreenModule["actions"] = {
   async receive(ctx, id, v) {
+    if (!receives(ctx)) return err("Receiving returned material needs the returns or returns QC power.", "not_permitted");
     const qty = num(v.qty);
     const godownId = await godownIdByName(text(v.godown));
     if (!godownId) return fieldErr("godown", "Choose the godown it is held at.");
@@ -1585,6 +1763,8 @@ const customerActionHandlers: ScreenModule["actions"] = {
     await erpAudit(ctx, "erp.customerReturn.transport", "erp_customer_return", id, { transport: was?.transportPaise, note: was?.transportNote }, { transport, note: text(v.transportNote) });
     return okVoid(`${customerReturnLabel(done[0].no)}: transport ${inr(transport)}`);
   },
+  addReplacement: (ctx, id) => release(ctx, id, "replace"),
+  passQc: (ctx, id) => release(ctx, id, "qc"),
   approveCredit: (ctx, id) => approveCredit(ctx, id, 1),
   ownerApproveCredit: (ctx, id) => approveCredit(ctx, id, 2),
   decide: (ctx, id, v) => decide(ctx, id, v),
@@ -1631,6 +1811,7 @@ const customerReturns: ScreenModule = {
       if (!line) return fieldErr("line", "Choose the order line the material went out on.");
       const lotCode = line.lotCode ?? text(h.batch)?.toUpperCase() ?? null;
       if (!lotCode) return fieldErr("batch", "No lot was allocated on this line — enter the batch printed on the returned cans.");
+      if (!line.lotCode && !(await realBatches()).get(line.finishedGoodId ?? "")?.includes(lotCode)) return fieldErr("batch", `There is no batch ${lotCode} of this product. Pick the one printed on the cans.`);
       const qty = num(h.qty);
       if (qty == null) return fieldErr("qty", "Enter the quantity being returned.");
       const refusal = customerReturnRefusal({ qty, dispatched: line.sent, alreadyReturned: line.returned, whole: true });

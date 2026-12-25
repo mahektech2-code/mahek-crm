@@ -302,7 +302,7 @@ export async function rmLots(ex: Ex = db, pick: LotPick = {}): Promise<RmLot[]> 
  * of a batch carries the whole batch's boxes).
  */
 export async function packingUse(ex: Ex = db): Promise<Map<string, number>> {
-  const [cans, boxes] = await Promise.all([
+  const [cans, boxes, replaced] = await Promise.all([
     rows<{ item: string; godown: string; n: number }>(
       sql`select can_use_id as item, godown_id as godown, sum(cans)::float8 as n from erp_fg_fills where packing_type = 'Can' and can_use_id is not null group by 1, 2`,
       ex,
@@ -317,9 +317,14 @@ export async function packingUse(ex: Ex = db): Promise<Map<string, number>> {
     `,
       ex,
     ),
+    /* Boxes and cans that replaced what a customer return brought back damaged. */
+    rows<{ item: string; godown: string; n: number }>(
+      sql`select raw_material_id as item, godown_id as godown, sum(quantity)::float8 as n from erp_return_replacements where status = 'posted' and kind <> 'thinner' group by 1, 2`,
+      ex,
+    ),
   ]);
   const out = new Map<string, number>();
-  for (const x of [...cans, ...boxes]) out.set(`${x.item}|${x.godown}`, (out.get(`${x.item}|${x.godown}`) ?? 0) + Number(x.n));
+  for (const x of [...cans, ...boxes, ...replaced]) out.set(`${x.item}|${x.godown}`, (out.get(`${x.item}|${x.godown}`) ?? 0) + Number(x.n));
   return out;
 }
 
@@ -451,6 +456,8 @@ export async function sfgLots(ex: Ex = db, pick: LotPick = {}): Promise<SfgLot[]
           select lot_no as lot_code, from_godown_id as godown_id, quantity as qty from erp_transfers where item_type = 'Semi Finished'
           union all
           select sfg_lot_code, godown_id, can_size * cans from erp_fg_fills
+          union all
+          select sfg_lot_code, godown_id, quantity from erp_return_replacements where status = 'posted' and kind = 'thinner'
         ) o group by 1, 2
       ),
       latest as (
@@ -525,24 +532,38 @@ const fgKey = (fg: string, lot: string) => `${fg}|${lot}`;
 export type FgRate = { ratePaise: number | null; perCanPaise: number | null; transportPerCanPaise: number };
 
 /**
- * Return transport that is part of product cost, by the lot it went back into:
- * reused cans by their FG lot, reused boxes by their packing batch.
+ * What returns have done to a lot's cost, by the lot the goods went back into
+ * — reused cans by their FG lot, reused boxes by their packing batch:
+ * `transport` is the return transport that is part of product cost, and
+ * `total` adds what replacement material cost over what the scrapped material
+ * it replaced had cost. NaN where either of those has no rate, which makes the
+ * lot unknown rather than cheap.
  */
-async function reusedTransport(): Promise<{ fg: Map<string, number>; pack: Map<string, number> }> {
-  const found = await rows<{ fg: string | null; lot: string; lotFrom: string; paise: number }>(
+async function returnExtras(): Promise<{ fg: Map<string, { total: number; transport: number }>; pack: Map<string, { total: number; transport: number }> }> {
+  const found = await rows<{ fg: string | null; lot: string; lotFrom: string; transport: number; replaced: number; unrated: boolean }>(
     sql`select r.finished_good_id as fg, r.lot_code as lot, r.lot_from as "lotFrom",
-               sum(r.transport_cost_paise * d.quantity / r.received_qty)::float8 as paise
-          from erp_return_dispositions d join erp_customer_returns r on r.id = d.customer_return_id
-         where d.kind = 'reuse' and d.status = 'active' and r.status = 'open' and r.transport_cost_paise > 0 and r.received_qty > 0
+               sum(coalesce(r.transport_cost_paise * d.quantity / nullif(r.received_qty, 0), 0))::float8 as transport,
+               sum(coalesce(x.replaced, 0))::float8 as replaced, bool_or(coalesce(x.unrated, false)) as unrated
+          from erp_return_dispositions d
+          join erp_customer_returns r on r.id = d.customer_return_id
+          left join lateral (
+            select sum(p.cost_paise - p.scrapped_cost_paise) as replaced, bool_or(p.cost_paise is null or p.scrapped_cost_paise is null) as unrated
+              from erp_return_replacements p where p.disposition_id = d.id and p.status = 'posted'
+          ) x on true
+         where d.kind = 'reuse' and d.status = 'active' and r.status = 'open'
          group by 1, 2, 3`,
     db,
     false,
   );
-  const fg = new Map<string, number>();
-  const pack = new Map<string, number>();
+  const fg = new Map<string, { total: number; transport: number }>();
+  const pack = new Map<string, { total: number; transport: number }>();
   for (const x of found) {
-    if (x.lotFrom === "pack") pack.set(x.lot, (pack.get(x.lot) ?? 0) + num(x.paise));
-    else if (x.fg) fg.set(fgKey(x.fg, x.lot), num(x.paise));
+    const transport = num(x.transport);
+    const total = x.unrated ? NaN : transport + num(x.replaced);
+    if (total === 0 && transport === 0) continue;
+    const [map, key] = x.lotFrom === "pack" ? [pack, x.lot] : [fg, fgKey(x.fg ?? "", x.lot)];
+    const had = map.get(key);
+    map.set(key, { total: (had?.total ?? 0) + total, transport: (had?.transport ?? 0) + transport });
   }
   return { fg, pack };
 }
@@ -591,15 +612,15 @@ async function allFgRates(): Promise<Map<string, FgRate>> {
         false,
       )
     : [];
-  const transport = (await reusedTransport()).fg;
-  const all = returnedLotCosts(acc, returned.map((r) => fgKey(r.fg, r.lot)), packed.map((l) => ({ ...l, cans: num(l.cans) })), transport);
+  const extras = (await returnExtras()).fg;
+  const all = returnedLotCosts(acc, returned.map((r) => fgKey(r.fg, r.lot)), packed.map((l) => ({ ...l, cans: num(l.cans) })), new Map([...extras].map(([k, v]) => [k, v.total])));
   for (const [k, a] of all) {
-    if (a.unknown || a.cans <= 0) out.set(k, { ratePaise: null, perCanPaise: null, transportPerCanPaise: 0 });
+    if (a.unknown || a.cans <= 0 || !Number.isFinite(a.cost)) out.set(k, { ratePaise: null, perCanPaise: null, transportPerCanPaise: 0 });
     else
       out.set(k, {
         ratePaise: a.basis === "can" ? Math.round(a.cost / a.cans) : a.litres > 0 ? Math.round(a.cost / a.litres) : null,
         perCanPaise: Math.round(a.cost / a.cans),
-        transportPerCanPaise: Math.round((transport.get(k) ?? 0) / a.cans),
+        transportPerCanPaise: Math.round((extras.get(k)?.transport ?? 0) / a.cans),
       });
   }
   return out;
@@ -698,19 +719,19 @@ async function allPackBatchCosting(): Promise<Map<string, PackCosting>> {
     by.set(String(l.batchNo), a);
   }
   const out = new Map<string, PackCosting>();
-  const transport = (await reusedTransport()).pack;
+  const extras = (await returnExtras()).pack;
   for (const [batch, ls] of by) {
     const first = ls[0];
     const boxes = num(first.boxes);
     const { boxAmountPaise } = boxFigures(boxes, num(first.emptyBoxes), first.boxRate == null ? null : Number(first.boxRate));
     const costs = packCosting(
       ls.map((l) => ({ id: String(l.id), cans: num(l.cans), fgRatePaise: rates.get(fgKey(String(l.fg), String(l.lot)))?.perCanPaise ?? null })),
-      /* Returned boxes reused into the batch: their transport is shared over the whole batch, as the empty boxes are. */
-      boxAmountPaise == null ? null : boxAmountPaise + (transport.get(batch) ?? 0),
+      /* Returned boxes reused into the batch: their transport and replacements are shared over the whole batch, as the empty boxes are. */
+      boxAmountPaise == null || Number.isNaN(extras.get(batch)?.total ?? 0) ? null : boxAmountPaise + (extras.get(batch)?.total ?? 0),
     );
     const vals = [...costs.values()];
     const amount = vals.some((v) => v == null) ? null : vals.reduce<number>((a, v) => a + (v ?? 0), 0);
-    out.set(batch, { amountPaise: amount, cans: ls.reduce((a, l) => a + num(l.cans), 0), boxes, transportPaise: transport.get(batch) ?? 0, lines: costs });
+    out.set(batch, { amountPaise: amount, cans: ls.reduce((a, l) => a + num(l.cans), 0), boxes, transportPaise: extras.get(batch)?.transport ?? 0, lines: costs });
   }
   return out;
 }

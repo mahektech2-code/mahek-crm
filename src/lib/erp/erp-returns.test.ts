@@ -31,6 +31,7 @@ import {
   erpFgFills,
   erpOrderDetails,
   erpOrders,
+  erpPackEntries,
   erpPackLines,
   erpProductPacking,
   erpPurchaseReturns,
@@ -51,7 +52,7 @@ import { invalidateConfig } from "@/lib/config/store";
 import { erpContext } from "@/lib/erp/access";
 import { lineOption, lotOption, returnableLines, returnableLots, returnsSummary } from "@/lib/erp/returns";
 import { screenModule } from "@/lib/erp/screens";
-import { fgLots, fgRates, packBatchCosting, rmLots, sfgRates } from "@/lib/erp/stock";
+import { fgLots, fgRates, packBatchCosting, packLots, rmLots, sfgLots, sfgRates } from "@/lib/erp/stock";
 import { traceCode } from "@/lib/erp/traceability";
 import { impactPart } from "@/lib/erp/ui";
 import { impactReport } from "@/lib/impact/registry";
@@ -355,6 +356,9 @@ describe("customer side", () => {
     const c = await as(clerk);
     const noBatch = await mod("customerReturns").forms!.new(c, { line: lineOption(line), date: "2026-10-07", qty: "2", reason: "Quality defect" }, []);
     assert.match(msg(noBatch), /batch printed on the returned cans/);
+    const typed = await mod("customerReturns").forms!.new(c, { line: lineOption(line), date: "2026-10-07", qty: "2", reason: "Quality defect", batch: "fg5bh" }, []);
+    assert.match(msg(typed), /no batch FG5BH of this product/, "a batch nobody made is refused");
+    await db.insert(erpFgEntries).values({ id: id("efe"), sourceType: "opening", sourceId: id("open"), entryDate: "2026-09-01", finishedGoodId: fgId, lotCode: "FG5BH", godownId: BHW, quantity: 1 });
     const r = await mod("customerReturns").forms!.new(c, { line: lineOption(line), date: "2026-10-07", qty: "2", reason: "Quality defect", batch: "fg5bh" }, []);
     assert.ok(r.ok, msg(r));
     const [ret] = await db.select().from(erpCustomerReturns).where(eq(erpCustomerReturns.orderId, "ord_h"));
@@ -431,5 +435,110 @@ describe("cost of returned cans", () => {
     await db.update(erpCustomerReturns).set({ transportCostPaise: 0 }).where(eq(erpCustomerReturns.id, "ecr_t"));
     assert.equal((await rate("FGC")).perCanPaise, before, "0 is an answer");
     assert.equal((await sfgRates(["RW900"])).get("RW900"), thinner * 2);
+  });
+});
+
+describe("return inspection", () => {
+  const stock = async (item: string) => (await rmLots()).filter((l) => l.rawMaterialId === item).reduce((a, l) => a + l.stock, 0);
+  const thinner = async () => (await sfgLots()).filter((l) => l.lotCode === "SFGN").reduce((a, l) => a + l.stock, 0);
+  const boxes = async () => (await packLots()).filter((l) => l.batchNo === "FPX").reduce((a, l) => a + l.stock, 0);
+  const cans = async () => (await fgLots()).filter((l) => l.lotCode === "FGX").reduce((a, l) => a + l.stock, 0);
+  const batchCost = async () => (await packBatchCosting(["FPX"])).get("FPX")!.amountPaise!;
+  const scrap = async (category: string) =>
+    Number(((await db.execute(sql`select coalesce(sum(quantity), 0)::float8 as q from erp_scrap_entries where category = ${category} and status = 'active'`)) as unknown as { q: number }[])[0].q);
+  const act = async (who: typeof users.$inferSelect, name: string, rid: string, v: Record<string, string> = {}) => mod("customerReturns").actions![name](await as(who), rid, v);
+  let sku = "";
+
+  /** A dispatched line of 3 boxes of 4 one-litre cans, and the return of all of them, received. */
+  async function returned(orderNo: number): Promise<string> {
+    const oid = `ord_x${orderNo}`;
+    await db.insert(erpOrders).values({ id: oid, orderNo, orderDate: "2026-09-10", godownId: BHW, billingCustomerId: "cus_r", deliveryCustomerId: "cus_r", skuId: sku, qtyCans: 12, ratePaise: 20_000, status: "Ready" } as typeof erpOrders.$inferInsert);
+    await db.insert(erpBatchCodes).values({ id: id("ebc"), orderId: oid, lotFrom: "pack", lotCode: "FPX", finishedGoodId: fgId, godownId: BHW, quantity: 3 });
+    await db.insert(erpOrderDetails).values({ orderId: oid, gstBp: 1800, dispatchStatus: "Dispatched", dispatchDate: "2026-09-11" });
+    const line = (await returnableLines()).find((l) => l.orderId === oid)!;
+    const made = await mod("customerReturns").forms!.new(await as(clerk), { line: lineOption(line), date: "2026-10-10", qty: "3", reason: "Damaged / leaking" }, []);
+    assert.ok(made.ok, msg(made));
+    const [ret] = await db.select().from(erpCustomerReturns).where(eq(erpCustomerReturns.orderId, oid));
+    assert.equal((await act(clerk, "receive", ret.id, { qty: "3", godown: "Bhiwandi" })).ok, false, "receiving needs a power");
+    assert.ok((await act(head, "receive", ret.id, { qty: "3", godown: "Bhiwandi" })).ok);
+    return ret.id;
+  }
+  const inspect = async (rid: string, v: Record<string, string>) => mod("returnQc").actions!.decide(await as(head), rid, { kind: "Reusable as is", qty: "3", godown: "Bhiwandi", ...v });
+  const DAMAGE = { tornBoxes: "1", damagedCans: "1", spoiledLitres: "1", damageReason: "Damaged in transport", fault: "Transporter", sfgLot: "SFGN · 10 L" };
+
+  before(async () => {
+    await db.execute(sql`truncate erp_fg_fills, erp_pack_lines, erp_sfg_lines, erp_fg_entries, erp_pack_entries, erp_sfg_entries, erp_sfg_qc, erp_scrap_entries, erp_batch_codes, erp_customer_returns cascade`);
+    const [p] = await db.select().from(products).where(eq(products.finishedGoodId, fgId));
+    const formulationId = p.formulationId!;
+    sku = id("sku");
+    await db.insert(products).values({ id: sku, name: `RTN Box ${tag}`, finishedGoodId: fgId, brandId: p.brandId, formulationId, millilitresPerCan: 1000, cansPerBox: 4 });
+    await db.execute(sql`delete from erp_raw_materials where id in ('rm_can', 'rm_box')`);
+    await db.insert(erpRawMaterials).values([
+      { id: "rm_can", serialNo: 2, name: "Can 1 L", code: "CAN", unit: "Unit", materialType: "Packing", pricePaise: 2_000 },
+      { id: "rm_box", serialNo: 3, name: "Box of four", code: "BOX4", unit: "Unit", materialType: "Packing" },
+    ] as (typeof erpRawMaterials.$inferInsert)[]);
+    await db.update(erpRawMaterials).set({ density: 0.8 }).where(eq(erpRawMaterials.id, "rm_tol"));
+    await db.insert(erpProductPacking).values({ productId: sku, boxType: "Box of four", emptyBoxesRequired: 1, boxRatePaise: 3_400 } as typeof erpProductPacking.$inferInsert);
+    await db.insert(erpRmEntries).values([
+      { id: id("rme"), sourceType: "opening", sourceId: id("o"), entryDate: "2026-09-01", rawMaterialId: "rm_can", lotNo: "CAN-1", godownId: BHW, quantity: 100 },
+      { id: id("rme"), sourceType: "opening", sourceId: id("o"), entryDate: "2026-09-01", rawMaterialId: "rm_box", lotNo: "BOX-1", godownId: BHW, quantity: 4 },
+      { id: id("rme"), sourceType: "purchase", sourceId: "pur_c", entryDate: "2026-09-01", rawMaterialId: "rm_tol", lotNo: "SA-TOL-3", godownId: BHW, quantity: 100 },
+    ]);
+    await db.insert(erpPurchases).values({ id: "pur_c", prNumber: 503, purchaseDate: "2026-09-01", supplierId: "sup_a", rawMaterialId: "rm_tol", lotNo: "SA-TOL-3", quantity: 100, unit: "Litre", godownId: BHW, ratePaise: 15_000, gstBp: 1800, source: "manual" } as typeof erpPurchases.$inferInsert);
+    for (const [no, lot, rm] of [
+      [1, "SFGC", "SA-TOL-1"],
+      [2, "SFGN", "SA-TOL-3"],
+    ] as const)
+      await db.insert(erpSfgLines).values({ id: id("esl"), sfgNo: no, batchDate: "2026-09-02", godownId: BHW, formulationId, batches: 1, rawMaterialId: "rm_tol", rmLotNo: rm, qtyPerBatch: 10, totalUse: 10, lotCode: lot });
+    await db.execute(sql`insert into erp_sfg_entries (id, source_type, source_id, entry_date, formulation_id, lot_code, godown_id, quantity) values (${id("ese")}, 'opening', ${id("o")}, '2026-09-02', ${formulationId}, 'SFGN', ${BHW}, 10)`);
+    await db.execute(sql`insert into erp_sfg_qc (lot_code, status) values ('SFGN', 'Approved')`);
+    await db.insert(erpFgFills).values({ id: id("fill"), fgNum: 1, fillDate: "2026-09-02", godownId: BHW, formulationId, sfgLotCode: "SFGC", finishedGoodId: fgId, canSize: 1, canUseId: "rm_can", packingType: "Can", cans: 12, lotCode: "FGX" });
+    await db.insert(erpFgEntries).values({ id: id("efe"), sourceType: "fill", sourceId: id("fill"), entryDate: "2026-09-02", finishedGoodId: fgId, lotCode: "FGX", godownId: BHW, quantity: 12, canUseId: "rm_can", packingType: "Can", skuId: sku });
+    await db.insert(erpPackLines).values({ id: id("epl"), batchSerial: 1, batchNo: "FPX", packDate: "2026-09-03", godownId: BHW, finishedGoodId: fgId, skuId: sku, boxes: 3, fgLotCode: "FGX", cans: 12 });
+    await db.insert(erpPackEntries).values({ id: id("epe"), sourceType: "batch", sourceId: "FPX", entryDate: "2026-09-03", skuId: sku, batchNo: "FPX", godownId: BHW, boxes: 3 });
+  });
+
+  test("damaged material goes to scrap, replacements leave stock, the rest waits for QC; undo puts it all back", async () => {
+    const rid = await returned(201);
+    const [was, box, can, sfg, held] = [await batchCost(), await stock("rm_box"), await stock("rm_can"), await thinner(), await boxes()];
+    assert.match(msg(await inspect(rid, { ...DAMAGE, damageReason: "" })), /what happened/);
+    assert.match(msg(await inspect(rid, { ...DAMAGE, tornBoxes: "4" })), /Only 3 boxes/);
+    const r = await inspect(rid, DAMAGE);
+    assert.ok(r.ok, msg(r));
+    assert.equal(await boxes(), held + 1, "3 back, 2 of them affected (one by the can, one by the thinner)");
+    assert.equal(await stock("rm_box"), box - 1);
+    assert.equal(await stock("rm_can"), can - 1);
+    assert.equal(await thinner(), sfg - 1);
+    assert.equal(await scrap("Packing scrap"), 2, "one torn box and one can");
+    assert.equal(await scrap("Chemical Scrap"), 0.8, "1 L at density 0.8");
+    assert.equal(await batchCost(), was + (15_000 - 10_000), "the replacement thinner costs more than what was spoiled, and the batch carries the difference");
+
+    assert.equal((await act(clerk, "passQc", rid)).ok, false, "QC needs the power");
+    const passed = await act(head, "passQc", rid);
+    assert.ok(passed.ok, msg(passed));
+    assert.equal(await boxes(), held + 3);
+
+    const rows = (await mod("customerReturns").load(await as(head))).rows;
+    const choice = rows.find((x) => x.id === rid)!.actions!.find((a) => a.id === "reverseDecision")!.prompt!.fields[0].opts![0];
+    const undo = await confirmed("erp-qc-decision", impactPart(rid, choice));
+    const back = await act(head, "reverseDecision", rid, { decision: choice, reason: "Inspected the wrong return", ...undo.values });
+    assert.ok(back.ok, msg(back));
+    assert.deepEqual([await boxes(), await stock("rm_box"), await stock("rm_can"), await thinner(), await scrap("Packing scrap"), await scrap("Chemical Scrap"), await batchCost()], [held, box, can, sfg, 0, 0, was]);
+  });
+
+  test("short of boxes: sound material is posted, its box cans stay loose, and adding the box later makes them up", async () => {
+    await db.execute(sql`update erp_rm_entries set quantity = 0.001 where lot_no = 'BOX-1'`);
+    const rid = await returned(202);
+    const [b0, c0] = [await boxes(), await cans()];
+    const r = await inspect(rid, { tornBoxes: "1", damageReason: "Damaged in transport", fault: "Transporter" });
+    assert.match(msg(r), /replacement pending, short of 1 Box of four/);
+    assert.equal(await boxes(), b0 + 2);
+    assert.equal(await cans(), c0 + 4, "the torn box's sound cans are loose stock");
+    assert.match(msg(await act(head, "addReplacement", rid)), /Still short/);
+    await db.execute(sql`update erp_rm_entries set quantity = 4 where lot_no = 'BOX-1'`);
+    const added = await act(head, "addReplacement", rid);
+    assert.ok(added.ok, msg(added));
+    assert.equal(await boxes(), b0 + 3, "a new box needs no QC");
+    assert.equal(await cans(), c0, "and the loose cans went into it");
   });
 });

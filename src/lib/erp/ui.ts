@@ -994,6 +994,8 @@ export const FLAG: Record<string, [string, Tone]> = {
   unmatched: ["Not matched to a sale", "warn"],
   ownerApproval: ["Owner approval needed", "warn"],
   quarantine: ["In quarantine", "danger"],
+  replacementPending: ["Replacement pending", "warn"],
+  awaitingQc: ["Refilled · awaiting QC", "warn"],
   noRate: ["No rate — no debit note yet", "warn"],
   creditRaised: ["Credit note with accounts", "info"],
 };
