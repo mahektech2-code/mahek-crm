@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { decideDeactivation, decideReactivation, withdrawStatusRequest } from "@/lib/actions/crm";
+import { decideDeactivation, decideDoNotContact, decideReactivation, withdrawStatusRequest } from "@/lib/actions/crm";
 import {
   Badge,
   Card,
@@ -41,7 +41,8 @@ import { addDays } from "@/lib/business-date";
 export type Row = {
   customerId: string;
   customerName: string;
-  kind: "deactivate" | "reactivate";
+  kind: "deactivate" | "reactivate" | "do_not_contact";
+  mayDecide: boolean;
   reason: string | null;
   askedBy: string | null;
   askedById: string | null;
@@ -94,8 +95,9 @@ export function RequestsScreen({
           { label: "To close", value: String(deactivations.length) },
           {
             label: "To reopen",
-            value: String(rows.length - deactivations.length),
+            value: String(rows.filter((r) => r.kind === "reactivate").length),
           },
+          { label: "Do not contact", value: String(rows.filter((r) => r.kind === "do_not_contact").length) },
           {
             // The number that should change how carefully this list is read.
             // Closing an account that still owes money does not write the debt
@@ -154,6 +156,8 @@ export function RequestsScreen({
                     <Td>
                       {r.kind === "deactivate" ? (
                         <Badge tone="danger">Close the account</Badge>
+                      ) : r.kind === "do_not_contact" ? (
+                        <Badge tone="danger">Never call again</Badge>
                       ) : (
                         <Badge tone="success">Bring it back</Badge>
                       )}
@@ -194,7 +198,7 @@ export function RequestsScreen({
 
                     <Td align="right">
                       <span className="flex justify-end gap-2">
-                        {r.askedById === userId ? (
+                        {r.askedById === userId && r.kind !== "do_not_contact" ? (
                           <button
                             type="button"
                             disabled={busy}
@@ -205,7 +209,12 @@ export function RequestsScreen({
                             Withdraw
                           </button>
                         ) : null}
-                        {canDecide ? (
+                        {canDecide && !r.mayDecide ? (
+                          <span className="text-[13px] text-muted" title="Only the requester's manager or an admin can decide this">
+                            {r.askedById === userId ? "Waiting for your manager" : "Another manager decides"}
+                          </span>
+                        ) : null}
+                        {canDecide && r.mayDecide ? (
                         <>
                         <button
                           type="button"
@@ -254,7 +263,8 @@ export function RequestsScreen({
           confirmLabel="Withdraw the request"
           onConfirm={async () => {
             setBusy(true);
-            const result = await run(withdrawStatusRequest(withdrawing.customerId, withdrawing.kind));
+            const result = await run(/* Never offered on a do-not-contact row. */
+              withdrawStatusRequest(withdrawing.customerId, withdrawing.kind as "deactivate" | "reactivate"));
             setBusy(false);
             if (result.ok) {
               setWithdrawing(null);
@@ -298,7 +308,9 @@ export function RequestsScreen({
             const result = await run(
               row.kind === "deactivate"
                 ? decideDeactivation(row.customerId, approve)
-                : decideReactivation(row.customerId, approve),
+                : row.kind === "do_not_contact"
+                  ? decideDoNotContact(row.customerId, approve)
+                  : decideReactivation(row.customerId, approve),
             );
             setBusy(false);
             if (result.ok) {
@@ -314,6 +326,7 @@ export function RequestsScreen({
 
 function confirmTitle({ row, approve }: NonNullable<Pending>): string {
   if (!approve) return `Reject the request for ${row.customerName}?`;
+  if (row.kind === "do_not_contact") return `Mark ${row.customerName} do not contact?`;
   return row.kind === "deactivate"
     ? `Close ${row.customerName}'s account?`
     : `Bring ${row.customerName} back?`;
@@ -324,6 +337,12 @@ function confirmTitle({ row, approve }: NonNullable<Pending>): string {
  * often change the answer said with it.
  */
 function confirmBody({ row, approve }: NonNullable<Pending>, today: string): string {
+  if (row.kind === "do_not_contact") {
+    return approve
+      ? `No call and no reminder message will go to ${row.customerName} again.`
+      : `${row.customerName} goes back on the calling list and can be messaged again. Tell whoever asked why.`;
+  }
+
   if (!approve) {
     return `Nothing changes about ${row.customerName}. The request leaves this list, and whoever asked will need to be told why.`;
   }

@@ -2277,6 +2277,10 @@ export const customers = pgTable(
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
     deactivatedById: text("deactivated_by_id").references(() => users.id),
     deactivationReason: text("deactivation_reason"),
+    /** A "never call again" still waiting on the requester's manager. `doNotContact` is already set. */
+    dncRequested: boolean("dnc_requested").notNull().default(false),
+    dncRequestedById: text("dnc_requested_by_id").references(() => users.id),
+    dncRequestedAt: timestamp("dnc_requested_at", { withTimezone: true }),
     /**
      * A STATUS SOMEBODY DECIDED, AND THEREFORE ONE THE SHEET MAY NOT RESTATE.
      *

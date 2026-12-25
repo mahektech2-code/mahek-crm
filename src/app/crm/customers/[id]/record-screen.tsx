@@ -342,6 +342,7 @@ export function RecordScreen({
     relationshipStage: RelationshipStage | null;
     invoicedOrders: number;
     doNotContact: boolean;
+    dncRequested: boolean;
     whatsappDnd: boolean;
     whatsappDndReason: string | null;
     customerSince: string | null;
@@ -625,7 +626,7 @@ export function RecordScreen({
                 {RELATIONSHIP_STAGE_LABEL[customer.relationshipStage]}
               </Badge>
             ) : null}
-            {customer.doNotContact ? <Badge tone="danger">Do not contact</Badge> : null}
+            {customer.doNotContact ? <Badge tone="danger">{customer.dncRequested ? "Do not contact - waiting for approval" : "Do not contact"}</Badge> : null}
             {birthdays.length ? (
               <button
                 type="button"
@@ -1409,7 +1410,7 @@ export function RecordScreen({
                   value={`Third-party customer — we deliver, a distributor bills. Underneath, still a ${customer.kind}.`}
                 />
               ) : null}
-              {customer.doNotContact ? <Fact label="Standing" value="Do not contact" /> : null}
+              {customer.doNotContact ? <Fact label="Standing" value={customer.dncRequested ? "Do not contact - waiting for approval" : "Do not contact"} /> : null}
               {customer.whatsappDnd ? (
                 <Fact
                   label="WhatsApp"

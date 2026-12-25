@@ -437,6 +437,16 @@ name; the random branch is left as it is, not renamed or deleted. If the push to
 the new name is refused, push to the session's branch and say so. One branch per
 task, so a second, unrelated task in the same session gets its own name.
 
+**CLOSING AN ACCOUNT OR SILENCING IT NEEDS THE REQUESTER'S MANAGER.** A
+deactivation request, and a "never call again" recorded on a call, are decided
+by the requester's own manager (`managerOf`: Reports to, else the org chart) or
+a platform administrator — never the requester, and not the customer's sales
+manager, which is often nobody. `services/status-approval.ts` is the rule.
+"Never call again" sets `do_not_contact` at once with `dnc_requested` beside it,
+so nobody is rung while it waits; rejecting clears both. Only an admin may
+deactivate with no request behind it (including the ERP's Deactivate button) or
+edit `do_not_contact` directly. Reactivation is unchanged.
+
 ## Testing
 
 `npm run test` runs the engine tests: pure, fast, no database. They pin the
