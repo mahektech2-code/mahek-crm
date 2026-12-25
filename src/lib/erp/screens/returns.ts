@@ -72,7 +72,7 @@ import { lineOption, lotOption, moveReturnUnits, realBatches, returnableLines, r
 import { erpAudit, erpId, nextNumber, num, paise, stampLine, text, type ScreenModule } from "../server";
 import { newFormIn } from "../lazy-forms";
 import type { LoadScope } from "../window";
-import { lockLot, rmLots, sfgRates } from "../stock";
+import { fgRates, lockLot, packBatchCosting, rmLots, sfgRates } from "../stock";
 import type { ActionSpec, ColSpec, FieldSpec, ListRow, RowField, StatSpec } from "../ui";
 import { fd, impactPart, inr, nf } from "../ui";
 import { godownIdByName, godownOptions, inTx, refuse, today, type Tx } from "./common";
@@ -1164,17 +1164,17 @@ function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], god
           { k: "kind", l: "Decision", t: "select", req: true, opts: DISPOSITIONS.map((d) => d.label) },
           { k: "qty", l: `Quantity (${unit})`, t: "num", req: true, min: 1, max: left },
           { k: "godown", l: "To godown", t: "select", opts: godowns, when: { k: "kind", in: ["Reusable as is", "Rework", "Chemical scrap"] }, reqWhen: { k: "kind", in: ["Reusable as is", "Rework", "Chemical scrap"] } },
-          { k: "scrapKg", l: "Chemical scrap weight (kg)", t: "num", min: 0.001, when: { k: "kind", in: ["Chemical scrap", "Reusable as is"] }, reqWhen: { k: "kind", eq: "Chemical scrap" }, hint: "Under Reusable as is, only where the lot records no density." },
           { k: "wasteReason", l: "Why it cannot be reused or sold as scrap", t: "area", when: { k: "kind", eq: "Waste disposal" }, reqWhen: { k: "kind", eq: "Waste disposal" } },
           ...inspectionFields(r, sfgChoices),
+          { k: "scrapKg", l: "Chemical scrap weight (kg)", t: "num", min: 0.001, when: { k: "kind", in: ["Chemical scrap", "Reusable as is"] }, reqWhen: { k: "kind", eq: "Chemical scrap" }, hint: "Under Reusable as is, only where the lot records no density." },
           { k: "note", l: "QC note", t: "area" },
         ],
       },
     });
   if (ds.some((d) => holdOf(d) === "pending"))
-    out.push({ id: "addReplacement", l: "Add replacement (stock arrived)", primary: true, why: why(decidesQc(ctx), "Adding a replacement needs the returns QC power"), confirm: `Take the pending replacement for ${customerReturnLabel(r.no)} out of stock now?` });
+    out.push({ id: "addReplacement", l: "Add replacement", primary: true, why: why(decidesQc(ctx), "Adding a replacement needs the returns QC power"), confirm: `Take the pending replacement for ${customerReturnLabel(r.no)} out of stock now?` });
   if (ds.some((d) => holdOf(d) === "qc"))
-    out.push({ id: "passQc", l: "Pass QC on refilled material", primary: true, why: why(decidesQc(ctx), "Passing QC needs the returns QC power"), confirm: `Pass QC on what was refilled for ${customerReturnLabel(r.no)}? It becomes saleable stock.` });
+    out.push({ id: "passQc", l: "Pass QC", primary: true, why: why(decidesQc(ctx), "Passing QC needs the returns QC power"), confirm: `Pass QC on what was refilled for ${customerReturnLabel(r.no)}? It becomes saleable stock.` });
   if (ds.some((d) => d.status === "active" && (d.damagedBoxes || d.damagedCans || d.spoiledLitres)))
     out.push({ id: "stickers", l: "Print box stickers", href: `/erp/print-labels?${r.lotFrom === "pack" ? "batch" : "lot"}=${encodeURIComponent(r.lot)}` });
   const reversible = ds.filter((d) => d.status === "active" && (d.kind === "reuse" || d.kind === "scrap" || (d.kind === "rework" && d.reworkStatus === "open") || (d.kind === "waste" && d.wasteStatus === "pending")));
@@ -1213,27 +1213,55 @@ function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], god
   return out;
 }
 
-/** Where the transport has gone, once there is any to place. */
-function transportLines(r: CustomerRow, ds: DecisionRow[]): RowField[] {
-  if (!r.transportPaise || r.status !== "open" || r.received == null) return [];
-  const t = transportSplit(r.transportPaise, r.received, ds);
-  return [
-    {
-      l: "Transport goes to",
-      v: [t.productPaise ? `product cost ${inr(t.productPaise)}` : "", t.lossPaise ? `loss ${inr(t.lossPaise)}` : "", t.waitingPaise ? `waiting for QC ${inr(t.waitingPaise)}` : ""].filter(Boolean).join(" · "),
-    },
-  ];
+/**
+ * What the goods that came back cost to make, without the transport: the lot's
+ * rate today. Null where the lot has none. By return id.
+ */
+async function goodsCosts(rows: CustomerRow[]): Promise<Map<string, number | null>> {
+  const fg = await fgRates([...new Set(rows.filter((r) => r.lotFrom === "fg").map((r) => r.lot))]);
+  const pack = await packBatchCosting([...new Set(rows.filter((r) => r.lotFrom === "pack").map((r) => r.lot))]);
+  return new Map(
+    rows.map((r) => {
+      const n = r.received ?? r.qty;
+      if (r.lotFrom === "pack") {
+        const b = pack.get(r.lot);
+        return [r.id, b?.amountPaise == null || !b.boxes ? null : Math.round(((b.amountPaise - b.transportPaise) / b.boxes) * n)];
+      }
+      const c = fg.get(`${r.fgId}|${r.lot}`);
+      return [r.id, c?.perCanPaise == null ? null : (c.perCanPaise - c.transportPerCanPaise) * n];
+    }),
+  );
 }
 
-function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[], sfgChoices: SfgChoices): ListRow {
+/** Transport and loss: what the goods cost with their transport, where the transport went, and what was lost. */
+function transportLines(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], goods: number | null): RowField[] {
+  const out: RowField[] = [];
+  const t = transportSplit(r.transportPaise, r.received, ds);
+  const damaged = ds.filter((d) => d.status === "active").reduce((a, d) => a + d.lossPaise, 0);
+  if (r.transportPaise && r.status === "open" && r.received != null)
+    out.push({ l: "Transport goes to", v: [t.productPaise ? `product cost ${inr(t.productPaise)}` : "", t.lossPaise ? `loss ${inr(t.lossPaise)}` : "", t.waitingPaise ? `waiting for QC ${inr(t.waitingPaise)}` : ""].filter(Boolean).join(" · ") });
+  if (!seesMoney(ctx)) return out;
+  if (goods != null) {
+    const inCost = t.productPaise + t.waitingPaise;
+    out.push({ l: "Product cost", v: `goods ${inr(goods)} + transport ${inr(inCost)} = ${inr(goods + inCost)}${t.waitingPaise ? " (expected, confirmed after QC)" : ""}` });
+  }
+  if (damaged) out.push({ l: "Damaged material", v: inr(damaged) });
+  if (damaged + t.lossPaise > 0) out.push({ l: "Total loss on this return", v: inr(damaged + t.lossPaise) });
+  return out;
+}
+
+function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[], sfgChoices: SfgChoices, goods: number | null): ListRow {
   const stage = cStage(r, ds);
   const left = quarantineLeft(r.received, ds);
   const unit = r.unit.toLowerCase();
+  /* Decided, but not all of it sellable yet: it is not closed until it is. */
+  const holding = ds.some((d) => holdOf(d) === "pending") ? "Replacement pending" : ds.some((d) => holdOf(d) === "qc") ? "Refilled · awaiting QC" : null;
+  const stageLabel = holding && (stage === "closed" || stage === "partly_disposed") ? holding : CUSTOMER_STAGE_LABEL[stage];
   return {
     id: r.id,
     v: {
       no: customerReturnLabel(r.no),
-      stage: CUSTOMER_STAGE_LABEL[stage],
+      stage: stageLabel,
       customer: r.customer,
       sku: r.sku,
       lot: r.lot,
@@ -1246,7 +1274,7 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
     },
     flags: [...(left > 0 ? ["quarantine"] : []), ...(ds.some((d) => holdOf(d) === "pending") ? ["replacementPending"] : []), ...(ds.some((d) => holdOf(d) === "qc") ? ["awaitingQc"] : []), ...(r.needsOwner && r.approvedAt && !r.ownerApprovedAt ? ["ownerApproval"] : []), ...(r.complaintId && r.cnStatus !== "issued" ? ["creditRaised"] : [])],
     title: `${customerReturnLabel(r.no)} · ${r.customer}`,
-    header: `${r.sku} · lot ${r.lot} · ${CUSTOMER_STAGE_LABEL[stage]}`,
+    header: `${r.sku} · lot ${r.lot} · ${stageLabel}`,
     fields: [
       { l: "Customer", v: r.customer },
       { l: "Original sales invoice", v: r.billNo ?? "No Tally bill number" },
@@ -1257,9 +1285,8 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       ...(r.remarks ? [{ l: "Customer remarks", v: r.remarks }] : []),
       ...(r.transporter || r.vehicle || r.lr ? [{ l: "Transport", v: [r.transporter, r.vehicle, r.lr].filter(Boolean).join(" · ") }] : []),
       { l: "Transport cost", v: `${inr(r.transportPaise)}${r.transportNote ? ` · ${r.transportNote}` : ""}` },
-      ...transportLines(r, ds),
+      ...transportLines(ctx, r, ds, goods),
       { l: "Return inward", v: r.receivedAt ? `${nf(r.received ?? 0)} ${unit} at ${r.receivedGodown} · ${r.receiver ?? "—"} · ${stampLine(null, r.receivedAt).replace(/^Created /, "")}` : "Not received yet" },
-      ...(ds.some((d) => d.status === "active" && d.lossPaise > 0) && seesMoney(ctx) ? [{ l: "Damaged material (loss)", v: inr(ds.filter((d) => d.status === "active").reduce((a, d) => a + d.lossPaise, 0)) }] : []),
       { l: "In quarantine", v: `${nf(left)} ${unit} — not saleable stock` },
       { l: "Credit note", v: r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : creditTotal(r) == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(creditTotal(r))} on ${r.received == null ? "the quantity returned" : "the quantity received"}` },
       ...ds.map((d, i) => ({ l: i === 0 ? "QC decisions" : "", v: decisionLine(d, unit) })),
@@ -1268,7 +1295,7 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
     ],
     actions: customerActions(ctx, r, ds, godowns, sfgChoices),
     by: stampLine(r.requester, r.createdAt),
-    panel: { kind: "returnFlow", data: { steps: ["Customer return", "Return inward", "Quarantine", "QC decision", "Credit note", "Closed"], step: stage === "awaiting_receipt" ? 1 : stage === "in_quarantine" ? 2 : stage === "partly_disposed" ? 3 : stage === "closed" ? (r.complaintId ? 6 : 4) : 0, stopped: stage === "cancelled" || stage === "rejected" ? CUSTOMER_STAGE_LABEL[stage] : null } },
+    panel: { kind: "returnFlow", data: { steps: ["Customer return", "Return inward", "Quarantine", "QC decision", "Credit note", "Closed"], step: stage === "awaiting_receipt" ? 1 : stage === "in_quarantine" ? 2 : stage === "partly_disposed" || holding ? 3 : stage === "closed" ? (r.complaintId ? 6 : 4) : 0, stopped: stage === "cancelled" || stage === "rejected" ? CUSTOMER_STAGE_LABEL[stage] : null } },
   };
 }
 
@@ -1321,7 +1348,7 @@ async function customerScreen(ctx: ErpContext, key: "customerReturns" | "returnQ
           ? "No customer returns. Record one against the dispatched order line."
           : "Nothing in quarantine. Returned material waits here until QC decides.",
     },
-    rows: await sfgChoicesFor(list.map((x) => x.r)).then((sfg) => list.map(({ r, d }) => customerRowFor(ctx, r, d, godowns, sfg))),
+    rows: await Promise.all([sfgChoicesFor(list.map((x) => x.r)), goodsCosts(list.map((x) => x.r))]).then(([sfg, goods]) => list.map(({ r, d }) => customerRowFor(ctx, r, d, godowns, sfg, goods.get(r.id) ?? null))),
   };
 }
 

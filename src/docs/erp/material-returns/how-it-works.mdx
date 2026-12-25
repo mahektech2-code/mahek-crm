@@ -24,6 +24,14 @@ A prepared outward changes nothing. Confirming it locks the lot, reads its stock
 A customer return sits on its own record until QC decides. Its box and can labels show **returned**, and dispatch refuses them.
 </Rule>
 
+<Rule title="An inspection replaces only what it scraps">
+Torn boxes and damaged cans go to **Packing scrap**, spoiled thinner to **Chemical Scrap** in kg. Their replacements leave raw-material and SFG stock. Anything waiting for a replacement, or refilled and waiting for QC, is not sellable stock yet. Undo is allowed only while what it put into stock is unused and its scrap unsold.
+</Rule>
+
+<Rule title="Transport and damage change lot cost">
+Return transport is part of the product cost of what is reused or reworked, averaged over the whole lot, and a loss on what is scrapped or wasted. It is never on the credit note. A lot repacked from returned cans costs what its original batch did, without the old box.
+</Rule>
+
 <Rule title="QC posts into the existing ledgers">
 Reuse posts to the same FG or packing lot. Rework posts to the SFG ledger under a new lot, which waits for SFG QC. Scrap posts to the scrap ledger under **Chemical Scrap**. Waste goes to the waste list. No parallel inventory is created.
 </Rule>
