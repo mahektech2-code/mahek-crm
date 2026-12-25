@@ -898,7 +898,7 @@ export const ST_TONE: Record<string, Tone> = {
   Current: "success", "0–30 days": "neutral", "31–60 days": "warn", "61–90 days": "danger", "90+ days": "danger",
   "Awaiting approval": "warn", "Awaiting owner approval": "warn", "Debit note issued · to dispatch": "info",
   "Outward prepared · not confirmed": "brand", Issued: "success", Draft: "neutral", Confirmed: "success",
-  "Awaiting receipt": "warn", "In quarantine · awaiting QC": "danger", "Partly decided by QC": "warn",
+  "Awaiting receipt": "warn", "In quarantine · awaiting QC": "danger", "Partly decided by QC": "warn", "Replacement pending": "warn", "Refilled · awaiting QC": "warn",
   "With accounts": "info", "Not raised": "neutral", Refused: "danger", Reversed: "muted", Disposed: "success",
   Completed: "success", "Reusable as is": "success", Rework: "info", "Chemical scrap": "warn", "Waste disposal": "danger",
   "To dispose": "warn", "In rework": "info",

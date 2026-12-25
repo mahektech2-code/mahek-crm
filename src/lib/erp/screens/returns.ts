@@ -1250,6 +1250,9 @@ function transportLines(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], good
   return out;
 }
 
+/** A sentence without its amounts, for someone who may not see purchase money. */
+const moneyless = (ctx: ErpContext, v: string) => (seesMoney(ctx) ? v : v.replace(/ · ₹[\d,.]+( asked)?/g, ""));
+
 function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godowns: string[], sfgChoices: SfgChoices, goods: number | null): ListRow {
   const stage = cStage(r, ds);
   const left = quarantineLeft(r.received, ds);
@@ -1288,7 +1291,7 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       ...transportLines(ctx, r, ds, goods),
       { l: "Return inward", v: r.receivedAt ? `${nf(r.received ?? 0)} ${unit} at ${r.receivedGodown} · ${r.receiver ?? "—"} · ${stampLine(null, r.receivedAt).replace(/^Created /, "")}` : "Not received yet" },
       { l: "In quarantine", v: `${nf(left)} ${unit} — not saleable stock` },
-      { l: "Credit note", v: r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : creditTotal(r) == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(creditTotal(r))} on ${r.received == null ? "the quantity returned" : "the quantity received"}` },
+      { l: "Credit note", v: moneyless(ctx, r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : creditTotal(r) == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(creditTotal(r))} on ${r.received == null ? "the quantity returned" : "the quantity received"}`) },
       ...ds.map((d, i) => ({ l: i === 0 ? "QC decisions" : "", v: decisionLine(d, unit) })),
       ...(r.note ? [{ l: "Note", v: r.note }] : []),
       ...(r.cancelReason ? [{ l: "Cancelled because", v: r.cancelReason }] : []),

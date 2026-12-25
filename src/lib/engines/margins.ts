@@ -183,7 +183,7 @@ export function bandRange(b: Band, r: MarginRules): string {
     case "loss":
       return `Under ${r.thinAtOrAbove}%`;
     default:
-      return "Margin unknown until a lot is allocated";
+      return "Margin unknown: no lot, or no rate on the lot";
   }
 }
 

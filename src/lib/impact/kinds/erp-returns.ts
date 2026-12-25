@@ -248,13 +248,13 @@ export const qcDecisionImpact: ImpactSource = {
       items.push({ app: "ERP", label: "loose cans kept from boxes awaiting replacement leave FG stock", effect: "deleted", count: qty(Number(p.loose)) });
       items.push({ app: "ERP", label: `labelled ${r.lotFrom === "pack" ? "boxes" : "cans"} go from saleable back to quarantine`, effect: "changed", count: await unitsMoving(r.orderId, r.lotFrom, r.lot, "available", posted) });
       const [rep] = await db.execute<{ n: number }>(sql`select count(*)::int as n from erp_return_replacements where disposition_id = ${d.id} and status <> 'reversed'`);
-      items.push({ app: "ERP", label: "replacement lines cancelled — boxes, cans and thinner taken for them come back to stock", effect: "changed", count: Number(rep.n) });
+      items.push({ app: "ERP", label: `replacement ${Number(rep.n) === 1 ? "line" : "lines"} cancelled — boxes, cans and thinner taken for them come back to stock`, effect: "changed", count: Number(rep.n) });
       const [sc] = await db.execute<{ kg: number; pcs: number }>(sql`
         select coalesce(sum(e.quantity) filter (where e.unit = 'Kg'), 0)::float8 as kg, coalesce(sum(e.quantity) filter (where e.unit = 'Pcs'), 0)::float8 as pcs
           from erp_scrap_entries e join erp_return_dispositions dd on e.id in (dd.scrap_entry_id, dd.packing_scrap_entry_id)
          where dd.id = ${d.id} and e.status = 'active'`);
       items.push({ app: "ERP", label: `kg of ${CHEMICAL_SCRAP} leave scrap stock — its scrap entry is cancelled`, effect: "changed", count: qty(Number(sc.kg)) });
-      items.push({ app: "ERP", label: `pieces of ${PACKING_SCRAP} leave scrap stock — its scrap entry is cancelled`, effect: "changed", count: qty(Number(sc.pcs)) });
+      items.push({ app: "ERP", label: `${Number(sc.pcs) === 1 ? "piece" : "pieces"} of ${PACKING_SCRAP} leave scrap stock — its scrap entry is cancelled`, effect: "changed", count: qty(Number(sc.pcs)) });
     } else {
       if (d.kind === "scrap" && x?.scrapEntryId) {
         const [e] = await db.execute<{ godownId: string; kg: number; status: string }>(sql`
