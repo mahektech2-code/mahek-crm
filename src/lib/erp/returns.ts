@@ -244,7 +244,11 @@ export async function realBatches(ex: Ex = db): Promise<Map<string, string[]>> {
     union select finished_good_id, lot_code from erp_batch_codes where lot_from = 'fg' and finished_good_id is not null
     order by 1, 2`);
   const out = new Map<string, string[]>();
-  for (const r of rows) out.set(r.fg, [...(out.get(r.fg) ?? []), r.lot]);
+  for (const r of rows) {
+    const list = out.get(r.fg);
+    if (list) list.push(r.lot);
+    else out.set(r.fg, [r.lot]);
+  }
   return out;
 }
 

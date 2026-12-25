@@ -1026,7 +1026,9 @@ async function customerForm() {
   const lines = (await returnableLines(undefined, { unallocatedDays: await unallocatedDays() })).filter((l) => l.sent - l.returned > 0);
   const noLot = lines.filter((l) => l.lotCode == null).map((l) => lineOption(l));
   const batches = noLot.length ? await realBatches() : new Map<string, string[]>();
-  const batchMap = Object.fromEntries(lines.filter((l) => l.lotCode == null).map((l) => [lineOption(l), batches.get(l.finishedGoodId ?? "") ?? []]));
+  const productOf = (l: (typeof lines)[number]) => `${l.sku} · ${l.lotCode ?? "no lot allocated"}`;
+  /* Keyed on the product box, not the line: the product's batches once, however many lines went out with no lot. */
+  const batchMap = Object.fromEntries(lines.filter((l) => l.lotCode == null).map((l) => [productOf(l), batches.get(l.finishedGoodId ?? "") ?? []]));
   const opt = (l: (typeof lines)[number]) => lineOption(l);
   const fill = (f: (l: (typeof lines)[number]) => string) => ({ by: ["line"], map: Object.fromEntries(lines.map((l) => [opt(l), f(l)])) });
   const unitOf = (l: (typeof lines)[number]) => (l.lotFrom === "pack" ? "boxes" : "cans");
@@ -1051,7 +1053,7 @@ async function customerForm() {
       { k: "customer", l: "Customer", t: "text", readOnly: true, fillBy: fill((l) => l.customer) },
       { k: "invoice", l: "Sales invoice", t: "text", readOnly: true, fillBy: fill((l) => l.billNo ?? `${orderTraceCode(l.orderNo)} (no Tally bill number)`) },
       { k: "outward", l: "Goods outward", t: "text", readOnly: true, fillBy: fill((l) => (l.dispatchDate ? `Dispatched ${fd(l.dispatchDate)} from ${l.godown}` : `From ${l.godown} · dispatch not recorded`)) },
-      { k: "product", l: "Product · batch", t: "text", readOnly: true, fillBy: fill((l) => `${l.sku} · ${l.lotCode ?? "no lot allocated"}`) },
+      { k: "product", l: "Product · batch", t: "text", readOnly: true, fillBy: fill(productOf) },
       ...(noLot.length
         ? [
             {
@@ -1059,7 +1061,7 @@ async function customerForm() {
               l: "Batch on the returned cans",
               t: "select" as const,
               typed: "Type the batch printed on the can",
-              optsBy: { by: "line", map: batchMap },
+              optsBy: { by: "product", map: batchMap },
               hint: "No lot was allocated on this line: read the batch off the returned cans and pick it. Only batches of this product are listed.",
               when: { k: "line", in: noLot },
               reqWhen: { k: "line", in: noLot },

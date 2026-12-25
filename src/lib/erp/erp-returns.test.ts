@@ -351,7 +351,11 @@ describe("customer side", () => {
 
     const form = (await mod("customerReturns").load(await as(clerk))).spec.newForm!;
     assert.ok(form.header.find((f) => f.k === "line")!.opts!.includes(lineOption(line)), "the form offers it");
-    assert.ok(form.header.some((f) => f.k === "batch"), "and asks for the batch off the label");
+    const box = form.header.find((f) => f.k === "batch")!;
+    assert.ok(box, "and asks for the batch off the label");
+    const product = form.header.find((f) => f.k === "product")!.fillBy!.map[lineOption(line)];
+    assert.equal(box.optsBy!.by, "product", "listed once per product: a list per line is too big to send on the real book");
+    assert.ok(box.optsBy!.map[product].includes("FG9BH"), "the product's batches are offered");
 
     const c = await as(clerk);
     const noBatch = await mod("customerReturns").forms!.new(c, { line: lineOption(line), date: "2026-10-07", qty: "2", reason: "Quality defect" }, []);
