@@ -235,20 +235,14 @@ describe("customer side", () => {
     assert.equal(Number(ret.totalPaise), 94_400, "4 cans × ₹200 + 18% GST");
   });
 
-  test("received into quarantine, not saleable; the credit note goes to Accounts and moves no stock", async () => {
+  test("received into quarantine, not saleable; no credit note until QC has decided", async () => {
     const before = await fgStock();
     const [ret] = await db.select().from(erpCustomerReturns);
     const h = await as(head);
     const rec = await mod("customerReturns").actions!.receive(h, ret.id, { qty: "4", godown: "Bhiwandi" });
     assert.ok(rec.ok, msg(rec));
     assert.equal(await fgStock(), before, "quarantine is not FG stock");
-    const cn = await mod("customerReturns").actions!.approveCredit(await as(admin), ret.id, {});
-    assert.ok(cn.ok, msg(cn));
-    const [r2] = await db.select().from(erpCustomerReturns);
-    const [cm] = await db.select().from(complaints).where(eq(complaints.id, r2.complaintId!));
-    assert.equal(cm.requestCn, true);
-    assert.equal(Number(cm.cnAmount), 94_400);
-    assert.equal(await fgStock(), before);
+    assert.match(msg(await mod("customerReturns").actions!.approveCredit(await as(admin), ret.id, {})), /QC decides everything received first/);
   });
 
   test("QC splits it: 2 reused into the same lot, 1 reworked into SFG, 1 to chemical scrap", async () => {
@@ -274,6 +268,37 @@ describe("customer side", () => {
     const s = await returnsSummary();
     assert.equal(s.customer.pendingQc, 0);
     assert.equal(s.customer.recoveredLitres, 2.8);
+  });
+
+  test("once QC has decided it all, the credit note goes to Accounts and moves no stock", async () => {
+    const before = await fgStock();
+    const [ret] = await db.select().from(erpCustomerReturns);
+    const cn = await mod("customerReturns").actions!.approveCredit(await as(admin), ret.id, {});
+    assert.ok(cn.ok, msg(cn));
+    const [r2] = await db.select().from(erpCustomerReturns);
+    const [cm] = await db.select().from(complaints).where(eq(complaints.id, r2.complaintId!));
+    assert.equal(cm.requestCn, true);
+    assert.equal(Number(cm.cnAmount), 94_400);
+    assert.equal(await fgStock(), before);
+  });
+
+  test("a short receipt is credited on what arrived, and the rest is free to return again", async () => {
+    const line = async () => (await returnableLines()).find((l) => l.lotCode === "FG9BH")!;
+    const before = (await line()).returned;
+    const made = await mod("customerReturns").forms!.new(await as(clerk), { line: lineOption(await line()), date: "2026-10-07", qty: "3", reason: "Quality defect" }, []);
+    assert.ok(made.ok, msg(made));
+    assert.equal((await line()).returned, before + 3, "until it arrives, the whole quantity is claimed");
+    const ret = (await db.select().from(erpCustomerReturns)).find((r) => Number(r.quantity) === 3)!;
+    const h = await as(head);
+    const rec = await mod("customerReturns").actions!.receive(h, ret.id, { qty: "2", godown: "Bhiwandi" });
+    assert.match(msg(rec), /1 short/);
+    assert.equal((await line()).returned, before + 2);
+    assert.ok((await mod("returnQc").actions!.decide(h, ret.id, { kind: "Waste disposal", qty: "2", wasteReason: "Contaminated on the way back" })).ok);
+    assert.ok((await mod("customerReturns").actions!.approveCredit(await as(admin), ret.id, {})).ok);
+    const after = (await db.select().from(erpCustomerReturns).where(eq(erpCustomerReturns.id, ret.id)))[0];
+    assert.equal(Number(after.totalPaise), 47_200, "2 cans × ₹200 + 18% GST, not the 3 recorded");
+    const [cm] = await db.select().from(complaints).where(eq(complaints.id, after.complaintId!));
+    assert.equal(Number(cm.cnAmount), 47_200);
   });
 
   test("a reuse decision can be reversed while its stock is still there", async () => {

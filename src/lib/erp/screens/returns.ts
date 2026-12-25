@@ -885,6 +885,10 @@ export type CustomerRow = {
   litres: number;
   cansPerBox: number;
   millilitres: number;
+  boxType: string | null;
+  ratePaise: number | null;
+  discountBp: number | null;
+  gstBp: number;
   total: number | null;
   reason: string;
   remarks: string | null;
@@ -920,6 +924,7 @@ export async function customerRows(where = sql`true`, ex: Tx | typeof db = db): 
            r.sku_id as "skuId", p.name as sku, r.finished_good_id as "fgId", fg.name as fg, fg.formulation_id as "formulationId",
            r.lot_from as "lotFrom", r.lot_code as lot, r.quantity::float8 as qty, r.unit, r.litres::float8 as litres,
            coalesce(p.cans_per_box, 1) as "cansPerBox", coalesce(fg.millilitres, 0) as millilitres,
+           pk.box_type as "boxType", r.rate_paise::float8 as "ratePaise", r.discount_bp as "discountBp", r.gst_bp as "gstBp",
            r.total_paise::float8 as total, r.reason_code as reason, r.customer_remarks as remarks, r.transporter, r.vehicle_no as vehicle, r.lr_no as lr,
            r.received_qty::float8 as received, r.received_godown_id as "receivedGodownId", rg.name as "receivedGodown", ur.name as receiver,
            r.received_at as "receivedAt", r.needs_owner as "needsOwner", r.approved_at as "approvedAt", ua.name as approver,
@@ -931,6 +936,7 @@ export async function customerRows(where = sql`true`, ex: Tx | typeof db = db): 
       join erp_orders o on o.id = r.order_id
       join products p on p.id = r.sku_id
       left join finished_goods fg on fg.id = r.finished_good_id
+      left join erp_product_packing pk on pk.product_id = r.sku_id
       left join erp_godowns rg on rg.id = r.received_godown_id
       left join users ur on ur.id = r.received_by_id
       left join users ua on ua.id = r.approved_by_id
@@ -962,6 +968,13 @@ const cStage = (r: CustomerRow, ds: DecisionRow[]) =>
 
 export const decisionLine = (d: DecisionRow, unit: string) =>
   `${dispositionLabel(d.kind)} · ${nf(d.qty)} ${unit}${d.godown ? ` · ${d.godown}` : ""}${d.scrapKg ? ` · ${nf(d.scrapKg)} kg` : ""}${d.reworkNo ? ` · ${reworkLabel(d.reworkNo)}` : ""}${d.wasteNo ? ` · ${wasteLabel(d.wasteNo)}` : ""} · ${fd(d.at.toISOString?.() ?? String(d.at))}${d.status === "reversed" ? " · reversed" : ""}`;
+
+/** What the credit note is worth: what ARRIVED, at the rate the return was recorded at. */
+const receivedValue = (r: CustomerRow, received: number) =>
+  returnValue({ qty: valuedQty(r, received), ratePaise: r.ratePaise == null ? null : Number(r.ratePaise), gstBp: Number(r.gstBp), discountBp: r.discountBp })?.totalPaise ?? null;
+
+/** The credit's value as it stands: on the received quantity once there is one, frozen once it is raised. */
+const creditTotal = (r: CustomerRow) => (r.complaintId || r.received == null ? r.total : receivedValue(r, r.received));
 
 const unallocatedDays = async () => Number((await getConfig())["erp.returns.unallocatedDays"] ?? 180);
 
@@ -1045,16 +1058,18 @@ function customerActions(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], god
     });
     out.push({ id: "reject", l: "Reject the return", why: why(can, "Rejecting a return needs the returns power"), prompt: { title: `Reject ${customerReturnLabel(r.no)}`, sub: "The material is not accepted back. Nothing has moved.", submit: "Reject the return", fields: [{ k: "note", l: "Why", t: "area", req: true }] } });
   }
+  const total = creditTotal(r);
   if (r.received != null && r.status === "open" && !r.complaintId) {
+    const waiting = left > 0 ? "QC decides everything received first" : "";
     if (!r.approvedAt)
       out.push({
         id: "approveCredit",
         l: r.needsOwner ? "Approve credit note (the owner approves next)" : "Approve and raise credit note",
-        why: r.total == null ? "The order line has no rate, so no credit note can be valued" : !can ? "Approving a return needs the returns power" : own ? "Somebody other than whoever recorded it approves it" : "",
-        confirm: `Raise the credit note for ${customerReturnLabel(r.no)} (${inr(r.total)}) to Accounts? It moves no stock — the material stays in quarantine until QC decides.`,
+        why: waiting || (total == null ? "The order line has no rate, so no credit note can be valued" : !can ? "Approving a return needs the returns power" : own ? "Somebody other than whoever recorded it approves it" : ""),
+        confirm: `Raise the credit note for ${customerReturnLabel(r.no)} (${inr(total)}, on ${nf(r.received)} ${unit} received) to Accounts? It moves no stock.`,
       });
     else if (r.needsOwner && !r.ownerApprovedAt)
-      out.push({ id: "ownerApproveCredit", l: "Owner approval · raise credit note", primary: true, why: why(ctx.administrator, "Only the owner (an ERP administrator) gives the second approval"), confirm: `Give the owner's approval and raise the credit note for ${customerReturnLabel(r.no)}?` });
+      out.push({ id: "ownerApproveCredit", l: "Owner approval · raise credit note", primary: true, why: waiting || why(ctx.administrator, "Only the owner (an ERP administrator) gives the second approval"), confirm: `Give the owner's approval and raise the credit note for ${customerReturnLabel(r.no)}?` });
   }
   if (r.complaintId) out.push({ id: "openCredit", l: r.cnStatus === "issued" ? "Open the issued credit note" : "Issue the credit note (Accounts)", href: erpLink("issueCn", { open: r.complaintId }) });
   if (left > 0 && r.status === "open")
@@ -1117,7 +1132,7 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       unit: r.unit,
       quarantine: left,
       credit: creditNoteWord(r.cnStatus, !!r.complaintId),
-      total: r.total,
+      total: creditTotal(r),
       date: r.date,
     },
     flags: [...(left > 0 ? ["quarantine"] : []), ...(r.needsOwner && r.approvedAt && !r.ownerApprovedAt ? ["ownerApproval"] : []), ...(r.complaintId && r.cnStatus !== "issued" ? ["creditRaised"] : [])],
@@ -1134,14 +1149,14 @@ function customerRowFor(ctx: ErpContext, r: CustomerRow, ds: DecisionRow[], godo
       ...(r.transporter || r.vehicle || r.lr ? [{ l: "Transport", v: [r.transporter, r.vehicle, r.lr].filter(Boolean).join(" · ") }] : []),
       { l: "Return inward", v: r.receivedAt ? `${nf(r.received ?? 0)} ${unit} at ${r.receivedGodown} · ${r.receiver ?? "—"} · ${stampLine(null, r.receivedAt).replace(/^Created /, "")}` : "Not received yet" },
       { l: "In quarantine", v: `${nf(left)} ${unit} — not saleable stock` },
-      { l: "Credit note", v: r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : r.total == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(r.total)}` },
+      { l: "Credit note", v: r.complaintId ? `${creditNoteWord(r.cnStatus, true)}${r.cnStatus === "issued" ? ` · ${inr(r.cnAmount)}${r.cnReference ? ` · ${r.cnReference}` : ""}` : ` · ${inr(r.total)} asked`} · moves no stock` : creditTotal(r) == null ? "No rate on the order line — cannot be valued" : `Not raised · ${inr(creditTotal(r))} on ${r.received == null ? "the quantity returned" : "the quantity received"}` },
       ...ds.map((d, i) => ({ l: i === 0 ? "QC decisions" : "", v: decisionLine(d, unit) })),
       ...(r.note ? [{ l: "Note", v: r.note }] : []),
       ...(r.cancelReason ? [{ l: "Cancelled because", v: r.cancelReason }] : []),
     ],
     actions: customerActions(ctx, r, ds, godowns),
     by: stampLine(r.requester, r.createdAt),
-    panel: { kind: "returnFlow", data: { steps: ["Customer return", "Return inward", "Quarantine", "Credit note", "QC decision", "Closed"], step: stage === "awaiting_receipt" ? 1 : stage === "in_quarantine" ? (r.complaintId ? 4 : 3) : stage === "partly_disposed" ? 5 : stage === "closed" ? 6 : 0, stopped: stage === "cancelled" || stage === "rejected" ? CUSTOMER_STAGE_LABEL[stage] : null } },
+    panel: { kind: "returnFlow", data: { steps: ["Customer return", "Return inward", "Quarantine", "QC decision", "Credit note", "Closed"], step: stage === "awaiting_receipt" ? 1 : stage === "in_quarantine" ? 2 : stage === "partly_disposed" ? 3 : stage === "closed" ? (r.complaintId ? 6 : 4) : 0, stopped: stage === "cancelled" || stage === "rejected" ? CUSTOMER_STAGE_LABEL[stage] : null } },
   };
 }
 
@@ -1200,19 +1215,23 @@ async function customerScreen(ctx: ErpContext, key: "customerReturns" | "returnQ
 async function approveCredit(ctx: ErpContext, id: string, step: 1 | 2): Promise<Result<unknown>> {
   let complaintId: string | null = null;
   const res = await inTx(async (tx) => {
+    /* The same lock a QC decision takes: the value and the decisions it waits for are read after it. */
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"erp:customerReturn:" + id}))`);
     const [r] = await customerRows(sql`r.id = ${id}`, tx);
     if (!r) return err("That return is gone.", "not_found");
     if (r.received == null || r.status !== "open") return err("A credit note is raised once the material has been received.", "conflict");
     if (r.complaintId) return err("Its credit note has already been raised.", "conflict");
-    if (r.total == null) return err("The order line has no rate, so the credit note cannot be valued. Set the rate on the order first.", "rule_violation");
+    if (quarantineLeft(r.received, await decisionRows(sql`d.customer_return_id = ${id}`, tx)) > 0) return err("QC decides everything received first, then the credit note is raised.", "conflict");
+    const total = creditTotal(r);
+    if (total == null) return err("The order line has no rate, so the credit note cannot be valued. Set the rate on the order first.", "rule_violation");
     if (step === 1 && r.approvedAt) return err("It has already had its first approval.", "conflict");
     if (step === 2 && (!r.approvedAt || !r.needsOwner || r.ownerApprovedAt)) return err("It is not waiting for the owner.", "conflict");
     const refusal = approvalRefusal({ step, actorId: ctx.actor.id, requesterId: r.requesterId, firstApproverId: null, administrator: ctx.administrator, hasPower: ctx.powers.has("returnApprove") });
     if (refusal) return err(refusal, "not_permitted");
     const now = new Date();
     if (step === 1) {
-      const needsOwner = approvalSteps(r.total, await ownerLimit()) === 2;
-      await tx.update(erpCustomerReturns).set({ approvedById: ctx.actor.id, approvedAt: now, needsOwner, updatedAt: now }).where(eq(erpCustomerReturns.id, id));
+      const needsOwner = approvalSteps(total, await ownerLimit()) === 2;
+      await tx.update(erpCustomerReturns).set({ approvedById: ctx.actor.id, approvedAt: now, needsOwner, totalPaise: total, updatedAt: now }).where(eq(erpCustomerReturns.id, id));
       if (needsOwner) return okVoid(`${customerReturnLabel(r.no)} approved — above the owner-approval limit, so the owner approves it next`);
     } else {
       await tx.update(erpCustomerReturns).set({ ownerApprovedById: ctx.actor.id, ownerApprovedAt: now, updatedAt: now }).where(eq(erpCustomerReturns.id, id));
@@ -1233,9 +1252,9 @@ async function approveCredit(ctx: ErpContext, id: string, step: 1 | 2): Promise<
       },
       tx as never,
     );
-    await tx.update(complaints).set({ cnAmount: r.total, cnStatus: "under_review", relatedOrderId: null, updatedAt: now }).where(eq(complaints.id, complaintId));
-    await tx.update(erpCustomerReturns).set({ complaintId, updatedAt: now }).where(eq(erpCustomerReturns.id, id));
-    return okVoid(`Credit note for ${inr(r.total)} raised to Accounts. No stock has moved — the material stays in quarantine until QC decides.`);
+    await tx.update(complaints).set({ cnAmount: total, cnStatus: "under_review", relatedOrderId: null, updatedAt: now }).where(eq(complaints.id, complaintId));
+    await tx.update(erpCustomerReturns).set({ complaintId, totalPaise: total, updatedAt: now }).where(eq(erpCustomerReturns.id, id));
+    return okVoid(`Credit note for ${inr(total)} raised to Accounts, on ${nf(r.received)} ${r.unit.toLowerCase()} received. It moves no stock.`);
   });
   if (res.ok) await erpAudit(ctx, step === 1 ? "erp.customerReturn.approve" : "erp.customerReturn.ownerApprove", "erp_customer_return", id, null, { step, complaint: complaintId });
   return res;
@@ -1480,12 +1499,13 @@ const customerActionHandlers: ScreenModule["actions"] = {
          it both went on to move the boxes into quarantine. The update waits for the first, then finds nothing left to receive. */
       const took = await tx
         .update(erpCustomerReturns)
-        .set({ receivedQty: qty, receivedGodownId: godownId, receivedById: ctx.actor.id, receivedAt: new Date(), decisionNote: text(v.note), updatedAt: new Date() })
+        .set({ totalPaise: receivedValue(r, qty), receivedQty: qty, receivedGodownId: godownId, receivedById: ctx.actor.id, receivedAt: new Date(), decisionNote: text(v.note), updatedAt: new Date() })
         .where(and(eq(erpCustomerReturns.id, id), eq(erpCustomerReturns.status, "open"), sql`${erpCustomerReturns.receivedQty} is null`))
         .returning({ id: erpCustomerReturns.id });
       if (!took.length) return err("That return is not waiting to be received.", "conflict");
       await moveReturnUnits(tx, { orderId: r.orderId, lotFrom: r.lotFrom, lotCode: r.lot, qty, from: "dispatched", to: "returned", godownId, note: `Customer return ${customerReturnLabel(r.no)} — in quarantine`, byId: ctx.actor.id });
-      return okVoid(`${nf(qty)} ${r.unit.toLowerCase()} received into quarantine. Not saleable until QC decides.`);
+      const short = r.qty - qty;
+      return okVoid(`${nf(qty)} ${r.unit.toLowerCase()} received into quarantine. Not saleable until QC decides.${short > 0 ? ` ${nf(short)} short: they stay with the order line and are not credited.` : ""}`);
     });
     if (res.ok) await erpAudit(ctx, "erp.customerReturn.receive", "erp_customer_return", id, null, { qty, godownId });
     return res;

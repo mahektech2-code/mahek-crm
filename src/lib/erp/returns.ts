@@ -126,7 +126,7 @@ export type ReturnableLine = {
   godown: string;
   /** Sent on this line from this lot, in its allocation unit (cans, where no lot was allocated). */
   sent: number;
-  /** Already on a live customer return. */
+  /** Already on a live customer return: what arrived, once received, so a short receipt is free to return again. */
   returned: number;
   ratePaise: number | null;
   discountBp: number | null;
@@ -158,7 +158,7 @@ export async function returnableLines(ex: Ex = db, opts: { unallocatedDays?: num
            b.lot_from as "lotFrom", b.lot_code as "lotCode", b.godown_id as "godownId", g.name as godown,
            b.quantity::float8 as sent, o.rate_paise::float8 as rate, o.discount_bp as "discountBp", d.gst_bp as "gstBp",
            o.tally_bill_no as "billNo", d.dispatch_date::text as "dispatchDate",
-           coalesce((select sum(r.quantity) from erp_customer_returns r where r.batch_code_id = b.id and r.status = 'open'), 0)::float8 as returned
+           coalesce((select sum(coalesce(r.received_qty, r.quantity)) from erp_customer_returns r where r.batch_code_id = b.id and r.status = 'open'), 0)::float8 as returned
       from erp_batch_codes b
       join erp_orders o on o.id = b.order_id
       join erp_order_details d on d.order_id = o.id
@@ -176,7 +176,7 @@ export async function returnableLines(ex: Ex = db, opts: { unallocatedDays?: num
            'fg', null, o.godown_id, g.name,
            o.qty_cans::float8, o.rate_paise::float8, o.discount_bp, d.gst_bp,
            o.tally_bill_no, d.dispatch_date::text,
-           coalesce((select sum(r.quantity) from erp_customer_returns r where r.order_id = o.id and r.batch_code_id is null and r.status = 'open'), 0)::float8
+           coalesce((select sum(coalesce(r.received_qty, r.quantity)) from erp_customer_returns r where r.order_id = o.id and r.batch_code_id is null and r.status = 'open'), 0)::float8
       from erp_orders o
       left join erp_order_details d on d.order_id = o.id
       join customers c on c.id = o.billing_customer_id
