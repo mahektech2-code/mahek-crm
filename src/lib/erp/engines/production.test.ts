@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   batchState,
+  returnedLotCosts,
   boxFigures,
   fgLotCode,
   fgReorderPercent,
@@ -110,4 +111,26 @@ test("the bottom of a tank: more than nothing, under the setting, is written off
   assert.equal(sfgResidue(1e-12, 1), null, "a float's dust is empty, not a write-off");
   assert.equal(sfgResidue(0.5, 0), null, "0 turns it off");
   assert.equal(sfgResidue(95.5 - 95, 1), 0.5);
+});
+
+test("cans returned from a packing batch cost what went into it, without the box, through repeated returns", () => {
+  const lot = (cost: number, cans: number) => ({ cost, cans, litres: cans, basis: "can", unknown: false });
+  const filled = new Map([["g|FG1", lot(11000, 100)], ["g|FG2", lot(6500, 50)], ["g|FG0", lot(0, 10)]]);
+  const packed = [
+    { batchNo: "FP1", finishedGoodId: "g", fgLotCode: "FG1", cans: 60 },
+    { batchNo: "FP1", finishedGoodId: "g", fgLotCode: "FG2", cans: 20 },
+    { batchNo: "FP2", finishedGoodId: "g", fgLotCode: "FP1", cans: 32 },
+    { batchNo: "FP3", finishedGoodId: "g", fgLotCode: "FG0", cans: 10 },
+    { batchNo: "FP4", finishedGoodId: "g", fgLotCode: "NOPE", cans: 10 },
+  ];
+  const out = returnedLotCosts(filled, ["g|FP2", "g|FP1", "g|FP3", "g|FP4", "g|TYPED", "g|FG1"], packed);
+  /* (60 × 110 + 20 × 130) ÷ 80 = 115 a can. */
+  assert.equal(out.get("g|FP1")!.cost / out.get("g|FP1")!.cans, 115);
+  assert.equal(out.get("g|FP2")!.cost / out.get("g|FP2")!.cans, 115);
+  /* A source with no cost, or no source at all, is never free. */
+  assert.equal(out.get("g|FP3")!.unknown, true);
+  assert.equal(out.get("g|FP4")!.unknown, true);
+  /* A batch that matches nothing gets no rate at all; a filled lot keeps its own. */
+  assert.equal(out.has("g|TYPED"), false);
+  assert.equal(out.get("g|FG1"), filled.get("g|FG1"));
 });

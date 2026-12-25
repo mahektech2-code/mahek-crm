@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { readOnceAt, statementShape } from "./read-memo";
 import { ledgerDerived, ledgerReadShaped, noteLedgerRead } from "./ledger-cache";
-import { fillFigures, packCosting, boxFigures, sfgRate } from "./engines/production";
+import { fillFigures, packCosting, boxFigures, sfgRate, returnedLotCosts, type LotCost, type PackedFrom } from "./engines/production";
 import { landingFigures, shareInwardCost } from "./engines/purchase";
 
 /* ---------------------------------------------------------------------------
@@ -482,7 +482,7 @@ async function allFgRates(): Promise<Map<string, { ratePaise: number | null; per
         from erp_fg_fills f left join erp_raw_materials m on m.id = f.can_use_id
     `, db, false);
   const sfg = await sfgRates([...new Set(fills.map((f) => String(f.sfgLot)))]);
-  const acc = new Map<string, { cost: number; cans: number; litres: number; basis: string; unknown: boolean }>();
+  const acc = new Map<string, LotCost>();
   for (const f of fills) {
     const fig = fillFigures({
       canSize: num(f.canSize),
@@ -501,7 +501,21 @@ async function allFgRates(): Promise<Map<string, { ratePaise: number | null; per
     acc.set(k, a);
   }
   const out = new Map<string, { ratePaise: number | null; perCanPaise: number | null }>();
-  for (const [k, a] of acc) {
+  /* Cans that came back from a packing batch are stocked under its number, with no filling record. */
+  const returned = await rows<{ fg: string; lot: string }>(
+    sql`select distinct finished_good_id as fg, lot_code as lot from erp_fg_entries where source_type = 'return'`,
+    db,
+    false,
+  );
+  const packed = returned.length
+    ? await rows<PackedFrom>(
+        sql`select batch_no as "batchNo", finished_good_id as "finishedGoodId", fg_lot_code as "fgLotCode", cans::float8 as cans from erp_pack_lines`,
+        db,
+        false,
+      )
+    : [];
+  const all = returnedLotCosts(acc, returned.map((r) => fgKey(r.fg, r.lot)), packed.map((l) => ({ ...l, cans: num(l.cans) })));
+  for (const [k, a] of all) {
     if (a.unknown || a.cans <= 0) out.set(k, { ratePaise: null, perCanPaise: null });
     else
       out.set(k, {

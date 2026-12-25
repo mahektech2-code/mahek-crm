@@ -302,7 +302,7 @@ export function marginAlerts(cur: readonly MarginLine[], prev: readonly MarginLi
       id: "nocost",
       tone: "warn",
       title: `${noCost.length} line${noCost.length === 1 ? " has" : "s have"} no lot cost`,
-      body: `${money(noCost.reduce((a, l) => a + salesOf(l), 0))} of sales whose lot is not allocated, and which the old order sheet does not cost either, so their margin is unknown. They are held out of margin %, never shown as 100%.`,
+      body: `${money(noCost.reduce((a, l) => a + salesOf(l), 0))} of sales with no lot allocated or no rate on the lot, and which the old order sheet does not cost either, so their margin is unknown. They are held out of margin %, never shown as 100%.`,
       go: { tab: "lines", show: "nocost" },
       stakePaise: null,
     });

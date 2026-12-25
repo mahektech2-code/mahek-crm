@@ -26,12 +26,16 @@ import {
   erpCustomerReturns,
   erpDebitNotes,
   erpFgEntries,
+  erpFgFills,
   erpOrderDetails,
   erpOrders,
+  erpPackLines,
+  erpProductPacking,
   erpPurchaseReturns,
   erpPurchases,
   erpRawMaterials,
   erpRmEntries,
+  erpSfgLines,
   erpSuppliers,
   erpUserPowers,
   finishedGoods,
@@ -45,7 +49,7 @@ import { invalidateConfig } from "@/lib/config/store";
 import { erpContext } from "@/lib/erp/access";
 import { lineOption, lotOption, returnableLines, returnableLots, returnsSummary } from "@/lib/erp/returns";
 import { screenModule } from "@/lib/erp/screens";
-import { fgLots, rmLots } from "@/lib/erp/stock";
+import { fgLots, fgRates, packBatchCosting, rmLots } from "@/lib/erp/stock";
 import { traceCode } from "@/lib/erp/traceability";
 import { impactPart } from "@/lib/erp/ui";
 import { impactReport } from "@/lib/impact/registry";
@@ -333,5 +337,39 @@ describe("customer side", () => {
     }
     const t = await traceCode("FG9BH");
     assert.ok(t?.forward.some((f) => f.stage === "Material returns"), "the FG lot's trace shows its customer return");
+  });
+});
+
+describe("cost of returned cans", () => {
+  test("a lot repacked from returned cans costs what its batch did, without the box; an intact box keeps it", async () => {
+    await db.execute(sql`truncate erp_fg_fills, erp_pack_lines, erp_sfg_lines`);
+    const [p] = await db.select().from(products).where(eq(products.finishedGoodId, fgId));
+    const formulationId = p.formulationId!;
+    await db.insert(erpRawMaterials).values({ id: "rm_can", serialNo: 2, name: "Can 1 L", code: "CAN", unit: "Unit", materialType: "Packing", pricePaise: 2_000 } as typeof erpRawMaterials.$inferInsert);
+    await db.insert(erpProductPacking).values({ productId: p.id, emptyBoxesRequired: 1, boxRatePaise: 3_400 } as typeof erpProductPacking.$inferInsert);
+    await db.insert(erpSfgLines).values({ id: id("esl"), sfgNo: 1, batchDate: "2026-09-02", godownId: BHW, formulationId, batches: 1, rawMaterialId: "rm_tol", rmLotNo: "SA-TOL-1", qtyPerBatch: 40, totalUse: 40, lotCode: "SFGC" });
+    await db.insert(erpFgFills).values({ id: id("fill"), fgNum: 1, fillDate: "2026-09-02", godownId: BHW, formulationId, sfgLotCode: "SFGC", finishedGoodId: fgId, canSize: 1, canUseId: "rm_can", packingType: "Can", cans: 40, lotCode: "FGC" });
+    const pack = (batchSerial: number, batchNo: string, fgLotCode: string, cans: number) =>
+      db.insert(erpPackLines).values({ id: id("epl"), batchSerial, batchNo, packDate: "2026-09-03", godownId: BHW, finishedGoodId: fgId, skuId: p.id, boxes: 1, fgLotCode, cans });
+    const back = (lotCode: string, quantity: number) =>
+      db.insert(erpFgEntries).values({ id: id("efe"), sourceType: "return", sourceId: id("erd"), entryDate: "2026-09-05", finishedGoodId: fgId, lotCode, godownId: BHW, quantity, skuId: p.id });
+    const perCan = async (lot: string) => (await fgRates([lot])).get(`${fgId}|${lot}`)?.perCanPaise;
+
+    await pack(1, "FPC1", "FGC", 32);
+    const original = (await perCan("FGC"))!;
+    assert.ok(original > 0);
+    const intact = (await packBatchCosting(["FPC1"])).get("FPC1")!.amountPaise;
+    assert.equal(intact, 32 * original + 3_400, "a box that stays a box keeps its cost");
+    assert.equal(await perCan("FPC1"), undefined, "nothing returned yet");
+
+    await back("FPC1", 32);
+    assert.equal(await perCan("FPC1"), original, "no box in the can cost");
+    await pack(2, "FPC2", "FPC1", 32);
+    assert.equal((await packBatchCosting(["FPC2"])).get("FPC2")!.amountPaise, 32 * original + 3_400, "the new box, once");
+    await back("FPC2", 8);
+    assert.equal(await perCan("FPC2"), original, "returned and repacked twice");
+
+    await back("TYPEDWRONG", 2);
+    assert.equal(await perCan("TYPEDWRONG"), undefined, "a batch that matches nothing is not costed at zero");
   });
 });
