@@ -6,6 +6,8 @@
  * delivered, for a window of days after it, editable for a few hours.
  * ------------------------------------------------------------------------- */
 
+import { addDays } from "@/lib/business-date";
+
 export const RATING_REASONS = [
   { code: "late", label: "Late delivery" },
   { code: "damaged", label: "Damaged" },
@@ -30,12 +32,6 @@ export type StoredRating = { stars: number; reasons: string[]; comment: string |
 /** `new`: not rated yet. `edit`: rated, still changeable. `read`: rated, final. */
 export type RatingMode = "new" | "edit" | "read";
 
-function addCalendarDays(day: string, n: number): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
 /**
  * What the tracking page draws — or null for no rating box at all. `wholly` is
  * the whole order delivered (every line left, every shipment closed); a
@@ -53,7 +49,7 @@ export function ratingState(f: {
   now: Date;
 }): { mode: RatingMode; editableUntil: string | null } | null {
   if (!f.policy.enabled || f.view !== "full" || !f.wholly || !f.deliveredDay) return null;
-  if (f.today > addCalendarDays(f.deliveredDay, f.policy.windowDays)) return null;
+  if (f.today > addDays(f.deliveredDay, f.policy.windowDays)) return null;
   if (!f.existing) return { mode: "new", editableUntil: null };
   const until = new Date(f.existing.createdAt.getTime() + f.policy.editHours * 3600_000);
   return f.now < until ? { mode: "edit", editableUntil: until.toISOString() } : { mode: "read", editableUntil: null };
