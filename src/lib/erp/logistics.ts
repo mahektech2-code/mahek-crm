@@ -1850,6 +1850,8 @@ export async function notifyCustomers(
     }
   }
   const out: NotifyOutcome = { ...NO_NOTIFY };
+  /* Rate our service goes with the delivered message, to the billing party, once the whole order has arrived. */
+  const rateable = kind === "delivered" ? await (await import("./order-tracking")).rateableOrders(ts.map((t) => t.orderNo)).catch(() => new Map<number, string>()) : new Map<number, string>();
   /* The expected day in the message is the one the tracking pages show. An LR just put on the road is estimated first. */
   const read = await consignments({ ids: ts.map((t) => t.id) });
   const estimated = await freezeDeliveryEstimates(read).catch(() => 0);
@@ -1878,6 +1880,10 @@ export async function notifyCustomers(
       /* The order's own tracking link where it has one — the delivery party's view where this is not the billing party —
          else the consignment's older link, which opens the same page. */
       trackUrl: base ? (orderLinks.get(`${first.orderNo}|${c.id === first.billingCustomerId ? "full" : "delivery"}`) ?? (first.trackToken ? `${base}/track/${first.trackToken}` : null)) : null,
+      rateLinks: [...new Set(mine.map((t) => t.orderNo))].flatMap((orderNo) => {
+        const url = rateable.get(orderNo) === c.id ? orderLinks.get(`${orderNo}|full`) : undefined;
+        return url ? [{ orderNo, url }] : [];
+      }),
       signature: cfg["erp.logistics.signature"] || "Mahek Marketing India",
       ...extra,
     };

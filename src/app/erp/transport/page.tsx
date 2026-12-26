@@ -20,6 +20,8 @@ import { linkClass } from "../_ui/look";
 import { DocumentsDesk } from "./parts/documents-desk";
 import { nowMs } from "@/lib/format";
 import { Messages } from "./parts/messages";
+import { Ratings } from "./parts/ratings";
+import { listRatings } from "@/lib/erp/order-rating";
 import { OnRoad } from "./parts/on-road";
 import type { TransporterContact } from "./parts/call-transporter";
 import { transporterKey } from "@/lib/erp/engines/transporter-calls";
@@ -42,6 +44,7 @@ import { UploadLrsButton } from "./parts/upload-lrs-button";
  *   On the road      one card per LR: ring, update, report a problem, deliver
  *   Delivered        closed, with how long it took
  *   Customer messages every WhatsApp the flow wrote, and those to send by hand
+ *   Ratings          what billing parties thought of their delivered orders
  *   Transport expenses  transporters' bills, split over each order line by litres;
  *                    Pending expense and Paid history (lib/erp/freight-bills.ts)
  *   Transporters     who to ring, and their tracking page
@@ -71,6 +74,16 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
   const view = one("view") && known.has(one("view")!) ? one("view")! : known.has("transport") ? "transport" : views[0].key;
   const { tabs, at } = await screenTabs(ctx, screen, view);
   const canWrite = !ctx.viewingAs;
+
+  /* Ratings reads nothing of the road, so it is answered before the board is read. */
+  if (view === "ratings") {
+    return (
+      <Page title={screen.label}>
+        <ListTabs label={screen.label} tabs={tabs} segmented />
+        <Ratings rows={await listRatings()} canWrite={canWrite} />
+      </Page>
+    );
+  }
 
   /* The two registers are ordinary lists, drawn as every other ERP list is. */
   if (!BOARD.has(view)) {

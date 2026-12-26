@@ -7104,6 +7104,44 @@ export const SETTINGS = [
     default: true,
   },
   {
+    key: "erp.rating.enabled",
+    type: "boolean",
+    category: "erp",
+    label: "Service rating · ask after delivery",
+    description: "On: the billing party's tracking page asks them to rate the service once the whole order is delivered, and their delivered message carries the link.",
+    default: true,
+  },
+  {
+    key: "erp.rating.windowDays",
+    type: "integer",
+    category: "erp",
+    label: "Service rating · days after delivery",
+    description: "How many days after delivery the customer can still rate. After that the page shows no rating box.",
+    default: 30,
+    min: 1,
+    max: 365,
+  },
+  {
+    key: "erp.rating.editHours",
+    type: "integer",
+    category: "erp",
+    label: "Service rating · hours it can be changed",
+    description: "How long after rating the customer can still change it.",
+    default: 24,
+    min: 0,
+    max: 720,
+  },
+  {
+    key: "erp.rating.lowStars",
+    type: "integer",
+    category: "erp",
+    label: "Service rating · low rating at or below",
+    description: "A rating of this many stars or fewer asks for reasons and tells the ERP admins.",
+    default: 3,
+    min: 1,
+    max: 4,
+  },
+  {
     key: "erp.tracking.preparingFromHour",
     type: "integer",
     category: "erp",
@@ -9560,6 +9598,10 @@ export type Config = {
   "erp.tracking.showInvoice": boolean;
   "erp.tracking.showLr": boolean;
   "erp.tracking.preparingFromHour": number;
+  "erp.rating.enabled": boolean;
+  "erp.rating.windowDays": number;
+  "erp.rating.editHours": number;
+  "erp.rating.lowStars": number;
   "erp.tracking.preparingUntilHour": number;
   "erp.logistics.callEveryDays": number;
   "erp.logistics.avgDeliverySample": number;

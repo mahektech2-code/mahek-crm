@@ -5,6 +5,7 @@ import { Icon } from "@/components/shell/icons";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { publicOrderTracking, type OrderTrackingView } from "@/lib/erp/order-tracking";
 import { daysTaken, longDay, shortDay } from "@/lib/erp/engines/order-tracking";
+import { RatingCard } from "./rating-card";
 
 /**
  * THE CUSTOMER'S ORDER TRACKING PAGE — the link in the order confirmation and
@@ -55,6 +56,16 @@ function TrackView({ v }: { v: OrderTrackingView }) {
       <div className="mx-auto grid max-w-[560px] gap-3 px-4 py-4">
         {v.delivery ? <DeliveryTimes d={v.delivery} /> : null}
         <CurrentStatus v={v} />
+        {v.rating ? (
+          <RatingCard
+            /* A save re-reads the page; the key starts the card again from what was stored. */
+            key={`${v.rating.mode}|${v.rating.stars}|${v.rating.reasons.join(",")}|${v.rating.comment}`}
+            token={v.token}
+            rating={v.rating}
+            until={v.rating.editableUntil ? when(v.rating.editableUntil) : null}
+            ratedOn={v.rating.ratedOn ? longDay(v.rating.ratedOn) : null}
+          />
+        ) : null}
         <Transport v={v} />
 
         <section className="rounded-card border border-line bg-surface px-4 py-3">

@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, customers, erpOrderHolds, erpOrderMilestones, erpOrderTracking, erpTransportMessages } from "@/db/schema";
+import { attachments, customers, erpOrderHolds, erpOrderMilestones, erpOrderRatings, erpOrderTracking, erpTransportMessages } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { announceWa } from "@/lib/wa-live";
 import { whatsappNumberFor } from "@/lib/customer-contacts";
@@ -46,6 +46,8 @@ import { today } from "./screens/common";
 import { APP_TIMEZONE, calendarDate, isWorkingDay, type BusinessDate, type WorkingDayConfig } from "@/lib/business-date";
 import { deliversDirect } from "./engines/logistics";
 import { directNames } from "./direct-delivery";
+import { ratingState, type RatingMode } from "./engines/order-rating";
+import type { Config } from "@/lib/config/registry";
 import { erpAudit, erpId } from "./server";
 
 /* ---------------------------------------------------------------------------
@@ -711,8 +713,19 @@ export type OrderTrackingView = {
   folded: boolean;
   unreported: string[];
   documents: { invoice: TrackingDoc; lr: TrackingDoc };
+  /** Rate our service — null where there is no rating box. */
+  rating: { mode: RatingMode; editableUntil: string | null; lowStars: number; stars: number | null; reasons: string[]; comment: string | null; ratedOn: string | null } | null;
   token: string;
 };
+
+function ratingPolicy(cfg: Config) {
+  return { enabled: cfg["erp.rating.enabled"], windowDays: cfg["erp.rating.windowDays"], editHours: cfg["erp.rating.editHours"], lowStars: cfg["erp.rating.lowStars"] };
+}
+
+async function ratingOf(orderNo: number) {
+  const [r] = await db.select().from(erpOrderRatings).where(eq(erpOrderRatings.orderNo, orderNo));
+  return r ?? null;
+}
 
 /** Is this moment one the floor works: the working week, less company-wide holidays. */
 async function workingNow(now: Date, workingDays: number[]): Promise<{ workingDay: boolean; hour: number }> {
@@ -777,6 +790,17 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
   const wholly = delivered && o.lines.every((l) => l.dispatched);
   const hold = journey.openHold;
   const invoiceLive = rec.some((r) => r.step === "invoice");
+  const existing = view === "full" ? await ratingOf(no) : null;
+  const deliveredStep = rec.find((r) => r.step === "delivered");
+  const state = ratingState({
+    policy: ratingPolicy(cfg),
+    view,
+    wholly,
+    deliveredDay: arrivedOn ?? (deliveredStep ? calendarDate(new Date(deliveredStep.at)) : null),
+    today: calendarDate(now),
+    existing,
+    now,
+  });
   const inv = view === "full" && invoiceLive && cfg["erp.tracking.showInvoice"] ? await invoiceFile(no) : null;
   const lrLive = rec.some((r) => r.step === "lr") && !!latest?.lrNo;
   const lrFile = lrLive && cfg["erp.tracking.showLr"] ? ts.find((x) => x.lrFileId)?.lrFileId ?? null : null;
@@ -837,6 +861,16 @@ async function viewOf(t: Tracking, view: "full" | "delivery", token: string, now
           ? { available: true, label: "LR Copy (Lorry Receipt)", detail: [latest?.lrNo ? `LR ${latest.lrNo}` : null, latest?.lrDate ? longDay(latest.lrDate) : null].filter(Boolean).join(" · ") || null }
           : { available: false, label: "LR Copy (Lorry Receipt)", detail: lrLive && latest?.lrNo ? `LR ${latest.lrNo}` : "Will appear here when available" },
     },
+    rating: state
+      ? {
+          ...state,
+          lowStars: cfg["erp.rating.lowStars"],
+          stars: existing?.stars ?? null,
+          reasons: existing?.reasons ?? [],
+          comment: existing?.comment ?? null,
+          ratedOn: existing ? calendarDate(existing.createdAt) : null,
+        }
+      : null,
     token,
   };
 }
@@ -862,6 +896,50 @@ export async function publicOrderTracking(token: string, now: Date = new Date())
     .where(eq(erpOrderTracking.id, hit.t.id))
     .catch(() => undefined);
   return viewOf(hit.t, hit.view, token, now);
+}
+
+/** What a submission through this link may do right now — null where the link may not rate. Counts no open. */
+export async function ratingTarget(token: string, now: Date = new Date()) {
+  const hit = await byToken(token);
+  if (!hit) return null;
+  const v = await viewOf(hit.t, hit.view, token, now);
+  if (!v?.rating) return null;
+  const o = (await readOrders([hit.t.orderNo])).get(hit.t.orderNo);
+  if (!o) return null;
+  return { orderNo: hit.t.orderNo, billingId: o.billingId, mode: v.rating.mode, existing: await ratingOf(hit.t.orderNo) };
+}
+
+/**
+ * Of these orders, the ones whose billing party can be asked to rate today —
+ * the whole order delivered, not already rated — and who that party is. What
+ * the delivered message reads before it adds the line.
+ */
+export async function rateableOrders(orderNos: number[], now: Date = new Date()): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const nos = [...new Set(orderNos)];
+  if (!nos.length) return out;
+  const cfg = await getConfig();
+  if (!cfg["erp.tracking.enabled"] || !cfg["erp.rating.enabled"]) return out;
+  const [orders, transports, rated] = await Promise.all([
+    readOrders(nos),
+    readTransports(nos),
+    db.select({ orderNo: erpOrderRatings.orderNo }).from(erpOrderRatings).where(inArray(erpOrderRatings.orderNo, nos)),
+  ]);
+  for (const [no, o] of orders) {
+    const ts = transports.get(no) ?? [];
+    if (rated.some((r) => r.orderNo === no)) continue;
+    const state = ratingState({
+      policy: ratingPolicy(cfg),
+      view: "full",
+      wholly: ts.length > 0 && ts.every((t) => t.delivered) && o.lines.every((l) => l.dispatched),
+      deliveredDay: deliveredDay(ts.map((t) => t.deliveredOn)) ?? calendarDate(now),
+      today: calendarDate(now),
+      existing: null,
+      now,
+    });
+    if (state) out.set(no, o.billingId);
+  }
+  return out;
 }
 
 /**
