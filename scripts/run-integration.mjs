@@ -298,6 +298,8 @@ const files = [
   // Who an event reaches: a slot switched off, people added, the access and active checks.
   "src/lib/notify-event.db.test.ts",
   "src/lib/mcp/access-live.db.test.ts",
+  // Hiring through the AI connector: every Hire role, what each sees, and the fields that never leave.
+  "src/lib/mcp/hire-tools.db.test.ts",
   // The connector's "why" answers are the app's own: list place, dues, score.
   "src/lib/mcp/explain.db.test.ts",
   // The three permanent tools, through the real endpoint: same access, record and previews as the tool they name.
