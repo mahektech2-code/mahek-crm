@@ -463,7 +463,16 @@ export function mintCheckKey(): string {
   return "CHK-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 }
 
-export type HistEntry = { day: string | null; loading: boolean; err: string | null; got: HistoryDay | null };
+export type HistEntry = {
+  day: string | null;
+  loading: boolean;
+  err: string | null;
+  got: HistoryDay | null;
+  /** The tab chosen by hand; none picks the first with work in it. */
+  tab?: "mixing" | "filling" | "packing" | "transport";
+  /** The card opened: "m:<job id>" or "o:<order number>". */
+  open?: string | null;
+};
 
 /**
  * Reached transporter on the phone. The list is read from the server
