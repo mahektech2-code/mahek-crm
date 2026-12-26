@@ -134,6 +134,8 @@ const files = [
   "src/lib/lead-bypass.test.ts",
   // A lead is raised inside the salesman's own area, and lands there.
   "src/lib/lead-territory.test.ts",
+  // A lead raised on the web is under its owner's Org Chart manager at once.
+  "src/lib/lead-web-sales-manager.test.ts",
   // A refused handset record is held for the office, not left on the phone.
   "src/lib/mbos-held.test.ts",
   "src/lib/lead-scope.test.ts",
