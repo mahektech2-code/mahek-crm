@@ -22,7 +22,8 @@ import {
   users,
 } from "@/db/schema";
 import { OUTCOMES_BY_TYPE, type InteractionTypeKey, type OutcomeKey } from "@/db/catalogue";
-import { resolveScope, assertCustomerInScope, assignedUserId, levelInApp } from "../access-control";
+import { resolveScope, assertCustomerInScope, assignedUserId, isPlatformAdmin, levelInApp } from "../access-control";
+import { approverIds } from "./status-approval";
 import type { NotifyEntry, NotifyMessage } from "../notify";
 import { notifyEvent } from "../notify-event";
 import { ROUTE_LABEL, routeNextActions } from "../engines/next-action-routing";
@@ -1085,6 +1086,8 @@ export async function saveInteraction(
   const interactionId = id("ixn");
   const produced: string[] = [];
   const warnings: string[] = [];
+  /** A "never call again" now waiting on the caller's manager. */
+  let dncAsked = false;
 
   let orderId: string | null = null;
   /** When the order was PLACED — user-entered for an order received. */
@@ -2021,7 +2024,15 @@ export async function saveInteraction(
     const askedNotToBeCalled =
       outcomeDetail.futureOpportunity === NEVER_CALL_AGAIN;
     if (askedNotToBeCalled && !customer.doNotContact) {
+      /* Nobody rings or messages them from this moment, and it stays a REQUEST
+         until the caller's manager approves it. An admin's own is decided. */
       set.doNotContact = true;
+      if (!(await isPlatformAdmin(ctx.user))) {
+        set.dncRequested = true;
+        set.dncRequestedById = ctx.user.id;
+        set.dncRequestedAt = now;
+        dncAsked = true;
+      }
       produced.push("do-not-contact");
     }
 
@@ -2121,6 +2132,23 @@ export async function saveInteraction(
   } catch (e) {
     if (e instanceof AddAnotherRefused) return err(e.message, "conflict");
     throw e;
+  }
+
+  if (dncAsked) {
+    try {
+      await notifyEvent("customers.do_not_contact.requested", {
+        message: {
+          title: "Do not contact requested",
+          body: `${ctx.user.name} recorded that ${customer.name} asked never to be called again. Calls are stopped until you decide.`,
+          kind: "warn",
+          href: "/crm/status-requests",
+        },
+        to: { managers: await approverIds(ctx.user.id) },
+        actorId: ctx.user.id,
+      });
+    } catch (e) {
+      console.error("do not contact: notification failed", e);
+    }
   }
 
   /* ------------------------------------- telling the people it was handed to

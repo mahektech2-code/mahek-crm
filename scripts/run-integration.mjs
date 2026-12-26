@@ -50,6 +50,8 @@ const files = [
   "src/lib/buying-predictability.test.ts",
   // Customer Lost / Dead (13.3, 13.5, 13.6).
   "src/lib/customer-lost-dead.test.ts",
+  // Deactivation and do-not-contact are decided by the requester's manager or an admin.
+  "src/lib/deactivation-approval.test.ts",
   "src/lib/customer-status-resolver.test.ts",
   "src/lib/classification-permission.test.ts",
   "src/lib/customer-merge.test.ts",

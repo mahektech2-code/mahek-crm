@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import { decidableStatusRequests } from "@/lib/services/status-approval";
 import { canFor } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
 import { getScope, scopeLabel, managesHere } from "@/lib/scope";
@@ -50,6 +51,7 @@ export default async function CustomersPage({
   const day = await today();
 
   const perPage = Number(one("per") ?? 25);
+  const decidable = await decidableStatusRequests(user);
   const [page, team, config, backOfficePeople, amOptions, placeOptions, salesManagerSuggested] =
     await Promise.all([
       listCustomersPage({
@@ -159,6 +161,7 @@ export default async function CustomersPage({
         cycleDays: c.cycleDays,
         route: c.route,
         deactivationRequested: c.deactivationRequested,
+        mayDecideDeactivation: decidable.deactivate.has(c.id),
         thirdParty: c.thirdParty,
         relationshipStage: c.relationshipStage ?? null,
         deliveredOrders: c.deliveredOrders,
