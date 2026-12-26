@@ -45,23 +45,15 @@ import { AdvanceStageModal } from "../negotiation-screen";
  * component. The one thing the funnel does write is the rung, which is a
  * statement about the relationship rather than about the order.
  *
- * `kind` FLIPPED AT THE FIRST ORDER, NOT THE SECOND.
+ * `kind` FLIPS WHEN THE FIRST ORDER IS INVOICED, NOT WHEN IT IS PLACED.
  *
- * §22 asks for the second order and this codebase says otherwise, deliberately:
- * a lead here IS an account that has never ordered, and about thirty readers of
- * `customers.kind` mean exactly that by it — the Call Log's prospect cadence,
- * sales attribution, the buying cycle, the owner's funnel. An account with one
- * order, one bill and one confirmed payment sitting at `kind = 'lead'` would
- * get every one of them wrong, so `promotesToCustomerAt` flips it at the FIRST
- * counting order and the ladder keeps its own `second_order` and `customer`
- * rungs.
+ * `meetsConversionRule` (lead-conversion-service.ts) is the one place that is
+ * decided, and it also wants the manager's verification. A distributor waits for
+ * its second invoiced order.
  *
- * The consequence is the single most misread thing in this module: an account
- * on this screen is ALREADY a customer in the ledger while it is still
- * climbing the funnel's last three rungs. That is said in words, at the top,
- * and again on every row whose `kind` and rung disagree — because somebody
- * who discovers it from a report instead concludes that one of the two screens
- * is broken.
+ * So an account here with an order may well still be a lead. That is said at the
+ * top, and every row carries its own `kind`, because somebody who discovers it
+ * from a report instead concludes that one of the two screens is broken.
  * ------------------------------------------------------------------------- */
 
 export function FirstOrdersScreen({
@@ -117,16 +109,11 @@ export function FirstOrdersScreen({
         }
       />
 
-      {/*
-        THE SENTENCE SOMEBODY WOULD OTHERWISE DISCOVER. It is a banner rather
-        than a footnote because the alternative is a manager reading the CRM's
-        customer list, finding an account there that this screen still calls a
-        lead, and concluding one of the two has lost a row.
-      */}
+      {/* THE SENTENCE SOMEBODY WOULD OTHERWISE DISCOVER, so a banner and not a footnote. */}
       <Banner
         tone="info"
-        title="These accounts are already customers in the ledger"
-        body="kind flips at the FIRST order, not the second — promotesToCustomerAt is the one place that is decided, because roughly thirty readers of customers.kind mean “has never ordered” by the word lead. So an account here is a customer everywhere money is counted, while it is still climbing the funnel's last three rungs. The rung says something about the relationship; the ledger has already moved on."
+        title="An order alone does not make a customer"
+        body="A lead becomes a customer when its first order is invoiced and the Sales Manager has verified it. A distributor needs two invoiced orders. Until then it stays a lead here, even with an order placed or delivered. The Customer or Still a lead label on each row says which it is now."
       />
 
       <Banner
@@ -236,14 +223,14 @@ export function FirstOrdersScreen({
                       <>
                         <Pill tone="success">Customer</Pill>
                         <span className="block text-[12px] text-muted">
-                          Flipped at the first order
+                          Already converted
                         </span>
                       </>
                     ) : (
                       <>
                         <Pill tone="warn">Still a lead</Pill>
                         <span className="block text-[12px] text-muted">
-                          No counting order yet
+                          Not converted yet
                         </span>
                       </>
                     )}

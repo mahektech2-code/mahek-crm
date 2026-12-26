@@ -2277,6 +2277,10 @@ export const customers = pgTable(
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
     deactivatedById: text("deactivated_by_id").references(() => users.id),
     deactivationReason: text("deactivation_reason"),
+    /** A "never call again" still waiting on the requester's manager. `doNotContact` is already set. */
+    dncRequested: boolean("dnc_requested").notNull().default(false),
+    dncRequestedById: text("dnc_requested_by_id").references(() => users.id),
+    dncRequestedAt: timestamp("dnc_requested_at", { withTimezone: true }),
     /**
      * A STATUS SOMEBODY DECIDED, AND THEREFORE ONE THE SHEET MAY NOT RESTATE.
      *
@@ -19291,6 +19295,9 @@ export const erpCustomerReturns = pgTable(
     transporter: text("transporter"),
     vehicleNo: text("vehicle_no"),
     lrNo: text("lr_no"),
+    /** What bringing the goods back cost; 0 is an answer. Part of the lot cost of what is reused or reworked, a loss on what is not. */
+    transportCostPaise: bigint("transport_cost_paise", { mode: "number" }).notNull().default(0),
+    transportNote: text("transport_note"),
     /** open | rejected | cancelled — the stage is derived from what was received and decided. */
     status: text("status").notNull().default("open"),
     receivedQty: erpQty("received_qty"),
@@ -19340,6 +19347,18 @@ export const erpReturnDispositions = pgTable(
     godownId: text("godown_id").references(() => erpGodowns.id),
     scrapKg: erpQty("scrap_kg"),
     scrapEntryId: text("scrap_entry_id").references(() => erpScrapEntries.id),
+    /** The inspection a reuse records: what was torn, damaged or spoiled, and why. */
+    damagedBoxes: integer("damaged_boxes").notNull().default(0),
+    damagedCans: integer("damaged_cans").notNull().default(0),
+    spoiledLitres: numeric("spoiled_litres", { precision: 12, scale: 3, mode: "number" }).notNull().default(0),
+    damageReason: text("damage_reason"),
+    fault: text("fault"),
+    /** Units not yet in stock: waiting for a replacement, or for QC on what was refilled. */
+    heldQty: numeric("held_qty", { precision: 12, scale: 3, mode: "number" }).notNull().default(0),
+    needsQc: boolean("needs_qc").notNull().default(false),
+    qcPassedAt: timestamp("qc_passed_at", { withTimezone: true }),
+    qcPassedById: text("qc_passed_by_id").references(() => users.id),
+    packingScrapEntryId: text("packing_scrap_entry_id"),
     note: text("note"),
     /** active | reversed. */
     status: text("status").notNull().default("active"),
@@ -19355,6 +19374,27 @@ export const erpReturnDispositions = pgTable(
     check("erp_return_dispositions_status_check", sql`${t.status} in ('active', 'reversed')`),
     check("erp_return_dispositions_qty_check", sql`${t.quantity} > 0`),
   ],
+);
+
+/** What an inspection took out of stock to make returned goods whole, and what each scrapped item had cost. */
+export const erpReturnReplacements = pgTable(
+  "erp_return_replacements",
+  {
+    id: text("id").primaryKey(),
+    dispositionId: text("disposition_id").notNull().references(() => erpReturnDispositions.id),
+    customerReturnId: text("customer_return_id").notNull().references(() => erpCustomerReturns.id),
+    kind: text("kind").notNull(),
+    rawMaterialId: text("raw_material_id").references(() => erpRawMaterials.id),
+    sfgLotCode: text("sfg_lot_code"),
+    godownId: text("godown_id").notNull().references(() => erpGodowns.id),
+    quantity: numeric("quantity", { precision: 12, scale: 3, mode: "number" }).notNull(),
+    costPaise: bigint("cost_paise", { mode: "number" }),
+    scrappedCostPaise: bigint("scrapped_cost_paise", { mode: "number" }),
+    status: text("status").notNull().default("pending"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("erp_return_replacements_disposition_idx").on(t.dispositionId), index("erp_return_replacements_return_idx").on(t.customerReturnId)],
 );
 
 /** Returned liquid reworked through the existing SFG process. Completing it posts its own SFG lot. */

@@ -85,5 +85,4 @@ The top <Setting k="topCustomers.count" /> customers are chosen **across every b
 ## Where the code and the intent disagree today
 
 - **The shortfall split is not on any screen.** The engine that sorts short customers into a *coverage gap* (under-contacted — a telecaller problem) and a *customer gap* (contacted on schedule and still short — a market problem) exists and is tested, but nothing in this build calls it (`lib/engines/targets.ts` `classifyShortfall`). AGENTS.md names a `shortfallAnalysis` service that is not in the tree.
-- **The refusal message for a lead is out of date.** Setting a target on a lead says it "becomes a customer on its first order"; conversion happens on the second (`lib/services/worklist-services.ts` `setTarget`; `lib/engines/lead-ladder.ts` `promotesToCustomerAt`).
 - **Seeding reads every active row.** The 1st-of-month seed loops over `customers` with status active, which includes leads and third-party shops, though the list hides them and the action refuses them (`lib/recompute.ts` `seedMonthlyTargets`).

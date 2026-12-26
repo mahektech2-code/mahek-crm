@@ -129,7 +129,11 @@ function movementUnion(stage: AdjustStage, itemId: string): SQL {
         from (select distinct on (batch_no) batch_no, sku_id, boxes, godown_id, pack_date, created_at from erp_pack_lines order by batch_no, created_at) l
         join erp_product_packing pk on pk.product_id = l.sku_id
         join erp_raw_materials m on lower(m.name) = lower(pk.box_type)
-       where m.id = ${itemId}`;
+       where m.id = ${itemId}
+      union all
+      select ${day(sql`p.posted_at`)}, 'Replaced on a customer return', 'CRN-' || r.return_no::text, null, p.godown_id, -p.quantity::float8, null, null, p.posted_at
+        from erp_return_replacements p join erp_customer_returns r on r.id = p.customer_return_id
+       where p.status = 'posted' and p.raw_material_id = ${itemId}`;
 
   if (stage === "sfg")
     return sql`
@@ -139,7 +143,11 @@ function movementUnion(stage: AdjustStage, itemId: string): SQL {
       union all ${transfersOut}
       union all
       select f.fill_date, 'Filled into cans', 'Fill ' || f.fg_num::text, f.sfg_lot_code, f.godown_id, -(f.can_size * f.cans)::float8, null, null, f.created_at
-        from erp_fg_fills f where f.formulation_id = ${itemId}`;
+        from erp_fg_fills f where f.formulation_id = ${itemId}
+      union all
+      select ${day(sql`p.posted_at`)}, 'Replaced on a customer return', 'CRN-' || r.return_no::text, p.sfg_lot_code, p.godown_id, -p.quantity::float8, null, null, p.posted_at
+        from erp_return_replacements p join erp_customer_returns r on r.id = p.customer_return_id
+       where p.status = 'posted' and p.kind = 'thinner' and p.sfg_lot_code in (select distinct lot_code from erp_sfg_entries where formulation_id = ${itemId})`;
 
   if (stage === "fg")
     return sql`

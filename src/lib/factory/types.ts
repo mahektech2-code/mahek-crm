@@ -763,13 +763,52 @@ export type FactoryDeviceReport = {
 export type HistoryKind = "in" | "job" | "work" | "load" | "stock" | "buy" | "problem";
 /** One thing the person did, as the audit trail recorded it. `at` is an ISO instant. */
 export type HistoryItem = { at: string; kind: HistoryKind; text: string };
+/** One mixing, filling or packing job the person saved: its card, and what opening it shows. */
+export type HistoryMade = {
+  id: string;
+  at: string;
+  proc: "mixing" | "filling" | "packing";
+  /** The product. */
+  name: string;
+  qty: number;
+  /** "L", "cans", "drums" or "boxes". */
+  unit: string;
+  lot: string | null;
+  /** Mixing only: what quality has said about the lot, whoever said it. */
+  status: "Approved" | "Rejected" | "Waiting for quality" | null;
+  facts: [string, string][];
+  /** What went into it. `qty` is empty where the job did not record one. */
+  used: { name: string; lot: string; qty: string }[];
+  /** [what happened, ISO instant] */
+  times: [string, string][];
+};
+/** The boxes the person put on one order that day, and are still on it. */
+export type HistoryOrder = {
+  order: number;
+  from: string;
+  at: string;
+  transporter: string | null;
+  city: string | null;
+  boxes: { code: string; sticker: string | null; at: string }[];
+};
+/** The day grouped by what was made and what was loaded. `other` is every line not shown on a card. */
+export type HistoryWork = { made: HistoryMade[]; orders: HistoryOrder[]; other: HistoryItem[] };
+
 /**
  * One day of somebody's own work, newest first. `today` is the floor's date
  * (Asia/Kolkata), so the phone steps back and forward from the server's day
  * rather than its own clock. `more` means the day was cut at the cap.
  */
 export type HistoryDay =
-  | { ok: true; day: string; today: string; items: HistoryItem[]; more: boolean }
+  | {
+      ok: true;
+      day: string;
+      today: string;
+      items: HistoryItem[];
+      more: boolean;
+      /** Absent from an older server, which the phone answers with the plain list. */
+      work?: HistoryWork;
+    }
   | { ok: false; error: string };
 
 /** How far back the history screen reaches. */

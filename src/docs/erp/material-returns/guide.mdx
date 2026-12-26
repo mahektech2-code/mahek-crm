@@ -16,7 +16,7 @@ flowchart LR
   B[Sales invoice and order line] --> CR[Customer return]
   CR --> IN[Return inward]
   IN --> Q[Quarantine · not saleable]
-  Q --> CN[Credit note · no stock change]
+  Q --> CN[QC decides, then credit note]
   Q --> QC{QC decision}
   QC -- reusable --> FG[Back into the same FG lot]
   QC -- rework --> RW[Rework through the SFG process]
@@ -71,15 +71,15 @@ Somebody other than the person who raised it presses **Approve**. If the return 
 <Step title="Receive it into quarantine">
 When the goods arrive, press **Receive into quarantine** and choose the godown holding them. They now sit in **Customer Return / Quarantine**. That is not saleable stock, and dispatch cannot pick it.
 </Step>
-<Step title="Approve the credit note">
-After approval (and the owner's approval above the limit), the credit note goes to Accounts. Accounts issue it against the bill. It moves no stock.
-</Step>
 <Step title="QC decides">
 On **Quarantine & QC**, record what happens to the material. You can split a quantity across more than one decision:
-- **Reusable as is** puts it back into the same FG item and lot.
+- **Reusable as is** is the inspection. Enter torn boxes, damaged cans and spoiled thinner in litres (0 if none), with what happened, whose fault and a photo. Sound units go straight back into the same FG item and lot. Damaged material goes to scrap and its replacement leaves stock; refilled units wait for **Pass QC**. Short of a replacement, press **Add replacement** when stock arrives.
 - **Rework** opens a rework order. When it is completed, the recovered litres become a new SFG lot (`RW…`), and SFG QC approves that lot before it can be filled.
 - **Chemical scrap** records it, in kg, as sellable scrap.
 - **Waste disposal** sends it to the waste list. Record the date, method, responsible person, agency, cost and certificate there.
+</Step>
+<Step title="Approve the credit note">
+Once QC has decided everything received, approve it. It is valued on the quantity **received**, not the quantity first recorded; anything short goes back to the order line and can be returned later. After approval (and the owner's approval above the limit), the credit note goes to Accounts. Accounts issue it against the bill. It moves no stock.
 </Step>
 </Steps>
 

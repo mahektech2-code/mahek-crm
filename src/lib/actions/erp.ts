@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { orderTraceCode } from "@/lib/erp/trace-links";
 import { cookies } from "next/headers";
 import { db } from "@/db";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { erpDesignations, erpGodowns, erpUserSettings, users } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { listUserApps } from "@/lib/access";
@@ -21,6 +21,9 @@ import { scopeFor, unscoped } from "@/lib/erp/window";
 import { erpAudit } from "@/lib/erp/server";
 import { lazyForm } from "@/lib/erp/lazy-forms";
 import { holdsTick, tickFor, tickWhy, type Tick } from "@/lib/erp/action-ticks";
+import { requireErpScreen } from "@/lib/erp/access";
+import { idOfLabel, sharedPartyLabels } from "@/lib/erp/party-labels";
+import { lookalikesOf, type PartyLookalike } from "@/lib/services/party-lookalike-service";
 
 /* ---------------------------------------------------------------------------
  * The ERP's writes, all through five doors.
@@ -317,7 +320,6 @@ export async function erpSearch(q: string): Promise<ErpSearchHit[]> {
   if (term.length < 2 || !ctx.level) return [];
   const like = `%${term.toLowerCase()}%`;
   const out: ErpSearchHit[] = [];
-  const { sql } = await import("drizzle-orm");
   const go = (key: string, open: string) => erpLink(key, { open });
   if (ctx.screens.has("customers")) {
     const rows = (await db.execute(
@@ -465,6 +467,32 @@ export async function erpAddUom(draft: { name: string; measure: string; perBase:
     /* No revalidation: the box that asked adds it to the page's own list, and
        every later page load reads the table afresh. */
     return await addUom(ctx, draft);
+  } catch (e) {
+    return refused(e);
+  }
+}
+
+/**
+ * "Similar Party Names Found" for the order form. The form names a party by its
+ * name (or, for a shared name, its label), so both ends speak that: the `id` of
+ * each party returned is what the form's field takes.
+ */
+export async function erpPartyLookalikes(screen: string, key: string, billedDirectly: boolean): Promise<Result<{ parties: PartyLookalike[]; total: number }>> {
+  try {
+    const ctx = await erpContext();
+    await requireErpScreen(ctx, screen);
+    const shared = await sharedPartyLabels();
+    let id = idOfLabel(shared, key);
+    if (!id) {
+      const rows = (await db.execute(sql`
+        select id from customers where name = ${key} and status <> 'deactivated'
+         order by (kind = 'customer') desc, third_party desc limit 1
+      `)) as unknown as { id: string }[];
+      id = rows[0]?.id ?? null;
+    }
+    if (!id) return ok({ parties: [], total: 0 });
+    const found = await lookalikesOf(id, { billedDirectly: billedDirectly === true, wholeBook: true });
+    return ok({ parties: found.parties.map((p) => ({ ...p, id: shared.get(p.id) ?? p.name })), total: found.total });
   } catch (e) {
     return refused(e);
   }

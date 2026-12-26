@@ -330,6 +330,7 @@ export default async function CustomerRecordPage({
         relationshipStage,
         invoicedOrders,
         doNotContact: customer.doNotContact,
+        dncRequested: customer.dncRequested,
         whatsappDnd: customer.whatsappDnd,
         whatsappDndReason: customer.whatsappDndReason,
         customerSince: customer.customerSince,

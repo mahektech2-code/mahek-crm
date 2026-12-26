@@ -4,7 +4,8 @@ import { moveLeadFollowUpsTo } from "@/lib/services/lead-followup-service";
 import { assertLeadInScope } from "@/lib/services/lead-scope";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
+import { salesManagerForOwner } from "@/lib/recompute";
 import { z } from "zod";
 import { db } from "@/db";
 import { auditLog, customers, users } from "@/db/schema";
@@ -131,6 +132,11 @@ async function assignOne(
     : undefined;
 
   let realigned: Awaited<ReturnType<typeof realignVerifierSeats>>;
+  /* An EMPTY Sales Manager seat is filled from the new owner's manager on the Org
+     Chart, the same answer a new lead is born with. Only an empty one: a seat
+     somebody holds or decided is not this act's to move. */
+  const seat = target ? await salesManagerForOwner(target.id) : null;
+
   try {
     realigned = await db.transaction(async (tx) => {
     const holdersBefore = await leadSeatHolders(tx, lead.id);
@@ -142,6 +148,18 @@ async function assignOne(
         updatedAt: new Date(),
       })
       .where(eq(customers.id, lead.id));
+    if (seat?.id || seat?.personName) {
+      await tx
+        .update(customers)
+        .set({ salesManagerId: seat.id, salesManagerPersonName: seat.personName })
+        .where(
+          and(
+            eq(customers.id, lead.id),
+            isNull(customers.salesManagerId),
+            isNull(customers.salesManagerDecidedAt),
+          ),
+        );
+    }
     /* Its open follow-up reminder goes with it; finished ones stay where they were. */
     await moveLeadFollowUpsTo(tx, lead.id, target?.id ?? null, ctx.user.id);
     /* A lead given to or taken off a Salesman has a different verifier now, so

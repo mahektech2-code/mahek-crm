@@ -4,6 +4,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { erpCustomerProfiles, places, sheetPartyRows } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
+import { decidableStatusRequests } from "@/lib/services/status-approval";
 import { assertCustomerInScope, canFor, NotPermittedError } from "@/lib/access-control";
 import { getConfig } from "@/lib/config/store";
 import { getCustomer, listAmChanges, listBackOfficeCandidates, salesManagerSuggestions, today } from "@/lib/queries";
@@ -96,6 +97,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     cycleDays: customer.cycleDays,
     route: customer.route,
     deactivationRequested: customer.deactivationRequested,
+    mayDecideDeactivation: (await decidableStatusRequests(user)).deactivate.has(customer.id),
     thirdParty: customer.thirdParty,
     deliveredOrders: 0,
     servedShops: 0,

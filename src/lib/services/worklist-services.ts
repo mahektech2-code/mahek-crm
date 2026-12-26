@@ -2632,7 +2632,7 @@ export async function setTarget(
   }
   if (account.kind === "lead") {
     return err(
-      "A lead has never ordered, so there is nothing to measure a month against. It becomes a customer on its first order and picks up a target then.",
+      "A lead has nothing to measure a month against yet. It becomes a customer when its first order is invoiced, and picks up a target then.",
       "rule_violation",
     );
   }

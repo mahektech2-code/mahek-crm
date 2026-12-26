@@ -714,6 +714,8 @@ const employeesScreen: HrmsScreenModule = {
         ],
         hidden: [],
         groups: ["status"],
+        /* Who works here now first; leavers below them. */
+        groupOrder: ["Active", "Not set", "Inactive"],
         chips: "posType",
         sortDefault: ["name", 1],
         godownKey: "office",

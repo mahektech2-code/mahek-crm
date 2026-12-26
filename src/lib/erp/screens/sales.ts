@@ -96,6 +96,7 @@ import { freightBillNo } from "../engines/freight-bill";
 import { bindInvoiceFile, closeHold, holdSentences, invoiceFileFor, invoiceFilesFor, openHolds, recordHold, sendWords, syncOrderTracking, tellHold, type OpenHold } from "../order-tracking";
 import { reasonByLabel } from "../engines/order-tracking";
 import { loadCustomers, partyStatus, type CustomerRow } from "./masters";
+import { idOfLabel, PARTY_FIELDS, sharedPartyLabels } from "../party-labels";
 import { gateRefusal, lineCleared } from "../engines/order-hub";
 import { THIRD_PARTY_NOT_BILLED } from "@/lib/services/third-party-activity";
 import { approvalLinesRefusal, createIntake, describeDuplicate, DuplicateFoundError, editIntake, type Intake, type IntakeLine } from "../order-hub";
@@ -752,11 +753,13 @@ const ASK_THE_CUSTOMER = "Decide by customer — ask them, then pick below";
 export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date: string; godown: string; billing: string; delivery: string; transporter: string; source: string }, keepSkuIds: string[] = []): Promise<FormSpec> {
   const [gds, parties, shops, skus, carriers] = await Promise.all([godownOptions(ctx, { lost: false }), loadCustomers(), thirdPartyShops(), skuCatalogue(), transporterChoices()]);
   const active = parties.filter((p) => partyStatus(p) !== "Deactive");
-  const names = active.map((p) => p.name);
-  const deliveryNames = withShops(names, shops);
+  const shared = await sharedPartyLabels();
+  const keyOf = (p: CustomerRow) => shared.get(p.id) ?? p.name;
+  const names = active.map(keyOf).sort((a, b) => a.localeCompare(b));
+  const deliveryNames = withShops(names, shops.map(keyOf));
   const party: Record<string, { c: string; si: string; t: string }> = {};
   for (const p of [...shops, ...active])
-    party[p.name] = {
+    party[keyOf(p)] = {
       c: p.city ?? "",
       si: standingInstructions({ instructions: p.p?.standingInstructions ?? null, deliveryType: p.deliveryType, paymentType: p.freightTerm, weightType: p.p?.weightType ?? null }),
       t: p.p?.transporter ?? "",
@@ -772,8 +775,8 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
   const ask: Record<string, string> = {};
   for (const p of [...shops, ...active])
     if (customerDecides(p)) {
-      ask[p.name] = ASK_THE_CUSTOMER;
-      ownDefault[p.name] = "";
+      ask[keyOf(p)] = ASK_THE_CUSTOMER;
+      ownDefault[keyOf(p)] = "";
     }
   const notListed: Record<string, string> = {};
   const noteUnlisted = (name: string) => {
@@ -797,7 +800,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
   }
   const seeRate = ctx.powers.has("viewSalesRate");
   const seeAmounts = ctx.powers.has("viewSalesAmounts");
-  const pricing = seeRate || seeAmounts ? await priceFills(active, skuList) : null;
+  const pricing = seeRate || seeAmounts ? await priceFills(active, skuList, keyOf) : null;
   /* The open TOs this one could repeat: the review page warns before Save, as the server does after it. */
   /* "Add to order" opens with its party chosen, so its price list is filled now rather than on a pick that never comes. */
   return withFills({
@@ -823,6 +826,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
       ? { orderFixed: String(fixed.orderNo), date: fixed.date, godown: fixed.godown, billing: fixed.billing, delivery: fixed.delivery, transporter: isMahekVehicle(fixed.transporter) ? "" : fixed.transporter, deliveredBy: isMahekVehicle(fixed.transporter) ? MAHEK_VEHICLE : "Transporter", source: fixed.source }
       : { date: today(), godown: ctx.workingGodown?.name ?? "", deliveredBy: "Transporter" },
     data: { party, cpb, loose },
+    ...(fixed ? {} : { confirmParty: PARTY_FIELDS }),
     header: ([
       { k: "orderNo", l: "Number", t: "derived", calc: "order.no" },
       { k: "date", l: "Date", t: "date", req: true, readOnly: !!fixed },
@@ -898,7 +902,8 @@ export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeL
   const base = await orderForm(ctx, undefined, lines.map((l) => l.skuId));
   const [skus, parties, gds] = await Promise.all([skuCatalogue(), loadCustomers(), godownOptions(ctx, { lost: false })]);
   const skuName = new Map([...skus.values()].map((x) => [x.id, x.name]));
-  const partyName = new Map(parties.map((p) => [p.id, p.name]));
+  const shared = await sharedPartyLabels();
+  const partyName = new Map(parties.map((p) => [p.id, shared.get(p.id) ?? p.name]));
   const godownName = gds.find((g) => g.id === intake.godownId)?.name ?? "";
   const taken = !!intake.orderSource && (TAKEN_SOURCES as readonly string[]).includes(intake.orderSource);
   const billing = partyName.get(intake.billingCustomerId) ?? "";
@@ -950,7 +955,7 @@ const DISCOUNT_HINT = "Up to what your level may give on its own. A rate typed u
  * name. A party none applies to is named as such rather than left blank, so
  * picking it clears the rates the previous party's list filled in.
  */
-async function priceFills(active: CustomerRow[], skuList: Sku[]): Promise<{ list: Record<string, string>; terms: Record<string, string>; rate: Record<string, string> }> {
+async function priceFills(active: CustomerRow[], skuList: Sku[], keyOf: (p: CustomerRow) => string): Promise<{ list: Record<string, string>; terms: Record<string, string>; rate: Record<string, string> }> {
   const prices = await priceBook(active.map((p) => p.id));
   const label = new Map<string, string>();
   const taken = new Set<string>();
@@ -971,8 +976,8 @@ async function priceFills(active: CustomerRow[], skuList: Sku[]): Promise<{ list
         if (r != null) rate[`${name}|${s.name}`] = rupeesField(r);
       }
     }
-    list[p.name] = l ? label.get(l.id)! : NO_PRICE_LIST;
-    terms[p.name] = l?.terms.length ? l.terms.join(" · ") : l ? "None on this list" : "";
+    list[keyOf(p)] = l ? label.get(l.id)! : NO_PRICE_LIST;
+    terms[keyOf(p)] = l?.terms.length ? l.terms.join(" · ") : l ? "None on this list" : "";
   }
   return { list, terms, rate };
 }
@@ -983,7 +988,9 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
   const [l] = await orderLines({ ids: [id] });
   if (!l) return null;
   const [book, shops, carriers] = await Promise.all([loadCustomers(), thirdPartyShops(), transporterChoices()]);
-  const names = withShops(book.filter((p) => partyStatus(p) !== "Deactive").map((p) => p.name), shops);
+  const shared = await sharedPartyLabels();
+  const keyOf = (p: CustomerRow) => shared.get(p.id) ?? p.name;
+  const names = withShops(book.filter((p) => partyStatus(p) !== "Deactive").map(keyOf), shops.map(keyOf));
   const seeRate = ctx.powers.has("viewSalesRate");
   const seeAmounts = ctx.powers.has("viewSalesAmounts");
   const locked = l.inDetails || l.allocations > 0;
@@ -998,7 +1005,7 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
     init: {
       status: ORDER_STATUSES.includes(l.o.status) ? l.o.status : "Under Process",
       dispatchOn: l.o.dispatchOn ?? "",
-      delivery: l.delivery.name,
+      delivery: keyOf(l.delivery),
       transporter: isMahekVehicle(l.o.transporter) ? "" : (l.o.transporter ?? ""),
       deliveredBy: deliveredByInit(l.o.transporter, l.delivery),
       qty: String(l.o.qtyCans),
@@ -1530,12 +1537,7 @@ function orderList(scope: Scope): ScreenModule {
                   ? [
                       { id: "unbill", l: "Undo billing", why: dispatched ? "It has been dispatch-verified" : "", impact: { kind: "erp-order-unbill", id: l.o.id } } as ActionSpec,
                       { id: "invoiceFile", l: hasPdf ? "Replace invoice PDF" : "Add invoice PDF", primary: checking && !hasPdf, prompt: INVOICE_FILE_PROMPT(l.o.orderNo, hasPdf) } as ActionSpec,
-                      {
-                        id: "changeInvoice",
-                        l: "Change invoice",
-                        why: dispatched ? "It has been dispatch-verified" : "",
-                        prompt: invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, "An approved invoice goes back to the checker.", { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() }),
-                      } as ActionSpec,
+                      changeInvoiceAction(ctx, l, dispatched),
                     ]
                   : billRequestActions(l, live, blockers, requester)),
                 ...(checker && l.inDetails && !l.dispatched
@@ -2069,6 +2071,22 @@ async function doInvoiceFile(ctx: ErpContext, id: string, values: Record<string,
  * backslash-s is cooked to a plain "s", so spaces were never stripped and
  * "MMI/26-27/ 900" did not match "MMI/26-27/900".
  */
+/**
+ * CHANGE INVOICE, as both menus offer it. Before dispatch anybody on the screen
+ * corrects it; once the goods have left only an administrator does, and says
+ * why, because the number is on a bill Accounts are collecting against.
+ */
+function changeInvoiceAction(ctx: ErpContext, l: OrderLine, dispatched: boolean): ActionSpec {
+  const sub = dispatched
+    ? "This order has been dispatch-verified: the bill in Accounts takes the new number. Correct it in Tally too."
+    : "An approved invoice goes back to the checker.";
+  const prompt = invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, sub, { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() });
+  /* The field is there for an administrator even before dispatch: an order
+     sharing this invoice may already have left, and the reason is asked then. */
+  if (ctx.administrator) prompt.fields.push({ k: "reason", l: "Reason (needed once dispatched)", t: "area", req: dispatched });
+  return { id: "changeInvoice", l: "Change invoice", why: dispatched && !ctx.administrator ? "Dispatch-verified: only an administrator changes it" : "", prompt };
+}
+
 async function invoiceHolders(except: number[], key: string): Promise<(InvoiceHolder & { spelled: string })[]> {
   const rows = (await db.execute(sql`
     select distinct on (o.order_no) o.order_no as n, o.billing_customer_id as "billingId", c.name as "billingName",
@@ -2799,6 +2817,12 @@ async function doUnbill(ctx: ErpContext, ids: string[]) {
  * moves every order on it — one Tally document has one number and one date,
  * and correcting it on one order would leave the others disagreeing. Taking a
  * single order off a shared invoice is Undo billing, then Bill it again.
+ *
+ * AFTER DISPATCH it is an administrator's, with a reason. The order book is
+ * rewritten from the ERP below, so the bill in Accounts takes the new number
+ * without anybody retyping it there, and keeps its payments — it is the same
+ * row. The transport record and the bill request hold their own copy of the
+ * number, so those move with it.
  */
 async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<string, string>) {
   const inv = readInvoice(values);
@@ -2806,7 +2830,6 @@ async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<strin
   const [order] = [...(await wholeOrders([id])).values()];
   const billed = (order ?? []).filter((l) => l.inDetails);
   if (!billed.length) return err("The order is not billed; Bill it records the invoice.", "rule_violation");
-  if (billed.some((l) => l.dispatched)) return err("The order has been dispatch-verified.", "rule_violation");
   const no = billed[0].o.orderNo;
   const party = billed[0].billing;
   const oldKey = invoiceKey(billed[0].o.tallyBillNo);
@@ -2814,19 +2837,46 @@ async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<strin
   const byNo = new Map<number, OrderLine[]>([[no, order]]);
   if (sharing.length) for (const l of await orderLines({ orderNos: sharing })) byNo.set(l.o.orderNo, [...(byNo.get(l.o.orderNo) ?? []), l]);
   const left = [...byNo.entries()].filter(([, ls]) => ls.some((l) => l.inDetails && l.dispatched)).map(([n]) => n);
-  if (left.length) return err(`Invoice ${billed[0].o.tallyBillNo} is shared with order${left.length === 1 ? "" : "s"} ${left.join(", ")}, already dispatch-verified, so it cannot change now.`, "rule_violation");
+  const reason = text(values.reason);
+  if (left.length) {
+    if (!ctx.administrator) return err(`Invoice ${billed[0].o.tallyBillNo} is on order${left.length === 1 ? "" : "s"} ${left.join(", ")}, already dispatch-verified, so only an administrator changes it now.`, "not_permitted");
+    if (!reason) return fieldErr("reason", "Say why the number is changing after dispatch");
+  }
   const nos = [...byNo.keys()];
   const refusal = invoiceShareRefusal(inv.no, party.id, inv.date, await invoiceHolders(nos, inv.key));
   if (refusal) return fieldErr("invoiceNo", refusal);
+  if (left.length) {
+    /* Another party's bill already under this number would leave ours suffixed
+       in Accounts, silently differing from what was typed. */
+    const [held] = (await db.execute(sql`
+      select c.name from bills b join customers c on c.id = b.customer_id
+       where b.customer_id <> ${party.id}
+         and upper(regexp_replace(b.bill_no, '[[:space:]]', '', 'g')) = ${inv.key}
+       limit 1`)) as unknown as { name: string }[];
+    if (held) return fieldErr("invoiceNo", `Accounts already have bill ${inv.no} for ${held.name}.`);
+  }
   const before = new Map(nos.map((n) => [n, invoiceSnapshot(byNo.get(n)!)]));
   await db
     .update(erpOrders)
     .set({ tallyBillNo: inv.no, invoiceDate: inv.date, updatedAt: new Date(), updatedById: ctx.user.id })
     .where(inArray(erpOrders.id, [...byNo.values()].flat().filter((l) => l.inDetails).map((l) => l.o.id)));
+  if (oldKey) {
+    await db.execute(sql`update erp_transports set bill_no = ${inv.no}
+       where order_no in ${nos} and upper(regexp_replace(coalesce(bill_no, ''), '[[:space:]]', '', 'g')) = ${oldKey}`);
+    await db.execute(sql`update erp_bill_requests set tally_bill_no = ${inv.no}, invoice_date = ${inv.date}
+       where order_no in ${nos} and upper(regexp_replace(coalesce(tally_bill_no, ''), '[[:space:]]', '', 'g')) = ${oldKey}`);
+  }
   const was = before.get(no)!;
-  await erpAudit(ctx, "erp.order.invoice", "erp_order", nos.join(","), { invoiceNo: was.invoiceNo, invoiceDate: was.invoiceDate }, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos });
+  await erpAudit(ctx, "erp.order.invoice", "erp_order", nos.join(","), { invoiceNo: was.invoiceNo, invoiceDate: was.invoiceDate }, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos, ...(left.length ? { reason, afterDispatch: left } : {}) });
   for (const n of nos) await reopenInvoiceCheck(ctx, n, before.get(n)!);
-  await syncBookOrders(nos);
+  /* Accounts allow one bill per number, so orders sharing an invoice have one
+     bill under it and the rest suffixed. The bill holding the plain number is
+     written first, or a rename would hand it to a different order. */
+  const plain = (await db.execute(sql`
+    select external_ref as ref from bills
+     where external_ref in ${nos.map((n) => `ERPBILL-${n}`)} and bill_no not like '%/ERP%'`)) as unknown as { ref: string }[];
+  const holds = new Set(plain.map((p) => p.ref));
+  await syncBookOrders([...nos].sort((a, b) => Number(holds.has(`ERPBILL-${b}`)) - Number(holds.has(`ERPBILL-${a}`)) || a - b));
   return okVoid(nos.length === 1 ? `Invoice on order ${no} is now ${inv.no}` : `Invoice on orders ${nos.join(", ")} is now ${inv.no}`);
 }
 
@@ -2984,11 +3034,20 @@ function lineHandlers(scope: Scope): Pick<ScreenModule, "actions" | "bulk" | "fo
   };
 }
 
-async function partyByName(name: string | null): Promise<CustomerRow | null> {
-  if (!name) return null;
-  const [p] = await loadCustomers(eq(customers.name, name));
-  return p ?? null;
+/**
+ * The billing party a form names: a shared name's own label, or a name. A bare
+ * name two accounts carry is refused rather than guessed between.
+ */
+async function partyByName(name: string | null): Promise<Result<CustomerRow | null>> {
+  if (!name) return { ok: true, data: null };
+  const shared = await sharedPartyLabels();
+  const id = idOfLabel(shared, name);
+  const found = await loadCustomers(id ? eq(customers.id, id) : eq(customers.name, name));
+  if (!id && found.filter((p) => shared.has(p.id)).length > 1) return fieldErr("billing", sharedRefusal(name));
+  return { ok: true, data: found[0] ?? null };
 }
+
+const sharedRefusal = (name: string) => `More than one party is named "${name}". Pick the one with the right city from the list.`;
 
 /**
  * Third-party shops: delivered to, billed through a distributor. They are
@@ -2999,8 +3058,8 @@ async function thirdPartyShops(): Promise<CustomerRow[]> {
   return (await loadCustomers(eq(customers.thirdParty, true), { any: true })).filter((p) => partyStatus(p) !== "Deactive");
 }
 
-function withShops(names: string[], shops: CustomerRow[]): string[] {
-  return [...new Set([...names, ...shops.map((p) => p.name)])].sort((a, b) => a.localeCompare(b));
+function withShops(names: string[], shops: string[]): string[] {
+  return [...new Set([...names, ...shops])].sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -3011,8 +3070,16 @@ function withShops(names: string[], shops: CustomerRow[]): string[] {
  */
 async function deliveryByName(name: string | null, fallback: CustomerRow): Promise<Result<CustomerRow>> {
   if (!name) return { ok: true, data: fallback };
+  const shared = await sharedPartyLabels();
+  const id = idOfLabel(shared, name);
+  if (id) {
+    const [one] = await loadCustomers(eq(customers.id, id), { any: true });
+    if (one && partyStatus(one) !== "Deactive") return { ok: true, data: one };
+  }
   const rank = (p: CustomerRow) => (p.kind === "customer" ? 0 : p.thirdParty ? 1 : 2);
-  const [p] = (await loadCustomers(eq(customers.name, name), { any: true })).filter((c) => partyStatus(c) !== "Deactive").sort((a, b) => rank(a) - rank(b));
+  const live = (await loadCustomers(eq(customers.name, name), { any: true })).filter((c) => partyStatus(c) !== "Deactive").sort((a, b) => rank(a) - rank(b));
+  if (live.filter((c) => shared.has(c.id)).length > 1) return fieldErr("delivery", sharedRefusal(name));
+  const [p] = live;
   return p ? { ok: true, data: p } : fieldErr("delivery", `No party named "${name}". Pick one from the list, or leave it blank to deliver to the billing party.`);
 }
 
@@ -3062,7 +3129,9 @@ function decidePrice(
 export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: Record<string, string>[], editTo?: { id: string; toNo: number }): Promise<Result<unknown>> {
   const godownId = await godownIdByName(text(h.godown));
   if (!godownId) return fieldErr("godown", "Godown is required");
-  const billing = await partyByName(text(h.billing));
+  const asked = await partyByName(text(h.billing));
+  if (!asked.ok) return asked;
+  const billing = asked.data;
   if (billing && billing.thirdParty) return fieldErr("billing", `${billing.name} ${THIRD_PARTY_NOT_BILLED}`);
   if (!billing) return fieldErr("billing", "Billing party is required");
   if (partyStatus(billing) === "Deactive") return fieldErr("billing", "This party is deactivated");
@@ -3210,12 +3279,15 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
   const all = (await orderLines({ orderNos: [one.o.orderNo] })).filter((l) => l.o.status !== "Cancel");
   if (!all.length) return null;
   const first = all[0];
+  const shared = await sharedPartyLabels();
+  const billingKey = shared.get(first.billing.id) ?? first.billing.name;
+  const deliveryKey = shared.get(first.delivery.id) ?? first.delivery.name;
   const base = await orderForm(ctx, {
     orderNo: first.o.orderNo,
     date: first.o.orderDate,
     godown: first.godown,
-    billing: first.billing.name,
-    delivery: first.delivery.name,
+    billing: billingKey,
+    delivery: deliveryKey,
     transporter: first.o.transporter ?? "",
     source: first.o.orderSource ?? "",
   }, all.map((l) => l.sku.id));
@@ -3223,6 +3295,7 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
   const seeAmounts = ctx.powers.has("viewSalesAmounts");
   return withFills({
     ...base,
+    confirmParty: PARTY_FIELDS,
     id: "editOrder",
     recordId: id,
     title: `Edit order ${first.o.orderNo} · ${first.billing.name}`,
@@ -3231,8 +3304,8 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
     init: {
       ...base.init,
       dispatchOn: first.o.dispatchOn ?? "",
-      billing: first.billing.name,
-      delivery: first.delivery.id !== first.billing.id ? first.delivery.name : "",
+      billing: billingKey,
+      delivery: first.delivery.id !== first.billing.id ? deliveryKey : "",
       transporter: isMahekVehicle(first.o.transporter) ? "" : (first.o.transporter ?? ""),
       deliveredBy: deliveredByInit(first.o.transporter, first.delivery),
     },
@@ -3275,7 +3348,9 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
   if (locked) return err(`${locked}.`, "rule_violation");
   if (!ls.length) return err("An order keeps at least one line. To drop the whole order, cancel it.", "rule_violation");
   const head = all[0];
-  const billing = await partyByName(text(h.billing) ?? head.billing.name);
+  const asked = text(h.billing) ? await partyByName(text(h.billing)) : { ok: true as const, data: head.billing };
+  if (!asked.ok) return asked;
+  const billing = asked.data;
   if (!billing) return fieldErr("billing", "Pick a billing party from the list");
   if (billing.id !== head.billing.id && partyStatus(billing) === "Deactive") return fieldErr("billing", "This party is deactivated");
   if (billing.id !== head.billing.id && billing.thirdParty) return fieldErr("billing", `${billing.name} ${THIRD_PARTY_NOT_BILLED}`);
@@ -4025,12 +4100,7 @@ const orderDetails: ScreenModule = {
             { id: "gst", l: "Change GST", why: d.verification === "Verified" ? "The line has been dispatch-verified" : "", prompt: { title: "GST", submit: "Save", fields: [{ k: "gst", l: "GST", t: "select", req: true, opts: ["18%", "0%"] }], init: { gst: d.gstBp ? "18%" : "0%" } } },
             /* The same two the Orders tabs carry, so a bill found here is undone or corrected here (`lineHandlers`). Both refuse once the order has left. */
             { id: "unbill", l: "Undo billing", why: d.verification === "Verified" ? "It has been dispatch-verified" : "", impact: { kind: "erp-order-unbill", id: l.o.id } },
-            {
-              id: "changeInvoice",
-              l: "Change invoice",
-              why: d.verification === "Verified" ? "It has been dispatch-verified" : "",
-              prompt: invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, "An approved invoice goes back to the checker.", { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() }),
-            },
+            changeInvoiceAction(ctx, l, d.verification === "Verified"),
             { id: "select", l: "Show the whole order", href: erpLink("orderDetails", { f: (byNo.get(l.o.orderNo) ?? []).join(","), fl: `Order ${l.o.orderNo}` }) },
             { id: "view", l: "Open the order", href: erpLink("orders", { open: l.o.id }) },
             { id: "scan", l: gate ? "Scan its boxes" : "Dispatch desk", primary: !!gate, href: erpDispatchHref(l.o.orderNo) },

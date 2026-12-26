@@ -9,7 +9,7 @@ import { insetClass } from "../look";
  * A material return's flow, in its record — vendor side:
  *   Purchase return → Approval → Debit note → Return outward → Confirmed
  * and customer side:
- *   Customer return → Return inward → Quarantine → Credit note → QC → Closed
+ *   Customer return → Return inward → Quarantine → QC → Credit note → Closed
  * The step and any stop (rejected, cancelled) are the server's answer.
  * ------------------------------------------------------------------------- */
 

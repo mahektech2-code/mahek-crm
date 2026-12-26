@@ -265,7 +265,7 @@ function showsFor(view: ViewKey, r: MarginRules): [string, string, (x: Row) => b
   const nocost: [string, string, (x: Row) => boolean] = ["nocost", "Has lines with no lot cost", (x) => x.t.noCost > 0];
   if (["sku", "formulation", "salesmen", "city", "district", "state"].includes(view)) return [all, under, fell, nocost];
   if (view === "customers" || view === "top") return [all, under, fell, ["focus", "Focus list", (x) => !!x.focus], ["down", "Sales down", (x) => !!x.prev && x.t.sales < x.prev.sales]];
-  if (view === "lots") return [all, ["none", "No lot allocated", (x) => x.t.noCost > 0], under];
+  if (view === "lots") return [all, ["none", "No lot cost", (x) => x.t.noCost > 0], under];
   if (["lines", "discounts", "extras", "credit"].includes(view)) return [all, ["under", `Under ${r.floorPercent}%`, (x) => !!x.line && underFloor(x.line, r)], ["nocost", "No lot cost", (x) => x.t.noCost > 0], ["sheet", "Costed from the sheet", (x) => x.t.sheetCosted > 0]];
   if (view.startsWith("cmp-")) return [all, ["down", "Margin down", (x) => !!x.bridge && x.bridge.margin < x.bridge.prevMargin], ["up", "Margin up", (x) => !!x.bridge && x.bridge.margin > x.bridge.prevMargin]];
   return [all];
@@ -347,7 +347,7 @@ function lineCols(r: MarginRules): Col[] {
     { k: "amount", l: "Amount", right: true, get: (x) => L(x).amountPaise, csv: (x) => String(Math.round(L(x).amountPaise / 100)), cell: (x) => <Mono bold>{rs(L(x).amountPaise)}</Mono> },
     {
       k: "lot", l: "Lot · cost", get: (x) => L(x).lotCostPaise, csv: (x) => `${L(x).costSource === "sheet" ? "order sheet" : L(x).lots.join(" ")} ${L(x).lotCostPaise == null ? "" : Math.round(L(x).lotCostPaise! / 100)}`,
-      cell: (x) => (L(x).lotCostPaise == null ? <Tag tone="warn">NOT ALLOCATED</Tag> : L(x).costSource === "sheet" ? <><Tag tone="info">ORDER SHEET</Tag><Sub>{rs(L(x).lotCostPaise)}</Sub></> : <><Mono color={C.brand}>{L(x).lots.join(", ") || "—"}</Mono><Sub>{rs(L(x).lotCostPaise)}</Sub></>),
+      cell: (x) => (L(x).lotCostPaise == null ? (L(x).lots.length ? <><Mono color={C.brand}>{L(x).lots.join(", ")}</Mono><Sub><Tag tone="warn">RATE MISSING</Tag></Sub></> : <Tag tone="warn">NOT ALLOCATED</Tag>) : L(x).costSource === "sheet" ? <><Tag tone="info">ORDER SHEET</Tag><Sub>{rs(L(x).lotCostPaise)}</Sub></> : <><Mono color={C.brand}>{L(x).lots.join(", ") || "—"}</Mono><Sub>{rs(L(x).lotCostPaise)}</Sub></>),
     },
     { k: "extra", l: "Extra exp.", right: true, get: (x) => L(x).extraPaise, csv: (x) => String(Math.round(L(x).extraPaise / 100)), cell: (x) => <Mono>{L(x).extraPaise ? rs(L(x).extraPaise) : "—"}</Mono> },
     { k: "discount", l: "Discount", right: true, get: (x) => L(x).discountPaise, csv: (x) => String(Math.round(L(x).discountPaise / 100)), cell: (x) => <Mono>{L(x).discountPaise ? rs(L(x).discountPaise) : "—"}</Mono> },

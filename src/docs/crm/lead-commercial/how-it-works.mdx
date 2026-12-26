@@ -20,7 +20,8 @@ flowchart TD
   P -- "Declined" --> N
   FO --> D["Delivery (from the ledger)"]
   D --> PY["Payment (accounts confirmed the money)"]
-  PY --> SO["2nd order — the account becomes a CUSTOMER"]
+  PY --> SO["2nd order"]
+  FO -- "Invoiced, and verified" --> CU["The account becomes a CUSTOMER"]
 `} />
 
 ## Negotiation
@@ -61,8 +62,8 @@ The manager confirmed a value and a reference on the phone; nobody picked a prod
 
 ## When the lead becomes a customer
 
-<Rule title="On its second counting order">
-A first order from a shop that has just finished a trial is the tail of the trial. The **second** approved order makes the account a customer — on every path: a call logged in the CRM, accounts approving an order, a handset order, or a gated stage move to *2nd order*. The person who owned the lead becomes its sales account manager. A distributor is the exception: there is no trial order in an appointment, so it is invoiced from **Distributor approval**.
+<Rule title="On its first invoiced order">
+An order counts once it has a **bill**. The first invoiced order makes the account a customer, once the Sales Manager has verified it, whichever door the order came through. Cancelled, declined, duplicate and fully returned orders do not count. The person who owned the lead becomes its sales account manager. A distributor converts on its **second** invoiced order, and a shop marked third-party never converts on an order.
 </Rule>
 
 Delivery and payment are **read from the ledger, never written here**. Order status comes from the order sheet and from accounts' approval; a second status ladder would be overwritten by the sheet every half hour or fight it. *Payment* needs money accounts have confirmed in the bank, not money somebody reported.
@@ -131,4 +132,3 @@ A distributor's own salesman has no MahekOne login and never will. He is recorde
 
 - **The Negotiation desk's banner is out of date.** It reads *"No order may be taken below this rung … handleOrder refuses one against a lead below negotiation"* (`components/leads/commercial/negotiation-screen.tsx`). The handset's order handler no longer refuses; it converts (`actions/mbos.ts`, the order handler's "AN ORDER ON A LEAD CONVERTS IT" block). AGENTS.md's "NO COMMERCIAL COMMITMENT BEFORE NEGOTIATION" section is likewise stale.
 - **Management always reviews.** AGENTS.md says step 1 is *forced* by exclusivity or a threshold; the code creates step 1 for every appointment and records `standard` when no threshold is crossed (`engines/lead-gates.ts` `managementRouteReason`).
-- **AGENTS.md says `kind` flips at the first order**; the code converts on the second (`lead-conversion-service.ts`).

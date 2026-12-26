@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { scrapLeft, scrapStock } from "@/lib/erp/drums";
 import {
-  CHEMICAL_SCRAP,
+  CHEMICAL_SCRAP, PACKING_SCRAP,
   customerReturnLabel,
   debitNoteLabel,
   dispositionLabel,
@@ -231,15 +231,30 @@ export const qcDecisionImpact: ImpactSource = {
     const items: ImpactItem[] = [];
 
     if (d.kind === "reuse") {
+      /* What this inspection actually put in the ledgers: sound units, those made good, and loose cans. */
+      const [p] = await db.execute<{ boxes: number; cans: number; loose: number }>(sql`
+        select coalesce((select sum(boxes) from erp_pack_entries where source_type = 'return' and source_id in (${d.id}, ${`${d.id}:held`})), 0)::float8 as boxes,
+               coalesce((select sum(quantity) from erp_fg_entries where source_type = 'return' and source_id in (${d.id}, ${`${d.id}:held`})), 0)::float8 as cans,
+               coalesce((select sum(quantity) from erp_fg_entries where source_type = 'return' and source_id = ${`${d.id}:loose`}), 0)::float8 as loose`);
+      const posted = r.lotFrom === "pack" ? Number(p.boxes) : Number(p.cans);
       const have = x?.godownId ? (r.lotFrom === "pack" ? await packLotStock(r.lot, x.godownId) : r.fgId ? await fgLotStock(r.fgId, r.lot, x.godownId) : 0) : 0;
-      if (have + 1e-9 < n) blockers.push(`Only ${nf(have)} ${r.lotFrom === "pack" ? "boxes" : "cans"} of ${r.lot} are left at that godown — the rest has been used, so it cannot come back into quarantine.`);
+      if (have + 1e-9 < posted) blockers.push(`Only ${nf(have)} ${r.lotFrom === "pack" ? "boxes" : "cans"} of ${r.lot} are left at that godown — the rest has been used, so it cannot come back into quarantine.`);
       items.push({
         app: "ERP",
         label: `${r.lotFrom === "pack" ? "boxes" : "cans"} leave ${r.lotFrom === "pack" ? "packing" : "FG"} lot ${r.lot}${d.godown ? ` at ${d.godown}` : ""} — the stock entry this decision made goes with it`,
         effect: "deleted",
-        count: qty(n),
+        count: qty(posted),
       });
-      items.push({ app: "ERP", label: `labelled ${r.lotFrom === "pack" ? "boxes" : "cans"} go from saleable back to quarantine`, effect: "changed", count: await unitsMoving(r.orderId, r.lotFrom, r.lot, "available", n) });
+      items.push({ app: "ERP", label: "loose cans kept from boxes awaiting replacement leave FG stock", effect: "deleted", count: qty(Number(p.loose)) });
+      items.push({ app: "ERP", label: `labelled ${r.lotFrom === "pack" ? "boxes" : "cans"} go from saleable back to quarantine`, effect: "changed", count: await unitsMoving(r.orderId, r.lotFrom, r.lot, "available", posted) });
+      const [rep] = await db.execute<{ n: number }>(sql`select count(*)::int as n from erp_return_replacements where disposition_id = ${d.id} and status <> 'reversed'`);
+      items.push({ app: "ERP", label: `replacement ${Number(rep.n) === 1 ? "line" : "lines"} cancelled — boxes, cans and thinner taken for them come back to stock`, effect: "changed", count: Number(rep.n) });
+      const [sc] = await db.execute<{ kg: number; pcs: number }>(sql`
+        select coalesce(sum(e.quantity) filter (where e.unit = 'Kg'), 0)::float8 as kg, coalesce(sum(e.quantity) filter (where e.unit = 'Pcs'), 0)::float8 as pcs
+          from erp_scrap_entries e join erp_return_dispositions dd on e.id in (dd.scrap_entry_id, dd.packing_scrap_entry_id)
+         where dd.id = ${d.id} and e.status = 'active'`);
+      items.push({ app: "ERP", label: `kg of ${CHEMICAL_SCRAP} leave scrap stock — its scrap entry is cancelled`, effect: "changed", count: qty(Number(sc.kg)) });
+      items.push({ app: "ERP", label: `${Number(sc.pcs) === 1 ? "piece" : "pieces"} of ${PACKING_SCRAP} leave scrap stock — its scrap entry is cancelled`, effect: "changed", count: qty(Number(sc.pcs)) });
     } else {
       if (d.kind === "scrap" && x?.scrapEntryId) {
         const [e] = await db.execute<{ godownId: string; kg: number; status: string }>(sql`

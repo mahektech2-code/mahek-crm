@@ -90,6 +90,54 @@ export const dispositionByLabel = (label: string): Disposition | null => DISPOSI
 
 /** The scrap category the scrap module keeps returned chemical under. */
 export const CHEMICAL_SCRAP = "Chemical Scrap";
+/** Torn boxes and damaged empty cans, counted in pieces. */
+export const PACKING_SCRAP = "Packing scrap";
+
+export const DAMAGE_REASONS = ["Damaged in transport", "Leakage", "Handling at the customer", "Packing defect", "Contaminated", "Other"] as const;
+export const DAMAGE_FAULTS = ["Transporter", "Customer", "Our packing"] as const;
+
+/* ------------------------------------------------------------- inspection */
+
+export type InspectionPlan = {
+  /** Cans' worth of thinner to be replaced. */
+  thinnerCans: number;
+  /** Units (boxes on a boxed line, cans otherwise) that need something replaced before they can be sold. */
+  affected: number;
+  /** Units with nothing wrong: back into stock as they are. */
+  good: number;
+  /** Refilled or re-canned: QC passes it before it can be sold. A new box alone needs none. */
+  needsQc: boolean;
+  /** On a boxed line, the sound cans of the affected boxes: sold loose while a replacement is awaited. */
+  looseCans: number;
+};
+
+/**
+ * What an inspection of `qty` units found, as stock. Damaged cans and spoiled
+ * thinner are counted apart — a can can be either or both — so the affected
+ * units take them as separate cans, which holds back more rather than less.
+ */
+export function inspectionPlan(p: { qty: number; lotFrom: "fg" | "pack"; cansPerBox: number; millilitres: number; tornBoxes: number; damagedCans: number; spoiledLitres: number }): InspectionPlan | { field: string; refusal: string } {
+  const per = p.lotFrom === "pack" ? Math.max(1, p.cansPerBox) : 1;
+  const cans = p.qty * per;
+  if (!Number.isInteger(p.tornBoxes) || p.tornBoxes < 0) return { field: "tornBoxes", refusal: "Enter the torn boxes as a whole number." };
+  if (p.tornBoxes > 0 && p.lotFrom !== "pack") return { field: "tornBoxes", refusal: "This return came back as cans, so there is no box to replace." };
+  if (p.tornBoxes > p.qty) return { field: "tornBoxes", refusal: `Only ${p.qty} boxes are being inspected.` };
+  if (!Number.isInteger(p.damagedCans) || p.damagedCans < 0) return { field: "damagedCans", refusal: "Enter the damaged cans as a whole number." };
+  if (p.damagedCans > cans) return { field: "damagedCans", refusal: `Only ${cans} cans are being inspected.` };
+  if (!(p.spoiledLitres >= 0)) return { field: "spoiledLitres", refusal: "Enter the spoiled thinner in litres, or 0." };
+  const litres = r3((cans * p.millilitres) / 1000);
+  if (p.spoiledLitres > litres + 1e-9) return { field: "spoiledLitres", refusal: `What is being inspected holds only ${litres} L.` };
+  if (p.spoiledLitres > 0 && !(p.millilitres > 0)) return { field: "spoiledLitres", refusal: "This product states no can size." };
+  const thinnerCans = p.spoiledLitres > 0 ? Math.ceil((p.spoiledLitres * 1000) / p.millilitres - 1e-9) : 0;
+  const affected = p.lotFrom === "pack" ? Math.min(p.qty, Math.max(p.tornBoxes, Math.ceil(p.damagedCans / per) + Math.ceil(thinnerCans / per))) : Math.min(p.qty, p.damagedCans + thinnerCans);
+  return {
+    thinnerCans,
+    affected,
+    good: p.qty - affected,
+    needsQc: p.damagedCans > 0 || thinnerCans > 0,
+    looseCans: p.lotFrom === "pack" ? affected * per - Math.min(affected * per, p.damagedCans + thinnerCans) : 0,
+  };
+}
 
 /* ------------------------------------------------------------------ money */
 
@@ -295,6 +343,21 @@ export function reworkFigures(inputLitres: number, outputLitres: number): Rework
 
 /** The SFG lot code a rework's recovered liquid is posted under: its own, so QC decides it like any batch. */
 export const reworkLotCode = (reworkNo: number) => `RW${reworkNo}`;
+
+/* -------------------------------------------------------------- transport */
+
+/**
+ * Where a return's transport goes, by what QC did with what arrived: into the
+ * product cost of what is reused or reworked, a loss on what is scrapped or
+ * wasted, and nowhere yet for what is still waiting. Spread by quantity.
+ */
+export function transportSplit(transportPaise: number, received: number | null, decided: { kind: string; qty: number; status: string }[]): { productPaise: number; lossPaise: number; waitingPaise: number } {
+  const live = decided.filter((d) => d.status !== "reversed");
+  const of = (kinds: string[]) => (received && received > 0 ? Math.round((transportPaise * live.filter((d) => kinds.includes(d.kind)).reduce((a, d) => a + d.qty, 0)) / received) : 0);
+  const productPaise = of(["reuse", "rework"]);
+  const lossPaise = of(["scrap", "waste"]);
+  return { productPaise, lossPaise, waitingPaise: Math.max(0, transportPaise - productPaise - lossPaise) };
+}
 
 /* ------------------------------------------------------------------ labels */
 

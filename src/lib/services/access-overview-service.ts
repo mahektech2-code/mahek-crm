@@ -80,8 +80,8 @@ async function waitingWork(): Promise<Waiting> {
       "TOs and orders waiting for the Production Head",
     ],
     "erp.returnQc": [
-      sql`select count(*)::int as n from erp_customer_returns r where r.status = 'open' and r.received_qty is not null and r.received_qty > coalesce((
-            select sum(d.quantity) from erp_return_dispositions d where d.customer_return_id = r.id and d.status = 'active'), 0)`,
+      sql`select count(*)::int as n from erp_customer_returns r where r.status = 'open' and r.received_qty is not null and (r.received_qty > coalesce((
+            select sum(d.quantity) from erp_return_dispositions d where d.customer_return_id = r.id and d.status = 'active'), 0) or exists (select 1 from erp_return_dispositions h where h.customer_return_id = r.id and h.status = 'active' and (h.needs_qc and h.held_qty > 0 and h.qc_passed_at is null or exists (select 1 from erp_return_replacements p where p.disposition_id = h.id and p.status = 'pending'))))`,
       "customer returns waiting for QC",
     ],
     "erp.returnApprove": [sql`select count(*)::int as n from erp_purchase_returns where status = 'pending'`, "supplier returns to approve"],

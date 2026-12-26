@@ -37,6 +37,7 @@ import {
 } from "@/lib/services/attachment-service";
 import {
   canFor,
+  isPlatformAdmin,
   requireCapability,
   resolveScope,
   assertCustomerInScope,
@@ -126,6 +127,7 @@ import type { ImpactConfirmation } from "@/lib/impact/types";
 import { initialsOf, parseRupees as parseRupeesStrict } from "@/lib/format";
 import { notifyEvent } from "../notify-event";
 import { customerRequestRecipients } from "@/lib/services/notification-recipients";
+import { approvalRefusal, approverIds } from "@/lib/services/status-approval";
 import { gstinChangeClear, reviewVoidPatch } from "../lead-review-void";
 import { leadRow } from "../services/lead-service";
 import { isReviewer, recordReviewVoid } from "../services/lead-qualification-flow-service";
@@ -1008,7 +1010,12 @@ export async function updateCustomer(
     put("freightTerm", d.freightTerm === undefined ? undefined : d.freightTerm || null);
     put("deliveryType", blank(d.deliveryType));
     put("deliveredBy", d.deliveredBy === undefined ? undefined : d.deliveredBy || null);
+    /* Do not contact is decided through its own request, never edited in. */
+    if (d.doNotContact !== undefined && !(await isPlatformAdmin(ctx.user))) {
+      return err("Do not contact is decided by a manager's approval or an admin, not edited here.", "not_permitted");
+    }
     put("doNotContact", d.doNotContact);
+    if (d.doNotContact !== undefined) put("dncRequested", false);
     put("companyName", blank(d.companyName));
     const whatsappDestAfter = d.whatsappDest ?? existing.whatsappDest;
     const groupAfter = d.whatsappGroupName !== undefined ? d.whatsappGroupName || null : existing.whatsappGroupName;
@@ -1275,7 +1282,9 @@ export async function requestDeactivation(
         deactivationRequestedById: ctx.user.id,
         deactivationRequestedAt: new Date(),
       })
-      .where(inArray(customers.id, customerIds));
+      /* A pending request keeps its asker: a second ask must not move whose
+         manager decides it. */
+      .where(and(inArray(customers.id, customerIds), eq(customers.deactivationRequested, false)));
 
     const request = {
       title: "Deactivation requested",
@@ -1284,18 +1293,17 @@ export async function requestDeactivation(
       // asked for. It was the Inactive Watch until that screen went — and a
       // bell landing on a route that no longer exists is worse than one with
       // no href at all.
-      href: "/crm/customers",
+      href: "/crm/status-requests",
     };
-    const asked = (what: string) => `${ctx.user.name} asked to deactivate ${what}: ${reason.trim()}`;
-    // Each customer's own sales manager, told about their own customers.
+    const count = `${customerIds.length} customer${customerIds.length === 1 ? "" : "s"}`;
     await notifyEvent("customers.deactivation.requested", {
-      message: { ...request, body: asked(`${customerIds.length} customer${customerIds.length === 1 ? "" : "s"}`) },
-      to: { managers: await customerRequestRecipients(customerIds, (what) => ({ ...request, body: asked(what) })) },
+      message: { ...request, body: `${ctx.user.name} asked to deactivate ${count}: ${reason.trim()}` },
+      to: { managers: await approverIds(ctx.user.id) },
       actorId: ctx.user.id,
     });
 
     refreshAll();
-    return okVoid("Deactivation requested - a manager decides");
+    return okVoid("Deactivation requested - your manager or an admin decides");
   } catch (e) {
     return fromThrown(e);
   }
@@ -1327,6 +1335,14 @@ export async function decideDeactivation(
         "validation",
       );
     }
+    /* Only the requester's manager or an admin decides, and nobody closes an
+       account on their own say-so - an admin alone may without a request. */
+    const notYours = existing.deactivationRequested
+      ? await approvalRefusal(ctx.user, existing.deactivationRequestedById)
+      : (await isPlatformAdmin(ctx.user))
+        ? null
+        : "Raise a deactivation request first - your manager or an admin decides it.";
+    if (notYours) return err(notYours, "not_permitted");
     /* Approving is the half that moves other screens — the Call Log, Monthly
        targets, the ERP's order form, the phones — so it is confirmed against
        the picture the manager read. Rejecting a request changes nothing. */
@@ -1379,6 +1395,39 @@ export async function decideDeactivation(
     await recomputeInactivity(customerId);
     refreshAll();
     return okVoid(approve ? "Customer deactivated" : "Request rejected");
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** Approve or turn down a "never call again" a telecaller recorded on a call. */
+export async function decideDoNotContact(customerId: string, approve: boolean): Promise<Result> {
+  try {
+    const ctx = await requireCapability("customer.deactivate");
+    const [existing] = await db.select().from(customers).where(eq(customers.id, customerId));
+    if (!existing) return err("That customer no longer exists.", "not_found");
+    if (!existing.dncRequested) return err("There is no do-not-contact request waiting.", "conflict");
+    const notYours = await approvalRefusal(ctx.user, existing.dncRequestedById);
+    if (notYours) return err(notYours, "not_permitted");
+
+    await db
+      .update(customers)
+      .set({ doNotContact: approve, dncRequested: false, updatedAt: new Date(), updatedById: ctx.user.id })
+      .where(eq(customers.id, customerId));
+    await db.insert(auditLog).values({
+      id: id("aud"),
+      actorId: ctx.user.id,
+      actorRole: ctx.authorisedBy,
+      actorApp: ctx.authorisedIn,
+      action: approve ? "customer.do_not_contact_approved" : "customer.do_not_contact_rejected",
+      entityType: "customer",
+      entityId: customerId,
+      beforeState: { doNotContact: existing.doNotContact, requestedById: existing.dncRequestedById } as never,
+      afterState: { doNotContact: approve } as never,
+    });
+
+    refreshAll();
+    return okVoid(approve ? "Marked do not contact" : "Rejected - the customer is back on the calling list");
   } catch (e) {
     return fromThrown(e);
   }
