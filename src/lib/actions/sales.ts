@@ -787,6 +787,26 @@ export async function decideExpense(input: {
   }
 }
 
+/**
+ * Approve several ticked expenses at what was logged — the Review dialog's
+ * Approve, once per row. Each goes through `decideExpense`, so the gate, the
+ * scope, the audit and the message are the ordinary ones. A row that cannot be
+ * approved does not stop the rest; the answer says how many were not.
+ */
+export async function approveExpenses(input: { expenseIds: string[] }): Promise<Result> {
+  let done = 0;
+  const failed: string[] = [];
+  for (const expenseId of [...new Set(input.expenseIds)]) {
+    const r = await decideExpense({ expenseId, decision: "approved" });
+    if (r.ok) done += 1;
+    else failed.push(r.error ?? "That did not save.");
+  }
+  if (failed.length) {
+    return err(`${done} approved, ${failed.length} not: ${failed[0]}`, "conflict");
+  }
+  return okVoid(`${done} approved.`);
+}
+
 /* ═══════════════════════════════════════ an expense entered by the office */
 
 /** The kinds a salesman logs, and the older category column each one fills. */

@@ -13,6 +13,7 @@ import { DecideExpense } from "./decide-expense";
 import { EnteredExpenseActions } from "./entered-expense-actions";
 import { requireUser } from "@/lib/auth";
 import { ExpenseTabs } from "./tabs";
+import { SelectableExpenses, SelectAllBox, SelectBox } from "./selection";
 import { FilterRow, PeriodPicker } from "./filters";
 import { hrefWith, keepString, queryOf } from "./query";
 import {
@@ -336,10 +337,27 @@ export default async function Page({
           }
         />
       ) : (
+        <SelectableExpenses
+          key={`${show} ${keep}`}
+          canDecide={canDecide}
+          rows={sorted.map((r) => ({
+            id: r.id,
+            who: r.userName,
+            day: r.day,
+            what: expenseKindLabel(r.kind, r.allowance),
+            claimedPaise: r.claimedPaise,
+            status: STATE_WORDS[r.state],
+            pending: r.state === "pending",
+            overPolicy: !r.allowance && r.excessPaise > 0,
+          }))}
+        >
         <Table
-          minWidth={1080}
+          minWidth={1128}
           head={
             <>
+              <HeadCell width={48}>
+                <SelectAllBox />
+              </HeadCell>
               {head("name", "Salesman", 180)}
               {head("day", "Day", 110)}
               <HeadCell width={300}>What</HeadCell>
@@ -351,6 +369,12 @@ export default async function Page({
         >
           {sorted.map((r, i) => (
             <Row key={r.id} striped={i % 2 === 1}>
+              <Cell>
+                <SelectBox
+                  id={r.id}
+                  label={`Select ${r.userName}, ${expenseKindLabel(r.kind, r.allowance)}, ${shortDate(r.day)}`}
+                />
+              </Cell>
               <Cell truncate={180}>
                 <EntityLink
                   href={`/sales/expenses/ledger/${r.userId}${ledgerQuery}`}
@@ -440,10 +464,19 @@ export default async function Page({
             </Row>
           ))}
         </Table>
+        </SelectableExpenses>
       )}
     </div>
   );
 }
+
+const STATE_WORDS: Record<ExpenseLineRow["state"], string> = {
+  allowance: "Automatic",
+  pending: "To approve",
+  approved: "Approved",
+  partially_approved: "Part approved",
+  rejected: "Refused",
+};
 
 /** What a decided line pays: the amount allowed, the whole of it, or nothing. */
 function paidOn(r: ExpenseLineRow): number {
