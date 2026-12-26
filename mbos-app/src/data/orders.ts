@@ -1,4 +1,5 @@
 import { all, getKv, newId, one, run, tx } from '../db';
+import { closeFollowUps } from './tasks';
 import { enqueue } from '../sync/queue';
 import { whereNow } from '../native/where';
 import { insertAndQueue, insertLocal, stamp, updateAndQueue } from './write';
@@ -323,7 +324,7 @@ export async function saveOrder(args: {
    * carries it for Accounts. Absent offline, where the office checks at sync.
    */
   duplicate?: { decision: 'different'; ofId: string; reason: string } | null;
-}): Promise<{ orderId: string; needsApproval: boolean }> {
+}): Promise<{ orderId: string; needsApproval: boolean; closedFollowUps: number }> {
   const base = await stamp('order');
   const needsApproval = args.assessment.decision === 'needs_approval';
   const deliveryId =
@@ -462,7 +463,8 @@ export async function saveOrder(args: {
     });
   });
 
-  return { orderId: base.id, needsApproval };
+  const closedFollowUps = await closeFollowUps('order', args.customerId, base.clientCreatedAt);
+  return { orderId: base.id, needsApproval, closedFollowUps };
 }
 
 /**

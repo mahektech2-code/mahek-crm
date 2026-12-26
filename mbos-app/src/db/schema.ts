@@ -2351,6 +2351,25 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE customers ADD COLUMN reorderDueOn TEXT;`,
     `ALTER TABLE customers ADD COLUMN reorderState TEXT;`,
   ],
+
+  /* To-dos. `todos` is what he writes for himself and nobody else sees;
+     `tasks.completedAt` is when a task was closed on this phone, for the
+     "Done today" list. It is local and never sent. */
+  [
+    `ALTER TABLE tasks ADD COLUMN completedAt INTEGER;`,
+    `CREATE TABLE IF NOT EXISTS todos (
+       id TEXT PRIMARY KEY,
+       title TEXT NOT NULL,
+       dueDate TEXT,
+       status TEXT NOT NULL DEFAULT 'open',
+       completedAt INTEGER,
+       clientCreatedAt INTEGER NOT NULL,
+       serverCreatedAt INTEGER,
+       deviceId TEXT NOT NULL,
+       syncState TEXT NOT NULL DEFAULT 'queued',
+       syncMessage TEXT
+     );`,
+  ],
 ];
 
 /**
@@ -2383,6 +2402,8 @@ export const OWNED_TABLES = [
      they do, and both land here under one id — so it is owned in the same
      sense `leads` is, and a pull writes it only under `syncState = 'synced'`. */
   'lead_validations',
+  /* His own reminders. */
+  'todos',
   /* The day and its legs are his work, not the office's — a pull must never
      delete a leg he recorded in a market and has not sent yet. */
   'expense_days', 'travel_legs',

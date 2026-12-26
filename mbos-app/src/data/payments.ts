@@ -5,7 +5,7 @@ import { insertLocal, stamp } from './write';
 import { getConfig } from './config';
 import { notify } from './notifications';
 import { cashPosition, collectionMode } from '../engines/cash';
-import { createTask } from './tasks';
+import { closeFollowUps, createTask } from './tasks';
 import { todayIst } from '../lib/format';
 
 /**
@@ -61,7 +61,7 @@ export async function collectPayment(args: {
   chequePhotoId?: string | null;
   isAdvance?: boolean;
   billRefs?: string[];
-}): Promise<{ paymentId: string; receiptRef: string }> {
+}): Promise<{ paymentId: string; receiptRef: string; closedFollowUps: number }> {
   const base = await stamp('payment');
 
   /* A receipt the customer can be shown before he lets go of the cash. The
@@ -154,7 +154,8 @@ export async function collectPayment(args: {
     });
   }
 
-  return { paymentId: base.id, receiptRef };
+  const closedFollowUps = await closeFollowUps('payment', args.customerId, base.clientCreatedAt);
+  return { paymentId: base.id, receiptRef, closedFollowUps };
 }
 
 /* ------------------------------------------------------------ cash in hand */
@@ -302,6 +303,7 @@ export async function markBounced(paymentId: string, reason?: string): Promise<v
     title:
       `Call ${name}. The cheque bounced` +
       (reason?.trim() ? ` (${reason.trim()})` : ''),
+    sourceType: 'cheque_bounced',
     customerId: payment.customerId,
     priority: 'High',
     dueDate: todayIst(),

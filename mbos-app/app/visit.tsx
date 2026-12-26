@@ -31,6 +31,7 @@ import {
 import { suspectFor, visitCapThresholds } from '../src/data/leads';
 import { visitCapLabel, visitCapState, type VisitCapThresholds } from '../src/engines/leads';
 import { restoreVisitDraft, useCustomer, useStore, type VisitForm, type VisitLinked } from '../src/state/store';
+import { closedMessage } from '../src/engines/todo-split';
 import { useBoot } from '../src/state/boot';
 import { hhmm, isoDate, pretty, distanceLabel } from '../src/lib/format';
 import { cleanDecimal, cleanWhole, parseDecimal, parseWhole, wholeOnly } from '../src/lib/decimal-input';
@@ -1176,8 +1177,9 @@ export default function Visit() {
     const followUpDate = noFollowUp || (quietOutcome && !nextDatePicked) ? null : nextDate || null;
     const savedAs = unverifiedReason != null || !!overrideReason;
     let visitId: string;
+    let closedFollowUps: number;
     try {
-      visitId = await saveVisit({
+      ({ visitId, closedFollowUps } = await saveVisit({
         id: ours?.visitId ?? null,
         customerId: shopId,
         customerName: shopLabel ?? 'this shop',
@@ -1266,7 +1268,7 @@ export default function Visit() {
         pinShopAt:
           c && c.gpsLat == null && !overrideReason && ours?.checkInFix ? ours.checkInFix : null,
         leftShopDispute: ours?.leftShopDispute ?? null,
-      });
+      }));
     } catch {
       savingRef.current = false;
       setSaving(false);
@@ -1284,6 +1286,10 @@ export default function Visit() {
      * "Nothing has been lost — try again" — a sentence that is false in exactly
      * that case, and an instruction that writes the visit a second time.
      */
+
+    /* Said before the leg below, whose warning matters more if it fires. */
+    const closed = closedMessage(closedFollowUps);
+    if (closed) notify(closed);
 
     /* Spent, whether or not it was used — a reason typed for one shop must
        not attach itself to the next unrelated visit hours later. */

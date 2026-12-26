@@ -149,6 +149,7 @@ export const DASH_CARDS: { l: string; tone?: 'danger' | 'amber'; route?: string 
   { l: 'Outstanding', tone: 'danger', route: 'accounts' },
   { l: 'Cash in hand', tone: 'amber', route: 'collections' },
   { l: 'Tasks', tone: 'amber', route: 'tasks' },
+  { l: 'To-dos', tone: 'amber', route: 'todos' },
   /* Opens the shops whose follow-up is due or missed — the same rule the
      figure counts, so the number can be traced to its rows. */
   { l: 'Follow-ups', route: 'customers?filter=followUp' },

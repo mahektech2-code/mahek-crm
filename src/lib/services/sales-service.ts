@@ -1192,6 +1192,10 @@ export type TaskRow = {
   overdueDays: number;
   /** The assignment it is one row of, where the office set it with a form. */
   campaignId: string | null;
+  /** Set where the salesman moved it: the day he moved it to, and why. */
+  snoozedTo: string | null;
+  snoozeReason: string | null;
+  originalDueDate: string | null;
 };
 
 /**
@@ -1215,7 +1219,9 @@ export async function tasksList(day: string): Promise<TaskRow[]> {
            b.name as "raisedBy",
            t.server_created_at as "createdAt",
            greatest(0, ${day}::date - t.due_date)::int as "overdueDays",
-           t.campaign_id as "campaignId"
+           t.campaign_id as "campaignId",
+           t.snoozed_to::text as "snoozedTo", t.snooze_reason as "snoozeReason",
+           t.original_due_date::text as "originalDueDate"
       from mbos_tasks t
       join users u on u.id = t.assigned_to_user_id
       join app_access a on a.user_id = u.id and a.app = 'field'

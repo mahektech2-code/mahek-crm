@@ -25,7 +25,7 @@ import { useStore } from '../src/state/store';
    same rows, and pushing `/crm/performance` here lands on the router's
    "Unmatched Route" page — so anything not on this list is not followed. */
 const SCREENS = new Set([
-  'home', 'customers', 'customer', 'account', 'accounts', 'journey', 'pick', 'tasks', 'leads', 'lead',
+  'home', 'customers', 'customer', 'account', 'accounts', 'journey', 'pick', 'tasks', 'todos', 'leads', 'lead',
   'samples', 'sample', 'orders', 'collections', 'expenses', 'travel', 'leave', 'attendance', 'performance',
   'salary', 'docs', 'sync', 'rejections', 'notifications', 'nearby', 'maps', 'profile', 'policy',
   'reports', 'more', 'validate',

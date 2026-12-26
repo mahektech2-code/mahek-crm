@@ -230,6 +230,7 @@ const WIRE: { fn: string; table: string; extra?: string[]; strip?: string[] }[] 
    */
   { fn: "customerBills", table: "customer_bills", extra: ["lastSyncedAt"] },
   { fn: "journeyStops", table: "journey_stops", extra: ["lastSyncedAt"] },
+  { fn: "todosFor", table: "todos" },
   { fn: "schemeRows", table: "schemes" },
   { fn: "unreadNotifications", table: "notifications" },
   { fn: "leaveBalanceRows", table: "leave_balances", extra: ["lastSyncedAt"] },

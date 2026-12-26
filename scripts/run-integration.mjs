@@ -567,6 +567,7 @@ const files = [
   "src/lib/qualification-review-journey.test.ts",
   "src/lib/salesman-lead-routing-priority.test.ts",
   "src/lib/unlimited-calls-check-visits.test.ts",
+  "src/lib/mbos-todos.test.ts",
 ];
 
 /*
