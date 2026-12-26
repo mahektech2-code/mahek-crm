@@ -641,6 +641,7 @@ export type PullPayload = {
   timeline?: unknown[];
   journeyStops?: unknown[];
   tasks?: unknown[];
+  todos?: unknown[];
   samples?: unknown[];
   /** The office's order history, ten per customer. */
   customerOrders?: unknown[];

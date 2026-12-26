@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MovedNote } from "../moved-note";
 import { notFound } from "next/navigation";
 import { shortDate, stamp } from "@/lib/format";
 import { today } from "@/lib/recompute";
@@ -288,11 +289,7 @@ function Answers({ form, rows }: { form: TaskField[]; rows: CampaignTaskRow[] })
             <Cell>
               <StatePill t={t} />
               {t.completedAt ? <span className="block text-[12px] text-muted">{stamp(t.completedAt)}</span> : null}
-              {t.status !== "done" && t.snoozedTo ? (
-                <span className="block text-[12px] text-muted" title={t.snoozeReason ?? undefined}>
-                  {`Moved to ${shortDate(t.snoozedTo)}`}
-                </span>
-              ) : null}
+              <MovedNote t={t} />
             </Cell>
             {questions.map((f) => {
               const parts = partsOf(f);

@@ -49,6 +49,7 @@ import {
   mbosSyncReceipts,
   mbosTaskCampaigns,
   mbosTasks,
+  mbosTodos,
   mbosVisits,
   notifications,
   orders,
@@ -812,6 +813,7 @@ const DEPENDENCY_TABLES: Record<string, string> = {
   lead_validation: "mbos_lead_validations",
   internal_note: "mbos_internal_notes",
   task: "mbos_tasks",
+  todo: "mbos_todos",
   expense: "mbos_expenses",
   /* THE KEY IS THE PREFIX THE HANDSET MINTS, never the entity type. An
    * attendance day is `mbos_att_<uuid>` — `stamp('att')` in
@@ -1015,6 +1017,8 @@ async function recordActivityLocation(
 ): Promise<void> {
   const where = item.location;
   if (!where) return;
+  /* His own reminders record nowhere he stood. */
+  if (item.entityType === "todo") return;
 
   /* Checked on the server as well as on the handset. A setting that is only
      honoured by the phone is not a setting — an older build carries on doing
@@ -1093,6 +1097,8 @@ async function dispatchItem(
       return handleLead(principal, item);
     case "task":
       return handleTask(principal, item);
+    case "todo":
+      return handleTodo(principal, item);
     case "expense":
       return handleExpense(principal, item);
     case "attendance":
@@ -7765,6 +7771,7 @@ async function afterValidationVerdict(
 /* ------------------------------------------------------------------- tasks */
 
 const taskSchema = z.object({
+  sourceType: z.string().max(60).nullish(),
   title: z.string().min(1).max(200),
   description: z.string().max(4000).nullish(),
   customerId: z.string().nullish(),
@@ -7845,6 +7852,8 @@ async function handleTaskUpdate(
       assignedByUserId: mbosTasks.assignedByUserId,
       status: mbosTasks.status,
       customerId: mbosTasks.customerId,
+      dueDate: mbosTasks.dueDate,
+      originalDueDate: mbosTasks.originalDueDate,
       form: mbosTaskCampaigns.form,
     })
     .from(mbosTasks)
@@ -7942,6 +7951,10 @@ async function handleTaskUpdate(
   if (snooze) {
     if (p.snoozedTo == null && snooze.to != null) changed.snoozedTo = snooze.to;
     if (p.snoozeReason == null && snooze.reason != null) changed.snoozeReason = snooze.reason;
+    /* Set once. A second move keeps the day the office first gave. */
+    if (p.dueDate != null && existing.dueDate && p.dueDate !== existing.dueDate && !existing.originalDueDate) {
+      changed.originalDueDate = existing.dueDate;
+    }
   }
 
   if (answers) {
@@ -8020,6 +8033,10 @@ async function handleTask(principal: MbosPrincipal, item: SyncItem): Promise<Han
       status: p.status ?? "open",
       completionNote: p.completionNote ?? null,
       completionPhotoId: p.completionPhotoId ?? null,
+      /* Which follow-up the app raised itself, so it can be sorted as a to-do
+         on the phone. Only the kinds a phone raises are believed; the rest of
+         the column is the office's. */
+      sourceType: PHONE_TASK_SOURCES.includes(p.sourceType ?? "") ? p.sourceType : null,
       completedAt: done ? new Date() : null,
       snoozedTo: p.snoozedTo ?? null,
       snoozeReason: p.snoozeReason ?? null,
@@ -8044,6 +8061,55 @@ async function handleTask(principal: MbosPrincipal, item: SyncItem): Promise<Han
         updatedAt: new Date(),
         updatedById: principal.user.id,
       },
+    });
+
+  return { kind: "accepted", value: { serverId: item.entityId } };
+}
+
+const PHONE_TASK_SOURCES = ["visit_follow_up", "call_follow_up", "cheque_bounced"];
+
+/* ------------------------------------------------------------------- to-dos */
+
+const todoSchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  status: z.enum(["open", "done", "deleted"]).optional(),
+  completedAt: z.number().int().positive().nullish(),
+});
+
+/**
+ * A salesman's own reminder. Create and update carry the whole of it, so both
+ * are one upsert and an edit that somehow arrives first is not lost. It raises
+ * no task, no notification, no timeline line and no approval.
+ */
+async function handleTodo(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
+  const parsed = todoSchema.safeParse(item.payload);
+  if (!parsed.success) return validationRejection(parsed.error);
+  const p = parsed.data;
+  const values = {
+    title: p.title,
+    dueDate: p.dueDate ?? null,
+    status: p.status ?? "open",
+    completedAt: p.completedAt ? new Date(p.completedAt) : null,
+    updatedAt: new Date(),
+    updatedById: principal.user.id,
+  };
+
+  await db
+    .insert(mbosTodos)
+    .values({
+      id: item.entityId,
+      userId: principal.user.id,
+      ...values,
+      clientCreatedAt: new Date(item.clientCreatedAt),
+      createdById: principal.user.id,
+      deviceId: principal.deviceId,
+    })
+    /* Only ever his own row. */
+    .onConflictDoUpdate({
+      target: mbosTodos.id,
+      set: values,
+      setWhere: eq(mbosTodos.userId, principal.user.id),
     });
 
   return { kind: "accepted", value: { serverId: item.entityId } };

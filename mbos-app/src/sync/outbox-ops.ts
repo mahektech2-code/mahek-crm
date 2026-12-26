@@ -45,6 +45,7 @@ export const ENTITY_TABLE: Record<string, string> = {
   payment: 'payments',
   attendance: 'attendance_days',
   task: 'tasks',
+  todo: 'todos',
   lead: 'leads',
   sample: 'samples',
   complaint: 'complaints',

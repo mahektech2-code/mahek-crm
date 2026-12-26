@@ -1124,6 +1124,7 @@ export type BootstrapPayload = {
   /** Live promotions, as data. Nothing here interprets eligibility or benefit. */
   schemes: unknown[];
   tasks: unknown[];
+  todos: unknown[];
   samples: unknown[];
   leads: unknown[];
   timeline: unknown[];
@@ -1306,6 +1307,7 @@ export async function buildBootstrap(
     priceRows,
     schemeRowsForBootstrap,
     taskRows,
+    todoRows,
     sampleRows,
     leadRows,
     validationRows,
@@ -1333,6 +1335,7 @@ export async function buildBootstrap(
     priceListRows(ids),
     schemeRows(null),
     openTasks(principal.user.id),
+    todosFor(principal.user.id, null),
     openSamples(principal.user.id, ids),
     openLeads(principal.user.id, null, ids),
     /* §8 and §5.2 — the office's own call, and every check anybody has made
@@ -1384,6 +1387,7 @@ export async function buildBootstrap(
     myPayments: await myReceiptStates(principal.user.id),
     schemes: schemeRowsForBootstrap,
     tasks: taskRows,
+    todos: todoRows,
     samples: sampleRows,
     leads: leadRows,
     leadValidations: validationRows,
@@ -2005,6 +2009,25 @@ async function openTasks(userId: string) {
  * of `buildPull` answers nothing for every channel, tasks included, because
  * the FIRST pull is bootstrap's job.
  */
+/**
+ * HIS OWN REMINDERS. Read by the sign-in and by every pull, and by nothing
+ * else — no screen in MahekOne shows them. A fresh phone gets what is still on
+ * his list; a pull also carries the deleted ones, so they leave the phone.
+ */
+async function todosFor(userId: string, sinceIso: string | null) {
+  const changed = sinceIso
+    ? sql`and t.updated_at >= ${sinceIso}`
+    : sql`and (t.status = 'open' or (t.status = 'done' and t.completed_at >= now() - interval '30 days'))`;
+  return db.execute<Record<string, unknown>>(sql`
+    select t.id, t.title, t.due_date::text as "dueDate", t.status,
+           (extract(epoch from t.completed_at) * 1000)::float8 as "completedAt",
+           (extract(epoch from t.client_created_at) * 1000)::float8 as "clientCreatedAt"
+      from mbos_todos t
+     where t.user_id = ${userId} ${changed}
+     order by t.updated_at
+  `);
+}
+
 async function tasksSince(userId: string, sinceIso: string) {
   return db.execute<Record<string, unknown>>(sql`
     select t.id, t.title, t.description,
@@ -4094,6 +4117,7 @@ export async function buildPull(
       territoryRequests: [],
       performance: [],
       tasks: [],
+      todos: [],
       planDays: [],
       leaveBalances: [],
       holidays: [],
@@ -4191,6 +4215,7 @@ export async function buildPull(
     salaryRows,
     deletionRows,
     taskChanges,
+    todoChanges,
     leadChanges,
     validationChanges,
     fieldCheckChanges,
@@ -4345,6 +4370,7 @@ export async function buildPull(
       deletionsSince(principal.user.id, sinceIso),
 
       tasksSince(principal.user.id, sinceIso),
+      todosFor(principal.user.id, sinceIso),
 
       /* A lead raised at a desk and a sample the office has moved on — both
        * were sent at sign-in and nowhere else, and applied nowhere at all.
@@ -4484,6 +4510,7 @@ export async function buildPull(
     customerTargets: await customerTargetsFor(principal.user.id),
     expenseBook: await expenseBookFor(principal.user.id),
     tasks: taskChanges as unknown[],
+    todos: todoChanges as unknown[],
     salary: salaryRows as unknown[],
     travelModes: await travelModeRows(),
     /* Sent on EVERY delta rather than gated on the cursor, and deliberately.

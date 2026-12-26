@@ -194,6 +194,7 @@ export type CampaignTaskRow = {
   completionPhotoId: string | null;
   snoozedTo: string | null;
   snoozeReason: string | null;
+  originalDueDate: string | null;
   overdueDays: number;
   responses: TaskAnswers | null;
   /** What became of each linked answer on the record — see `applyLinkedAnswers`. */
@@ -246,6 +247,7 @@ export async function taskCampaign(id: string, day: string): Promise<CampaignDet
            t.completed_at as "completedAt", t.responded_at as "respondedAt",
            t.completion_note as "completionNote", t.completion_photo_id as "completionPhotoId",
            t.snoozed_to::text as "snoozedTo", t.snooze_reason as "snoozeReason",
+           t.original_due_date::text as "originalDueDate",
            greatest(0, ${day}::date - t.due_date)::int as "overdueDays",
            t.responses, t.link_results as "linkResults", t.completed_via as "completedVia",
            case when t.customer_id is null then null else ${taskContextSql("t.customer_id")} end as context

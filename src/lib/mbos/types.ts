@@ -249,6 +249,11 @@ export const SYNC_ENTITY_TYPES = [
    * docs/agents/home-time-and-field-integrity.md.
    */
   "home_pin",
+  /**
+   * The salesman's own reminder. Private to him: no manager screen, score,
+   * escalation or location log reads it. Sent so a new phone still has it.
+   */
+  "todo",
 ] as const;
 
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
@@ -535,6 +540,8 @@ export type PullDelta = {
    * the handset the same way a new one does.
    */
   tasks: unknown[];
+  /** His own reminders — see the `todo` entity. */
+  todos: unknown[];
   /**
    * `{ period, employeeCode, employeeStatus, netSalaryPaise, conveyancePaise,
    * otherSalaryPaise, pfEsicApplicable, dateOfJoining, daysWorked,

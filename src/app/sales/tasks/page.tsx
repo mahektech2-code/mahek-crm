@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MovedNote } from "./moved-note";
 import { shortDate, stamp } from "@/lib/format";
 import { today } from "@/lib/recompute";
 import { fieldTeam, tasksList } from "@/lib/services/sales-service";
@@ -198,6 +199,7 @@ export default async function Page({
               </Cell>
               <Cell>
                 {t.dueDate ? shortDate(t.dueDate) : <span className="text-muted">No date</span>}
+                <MovedNote t={t} />
                 {t.overdueDays > 0 && t.status !== "done" ? (
                   <span className="block text-[12px] text-danger">
                     {plural(t.overdueDays, "day")} late
