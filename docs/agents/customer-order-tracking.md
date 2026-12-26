@@ -158,6 +158,25 @@ happens out-for-delivery is not waited on either. "Dispatched from godown" is no
 a stage — it saves In Transit plus the godown, and a corrected godown replaces
 the old start on the route rather than adding a second.
 
+**RATE OUR SERVICE IS THE BILLING PARTY'S ALONE.** Once the WHOLE order is
+delivered (every live line left, every shipment closed) the full link shows a
+rating card: 1 to 5 stars, an optional comment, and reason chips at
+`erp.rating.lowStars` or fewer. The delivery party's link never shows it, so
+neither does an old `/track/` link that opens the delivery view. One row per
+order (`erp_order_ratings`, unique on `order_no`), changeable for
+`erp.rating.editHours` (24), offered for `erp.rating.windowDays` (30) after
+delivery. A reopened delivery hides the card and keeps the rating, which staff
+see as "Delivery reopened after rating". Rules are pure in
+`engines/order-rating.ts`; `order-rating.ts` writes. The save is the one write
+an outsider can make: it re-reads what the token may do and trusts nothing the
+page drew. A first low rating tells the ERP admins (`erp.rating.low`), or the
+Admin Console admins where nobody holds ERP admin — theirs with no link, since
+they may not hold the ERP. No complaint is raised automatically; staff raise
+one, once, from the order's Customer tracking tab or Logistics → Ratings. The
+billing party's delivered message carries "Rate our service" and their link,
+only when the whole order has arrived; a Wati template picks it up through
+`{{message}}` and not through fixed words.
+
 **A DELIVERED ORDER SAYS HOW LONG IT TOOK.** Above the status card: order
 received (`erp_orders.order_date`), delivered, and the CALENDAR days between
 (15th to 22nd is 7), with an "Order Received" row opening the timeline. Only

@@ -24,6 +24,13 @@ export const ERP_EVENTS = [
     slots: [{ key: "taker", label: "Who took the order", locked: true }],
   },
   {
+    key: "erp.rating.low",
+    area: "erp",
+    label: "Low service rating",
+    description: "A customer rated a delivered order at or below the low rating. ERP admins; Admin Console admins where nobody holds ERP admin.",
+    slots: [{ key: "admins", label: "ERP admins" }],
+  },
+  {
     key: "erp.order.mrp_check",
     area: "erp",
     label: "New order for the MRP check",

@@ -108,6 +108,7 @@ export const MERGE_REGISTRY: MergeSpec[] = [
   move("erp_order_intakes", "delivery_customer_id"),
   move("erp_transports", "billing_customer_id"),
   move("erp_transport_messages"),
+  move("erp_order_ratings"),
   move("erp_requests"),
   move("erp_money_txns"),
   move("erp_order_inbox"),

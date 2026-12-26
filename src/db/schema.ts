@@ -15176,6 +15176,32 @@ export type ErpBillRequest = typeof erpBillRequests.$inferSelect;
  * `backfilled`: made for an order already in flight on the day this shipped —
  * nothing is sent to its customer automatically.
  */
+/**
+ * RATE OUR SERVICE — what the billing party thought of a delivered order: one
+ * per order, written from the public tracking page, editable for a few hours.
+ * The rules are `lib/erp/engines/order-rating.ts`.
+ */
+export const erpOrderRatings = pgTable(
+  "erp_order_ratings",
+  {
+    id: text("id").primaryKey(),
+    orderNo: integer("order_no").notNull(),
+    customerId: text("customer_id").notNull().references(() => customers.id),
+    stars: integer("stars").notNull(),
+    reasons: text("reasons").array().notNull().default(sql`'{}'::text[]`),
+    comment: text("comment"),
+    /** Set when staff raise a complaint from it — once. */
+    complaintId: text("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("erp_order_ratings_order_key").on(t.orderNo),
+    index("erp_order_ratings_created_idx").on(t.createdAt),
+    check("erp_order_ratings_stars_check", sql`${t.stars} between 1 and 5`),
+  ],
+);
+
 export const erpOrderTracking = pgTable(
   "erp_order_tracking",
   {

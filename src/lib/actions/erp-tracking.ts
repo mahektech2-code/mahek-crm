@@ -28,7 +28,9 @@ export async function erpOrderTrackingPanel(no: number) {
     const n = orderNo(no);
     if (!n) return err("That is not an order number.", "validation");
     const { trackingPanel } = await import("@/lib/erp/order-tracking");
-    return ok(await trackingPanel(n));
+    const { listRatings } = await import("@/lib/erp/order-rating");
+    const [panel, ratings] = await Promise.all([trackingPanel(n), listRatings({ orderNo: n })]);
+    return ok({ ...panel, ratingGiven: ratings[0] ?? null });
   } catch (e) {
     return refused(e);
   }
@@ -57,6 +59,19 @@ export async function erpTrackingMessage(messageId: string, act: "sent" | "skip"
     if (!m?.orderNo) return err("That message is not an order tracking message; it is sent from Logistics.", "not_found");
     const L = await import("@/lib/erp/logistics");
     const res = act === "sent" ? await L.markMessageSent(ctx, String(messageId)) : await L.skipMessage(ctx, String(messageId));
+    revalidatePath("/erp", "layout");
+    return res;
+  } catch (e) {
+    return refused(e);
+  }
+}
+
+/** A low rating raised as a complaint, from the order's tab (Orders) or the Ratings list (Logistics). */
+export async function erpRaiseRatingComplaint(ratingId: string) {
+  try {
+    const ctx = await requireErpWrite("orders").catch(() => requireErpWrite("transport"));
+    const { raiseRatingComplaint } = await import("@/lib/erp/order-rating");
+    const res = await raiseRatingComplaint(ctx, String(ratingId));
     revalidatePath("/erp", "layout");
     return res;
   } catch (e) {

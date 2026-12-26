@@ -522,6 +522,7 @@ const DESCRIBE: Record<string, Describer> = {
   "erp.order.invoiceFile": () => ["attached an order's invoice PDF"],
   "erp.tracking.delay": () => ["told a customer their delivery is delayed"],
   "erp.tracking.regenerate": () => ["made a new tracking link for an order"],
+  "erp.rating.complaint": () => ["raised a complaint from a customer's low rating"],
   "erp.plan.create": () => ["created a daily production plan"],
   "erp.plan.lineAdd": () => ["added a line to a daily production plan"],
   "erp.plan.lineEdit": () => ["changed a line on a daily production plan"],

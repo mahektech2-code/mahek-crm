@@ -5,6 +5,8 @@ import { Badge, Button, Callout, cx, SectionLabel, type Tone } from "@/component
 import { stamp } from "@/lib/format";
 import { erpOrderTrackingPanel, erpRegenerateTrackingLink, erpTrackingMessage } from "@/lib/actions/erp-tracking";
 import type { TrackingPanel } from "@/lib/erp/order-tracking";
+import type { RatingRow } from "@/lib/erp/order-rating";
+import { RatingComplaint, Stars } from "../rating/rating-view";
 import { registerPanel, type PanelProps } from "../panels";
 import { resultError, useAct } from "../use-act";
 import { useErpUi } from "../erp-ui";
@@ -66,7 +68,7 @@ function LinkRow({ label, href, hint }: { label: string; href: string; hint?: st
 }
 
 function Body({ orderNo }: { orderNo: number }) {
-  const [data, setData] = useState<TrackingPanel | null>(null);
+  const [data, setData] = useState<(TrackingPanel & { ratingGiven: RatingRow | null }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [n, setN] = useState(0);
   const { run, pending } = useAct();
@@ -123,6 +125,27 @@ function Body({ orderNo }: { orderNo: number }) {
               Invoice: {p.documents.invoice.available ? "can be opened" : (p.documents.invoice.detail ?? "not yet")} · LR: {p.documents.lr.available ? "can be opened" : (p.documents.lr.detail ?? "not yet")}
             </div>
             {!data.invoiceFile ? <span className="text-meta text-muted">No invoice PDF on this order — Invoice PDF adds one once it is billed.</span> : null}
+          </div>
+        ) : null}
+        {data.ratingGiven || p?.rating ? (
+          <div className={cx("grid gap-1.5", insetClass)}>
+            <SectionLabel>Customer rating</SectionLabel>
+            {data.ratingGiven ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Stars n={data.ratingGiven.stars} />
+                  <RatingComplaint rating={data.ratingGiven} canWrite onDone={again} />
+                </div>
+                <span className="text-meta text-muted">
+                  {data.ratingGiven.customer} · {stamp(data.ratingGiven.at)}
+                  {data.ratingGiven.reopened ? " · Delivery reopened after rating" : ""}
+                </span>
+                {data.ratingGiven.reasons.length ? <span className="text-sm text-ink">{data.ratingGiven.reasons.join(", ")}</span> : null}
+                <span className="text-sm break-words text-body">{data.ratingGiven.comment ? `“${data.ratingGiven.comment}”` : "No comment."}</span>
+              </>
+            ) : (
+              <span className="text-meta text-muted">Not rated yet.</span>
+            )}
           </div>
         ) : null}
         {data.hold ? (
