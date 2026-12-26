@@ -1604,36 +1604,6 @@ export function realignNotice(out: Pick<RealignOutcome, "blocked">): string | nu
 /* ------------------------------------------ seats and sight, by employee id only */
 
 /**
- * WHO SEES A LEAD IN THE SALES MANAGER WORKSPACE THE MOMENT IT EXISTS.
- *
- * `crm-sales-manager-scope` reads `sales_manager_id = me` and nothing else, so a
- * lead with no seat is on nobody's screen until something writes one — which used
- * to be the nightly pass. This answers the same question the nightly pass
- * answers, for ONE new lead, so the creation path can write it in the same
- * transaction: a lead a Salesman holds is seated under the manager the chart
- * names for HIM; any other lead under the nearest manager above whoever holds
- * it, or above whoever raised it. By employee id, never by name; null where the
- * chart cannot say, and then NOBODY is guessed.
- *
- * Always null now that the switch is retired: the old pass is the owner.
- */
-export async function seatForNewLead(input: {
-  ownerId: string | null;
-  creatorId: string;
-}): Promise<string | null> {
-  if (!(await orgModeOn())) return null;
-  const data = await loadOrgData();
-  const memo = new Map<string, boolean>();
-  if (input.ownerId && (await salesmenAmong([input.ownerId])).has(input.ownerId)) {
-    const out = await orgVerifierFor(data, input.ownerId, input.creatorId, memo);
-    if (out.ok) return out.verifierUserId;
-    return out.code === "creator_is_verifier" ? (out.wouldBeUserId ?? null) : null;
-  }
-  const up = await orgVerifierFor(data, input.ownerId ?? input.creatorId, null, memo, "any");
-  return up.ok ? up.verifierUserId : null;
-}
-
-/**
  * The nearest manager above ONE account on the chart who has exactly one active
  * account, by `users.employee_id` and `employee_reporting` - the replacement for
  * matching a display name. `null` where the account is unlinked, has nobody

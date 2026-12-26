@@ -1318,3 +1318,25 @@ describe("the Bill requested step: the factory asks, Accounts make it in Tally a
     }
   });
 });
+
+describe("two parties carrying one name", () => {
+  test("the form tells them apart by town, the pick is the one saved, and a bare name is refused", async () => {
+    await db.insert(customers).values([
+      { id: "cus_twin_k", name: "Anand Twin Traders", city: "Kudal", phone: "9876500021", kind: "customer" },
+      { id: "cus_twin_c", name: "Anand Twin Traders", city: "Chinchwad", phone: "9876500022", kind: "customer" },
+    ]);
+    const ctx = await as(admin);
+    const form = await orderForm(ctx);
+    const opts = form.header.find((f) => f.k === "billing")!.opts!;
+    assert.deepEqual(opts.filter((o) => o.startsWith("Anand Twin")).sort(), ["Anand Twin Traders · Chinchwad", "Anand Twin Traders · Kudal"]);
+    assert.deepEqual(form.confirmParty, ["billing", "delivery"]);
+
+    const refused = await placeOrder(ctx, { source: "Phone", date: TODAY, godown: "Bhiwandi", billing: "Anand Twin Traders" }, [{ sku: LOOSE, qty: "2", rate: "300" }]);
+    assert.match(msg(refused), /More than one party is named/);
+
+    const r = await placeOrder(ctx, { source: "Phone", date: TODAY, godown: "Bhiwandi", billing: "Anand Twin Traders · Kudal" }, [{ sku: LOOSE, qty: "2", rate: "300" }]);
+    assert.ok(r.ok, JSON.stringify(r));
+    const saved = await db.select().from(erpOrders).where(inArray(erpOrders.billingCustomerId, ["cus_twin_k", "cus_twin_c"]));
+    assert.deepEqual(saved.map((o) => o.billingCustomerId), ["cus_twin_k"]);
+  });
+});

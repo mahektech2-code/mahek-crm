@@ -369,3 +369,21 @@ test("Bill to enter opens on the most recent trips: sorted by days waiting, smal
   const was = queryRows({ ...waiting, sortDefault: ["days", -1] }, rows, Q(), FLAGS).list.map((r) => r.id);
   assert.deepEqual(was, ["old1", "old2", "old3", "new2", "new1", "mid"], "the old trips led, and a recent one sat behind them");
 });
+
+test("groupOrder says which groups come first, whatever the sort finds first", () => {
+  const ordered: ListSpec = {
+    ...spec,
+    cols: [{ k: "name", l: "Name", t: "b" }, { k: "status", l: "Status", t: "s" }],
+    chips: undefined,
+    godownKey: undefined,
+    sortDefault: ["name", 1],
+    groups: ["status"],
+    groupOrder: ["Active", "Inactive"],
+  };
+  const rows: ListRow[] = [
+    ["a", "Aarti", "Inactive"],
+    ["b", "Bharat", "Active"],
+    ["c", "Chetan", "Not set"],
+  ].map(([id, name, status]) => ({ ...ROWS[0], id, v: { name, status } }));
+  assert.deepEqual(queryRows(ordered, rows, Q(), FLAGS).list.map((r) => r.id), ["b", "a", "c"]);
+});

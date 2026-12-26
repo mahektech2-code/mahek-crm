@@ -115,6 +115,6 @@ That is exactly why a handover can be a **manager's** act (the hand-over permiss
 ## Where the code and the intent disagree today
 
 - **`setLeadNextAction` does not read `leads.requireNextAction`.** The service header says the rule is "enforced by `setLeadNextAction`"; the action always requires the action, day and person and never reads the setting (`lib/services/lead-actions-service.ts` header; `lib/actions/leads.ts` `setLeadNextAction`). The setting only switches the gate condition on moves.
-- **The handover service says `kind` flips on the first order.** Its header (`lib/services/handover-service.ts`) says so; conversion happens on the second.
+- **The handover service says `kind` flips on the first order.** Its header (`lib/services/handover-service.ts`) says so; conversion happens when the first order is invoiced.
 - **`delivery_completed` is never raised by the nightly pass** — the row exists in the sequence, but nothing records a dispatch to trigger it (`mbos-jobs.ts` `runNurturePass`, TODO).
 - **A next action's notification links to the CRM customer record** (`/crm/customers/…`) even when it was set from the Sales Dashboard.

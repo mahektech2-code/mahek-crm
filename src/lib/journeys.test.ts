@@ -7474,6 +7474,9 @@ describe("a status somebody decided survives the sheet", () => {
     const customer = await makeCustomer(priya.id, { name: "CLOSED PAINTS" });
     await stagePartyRowWithStatus("CLOSED PAINTS", "Active");
 
+    /* The telecaller asks and their manager decides — nobody else may. */
+    setTestUser(priya);
+    assert.equal((await requestDeactivation([customer.id], "Shut up shop")).ok, true);
     setTestUser(manager);
     const closing = await impactReport("crm-customer-deactivate", customer.id);
     assert.ok(closing.ok, closing.ok ? "" : closing.error);

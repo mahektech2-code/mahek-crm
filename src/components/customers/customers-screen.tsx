@@ -155,6 +155,8 @@ export type Row = {
   cycleDays: number;
   route: string | null;
   deactivationRequested: boolean;
+  /** The reader is the requester's manager or an admin. */
+  mayDecideDeactivation: boolean;
   /** A shop we deliver to, served through a distributor. Never prospected. */
   thirdParty: boolean;
   /** New / Regular Customer — derived from invoiced orders, never stored. */
@@ -1422,10 +1424,14 @@ export function CustomersScreen({
                                   {
                                     label: "Approve deactivation",
                                     destructive: true,
+                                    disabled: !r.mayDecideDeactivation,
+                                    title: r.mayDecideDeactivation ? undefined : "Only the requester's manager or an admin decides this",
                                     onSelect: () => setApprovingDeactivation(r.id),
                                   },
                                   {
                                     label: "Reject the request",
+                                    disabled: !r.mayDecideDeactivation,
+                                    title: r.mayDecideDeactivation ? undefined : "Only the requester's manager or an admin decides this",
                                     onSelect: async () => {
                                       await run(decideDeactivation(r.id, false));
                                       router.refresh();

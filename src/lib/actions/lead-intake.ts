@@ -10,12 +10,12 @@ import { auditLog, customerDistributors, customers, products, users } from "@/db
 import { notifyEvent } from "@/lib/notify-event";
 import { canFor, requireCapability } from "@/lib/access-control";
 import { canOpenModule } from "@/lib/access";
-import { approverFor, deskVerifierForCreator, orgModeOn, seatForNewLead } from "@/lib/services/lead-verifier";
+import { approverFor, deskVerifierForCreator, orgModeOn } from "@/lib/services/lead-verifier";
 import { LEAD_PRIORITIES } from "@/lib/lead-priority";
 import { sourcesFor } from "@/lib/lead-source-scope";
 import { isSalesManagerSeat } from "@/lib/services/lead-source-access";
 import { getConfig } from "@/lib/config/store";
-import { today } from "@/lib/recompute";
+import { today, salesManagerForOwner } from "@/lib/recompute";
 import { MBOS_EVENT, writeTimelineEvent } from "@/lib/timeline";
 import { err, fromThrown, ok, type Err, type FieldError, type Result } from "@/lib/result";
 import { salesTypeIsOffered, salesTypeLabel, type LeadSalesType } from "@/lib/lead-labels";
@@ -567,13 +567,11 @@ export async function captureLead(
         : await approverFor({ ownerId: v.ownerId ?? null, salesManagerId: ctx.user.id })
       : null;
 
-    /* ORG-CHART MODE: the lead is on the right Sales Manager's screen from the
-       moment it exists, instead of after the nightly pass. Not written as a
-       DECISION - the chart still owns the seat - and null where the chart cannot
-       say, which leaves it exactly where it was and reported. */
-    const chartSeat = seatsCreator
-      ? null
-      : await seatForNewLead({ ownerId: v.ownerId ?? null, creatorId: ctx.user.id });
+    /* Otherwise the lead is under its OWNER's manager on the Org Chart from the
+       moment it exists — a Telecaller's lead included — the same answer the
+       handset and the nightly pass write. A fill, not a decision, so no
+       `sales_manager_decided_at`. No owner, or nobody above them: left empty. */
+    const ownerSeat = seatsCreator || !v.ownerId ? null : await salesManagerForOwner(v.ownerId);
 
     await db.transaction(async (tx) => {
       await tx.insert(customers).values({
@@ -597,7 +595,7 @@ export async function captureLead(
         ownerId: v.ownerId ?? null,
 
         ...(seatsCreator ? { salesManagerId: ctx.user.id, salesManagerDecidedAt: new Date() } : {}),
-        ...(chartSeat ? { salesManagerId: chartSeat } : {}),
+        ...(ownerSeat ? { salesManagerId: ownerSeat.id, salesManagerPersonName: ownerSeat.personName } : {}),
         ...(selfRaisedApprover ? { leadManagerId: selfRaisedApprover.id } : {}),
 
         leadSalesType: v.salesType ?? null,

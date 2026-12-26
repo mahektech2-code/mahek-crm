@@ -3195,7 +3195,7 @@ function CallPanelForm({
                             warnOn={{
                               key: "futureOpportunity",
                               value: "never",
-                              text: "This marks the customer do-not-contact. No call and no reminder message will go to them again until somebody lifts it on their record.",
+                              text: "This stops all calls and reminder messages to them at once, and asks your manager to approve marking the customer do-not-contact.",
                             }}
                           />
                         ) : null}

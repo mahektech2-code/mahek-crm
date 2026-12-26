@@ -413,6 +413,9 @@ type Route = {
 const ROUTES: Record<string, Route> = {
   "visit/create": { schema: "visitSchema" },
   "visit/update": { schema: "visitSchema" },
+  /* Both carry the whole reminder, so one handler and one schema answer them. */
+  "todo/create": { schema: "todoSchema" },
+  "todo/update": { schema: "todoSchema" },
   "order/create": { schema: "orderSchema" },
   /* An update carrying lines is an edit (`orderEditSchema`); anything else is
      the order moving along (`orderProgressSchema`). `handleOrder` routes on it. */

@@ -364,6 +364,7 @@ export async function planCycleCounts(byId: string | null = null): Promise<Cycle
         union all select raw_material_id, godown_id, total_use from erp_sfg_lines where batch_date >= (${day}::date - 90)
         union all select item_id, from_godown_id, quantity from erp_transfers where item_type = 'Purchase' and transfer_date >= (${day}::date - 90)
         union all select can_use_id, godown_id, cans from erp_fg_fills where can_use_id is not null and fill_date >= (${day}::date - 90)
+        union all select raw_material_id, godown_id, quantity from erp_return_replacements where status = 'posted' and raw_material_id is not null and posted_at >= now() - interval '90 days'
       ) m group by 1, 2`),
     q<{ rm: string; godown: string; last: string | null; wrong: number; open: number }>(sql`
       select raw_material_id as rm, godown_id as godown,

@@ -64,6 +64,8 @@ export type QueueCandidate = {
   activeInOrderSystem: boolean;
   calledToday: boolean;
   doNotContact: boolean;
+  /** The mark is still a request waiting on a manager. */
+  doNotContactPending?: boolean;
   /** Skipped by hand today, with the reason the telecaller gave. */
   skippedTodayReason: string | null;
   /**
@@ -1117,7 +1119,11 @@ function suppressionReason(
   hasReminderReason: boolean,
   nowMs: number,
 ): string | null {
-  if (c.doNotContact) return "Marked do not contact";
+  if (c.doNotContact) {
+    return c.doNotContactPending
+      ? "Asked not to be called - waiting for a manager's approval"
+      : "Marked do not contact";
+  }
 
   if (c.skippedTodayReason) return `Skipped today - ${c.skippedTodayReason}`;
 

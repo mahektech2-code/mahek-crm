@@ -1041,7 +1041,7 @@ const customersScreen: ScreenModule = {
         const actions: ActionSpec[] = [];
         if (st !== "Active")
           actions.push({ id: "activate", l: "Activate", primary: true, why, confirm: "Activate this party? Its orders can then move." });
-        if (st !== "Deactive")
+        if (st !== "Deactive" && ctx.administrator)
           actions.push({ id: "deactivate", l: "Deactivate", why, impact: { kind: "erp-party-deactivate", id: r.id } });
         if (st === "Active")
           actions.push({ id: "pend", l: "Mark pending", why, confirm: "Mark this party pending? Its orders wait until it is activated again." });
@@ -1108,7 +1108,8 @@ const customersScreen: ScreenModule = {
       return okVoid(`${c.name} is Active · its orders can move`);
     },
     async deactivate(ctx, id, v) {
-      if (!ctx.powers.has("customerStatus")) return err("Only an admin or the office changes a customer's status.", "not_permitted");
+      /* The direct way, with no request behind it: an administrator's alone. */
+      if (!ctx.administrator) return err("Only an admin deactivates directly. Ask for it in the CRM and your manager approves it.", "not_permitted");
       const [c] = await db.select({ name: customers.name, status: customers.status }).from(customers).where(eq(customers.id, id));
       if (!c) return err("That customer no longer exists.", "not_found");
       if (c.status === "dead") return err(`${c.name} is Dead — a permanent closure.`, "conflict");

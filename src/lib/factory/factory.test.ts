@@ -38,7 +38,7 @@ import { cancelFromFloor, raiseFromFloor, requirementKit } from "./purchase";
 import { shelfFacts } from "@/lib/erp/stock-check";
 import { ensureStickers, stickerPlaces } from "@/lib/erp/dispatch-stickers";
 import { setAccess } from "@/lib/actions/access";
-import type { Draft, FactoryData, Submission, Task } from "./types";
+import type { Draft, FactoryData, HistoryMade, HistoryOrder, Submission, Task } from "./types";
 
 type Row = Record<string, unknown>;
 const q = async <T = Row>(s: ReturnType<typeof sql>) => (await db.execute(s)) as unknown as T[];
@@ -1660,6 +1660,35 @@ describe("my history", () => {
     const yesterday = await historyFor(me, addDays(String(calendarDate(new Date())), -1));
     assert.ok(yesterday.ok && !yesterday.items.some((i) => i.text.includes("HIST")), "today's work is not on yesterday");
     assert.equal((await historyFor(me, addDays(String(calendarDate(new Date())), 1))).ok, false, "tomorrow has not happened");
+  });
+
+  /* Everything the tests above saved is on today, so the grouped day is read off real postings. */
+  test("the day is grouped by what each person made and loaded, from what the saves stored", async () => {
+    /* The lorry tests above take every box back off, so two are loaded here to stay. */
+    const { fc: loader } = await as("sunita");
+    const [{ no }] = await q<{ no: number }>(sql`select order_no as no from erp_orders where transporter is not null order by order_no limit 1`);
+    await factoryAudit(loader, "factory.dispatch.box", null, "BX-HIST-1 loaded", { order: no, box: "BX-HIST-1", sticker: "DS-HIST-1" });
+    await factoryAudit(loader, "factory.dispatch.box", null, "BX-HIST-2 loaded", { order: no, box: "BX-HIST-2" });
+    const made: HistoryMade[] = [];
+    const orders: HistoryOrder[] = [];
+    for (const key of Object.keys(floor.users)) {
+      const fc = await contextFor(floor.users[key]);
+      if (!fc) continue;
+      const day = await historyFor(fc, null);
+      assert.ok(day.ok && day.work, "a day carries its grouping");
+      made.push(...day.work.made);
+      orders.push(...day.work.orders);
+    }
+    for (const proc of ["mixing", "filling", "packing"] as const) {
+      const card = made.find((m) => m.proc === proc);
+      assert.ok(card, "a " + proc + " job was saved, so it has a card");
+      assert.ok(card.name && !/^(Base liquid|Filling|Packing|Material)\b/.test(card.name), proc + " is named by its product: " + card.name);
+      assert.ok(card.qty > 0 && card.used.length > 0 && card.times.some(([l]) => l === "Saved"), proc + " says how much, from what and when");
+    }
+    assert.ok(made.filter((m) => m.proc === "mixing").every((m) => m.used.every((u) => u.name !== "Material" && u.lot !== "—")), "materials are named with their lots");
+    const mine = orders.find((o) => o.order === Number(no))!;
+    assert.deepEqual(mine.boxes.map((b) => b.code), ["BX-HIST-1", "BX-HIST-2"], "loaded boxes sit under their order");
+    assert.ok(mine.transporter, "and under its transporter");
   });
 });
 

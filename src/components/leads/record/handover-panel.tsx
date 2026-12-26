@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/overlays";
 import { useToast } from "@/components/ui/toast";
 import { stamp } from "@/lib/format";
 import { isOnTheBookAt, promotesToCustomerAt } from "@/lib/engines/lead-ladder";
+import { isShortFunnel } from "@/lib/engines/lead-gates";
 import { stageLabel, type LeadSalesType, type LeadStage } from "@/lib/lead-labels";
 import type { HandoverCandidate } from "@/lib/services/lead-console-service";
 import { handOverRelationships } from "@/lib/actions/relationship-handover";
@@ -34,11 +35,9 @@ import { Button, Pill } from "@/components/console/parts";
  * `relationship_owner_id`, moving nobody's numbers; that is what makes it a
  * manager's act, and it is `handOverRelationships` that performs it.
  *
- * **`kind` flips on the SECOND order, and the ladder carries on.** A first
- * order from a shop that has just finished a trial is a few cans to try in
- * their own booth, and routinely does not repeat; the account becomes one when
- * they come back. The badge says which word it is using so nobody reads it as
- * a contradiction of the stage beside it.
+ * **`kind` flips on the first INVOICED order** (`meetsConversionRule` in
+ * `lead-conversion-service.ts`), and the conversion moves the rung to `won`. So
+ * a lead still on an order rung here is one that has not converted yet.
  *
  * **The reason is asked for, from the configured list.** It is stored as a code
  * on `customer_am_changes` beside the from and the to, because the question
@@ -91,7 +90,11 @@ export function HandoverPanel({
      on the screen so the refusal is not the first anybody hears of it. */
   const needsNote = /^other$/i.test(reasonCode);
 
-  const promotesAt = promotesToCustomerAt(salesType);
+  /* What converts a lead is an invoice, not a rung (`meetsConversionRule`), so
+     only a distributor is told a rung to wait for. */
+  const becomes = isShortFunnel(salesType)
+    ? "This account becomes a customer when its first order is invoiced."
+    : `The account goes on the book at ${stageLabel(promotesToCustomerAt(salesType))}.`;
   const onTheBook = isOnTheBookAt(stage, salesType);
 
   const shown = candidates.filter((c) =>
@@ -106,7 +109,7 @@ export function HandoverPanel({
         !canWork
           ? "Working a lead is the salesman's and the manager's."
           : !onTheBook
-            ? `Not yet — this account goes on the book at ${stageLabel(promotesAt)}.`
+            ? `Not yet. ${becomes}`
             : undefined
       }
       onClick={() => setOpen(true)}
@@ -285,7 +288,7 @@ export function HandoverPanel({
         </div>
         {!onTheBook ? (
           <p className="mt-1.5 text-[12px] text-muted">
-            The account goes on the book at {stageLabel(promotesAt)}. Until then the salesman and
+            {becomes} Until then the salesman and
             the lead manager are the two people working it, which is the arrangement the funnel is
             for.
           </p>

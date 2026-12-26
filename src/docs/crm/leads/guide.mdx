@@ -101,8 +101,8 @@ The list is ordered by **what is owed soonest**: the earliest of the next action
 
 A **lead** is an account that has not yet become a customer. A **customer** is on the book.
 
-<Callout kind="rule" title="A lead becomes a customer on its first approved order">
-When the Sales Manager has verified a lead and Accounts **approve** its first order, the account becomes a customer — automatically, whether the order came from a call, the ERP or a salesman's handset. An order still waiting with Accounts converts nobody. A distributor is the one exception: it is appointed by management first.
+<Callout kind="rule" title="A lead becomes a customer on its first invoiced order">
+When the Sales Manager has verified a lead and its first order is **invoiced**, the account becomes a customer — automatically, whether the order came from a call, the ERP or a salesman's handset. An order that has not been invoiced converts nobody. A distributor is the exception: it converts on its second invoiced order.
 </Callout>
 
 When it converts you will see *"… is on the book — they are a customer from today."* The person who owned the lead becomes its sales account manager.
@@ -113,7 +113,7 @@ Every lead has a **sales type**, asked first when it is raised. The sales type d
 
 | Sales type | Who gets the bill | What the ladder is working towards |
 |---|---|---|
-| **Direct customer** | We bill them | Their first approved order, which makes them a customer |
+| **Direct customer** | We bill them | Their first invoiced order, which makes them a customer |
 | **Third-party customer** | A distributor bills them; the goods come to them | The same, but somebody else invoices |
 | **Distributor** *(no longer offered for new leads)* | They buy from us and sell on | Appointing them as a distributor |
 | **Not set** | — | Leads raised before the funnel existed follow the same flow as a direct customer |
@@ -131,7 +131,7 @@ flowchart TD
   G --> H["1st order"]
   H --> I["Delivery"]
   I --> J["Payment"]
-  J --> K["2nd order<br/>(becomes a customer)"]
+  J --> K["2nd order"]
   K --> L["Customer"]
 `} />
 
@@ -149,7 +149,7 @@ flowchart TD
   G --> H["1st order"]
   H --> I["Delivery"]
   I --> J["Payment"]
-  J --> K["2nd order<br/>(becomes a customer)"]
+  J --> K["2nd order"]
   K --> L["Customer"]
 `} />
 
@@ -265,7 +265,7 @@ Either there is no rung above this one, or the gate is shut — the conditions i
 The lead has no sales type, or its sales type has a different ladder. Set the sales type on the record first.
 </Faq>
 <Faq q="The customer ordered once. Why is it still a lead?">
-A first order is the tail of the trial. The account becomes a customer on its second approved order.
+Either the order has not been invoiced yet, or the Sales Manager has not verified the lead. It becomes a customer when both are done.
 </Faq>
 <Faq q="Why can I not choose Distributor when raising a lead?">
 That ladder has been retired for new leads. Existing distributor leads still work.

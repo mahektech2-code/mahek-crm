@@ -47,8 +47,15 @@ export const CUSTOMER_EVENTS = [
     key: "customers.deactivation.requested",
     area: "customers",
     label: "Customer deactivation requested",
-    description: "Somebody asked for one or more customers to be deactivated; a manager decides.",
-    slots: [{ key: "managers", label: "The customer's sales manager (else platform admins)" }],
+    description: "Somebody asked for one or more customers to be deactivated; their manager or an admin decides.",
+    slots: [{ key: "managers", label: "The requester's manager (and platform admins where they cannot decide)" }],
+  },
+  {
+    key: "customers.do_not_contact.requested",
+    area: "customers",
+    label: "Do not contact requested",
+    description: "A call recorded that the customer asked never to be called again; the caller's manager or an admin decides.",
+    slots: [{ key: "managers", label: "The caller's manager (and platform admins where they cannot decide)" }],
   },
   {
     key: "customers.status_request.raised",

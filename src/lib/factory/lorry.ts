@@ -300,7 +300,7 @@ export async function judgeLorryScan(fc: FactoryCtx, key: string, raw: string, t
     const v = res.data.verdict;
     const job = await jobFor(fc, key, asked);
     const board = batch ? null : await boardOf(fc, key);
-    await factoryAudit(fc, "factory.dispatch.box", job.id, `${box} with sticker ${s.id} (order ${s.orderNo}, ${pieceOf(s)}) loaded on ${lorryName(board ? board.lorry?.name : lorryNameOf(lines))} · ${v.allocation}`, { lorry: key, order: s.orderNo, sticker: s.id });
+    await factoryAudit(fc, "factory.dispatch.box", job.id, `${box} with sticker ${s.id} (order ${s.orderNo}, ${pieceOf(s)}) loaded on ${lorryName(board ? board.lorry?.name : lorryNameOf(lines))} · ${v.allocation}`, { lorry: key, order: s.orderNo, sticker: s.id, box });
     return {
       ok: true,
       code,
@@ -379,7 +379,7 @@ export async function judgeLorryScan(fc: FactoryCtx, key: string, raw: string, t
     const job = await jobFor(fc, key, asked);
     const task = job.id;
     const board = batch ? null : await boardOf(fc, key);
-    await factoryAudit(fc, "factory.dispatch.box", task, `${code} loaded on ${lorryName(board ? board.lorry?.name : lorryNameOf(lines))} · ${v.allocation}`, { lorry: key, order: orderNo });
+    await factoryAudit(fc, "factory.dispatch.box", task, `${code} loaded on ${lorryName(board ? board.lorry?.name : lorryNameOf(lines))} · ${v.allocation}`, { lorry: key, order: orderNo, box: code });
     /* The box's answer does not wait for the whole factory's data to be rebuilt: the phone fetches that in the background. */
     return { ok: true, code, tone: v.allocation === "swap" ? "warn" : "ok", title: v.allocation === "swap" ? "Lot swapped" : "On the lorry", message: lorryWords(v.message), board, task, data: null, stale: v.allocation !== "matched" || job.made, half: null };
   }

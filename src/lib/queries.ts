@@ -113,7 +113,7 @@ export type CustomerStatusRequest = {
   customerId: string;
   customerName: string;
   /** `deactivate` — please close this account. `reactivate` — please reopen it. */
-  kind: "deactivate" | "reactivate";
+  kind: "deactivate" | "reactivate" | "do_not_contact";
   reason: string | null;
   /** Null on requests raised before the asker was recorded. Say so; do not guess. */
   askedBy: string | null;
@@ -157,7 +157,7 @@ export async function listCustomerStatusRequests(): Promise<CustomerStatusReques
   const rows = await db.execute<{
     customer_id: string;
     customer_name: string;
-    kind: "deactivate" | "reactivate";
+    kind: "deactivate" | "reactivate" | "do_not_contact";
     reason: string | null;
     asked_by: string | null;
     asked_by_id: string | null;
@@ -198,6 +198,18 @@ export async function listCustomerStatusRequests(): Promise<CustomerStatusReques
       left join users u on u.id = customers.reactivation_requested_by_id
       left join users a on a.id = ${ASSIGNED_TO_SQL}
      where customers.reactivation_requested
+    union all
+    select customers.id, customers.name, 'do_not_contact',
+           'They asked not to be called again',
+           u.name, customers.dnc_requested_by_id,
+           (customers.dnc_requested_at at time zone 'Asia/Kolkata')::date,
+           a.name, customers.status,
+           coalesce(customers.outstanding, 0)::bigint,
+           customers.last_order_date
+      from customers
+      left join users u on u.id = customers.dnc_requested_by_id
+      left join users a on a.id = ${ASSIGNED_TO_SQL}
+     where customers.dnc_requested
      -- Nulls last: a request with no recorded date is one of the old ones, and
      -- it belongs at the bottom rather than pretending to be the newest.
      order by asked_on asc nulls last, customer_name asc
@@ -206,7 +218,7 @@ export async function listCustomerStatusRequests(): Promise<CustomerStatusReques
   return (rows as unknown as Array<Record<string, unknown>>).map((r) => ({
     customerId: String(r.customer_id),
     customerName: String(r.customer_name),
-    kind: r.kind as "deactivate" | "reactivate",
+    kind: r.kind as "deactivate" | "reactivate" | "do_not_contact",
     reason: (r.reason as string | null) ?? null,
     askedBy: (r.asked_by as string | null) ?? null,
     askedById: (r.asked_by_id as string | null) ?? null,
@@ -241,7 +253,8 @@ export async function customerStatusRequestCount(): Promise<number> {
   if (!(await canFor(user, "customer.deactivate"))) return 0;
   const [row] = await db.execute<{ n: number }>(sql`
     select (count(*) filter (where deactivation_requested)
-          + count(*) filter (where reactivation_requested))::int as n
+          + count(*) filter (where reactivation_requested)
+          + count(*) filter (where dnc_requested))::int as n
       from customers
   `);
   return row?.n ?? 0;
