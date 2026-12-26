@@ -191,7 +191,7 @@ If a new order path appears, call `convertLeadOnInvoicedOrder` from it. Count or
 
 | Gap | Where |
 |---|---|
-| AGENTS.md "§22" says `kind` flips at the first order; code converts on the second | `AGENTS.md` §22 paragraph; `lead-ladder.ts` `promotesToCustomerAt`; `lead-conversion-service.ts` |
+| `promotesToCustomerAt` names the second order; an order converts on the first invoice | `lead-ladder.ts` `promotesToCustomerAt`; `lead-conversion-service.ts` `meetsConversionRule` |
 | Conversion service header names two callers; four paths convert, and the interaction save spreads `conversionColumns` instead of calling the shared function | `lead-conversion-service.ts` header; `interaction-service.ts` order block; `order-approval-service.ts` |
 | `leads.suspectMaxVisits` is retired but still registered and shown | `config/registry.ts` |
 | `advanceLeadStage`'s hand-written parameter type duplicates `advanceSchema`; a field added to one is not added to the other | `actions/leads.ts` `advanceLeadStage` |

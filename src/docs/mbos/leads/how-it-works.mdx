@@ -117,5 +117,5 @@ Leads and samples come down on **every** sync, not only at sign-in. A row the sa
 ## Where the code and the intent disagree today
 
 - **Two settings for one cap.** The handset reads <Setting k="mbos.leads.maxSuspectVisits" /> and falls back to <Setting k="leads.suspectMaxVisits" />; the office's visit handler reads only the first (`mbos-app/src/data/lead-funnel.ts` `funnelConfig`, `src/lib/actions/mbos.ts` `handleVisit`). Set both to the same number.
-- **AGENTS.md says a lead becomes a customer at the first order**; the code promotes at the second (`promotesToCustomerAt` in `lead-ladder.ts`). The ladder's *Second order* rung is where the record becomes a customer.
+- **The ladder's *Second order* rung is not what makes a customer.** The office converts a verified lead when its first order is invoiced (`meetsConversionRule`); `promotesToCustomerAt` in `lead-ladder.ts` still names the second order.
 - **GST is required only on the legacy ladder.** The funnel ladders' *Qualification* rung does not ask for it on the phone (`gateAsRun` in `mbos-app/src/engines/leads.ts`), though the brief says GST is mandatory at the Prospect transition.

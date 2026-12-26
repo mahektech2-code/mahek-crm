@@ -67,7 +67,7 @@ A resend of the same order from the same salesman is accepted as itself, never a
 - **`pending_approval`** until accounts decide. "Did the customer order" is true now — the last order date moves on capture, so the Call Log stops chasing a shop that ordered this morning. "Did we sell anything" is true only once approved.
 - **Approving is accounts' alone.** The person chasing a target must not sign off the orders that hit it — see the capability below.
 - **Declining needs a reason**, and the salesman who took the order is notified with the reason in the message — they have to ring the customer and say something. An approval is notified too. Both open **Orders** on the phone.
-- **A lead converts on its first approved order.** An order on a lead is never refused for the lead's stage; once the Sales Manager has verified the lead and Accounts approve the order, it becomes a customer through the same conversion the CRM uses.
+- **A lead converts on its first invoiced order.** An order on a lead is never refused for the lead's stage; once the Sales Manager has verified the lead and the order is invoiced, it becomes a customer through the same conversion the CRM uses.
 
 <CapabilityGrid names={["order.approve"]} />
 

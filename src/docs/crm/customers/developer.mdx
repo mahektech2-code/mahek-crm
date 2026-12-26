@@ -72,7 +72,7 @@ Every timeline branch sorts `at desc, id desc` and the cursor is `(at, id) <` th
 ## The tables
 
 <DbTable name="customers" only={["kind", "third_party", "status", "owner_id", "sales_am_id", "sales_person_name", "back_office_am_id", "back_office_name", "sales_manager_id", "sales_manager_person_name", "relationship_owner_id", "handed_over_at", "lead_manager_id", "am_decided_at", "credit_term_days", "outstanding", "slow_payer", "do_not_contact", "deleted_at"]} note={{
-  kind: "lead until the first order, then customer. Read by about thirty places.",
+  kind: "lead until the first invoiced order, then customer. Read by about thirty places.",
   third_party: "The mark. Wins over kind on a list. Never set by an import.",
   status: "Derived by recomputeInactivity — except deactivated, which only a person sets.",
   owner_id: "A lead's book. On an imported book, often whoever ran the import.",

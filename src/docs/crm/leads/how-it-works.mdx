@@ -25,7 +25,7 @@ flowchart TD
   G --> H["1st order"]
   H --> I["Delivery"]
   I --> J["Payment"]
-  J --> K["2nd order<br/>(the account becomes a customer)"]
+  J --> K["2nd order"]
   K --> L["Customer"]
 `} />
 
@@ -39,7 +39,7 @@ flowchart TD
   G --> H["1st order"]
   H --> I["Delivery"]
   I --> J["Payment"]
-  J --> K["2nd order<br/>(becomes a customer)"]
+  J --> K["2nd order"]
   K --> L["Customer"]
 `} />
 
@@ -61,7 +61,7 @@ The distributor ladder has no sample rungs at all. What replaces the trial is tw
 
 ### Leads with no sales type follow the same flow
 
-A lead raised before the funnel existed has no sales type. It follows the direct customer's flow, with the same gates: the Sales Manager verifies it before it goes further, and its first approved order makes it a customer. Nothing backfills a sales type; it only says who bills.
+A lead raised before the funnel existed has no sales type. It follows the direct customer's flow, with the same gates: the Sales Manager verifies it before it goes further, and its first invoiced order makes it a customer. Nothing backfills a sales type; it only says who bills.
 
 ### Two states that are not rungs
 
@@ -172,20 +172,19 @@ A bulk button is the most tempting place in a product to quietly skip the checkl
 
 ## Lead and customer: when the word changes
 
-An account is either a **lead** or a **customer** (`kind`). The code converts a lead to a customer on its **first approved order**, once the Sales Manager has verified it. An order that is declined, cancelled or still waiting with Accounts does not count. A distributor is the exception and keeps the older rule: it converts once it has ordered before.
+An account is either a **lead** or a **customer** (`kind`). The code converts a lead to a customer on its **first invoiced order**, once the Sales Manager has verified it. An order that is declined, cancelled, duplicated, fully returned or not yet invoiced does not count. A distributor is the exception: it converts on its second invoiced order. A shop marked third-party never converts on an order.
 
-<Rule title="Verified and approved, in either order">
-1. **Accounts approving an order** for a verified lead.
-2. **The Sales Manager verifying a lead** whose order Accounts had already approved.
-3. **An ERP order**, once [the ERP takes the orders](/docs/erp/order-book) — when its Accounts approval reaches the book.
-4. **A later order**, from a call or the handset, where an earlier one was approved and the lead was not converted then.
-5. **A stage move** that puts the account on the book, through the gate and never by override.
+<Rule title="Verified and invoiced, in either order">
+1. **An order being invoiced** for a verified lead, wherever the order came from.
+2. **The Sales Manager verifying a lead** whose order was already invoiced.
+3. **A stage move** that puts the account on the book, through the gate and never by override.
+4. **An Accounts bypass**, a person's decision with a recorded reason.
 </Rule>
 
 On conversion the account becomes a customer, its converted date is set, and the person who owned the lead becomes its **sales account manager**. The back-office seat is left for somebody to decide.
 
 <Callout kind="why">
-A first order from a shop that has just finished a trial is a few cans to try in their own booth — the tail of the trial, not the start of a relationship, and it often does not repeat. Counting it as a customer inflated every conversion figure with shops that ordered once and were never heard from again. A distributor is not held to this: there is no trial order in an appointment, and they are invoiced from approval.
+An order is not a sale until it is invoiced. Counting orders when they were placed or approved made customers of shops whose order was later cancelled or never billed.
 </Callout>
 
 ## Working leads are held back from the Call Log
@@ -217,6 +216,6 @@ Leads in the trash are on nobody's list. Who may **act** on a lead follows the s
 
 ## Where the code and the intent disagree today
 
-- **AGENTS.md still says a lead becomes a customer on the first order.** Its "§22" section describes `kind` flipping at the first order. The code converts on the second, everywhere (`lead-ladder.ts` `promotesToCustomerAt`, `lead-conversion-service.ts`). This page documents the code.
+- **The ladder engine still names the second order.** `promotesToCustomerAt` in `lead-ladder.ts` returns `second_order`, and is read for stage moves by hand; what an order converts on is `meetsConversionRule` in `lead-conversion-service.ts`.
 - **The conversion service names two callers; there are four paths.** Its header says "the CRM's interaction save and the handset's order handler", but order approval (`order-approval-service.ts`) and the stage move (`lead-service.ts` `applyLeadStageMove`) also convert, and the interaction save spreads `conversionColumns` rather than calling the shared function.
 - **Two settings for the Suspect visit cap.** `leads.suspectMaxVisits` is retired and no longer read; the live cap is `mbos.leads.maxSuspectVisits`. The old key still appears on the settings list.

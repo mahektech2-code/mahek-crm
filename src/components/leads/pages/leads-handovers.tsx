@@ -14,7 +14,7 @@ import { HandoversScreen } from "@/components/leads/handovers/handovers-screen";
  * for the relationship to pass to a customer manager in the same breath. That
  * is two sentences joined by an "and" that hides the fact they are
  * independent: `kind` answers what the account IS and flips on the first
- * order, `relationship_owner_id` answers who RUNS it, and nothing derives one
+ * invoiced order, `relationship_owner_id` answers who RUNS it, and nothing derives one
  * from the other. This screen is the gap between them, asked of the book
  * rather than kept in a column.
  *

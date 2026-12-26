@@ -805,7 +805,7 @@ export function RecordScreen({
                    is not behind on anything. */
                 customer.thirdParty && customer.kind === "lead"
                 ? "No target — billed by its distributor, so it counts to that account's month"
-                : "No target — a lead picks one up on its first order"
+                : "No target — a lead picks one up when it becomes a customer"
               : `of ${money(target.amount)}${target.isDefault ? " (default target)" : ""}`
           }
           progress={targetPct}
