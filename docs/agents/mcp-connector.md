@@ -136,6 +136,18 @@ own temporary views built with `connectorTables()`, which drops
 `CONNECTOR_NEVER_TABLES` even for a manager whose modules would let Ask AI
 read them. `mcp-tools.test.ts` greps the tools for these names.
 
+## Hiring
+
+`tools/hire.ts`: openings, the pipeline, one candidate and the week's
+interviews, read only. They go through `hireContext()` and the Hire screens'
+own services, so the Hire role narrows them. Two rules are stricter than the
+screens: a role must be set on the Access screen (the level fallback would make
+an admin of another app a Hire admin), and an interviewer gets their own
+interviews only. Hold reasons, interview places, phone, email, gender, age, CVs,
+profiles, messages, documents and answers are never sent: build each answer
+field by field, never by spreading a record. `hire-tools.db.test.ts` pins the
+roles and the exact fields.
+
 ## Explaining an answer, and reading the rule code
 
 Owner's call, 2026-12-15: documentation goes stale, so WHY is answered by the
