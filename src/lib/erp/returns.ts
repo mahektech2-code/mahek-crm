@@ -126,7 +126,7 @@ export type ReturnableLine = {
   godown: string;
   /** Sent on this line from this lot, in its allocation unit (cans, where no lot was allocated). */
   sent: number;
-  /** Already on a live customer return. */
+  /** Already on a live customer return: what arrived, once received, so a short receipt is free to return again. */
   returned: number;
   ratePaise: number | null;
   discountBp: number | null;
@@ -158,7 +158,7 @@ export async function returnableLines(ex: Ex = db, opts: { unallocatedDays?: num
            b.lot_from as "lotFrom", b.lot_code as "lotCode", b.godown_id as "godownId", g.name as godown,
            b.quantity::float8 as sent, o.rate_paise::float8 as rate, o.discount_bp as "discountBp", d.gst_bp as "gstBp",
            o.tally_bill_no as "billNo", d.dispatch_date::text as "dispatchDate",
-           coalesce((select sum(r.quantity) from erp_customer_returns r where r.batch_code_id = b.id and r.status = 'open'), 0)::float8 as returned
+           coalesce((select sum(coalesce(r.received_qty, r.quantity)) from erp_customer_returns r where r.batch_code_id = b.id and r.status = 'open'), 0)::float8 as returned
       from erp_batch_codes b
       join erp_orders o on o.id = b.order_id
       join erp_order_details d on d.order_id = o.id
@@ -176,7 +176,7 @@ export async function returnableLines(ex: Ex = db, opts: { unallocatedDays?: num
            'fg', null, o.godown_id, g.name,
            o.qty_cans::float8, o.rate_paise::float8, o.discount_bp, d.gst_bp,
            o.tally_bill_no, d.dispatch_date::text,
-           coalesce((select sum(r.quantity) from erp_customer_returns r where r.order_id = o.id and r.batch_code_id is null and r.status = 'open'), 0)::float8
+           coalesce((select sum(coalesce(r.received_qty, r.quantity)) from erp_customer_returns r where r.order_id = o.id and r.batch_code_id is null and r.status = 'open'), 0)::float8
       from erp_orders o
       left join erp_order_details d on d.order_id = o.id
       join customers c on c.id = o.billing_customer_id
@@ -230,6 +230,26 @@ export function valuedQty(line: Pick<ReturnableLine, "boxType" | "lotFrom" | "ca
   const litres = returnLitres({ qty, lotFrom: line.lotFrom, cansPerBox: line.cansPerBox, millilitres: line.millilitres });
   if (orderType(line.boxType) === "Drum") return litres;
   return line.lotFrom === "pack" ? qty * line.cansPerBox : qty;
+}
+
+/**
+ * The batches that exist for a finished good — filled, packed or sent — which
+ * is what a batch read off a returned can may be. Keyed by finished good.
+ */
+export async function realBatches(ex: Ex = db): Promise<Map<string, string[]>> {
+  const rows = await q<{ fg: string; lot: string }>(ex, sql`
+    select finished_good_id as fg, lot_code as lot from erp_fg_fills
+    union select finished_good_id, batch_no from erp_pack_lines
+    union select finished_good_id, lot_code from erp_fg_entries
+    union select finished_good_id, lot_code from erp_batch_codes where lot_from = 'fg' and finished_good_id is not null
+    order by 1, 2`);
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    const list = out.get(r.fg);
+    if (list) list.push(r.lot);
+    else out.set(r.fg, [r.lot]);
+  }
+  return out;
 }
 
 /* ========================================================= unit register */
@@ -346,6 +366,19 @@ export async function returnRowsForTrace(kind: string, code: string, ex: Ex = db
         sub: `${r.date} · ${r.status === "cancelled" ? "cancelled" : r.status === "rejected" ? "rejected" : r.outward === "confirmed" ? "returned, stock reduced" : r.status === "approved" ? "debit note issued, goods not yet sent" : "awaiting approval"}`,
         href: erpLink("vendorReturns", { open: String(r.id) }),
         tone: r.outward === "confirmed" ? "warn" : undefined,
+      });
+  }
+  if (kind === "sfg") {
+    const rows = await q<Row>(ex, sql`
+      select r.id, r.return_no as no, p.quantity::float8 as qty, p.status, c.name as customer
+        from erp_return_replacements p join erp_customer_returns r on r.id = p.customer_return_id join customers c on c.id = r.customer_id
+       where p.sfg_lot_code = ${code} and p.status <> 'reversed' order by p.created_at`);
+    for (const r of rows)
+      out.push({
+        text: `${nf3(Number(r.qty))} L replaced spoiled thinner on ${customerReturnLabel(Number(r.no))} from ${r.customer}`,
+        sub: r.status === "pending" ? "replacement pending" : "taken from this lot",
+        href: erpLink("customerReturns", { open: String(r.id) }),
+        tone: "warn",
       });
   }
   if (kind === "fg" || kind === "pack" || kind === "order") {

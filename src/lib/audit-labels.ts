@@ -539,6 +539,9 @@ const DESCRIBE: Record<string, Describer> = {
   /* ---- empty drums, scrap sale and scrap receipts */
   "erp.rawMaterial.photos": () => ["changed a can's photos"],
   "erp.quotes.edit": () => ["edited the quotation sheet"],
+  "erp.customerReturn.transport": () => ["changed a customer return's transport cost"],
+  "erp.customerReturn.addReplacement": () => ["added the replacement material a return inspection was waiting for"],
+  "erp.customerReturn.passQc": () => ["passed QC on stock refilled from a customer return"],
   /* ---- a requirement's PO, by the item's purchase rule */
   "erp.requisition.linkPo": () => ["linked a purchase requirement to a PO number from the Quotation manager"],
   "erp.requisition.unlinkPo": () => ["took a Quotation manager PO number off a purchase requirement"],

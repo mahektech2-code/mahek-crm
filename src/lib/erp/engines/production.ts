@@ -129,6 +129,61 @@ export function batchState(boxes: number, cansPerBox: number, lines: PackLine[])
   return { totalCans, usedCans, remaining: totalCans - usedCans, complete: totalCans > 0 && usedCans === totalCans };
 }
 
+/** A can lot's cost before it is turned into a rate. `unknown` means some part of it has none. */
+export type LotCost = { cost: number; cans: number; litres: number; basis: string; unknown: boolean };
+
+/** One packing line, as far as a returned lot needs it: which can lot went into which batch. */
+export type PackedFrom = { batchNo: string; finishedGoodId: string; fgLotCode: string; cans: number };
+
+/**
+ * The cost of cans that came back out of a packing batch. A goods return puts
+ * them into can stock under the BATCH number, which no filling record carries,
+ * so their cost is what went into that batch: each source lot's cost per can,
+ * weighted by the cans drawn. The empty box is not part of it — repacking pays
+ * for a new one, and an intact box never becomes cans.
+ *
+ * A source lot may itself have come back from an earlier batch, so this follows
+ * the chain. A batch that matches nothing is left out, and one with a source of
+ * unknown or zero cost is unknown: never read as free.
+ */
+export function returnedLotCosts(filled: Map<string, LotCost>, returned: string[], packed: PackedFrom[], extra: Map<string, number> = new Map()): Map<string, LotCost> {
+  const lines = new Map<string, PackedFrom[]>();
+  for (const l of packed) {
+    const k = `${l.finishedGoodId}|${l.batchNo}`;
+    const a = lines.get(k);
+    if (a) a.push(l);
+    else lines.set(k, [l]);
+  }
+  /* `extra` is paise added to a lot as a whole — its return transport — so whatever is packed out of it carries its share. */
+  const out = new Map([...filled].map(([k, v]) => [k, extra.has(k) ? { ...v, cost: v.cost + extra.get(k)! } : v]));
+  const seen = new Set<string>();
+  const isReturned = new Set(returned);
+  const resolve = (key: string): LotCost | undefined => {
+    const have = out.get(key);
+    if (have || seen.has(key) || !isReturned.has(key)) return have;
+    seen.add(key);
+    const from = lines.get(key);
+    if (!from) return undefined;
+    const sum: LotCost = { cost: 0, cans: 0, litres: 0, basis: "can", unknown: false };
+    for (const l of from) {
+      const src = resolve(`${l.finishedGoodId}|${l.fgLotCode}`);
+      sum.cans += l.cans;
+      if (!src || src.unknown || src.cans <= 0 || src.cost <= 0) {
+        sum.unknown = true;
+        continue;
+      }
+      sum.cost += (src.cost / src.cans) * l.cans;
+      sum.litres += (src.litres / src.cans) * l.cans;
+      sum.basis = src.basis;
+    }
+    sum.cost += extra.get(key) ?? 0;
+    out.set(key, sum);
+    return sum;
+  };
+  for (const key of returned) resolve(key);
+  return out;
+}
+
 /** Empty boxes a batch consumes, and what they cost. */
 export function boxFigures(boxes: number, emptyBoxesRequired: number, boxRatePaise: number | null) {
   const emptyBoxes = boxes * (emptyBoxesRequired || 0);

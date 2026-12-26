@@ -259,8 +259,8 @@ async function navCounts(ctx: ErpContext, only: ReadonlySet<string> | null): Pro
       (db.execute(sql`
         select (select count(*) from erp_purchase_returns where status = 'pending')::int as approve,
                (select count(*) from erp_return_outwards where status = 'draft')::int as outward,
-               (select count(*) from erp_customer_returns r where r.status = 'open' and r.received_qty is not null and r.received_qty > coalesce((
-                  select sum(d.quantity) from erp_return_dispositions d where d.customer_return_id = r.id and d.status = 'active'), 0))::int as qc
+               (select count(*) from erp_customer_returns r where r.status = 'open' and r.received_qty is not null and (r.received_qty > coalesce((
+                  select sum(d.quantity) from erp_return_dispositions d where d.customer_return_id = r.id and d.status = 'active'), 0) or exists (select 1 from erp_return_dispositions h where h.customer_return_id = r.id and h.status = 'active' and (h.needs_qc and h.held_qty > 0 and h.qc_passed_at is null or exists (select 1 from erp_return_replacements p where p.disposition_id = h.id and p.status = 'pending')))))::int as qc
       `) as unknown as Promise<{ approve: number; outward: number; qc: number }[]>).then((r) => {
         if (ctx.screens.has("vendorReturns") && (ctx.administrator || ctx.powers.has("returnApprove"))) out.vendorReturns = Number(r[0]?.approve ?? 0);
         if (ctx.screens.has("returnOutwards")) out.returnOutwards = Number(r[0]?.outward ?? 0);
