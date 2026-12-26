@@ -141,7 +141,7 @@ export type SaveVisitArgs = {
   leftShopDispute?: { reason: string; seenAt: number; metres: number | null } | null;
 };
 
-export async function saveVisit(args: SaveVisitArgs): Promise<string> {
+export async function saveVisit(args: SaveVisitArgs): Promise<{ visitId: string; closedFollowUps: number }> {
   const stamped = await stamp('visit');
   const base = args.id ? { ...stamped, id: args.id } : stamped;
   const orderIds = args.linkedOrderIds ?? [];
@@ -222,6 +222,7 @@ export async function saveVisit(args: SaveVisitArgs): Promise<string> {
       const { createTask } = await import('./tasks');
       await createTask({
         title: `${followUpVerb(args.nextFollowUpMode)} ${args.customerName}`,
+        sourceType: (args.nextFollowUpMode ?? 'visit') === 'visit' ? 'visit_follow_up' : 'call_follow_up',
         customerId: args.customerId,
         priority: 'Normal',
         dueDate: args.nextFollowUpDate,
@@ -453,7 +454,10 @@ export async function saveVisit(args: SaveVisitArgs): Promise<string> {
     });
   }
 
-  return base.id;
+  const { closeFollowUps } = await import('./tasks');
+  const closedFollowUps = await closeFollowUps('visit', args.customerId, base.clientCreatedAt);
+
+  return { visitId: base.id, closedFollowUps };
 }
 
 /**

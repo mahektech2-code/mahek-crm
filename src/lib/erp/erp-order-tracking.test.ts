@@ -25,7 +25,10 @@ import {
   erpFgEntries,
   erpOrderHolds,
   erpOrderMilestones,
+  erpOrderRatings,
   erpOrderTracking,
+  complaints,
+  notifications,
   erpOrders,
   erpProductPacking,
   erpTransportMessages,
@@ -44,6 +47,7 @@ import { today } from "@/lib/erp/screens/common";
 import { addDays } from "@/lib/erp/engines/logistics";
 import * as L from "@/lib/erp/logistics";
 import * as T from "@/lib/erp/order-tracking";
+import * as R from "@/lib/erp/order-rating";
 import { impactReport } from "@/lib/impact/registry";
 import { testPhone } from "@/lib/test-phone";
 
@@ -92,7 +96,7 @@ before(async () => {
   await db.execute(sql`
     truncate users, customers, erp_customer_profiles, erp_orders, erp_batch_codes, erp_order_details, erp_fg_entries,
              erp_pack_entries, erp_transport_allocations, erp_transport_payments, erp_trips, erp_order_reviews, erp_transports, erp_lrs,
-             erp_transport_events, erp_transport_messages, erp_order_tracking, erp_order_milestones, erp_order_holds,
+             erp_transport_events, erp_transport_messages, erp_order_ratings, erp_order_tracking, erp_order_milestones, erp_order_holds,
              erp_user_powers, erp_godown_staff, erp_user_settings, audit_log restart identity cascade`);
   await db.execute(sql`update erp_series set last = 0`);
   admin = await makeUser("Kavita Admin", "admin");
@@ -121,6 +125,31 @@ after(async () => {
 const WORKDAY = new Date(`${TODAY}T00:00:00Z`).getUTCDay() === 0 ? addDays(TODAY, 1) : TODAY;
 const NOON = new Date(`${WORKDAY}T12:00:00+05:30`);
 const noonOn = (day: string) => new Date(`${day}T12:00:00+05:30`);
+
+/** Takes an order through to the door and marks it delivered today, telling the customer. */
+async function deliveredOrder(qty: number, extra: Record<string, string> = {}) {
+  const ctx = await as(admin);
+  const o = await takeOrder(qty, extra);
+  await clearGates(o.orderNo);
+  assert.ok((await mod("orders").actions!.ready(ctx, o.id, {})).ok);
+  assert.ok((await mod("orders").forms!.allocate(ctx, { lot: "FG7BH", qty: String(qty) }, [], o.id)).ok);
+  const [pdf] = await db.insert(attachments).values({ id: id("att"), filename: `MMI-${qty}.pdf`, storedRef: `pg:${tag}${qty}`, contentType: "application/pdf", sizeBytes: 10, status: "available", uploadedById: admin.id }).returning();
+  assert.ok((await billIt(ctx, [o.id], { invoiceNo: `MMI/${tag}/${qty}`, invoiceDate: TODAY, invoiceFile: pdf.id })).ok);
+  assert.ok((await mod("orders").actions!.approveInvoice(ctx, o.id, {})).ok);
+  assert.ok((await mod("orderDetails").actions!.verify(ctx, o.id, { date: TODAY })).ok);
+  const [tr] = await db.select().from(erpTransports).where(eq(erpTransports.orderNo, o.orderNo));
+  assert.ok((await L.markAtTransport(ctx, [tr.id])).ok);
+  const up = await L.uploadLrs(ctx, [{ lrNo: `LRR-${tag}-${qty}`, lrDate: TODAY, transporter: "VRL", destination: "Pune", packages: qty }]);
+  assert.ok(up.ok);
+  assert.ok((await L.attachLr(ctx, up.data.ids[0], [tr.id])).ok);
+  const t = await tokenOf(o.orderNo);
+  assert.equal((await T.publicOrderTracking(t.token))!.rating, null, "no rating box before delivery");
+  assert.equal((await R.submitRating(t.token, { stars: 5 })).ok, false, "nor can one be posted");
+  assert.ok((await L.markDelivered(ctx, [tr.id], { date: TODAY, receivedBy: "Ramesh", notify: true })).ok);
+  const told = (await db.select().from(erpTransportMessages).where(sql`${tr.id} = any(${erpTransportMessages.transportIds}) and ${erpTransportMessages.kind} = 'delivered'`));
+  return { o, t, trId: tr.id, told };
+}
+const lowNotices = async (orderNo: number) => (await db.select().from(notifications)).filter((n) => n.title.startsWith("Low rating") && n.title.endsWith(`Order ${orderNo}`));
 
 describe("customer order tracking", () => {
   test("from verification to delivery: one link, every step once, holds, documents and messages", async () => {
@@ -504,5 +533,78 @@ describe("the delivery record on the customer's page", () => {
     /* Once closed, its note can still be edited, and the day stays. */
     assert.equal(msg(await update({ ...values, note: "signed copy filed" })), "ok");
     assert.equal((await row()).deliveredOn, ago(2));
+  });
+});
+
+describe("rate our service after delivery", () => {
+  test("the billing party rates once, edits for 24 hours, and a low rating is told to the ERP admins and can become a complaint", async () => {
+    const { o, t, trId, told } = await deliveredOrder(17);
+    assert.equal(told.length, 1);
+    assert.match(told[0].body, new RegExp(`Rate our service: https://one.test/t/${t.token}`));
+
+    const page = (await T.publicOrderTracking(t.token))!;
+    assert.equal(page.rating?.mode, "new");
+    assert.equal((await R.submitRating(t.token, { stars: 9 })).ok, false);
+    assert.equal((await R.submitRating("not-a-real-token-at-all", { stars: 5 })).ok, false);
+
+    const first = new Date();
+    assert.ok((await R.submitRating(t.token, { stars: 2, reasons: ["damaged", "late"], comment: "Two cans were leaking." }, first)).ok);
+    assert.equal((await lowNotices(o.orderNo)).length, 1);
+    assert.equal((await lowNotices(o.orderNo))[0].userId, admin.id);
+    assert.equal((await T.publicOrderTracking(t.token))!.rating?.mode, "edit");
+
+    /* An edit within the day changes the one row, and a low rating edited low is not told again. */
+    assert.ok((await R.submitRating(t.token, { stars: 1, reasons: ["damaged"], comment: "Three, in fact." })).ok);
+    const rows = await db.select().from(erpOrderRatings).where(eq(erpOrderRatings.orderNo, o.orderNo));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].stars, 1);
+    assert.equal((await lowNotices(o.orderNo)).length, 1);
+
+    const later = new Date(first.getTime() + 25 * 3600_000);
+    assert.equal((await T.publicOrderTracking(t.token, later))!.rating?.mode, "read");
+    assert.equal((await R.submitRating(t.token, { stars: 5 }, later)).ok, false);
+    const tooLate = noonOn(addDays(TODAY, 31));
+    assert.equal((await T.publicOrderTracking(t.token, tooLate))!.rating, null, "gone after thirty days");
+
+    const ctx = await as(admin);
+    assert.ok((await R.raiseRatingComplaint(ctx, rows[0].id)).ok);
+    assert.equal((await R.raiseRatingComplaint(ctx, rows[0].id)).ok, false, "once");
+    const [c] = await db.select().from(complaints).where(eq(complaints.customerId, "cus_shree"));
+    assert.match(c.description, /1 of 5/);
+
+    /* Reopened: the card goes, the rating stays and says so. */
+    const impact = await impactReport("erp-delivery-reopen", trId);
+    assert.ok(impact.ok);
+    assert.ok((await L.reopen(ctx, trId, "marked by mistake", { typed: impact.data.confirmWord, fingerprint: impact.data.fingerprint })).ok);
+    assert.equal((await T.publicOrderTracking(t.token))!.rating, null);
+    assert.equal((await R.submitRating(t.token, { stars: 5 })).ok, false);
+    assert.equal((await R.listRatings({ orderNo: o.orderNo }))[0].reopened, true);
+  });
+
+  test("the delivery party sees no rating box, gets no rating line, and its link cannot post one", async () => {
+    const { o, t, told } = await deliveredOrder(18, { delivery: "Ganesh Hardware" });
+    assert.ok(t.deliveryToken);
+    assert.equal(told.length, 2);
+    for (const m of told) assert.equal(m.body.includes("Rate our service"), m.customerId === "cus_shree");
+    assert.ok(!told.find((m) => m.customerId === "cus_shop")!.body.includes(t.token), "and never the billing party's link");
+    assert.equal((await T.publicOrderTracking(t.deliveryToken!))!.rating, null);
+    assert.equal((await R.submitRating(t.deliveryToken!, { stars: 1 })).ok, false);
+    assert.equal((await db.select().from(erpOrderRatings).where(eq(erpOrderRatings.orderNo, o.orderNo))).length, 0);
+    assert.equal((await T.publicOrderTracking(t.token))!.rating?.mode, "new");
+  });
+
+  test("with nobody holding ERP admin, a low rating goes to the Admin Console admins", async () => {
+    const [boss] = await db.insert(users).values({ id: id("usr"), name: "Console Boss", email: "boss@track.test", phone: testPhone(), passwordHash: "x", role: "admin", initials: "CB" }).returning();
+    await db.insert(appAccess).values({ id: id("aca"), userId: boss.id, app: "admin", role: "admin" });
+    const { o, t } = await deliveredOrder(19);
+    await db.update(users).set({ active: false }).where(eq(users.id, admin.id));
+    try {
+      assert.ok((await R.submitRating(t.token, { stars: 3 })).ok);
+    } finally {
+      await db.update(users).set({ active: true }).where(eq(users.id, admin.id));
+    }
+    const sent = await lowNotices(o.orderNo);
+    assert.deepEqual(sent.map((n) => n.userId), [boss.id]);
+    assert.equal(sent[0].href, null, "general, so it shows in whichever bell they read");
   });
 });

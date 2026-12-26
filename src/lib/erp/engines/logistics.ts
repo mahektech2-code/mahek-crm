@@ -440,6 +440,8 @@ export type MessageFacts = {
   destination?: string | null;
   pickupPoint?: string | null;
   pickupContact?: string | null;
+  /** Rate our service: the billing party's links for orders now wholly delivered. Never the delivery party's. */
+  rateLinks?: { orderNo: number; url: string }[];
   signature: string;
 };
 
@@ -506,6 +508,10 @@ export function customerMessage(kind: MessageKind, f: MessageFacts): string {
     lines.push("Thank you for your business. If anything is short or damaged, please reply here.");
   }
   if (f.trackUrl && kind !== "delivered") lines.push("", `Track it: ${f.trackUrl}`);
+  if (kind === "delivered" && f.rateLinks?.length) {
+    const many = f.rateLinks.length > 1;
+    lines.push("", ...f.rateLinks.map((r) => `Rate our service${many ? ` (order ${r.orderNo})` : ""}: ${r.url}`));
+  }
   lines.push("", `— ${f.signature}`);
   return lines.join("\n").replace(/\n{3,}/g, "\n\n");
 }

@@ -10084,6 +10084,9 @@ export const mbosTasks = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
     snoozedTo: date("snoozed_to"),
     snoozeReason: text("snooze_reason"),
+    /** The day it was first due, kept when the salesman moves it. `due_date`
+     *  holds the new day, which is what old handsets and escalation read. */
+    originalDueDate: date("original_due_date"),
     /** Set when an overdue task was escalated to a manager. Written once. */
     escalatedAt: timestamp("escalated_at", { withTimezone: true }),
     /** Where the system raised it itself: `rejected_order`, `sample`, `visit`. */
@@ -10111,6 +10114,30 @@ export const mbosTasks = pgTable(
     index("mbos_tasks_customer_idx").on(t.customerId),
     index("mbos_tasks_overdue_idx").on(t.status, t.dueDate),
   ],
+);
+
+/**
+ * A SALESMAN'S OWN REMINDERS, deliberately not rows of `mbos_tasks`.
+ *
+ * Everything that reads tasks — the manager's screens, the score, escalation,
+ * the automations — must never see these, and a table of their own is what
+ * guarantees it rather than a filter each of them would have to remember.
+ * Deleting is a status, so a phone that was offline hears of it.
+ */
+export const mbosTodos = pgTable(
+  "mbos_todos",
+  {
+    ...mbosColumns(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    dueDate: date("due_date"),
+    /** `open`, `done` or `deleted`. */
+    status: text("status").notNull().default("open"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [index("mbos_todos_user_idx").on(t.userId, t.updatedAt)],
 );
 
 /* ------------------------------------------------------ lead validation */
@@ -15176,6 +15203,32 @@ export type ErpBillRequest = typeof erpBillRequests.$inferSelect;
  * `backfilled`: made for an order already in flight on the day this shipped —
  * nothing is sent to its customer automatically.
  */
+/**
+ * RATE OUR SERVICE — what the billing party thought of a delivered order: one
+ * per order, written from the public tracking page, editable for a few hours.
+ * The rules are `lib/erp/engines/order-rating.ts`.
+ */
+export const erpOrderRatings = pgTable(
+  "erp_order_ratings",
+  {
+    id: text("id").primaryKey(),
+    orderNo: integer("order_no").notNull(),
+    customerId: text("customer_id").notNull().references(() => customers.id),
+    stars: integer("stars").notNull(),
+    reasons: text("reasons").array().notNull().default(sql`'{}'::text[]`),
+    comment: text("comment"),
+    /** Set when staff raise a complaint from it — once. */
+    complaintId: text("complaint_id").references(() => complaints.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("erp_order_ratings_order_key").on(t.orderNo),
+    index("erp_order_ratings_created_idx").on(t.createdAt),
+    check("erp_order_ratings_stars_check", sql`${t.stars} between 1 and 5`),
+  ],
+);
+
 export const erpOrderTracking = pgTable(
   "erp_order_tracking",
   {

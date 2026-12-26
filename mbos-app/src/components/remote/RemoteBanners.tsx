@@ -35,6 +35,7 @@ const OPENABLE = new Set([
   'salary',
   'samples',
   'tasks',
+  'todos',
 ]);
 
 const TONES = {

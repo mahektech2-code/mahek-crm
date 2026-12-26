@@ -104,6 +104,7 @@ export const FROM_LABEL: Record<string, string> = {
   order: 'Order',
   pay: 'Payment',
   tasks: 'Tasks',
+  todos: 'To-dos',
   samples: 'Samples',
   sync: 'Waiting to send',
   attendance: 'Attendance',
@@ -472,7 +473,7 @@ export function AppFrame({
        he is standing outside is typed in rather than found for a second time. */
     { glyph: 'person', tint: C.primaryDeep, label: 'Add lead', sub: 'A shop you just walked past', run: () => { set({ sheet: 'leadForm' }); router.push(`/leads${fromHere}`); } },
     { glyph: 'camera', tint: C.warnInk, label: 'Add expense', sub: 'Take a photo of the bill', run: () => router.push(`/expenses${fromHere}`) },
-    { glyph: 'task', tint: C.ink, label: 'Create task', sub: 'For you or for someone else', run: () => router.push(`/tasks${fromHere}`) },
+    { glyph: 'task', tint: C.ink, label: 'Add to-do', sub: 'A reminder only you see', run: () => router.push(`/todos?add=1${fromHere.replace('?', '&')}`) },
     { glyph: 'sample', tint: C.primaryDeep, label: 'Request sample', sub: 'Sent for approval', run: () => router.push(`/samples${fromHere}`) },
   ];
 

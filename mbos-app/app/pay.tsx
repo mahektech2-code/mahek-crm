@@ -28,6 +28,7 @@ import {
 import { copyToClipboard, openWhatsApp, receiptMessage } from '../src/lib/messaging';
 import { takePhoto } from '../src/native/capture';
 import { useStore } from '../src/state/store';
+import { closedMessage } from '../src/engines/todo-split';
 import { useBoot } from '../src/state/boot';
 
 /**
@@ -500,8 +501,9 @@ export default function PayScreen() {
     const visitId = visitNow && (visitNow.customerId === cust.id || visitNow.customerId === current?.id) ? visitNow.visitId ?? null : null;
     let receiptRef: string;
     let paymentId: string;
+    let closedFollowUps: number;
     try {
-      ({ receiptRef, paymentId } = await collectPayment({
+      ({ receiptRef, paymentId, closedFollowUps } = await collectPayment({
         customerId: cust.id,
         customerName: cust.name,
         userId: boot.session?.user.id ?? '',
@@ -570,13 +572,18 @@ export default function PayScreen() {
     setPicked(new Set());
     setUtr('');
 
+    const closed = closedMessage(closedFollowUps);
+    if (closed) notify(closed);
+    /* The receipt dialog covers a toast, so the dialog says it too. */
+    const closedLine = closed ? ` ${closed}.` : '';
+
     /* Offered, never sent. Nothing goes out on the company's behalf, and the
        payment is not recorded as receipted until a human presses send. */
     askConfirm({
       title: 'Send the receipt?',
       body: phone
-        ? `${inrFromPaise(amtNow)} saved for ${cust.name}. WhatsApp will open with the receipt ready. You press send.`
-        : `${inrFromPaise(amtNow)} saved for ${cust.name}. This shop has no number saved, so you can only copy the receipt.`,
+        ? `${inrFromPaise(amtNow)} saved for ${cust.name}. WhatsApp will open with the receipt ready. You press send.${closedLine}`
+        : `${inrFromPaise(amtNow)} saved for ${cust.name}. This shop has no number saved, so you can only copy the receipt.${closedLine}`,
       confirmLabel: phone ? 'Open WhatsApp' : 'Copy the receipt',
       cancelLabel: 'Cancel',
       tone: 'navy',

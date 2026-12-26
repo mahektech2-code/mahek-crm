@@ -31,6 +31,7 @@ export const ROUTE_MOTION: Record<string, ScreenMotion> = {
   samples: 'deeper',
   sample: 'deeper',
   tasks: 'deeper',
+  todos: 'deeper',
   leads: 'deeper',
   lead: 'deeper',
   'lead-actions': 'deeper',

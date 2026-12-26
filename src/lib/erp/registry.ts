@@ -253,6 +253,7 @@ export const ERP_GROUPS: ErpGroup[] = [
         v("trackLr", "On the road"),
         v("delivered", "Delivered"),
         v("lrMessages", "Customer messages"),
+        v("ratings", "Ratings"),
         v("freight", "Transport expenses"),
         v("transporters", "Transporters"),
         v("allBills", "All bills"),

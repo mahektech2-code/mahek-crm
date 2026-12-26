@@ -16,6 +16,7 @@ export const ENTITY_LABEL: Record<string, string> = {
   payment: 'Payment',
   attendance: 'Punch in or out',
   task: 'Task',
+  todo: 'To-do',
   sample: 'Sample request',
   complaint: 'Complaint',
   expense: 'Expense claim',

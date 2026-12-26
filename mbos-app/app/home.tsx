@@ -42,6 +42,8 @@ import { syncPunchOutReminders } from '../src/native/punch-out-reminder';
 import { ordersToday } from '../src/data/orders';
 import { cashInHand } from '../src/data/payments';
 import { bucketOf, listOpenTasks } from '../src/data/tasks';
+import { openTodoCount } from '../src/data/todos';
+import { isTask } from '../src/engines/todo-split';
 import { listLeads, type Lead } from '../src/data/leads';
 import { LeadActionCard } from '../src/components/leads/lead-action-card';
 import {
@@ -183,6 +185,8 @@ type Day = {
   cashSentence: string;
   tasks: number;
   tasksOverdue: number;
+  todos: number;
+  todosOverdue: number;
   checkedInAt: number | null;
   /** The day is running — a session is open. */
   running: boolean;
@@ -208,6 +212,8 @@ const EMPTY: Day = {
   cashSentence: '',
   tasks: 0,
   tasksOverdue: 0,
+  todos: 0,
+  todosOverdue: 0,
   checkedInAt: null,
   running: false,
   workedMinutes: 0,
@@ -502,6 +508,7 @@ export default function Home() {
       visitsToday(userId),
       cashInHand(userId),
       listOpenTasks(),
+      openTodoCount(),
       todayRow(userId),
       dayState(userId),
       /* Two months come down; the first is the current one. Read here rather
@@ -516,7 +523,11 @@ export default function Home() {
          section below is a filter over these rows — see `lead-worklist.ts` —
          so four counts and a list cost one query and can never disagree. */
       listLeads({}),
-    ]).then(([stops, due, follow, orders, visits, cash, tasks, attendance, state, months, pulledAt, leadRows]) => {
+    ]).then(([stops, due, follow, orders, visits, cash, allTasks, ownTodos, attendance, state, months, pulledAt, leadRows]) => {
+      /* Two pages, two counts: what a person gave him, and what the app raised
+         plus his own reminders. */
+      const tasks = allTasks.filter(isTask);
+      const autos = allTasks.filter((t) => !isTask(t));
       setReadErr(null);
       setNeverPulled(pulledAt === 0);
       setMonth(months[0] ?? null);
@@ -543,6 +554,8 @@ export default function Home() {
         cashPaise: cash.totalPaise,
         cashSentence: cash.sentence,
         tasks: tasks.length,
+        todos: autos.length + ownTodos,
+        todosOverdue: autos.filter((t) => bucketOf(t.dueDate, iso) === 'Overdue').length,
         tasksOverdue: tasks.filter((t) => bucketOf(t.dueDate, iso) === 'Overdue').length,
         checkedInAt: attendance?.checkInAt ?? null,
         running: state.running,
@@ -637,6 +650,7 @@ export default function Home() {
     { v: inrFromPaise(day.cashPaise), s: day.cashSentence || 'Nothing to deposit', n: day.cashPaise, fmt: rupees },
     /* "overdue" is not a noun, so it does not take an s: "49 overdue". */
     { v: String(day.tasks), s: day.tasksOverdue ? day.tasksOverdue + ' overdue' : 'None overdue', n: day.tasks, fmt: whole },
+    { v: String(day.todos), s: day.todosOverdue ? day.todosOverdue + ' overdue' : 'None overdue', n: day.todos, fmt: whole },
     {
       v: String(day.followUps),
       s: day.followUpsMissed ? day.followUpsMissed + ' missed' : day.followUpsToday ? day.followUpsToday + ' today' : 'None due',
@@ -2366,16 +2380,17 @@ const WALLET: GlyphShape[] = [{ r: [3, 6, 18, 13, 2] }, { p: 'M3 10h18M16 14h2' 
 /** The day-ahead strip's marks, in `DAY_AHEAD` order: stops, outstanding, follow-ups. */
 const AHEAD_GLYPH: GlyphShape[][] = [ROUTE, WALLET, CAL];
 
-/** The six tiles' marks and their colours, in `DASH_CARDS` order. */
+/** The seven tiles' marks and their colours, in `DASH_CARDS` order. */
 const TILE_GLYPH: GlyphShape[][] = [
   [{ p: 'M4 5h2l2 11h10l2-8H7' }, { c: [10, 20, 1] }, { c: [17, 20, 1] }],
   [{ p: 'M4 10l2-5h12l2 5M4 10v10h16V10M4 10h16M10 20v-5h4v5' }],
   WALLET,
   [{ r: [3, 7, 18, 11, 2] }, { c: [12, 12.5, 2.5] }],
   [{ r: [4, 4, 16, 17, 2] }, { p: 'M8 10l2 2 4-4M8 16h8' }],
+  [{ p: 'M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1' }],
   [{ p: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2' }],
 ];
-const TILE_INK = [C.ink, C.ink, C.danger, C.warnInk, C.warnInk, C.ink];
+const TILE_INK = [C.ink, C.ink, C.danger, C.warnInk, C.warnInk, C.warnInk, C.ink];
 
 const pill48 = {
   minHeight: 48,

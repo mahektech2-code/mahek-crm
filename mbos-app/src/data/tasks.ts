@@ -1,7 +1,8 @@
 import { all, getKv, one, run, setKv } from '../db';
 import { insertAndQueue, stamp, updateAndQueue } from './write';
-import { isoDate } from '../lib/format';
+import { isoDate, todayIst } from '../lib/format';
 import { wirePriority } from '../lib/wire';
+import { closedBy, CLOSING_NOTE, type Closer } from '../engines/todo-split';
 import { expandTaskForm, parseTaskForm, type TaskAnswers, type TaskField, type TaskLinkContext } from '../engines/task-form';
 
 export type Task = {
@@ -30,6 +31,11 @@ export type Task = {
   /** The customer record as the linked questions see it — `taskContextOf`. */
   context: string | null;
   syncState: string;
+  /** `server` for a row the office sent to a phone that did not have it. */
+  deviceId: string;
+  clientCreatedAt: number;
+  /** When it was closed on THIS phone. Never sent; null for the office's. */
+  completedAt: number | null;
 };
 
 /** The questions this task asks. Empty is a plain task: a note and a tick. */
@@ -107,6 +113,8 @@ export async function createTask(args: {
   customerId?: string | null;
   priority?: string;
   dueDate: string;
+  /** What raised it, where the app raised it itself — see `engines/todo-split`. */
+  sourceType?: string;
   /** Called from inside another save's transaction — the visit's follow-up. */
   inTransaction?: boolean;
 }): Promise<string> {
@@ -123,6 +131,7 @@ export async function createTask(args: {
       priority: args.priority ?? 'Normal',
       dueDate: args.dueDate,
       status: 'open',
+      sourceType: args.sourceType,
     },
     /* The row keeps the design's word; the wire carries MahekOne's. */
     payloadExtras: { priority: wirePriority(args.priority) },
@@ -174,6 +183,32 @@ export async function completeTask(
      holds a closed task whose answers are still on the phone. */
   if (args.responses) patch.responses = args.responses;
   await updateAndQueue({ table: 'tasks', entityType: 'task', id, patch });
+  await run('UPDATE tasks SET completedAt = ? WHERE id = ?', [Date.now(), id]);
+}
+
+/** Automatic to-dos closed on this phone since the day began. */
+export async function listDoneSince(since: number): Promise<Task[]> {
+  return all<Task>(`SELECT * FROM tasks WHERE status = 'done' AND completedAt >= ? ORDER BY completedAt DESC`, [since]);
+}
+
+/**
+ * The order, the payment or the visit he has just saved answers the follow-up
+ * that asked for it, so nobody has to tick it off as well.
+ *
+ * It runs after the save and never fails it: the work is already recorded, and
+ * a to-do left open costs one tap. Returns how many it closed.
+ */
+export async function closeFollowUps(closer: Closer, customerId: string, before: number): Promise<number> {
+  try {
+    const today = todayIst();
+    const open = await all<Task>(`SELECT * FROM tasks WHERE status = 'open' AND customerId = ?`, [customerId]);
+    /* `before` keeps the follow-up this very save has just booked. */
+    const answered = open.filter((t) => t.clientCreatedAt < before && closedBy(closer, t, today));
+    for (const t of answered) await completeTask(t.id, { note: CLOSING_NOTE[closer] });
+    return answered.length;
+  } catch {
+    return 0;
+  }
 }
 
 /**

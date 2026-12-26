@@ -5979,7 +5979,14 @@ export async function editTaskCampaign(input: {
       affected = (await tx.execute<{ id: string; userId: string }>(sql`
         update mbos_tasks t
            set title = ${title}, description = ${description}, priority = ${priority},
-               due_date = ${input.dueDate}, updated_at = now(), updated_by_id = ${user.id}
+               ${
+                 /* A new day from the office replaces the salesman's move. An
+                    edit to the words alone leaves his day where he put it. */
+                 dateMoved
+                   ? sql`due_date = ${input.dueDate}, original_due_date = null, snoozed_to = null, snooze_reason = null,`
+                   : sql``
+               }
+               updated_at = now(), updated_by_id = ${user.id}
          where t.campaign_id = ${head.id}
            and t.status in ('open', 'in_progress')
            ${onlyMine(scope, "t.assigned_to_user_id")}

@@ -7,6 +7,7 @@ import { color as C, weight } from '../src/theme/tokens';
 import { useBoot } from '../src/state/boot';
 import { useSignOut } from '../src/state/sign-out';
 import { bucketOf, listOpenTasks } from '../src/data/tasks';
+import { isTask } from '../src/engines/todo-split';
 import { listExpenses, listSamples } from '../src/data/requests';
 import { priceDay } from '../src/data/travel';
 import { cashInHand } from '../src/data/payments';
@@ -47,6 +48,7 @@ const BADGE_TONE: Record<BadgeTone, { bg: string; fg: string }> = {
 const G: Record<string, GlyphShape[]> = {
   nearby: [{ c: [12, 12, 7] }, { c: [12, 12, 2.5] }, { p: 'M12 2v3M12 19v3M2 12h3M19 12h3' }],
   tasks: [{ r: [4, 4, 16, 16, 3] }, { p: 'M8 12l3 3 5-6' }],
+  todos: [{ p: 'M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1' }],
   leads: [{ c: [12, 8, 4] }, { p: 'M4 21c0-4 4-6 8-6s8 2 8 6' }],
   actions: [{ p: 'M5 4h10l4 4v12H5z' }, { p: 'M9 12h6M9 16h4' }],
   orders: [{ p: 'M4 5h2l2 11h10l2-8H7' }, { c: [10, 20, 1] }, { c: [17, 20, 1] }],
@@ -83,6 +85,7 @@ type Counts = {
   toBank: number;
   lateSamples: number;
   overdueTasks: number;
+  overdueTodos: number;
   openLeads: number;
   pendingExpenses: number;
   legsToday: number;
@@ -97,6 +100,7 @@ const EMPTY: Counts = {
   toBank: 0,
   lateSamples: 0,
   overdueTasks: 0,
+  overdueTodos: 0,
   openLeads: 0,
   pendingExpenses: 0,
   legsToday: 0,
@@ -126,6 +130,7 @@ function groupsFor(n: Counts): { label: string; grid: boolean; items: Item[] }[]
            of every pinned shop, and a menu will not wait for either. */
         { label: 'Near me', badge: '', route: 'nearby', glyph: G.nearby, ink: C.primary },
         { label: 'Tasks', badge: n.overdueTasks ? plural(n.overdueTasks, 'overdue', 'overdue') : '', route: 'tasks', glyph: G.tasks, ink: C.primary },
+        { label: 'To-dos', badge: n.overdueTodos ? plural(n.overdueTodos, 'overdue', 'overdue') : '', route: 'todos', glyph: G.todos, ink: C.primary },
         { label: 'Leads', badge: n.openLeads ? plural(n.openLeads, 'open', 'open') : '', route: 'leads', glyph: G.leads, ink: C.primaryDeep },
         /* §24 — the book and what is OWED on it are two questions, and the
            second is the one a morning is made of. The Leads row above is every
@@ -287,7 +292,8 @@ export default function MoreScreen() {
             savedMaps: maps.length,
             toBank: cash.carried.length,
             lateSamples: late.length,
-            overdueTasks: tasks.filter((t) => bucketOf(t.dueDate, today) === 'Overdue').length,
+            overdueTasks: tasks.filter((t) => isTask(t) && bucketOf(t.dueDate, today) === 'Overdue').length,
+            overdueTodos: tasks.filter((t) => !isTask(t) && bucketOf(t.dueDate, today) === 'Overdue').length,
             openLeads,
             pendingExpenses: expenses.filter((e) => e.state === 'Pending').length,
             openSamples: samples.filter((s) => s.state !== 'Converted' && s.state !== 'Rejected').length,

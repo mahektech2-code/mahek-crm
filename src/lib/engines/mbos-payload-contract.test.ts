@@ -428,6 +428,8 @@ const ROUTES: Record<string, Route> = {
   "lead/update": { schema: "leadSchema" },
   "task/create": { schema: "taskSchema" },
   "task/update": { schema: "taskSchema" },
+  "todo/create": { schema: "todoSchema" },
+  "todo/update": { schema: "todoSchema" },
   "expense/create": { schema: "expenseSchema" },
   "attendance/create": { schema: "attendanceSchema" },
   "attendance/update": { schema: "attendanceSchema" },

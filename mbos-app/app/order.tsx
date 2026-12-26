@@ -47,6 +47,7 @@ import {
 import { lastOrderLines, priceKeyFor, ratesForTag, unofferedFor, type ReorderLine } from '../src/data/pricing';
 import { getConfig } from '../src/data/config';
 import { useCustomer, useStore } from '../src/state/store';
+import { closedMessage } from '../src/engines/todo-split';
 import { useBoot } from '../src/state/boot';
 
 type Tab = 'usual' | 'all' | 'order';
@@ -759,7 +760,7 @@ export default function OrderScreen() {
     busyRef.current = true;
     setBusy(true);
     try {
-      const { orderId, needsApproval: sentForApproval } = await saveOrder({
+      const { orderId, needsApproval: sentForApproval, closedFollowUps } = await saveOrder({
         customerId: biller.id,
         customerName: biller.name,
         deliveryCustomerId: deliverTo?.id ?? null,
@@ -786,13 +787,14 @@ export default function OrderScreen() {
         );
       }
       set({ cart: {} });
-      notify(
-        sentForApproval
-          ? 'Sent to Accounts · waiting for approval'
-          : (await isOnline())
-            ? 'Order saved · sending to the office now'
-            : 'Order saved · will send when you have signal',
-      );
+      const sent = sentForApproval
+        ? 'Sent to Accounts · waiting for approval'
+        : (await isOnline())
+          ? 'Order saved · sending to the office now'
+          : 'Order saved · will send when you have signal';
+      /* One toast at a time, so the closed follow-up is said in the same line. */
+      const closed = closedMessage(closedFollowUps);
+      notify(closed ? `${sent} · ${closed}` : sent);
       /* Inside a visit the visit carries on; anywhere else the receipt says what the order is now. */
       if (forVisit) back.go();
       else router.replace(`/order-sent?id=${orderId}`);

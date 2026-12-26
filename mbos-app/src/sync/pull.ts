@@ -84,6 +84,7 @@ export async function applyPull(pull: PullPayload): Promise<number> {
     await c('performance', () => upsertPerformance(pull.performance, now));
     await c('customerTargets', () => replaceCustomerTargets(pull.customerTargets, now));
     await c('tasks', () => upsertTasks(pull.tasks, now));
+    await c('todos', () => upsertTodos(pull.todos));
     await c('leads', () => upsertLeads(pull.leads, now));
     /* AFTER the leads, so the record can never draw a check or a call against
        a lead this pull was about to introduce. Same reason the tombstones run
@@ -1311,6 +1312,34 @@ async function upsertTasks(rows: unknown[] | undefined, now: number): Promise<nu
     );
   });
   return rows.length;
+}
+
+/**
+ * HIS OWN REMINDERS, coming back to a phone that does not have them — a new
+ * handset or a reinstall. One he has changed and not sent yet is the newer
+ * fact and stands.
+ */
+async function upsertTodos(rows: unknown[] | undefined): Promise<number> {
+  if (!Array.isArray(rows)) return 0;
+  return eachRow('todos', rows, async (raw) => {
+    const t = raw as {
+      id: string;
+      title: string;
+      dueDate?: string | null;
+      status: string;
+      completedAt?: number | null;
+      clientCreatedAt?: number | null;
+    };
+    await run(
+      `INSERT INTO todos (id, title, dueDate, status, completedAt, clientCreatedAt, deviceId, syncState)
+       VALUES (?, ?, ?, ?, ?, ?, 'server', 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title, dueDate = excluded.dueDate, status = excluded.status,
+         completedAt = excluded.completedAt, syncState = 'synced'
+       WHERE ${noPending('todos')}`,
+      [t.id, t.title, t.dueDate ?? null, t.status, t.completedAt ?? null, t.clientCreatedAt ?? Date.now()],
+    );
+  });
 }
 
 /**
