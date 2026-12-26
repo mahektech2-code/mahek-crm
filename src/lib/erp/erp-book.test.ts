@@ -284,7 +284,23 @@ describe("one Tally invoice over several orders", () => {
     const [bb] = await db.select().from(bills).where(eq(bills.externalRef, `ERPBILL-${b.orderNo}`));
     assert.equal(ba.billNo, "MMI/26-27/901");
     assert.equal(bb.billNo, `MMI/26-27/901/ERP${b.orderNo}`);
-    assert.match(said(await mod("orders").actions!.changeInvoice(ctx, c.id, { invoiceNo: "MMI/26-27/902", invoiceDate: "2026-09-14" })), /already dispatch-verified/);
+    /* After dispatch: an administrator only, with a reason, and Accounts follow on their own. */
+    const change = { invoiceNo: "MMI/26-27/902", invoiceDate: "2026-09-14" };
+    const clerk = await as(await makeUser(`Invoice Clerk ${tag}`, "associate"));
+    assert.match(said(await mod("orders").actions!.changeInvoice(clerk, c.id, change)), /only an administrator/);
+    const back = await as(admin);
+    assert.ok(!(await mod("orders").actions!.changeInvoice(back, c.id, change)).ok, "no reason, no change");
+    assert.equal(await billNo(c), "MMI/26-27/901");
+
+    const changed = await mod("orders").actions!.changeInvoice(back, c.id, { ...change, reason: "Typed wrong in Tally" });
+    assert.ok(changed.ok, JSON.stringify(changed));
+    for (const o of [a, b, c]) assert.equal(await billNo(o), "MMI/26-27/902");
+    const [na] = await db.select().from(bills).where(eq(bills.externalRef, `ERPBILL-${a.orderNo}`));
+    const [nb] = await db.select().from(bills).where(eq(bills.externalRef, `ERPBILL-${b.orderNo}`));
+    assert.deepEqual([na.id, na.billNo], [ba.id, "MMI/26-27/902"], "the same bill, renamed");
+    assert.deepEqual([nb.id, nb.billNo], [bb.id, `MMI/26-27/902/ERP${b.orderNo}`]);
+    const carried = (await db.execute(sql`select distinct bill_no as no from erp_transports where order_no in (${a.orderNo}, ${b.orderNo}) and bill_no is not null`)) as unknown as { no: string }[];
+    assert.deepEqual(carried.map((r) => r.no), ["MMI/26-27/902"]);
   });
 });
 
