@@ -28,7 +28,9 @@ export type Tapped = { id: string; name: string; city?: string | null; phone?: s
 
 type Asking = { parties: (PartyLookalike & PartyOption)[]; total: number; settle: (id: string | null) => void };
 
-export function usePartyConfirm() {
+type Find = (partyId: string, opts: { billedDirectly?: boolean }) => ReturnType<typeof findPartyLookalikes>;
+
+export function usePartyConfirm(find: Find = findPartyLookalikes) {
   const [asking, setAsking] = React.useState<Asking | null>(null);
   const busy = React.useRef(false);
 
@@ -37,7 +39,7 @@ export function usePartyConfirm() {
     if (busy.current) return null;
     busy.current = true;
     try {
-      const res = await findPartyLookalikes(tapped.id, opts);
+      const res = await find(tapped.id, opts);
       if (!res.ok || res.data.parties.length < 2) return tapped;
       const { parties, total } = res.data;
       const chosen = await new Promise<string | null>((resolve) => {
@@ -53,7 +55,7 @@ export function usePartyConfirm() {
       busy.current = false;
     }
     },
-    [],
+    [find],
   );
 
   const dialog = (

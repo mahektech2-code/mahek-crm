@@ -9,6 +9,7 @@ import { decideSuggestion, featureState, logSuggestion, readText } from "./ai";
 import { bestMatches, toCans } from "./engines/match";
 import { erpId } from "./server";
 import { withFills, type FormSpec, type Tone } from "./ui";
+import { sharedPartyLabels } from "./party-labels";
 
 /* ---------------------------------------------------------------------------
  * AI-2: an order from a pasted or spoken message, or a WhatsApp reply. The
@@ -118,6 +119,7 @@ export async function draftForm(base: FormSpec, inboxId: string): Promise<FormSp
   const [row] = await db.select().from(erpOrderInbox).where(eq(erpOrderInbox.id, inboxId));
   if (!row || row.status !== "New") return null;
   const d = row.draft as unknown as Draft;
+  const shared = await sharedPartyLabels();
   const flags: { tone: Tone; text: string }[] = [
     { tone: d.customerId ? "success" : "warn", text: d.customerName ? `${d.customerName} · ${d.how}` : d.how },
     ...d.lines.map((l) => ({ tone: l.tone, text: `${l.sku ?? l.mention}${l.qty != null ? ` · ${l.qty} cans` : ""} — ${l.note}${l.choices.length ? `: ${l.choices.join(" / ")}` : ""}` })),
@@ -128,7 +130,7 @@ export async function draftForm(base: FormSpec, inboxId: string): Promise<FormSp
     title: "Accept the drafted order",
     sub: "Drafted from the message. Check each line against it; nothing is an order until you save.",
     submit: "Create the order",
-    init: { ...base.init, billing: d.customerName ?? "", source: "WhatsApp", ...(d.transporter ? { transporter: d.transporter } : {}), inboxId },
+    init: { ...base.init, billing: (d.customerId ? shared.get(d.customerId) : undefined) ?? d.customerName ?? "", source: "WhatsApp", ...(d.transporter ? { transporter: d.transporter } : {}), inboxId },
     initLines: d.lines.map((l) => ({ sku: l.sku ?? "", qty: l.qty == null ? "" : String(l.qty), remark: [d.remark, l.sku ? "" : `Said: ${l.mention}`].filter(Boolean).join(" · ") })),
     evidence: { text: row.text, flags },
   });
