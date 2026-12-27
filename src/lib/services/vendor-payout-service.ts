@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, auditLog, vendorPayoutInvoices, vendorPayouts } from "@/db/schema";
+import { attachments, auditLog, vendorPayoutInvoices, vendorPayoutPayments, vendorPayouts } from "@/db/schema";
 import { canOpenModule } from "@/lib/access";
 import { requireCapability, resolveScope } from "@/lib/access-control";
 import type { Capability } from "@/lib/capability-matrix";
@@ -11,6 +11,7 @@ import {
   dueDateFor,
   groupPurchaseLots,
   moveRefusal,
+  payoutBalance,
   payoutEditRefusal,
   paymentWeekdays,
   plannedPayOn,
@@ -18,6 +19,8 @@ import {
   type PayoutStatus,
   type RegisterLot,
 } from "@/lib/engines/vendor-payouts";
+import { money } from "@/lib/format";
+import { addPayoutPayments, lockPayout, restatePayout } from "@/lib/services/payout-payments";
 import { today } from "@/lib/recompute";
 import { err, fieldErr, ok, okVoid, type Err, type Result } from "@/lib/result";
 
@@ -58,6 +61,8 @@ export type PayoutInvoiceView = {
   createdByName: string | null;
 };
 
+export type PayoutPaymentView = { id: string; paidOn: string; amountPaise: number; mode: string | null; reference: string | null; source: "manual" | "bank" | "tally"; byName: string | null };
+
 export type PayoutView = {
   id: string;
   source: "purchase" | "manual";
@@ -82,6 +87,9 @@ export type PayoutView = {
   paymentMode: string | null;
   paymentReference: string | null;
   paidByName: string | null;
+  /** Still to pay, after any part payment. */
+  balancePaise: number;
+  payments: PayoutPaymentView[];
   cancelReason: string | null;
   notes: string | null;
   creditDays: number | null;
@@ -303,7 +311,11 @@ export async function syncPurchasePayouts(): Promise<{ created: number; updated:
       dueMoved ||
       row.payOn !== next.payOn;
     if (!changed) continue;
-    await db.update(vendorPayouts).set({ ...next, updatedAt: now }).where(eq(vendorPayouts.id, row.id));
+    await db.transaction(async (tx) => {
+      await tx.update(vendorPayouts).set({ ...next, updatedAt: now }).where(eq(vendorPayouts.id, row.id));
+      // Part paid already: a smaller bill may now be a settled one.
+      if (row.paidAmountPaise) await restatePayout(tx, row.id, null);
+    });
     updated++;
   }
 
@@ -425,6 +437,16 @@ export async function listPayouts(): Promise<PayoutView[]> {
          order by i.created_at, i.id
       `)
     : [];
+  const paid = ids.length
+    ? await db.execute<{ id: string; payout_id: string; paid_on: string; amount_paise: string; mode: string | null; reference: string | null; source: PayoutPaymentView["source"]; by_name: string | null }>(sql`
+        select y.id, y.payout_id, y.paid_on::text as paid_on, y.amount_paise, y.mode, y.reference, y.source, u.name as by_name
+          from vendor_payout_payments y left join users u on u.id = y.created_by_id
+         where y.voided_at is null and y.payout_id in (${sql.join(ids.map((x) => sql`${x}`), sql`, `)})
+         order by y.paid_on, y.created_at, y.id`)
+    : [];
+  const paymentsOf = new Map<string, PayoutPaymentView[]>();
+  for (const y of paid)
+    paymentsOf.set(y.payout_id, [...(paymentsOf.get(y.payout_id) ?? []), { id: y.id, paidOn: y.paid_on, amountPaise: Number(y.amount_paise), mode: y.mode, reference: y.reference, source: y.source, byName: y.by_name }]);
   const byPayout = new Map<string, PayoutInvoiceView[]>();
   for (const i of invoices) {
     const list = byPayout.get(i.payout_id) ?? [];
@@ -468,6 +490,8 @@ export async function listPayouts(): Promise<PayoutView[]> {
     paymentMode: r.payment_mode,
     paymentReference: r.payment_reference,
     paidByName: r.paid_by_name,
+    balancePaise: payoutBalance({ status: r.status, amountPaise: Number(r.amount_paise), paidAmountPaise: r.paid_amount_paise == null ? null : Number(r.paid_amount_paise) }),
+    payments: paymentsOf.get(r.id) ?? [],
     cancelReason: r.cancel_reason,
     notes: r.notes,
     creditDays: r.credit_days == null ? null : Number(r.credit_days),
@@ -719,75 +743,70 @@ export async function releasePayout(payoutId: string): Promise<Result> {
 
 export async function markPayoutPaid(
   payoutId: string,
-  input: { paidOn: string; amountPaise: number; mode: string; reference?: string | null },
+  /** `closes`: this settles it, whatever the difference. Otherwise a smaller amount is a part payment. */
+  input: { paidOn: string; amountPaise: number; mode: string; reference?: string | null; closes?: boolean },
 ): Promise<Result> {
   const desk = await requireDesk("payment.confirm");
   if (desk.refused) return desk.refused;
-  const row = await loadPayout(payoutId);
-  if (!row) return err("That payout no longer exists.", "not_found");
-  if (row.status === "paid") return err("That payout is already marked paid.", "conflict");
-  if (row.status === "cancelled") return err("A cancelled payout cannot be paid.", "rule_violation");
   const day = await today();
   if (!ISO.test(input.paidOn ?? "")) return fieldErr("paidOn", "Say the day it was paid.");
   if (input.paidOn > day) return fieldErr("paidOn", "It cannot have been paid on a day that has not come yet.");
   if (!Number.isFinite(input.amountPaise) || input.amountPaise <= 0) return fieldErr("amountPaise", "Enter the amount paid.");
   if (!input.mode?.trim()) return fieldErr("mode", "Say how it was paid.");
-  await db
-    .update(vendorPayouts)
-    .set({
-      status: "paid",
-      holdReason: null,
+  const amount = Math.round(input.amountPaise);
+  return db.transaction(async (tx) => {
+    const row = await lockPayout(tx, payoutId);
+    if (!row) return err("That payout no longer exists.", "not_found");
+    if (row.status === "paid") return err("That payout is already marked paid.", "conflict");
+    if (row.status === "cancelled") return err("A cancelled payout cannot be paid.", "rule_violation");
+    const reference = input.reference?.trim() || null;
+    const mode = input.mode.trim();
+    await addPayoutPayments(tx, payoutId, [{ paidOn: input.paidOn, amountPaise: amount, mode, reference, closes: !!input.closes, source: "manual" }], desk.ctx.user.id);
+    const now = await restatePayout(tx, payoutId, desk.ctx.user.id);
+    const left = Math.max(0, Number(row.amountPaise) - now.paidPaise);
+    await audit(desk.ctx, now.status === "paid" ? "payout.paid" : "payout.part_paid", payoutId, { status: row.status, paid: row.paidAmountPaise }, {
+      payee: row.payeeName,
+      amount,
       paidOn: input.paidOn,
-      paidAmountPaise: Math.round(input.amountPaise),
-      paymentMode: input.mode.trim(),
-      paymentReference: input.reference?.trim() || null,
-      paidById: desk.ctx.user.id,
-      updatedAt: new Date(),
-      updatedById: desk.ctx.user.id,
-    })
-    .where(eq(vendorPayouts.id, payoutId));
-  await audit(desk.ctx, "payout.paid", payoutId, { status: row.status }, {
-    payee: row.payeeName,
-    amount: Math.round(input.amountPaise),
-    paidOn: input.paidOn,
-    mode: input.mode.trim(),
-    reference: input.reference?.trim() || null,
+      mode,
+      reference,
+      ...(now.status === "paid" ? {} : { stillToPay: left }),
+    }, tx);
+    return okVoid(now.status === "paid" ? `${row.payeeName} marked paid` : `${money(amount)} recorded. ${money(left)} still to pay ${row.payeeName}`);
   });
-  return okVoid(`${row.payeeName} marked paid`);
 }
 
-/** Undoes "paid" — the bank sent it back, or it was marked on the wrong payout. */
+/** Undoes every payment on it — the bank sent it back, or it was marked on the wrong payout. Tally does not settle it again until somebody lets it. */
 export async function reopenPayout(payoutId: string, reason: string): Promise<Result> {
   const desk = await requireDesk("payment.confirm");
   if (desk.refused) return desk.refused;
-  const row = await loadPayout(payoutId);
-  if (!row) return err("That payout no longer exists.", "not_found");
-  if (row.status !== "paid") return err("Only a paid payout can be reopened.", "rule_violation");
   if (!reason.trim()) return fieldErr("reason", "Say why it is being reopened.");
   const [{ days }, day] = await Promise.all([settings(), today()]);
-  const payOn = row.payOn < day ? plannedPayOn(day, day, days) : row.payOn;
-  await db
-    .update(vendorPayouts)
-    .set({
-      status: "open",
-      payOn,
-      paidOn: null,
-      paidAmountPaise: null,
-      paymentMode: null,
-      paymentReference: null,
-      paidById: null,
-      updatedAt: new Date(),
-      updatedById: desk.ctx.user.id,
-    })
-    .where(eq(vendorPayouts.id, payoutId));
-  await audit(
-    desk.ctx,
-    "payout.reopen",
-    payoutId,
-    { status: "paid", paidOn: row.paidOn, amount: row.paidAmountPaise },
-    { status: "open", payOn, reason: reason.trim(), payee: row.payeeName },
-  );
-  return okVoid(`${row.payeeName} reopened`);
+  return db.transaction(async (tx) => {
+    const row = await lockPayout(tx, payoutId);
+    if (!row) return err("That payout no longer exists.", "not_found");
+    if (row.status !== "paid" && !(row.status !== "cancelled" && row.paidAmountPaise)) return err("Nothing has been paid on that payout.", "rule_violation");
+    const gone = await tx
+      .update(vendorPayoutPayments)
+      .set({ voidedAt: new Date(), voidedById: desk.ctx.user.id, voidReason: reason.trim() })
+      .where(and(eq(vendorPayoutPayments.payoutId, payoutId), isNull(vendorPayoutPayments.voidedAt)))
+      .returning({ source: vendorPayoutPayments.source });
+    const payOn = row.payOn < day ? plannedPayOn(day, day, days) : row.payOn;
+    await tx
+      .update(vendorPayouts)
+      .set({ payOn, ...(gone.some((g) => g.source === "tally") ? { tallySkip: true } : {}) })
+      .where(eq(vendorPayouts.id, payoutId));
+    const now = await restatePayout(tx, payoutId, desk.ctx.user.id);
+    await audit(
+      desk.ctx,
+      "payout.reopen",
+      payoutId,
+      { status: row.status, paidOn: row.paidOn, amount: row.paidAmountPaise },
+      { status: now.status, payOn, reason: reason.trim(), payee: row.payeeName },
+      tx,
+    );
+    return okVoid(`${row.payeeName} reopened`);
+  });
 }
 
 /** A manual payout that is not owed after all. A purchase payout leaves with its register lots. */
@@ -799,6 +818,7 @@ export async function cancelPayout(payoutId: string, reason: string): Promise<Re
   if (row.source !== "manual")
     return err("A purchase payout follows the purchase register — correct or delete the purchase in the ERP instead.", "rule_violation");
   if (row.status === "paid" || row.status === "cancelled") return err("Only a payout still to pay can be cancelled.", "rule_violation");
+  if (row.paidAmountPaise) return err("Part of it has been paid. Undo the payments first.", "rule_violation");
   if (!reason.trim()) return fieldErr("reason", "Say why it is cancelled.");
   await db
     .update(vendorPayouts)

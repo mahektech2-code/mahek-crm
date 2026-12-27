@@ -22,7 +22,7 @@ import { Cell, Empty, HeadCell, MetricRow, Row, Table, plural } from "../parts";
 import { AddPayoutModal } from "./add-payout-modal";
 import { InfoTip } from "./info-tip";
 import { PayoutDrawer } from "./payout-drawer";
-import { StatusPill, TONE_SKIN, sourceWords, toneOf } from "./payout-parts";
+import { partOf, shownAmount, StatusPill, TONE_SKIN, sourceWords, toneOf } from "./payout-parts";
 
 /* ---------------------------------------------------------------------------
  * PAYABLES — the vendor payouts side of Cash flow.
@@ -110,13 +110,13 @@ export function PayoutsSection({
 
   /* ------------------------------------------------------------ metrics */
   const unpaid = all.filter((p) => p.status === "open");
-  const sum = (list: PayoutView[]) => list.reduce((a, p) => a + p.amountPaise, 0);
+  const sum = (list: PayoutView[]) => list.reduce((a, p) => a + p.balancePaise, 0);
   const overdue = unpaid.filter((p) => p.payOn < today);
   const thisWeekEnd = addDays(weekStart(today), 6);
   const thisWeek = unpaid.filter((p) => p.payOn >= today && p.payOn <= thisWeekEnd);
   const next30 = unpaid.filter((p) => p.payOn >= today && p.payOn <= addDays(today, 30));
   const held = all.filter((p) => p.status === "on_hold");
-  const paidMonth = all.filter((p) => p.status === "paid" && (p.paidOn ?? "").slice(0, 7) === today.slice(0, 7));
+  const paidMonth = all.flatMap((p) => p.payments).filter((y) => y.paidOn.slice(0, 7) === today.slice(0, 7));
 
   async function move(p: PayoutView, date: string) {
     const why = moveRefusal(date, today, days, p.status);
@@ -158,7 +158,7 @@ export function PayoutsSection({
             sub: held.length ? plural(held.length, "payable") : undefined,
             tone: held.length ? "warn" : undefined,
           },
-          { label: "Paid this month", value: money(paidMonth.reduce((a, p) => a + (p.paidAmountPaise ?? 0), 0)), sub: paidMonth.length ? plural(paidMonth.length, "payment") : undefined, tone: paidMonth.length ? "success" : undefined },
+          { label: "Paid this month", value: money(paidMonth.reduce((a, y) => a + y.amountPaise, 0)), sub: paidMonth.length ? plural(paidMonth.length, "payment") : undefined, tone: paidMonth.length ? "success" : undefined },
         ]}
       />
 
@@ -368,7 +368,7 @@ function Calendar({
           title="Nothing planned in these weeks"
           body={
             later.length
-              ? `${plural(later.length, "payout")} worth ${money(later.reduce((a, p) => a + p.amountPaise, 0))} ${later.length === 1 ? "is" : "are"} planned after ${shortDate(to)} — move the calendar on to see ${later.length === 1 ? "it" : "them"}.`
+              ? `${plural(later.length, "payout")} worth ${money(later.reduce((a, p) => a + p.balancePaise, 0))} ${later.length === 1 ? "is" : "are"} planned after ${shortDate(to)} — move the calendar on to see ${later.length === 1 ? "it" : "them"}.`
               : "Purchases appear as soon as the register has a rate for them."
           }
         />
@@ -420,7 +420,7 @@ function Calendar({
 
           {/* ------------------------------------------------------ rows */}
           {rows.map((r, i) => {
-            const owed = toPay(r.payouts).reduce((a, p) => a + p.amountPaise, 0);
+            const owed = toPay(r.payouts).reduce((a, p) => a + p.balancePaise, 0);
             const stripe = i % 2 === 1;
             return (
               <React.Fragment key={r.key}>
@@ -512,7 +512,7 @@ function Calendar({
         <Legend tone="paid" label="Paid" />
         {later.length ? (
           <span className="ml-auto">
-            After {shortDate(to)}: {money(later.reduce((a, p) => a + p.amountPaise, 0))}
+            After {shortDate(to)}: {money(later.reduce((a, p) => a + p.balancePaise, 0))}
           </span>
         ) : null}
       </div>
@@ -539,7 +539,7 @@ function HeaderDay({
   weekStart?: boolean;
   tone?: "danger";
 }) {
-  const total = list.reduce((a, p) => a + p.amountPaise, 0);
+  const total = list.reduce((a, p) => a + shownAmount(p), 0);
   return (
     <div
       className={cx(
@@ -561,7 +561,7 @@ function HeaderDay({
 }
 
 function FootCell({ list, weekStart: monday }: { list: PayoutView[]; weekStart?: boolean }) {
-  const total = list.reduce((a, p) => a + p.amountPaise, 0);
+  const total = list.reduce((a, p) => a + shownAmount(p), 0);
   return (
     <div
       className={cx(
@@ -615,7 +615,7 @@ function PayoutCard({
       }}
       onDragEnd={() => onDrag(null)}
       onClick={() => onOpen(p.id)}
-      title={`${p.payeeName} — ${money(p.amountPaise)}\n${sourceWords(p)}${p.reference ? `\nBill ${p.reference}` : ""}\nDue ${shortDate(p.dueDate)}`}
+      title={`${p.payeeName} — ${money(shownAmount(p))}${partOf(p)}\n${sourceWords(p)}${p.reference ? `\nBill ${p.reference}` : ""}\nDue ${shortDate(p.dueDate)}`}
       className={cx(
         "mb-1 block w-full rounded-[4px] border border-l-[3px] border-line px-2 py-1.5 text-left last:mb-0 hover:shadow-[0_1px_4px_rgba(22,22,22,0.12)]",
         TONE_SKIN[tone].card,
@@ -623,7 +623,7 @@ function PayoutCard({
       )}
     >
       <div className="flex items-baseline justify-between gap-1">
-        <span className="text-[13px] font-semibold text-ink tabular-nums">{money(p.amountPaise)}</span>
+        <span className="text-[13px] font-semibold text-ink tabular-nums">{money(shownAmount(p))}</span>
         {p.invoices.length ? (
           <span className="text-[10px] font-medium text-muted" title={p.invoices.map((i) => i.kind).join(", ")}>
             📎{p.invoices.length}
@@ -691,7 +691,8 @@ function PayoutList({ payouts, today, onOpen }: { payouts: PayoutView[]; today: 
               </Cell>
               <Cell>{shortDate(p.dueDate)}</Cell>
               <Cell align="right" className="font-semibold text-ink">
-                {money(p.status === "paid" ? (p.paidAmountPaise ?? p.amountPaise) : p.amountPaise)}
+                {money(shownAmount(p))}
+                {partOf(p) ? <div className="text-[12px] font-normal text-muted">{partOf(p).trim()}</div> : null}
               </Cell>
               <Cell>
                 <StatusPill tone={tone} />

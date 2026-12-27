@@ -53,7 +53,7 @@ export async function releasePayoutAction(payoutId: string) {
 }
 export async function markPayoutPaidAction(
   payoutId: string,
-  input: { paidOn: string; amountPaise: number; mode: string; reference?: string | null },
+  input: { paidOn: string; amountPaise: number; mode: string; reference?: string | null; closes?: boolean },
 ) {
   return run(() => markPayoutPaid(payoutId, input));
 }

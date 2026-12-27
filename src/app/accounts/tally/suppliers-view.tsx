@@ -1,9 +1,10 @@
 import { syncPurchasePayouts } from "@/lib/services/vendor-payout-service";
 import { supplierPayments } from "@/lib/services/tally-suppliers-service";
+import { money } from "@/lib/format";
 import { SuppliersTable } from "./suppliers-table";
 import { input, type Params } from "./ui";
 
-/** SUPPLIER PAYMENTS — bills still unpaid here beside what Tally says we owe. See "Supplier payments" in docs/agents/tally.md. */
+/** SUPPLIER PAYMENTS — bills still to pay here beside what Tally says we owe. See "Supplier payments" in docs/agents/tally.md. */
 export async function Suppliers({ company, main, p, may }: { company: string; main: string; p: Params; may: { link: boolean; settle: boolean } }) {
   if (company !== main)
     return (
@@ -13,7 +14,7 @@ export async function Suppliers({ company, main, p, may }: { company: string; ma
     );
   /* The purchase register makes the payouts; one saved a minute ago belongs here now. */
   await syncPurchasePayouts();
-  const { rows, ledgers } = await supplierPayments(company);
+  const { rows, ledgers, totals } = await supplierPayments(company);
   const q = (p.q ?? "").trim().toUpperCase();
   const shown = rows.filter((r) => !q || r.name.toUpperCase().includes(q) || r.party?.toUpperCase().includes(q));
   const SHOW = 300;
@@ -23,11 +24,11 @@ export async function Suppliers({ company, main, p, may }: { company: string; ma
         <input type="hidden" name="view" value="suppliers" />
         <input type="hidden" name="company" value={company} />
         <input name="q" defaultValue={p.q ?? ""} placeholder="Supplier…" className={`${input} w-[280px]`} />
-        <span className="ml-auto text-[12px] text-muted">Bills MahekOne still shows unpaid, against what Tally says we owe the supplier.</span>
+        <span className="ml-auto text-[12px] text-muted">{money(totals.unpaidPaise)} still to pay here, {money(totals.owedPaise)} owed in Tally.</span>
       </form>
       <SuppliersTable rows={shown.slice(0, SHOW)} ledgers={ledgers} may={may} />
       <div className="px-3 py-2.5 text-[12px] text-muted">
-        Showing {Math.min(SHOW, shown.length).toLocaleString("en-IN")} of {rows.length.toLocaleString("en-IN")}, the most likely paid first. A supplier Tally knows by another name is linked once, and stays linked.
+        Showing {Math.min(SHOW, shown.length).toLocaleString("en-IN")} of {rows.length.toLocaleString("en-IN")}, the biggest difference first. A supplier Tally knows by another name is linked once, and stays linked.
       </div>
     </div>
   );
