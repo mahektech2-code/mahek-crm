@@ -199,7 +199,7 @@ describe("what each line is", () => {
   test("a cheque deposit nothing explains is marked by hand as a customer payment, oldest bill first", async () => {
     setTestUser(manager);
     const l = await lineOf("CHQ DEP 004512");
-    const r = await S.markLine(l.id, { as: "customer_payment", customerId: "cus_bank_nv", mode: "Cheque", reference: "004512" });
+    const r = await S.markLine(l.id, { as: "customer_payment", customerId: "cus_bank_nv", mode: "Cheque", reference: "004512", allocation: "auto", order: "oldest" });
     assert.equal(msg(r), "ok");
     const [b1] = await db.select().from(bills).where(eq(bills.id, "bil_bank_2"));
     const [b2] = await db.select().from(bills).where(eq(bills.id, "bil_bank_3"));

@@ -13,7 +13,7 @@ import {
   resolveScope,
   scopedUserIds, scopedToUsers,} from "../access-control";
 import { getConfig } from "../config/store";
-import { allocate, type AllocatableBill } from "../engines/allocation";
+import { ALLOCATION_MODES, allocate, optionRequest, type AllocatableBill, type AllocationMode } from "../engines/allocation";
 import {
   blocksSilentDuplicate,
   matchReceipts,
@@ -148,16 +148,17 @@ export const receiptSchema = z.object({
   /** The date on the cheque. Past or future are both ordinary. */
   instrumentDate: z.string().trim().optional(),
   note: z.string().trim().optional(),
-  allocation: z.enum(["auto", "settle", "custom"]).default("auto"),
+  /** Nothing said: `payments.defaultAllocation` decides, which is on account. */
+  allocation: z.enum(ALLOCATION_MODES).optional(),
   /**
    * Which end of the book an automatic spread starts from. Meaningless for the
    * other two modes, which have already been told which bills.
    */
-  order: z.enum(["oldest", "newest"]).default("oldest"),
+  order: z.enum(["oldest", "newest"]).optional(),
   selectedBillIds: z.array(z.string()).default([]),
   /** Paise against each bill id, for a custom split. */
   custom: z.record(z.string(), z.number().int().nonnegative()).default({}),
-  /** `auto` only: spread over these bills and no others. Empty with it given: all on account. */
+  /** Only these bills may take the money, whichever option is used. Empty with it given: all on account. */
   onlyBillIds: z.array(z.string()).optional(),
   source: z
     .enum(["accounts", "collections_call", "bills_screen", "sheet_import"])
@@ -298,7 +299,8 @@ export async function recordReceipt(
    *
    * What is claimed is still carried on the row, and every screen shows it.
    */
-  const among = input.onlyBillIds && input.allocation === "auto" ? new Set(input.onlyBillIds) : null;
+  const among = input.onlyBillIds ? new Set(input.onlyBillIds) : null;
+  const unsaid = optionRequest(config["payments.defaultAllocation"]);
   const allocatable: AllocatableBill[] = open.filter((b) => !among || among.has(b.id)).map((b) => ({
     id: b.id,
     billNo: b.billNo,
@@ -308,8 +310,8 @@ export async function recordReceipt(
   }));
 
   const result = allocate(allocatable, {
-    mode: input.allocation,
-    order: input.order,
+    mode: input.allocation ?? unsaid.mode,
+    order: input.order ?? (input.allocation ? "oldest" : unsaid.order),
     amount: input.amount,
     selectedBillIds: input.selectedBillIds,
     custom: input.custom,
@@ -987,7 +989,7 @@ async function customerName(customerId: string): Promise<string> {
  * on the server cannot disagree about where the money went.
  */
 export type ConfirmAllocation = {
-  mode: "auto" | "settle" | "custom";
+  mode: AllocationMode;
   /** `auto` only — which end of the book to spread from. Defaults to oldest. */
   order?: "oldest" | "newest";
   selectedBillIds?: string[];

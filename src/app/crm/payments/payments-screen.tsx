@@ -32,7 +32,7 @@ import {
   startStageOneBatch,
 } from "@/lib/actions/crm";
 import { toCsv, downloadCsv } from "@/lib/csv";
-import { addDays, ageLabel, money, rupeesFromPaise, shortDate, signedMoney, stamp, today } from "@/lib/format";
+import { addDays, ageLabel, money, parseRupees, rupeesFromPaise, shortDate, signedMoney, stamp, today } from "@/lib/format";
 
 import { PaymentPanel } from "@/components/crm/payment-panel";
 import type {
@@ -41,6 +41,8 @@ import type {
   CollectionsMetrics,
 } from "@/lib/services/payment-service";
 import type { PayOutcomeDefinition } from "@/lib/services/payment-followup-service";
+import { AllocationPicker, pickRequest, previewPick, startingPick, useOpenBills, type AllocationPick } from "@/components/payments/allocation-picker";
+import type { PaymentWhere } from "@/lib/services/payment-service";
 import { PaymentModeFields } from "@/components/crm/payment-mode-fields";
 import { Pager } from "@/components/ui/pager";
 import { FilterPanelButton } from "@/components/ui/filter-panel";
@@ -710,10 +712,12 @@ export function PaymentsScreen({
         today={businessDay}
         row={paying}
         onClose={() => setPaying(null)}
-        onSubmit={async (billId, amount, mode, reference, receivedOn, instrumentDate) => {
+        onSubmit={async (amount, mode, reference, receivedOn, instrumentDate, where) => {
+          if (!paying) return;
           const result = await run(
             recordPayment({
-              billId,
+              customerId: paying.customerId,
+              where,
               amount,
               mode,
               reference,
@@ -1283,13 +1287,13 @@ type PaymentProps = {
   row: Row | null;
   onClose: () => void;
   onSubmit: (
-    billId: string,
     amount: string,
     mode: string,
     reference: string,
     receivedOn: string,
     /** The date on the cheque, where the mode carries one. */
     instrumentDate: string,
+    where: PaymentWhere,
   ) => Promise<void>;
 };
 
@@ -1299,10 +1303,7 @@ function PaymentModal(props: PaymentProps) {
 }
 
 function PaymentModalBody({ row, onClose, onSubmit, modes, datedModes, today: businessDay }: PaymentProps) {
-  const [billId, setBillId] = React.useState(row?.openBills[0]?.id ?? "");
-  const [amount, setAmount] = React.useState(
-    rupeesFromPaise(row?.openBills[0]?.balance ?? 0),
-  );
+  const [amount, setAmount] = React.useState("");
   const [mode, setMode] = React.useState("Bank transfer");
   const [reference, setReference] = React.useState("");
   /** The date written on the cheque — see `payments.datedModes`. */
@@ -1310,13 +1311,18 @@ function PaymentModalBody({ row, onClose, onSubmit, modes, datedModes, today: bu
   const [receivedOn, setReceivedOn] = React.useState(today());
   const [busy, setBusy] = React.useState(false);
 
-  const bill = row?.openBills.find((b) => b.id === billId);
+  const open = useOpenBills(row?.customerId ?? null);
+  /** Null: nobody has chosen, so the configured default. */
+  const [chosen, setChosen] = React.useState<AllocationPick | null>(null);
+  const paise = parseRupees(amount) ?? 0;
+  const pick = chosen ?? startingPick(open?.defaultOption ?? "on-account");
+  const wrong = !open ? "Reading their open bills…" : previewPick(open.bills, paise, pick, open.allowOnAccount).errors[0];
 
   return (
     <Modal
       open={Boolean(row)}
       onClose={onClose}
-      title={`Record payment · ${bill?.billNo ?? ""}`}
+      title="Record payment"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -1324,11 +1330,12 @@ function PaymentModalBody({ row, onClose, onSubmit, modes, datedModes, today: bu
           </Button>
           <Button
             variant="primary"
-            disabled={busy}
+            disabled={busy || !paise || !!wrong}
+            title={!paise ? "Enter the amount received" : wrong}
             onClick={async () => {
               setBusy(true);
               try {
-                await onSubmit(billId, amount, mode, reference, receivedOn, instrumentDate);
+                await onSubmit(amount, mode, reference, receivedOn, instrumentDate, pickRequest(pick));
               } finally {
                 setBusy(false);
               }
@@ -1341,25 +1348,8 @@ function PaymentModalBody({ row, onClose, onSubmit, modes, datedModes, today: bu
     >
       <div className="mb-3 text-sm text-muted">{row?.name}</div>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Against bill" className="col-span-2">
-          <Select
-            value={billId}
-            onChange={(e) => {
-              setBillId(e.target.value);
-              const next = row?.openBills.find((b) => b.id === e.target.value);
-              if (next) setAmount(rupeesFromPaise(next.balance));
-            }}
-          >
-            {row?.openBills.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.billNo} · {money(b.balance)} open · due {shortDate(b.dueDate)}
-              </option>
-            ))}
-          </Select>
-        </Field>
         <Field
           label="Amount received"
-          hint={bill ? `Up to ${money(bill.balance)}` : undefined}
         >
           <MoneyInput value={amount} onChange={(e) => setAmount(e.target.value)} />
         </Field>
@@ -1382,6 +1372,12 @@ function PaymentModalBody({ row, onClose, onSubmit, modes, datedModes, today: bu
           onInstrumentDate={setInstrumentDate}
         />
       </div>
+      <div className="mt-4 mb-1.5 text-[12px] font-medium text-muted">Against which bills</div>
+      {open ? (
+        <AllocationPicker bills={open.bills} amount={paise} value={pick} onChange={setChosen} allowOnAccount={open.allowOnAccount} />
+      ) : (
+        <p className="m-0 text-[13px] text-muted">Reading their open bills…</p>
+      )}
     </Modal>
   );
 }

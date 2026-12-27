@@ -112,7 +112,7 @@ import { getConfig } from "../config/store";
 import { financialYearOf } from "../financial-year";
 import { metresBetween } from "../geo";
 import { today, recomputeOutstanding, recomputeLastContact, salesManagerForOwner } from "../recompute";
-import { allocate, type AllocatableBill } from "../engines/allocation";
+import { ALLOCATION_KEYS, allocate, type AllocatableBill } from "../engines/allocation";
 import { planFieldCollection } from "../engines/field-collection";
 import { overdueBlockingBill } from "../engines/field-order-gates";
 import { listBills } from "../services/payment-service";
@@ -3775,6 +3775,10 @@ const paymentSchema = z.object({
   note: z.string().max(2000).nullish(),
   /** Named bills, or nothing — in which case the money goes oldest first. */
   billIds: z.array(z.string()).nullish(),
+  /** Which of the five options he chose. Absent from older builds. */
+  allocation: z.enum(ALLOCATION_KEYS).nullish(),
+  /** `custom`: his own split, paise by bill id. */
+  billAmounts: z.record(z.string(), z.number().int().nonnegative()).nullish(),
   visitId: z.string().nullish(),
   /**
    * The date written ON a cheque, `YYYY-MM-DD`. It went into `note` as prose
@@ -4027,7 +4031,7 @@ async function handlePayment(principal: MbosPrincipal, item: SyncItem): Promise<
    * first, the rest go oldest first and then on account, and the receipt
    * carries a sentence saying so (`planFieldCollection`).
    */
-  const plan = planFieldCollection(allocatable, { amountPaise: p.amountPaise, billIds: p.billIds ?? null });
+  const plan = planFieldCollection(allocatable, { amountPaise: p.amountPaise, billIds: p.billIds, allocation: p.allocation, billAmounts: p.billAmounts });
   const allocation = allocate(allocatable, plan.request);
   const note = [p.note ?? null, plan.flag].filter((x): x is string => !!x).join(" · ") || null;
 

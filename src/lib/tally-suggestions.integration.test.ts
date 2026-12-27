@@ -148,7 +148,7 @@ test("entering: against that company's bills only, once, and again after it is r
   assert.equal(e.customer?.name, "Kwality Auto Paints");
   assert.deepEqual(e.bills.map((b) => b.billNo), ["MMI/26-27/0001", "MMI/26-27/0002", "MMI/26-27/0003"], "Melody's bill is not offered");
   assert.equal(e.tallyBalancePaise, 2_438_500);
-  const x = { key, customerId: "cus_kw", amountPaise: 4_378_200, receivedAt: ago(13), mode: e.mode, reference: e.tally.reference ?? "" };
+  const x = { key, customerId: "cus_kw", amountPaise: 4_378_200, receivedAt: ago(13), mode: e.mode, reference: e.tally.reference ?? "", allocation: "auto" as const, order: "oldest" as const };
   const { receiptId } = must(await enterTallyReceipt(x));
   const on = await db.select({ no: bills.billNo, paise: payments.amount }).from(payments).leftJoin(bills, eq(bills.id, payments.billId)).where(eq(payments.receiptId, receiptId));
   assert.deepEqual(on.map((l) => [l.no, l.paise]).sort(), [["MMI/26-27/0001", 2_076_400], ["MMI/26-27/0002", 2_301_800]]);
