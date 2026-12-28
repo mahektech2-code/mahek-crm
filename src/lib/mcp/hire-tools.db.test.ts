@@ -28,6 +28,7 @@ import {
   users,
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
+import { today } from "@/lib/recompute";
 import { seedHireBlueprints } from "@/lib/hire/seed/seed";
 import { HIRE_ROLES, type HireRole } from "@/lib/hire/roles";
 import { accessSnapshot, mcpSettings } from "./access-snapshot";
@@ -82,7 +83,7 @@ async function call(key: string, name: string, args: Record<string, unknown> = {
   const user = people[key];
   setTestUser(user);
   const tool = HIRE_TOOLS.find((t) => t.name === name)!;
-  const ctx = { user, userId: user.id, userName: user.name, app: "hire", held: ["hire"], level: "associate", open: {}, grantId: "test", maxRows: 200, today: new Date().toISOString().slice(0, 10) } as unknown as ToolContext;
+  const ctx = { user, userId: user.id, userName: user.name, app: "hire", held: ["hire"], level: "associate", open: {}, grantId: "test", maxRows: 200, today: await today() } as unknown as ToolContext;
   return tool.run(tool.input.parse(args), ctx);
 }
 
