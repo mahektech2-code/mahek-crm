@@ -122,6 +122,20 @@ export const ERP_EVENTS = [
     slots: [{ key: "billers", label: "Who billed it", locked: true }],
   },
   {
+    key: "erp.cash.given",
+    area: "erp",
+    label: "Company cash put in your name",
+    description: "Somebody gave this person company cash, or recorded cash as being with them.",
+    slots: [{ key: "holder", label: "Who has the cash now", locked: true }],
+  },
+  {
+    key: "erp.cash.taken_back",
+    area: "erp",
+    label: "Company cash taken out of your name",
+    description: "An entry that put company cash in this person's name was cancelled.",
+    slots: [{ key: "holder", label: "Who had the cash", locked: true }],
+  },
+  {
     key: "erp.stock.difference",
     area: "erp",
     label: "Stock difference found",

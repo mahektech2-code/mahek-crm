@@ -193,6 +193,8 @@ const files = [
   // Customer order tracking: one link per order, every step recorded once, holds, documents, messages.
   "src/lib/erp/erp-order-tracking.test.ts",
   "src/lib/erp/erp-money.test.ts",
+  // Who holds the company's cash, which cash it is, and passing it between people.
+  "src/lib/erp/erp-cash-people.test.ts",
   // A name stored as text becomes an account id only through the person directory, and never by a guess.
   "src/lib/person-ids-backfill.test.ts",
   // Accounts → Bank statement management: upload, import only what is new,

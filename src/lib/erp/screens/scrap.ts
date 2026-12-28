@@ -13,6 +13,7 @@ import type { ActionSpec, ColSpec, FieldSpec, FormSpec, ListRow } from "../ui";
 import { fd, impactPart, inr, nf, rupeesField } from "../ui";
 import { godownField, godownIdByName, godownOptions, today } from "./common";
 import { moneyAccounts, txnRows } from "../money";
+import { staffChoices } from "@/lib/services/person-identity-service";
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import {
@@ -1294,7 +1295,14 @@ async function openReceiptsFor(buyerId: string) {
 const receiptOption = (r: { receiptNo: number; date: string; mode: string; leftPaise: number; payer: string | null; buyer: string | null }) =>
   `${receiptLabel(r.receiptNo)} · ${fd(r.date)} · ${r.mode} · ${inr(r.leftPaise)} unmatched${r.buyer || r.payer ? ` · ${r.buyer ?? r.payer}` : ""}`;
 
+/** Whose hands the cash is in: people by account id, labelled with their name. */
+async function heldByField(include: (string | null)[] = []): Promise<FieldSpec> {
+  const people = await staffChoices(include);
+  return { k: "heldBy", l: "Who has the cash now", t: "select", req: true, opts: people.map((p) => p.id), optLabels: Object.fromEntries(people.map((p) => [p.id, p.name])) };
+}
+
 async function saleRowsFor(ctx: ErpContext, rows: SaleRow[]): Promise<ListRow[]> {
+  const heldBy = await heldByField([ctx.user.id]);
   const [allocs, drums] = await Promise.all([allocationRows(), drumRows()]);
   const day = today();
   const live = !!(await drumGolive());
@@ -1352,6 +1360,7 @@ async function saleRowsFor(ctx: ErpContext, rows: SaleRow[]): Promise<ListRow[]>
                       { k: "amount", l: "Amount (₹)", t: "num" as const, req: true, min: 0.01, max: s.outstandingPaise / 100 },
                       { k: "date", l: "Received on", t: "date" as const, req: true },
                       { k: "collectedBy", l: "Collected by", t: "text" as const, req: true },
+                      heldBy,
                     ],
                   },
                 },
@@ -1399,7 +1408,7 @@ const saleActions: ScreenModule["actions"] = {
     if (!can(ctx, "scrapSale") && !can(ctx, "scrapAccounts")) return refused("scrapSale");
     const amount = paise(v.amount);
     if (amount == null) return fieldErr("amount", "Enter the amount.");
-    return recordScrapCash(actorOf(ctx), id, { amountPaise: amount, date: text(v.date) ?? "", collectedBy: text(v.collectedBy) ?? "" });
+    return recordScrapCash(actorOf(ctx), id, { amountPaise: amount, date: text(v.date) ?? "", collectedBy: text(v.collectedBy) ?? "", heldBy: text(v.heldBy) });
   },
   async match(ctx, id, v) {
     if (!can(ctx, "scrapAccounts")) return refused("scrapAccounts");
@@ -1802,7 +1811,7 @@ const scrapBuyers: ScreenModule = {
 /* ------------------------------------------------------------ Scrap buyers' receipts */
 
 /** The receipt form as New draws it; Edit starts from it. */
-function receiptFormOf(buyers: { name: string }[], accounts: Awaited<ReturnType<typeof moneyAccounts>>): FormSpec {
+function receiptFormOf(buyers: { name: string }[], accounts: Awaited<ReturnType<typeof moneyAccounts>>, heldBy: FieldSpec): FormSpec {
   const live = accounts.filter((a) => a.active);
   return {
     screen: "cashReceipts",
@@ -1815,6 +1824,7 @@ function receiptFormOf(buyers: { name: string }[], accounts: Awaited<ReturnType<
       { k: "date", l: "Received on", t: "date", req: true },
       { k: "mode", l: "Mode", t: "select", req: true, opts: RECEIPT_MODES },
       { k: "into", l: "Received into", t: "select", req: true, opts: live.map((a) => a.name), hint: "The Petty Cash account it landed in — cash goes to Cash in Hand." },
+      { ...heldBy, when: { k: "into", in: live.filter((a) => a.kind !== "bank").map((a) => a.name) } },
       { k: "amount", l: "Amount (₹)", t: "num", req: true, min: 0.01 },
       /* One of the two is needed — the save refuses money from nobody — so each is required while the other is empty. */
       { k: "buyer", l: "Scrap buyer", t: "select", opts: buyers.map((b) => b.name), reqWhen: { k: "payer", eq: "" }, hint: "Leave empty if the bank line does not say who — name the payer instead." },
@@ -1839,7 +1849,7 @@ async function receiptEditForm(ctx: ErpContext, id: string): Promise<FormSpec | 
   const r = rows.find((x) => x.id === id);
   if (!r || r.status !== "active") return null;
   const [t] = await txnRows(sql`t.scrap_receipt_id = ${id} and t.status = 'active'`);
-  const base = receiptFormOf(buyers, accounts);
+  const base = receiptFormOf(buyers, accounts, await heldByField([t?.toHolderId ?? null]));
   const matched = r.matchedPaise > 0;
   const bank = !!t && t.matchedPaise > 0;
   const used = !!t && t.usedPaise > 0;
@@ -1856,10 +1866,12 @@ async function receiptEditForm(ctx: ErpContext, id: string): Promise<FormSpec | 
     title: `Edit ${receiptLabel(r.receiptNo)}`,
     sub: why.length ? `${why.join("; ")}. The date, payer, reference and note can still be corrected.` : "The receipt and its Petty Cash entry are corrected together.",
     submit: "Save changes",
-    init: { date: r.date, mode: r.mode, into: t?.to ?? "", amount: rupeesField(r.amountPaise), buyer: r.buyer ?? "", payer: r.payer ?? "", reference: r.reference ?? "", note: r.note ?? "" },
+    init: { date: r.date, mode: r.mode, into: t?.to ?? "", heldBy: t?.toHolderId ?? "", amount: rupeesField(r.amountPaise), buyer: r.buyer ?? "", payer: r.payer ?? "", reference: r.reference ?? "", note: r.note ?? "" },
     header: base.header.map((f) => {
       /* A retired buyer, or a closed account, is still this receipt's. */
       const withOwn = f.k === "buyer" && r.buyer && f.opts && !f.opts.includes(r.buyer) ? { ...f, opts: [r.buyer, ...f.opts] } : f.k === "into" && t?.to && f.opts && !f.opts.includes(t.to) ? { ...f, opts: [t.to, ...f.opts] } : f;
+      /* A receipt from before holders were recorded can still be corrected without naming one. */
+      if (f.k === "heldBy") return { ...f, req: !!t?.toHolderId };
       const g = f.k === "into" && !t ? { ...withOwn, req: false, hint: "Recorded before Petty Cash — no account to correct." } : withOwn;
       return fixed.has(f.k) ? { ...g, readOnly: true } : g;
     }),
@@ -1871,7 +1883,7 @@ const cashReceipts: ScreenModule = {
   async load(ctx) {
     const [rows, buyers, sales, allocs, accounts] = await Promise.all([receiptRows(), buyerOptions(), saleRows(), allocationRows(), moneyAccounts()]);
     const acc = can(ctx, "scrapAccounts");
-    const form = receiptFormOf(buyers, accounts);
+    const form = receiptFormOf(buyers, accounts, await heldByField([ctx.user.id]));
     return {
       spec: {
         screen: "cashReceipts",
@@ -1992,7 +2004,7 @@ const cashReceipts: ScreenModule = {
       const buyer = (await buyerOptions()).find((b) => b.name === h.buyer);
       const amount = paise(h.amount);
       if (amount == null) return fieldErr("amount", "Enter the amount received.");
-      const r = await recordReceipt(actorOf(ctx), { date: text(h.date) ?? today(), mode: h.mode ?? "", amountPaise: amount, buyerId: buyer?.id ?? null, payer: text(h.payer), reference: text(h.reference), note: text(h.note), into: text(h.into) });
+      const r = await recordReceipt(actorOf(ctx), { date: text(h.date) ?? today(), mode: h.mode ?? "", amountPaise: amount, buyerId: buyer?.id ?? null, payer: text(h.payer), reference: text(h.reference), note: text(h.note), into: text(h.into), heldBy: text(h.heldBy) });
       return r.ok ? okVoid(r.message) : r;
     },
     async edit(ctx, h, _l, id) {
@@ -2005,7 +2017,7 @@ const cashReceipts: ScreenModule = {
       if (h.buyer && !buyer) return fieldErr("buyer", "Choose the scrap buyer from the list.");
       const amount = paise(h.amount);
       if (amount == null) return fieldErr("amount", "Enter the amount received.");
-      return editReceipt(actorOf(ctx), id, { date: text(h.date) ?? "", mode: h.mode ?? "", amountPaise: amount, buyerId: buyer?.id ?? null, payer: text(h.payer), reference: text(h.reference), note: text(h.note), into: text(h.into) });
+      return editReceipt(actorOf(ctx), id, { date: text(h.date) ?? "", mode: h.mode ?? "", amountPaise: amount, buyerId: buyer?.id ?? null, payer: text(h.payer), reference: text(h.reference), note: text(h.note), into: text(h.into), heldBy: text(h.heldBy) ?? undefined });
     },
   },
   formLoaders: { edit: receiptEditForm },

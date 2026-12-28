@@ -582,6 +582,7 @@ const DESCRIBE: Record<string, Describer> = {
   "erp.money.receipt.edit": () => ["corrected a Petty Cash receipt"],
   "erp.money.transfer.create": () => ["recorded a transfer between accounts"],
   "erp.money.transfer.edit": () => ["corrected a transfer between accounts"],
+  "erp.money.handover.create": () => ["gave company cash to a person"],
   "erp.money.approve": () => ["approved a Petty Cash transaction"],
   "erp.money.sendBack": () => ["sent a Petty Cash transaction back to be fixed"],
   "erp.money.cancel": () => ["cancelled a Petty Cash transaction"],

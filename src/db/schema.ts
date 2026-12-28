@@ -16356,7 +16356,7 @@ export const erpMoneyTxns = pgTable(
     id: text("id").primaryKey(),
     txnNo: integer("txn_no").notNull(),
     txnDate: date("txn_date").notNull(),
-    /** expense | receipt | transfer | advance | advance_return | advance_topup. */
+    /** expense | receipt | transfer | advance | advance_return | advance_topup | handover. */
     kind: text("kind").notNull(),
     amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
     fromAccountId: text("from_account_id").references(() => erpMoneyAccounts.id),
@@ -16385,6 +16385,12 @@ export const erpMoneyTxns = pgTable(
     scrapReceiptId: text("scrap_receipt_id").references(() => erpCashReceipts.id),
     /** The cash this was paid from: a customer's cash receipt, or a withdrawal. */
     sourceTxnId: text("source_txn_id").references((): AnyPgColumn => erpMoneyTxns.id),
+    /** Whose hands the cash left. Null: a bank account, or cash not with a named person. */
+    fromHolderId: text("from_holder_id").references(() => users.id),
+    /** Whose hands the cash went into. Null as above. */
+    toHolderId: text("to_holder_id").references(() => users.id),
+    /** Which cash it is: withdrawal (out of a bank) | collection (from a customer). Null: no cash moved, or nobody recorded it. */
+    cashSource: text("cash_source"),
     advanceId: text("advance_id").references(() => erpAdvances.id),
     /** A bill submitted with no paper: why. */
     noBillReason: text("no_bill_reason"),
@@ -16412,9 +16418,16 @@ export const erpMoneyTxns = pgTable(
     index("erp_money_txns_invoice_idx").on(t.invoiceNo),
     index("erp_money_txns_advance_idx").on(t.advanceId),
     index("erp_money_txns_source_idx").on(t.sourceTxnId),
+    index("erp_money_txns_from_holder_idx").on(t.fromHolderId),
+    index("erp_money_txns_to_holder_idx").on(t.toHolderId),
     uniqueIndex("erp_money_txns_scrap_key").on(t.scrapReceiptId),
     check("erp_money_txns_amount_check", sql`${t.amountPaise} > 0`),
-    check("erp_money_txns_kind_check", sql`${t.kind} in ('expense', 'receipt', 'transfer', 'advance', 'advance_return', 'advance_topup')`),
+    check("erp_money_txns_kind_check", sql`${t.kind} in ('expense', 'receipt', 'transfer', 'advance', 'advance_return', 'advance_topup', 'handover')`),
+    check("erp_money_txns_cash_source_check", sql`${t.cashSource} is null or ${t.cashSource} in ('withdrawal', 'collection')`),
+    check(
+      "erp_money_txns_handover_check",
+      sql`${t.kind} <> 'handover' or (${t.fromAccountId} is not null and ${t.toAccountId} is not null and ${t.fromAccountId} = ${t.toAccountId} and ${t.toHolderId} is not null and ${t.fromHolderId} is distinct from ${t.toHolderId})`,
+    ),
     check("erp_money_txns_status_check", sql`${t.status} in ('active', 'cancelled')`),
     check("erp_money_txns_review_check", sql`${t.review} in ('none', 'to_review', 'approved', 'sent_back')`),
     check("erp_money_txns_cancel_check", sql`(${t.status} = 'cancelled') = (${t.cancelReason} is not null)`),

@@ -59,9 +59,13 @@ import {
   ignoreBankLine,
   type Actor,
   type AdvanceRow,
+  holderNames,
+  potChoices,
   type MoneyAccount,
   type TxnRow,
 } from "../money";
+import { cashPeople } from "../cash-people";
+import { NO_HOLDER, potKey, sourceLabelOf } from "../engines/money";
 
 /* ---------------------------------------------------------------------------
  * PETTY CASH — one ERP module, four sub-modules, tabs under each (the
@@ -98,6 +102,7 @@ export function newMenu(): { l: string; sub: string; href: string }[] {
     { l: "Petty cash spend", sub: "A small factory spend, with its bill photo", href: erpLink("pettyExpenses", { dlg: "petty" }) },
     { l: "Money received", sub: "A customer or anybody paid us", href: erpLink("moneyReceipts", { dlg: "receipt" }) },
     { l: "Move money", sub: "Bank to cash, cash to bank, bank to bank", href: erpLink("moneyTransfers", { dlg: "transfer" }) },
+    { l: "Cash to a person", sub: "Company cash from one person's hands to another's", href: erpLink("cashPeople", { dlg: "handover" }) },
     { l: "Advance", sub: "Money given to an employee — bills come later", href: erpLink("advances", { dlg: "advance" }) },
   ];
 }
@@ -302,10 +307,16 @@ async function advanceEditForm(ctx: ErpContext, id: string): Promise<FormSpec | 
   if (!a || !a.issueTxn) return null;
   const lock = advanceEditLock(a, ctx.actor.id, ctx.powers.has("approveMoney"));
   if (lock.why) return null;
-  const [base, cards] = await Promise.all([advanceForm(), accountCards()]);
+  const [base, cards, choices] = await Promise.all([advanceForm(), accountCards(), potChoices(actorOf(ctx))]);
+  /* Whose cash it was given out of stays on offer, even with nothing left in it. */
+  const given = a.issueTxn;
+  const pot = given.fromAccountId && given.fromKind !== "bank" ? potKey({ accountId: given.fromAccountId, holderId: given.fromHolderId, source: given.cashSource }) : "";
+  const potLabels: Record<string, string> = Object.fromEntries(choices.map((c) => [c.key, [c.account, c.holder ?? NO_HOLDER, sourceLabelOf(c.source), c.left != null ? inr(c.left) : null].filter(Boolean).join(" · ")]));
+  if (pot && !potLabels[pot]) potLabels[pot] = [given.from, given.fromHolder ?? NO_HOLDER, sourceLabelOf(given.cashSource)].join(" · ");
+  const potField: FormSpec["header"][number] = { k: "pot", l: "Whose cash", t: "select", opts: Object.keys(potLabels), optLabels: potLabels, hint: "Only when it was given in cash." };
   const from = a.issueTxn.from ?? "";
   const card = cards.find((c) => c.name === from)?.label ?? from;
-  const fixed = new Set(["employee", ...(lock.moneyWhy ? ["amount", "date", "from", "mode"] : [])]);
+  const fixed = new Set(["employee", ...(lock.moneyWhy ? ["amount", "date", "from", "mode", "pot"] : [])]);
   return {
     ...base,
     id: "edit",
@@ -320,11 +331,12 @@ async function advanceEditForm(ctx: ErpContext, id: string): Promise<FormSpec | 
       purpose: a.purpose ?? "",
       billsDueOn: a.billsDueOn ?? "",
       from: card,
+      pot,
       mode: a.issueTxn.mode ?? "",
       reference: a.issueTxn.reference ?? "",
       note: a.issueTxn.note ?? "",
     },
-    header: base.header.map((f) => {
+    header: base.header.flatMap((f) => (f.k === "from" ? [f, potField] : [f])).map((f) => {
       /* Its holder and its account stay on offer even if they have since left or closed. */
       const g =
         f.k === "employee" && a.userId && !f.opts?.includes(a.userId) ? { ...f, opts: [a.userId, ...(f.opts ?? [])], optLabels: { ...f.optLabels, [a.userId]: a.employee } }
@@ -901,6 +913,8 @@ const advances: ScreenModule = {
         mode: text(h.mode),
         reference: text(h.reference),
         note: text(h.note),
+        /* A form that carries the field asks it; one opened before it existed leaves the row's own. */
+        ...("pot" in h ? { pot: text(h.pot) } : {}),
       });
     },
     async bills(ctx, _h, lines, recordId) {
@@ -1424,7 +1438,45 @@ const legacyPetty: ScreenModule = {
   },
 };
 
+/* ------------------------------------------------------- cash with people */
+
+/**
+ * The page is Petty Cash's own (`app/erp/expenses/cash-people.tsx`); this is
+ * the same list for search and Ask the ERP: everybody for the accountant, the
+ * signed-in person's own row for anybody else.
+ */
+const cashPeopleList: ScreenModule = {
+  key: "cashPeople",
+  async load(ctx) {
+    const d = await cashPeople({ id: ctx.user.id, approver: ctx.powers.has("approveMoney"), administrator: ctx.administrator }, { period: "all", history: "all" }, today());
+    const names = await holderNames(d.people.map((p) => p.holderId));
+    return {
+      spec: {
+        screen: "cashPeople",
+        cols: [
+          { k: "person", l: "Person", t: "b" },
+          { k: "withdrawal", l: "Bank withdrawal cash", t: "m" },
+          { k: "collection", l: "Customer collection / petty cash", t: "m" },
+          { k: "received", l: "Received", t: "m" },
+          { k: "expense", l: "Expense", t: "m" },
+          { k: "balance", l: "Balance", t: "m" },
+        ],
+        hidden: [],
+        stats: [{ l: "People" }, { l: "Cash held", kind: "sum", k: "balance", inr: true }],
+        readOnly: true,
+        noDataLine: "No company cash is recorded yet.",
+      },
+      rows: d.people.map((p) => ({
+        id: p.holderId ?? "none",
+        v: { person: p.holderId ? (names.get(p.holderId) ?? "—") : NO_HOLDER, withdrawal: p.bySource.withdrawal / 100, collection: p.bySource.collection / 100, received: p.received / 100, expense: p.expense / 100, balance: p.balance / 100 },
+        flags: [],
+      })),
+    };
+  },
+};
+
 export const MONEY_SCREENS: ScreenModule[] = [
+  cashPeopleList,
   moneyOverviewList,
   moneyTxns,
   expensesPaid,

@@ -5,6 +5,7 @@ import { cx, PaiseInput } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { bankCustomerBills, bankEditLine, bankLineDetail, bankMark, bankMarkKit } from "@/lib/actions/bank-statements";
 import { MARK_IN, MARK_OUT, type MarkKind } from "@/lib/engines/bank-statements";
+import { HolderSelect, potPicked, PotSelect } from "@/app/erp/expenses/money-ui";
 import type { LineView, MarkKit } from "@/lib/services/bank-statement-service";
 import { Btn, dayLabel, Dialog, FieldLabel, figure, inputCls, inr, labelCls, Note, Pill } from "../bank-statements/bank-ui";
 
@@ -34,6 +35,8 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
   const [reference, setReference] = React.useState("");
   const [payoutId, setPayoutId] = React.useState<string | null>(null);
   const [counter, setCounter] = React.useState<string | null>(null);
+  const [pot, setPot] = React.useState("");
+  const [holder, setHolder] = React.useState("");
   const [category, setCategory] = React.useState("");
   const [party, setParty] = React.useState("");
   const [description, setDescription] = React.useState("");
@@ -82,6 +85,11 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
   const credit = line.creditPaise > 0;
   const amount = line.debitPaise || line.creditPaise;
   const choices = credit ? MARK_IN : MARK_OUT;
+  /* A transfer with a cash account says whose hands the cash left or went into. */
+  const other = kit.accounts.find((a) => a.id === counter);
+  const cash = as === "transfer" && !!other && other.kind !== "bank";
+  const pots = cash ? kit.pots.filter((p) => p.accountId === other.id) : [];
+  const picked = potPicked(pots, pot, kit.meId);
   const customer = kit.customers.find((c) => c.id === customerId) ?? null;
   const outstanding = bills.reduce((s, b) => s + b.balance, 0);
 
@@ -121,6 +129,8 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
           custom: alloc === "custom" ? custom : {},
           payoutId,
           counterAccountId: counter,
+          pot: cash && credit ? (picked?.key ?? null) : null,
+          toHolder: cash && !credit ? holder || kit?.meId || null : null,
           category: category || null,
           party: party || null,
           description: description || null,
@@ -141,7 +151,7 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
       : as === "vendor_payment"
         ? !!payoutId
         : as === "transfer"
-          ? !!counter
+          ? !!counter && (!cash || !credit || !!picked)
           : as === "expense"
             ? !!category
             : true;
@@ -389,7 +399,19 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
                   ))}
               </select>
             </div>
-            <Note tone="i" className="self-end">
+            {cash && credit ? (
+              <div>
+                <FieldLabel required>Whose cash was paid in?</FieldLabel>
+                <PotSelect pots={pots} value={pot} onChange={setPot} meId={kit.meId} />
+              </div>
+            ) : null}
+            {cash && !credit ? (
+              <div>
+                <FieldLabel required>Who has the cash now?</FieldLabel>
+                <HolderSelect kit={{ employees: kit.people.map((p) => ({ ...p, open: false })) }} value={holder || kit.meId} onChange={setHolder} />
+              </div>
+            ) : null}
+            <Note tone="i" className={cash ? "col-span-2 mt-2.5" : "self-end"}>
               Saving enters the transfer on Petty Cash and matches it. It is never income or expense.
             </Note>
           </div>

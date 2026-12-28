@@ -138,7 +138,7 @@ export async function currentCandidates(t: Thresholds, now = new Date()): Promis
            where r.category = 'product_quality' and r.request_cn and r.status = 'in_progress' and r.cn_status is distinct from 'issued'`),
     /* Petty Cash: each account's balance is summed in SQL, the opening plus every live leg. */
     q(sql`select a.id, a.name, a.kind, (a.opening_paise + coalesce((select sum(case when t.to_account_id = a.id then t.amount_paise else -t.amount_paise end) from erp_money_txns t
-              where t.status = 'active' and (t.from_account_id = a.id or t.to_account_id = a.id)), 0))::float8 as balance
+              where t.status = 'active' and t.kind <> 'handover' and (t.from_account_id = a.id or t.to_account_id = a.id)), 0))::float8 as balance
             from erp_money_accounts a where a.active`),
     q(sql`select t.id, coalesce(t.payee, '') as by, t.amount_paise::float8 as amount, t.category as particular, t.txn_date::text as date
             from erp_money_txns t where t.kind = 'expense' and t.status = 'active' and not t.duplicate_override and t.txn_date >= ${since}::date`),

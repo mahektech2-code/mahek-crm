@@ -11,6 +11,7 @@ import {
   erpMoneyBills,
   erpMoneyCustomerBills,
   erpMoneyExpense,
+  erpMoneyHandover,
   erpMoneyReceipt,
   erpMoneyTransfer,
   type OpenBill,
@@ -25,6 +26,7 @@ import {
   fd,
   FROM_CUSTOMER_CASH,
   FROM_WITHDRAWAL,
+  HolderSelect,
   inr,
   LineTable,
   linkClass,
@@ -37,12 +39,15 @@ import {
   MSelect,
   Note,
   PaidFromCards,
+  potPicked,
+  PotSelect,
   Segments,
   SumStrip,
   Td,
   Tr,
   boxClass,
   type CardChoice,
+  type CashPot,
   type KitAccount,
   type MoneyKit,
   type Upload,
@@ -89,6 +94,18 @@ function useSave(onClose: () => void) {
 
 const accountByName = (kit: MoneyKit, name: string): KitAccount | undefined => kit.accounts.find((a) => a.name === name);
 
+/** The cash in one account this person may use, narrowed to one kind where the payment says which. */
+const potsIn = (kit: MoneyKit, acc: KitAccount | undefined, source?: CashPot["source"]): CashPot[] => (acc && acc.kind !== "bank" ? kit.pots.filter((p) => p.accountId === acc.id && (!source || p.source === source)) : []);
+
+/** Whose cash it leaves. Drawn only where the account is cash. */
+function WhoseCash({ kit, pots, value, onChange, error }: { kit: MoneyKit; pots: CashPot[]; value: string; onChange: (k: string) => void; error?: string }) {
+  return (
+    <MField label="Whose cash" req error={error} hint={pots.length ? undefined : "Nobody has cash there. Record the withdrawal or the cash received first."}>
+      <PotSelect pots={pots} value={value} onChange={onChange} meId={kit.meId} invalid={!!error} />
+    </MField>
+  );
+}
+
 /** A note is rarely needed: a link until somebody wants one. */
 function NoteBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = React.useState(!!value);
@@ -128,6 +145,8 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
 
   const acc = accountByName(kit, paidFrom);
   const isCash = acc && acc.kind !== "bank";
+  const [pot, setPot] = React.useState("");
+  const pots = potsIn(kit, acc);
   const e: Errors = { ...errs };
   const needsApproval = (amount ?? 0) > kit.approvalAbove;
 
@@ -148,6 +167,7 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
         note: note || null,
         files: file ? [file.id] : [],
         duplicateOverride: false,
+        pot: potPicked(pots, pot, kit.meId)?.key ?? null,
         short: { subcategory: subcategory || null, department: department || null },
       }),
     );
@@ -202,7 +222,9 @@ export function ExpenseDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
                 <MSelect value={mode} onChange={setMode} options={PAY_MODES.filter((m) => m !== "Cash")} />
               </MField>
             </div>
-          ) : null}
+          ) : (
+            <WhoseCash kit={kit} pots={pots} value={pot} onChange={setPot} error={e.pot} />
+          )}
           <div className="grid grid-cols-2 gap-4">
             <MField label="Bill / receipt photo">
               <FileBox value={file} onChange={setFile} empty="Add photo" />
@@ -256,6 +278,9 @@ export function PettyDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => vo
   const isSource = from === FROM_CUSTOMER_CASH || from === FROM_WITHDRAWAL;
   const sources = from === FROM_CUSTOMER_CASH ? kit.customerCash : kit.withdrawals;
   const fromAcc = accountByName(kit, from);
+  const [pot, setPot] = React.useState("");
+  const cashAcc = isSource ? kit.accounts.find((a) => a.kind === "cash") : fromAcc;
+  const pots = potsIn(kit, cashAcc, from === FROM_CUSTOMER_CASH ? "collection" : from === FROM_WITHDRAWAL ? "withdrawal" : undefined);
   const e = errs;
   const submit = () =>
     save(() =>
@@ -274,6 +299,7 @@ export function PettyDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => vo
         note,
         files: file ? [file.id] : [],
         duplicateOverride: false,
+        pot: potPicked(pots, pot, kit.meId)?.key ?? null,
       }),
     );
   return (
@@ -305,7 +331,7 @@ export function PettyDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => vo
             <PaidFromCards choices={pettyChoices(kit, amount ?? 0)} value={from} onChange={setFrom} error={e.paidFrom} />
           </MField>
           {isSource ? (
-            <MField label={from === FROM_CUSTOMER_CASH ? "Whose cash?" : "Which withdrawal?"} req error={e.source} hint={sources.length ? undefined : "Nothing has cash left."}>
+            <MField label={from === FROM_CUSTOMER_CASH ? "Which customer's cash?" : "Which withdrawal?"} req error={e.source} hint={sources.length ? undefined : "Nothing has cash left."}>
               <MSelect
                 value={source}
                 onChange={setSource}
@@ -315,6 +341,7 @@ export function PettyDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => vo
               />
             </MField>
           ) : null}
+          {cashAcc && cashAcc.kind !== "bank" ? <WhoseCash kit={kit} pots={pots} value={pot} onChange={setPot} error={e.pot} /> : null}
           <div className="grid grid-cols-2 gap-4">
             <MField label="Bill photo" req error={e.files}>
               <FileBox value={file} onChange={setFile} empty="Add photo" />
@@ -367,6 +394,7 @@ export function ReceiptDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
   const [ticked, setTicked] = React.useState<Set<string> | null>(null);
   const acc = accountByName(kit, into);
   const isBank = acc?.kind === "bank";
+  const [holder, setHolder] = React.useState(kit.meId);
   const cust = kit.customers.find((c) => c.label === customer);
 
   React.useEffect(() => {
@@ -416,6 +444,7 @@ export function ReceiptDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
         billsText: [purpose !== "Invoice payment" ? purpose : "", billsText, onAccount && list.length ? `${inr(onAccount)} on account` : ""].filter(Boolean).join(" · ") || null,
         note: null,
         files: [],
+        toHolder: isBank ? null : holder || null,
       }),
     );
   return (
@@ -462,7 +491,11 @@ export function ReceiptDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
                   <MInput value={reference} onChange={(x) => setReference(x.target.value)} />
                 </MField>
               </>
-            ) : null}
+            ) : (
+              <MField label="Who has the cash now" req error={e.toHolder}>
+                <HolderSelect kit={kit} value={holder} onChange={setHolder} invalid={!!e.toHolder} />
+              </MField>
+            )}
           </div>
 
           {fromKind === "Customer" && cust ? (
@@ -570,8 +603,11 @@ export function TransferDialog({ kit, onClose }: { kit: MoneyKit; onClose: () =>
   const toBank = ta?.kind === "bank";
   const amt = amount ?? 0;
   const e = errs;
+  const [pot, setPot] = React.useState("");
+  const [holder, setHolder] = React.useState(kit.meId);
+  const pots = potsIn(kit, fa);
   const mode = fromBank && toBank ? "NEFT" : fromBank ? "Cheque" : "Cash";
-  const submit = () => save(() => erpMoneyTransfer({ date, from, to, amountPaise: amount, mode, reference, source: null, note: description, files: file ? [file.id] : [] }));
+  const submit = () => save(() => erpMoneyTransfer({ date, from, to, amountPaise: amount, mode, reference, source: null, note: description, files: file ? [file.id] : [], pot: fromBank ? null : (potPicked(pots, pot, kit.meId)?.key ?? null), toHolder: toBank ? null : holder || null }));
   const line = (a: KitAccount | undefined, sign: 1 | -1) => (a ? `${a.name}: ${inr(a.balance)} → ${inr(a.balance + sign * amt)}` : "");
   return (
     <MoneyShell onClose={onClose} label="Move money" width={760}>
@@ -598,6 +634,12 @@ export function TransferDialog({ kit, onClose }: { kit: MoneyKit; onClose: () =>
               <MInput value={reference} onChange={(x) => setReference(x.target.value)} />
             </MField>
           </div>
+          {fa && !fromBank ? <WhoseCash kit={kit} pots={pots} value={pot} onChange={setPot} error={e.pot} /> : null}
+          {ta && !toBank ? (
+            <MField label="Who has the cash now" req error={e.toHolder}>
+              <HolderSelect kit={kit} value={holder} onChange={setHolder} invalid={!!e.toHolder} />
+            </MField>
+          ) : null}
           <div className="grid grid-cols-2 gap-4">
             <NoteBox value={description} onChange={setDescription} />
             <MField label="Slip photo">
@@ -611,6 +653,54 @@ export function TransferDialog({ kit, onClose }: { kit: MoneyKit; onClose: () =>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" disabled={busy || !from || !to || from === to || !amt} onClick={submit}>
           {busy ? "Saving…" : "Save"}
+        </Button>
+      </MoneyFoot>
+    </MoneyShell>
+  );
+}
+
+/* ==================================================== cash to a person */
+
+/** Cash from one person's hands to another's. The company's total does not move. */
+export function HandoverDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => void }) {
+  const { busy, errs, save } = useSave(onClose);
+  /* The accountant gives out anybody's cash; everybody else, their own. */
+  const pots = kit.approver ? kit.pots : kit.pots.filter((p) => p.holderId === kit.meId);
+  const [pot, setPot] = React.useState("");
+  const [to, setTo] = React.useState("");
+  const [amount, setAmount] = React.useState<number | null>(null);
+  const [date, setDate] = React.useState(kit.today);
+  const [note, setNote] = React.useState("");
+  const on = potPicked(pots, pot, kit.meId);
+  const amt = amount ?? 0;
+  const e = errs;
+  return (
+    <MoneyShell onClose={onClose} label="Give cash to a person" width={720}>
+      <MoneyHead title="Give cash to a person" onClose={onClose} />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="grid gap-4">
+          <MField label="Whose cash" req error={e.pot} hint={!pots.length ? (kit.approver ? "Nobody has cash recorded yet." : "You have no company cash in your name.") : on?.left != null && amt > 0 ? `${inr(on.left)} → ${inr(on.left - amt)}` : undefined}>
+            <PotSelect pots={pots} value={pot} onChange={setPot} meId={kit.meId} invalid={!!e.pot} account />
+          </MField>
+          <div className="grid grid-cols-3 gap-x-4 gap-y-4">
+            <MField label="Give to" req error={e.toHolder}>
+              <HolderSelect kit={{ employees: kit.employees.filter((p) => p.id !== on?.holderId) }} value={to} onChange={setTo} invalid={!!e.toHolder} />
+            </MField>
+            <MField label="Amount" req error={e.amount}>
+              <MMoney paise={amount} onPaise={setAmount} invalid={!!e.amount} />
+            </MField>
+            <MField label="Date" req error={e.date}>
+              <MInput type="date" value={date} max={kit.today} onChange={(x) => setDate(x.target.value)} invalid={!!e.date} />
+            </MField>
+          </div>
+          <NoteBox value={note} onChange={setNote} />
+          {e._ ? <Note tone="danger">{e._}</Note> : null}
+        </div>
+      </div>
+      <MoneyFoot left="">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={busy || !on || !to || !amt} onClick={() => save(() => erpMoneyHandover({ date, pot: on?.key ?? null, toHolder: to || null, amountPaise: amount, note: note || null, files: [] }))}>
+          {busy ? "Saving…" : "Give cash"}
         </Button>
       </MoneyFoot>
     </MoneyShell>
@@ -645,6 +735,8 @@ export function AdvanceDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
   const accName = isCustomer ? (cash?.name ?? "") : from;
   const fromAcc = accountByName(kit, accName);
   const mode = fromAcc?.kind === "bank" ? (handed === "Cash" ? "UPI" : handed) : "Cash";
+  const [pot, setPot] = React.useState("");
+  const pots = potsIn(kit, fromAcc, isCustomer ? "collection" : undefined);
   const emp = kit.employees.find((x) => x.id === personId);
   const employee = emp?.name ?? "";
   const first = employee.split(" ")[0] || "They";
@@ -661,6 +753,7 @@ export function AdvanceDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
         mode,
         reference: isCustomer ? source || null : null,
         note: isCustomer && source ? `From customer cash ${source}` : null,
+        pot: potPicked(pots, pot, kit.meId)?.key ?? null,
       }),
     );
   return (
@@ -708,10 +801,11 @@ export function AdvanceDialog({ kit, onClose }: { kit: MoneyKit; onClose: () => 
             <PaidFromCards choices={choices} value={from} onChange={setFrom} error={e.from} />
           </MField>
           {isCustomer ? (
-            <MField label="Whose cash?" req>
+            <MField label="Which customer&apos;s cash?" req>
               <MSelect value={source} onChange={setSource} placeholder={kit.customerCash.length ? "Choose…" : "Nothing with cash left"} options={kit.customerCash.map((s) => ({ v: s.label.split(" · ")[0], l: `${s.label} · ${inr(s.left)} left` }))} />
             </MField>
           ) : null}
+          {fromAcc && fromAcc.kind !== "bank" ? <WhoseCash kit={kit} pots={pots} value={pot} onChange={setPot} error={e.pot} /> : null}
           {emp?.open ? (
             <Note tone="warn">
               {first} already has an advance that is not settled. Settle that one first.
@@ -906,7 +1000,7 @@ export function BillsDialog({ kit, target, onClose }: { kit: MoneyKit; target: B
 
 /* ================================================================== host */
 
-export type DialogKind = "expense" | "petty" | "receipt" | "transfer" | "advance" | "bills";
+export type DialogKind = "expense" | "petty" | "receipt" | "transfer" | "advance" | "bills" | "handover";
 
 /** Opens the dialog the URL names (`?dlg=`), and takes it off the URL when it closes. */
 export function MoneyDialogHost({ kit, dlg, bills }: { kit: MoneyKit; dlg: string | null; bills?: BillsTarget | null }) {
@@ -921,6 +1015,7 @@ export function MoneyDialogHost({ kit, dlg, bills }: { kit: MoneyKit; dlg: strin
   if (dlg === "petty") return <PettyDialog kit={kit} onClose={close} />;
   if (dlg === "receipt") return <ReceiptDialog kit={kit} onClose={close} />;
   if (dlg === "transfer") return <TransferDialog kit={kit} onClose={close} />;
+  if (dlg === "handover") return <HandoverDialog kit={kit} onClose={close} />;
   if (dlg === "advance") return <AdvanceDialog kit={kit} onClose={close} />;
   if (dlg === "bills" && bills) return <BillsDialog kit={kit} target={bills} onClose={close} />;
   return null;

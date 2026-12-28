@@ -6,6 +6,7 @@ import { fd, fdLong, inr } from "@/lib/erp/ui";
 import { ErpDialog, DialogHeader, DialogTitle } from "../_ui/dialog";
 import { eyebrowClass, labelClass, linkClass } from "../_ui/look";
 import { shrinkImage } from "@/lib/shrink-image";
+import { NO_HOLDER, sourceLabelOf } from "@/lib/erp/engines/money";
 
 /* ---------------------------------------------------------------------------
  * PETTY CASH'S OWN PIECES, drawn as the mockups draw them
@@ -17,9 +18,12 @@ import { shrinkImage } from "@/lib/shrink-image";
 
 export type KitAccount = { id: string; name: string; kind: "bank" | "cash" | "petty"; last4: string | null; balance: number };
 export type CashSource = { id: string; label: string; left: number };
+export type CashPot = { key: string; accountId: string; account: string; holderId: string | null; holder: string | null; source: "withdrawal" | "collection" | null; left: number | null };
 export type MoneyKit = {
   today: string;
   me: string;
+  /** The signed-in account: whose cash the pickers start on. */
+  meId: string;
   approver: boolean;
   /** Whether this person sees what the accounts hold (`seesBalances`). Without it, every balance is 0 and none is drawn. */
   seesBalances: boolean;
@@ -36,6 +40,8 @@ export type MoneyKit = {
   /** The signed-in person's own HRMS department: the Add expense form starts on it. Null: none recorded. */
   myDepartment: string | null;
   employees: { id: string; name: string; dept: string | null; open: boolean }[];
+  /** The cash this person may pay out of, by whose it is and which cash. `left` null: not theirs to see. */
+  pots: CashPot[];
   customers: { id: string; label: string }[];
   customerCash: CashSource[];
   withdrawals: CashSource[];
@@ -195,6 +201,30 @@ export function accountChoices(accounts: KitAccount[], amount: number, dir: "out
         after: showBalance ? (amount > 0 ? `${inr(a.balance)} → ${inr(after)}` : inr(a.balance)) : undefined,
       };
     });
+}
+
+/** The pot a cash payment leaves, once one is chosen — the person's own first, or the only one there is. */
+export function potPicked(pots: CashPot[], value: string, meId: string): CashPot | null {
+  return pots.find((p) => p.key === value) ?? pots.find((p) => p.holderId === meId) ?? (pots.length === 1 ? pots[0] : null);
+}
+
+/** Whose cash, and which: one choice, because every rupee has both. */
+export function PotSelect({ pots, value, onChange, meId, invalid, account }: { pots: CashPot[]; value: string; onChange: (key: string) => void; meId: string; invalid?: boolean; account?: boolean }) {
+  const on = potPicked(pots, value, meId);
+  return (
+    <MSelect
+      value={on?.key ?? ""}
+      onChange={onChange}
+      invalid={invalid}
+      placeholder={pots.length ? "Choose…" : "No cash there to use"}
+      options={pots.map((p) => ({ v: p.key, l: [p.holderId ? (p.holder ?? "—") : NO_HOLDER, sourceLabelOf(p.source), account ? p.account : null, p.left != null ? inr(p.left) : null].filter(Boolean).join(" · ") }))}
+    />
+  );
+}
+
+/** Who has the cash now. */
+export function HolderSelect({ kit, value, onChange, invalid }: { kit: Pick<MoneyKit, "employees">; value: string; onChange: (id: string) => void; invalid?: boolean }) {
+  return <MSelect value={value} onChange={onChange} invalid={invalid} placeholder="Choose…" options={kit.employees.map((p) => ({ v: p.id, l: `${p.name}${p.dept ? ` · ${p.dept}` : ""}` }))} />;
 }
 
 /** A coloured note across the dialog: a warning, a caution, or information. */
