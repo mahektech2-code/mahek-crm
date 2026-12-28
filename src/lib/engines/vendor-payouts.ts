@@ -139,6 +139,11 @@ function listWords(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** What is still to be paid on it. */
+export function payoutBalance(p: { status: string; amountPaise: number; paidAmountPaise: number | null }): number {
+  return p.status === "paid" || p.status === "cancelled" ? 0 : Math.max(0, p.amountPaise - (p.paidAmountPaise ?? 0));
+}
+
 export type PayoutTone = "paid" | "cancelled" | "held" | "overdue" | "today" | "late" | "upcoming";
 
 /**
@@ -256,9 +261,10 @@ export function weekStart(iso: string): string {
  * Pure, so the drawer's disabled Edit says the same sentence the service
  * refuses in.
  */
-export function payoutEditRefusal(p: { source: string; status: string }): string | null {
+export function payoutEditRefusal(p: { source: string; status: string; paidAmountPaise?: number | null }): string | null {
   if (p.source !== "manual")
     return "A purchase payable's vendor and amount come from the purchase register, and the sync writes them back — correct the purchase in the ERP instead.";
+  if (p.status !== "paid" && p.paidAmountPaise) return "Part of it has been paid. Undo the payments first if the payable itself was wrong.";
   if (p.status === "paid") return "It has been paid — the payment record is what was paid. Undo paid first if the payable itself was wrong.";
   if (p.status === "cancelled") return "A cancelled payable is a record, not a payable — add a new one instead.";
   return null;

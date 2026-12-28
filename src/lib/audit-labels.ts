@@ -701,6 +701,10 @@ const DESCRIBE: Record<string, Describer> = {
     says: ["marked", strong(rupees(c.a.amount) ?? "a payout"), "to", strong(str(c.a.payee) ?? "a vendor"), "paid"],
     changes: false,
   }),
+  "payout.part_paid": (c) => ({
+    says: ["recorded", strong(rupees(c.a.amount) ?? "a part payment"), "paid to", strong(str(c.a.payee) ?? "a vendor"), "—", strong(rupees(c.a.stillToPay) ?? "the rest"), "still to pay"],
+    changes: false,
+  }),
   "payout.reopen": (c) => ({ says: ["reopened a paid payout to", strong(str(c.a.payee) ?? "a vendor")], changes: false }),
   "payout.cancel": (c) => ({ says: ["cancelled the payout to", strong(str(c.a.payee) ?? "a vendor")], changes: false }),
   "payout.edit": (c) => ["corrected the payout to", strong(str(c.a.payee) ?? "a vendor"), "—", strong(rupees(c.a.amount) ?? "an amount")],
