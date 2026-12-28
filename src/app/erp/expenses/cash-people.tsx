@@ -45,7 +45,7 @@ export function CashPeopleView({ d, f, href, openId, openRows = true }: { d: Cas
   const people = d.people;
   /* What each balance is made of, so neither kind of cash hides in the other. */
   const split = [...CASH_SOURCES, ...(people.some((p) => p.bySource.none) ? (["none"] as const) : [])];
-  const splitLabel = { withdrawal: "Bank withdrawal", collection: "Collection / petty", none: "Not recorded" };
+  const splitLabel = { withdrawal: "Bank withdrawal", collection: "Collection", none: "Not recorded" };
   const named = d.people.filter((p) => p.holderId);
   const filters: FilterDef[] = [
     ...(d.sees ? [{ name: "who", label: "Person", value: f.person ?? "", options: [{ v: "", l: "Person: All ▾" }, ...named.map((p) => ({ v: p.holderId!, l: p.name ?? "—" })), { v: "none", l: NO_HOLDER }] }] : []),
@@ -86,7 +86,7 @@ export function CashPeopleView({ d, f, href, openId, openRows = true }: { d: Cas
               <Tr>
                 <Th className="bg-surface">Person</Th>
                 {periodOn ? <Th align="right" className="bg-surface">Held before</Th> : null}
-                {["Received", "Expense", "Given to them", "Given by them", "Banked / advances", ...split.map((s) => splitLabel[s]), "Balance", "Advance to account for"].map((h) => (
+                {["Received", "Expense", "Transfer in", "Transfer out", "Banked / advances", ...split.map((s) => splitLabel[s]), "Balance", "Open advance"].map((h) => (
                   <Th key={h} align="right" className="bg-surface">
                     {h}
                   </Th>
