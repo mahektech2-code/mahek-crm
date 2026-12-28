@@ -15,6 +15,7 @@ import { calendarDate } from "../business-date";
 import { boxesFor, litresFor } from "../catalogue";
 import { getConfig } from "../config/store";
 import { effectiveDueDate } from "../engines/escalation";
+import { correctionsOf, type CorrectionRow } from "./invoice-corrections-read";
 import { orderLines } from "./order-approval-service";
 
 /* ---------------------------------------------------------------------------
@@ -114,6 +115,8 @@ export type BillDetail = {
     reference: string | null;
     status: "reported" | "held" | "confirmed" | "rejected" | "reversed";
   }>;
+  /** What an administrator corrected on this invoice, newest first. */
+  corrections: CorrectionRow[];
 };
 
 /** `SHEET-2451` and `SHEETPAY-2451` both name order 2451. */
@@ -334,5 +337,6 @@ export async function getBillDetail(billId: string): Promise<BillDetail | null> 
       finalAmountPaise: sum((l) => l.finalAmountPaise),
     },
     receipts,
+    corrections: await correctionsOf({ billId: b.id, billRef: b.externalRef }),
   };
 }

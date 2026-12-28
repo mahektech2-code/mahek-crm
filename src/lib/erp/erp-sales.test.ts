@@ -497,13 +497,12 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     assert.equal((await det()).invoiceCheck, "Pending", "the corrected invoice is back with the checker");
     await attachInvoicePdf(line.id, admin.id);
     assert.ok((await a.approveInvoice(ctx, line.id, {})).ok);
-    assert.ok((await a.changeInvoice(ctx, line.id, { invoiceNo: "MMI/26-27/911", invoiceDate: TODAY })).ok);
-    assert.equal((await det()).invoiceCheck, "Pending", "a changed invoice number after approval goes back too");
-    assert.ok((await a.approveInvoice(ctx, line.id, {})).ok);
+    assert.match(msg(await a.changeInvoice(ctx, line.id, { invoiceNo: "MMI/26-27/911", invoiceDate: TODAY })), /only an administrator/, "an approved invoice is corrected on the Admin Console alone");
+    assert.equal((await det()).invoiceCheck, "Approved");
     const history = await db.select().from(erpOrderReviews).where(eq(erpOrderReviews.orderNo, line.orderNo)).orderBy(erpOrderReviews.at);
     assert.deepEqual(
       history.map((h) => `${h.kind}:${h.result}`),
-      ["order:verified", "invoice:submitted", "invoice:rejected", "invoice:submitted", "invoice:approved", "invoice:reset", "invoice:approved"],
+      ["order:verified", "invoice:submitted", "invoice:rejected", "invoice:submitted", "invoice:approved"],
     );
     assert.ok((await mod("labels").load(ctx)).rows.some((r) => r.id === line.id), "a billed line not yet gone is on Dispatch stickers");
     /* A line with no lot is not "packed before box ids": nothing says what is on the lorry, so it waits for its boxes to be scanned (order 10058 left with no lot code at all). */

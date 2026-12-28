@@ -8,6 +8,7 @@ import { compareDebtors, compareSales, linkParties, summariseSales, type DebtorR
 import { billPrefix } from "@/lib/engines/tally-receipts";
 import { isLedgerKind, isMoneyLedger, movementsOf, suggestLedger, type LedgerRole, type Movement } from "@/lib/tally/ledger-map";
 import { lastGoodTallyRun } from "@/lib/services/tally-sync-service";
+import { correctedNumbersWaiting } from "@/lib/services/cancelled-invoices";
 
 /* ---------------------------------------------------------------------------
  * What Accounts sees of Tally — read from the stored copy, never from Tally
@@ -65,7 +66,7 @@ export const tallySalesComparison = cache(async (company: string) => {
     .innerJoin(customers, eq(customers.id, bills.customerId))
     .where(gte(bills.billDate, from));
   const rows = compareSales({ vouchers: sales, bills: mahek, from, tolerancePaise: config["tally.amountTolerancePaise"] });
-  return { rows, summary: summariseSales(rows), from };
+  return { rows, summary: summariseSales(rows), from, corrected: await correctedNumbersWaiting() };
 });
 
 /**

@@ -35,6 +35,7 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   "customer.deactivate": "Deactivate customers",
   "lead.trash": "Move leads to the trash",
   "lead.restore": "Restore leads from the trash",
+  "invoice.correct": "Correct and cancel sales invoices",
   "call.log": "Log calls",
   "order.capture": "Take orders",
   "reminder.write": "Set reminders",

@@ -3,7 +3,7 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Icon } from "@/components/shell/icons";
 import { APP_TIMEZONE } from "@/lib/business-date";
-import { publicOrderTracking, type OrderTrackingView } from "@/lib/erp/order-tracking";
+import { cancelledOrder, publicOrderTracking, type OrderTrackingView } from "@/lib/erp/order-tracking";
 import { daysTaken, longDay, shortDay } from "@/lib/erp/engines/order-tracking";
 import { RatingCard } from "./rating-card";
 
@@ -30,8 +30,24 @@ const dayShort = (iso: string) => DAY_SHORT.format(new Date(iso));
 export default async function OrderTrackingPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const v = await publicOrderTracking(token);
-  if (!v) notFound();
+  if (!v) {
+    const gone = await cancelledOrder(token);
+    if (!gone) notFound();
+    return <Cancelled {...gone} />;
+  }
   return <TrackView v={v} />;
+}
+
+function Cancelled({ orderNo, sent }: { orderNo: number; sent: boolean }) {
+  return (
+    <main className="grid min-h-screen place-items-center bg-canvas px-5">
+      <section className="grid max-w-[420px] justify-items-center gap-2 text-center">
+        <Image src="/brand/mahek-logo.png" alt="Mahek Marketing India" width={56} height={56} className="rounded-full" />
+        <h1 className="text-xl font-semibold text-ink">{sent ? `The invoice for order ${orderNo} was cancelled` : `Order ${orderNo} was cancelled`}</h1>
+        <p className="text-sm text-body">Questions? Reply to our WhatsApp message.</p>
+      </section>
+    </main>
+  );
 }
 
 function TrackView({ v }: { v: OrderTrackingView }) {

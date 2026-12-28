@@ -43,6 +43,7 @@ import { erpContext } from "@/lib/erp/access";
 import { screenModule } from "@/lib/erp/screens";
 import { today } from "@/lib/erp/screens/common";
 import { bookStatus, bookStatusForStage, syncAllBookOrders, syncBookOrders } from "@/lib/erp/book";
+import { applyCorrection, invoiceState } from "@/lib/services/invoice-correction-service";
 import { approveOrder, declineOrder } from "@/lib/services/order-approval-service";
 import { convertLeadsWithInvoicedOrders } from "@/lib/services/lead-conversion-service";
 import { projectSheet } from "@/lib/services/sheet-projection-service";
@@ -284,15 +285,18 @@ describe("one Tally invoice over several orders", () => {
     const [bb] = await db.select().from(bills).where(eq(bills.externalRef, `ERPBILL-${b.orderNo}`));
     assert.equal(ba.billNo, "MMI/26-27/901");
     assert.equal(bb.billNo, `MMI/26-27/901/ERP${b.orderNo}`);
-    /* After dispatch: an administrator only, with a reason, and Accounts follow on their own. */
+    /* Approved: nobody changes it in the ERP any more. The administrator's correction covers every order on it, and Accounts follow on their own. */
     const change = { invoiceNo: "MMI/26-27/902", invoiceDate: "2026-09-14" };
-    const clerk = await as(await makeUser(`Invoice Clerk ${tag}`, "associate"));
-    assert.match(said(await mod("orders").actions!.changeInvoice(clerk, c.id, change)), /only an administrator/);
-    const back = await as(admin);
-    assert.ok(!(await mod("orders").actions!.changeInvoice(back, c.id, change)).ok, "no reason, no change");
+    assert.match(said(await mod("orders").actions!.changeInvoice(ctx, c.id, { ...change, reason: "Typed wrong in Tally" })), /only an administrator/);
     assert.equal(await billNo(c), "MMI/26-27/901");
 
-    const changed = await mod("orders").actions!.changeInvoice(back, c.id, { ...change, reason: "Typed wrong in Tally" });
+    const now = (await invoiceState(`erp:${c.orderNo}`))!;
+    assert.deepEqual(now.orderNos, [a.orderNo, b.orderNo, c.orderNo]);
+    const changed = await applyCorrection(
+      admin,
+      JSON.stringify({ act: "edit", ref: now.ref, stamp: now.stamp, customerId: now.customer.id, deliveryCustomerId: now.delivery?.id ?? null, ...change, lines: now.lines, amountPaise: null, fileId: null, reason: "Typed wrong in Tally", gst: null }),
+      { role: "admin", app: "admin" },
+    );
     assert.ok(changed.ok, JSON.stringify(changed));
     for (const o of [a, b, c]) assert.equal(await billNo(o), "MMI/26-27/902");
     const [na] = await db.select().from(bills).where(eq(bills.externalRef, `ERPBILL-${a.orderNo}`));

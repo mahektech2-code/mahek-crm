@@ -800,7 +800,8 @@ export async function rmLevelAvailable(read?: RmLot[]): Promise<(materialType: s
     read ?? rmLots(),
     rows<{ n: number }>(sql`select coalesce(sum(drums), 0)::float8 as n from erp_purchases`),
     rows<{ n: number }>(sql`
-      select coalesce(sum(o.qty_cans), 0)::float8 as n
+      /* What left, not what is billed: a corrected invoice sells no drum twice. */
+      select coalesce(sum(coalesce(o.dispatched_qty_cans, o.qty_cans)), 0)::float8 as n
         from erp_order_details d join erp_orders o on o.id = d.order_id
         join erp_product_packing pk on pk.product_id = o.sku_id
        where pk.box_type = 'Empty Drum'

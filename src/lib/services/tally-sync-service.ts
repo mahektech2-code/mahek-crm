@@ -36,6 +36,7 @@ import {
 } from "@/lib/tally/xml";
 import { isMoneyLedger } from "@/lib/tally/ledger-map";
 import { clockText, insideWindow, readWindow } from "@/lib/tally/window";
+import { clearAgreedCorrections } from "@/lib/services/invoice-corrections-read";
 
 /* ---------------------------------------------------------------------------
  * READING TALLY. See docs/agents/tally.md.
@@ -221,7 +222,8 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
   if (running) throw new SyncAlreadyRunningError("Tally", running.startedAt);
 
   const runId = `tsr_${randomUUID().slice(0, 12)}`;
-  await db.insert(tallySyncRuns).values({ id: runId, startedAt: new Date() });
+  const startedAt = new Date();
+  await db.insert(tallySyncRuns).values({ id: runId, startedAt });
   const finish = (v: Partial<typeof tallySyncRuns.$inferInsert>) =>
     db.update(tallySyncRuns).set({ finishedAt: new Date(), ...v }).where(eq(tallySyncRuns.id, runId));
 
@@ -303,6 +305,8 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
           /* Off or closed: that company simply stays as it was last read, and the screen says when. */
         }
       }
+      /* Before the run is closed, so a screen that waits for it reads the list as it now is. */
+      await clearAgreedCorrections(startedAt).catch((err) => console.error("[tally] could not check the corrections waiting for Tally", err));
       await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts, einvoices: e.found, einvoiceError: e.error });
       return {
         recordsAffected: counts.added + counts.changed + counts.removed + e.changed,

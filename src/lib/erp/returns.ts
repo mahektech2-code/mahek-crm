@@ -174,7 +174,7 @@ export async function returnableLines(ex: Ex = db, opts: { unallocatedDays?: num
            coalesce(p.cans_per_box, 1), coalesce(fg.millilitres, 0),
            p.finished_good_id, fg.formulation_id,
            'fg', null, o.godown_id, g.name,
-           o.qty_cans::float8, o.rate_paise::float8, o.discount_bp, d.gst_bp,
+           coalesce(o.dispatched_qty_cans, o.qty_cans)::float8, o.rate_paise::float8, o.discount_bp, d.gst_bp,
            o.tally_bill_no, d.dispatch_date::text,
            coalesce((select sum(coalesce(r.received_qty, r.quantity)) from erp_customer_returns r where r.order_id = o.id and r.batch_code_id is null and r.status = 'open'), 0)::float8
       from erp_orders o
@@ -185,7 +185,9 @@ export async function returnableLines(ex: Ex = db, opts: { unallocatedDays?: num
       left join finished_goods fg on fg.id = p.finished_good_id
       join erp_godowns g on g.id = o.godown_id
      where not exists (select 1 from erp_batch_codes b where b.order_id = o.id)
-       and o.status <> 'Cancel'
+       /* An invoice cancelled after dispatch still sent goods, and they can still come back. */
+       and (o.status <> 'Cancel' or d.dispatch_status = 'Dispatched')
+       and coalesce(o.dispatched_qty_cans, o.qty_cans) > 0
        and (d.order_id is not null or (o.status = 'Ready' and o.entry_status = 'Done'))
        and o.order_date >= (now() at time zone ${APP_TIMEZONE})::date - ${days}::int
      order by 3 desc, 15`);

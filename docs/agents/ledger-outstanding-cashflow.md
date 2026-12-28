@@ -131,3 +131,7 @@ payment day moves on the calendar.
 owed each way, loans, suspense and six months of money in and out. The page
 checks `payment.confirm` before it reads; everybody else opens on Overview.
 Nothing here is added to our own outstanding.
+
+**A corrected or cancelled invoice** rebuilds the same bill row or removes it, and
+moves money that no longer belongs on it to the payer's account. See
+`invoice-corrections.md`.

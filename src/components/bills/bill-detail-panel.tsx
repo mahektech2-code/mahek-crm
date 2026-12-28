@@ -1,5 +1,6 @@
 "use client";
 
+import { CorrectionList } from "./invoice-corrections";
 import * as React from "react";
 import Link from "next/link";
 import { Badge, SectionLabel, cx } from "@/components/ui/primitives";
@@ -285,6 +286,15 @@ function Detail({
               </div>
             ))}
           </div>
+        </>
+      ) : null}
+
+      {detail.corrections.length ? (
+        <>
+          <div className="mt-4 mb-1.5">
+            <SectionLabel>Corrections to this invoice</SectionLabel>
+          </div>
+          <CorrectionList rows={detail.corrections} className="rounded-[4px] border border-line bg-surface" />
         </>
       ) : null}
     </div>

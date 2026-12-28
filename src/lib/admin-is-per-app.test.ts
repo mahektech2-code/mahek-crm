@@ -24,7 +24,7 @@ import { conflictsFor } from "./role-conflicts";
 import type { AppId } from "./apps";
 
 const LEDGER: Capability[] = ["order.approve", "payment.confirm", "creditnote.issue", "customer.reassign"];
-const PLATFORM: Capability[] = ["access.manage", "expense.policy.publish", "lead.restore", "distributor.approve"];
+const PLATFORM: Capability[] = ["access.manage", "expense.policy.publish", "lead.restore", "distributor.approve", "invoice.correct"];
 
 describe("an admin hat on one app", () => {
   test("holds nothing at the ledger desk", () => {

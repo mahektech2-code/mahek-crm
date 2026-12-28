@@ -422,7 +422,9 @@ docs page.
 
 **Billing is one step, and dates are dates.** Mahek Plus asked for "Done" and
 then "Add To Order Details", because billing lived in another sheet; "Bill
-it" is both, and "Undo billing" is the way back until dispatch-verification.
+it" is both, and "Undo billing" is the way back until the invoice is approved;
+after that only a platform administrator corrects or cancels it
+(`docs/agents/invoice-corrections.md`).
 Today, Tomorrow and Delay were dates written as statuses — `dispatch_on` holds
 the date and the lists say today, tomorrow or late from it. The order screens
 are tabs of one Orders screen, order follow-up is the CRM's buying cycle rather

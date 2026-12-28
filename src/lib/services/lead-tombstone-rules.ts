@@ -12,11 +12,16 @@ export function withoutResentLeads<G extends { entity: string; ids: string[] }>(
   groups: G[],
   sentLeadIds: Iterable<string>,
 ): G[] {
-  const sent = new Set(sentLeadIds);
+  return withoutResent(groups, "leads", sentLeadIds);
+}
+
+/** The same rule for any table a pull both sends and tombstones. */
+export function withoutResent<G extends { entity: string; ids: string[] }>(groups: G[], entity: string, sentIds: Iterable<string>): G[] {
+  const sent = new Set(sentIds);
   if (!sent.size) return groups;
   return groups
-    .map((g) => (g.entity === "leads" ? { ...g, ids: g.ids.filter((id) => !sent.has(id)) } : g))
-    .filter((g) => g.entity !== "leads" || g.ids.length > 0);
+    .map((g) => (g.entity === entity ? { ...g, ids: g.ids.filter((id) => !sent.has(id)) } : g))
+    .filter((g) => g.entity !== entity || g.ids.length > 0);
 }
 
 /** Whether a set of seats moved, nulls compared as nobody. */

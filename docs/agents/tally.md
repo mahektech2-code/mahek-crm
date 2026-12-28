@@ -343,3 +343,9 @@ bills with the same number AND amount, or by hand (`tally_supplier_links`). A
 bill is ticked only when Tally paid exactly its amount after its date. Bills
 from before Tally's books began are closed only by their own tick box. Marking
 paid goes through the ordinary vendor payout and is audited.
+
+## Invoices corrected in MahekOne (December 2026)
+
+An administrator's correction or cancellation is not written to Tally. It waits
+on Accounts › Tally › Corrected invoices until a read agrees; see
+`invoice-corrections.md`.

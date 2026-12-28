@@ -444,8 +444,9 @@ async function upsertPriceList(rows: unknown[] | undefined) {
  * WHAT REPLACES IT IS A DATE. A bill leaves this handset by ageing out of the
  * window, and `statementFrom` is the same boundary the server built the
  * payload from, so the phone prunes exactly what the office stopped sending.
- * Nothing else removes a bill, which is what makes that sufficient: a bill is
- * never deleted in the office either.
+ * One other thing removes a bill: an administrator cancelling the invoice in the
+ * office, or moving it to another customer, which arrives as a tombstone
+ * (`DELETABLE`).
  *
  * The picker is unaffected by the widening — `openBills` filters on the
  * balance, so a settled bill arriving here is not a settled bill being
@@ -1583,7 +1584,7 @@ async function applyApprovals(rows: unknown[] | undefined): Promise<number> {
  * Only ever reference data. Nothing the salesman authored is deleted by a
  * sync — not a rejected order, not a visit that lost a conflict.
  */
-const DELETABLE = new Set(['customers', 'products', 'timeline_events', 'journey_stops', 'documents', 'courses', 'notifications', 'schemes', 'holidays']);
+const DELETABLE = new Set(['customers', 'products', 'timeline_events', 'journey_stops', 'documents', 'courses', 'notifications', 'schemes', 'holidays', 'customer_bills']);
 
 /**
  * LETTING GO OF SHOPS THAT ARE NO LONGER HIS.

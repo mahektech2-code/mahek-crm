@@ -416,6 +416,7 @@ Everything else this file used to hold now lives in `docs/agents/`, moved word f
 | `docs/agents/studio.md` | src/lib/studio |
 | `docs/agents/locker.md` | src/lib/locker |
 | `docs/agents/mcp-connector.md` | src/lib/mcp, /mcp (old: /api/mcp), /api/oauth, /oauth, /connector, the `connector` app |
+| `docs/agents/invoice-corrections.md` | correcting or cancelling a sales invoice, invoice_corrections, dispatched_qty_cans |
 | `docs/agents/tally.md` | TallyPrime reads, creating the bill in Tally, tally_* tables, Tailscale to the office PCs |
 
 ## Branch names

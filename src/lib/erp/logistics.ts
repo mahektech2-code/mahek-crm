@@ -572,7 +572,7 @@ export async function eventsFor(transportIds: string[]): Promise<(TransportEvent
 /** The lines of a bill, for the consignment page: those that left on it, or — a row from before 0279 no line names — the whole order. */
 export async function billLines(orderNo: number, transportId?: string) {
   const rows = (await db.execute(sql`
-    select o.id, p.name as sku, o.qty_cans as cans, o.status, pk.box_type as "boxType", p.cans_per_box as "cansPerBox"
+    select o.id, p.name as sku, coalesce(o.dispatched_qty_cans, o.qty_cans) as cans, o.status, pk.box_type as "boxType", p.cans_per_box as "cansPerBox"
       from erp_orders o join products p on p.id = o.sku_id left join erp_product_packing pk on pk.product_id = p.id
       left join erp_order_details d on d.order_id = o.id
      where o.order_no = ${orderNo}
@@ -627,14 +627,15 @@ export async function fillPackages(): Promise<void> {
       from (
         select t2.id,
                sum(case when coalesce(pk.box_type, '') like 'Empty Box%' and coalesce(p.cans_per_box, 0) > 1
-                        then ceil(o.qty_cans::numeric / p.cans_per_box) else o.qty_cans end)::int as packages,
-               round(sum(o.qty_cans * coalesce(p.millilitres_per_can, 0))::numeric / 1000, 2) as litres
+                        then ceil(coalesce(o.dispatched_qty_cans, o.qty_cans)::numeric / p.cans_per_box) else coalesce(o.dispatched_qty_cans, o.qty_cans) end)::int as packages,
+               round(sum(coalesce(o.dispatched_qty_cans, o.qty_cans) * coalesce(p.millilitres_per_can, 0))::numeric / 1000, 2) as litres
           from erp_transports t2
-          join erp_orders o on o.order_no = t2.order_no and o.status <> 'Cancel'
+          join erp_orders o on o.order_no = t2.order_no
           left join erp_order_details d on d.order_id = o.id
           join products p on p.id = o.sku_id
           left join erp_product_packing pk on pk.product_id = p.id
          where t2.packages is null
+           and (o.status <> 'Cancel' or d.dispatch_status = 'Dispatched')
            and (d.transport_id = t2.id
                 or (d.transport_id is null and not exists (select 1 from erp_order_details d2 where d2.transport_id = t2.id)))
          group by t2.id

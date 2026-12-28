@@ -6,6 +6,7 @@ import { listedTransporterName, transporterChoices } from "../transporter-rename
 import {
   bills,
   complaints,
+  erpOrders,
   erpCustomerReturns,
   erpDebitNotes,
   erpPurchaseReturns,
@@ -1368,6 +1369,8 @@ async function approveCredit(ctx: ErpContext, id: string, step: 1 | 2): Promise<
     if (r.received == null || r.status !== "open") return err("A credit note is raised once the material has been received.", "conflict");
     if (r.complaintId) return err("Its credit note has already been raised.", "conflict");
     if (quarantineLeft(r.received, await decisionRows(sql`d.customer_return_id = ${id}`, tx)) > 0) return err("QC decides everything received first, then the credit note is raised.", "conflict");
+    const [{ status: lineStatus }] = await tx.select({ status: erpOrders.status }).from(erpOrders).where(eq(erpOrders.id, r.orderId));
+    if (lineStatus === "Cancel") return err("Its invoice was cancelled, or this product was taken off it, so nothing is billed to credit. The goods are back in stock; no credit note is needed.", "rule_violation");
     const total = creditTotal(r);
     if (total == null) return err("The order line has no rate, so the credit note cannot be valued. Set the rate on the order first.", "rule_violation");
     if (step === 1 && r.approvedAt) return err("It has already had its first approval.", "conflict");

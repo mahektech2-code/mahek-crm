@@ -395,7 +395,7 @@ export function InvoicesScreen({
                     )}
                   </Cell>
                   <Cell align="right">
-                    <BillRowLinks customerId={b.customerId} erpOrderNo={b.erpOrderNo} links={links} />
+                    <BillRowLinks billId={b.id} customerId={b.customerId} erpOrderNo={b.erpOrderNo} links={links} />
                   </Cell>
                 </Row>
                 {openBillId === b.id ? (

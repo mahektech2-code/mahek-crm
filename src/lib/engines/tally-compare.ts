@@ -65,11 +65,13 @@ export function matchKey(number: string): string {
 /**
  * A bill's number as Tally knows it: `MMI/26-27/1067/2` -> `MMI/26-27/1067`.
  * Only a trailing `/<digits>` that follows another `/<digits>` is the line
- * suffix — `MMI/26-27/1067` keeps its number, because `26-27` is not one.
+ * suffix — `MMI/26-27/1067` keeps its number, because `26-27` is not one. The
+ * ERP's orders sharing one invoice are suffixed `/ERP<order>` (`freeBillNo`),
+ * and fold the same way.
  */
 export function tallyNumberOf(billNo: string): string {
   const n = norm(billNo);
-  const m = /^(.*\/\d+)\/\d+$/.exec(n);
+  const m = /^(.*\/\d+)\/(?:ERP)?\d+$/.exec(n);
   return m ? m[1] : n;
 }
 

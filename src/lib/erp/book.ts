@@ -67,6 +67,7 @@ type LineRow = {
   discountBp: number | null;
   transportCostPaise: number;
   tallyBillNo: string | null;
+  bookBillDate: string | null;
   dispatchOn: string | null;
   createdById: string | null;
   sku: string;
@@ -102,7 +103,7 @@ async function linesOf(orderNos: number[]): Promise<LineRow[]> {
            o.status, o.party_status as "partyStatus", o.accounts_check as "accountsCheck", o.accounts_checked_by_id as "accountsCheckedById",
            o.accounts_checked_at as "accountsCheckedAt", o.qty_cans as "qtyCans",
            o.rate_paise as "ratePaise", o.discount_bp as "discountBp",
-           o.transport_cost_paise as "transportCostPaise", o.tally_bill_no as "tallyBillNo",
+           o.transport_cost_paise as "transportCostPaise", o.tally_bill_no as "tallyBillNo", o.book_bill_date::text as "bookBillDate",
            o.dispatch_on::text as "dispatchOn", o.created_by_id as "createdById",
            p.name as sku,
            coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000 as "litresPerCan",
@@ -281,7 +282,8 @@ async function syncOne(orderNo: number, lines: LineRow[], dead: Set<string>): Pr
   const sent = live.filter((l) => l.verification === "Verified");
   if (sent.length && (bill || !notBilled)) {
     const billNo = await freeBillNo(sent[0].tallyBillNo, orderNo, bill?.id ?? null);
-    const billDate = sent.map((l) => l.dispatchDate ?? l.orderDate).sort()[0];
+    /* The day the goods left, unless an administrator corrected the bill's date (0475). */
+    const billDate = sent.find((l) => l.bookBillDate)?.bookBillDate ?? sent.map((l) => l.dispatchDate ?? l.orderDate).sort()[0];
     const amount = roundedTotal(sent.reduce((n, l) => n + lineValue(l).gross, 0));
     if (bill) await db.update(bills).set({ customerId: head.billing, billNo, orderId, billDate, amount, updatedAt: new Date() }).where(eq(bills.id, bill.id));
     else

@@ -199,6 +199,9 @@ const files = [
   // match each line to what explains it, and the PDF's seven days.
   "src/lib/bank-statements.test.ts",
   "src/lib/erp/erp-book.test.ts",
+  // An administrator corrects or cancels an invoice: every figure rebuilt,
+  // stock that left stays out, money on account, nobody else may.
+  "src/lib/erp/invoice-correction.test.ts",
   // The Order Hub, Option A: Accounts approve the TO, duplicates, editing until Bill it.
   "src/lib/erp/order-hub-accounts.test.ts",
   // One catalogue on every order form: held products through Accounts, retired ones not offered.

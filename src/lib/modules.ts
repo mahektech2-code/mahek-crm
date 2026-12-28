@@ -651,7 +651,7 @@ export const APP_MODULES: AppModule[] = [
     "tally",
     "Tally",
     "Tally",
-    "TallyPrime's books, read-only: every Tally bill against MahekOne's, what each customer owes in both, and the vouchers themselves.",
+    "TallyPrime's books, read-only: every Tally bill against MahekOne's, what each customer owes in both, the vouchers themselves, and the invoices an administrator corrected that still need changing in Tally.",
   ),
   accounts("import", "Sheet import", "System", "Runs the projection against the live database."),
   accounts("audit", "Audit log", "System"),

@@ -129,7 +129,9 @@ If anything is missing, hovering the button names it: *Needs Astar 20 L to be Re
 
 **Goods that will go later.** Press **Move to a new order** on the line and say how many cans move — the whole line or part of it, in whole boxes. The cans get a new order number linked to this one, and this order can be billed without them. Release a line's batch codes before moving it.
 
-**Undo billing** takes the whole order back out of billing until it is dispatched. **Change invoice** changes the invoice number or date on a billed order; an approved invoice then goes back to the checker. Once the order is dispatch-verified only an ERP administrator can change it, and must give a reason; the bill in Accounts takes the new number by itself. Correct the bill in Tally too.
+**Undo billing** takes the whole order back out of billing, and **Change invoice** changes the invoice number or date, until the invoice is approved.
+
+**After the invoice is approved**, before or after dispatch, only an administrator corrects or cancels it, from **Admin Console → Invoices**: the customer, number, date, products, quantities, rates, GST or the PDF, always with a reason. Outstanding, the statement and the salesman's figures follow by themselves. Goods that left stay out of stock until they are returned, and money already received stays on the customer's account. The order's **Invoice** tab lists every correction: what it was, what it is, who and why. Tally is changed by hand, and Accounts → Tally → *Corrected invoices* lists what to change until Tally agrees.
 
 ## The invoice check
 
@@ -166,7 +168,7 @@ On **Dispatch stickers**, press **Print dispatch stickers** for any order under 
 |---|---|
 | **Confirm dispatch** | Asks for the **dispatch date**, the **vehicle / tempo / truck no.**, the **driver or transporter** and any **remark or exception**, and dispatches the **whole order**: every billed line of it is marked **Verified** and **Dispatched**. It needs the invoice **approved** and every box scanned, where the lots carry box ids. The date cannot be before the order date. The order opens one record on [Logistics](/docs/erp/transport); bills with the same vehicle on the same day travel as one trip. |
 | **Extra expenses** | Records extra freight on the line, once. It is added to the line's cost, and to the bill's record on Logistics. |
-| **Change GST** | 18% or 0%, until the line is dispatched. 18% bills from *Mahek Marketing India*, 0% from *Mylac*. An approved invoice goes back to the checker. |
+| **Change GST** | 18% or 0%, until the invoice is approved. 18% bills from *Mahek Marketing India*, 0% from *Mylac*. |
 | **Mark not verified** | ERP administrators only. Sets the line's verification to *Not Verify*. |
 | **Print dispatch stickers** | Opens the sticker sheet for the order: one 80 × 80 mm sticker for every box or can, once the line is under process or ready. |
 | **Scan its boxes / Dispatch desk** | Opens the order at the Dispatch desk. |
@@ -275,7 +277,7 @@ The checker has not approved it yet, or rejected it. It is on **Invoice check**.
 On hold hides a whole order once any of its lines is billed, and hides any line that is Under Process or Ready. Those lines are on **Production** and **All lines**.
 </Faq>
 <Faq q="I cannot change the quantity on a line.">
-It has been billed. Undo billing first (only possible before it is dispatch-verified).
+It has been billed. Undo billing first, which is possible until the invoice is approved. After that an administrator corrects the invoice.
 </Faq>
 <Faq q="I cannot delete a line.">
 A billed line has to have its billing undone first, and a line with lots allocated has to have them released first — they hold stock.
