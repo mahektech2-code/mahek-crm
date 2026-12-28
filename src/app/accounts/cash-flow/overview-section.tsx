@@ -40,7 +40,7 @@ export function OverviewSection({
   const open = outs.filter((p) => p.status === "open" || p.status === "on_hold");
   const rows = dailyFlow(
     ins.map((i) => ({ on: i.expectedOn, amountPaise: i.amountPaise })),
-    open.filter((p) => p.status === "open").map((p) => ({ on: p.payOn, amountPaise: p.amountPaise })),
+    open.filter((p) => p.status === "open").map((p) => ({ on: p.payOn, amountPaise: p.balancePaise })),
     today,
     span,
   );
@@ -120,7 +120,7 @@ export function OverviewSection({
           {
             label: "Overdue receivables",
             value: money(sum(lateIn)),
-            sub: overdueOut.length ? `${money(sum(overdueOut))} payables overdue` : undefined,
+            sub: overdueOut.length ? `${money(overdueOut.reduce((a, p) => a + p.balancePaise, 0))} payables overdue` : undefined,
             tone: lateIn.length || overdueOut.length ? "warn" : undefined,
           },
         ]}
@@ -390,7 +390,7 @@ function DayPanel({
         <Group
           title="Outflows"
           tone="text-danger"
-          total={dayOuts.reduce((a, p) => a + p.amountPaise, 0)}
+          total={dayOuts.reduce((a, p) => a + p.balancePaise, 0)}
           empty="None scheduled"
           action={<button type="button" className="cursor-pointer text-[12px] text-brand hover:underline" onClick={() => onGo("out")}>Payables →</button>}
         >
@@ -401,7 +401,7 @@ function DayPanel({
               meta={[p.source === "purchase" ? `PR ${p.prNumber}` : p.description, p.poNumber != null ? `PO ${p.poNumber}` : null, p.reference]
                 .filter(Boolean)
                 .join(" · ")}
-              amount={p.amountPaise}
+              amount={p.balancePaise}
             />
           ))}
         </Group>
