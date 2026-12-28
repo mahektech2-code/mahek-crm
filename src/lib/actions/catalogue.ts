@@ -27,7 +27,7 @@ import {
 } from "@/lib/services/catalogue-import";
 import { err as fail, ok, type Result } from "@/lib/result";
 import type { PackingImportReport } from "@/lib/erp/packing-import";
-import { BOX_TYPES } from "@/lib/erp/refs";
+import { boxTypeOptions } from "@/lib/erp/refs";
 import { forget } from "@/lib/reference-cache";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
@@ -341,9 +341,10 @@ export async function updateSkuPacking(
         .where(and(eq(erpRawMaterials.id, v.canUseMaterialId), inArray(erpRawMaterials.materialType, ["Can", "Drum"])));
       if (!m) return fail("The can use must be a raw material of type Can or Drum.");
     }
-    if (v.boxType && !BOX_TYPES.includes(v.boxType)) return fail("That is not one of the box types.");
-
     const [before] = await db.select().from(erpProductPacking).where(eq(erpProductPacking.productId, productId));
+    /* The value already on the SKU is kept, even where its box has been retired. */
+    if (v.boxType && v.boxType !== before?.boxType && !(await boxTypeOptions()).includes(v.boxType))
+      return fail("That is not one of the box types.");
     const values = { ...v, updatedAt: new Date(), updatedById: user.id };
     await db.insert(erpProductPacking).values({ productId, ...values }).onConflictDoUpdate({ target: erpProductPacking.productId, set: values });
     await audit(user.id, "catalogue.packing", productId, before ?? null, v);

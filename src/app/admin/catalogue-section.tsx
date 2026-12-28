@@ -493,7 +493,7 @@ function SkuDetailBody({
             <Field label="Box type" hint="Blank for a loose can.">
               <Select value={boxType} disabled={!canWrite} onChange={(e) => setBoxType(e.target.value)}>
                 <option value="">No box</option>
-                {boxTypes.map((b) => (
+                {(sku.boxType && !boxTypes.includes(sku.boxType) ? [...boxTypes, sku.boxType] : boxTypes).map((b) => (
                   <option key={b} value={b}>
                     {b}
                   </option>

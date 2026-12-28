@@ -22,6 +22,7 @@ test("a line's type comes from the SKU's box type", () => {
   assert.equal(orderType("Empty Drum"), "Drum");
   assert.equal(orderType(null), "Can");
   assert.equal(orderType("Empty Box 5 Liter"), "Box");
+  assert.equal(orderType("5-ply carton"), "Box");
 });
 
 test("boxes must come out whole, and a loose SKU has none", () => {

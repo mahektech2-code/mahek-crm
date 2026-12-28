@@ -629,7 +629,7 @@ export async function fillPackages(): Promise<void> {
        set packages = x.packages, litres = x.litres
       from (
         select t2.id,
-               sum(case when coalesce(pk.box_type, '') like 'Empty Box%' and coalesce(p.cans_per_box, 0) > 1
+               sum(case when coalesce(pk.box_type, '') not in ('', 'Empty Drum') and coalesce(p.cans_per_box, 0) > 1
                         then ceil(coalesce(o.dispatched_qty_cans, o.qty_cans)::numeric / p.cans_per_box) else coalesce(o.dispatched_qty_cans, o.qty_cans) end)::int as packages,
                round(sum(coalesce(o.dispatched_qty_cans, o.qty_cans) * coalesce(p.millilitres_per_can, 0))::numeric / 1000, 2) as litres
           from erp_transports t2

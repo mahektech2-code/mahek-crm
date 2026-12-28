@@ -15,8 +15,8 @@ export function orderType(boxType: string | null | undefined): OrderType {
   const b = (boxType ?? "").trim();
   if (b === "Empty Drum") return "Drum";
   if (!b) return "Can";
-  if (b.startsWith("Empty Box")) return "Box";
-  return "Can";
+  /* Any other box type is a box from the material master, whatever it is called. */
+  return "Box";
 }
 
 export { boxQuantity } from "./box-quantity";

@@ -5,7 +5,7 @@ The Masters are six screen modules in `lib/erp/screens/masters.ts` (raw material
 | Layer | File | What lives there |
 |---|---|---|
 | Screen modules | `src/lib/erp/screens/masters.ts` | `rawMaterials`, `suppliers`, `productsScreen`, `customersScreen`, `godowns`, `refListsScreen` |
-| Value lists | `src/lib/erp/refs.ts` | `REF_LISTS` (open, in `erp_ref_values`), `refValues`, `refOptions` (configured values plus those in use on the party book), and the fixed lists (`RM_UNITS`, `BOX_TYPES`, `GRADES`, `REGIONS`…) |
+| Value lists | `src/lib/erp/refs.ts` | `REF_LISTS` (open, in `erp_ref_values`), `refValues`, `refOptions` (configured values plus those in use on the party book), and the box types read off the material master (`boxTypeOptions`), and the fixed lists (`RM_UNITS`, `GRADES`, `REGIONS`…) |
 | Renaming a party | `src/lib/customer-rename.ts` | `renameValues`, `sheetKeys` — the one rule for `customers.sheet_name`, shared with the CRM's `updateCustomer` |
 | Purchase rule | `src/lib/erp/engines/purchase-flow.ts` | `PURCHASE_METHODS`, `methodLabel`, `methodByLabel` |
 | Shared helpers | `src/lib/erp/screens/common.ts` | `godownOptions` (Item Lost Record only with `lostStock`), `godownIdByName`, `materials` |
@@ -57,7 +57,7 @@ Notes on what it does:
   product_id: "The catalogue SKU (products.id).",
   can_use_material_id: "A raw material of type Can or Drum.",
   empty_boxes_required: "0 with products.cans_per_box = 1 makes the SKU loose.",
-  box_type: "One of BOX_TYPES; matched by name to a raw material to count its stock.",
+  box_type: "A Box in the material master, or Empty Drum; matched by name to a raw material to count its stock.",
   box_rate_paise: "Written only with viewCost.",
 }} />
 
