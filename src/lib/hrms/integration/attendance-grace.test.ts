@@ -165,7 +165,7 @@ describe("grace time on attendance", () => {
 
   test("the list offers it, with the reason it cannot where it cannot", async () => {
     const data = await mod("attendance").load(await as(hrUser), { scope: "all", from: d(1) });
-    const act = (rowId: string) => data.rows.find((r) => r.id === rowId)!.actions.find((a) => a.id === "grace");
+    const act = (rowId: string) => data.rows.find((r) => r.id === rowId)!.actions?.find((a) => a.id === "grace");
     assert.equal(act(short)!.l, "Edit grace time");
     assert.equal(act(open)!.why, "Check out first");
     assert.equal(act(off), undefined);

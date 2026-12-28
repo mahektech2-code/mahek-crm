@@ -120,6 +120,12 @@ export const MOVED: Partial<Record<HandlerRef, Destination>> = Object.fromEntrie
  * a typo in a move.
  */
 export const ADDED: Partial<Record<HandlerRef, string>> = {
+  /* Grace time (Dec 2026): counted with the worked time when a day is judged; the punches are never edited. */
+  "attendance.actions.grace": "Someone who edits attendance allows extra time on a day, with a reason and a note",
+  "attendance.actions.removeGrace": "Takes the grace off a day; the old entry is kept",
+  "attendance.bulk.grace": "The same grace on every ticked day that can take it",
+  "pendingOut.actions.grace": "The register's handler, shared; an open day refuses grace until it is checked out",
+  "pendingOut.actions.removeGrace": "The register's handler, shared",
   /* Exits and full and final (Dec 2026): HR records, clears and prepares; accounts pays and settles. */
   "exits.forms.new": "HR records a leaver: why, the notice date and the last working day",
   "exits.actions.clear": "HR ticks the clearance list; company things clear from the asset register",
