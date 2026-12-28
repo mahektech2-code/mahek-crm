@@ -1259,6 +1259,15 @@ export const SETTINGS = [
     default: true,
   },
   {
+    key: "tally.settleSuppliers",
+    type: "boolean",
+    category: "payments",
+    label: "Settle supplier bills from Tally",
+    description:
+      "After each read, every purchase bill of a supplier linked to Tally is marked paid, or part paid, so that what is still to pay comes to Tally's balance for that supplier. Payments a person recorded are never changed. Off, bills change only when somebody presses Match to Tally.",
+    default: true,
+  },
+  {
     key: "tally.hosts",
     type: "text",
     category: "payments",
@@ -9268,6 +9277,7 @@ export type Config = {
   "bankStatements.model": string;
   "bankStatements.pdfRetentionDays": number;
   "bankStatements.maxPdfMb": number;
+  "tally.settleSuppliers": boolean;
   "tally.enabled": boolean;
   "tally.hosts": string;
   "tally.readFrom": string;

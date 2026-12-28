@@ -38,6 +38,7 @@ import {
   reminders,
   users,
   vendorPayoutInvoices,
+  vendorPayoutPayments,
   vendorPayouts,
   waMessages,
   waRuns,
@@ -297,6 +298,7 @@ test("vendor payouts: cancel, reopen and an invoice off", async () => {
     { id: open, source: "manual", payeeName: "Shree Drums", amountPaise: 50_000_00, dueDate: TODAY, payOn: TODAY },
     { id: paid, source: "manual", payeeName: "Om Labels", amountPaise: 9_000_00, dueDate: TODAY, payOn: TODAY, status: "paid", paidOn: TODAY, paidAmountPaise: 9_000_00, paymentMode: "UPI" },
   ]);
+  await db.insert(vendorPayoutPayments).values({ id: id("vpp"), payoutId: paid, paidOn: TODAY, amountPaise: 9_000_00, mode: "UPI", closes: true, source: "manual" });
   const invoice = id("vpi");
   await db.insert(vendorPayoutInvoices).values({ id: invoice, payoutId: open, kind: "Invoice", invoiceNo: "SD-19", amountPaise: 50_000_00 });
 
@@ -304,7 +306,7 @@ test("vendor payouts: cancel, reopen and an invoice off", async () => {
   assert.deepEqual(cancel.blockers, []);
   assert.ok(cancel.items.some((i) => /invoice/.test(i.label) && i.count === 1), where(cancel.items));
   const notPaid = await body(payoutReopenImpact, open);
-  assert.deepEqual(notPaid.blockers, ["Only a paid payout can be reopened."]);
+  assert.deepEqual(notPaid.blockers, ["Nothing has been paid on that payout."]);
   const reopen = await body(payoutReopenImpact, paid);
   assert.ok(reopen.items.some((i) => i.effect === "deleted" && /payment recorded/.test(i.label)), where(reopen.items));
   const inv = await body(payoutInvoiceImpact, invoice);

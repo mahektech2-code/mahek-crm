@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Button, cx, Field, Input, MoneyInput } from "@/components/ui/primitives";
 import { INVOICE_KINDS, payoutTone, TONE_LABEL, type PayoutTone } from "@/lib/engines/vendor-payouts";
-import { parseRupees } from "@/lib/format";
+import { money, parseRupees } from "@/lib/format";
 import type { InvoiceInput } from "@/lib/services/vendor-payout-service";
 import type { PayoutView } from "@/lib/services/vendor-payout-service";
 
@@ -24,6 +24,15 @@ export const TONE_SKIN: Record<PayoutTone, { card: string; pill: string; dot: st
 
 export function toneOf(p: Pick<PayoutView, "status" | "payOn" | "dueDate">, today: string): PayoutTone {
   return payoutTone(p, today);
+}
+
+/** What a payable is worth on a list: paid, what was paid; otherwise what is still to pay. */
+export function shownAmount(p: PayoutView): number {
+  return p.status === "paid" ? (p.paidAmountPaise ?? p.amountPaise) : p.status === "cancelled" ? p.amountPaise : p.balancePaise;
+}
+/** " of ₹X" on a part-paid one, nothing otherwise. */
+export function partOf(p: PayoutView): string {
+  return p.balancePaise > 0 && p.paidAmountPaise ? ` of ${money(p.amountPaise)}` : "";
 }
 
 export function StatusPill({ tone }: { tone: PayoutTone }) {

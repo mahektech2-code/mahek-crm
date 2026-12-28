@@ -431,10 +431,9 @@ export const payoutReopenImpact: ImpactSource = {
         join erp_bank_lines l on l.id = m.line_id
         join erp_money_accounts a on a.id = l.account_id
        where m.payout_id = ${id} and m.voided_at is null`);
-    const paid = p.status === "paid";
-    const how = [p.paidOn ? longDate(String(p.paidOn)) : null, p.paidAmountPaise != null ? money(Number(p.paidAmountPaise)) : null, p.paymentMode, p.paymentReference]
-      .filter(Boolean)
-      .join(" · ");
+    const paid = p.status === "paid" || (p.status !== "cancelled" && !!p.paidAmountPaise);
+    const payments = await db.execute<{ on: string; paise: string; mode: string | null; reference: string | null }>(sql`
+      select paid_on::text as on, amount_paise::text as paise, mode, reference from vendor_payout_payments where payout_id = ${id} and voided_at is null order by paid_on, id`);
     return {
       title: `${money(Number(p.amountPaise))} to ${p.payeeName}`,
       verb: "Reopen",
@@ -442,11 +441,11 @@ export const payoutReopenImpact: ImpactSource = {
       items: present([
         {
           app: "Accounts",
-          label: "payment recorded against it",
+          label: payments.length === 1 ? "payment recorded against it" : "payments recorded against it",
           effect: "deleted",
-          count: paid ? 1 : 0,
-          examples: how ? [how] : undefined,
-          note: "The date, amount, mode and reference are cleared; the audit log keeps them.",
+          count: payments.length,
+          examples: payments.slice(0, 5).map((y) => [longDate(y.on), money(Number(y.paise)), y.mode, y.reference].filter(Boolean).join(" · ")),
+          note: "Taken off this payable. The history keeps them, and Tally does not settle it again until somebody lets it.",
         },
         {
           app: "Accounts",
@@ -464,7 +463,7 @@ export const payoutReopenImpact: ImpactSource = {
           note: "Still matched to this payout — undo the match on Reconcile if the money did not go.",
         },
       ]),
-      blockers: paid ? [] : ["Only a paid payout can be reopened."],
+      blockers: paid ? [] : ["Nothing has been paid on that payout."],
     };
   },
 };
