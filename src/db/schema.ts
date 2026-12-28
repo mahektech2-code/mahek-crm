@@ -14318,6 +14318,8 @@ export const erpOrders = pgTable(
       .notNull()
       .references(() => customers.id),
     transporter: text("transporter"),
+    /** 0470 — the hired vehicle's number where the goods go by Porter; asked again, and required, at dispatch. */
+    vehicleNo: text("vehicle_no"),
     skuId: text("sku_id")
       .notNull()
       .references(() => products.id),
@@ -14445,6 +14447,8 @@ export const erpOrderIntakes = pgTable(
       .references(() => customers.id),
     deliveryCustomerId: text("delivery_customer_id").references(() => customers.id),
     transporter: text("transporter"),
+    /** 0470 — the hired vehicle's number where the goods go by Porter; asked again, and required, at dispatch. */
+    vehicleNo: text("vehicle_no"),
     dispatchOn: date("dispatch_on"),
     remark: text("remark"),
     inboxId: text("inbox_id"),
