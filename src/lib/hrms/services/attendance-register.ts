@@ -1,4 +1,5 @@
 import "server-only";
+import { graceSpan } from "../grace";
 import { and, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -59,6 +60,7 @@ export type CellInput = {
     offDay: string | null;
     late: boolean;
     workedMin: number | null;
+    graceMin?: number;
     field: boolean;
   } | null;
   holiday: { name: string; weekly: boolean } | null;
@@ -82,13 +84,14 @@ export function registerCell(x: CellInput): RegisterCell {
   if (r) {
     const span = `${r.checkIn}–${r.checkOut ?? "…"}`;
     const off = !!(x.holiday || x.leave || !x.workingDay);
+    const grace = r.graceMin ? ` · +${graceSpan(r.graceMin)} grace` : "";
     if (!r.checkOut && x.date < x.today && !r.field) return { ...base, kind: "missed", t: "?", title: `Missed punch · in ${r.checkIn}, no out-punch` };
     if (!r.checkOut && x.date >= x.today) return { ...base, kind: "today", t: "•", title: `Working · in ${r.checkIn}` };
     if (off || r.workDay === "Extra" || r.offDay)
       return { ...base, kind: "extra", t: "OT", title: `Worked a day off${x.holiday ? ` (${x.holiday.name})` : x.leave ? " (on leave)" : ""} · ${span}` };
-    if (r.workDay === "Full Day") return r.late ? { ...base, kind: "late", t: "L", title: `Late beyond the grace · ${span}` } : { ...base, kind: "present", t: "", title: `Present · ${span}` };
-    if (r.workDay === "Half Day") return { ...base, kind: "half", t: "½", title: `Half day · ${span} · worked ${hm(r.workedMin)}` };
-    return { ...base, kind: "absent", t: "A", title: `Absent on the hours · ${span} · worked ${hm(r.workedMin)}` };
+    if (r.workDay === "Full Day") return r.late ? { ...base, kind: "late", t: "L", title: `Late beyond the grace · ${span}${grace}` } : { ...base, kind: "present", t: "", title: `Present · ${span}${grace}` };
+    if (r.workDay === "Half Day") return { ...base, kind: "half", t: "½", title: `Half day · ${span} · worked ${hm(r.workedMin)}${grace}` };
+    return { ...base, kind: "absent", t: "A", title: `Absent on the hours · ${span} · worked ${hm(r.workedMin)}${grace}` };
   }
   if (x.holiday) return x.holiday.weekly ? { ...base, kind: "off", t: "", title: `Off · ${x.holiday.name}` } : { ...base, kind: "holiday", t: "H", title: `Holiday · ${x.holiday.name}` };
   if (x.leave) return { ...base, kind: "leave", t: x.leave.code, title: x.leave.title };
@@ -321,7 +324,7 @@ export async function registerMonth(people: Person[], month: string, today: stri
         date,
         today,
         row: r
-          ? { id: r.id, checkIn: r.checkIn, checkOut: r.checkOut, workDay: r.fig.workDay, offDay: r.offDay, late: r.fig.lateBeyondGrace, workedMin: r.fig.workedMin, field: isFieldDay(r) }
+          ? { id: r.id, checkIn: r.checkIn, checkOut: r.checkOut, workDay: r.fig.workDay, offDay: r.offDay, late: r.fig.lateBeyondGrace, workedMin: r.fig.workedMin, graceMin: r.graceMin, field: isFieldDay(r) }
           : null,
         holiday: h ? { name: h.name, weekly: h.category === "Weekly" } : null,
         leave: myLeave.get(date) ?? null,

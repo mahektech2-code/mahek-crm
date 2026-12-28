@@ -6062,6 +6062,14 @@ export const SETTINGS = [
     default: "Lunch, Tea, Prayer, Personal, Meeting outside, Other",
   },
   {
+    key: "hrms.attendance.graceReasons",
+    type: "text",
+    category: "hrms",
+    label: "Grace time reasons",
+    description: "Offered when HR adds grace time to an attendance day, separated by commas. One must be picked.",
+    default: "Office closed early, Official work outside, Power or internet failure, System problem, Transport delay, Medical or emergency, Permission from manager, Other",
+  },
+  {
     key: "hrms.office.maxRangeM",
     type: "integer",
     category: "hrms",
@@ -9520,6 +9528,7 @@ export type Config = {
   "hrms.workday.idleFromHour": number;
   "hrms.workday.breakOutMinutes": number;
   "hrms.workday.breakReasons": string;
+  "hrms.attendance.graceReasons": string;
   "hrms.office.maxRangeM": number;
   "hrms.ot.enabled": boolean;
   "hrms.ot.minMinutes": number;

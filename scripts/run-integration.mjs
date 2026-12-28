@@ -258,6 +258,7 @@ const files = [
   // HR's attendance register: cells and Paid days as payroll counts them, a
   // correction kept beside the punch, the day off worked, the monthly lock.
   "src/lib/hrms/integration/attendance-register.test.ts",
+  "src/lib/hrms/integration/attendance-grace.test.ts",
   // Hire: identity is the phone, gating is enforced, an override is a named
   // act, an interviewer's scope is narrow, and the record is append-only.
   "src/lib/hire/integration/core.test.ts",

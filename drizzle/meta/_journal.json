@@ -3249,6 +3249,13 @@
       "when": 1797403100000,
       "tag": "0471_tour_trip_times",
       "breakpoints": true
+    },
+    {
+      "idx": 465,
+      "version": "7",
+      "when": 1797403200000,
+      "tag": "0472_hrms_attendance_grace",
+      "breakpoints": true
     }
   ]
 }

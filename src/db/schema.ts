@@ -17603,6 +17603,7 @@ export const hrmsSeries = pgTable("hrms_series", {
 });
 
 export type HrmsOffice = typeof hrmsOffices.$inferSelect;
+export type HrmsAttendanceGrace = typeof hrmsAttendanceGrace.$inferSelect;
 export type HrmsAttendance = typeof hrmsAttendance.$inferSelect;
 export type HrmsLeaveRequest = typeof hrmsLeaveRequests.$inferSelect;
 export type HrmsSalary = typeof hrmsSalaries.$inferSelect;
@@ -22940,6 +22941,37 @@ export const hrmsAttendanceCorrections = pgTable(
   (t) => [
     index("hrms_attendance_corrections_emp_idx").on(t.employeeId, t.date),
     check("hrms_attendance_corrections_source", sql`${t.source} in ('self','officer','hr','help')`),
+  ],
+);
+
+/**
+ * GRACE TIME HR allows on one day (`lib/hrms/grace.ts`): counted with the
+ * worked time when the day is judged Full Day, Half Day or Absent. The punches
+ * are never edited. One live row per person per day; changing or removing it
+ * closes the old row (`removed_at`), so the history stays.
+ */
+export const hrmsAttendanceGrace = pgTable(
+  "hrms_attendance_grace",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    minutes: integer("minutes").notNull(),
+    reason: text("reason").notNull(),
+    note: text("note").notNull(),
+    createdById: text("created_by_id"),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedById: text("removed_by_id"),
+    removedByName: text("removed_by_name"),
+  },
+  (t) => [
+    index("hrms_attendance_grace_emp_idx").on(t.employeeId, t.date),
+    uniqueIndex("hrms_attendance_grace_live_key").on(t.employeeId, t.date).where(sql`${t.removedAt} is null`),
+    check("hrms_attendance_grace_minutes", sql`${t.minutes} between 1 and 1440`),
   ],
 );
 
