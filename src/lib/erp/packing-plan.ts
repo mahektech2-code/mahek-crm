@@ -192,7 +192,9 @@ export function planPackingImport(input: PlanInput): PackingPlan {
     const boxName = cell(r, "Box Type");
     let boxType: string | null = null;
     if (boxName) {
-      boxType = input.boxTypes.find((b) => key(b) === key(boxName)) ?? null;
+      /* A Box this same run is adding to the master counts too. */
+      const box = known.get(key(boxName));
+      boxType = input.boxTypes.find((b) => key(b) === key(boxName)) ?? (box?.materialType === "Box" ? box.name : null);
       if (!boxType) plan.unknownBoxType.push({ sku: sku.name, boxType: boxName, row: r.rowNumber });
     }
 

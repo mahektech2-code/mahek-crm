@@ -328,7 +328,7 @@ export async function waitingBills(days?: number): Promise<WaitingBill[]> {
       select upper(regexp_replace(coalesce(t.vehicle_no, ''), '\s', '', 'g')) as vkey, trim(coalesce(t.vehicle_no, '')) as vehicle_no, d.dispatch_date, t.id as tid, o.id as oid,
              nullif(trim(t.lr_no), '') as lr_no,
              coalesce(p.name, 'Unknown product') as product, o.qty_cans as cans,
-             case when coalesce(pk.box_type, '') like 'Empty Box%' and coalesce(p.cans_per_box, 0) > 1
+             case when coalesce(pk.box_type, '') not in ('', 'Empty Drum') and coalesce(p.cans_per_box, 0) > 1
                   then ceil(o.qty_cans::numeric / p.cans_per_box) else o.qty_cans end as boxes,
              nullif(trim(coalesce(t.bill_no, o.tally_bill_no)), '') as bill_no, t.bill_date, c.name as party,
              ${INVOICE_DATE} as invoice_date,

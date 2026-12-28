@@ -109,6 +109,7 @@ describe("the rest of the row", () => {
     await db.insert(erpRawMaterials).values([
       { id: can, serialNo: 1, name: "Packing Material 5 Liter", unit: "Unit", materialType: "Can" },
       { id: solvent, serialNo: 2, name: "Toluene", unit: "Litre", materialType: "Chemical" },
+      { id: id("rm"), serialNo: 3, name: "Empty Box 5 Liter", unit: "Unit", materialType: "Box" },
     ] as (typeof erpRawMaterials.$inferInsert)[]);
 
     const ok = await updateSkuPacking(sku.id, { canUseMaterialId: can, emptyBoxesRequired: 1, boxType: "Empty Box 5 Liter", boxRatePaise: 2500 });

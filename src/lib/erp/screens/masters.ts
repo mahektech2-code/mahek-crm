@@ -27,7 +27,7 @@ import { err, fieldErr, okVoid } from "@/lib/result";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import type { ErpContext } from "../access";
 import {
-  BOX_TYPES,
+  boxTypeOptions,
   DELIVERY_TYPES,
   GRADES,
   PAYMENT_TYPES,
@@ -632,6 +632,9 @@ async function packingForm(ctx: ErpContext, productId: string): Promise<FormSpec
     canUse = m?.name ?? "";
   }
   const cost = ctx.powers.has("viewCost");
+  const boxTypes = await boxTypeOptions();
+  /* A box since retired from the master stays selectable on the SKU that has it. */
+  if (p.pk?.boxType && !boxTypes.includes(p.pk.boxType)) boxTypes.push(p.pk.boxType);
   return {
     screen: "products",
     id: "packing",
@@ -649,7 +652,7 @@ async function packingForm(ctx: ErpContext, productId: string): Promise<FormSpec
     header: [
       { k: "canUse", l: "Can use (packing item)", t: "select", opts: packItems.map((x) => x.name), hint: "A raw material of type Can or Drum." },
       { k: "emptyBoxes", l: "No. of empty boxes required", t: "num", min: 0, hint: "0 with 1 can per box makes this a loose SKU." },
-      { k: "boxType", l: "Box type", t: "select", opts: BOX_TYPES },
+      { k: "boxType", l: "Box type", t: "select", opts: boxTypes },
       ...(cost ? [{ k: "boxRate", l: "Box rate (₹)", t: "num" as const, min: 0, hint: "Used in packing costing." }] : []),
     ],
   };
@@ -774,7 +777,10 @@ const productsScreen: ScreenModule = {
       const emptyBoxes = int(h.emptyBoxes) ?? 0;
       if (emptyBoxes < 0) return fieldErr("emptyBoxes", "Empty boxes cannot be below 0.");
       const boxType = text(h.boxType);
-      if (boxType && !BOX_TYPES.includes(boxType)) return fieldErr("boxType", "Pick a box type from the list.");
+      if (boxType && !(await boxTypeOptions()).includes(boxType)) {
+        const [saved] = await db.select({ boxType: erpProductPacking.boxType }).from(erpProductPacking).where(eq(erpProductPacking.productId, id));
+        if (saved?.boxType !== boxType) return fieldErr("boxType", "Pick a box type from the list.");
+      }
       const values = {
         canUseMaterialId: canUseId,
         emptyBoxesRequired: emptyBoxes,
