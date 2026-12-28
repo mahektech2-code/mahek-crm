@@ -10,6 +10,13 @@ export const HRMS_EVENTS = [
     slots: [{ key: "audience", label: "The people the sender picked", locked: true }],
   },
   {
+    key: "hrms.attendance.grace",
+    area: "hrms",
+    label: "Grace time on attendance",
+    description: "Grace time was added, changed or removed on an attendance day, one day or many at once.",
+    slots: [{ key: "admins", label: "HRMS administrators" }],
+  },
+  {
     key: "hrms.leave.requested",
     area: "hrms",
     label: "Leave requested",
