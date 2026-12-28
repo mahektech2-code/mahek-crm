@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { tallyCompanies, tallyEinvoices, tallyLedgers, tallyStockItems, tallySyncRuns, tallyVoucherLines, tallyVouchers } from "@/db/schema";
 import { calendarDate, localMinutesSince } from "@/lib/business-date";
 import { addDaysIso } from "@/lib/erp/engines/sales";
+import { settleAllSuppliers } from "@/lib/services/tally-suppliers-service";
 import { getConfig } from "@/lib/config/store";
 import { SyncAlreadyRunningError } from "@/lib/services/sheet-sync-core";
 import {
@@ -307,10 +308,12 @@ export async function syncTally(opts: { manual?: boolean } = {}): Promise<TallyS
       }
       /* Before the run is closed, so a screen that waits for it reads the list as it now is. */
       await clearAgreedCorrections(startedAt).catch((err) => console.error("[tally] could not check the corrections waiting for Tally", err));
+      /* Suppliers' bills follow what was just read. A fault here is said, never a failed read. */
+      const suppliers = await settleAllSuppliers(company.name).catch((x) => `supplier bills not settled: ${x instanceof Error ? x.message : String(x)}`);
       await finish({ ok: true, host, company: company.name, ledgers: ledgers.length, vouchers: vouchers.length, tallyMs, ...counts, einvoices: e.found, einvoiceError: e.error });
       return {
         recordsAffected: counts.added + counts.changed + counts.removed + e.changed,
-        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s · ${[e.said, lines, ...beside, ...elsewhere].join(" · ")}`,
+        detail: `${host} · ${company.name} · ${ledgers.length} ledgers, ${vouchers.length} vouchers, ${items.length} stock items · ${counts.added} new, ${counts.changed} changed, ${counts.removed} removed · Tally took ${(tallyMs / 1000).toFixed(1)}s · ${[e.said, lines, ...(suppliers ? [suppliers] : []), ...beside, ...elsewhere].join(" · ")}`,
       };
     } catch (e) {
       if (e instanceof TallyUnreachable) {

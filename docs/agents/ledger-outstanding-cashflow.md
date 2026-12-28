@@ -90,6 +90,11 @@ reopens if they come back. Anything else owed — an advance against a proforma,
 transporter — is a MANUAL payout, added from a modal. `lib/engines/vendor-payouts.ts`
 is the rule, pure.
 
+**A payout can be paid in parts.** Payments are rows (`vendor_payout_payments`,
+written only through `services/payout-payments.ts`) from a person, the bank
+statement or Tally, and every figure on Cash flow is the BALANCE. Tally settles
+most purchase bills by itself: "Supplier payments" in `docs/agents/tally.md`.
+
 **Two dates, two questions.** `due_date` is when the money is owed: the purchase
 date plus the supplier's `credit_days` (else `payments.vendorDefaultCreditDays`).
 `pay_on` is the payment day it is planned for: the first of

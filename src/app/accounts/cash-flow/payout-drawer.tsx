@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Drawer, DrawerHeader, Modal } from "@/components/ui/overlays";
-import { Button, Field, Input, MoneyInput, Select, Textarea, cx } from "@/components/ui/primitives";
+import { Button, Checkbox, Field, Input, MoneyInput, Select, Textarea, cx } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { ImpactDialog } from "@/components/ui/impact-dialog";
 import {
@@ -146,8 +146,9 @@ function PayoutBody({
         </div>
         <div className="mt-0.5 truncate text-lg font-semibold text-ink">{p.payeeName}</div>
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <span className="text-[22px] leading-7 font-semibold text-ink tabular-nums">{money(p.amountPaise)}</span>
+          <span className="text-[22px] leading-7 font-semibold text-ink tabular-nums">{money(p.balancePaise || p.amountPaise)}</span>
           <StatusPill tone={tone} />
+          {live && p.paidAmountPaise ? <span className="text-[12px] text-muted">still to pay of {money(p.amountPaise)}</span> : null}
           {p.payOnDecided ? <span className="text-[12px] text-muted">rescheduled</span> : null}
         </div>
       </DrawerHeader>
@@ -165,15 +166,32 @@ function PayoutBody({
         ) : null}
         {p.status === "paid" ? (
           <div className="mb-4 rounded-[4px] border border-l-[3px] border-success-soft border-l-success bg-success-soft px-3 py-2 text-[13px] text-success">
-            <b>Paid {money(p.paidAmountPaise)}</b> on {longDate(p.paidOn)} by {p.paymentMode}
-            {p.paymentReference ? ` · ref ${p.paymentReference}` : ""}
-            {p.paidByName ? ` · marked by ${p.paidByName}` : ""}
+            <b>Paid {money(p.paidAmountPaise)}</b> on {longDate(p.paidOn)}
             {p.paidAmountPaise != null && p.paidAmountPaise !== p.amountPaise ? (
               <div className="mt-0.5 text-warn-ink">
                 Payable {money(p.amountPaise)} · difference {money(Math.abs(p.amountPaise - p.paidAmountPaise))}
               </div>
             ) : null}
           </div>
+        ) : null}
+
+        {p.payments.length ? (
+          <section className="mb-5">
+            <SectionTitle>Payments</SectionTitle>
+            <ul className="space-y-1.5">
+              {p.payments.map((y) => (
+                <li key={y.id} className="flex items-baseline justify-between gap-3 rounded-[4px] border border-line bg-surface px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-ink">{longDate(y.paidOn)}</div>
+                    <div className="text-[12px] text-muted">
+                      {[y.mode, y.reference, y.source === "tally" ? "from Tally" : y.source === "bank" ? "from the bank statement" : null, y.byName].filter(Boolean).join(" · ")}
+                    </div>
+                  </div>
+                  <span className="text-[13px] font-semibold text-ink tabular-nums">{money(y.amountPaise)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
 
         <dl className="grid grid-cols-2 gap-x-5 gap-y-3 text-sm">
@@ -360,7 +378,7 @@ function PayoutBody({
           </Button>
         ) : null}
         {p.source === "manual" && live && canSettle ? (
-          <Button variant="ghost" disabled={busy} onClick={() => setDialog("cancel")}>
+          <Button variant="ghost" disabled={busy || !!p.paidAmountPaise} title={p.paidAmountPaise ? "Part of it has been paid. Undo the payments first." : undefined} onClick={() => setDialog("cancel")}>
             Cancel payable
           </Button>
         ) : null}
@@ -374,9 +392,9 @@ function PayoutBody({
             Release hold
           </Button>
         ) : null}
-        {p.status === "paid" && canSettle ? (
+        {p.status !== "cancelled" && p.payments.length && canSettle ? (
           <Button disabled={busy} onClick={() => setDialog("reopen")}>
-            Undo paid
+            {p.payments.length > 1 || live ? "Undo payments" : "Undo paid"}
           </Button>
         ) : null}
         {live ? (
@@ -386,7 +404,7 @@ function PayoutBody({
             title={canSettle ? undefined : "Requires Accounts manager"}
             onClick={() => setDialog("paid")}
           >
-            Mark paid
+            Record payment
           </Button>
         ) : null}
       </div>
@@ -414,7 +432,7 @@ function PayoutBody({
       ) : null}
       {dialog === "hold" || dialog === "cancel" || dialog === "reopen" ? (
         <ReasonDialog
-          title={dialog === "hold" ? `Hold the payout to ${p.payeeName}` : dialog === "cancel" ? "Cancel this payout" : "Undo paid"}
+          title={dialog === "hold" ? `Hold the payout to ${p.payeeName}` : dialog === "cancel" ? "Cancel this payout" : "Undo payments"}
           prompt={
             dialog === "hold"
               ? "Why is it held? Whoever picks it up next will ask."
@@ -505,21 +523,23 @@ function PaidDialog({
   today: string;
   modes: string[];
   onClose: () => void;
-  onSubmit: (input: { paidOn: string; amountPaise: number; mode: string; reference: string | null }) => Promise<{ ok: boolean }>;
+  onSubmit: (input: { paidOn: string; amountPaise: number; mode: string; reference: string | null; closes: boolean }) => Promise<{ ok: boolean }>;
 }) {
   const payModes = modes.filter((m) => m !== "Credit note");
   const [paidOn, setPaidOn] = React.useState(p.payOn <= today ? p.payOn : today);
-  const [amount, setAmount] = React.useState(rupeesFromPaise(p.amountPaise));
+  const [amount, setAmount] = React.useState(rupeesFromPaise(p.balancePaise));
+  const [closes, setCloses] = React.useState(false);
   const [mode, setMode] = React.useState(payModes[0] ?? "Bank transfer");
   const [reference, setReference] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const paise = parseRupees(amount);
+  const left = p.balancePaise - (paise ?? 0);
 
   return (
     <Modal
       open
       onClose={onClose}
-      title={`Mark ${p.payeeName} paid`}
+      title={`Payment to ${p.payeeName}`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -528,12 +548,12 @@ function PaidDialog({
             disabled={busy || !paise || !paidOn}
             onClick={async () => {
               setBusy(true);
-              const res = await onSubmit({ paidOn, amountPaise: paise ?? 0, mode, reference: reference.trim() || null });
+              const res = await onSubmit({ paidOn, amountPaise: paise ?? 0, mode, reference: reference.trim() || null, closes: left > 0 && closes });
               setBusy(false);
               if (res.ok) onClose();
             }}
           >
-            Mark paid
+            Record payment
           </Button>
         </>
       }
@@ -542,7 +562,7 @@ function PaidDialog({
         <Field label="Paid on">
           <Input type="date" value={paidOn} max={today} onChange={(e) => setPaidOn(e.target.value)} />
         </Field>
-        <Field label="Amount paid" hint={paise != null && paise !== p.amountPaise ? `The payout is ${money(p.amountPaise)}` : undefined}>
+        <Field label="Amount paid" hint={paise == null || !left ? undefined : left > 0 ? `${money(left)} stays to pay` : `${money(-left)} more than is owed`}>
           <MoneyInput value={amount} onChange={(e) => setAmount(e.target.value)} />
         </Field>
         <Field label="How">
@@ -556,6 +576,11 @@ function PaidDialog({
           <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="optional" />
         </Field>
       </div>
+      {paise && left > 0 ? (
+        <div className="mt-3">
+          <Checkbox label={`Nothing more is owed: close it with ${money(left)} unpaid`} checked={closes} onChange={(e) => setCloses(e.target.checked)} />
+        </div>
+      ) : null}
     </Modal>
   );
 }

@@ -1,8 +1,9 @@
 import "server-only";
+import { addPayoutPayments, lockPayout, restatePayout } from "@/lib/services/payout-payments";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, bankStatementUploads, erpBankLines, erpBankMatches, erpMoneyAccounts, paymentReceipts, vendorPayouts } from "@/db/schema";
+import { auditLog, bankStatementUploads, erpBankLines, erpBankMatches, erpMoneyAccounts, paymentReceipts } from "@/db/schema";
 import { requireCapability, resolveScope } from "@/lib/access-control";
 import type { Capability } from "@/lib/capability-matrix";
 import { getConfig } from "@/lib/config/store";
@@ -609,11 +610,11 @@ async function matchData(accountIds: string[]): Promise<MatchData> {
        order by c.id, b.bill_date, b.bill_no`),
     q<Record<string, unknown>>(sql`
       select p.id, coalesce('PR-' || p.pr_number, 'VP-' || upper(substr(p.id, 5, 4))) as label, p.payee_name as payee,
-             coalesce(p.paid_amount_paise, p.amount_paise)::float8 as amount, p.pay_on::text as "payOn", p.due_date::text as "dueDate", p.reference as "billNos",
+             (case when p.status = 'paid' then coalesce(p.paid_amount_paise, p.amount_paise) else p.amount_paise - coalesce(p.paid_amount_paise, 0) end)::float8 as amount, p.pay_on::text as "payOn", p.due_date::text as "dueDate", p.reference as "billNos",
              p.pr_number as "prNumber", p.status, p.description
         from vendor_payouts p
        where (p.status in ('open', 'on_hold') or (p.status = 'paid' and p.paid_on >= current_date - 30))
-         and not exists (select 1 from erp_bank_matches m where m.payout_id = p.id and m.voided_at is null)`),
+         and (p.status <> 'paid' or not exists (select 1 from erp_bank_matches m where m.payout_id = p.id and m.voided_at is null))`),
     q<Record<string, unknown>>(sql`
       select t.id, t.txn_no as no, t.txn_date::text as date, t.kind, coalesce(t.payee, t.payer, t.category, t.kind) as party, t.reference,
              (t.amount_paise - coalesce((select sum(m.amount_paise) from erp_bank_matches m where m.txn_id = t.id and m.voided_at is null), 0))::float8 as left_,
@@ -1093,29 +1094,38 @@ export async function acceptCandidate(lineId: string, c: Pick<Candidate, "kind" 
     if (!m.ok) return m;
     message = "Payment recorded and confirmed against the bill";
   } else if (c.kind === "payout" && c.id) {
-    const [p] = await db.select().from(vendorPayouts).where(eq(vendorPayouts.id, c.id));
-    if (!p) return err("That payout is gone.", "not_found");
-    if (p.status === "cancelled") return err("That payout was cancelled.", "rule_violation");
-    if (p.status !== "paid") {
-      if (Number(p.amountPaise) !== amount) return err(`The payout is ${inr(Number(p.amountPaise))} and the bank line is ${inr(amount)}. Mark it by hand.`, "rule_violation");
-      await db
-        .update(vendorPayouts)
-        .set({ status: "paid", holdReason: null, paidOn: line.date, paidAmountPaise: amount, paymentMode: guessMode(line.description), paymentReference: line.reference ?? null, paidById: d.ctx.user.id, updatedAt: new Date(), updatedById: d.ctx.user.id })
-        .where(eq(vendorPayouts.id, p.id));
-      await db.insert(auditLog).values({
+    const mode = guessMode(line.description);
+    const paid = await db.transaction(async (tx): Promise<Result<{ payee: string }>> => {
+      const p = await lockPayout(tx, c.id!);
+      if (!p) return err("That payout is gone.", "not_found");
+      if (p.status === "cancelled") return err("That payout was cancelled.", "rule_violation");
+      if (p.status === "paid") {
+        const [m] = await tx.select({ id: erpBankMatches.id }).from(erpBankMatches).where(and(eq(erpBankMatches.payoutId, p.id), sql`${erpBankMatches.voidedAt} is null`)).limit(1);
+        if (m) return err("That payout is already paid and matched to another bank line.", "conflict");
+        message = `Matched to the payout to ${p.payeeName}`;
+        return ok({ payee: p.payeeName });
+      }
+      const owed = Number(p.amountPaise) - Number(p.paidAmountPaise ?? 0);
+      if (amount > owed) return err(`${inr(owed)} is still to pay on that payout and the bank line is ${inr(amount)}. Mark it by hand.`, "rule_violation");
+      if (amount < owed && via === "suggestion") return err(`${inr(owed)} is still to pay on that payout and the bank line is ${inr(amount)}. Mark it by hand.`, "rule_violation");
+      await addPayoutPayments(tx, p.id, [{ paidOn: line.date, amountPaise: amount, mode, reference: line.reference ?? null, source: "bank" }], d.ctx.user.id);
+      const now = await restatePayout(tx, p.id, d.ctx.user.id);
+      await tx.insert(auditLog).values({
         id: id("aud"),
         actorId: d.ctx.user.id,
         actorRole: d.ctx.authorisedBy,
         actorApp: d.ctx.authorisedIn,
-        action: "payout.paid",
+        action: now.status === "paid" ? "payout.paid" : "payout.part_paid",
         entityType: "vendor_payout",
         entityId: p.id,
-        beforeState: { status: p.status } as never,
-        afterState: { payee: p.payeeName, amount, paidOn: line.date, mode: guessMode(line.description), reference: line.reference, fromBankLine: lineId } as never,
+        beforeState: { status: p.status, paid: p.paidAmountPaise } as never,
+        afterState: { payee: p.payeeName, amount, paidOn: line.date, mode, reference: line.reference, fromBankLine: lineId } as never,
       });
-      message = `${p.payeeName} marked paid`;
-    } else message = `Matched to the payout to ${p.payeeName}`;
-    const m = await insertMatch(lineId, { payoutId: p.id }, amount, via, d.ctx.user.id);
+      message = now.status === "paid" ? `${p.payeeName} marked paid` : `${inr(amount)} recorded. ${inr(owed - amount)} still to pay ${p.payeeName}`;
+      return ok({ payee: p.payeeName });
+    });
+    if (!paid.ok) return paid;
+    const m = await insertMatch(lineId, { payoutId: c.id }, amount, via, d.ctx.user.id);
     if (!m.ok) return m;
   } else if (c.kind === "txn" && c.id) {
     const r = await M.matchBankLine(actor, lineId, [c.id]);
@@ -1502,7 +1512,7 @@ export async function markKit(lineId: string): Promise<MarkKit | null> {
   const [customers, payouts, accounts, configured, cfg] = await Promise.all([
     q<{ id: string; name: string; city: string | null }>(sql`select id, name, city from customers where kind = 'customer' and status <> 'deactivated' order by name limit 6000`),
     q<{ id: string; label: string; payee: string; amount: number; payOn: string }>(sql`
-      select p.id, coalesce('PR-' || p.pr_number, 'VP-' || upper(substr(p.id, 5, 4))) as label, p.payee_name as payee, p.amount_paise::float8 as amount, p.pay_on::text as "payOn"
+      select p.id, coalesce('PR-' || p.pr_number, 'VP-' || upper(substr(p.id, 5, 4))) as label, p.payee_name as payee, (p.amount_paise - coalesce(p.paid_amount_paise, 0))::float8 as amount, p.pay_on::text as "payOn"
         from vendor_payouts p where p.status in ('open', 'on_hold') order by p.pay_on, p.payee_name limit 500`),
     q<{ id: string; name: string; kind: string }>(sql`select id, name, kind from erp_money_accounts where active order by sort, name`),
     refValues("expenseCategory"),

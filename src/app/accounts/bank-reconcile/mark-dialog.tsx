@@ -103,6 +103,7 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
   const onAccount = amount - applied;
   const moved = bills.filter((b) => (spread[b.id] ?? 0) > 0);
 
+  const picked = kit.payouts.find((p) => p.id === payoutId);
   const matches = custQuery.trim().length >= 2 ? kit.customers.filter((c) => `${c.name} ${c.city ?? ""}`.toLowerCase().includes(custQuery.trim().toLowerCase())).slice(0, 8) : [];
 
   async function save() {
@@ -369,7 +370,9 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
               <Note tone="i">No payout is open. Mark it as an expense instead, or add the payout on Cash flow → Payables first.</Note>
             )}
             <Note tone="i" className="mt-2">
-              Saving marks the payout paid on {dayLabel(line.date)} for {inr(amount)} and links it to this bank line.
+              {picked && amount < picked.amountPaise
+                ? `Saving records ${inr(amount)} on ${dayLabel(line.date)} and leaves ${inr(picked.amountPaise - amount)} to pay.`
+                : `Saving marks the payout paid on ${dayLabel(line.date)} for ${inr(amount)} and links it to this bank line.`}
             </Note>
           </div>
         ) : null}
