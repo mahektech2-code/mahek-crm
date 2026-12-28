@@ -69,6 +69,8 @@ import { discardQueuedMedia } from '../src/sync/media';
 import { SelfieCamera, type SelfieResult } from '../src/components/ui/selfie-camera';
 import { OdometerCamera, type OdometerResult } from '../src/components/ui/odometer-camera';
 import { BottomSheet } from '../src/components/ui/overlays';
+import { TripCard } from '../src/components/home/TripCard';
+import { endTrip, looksOnTour, openTrip } from '../src/data/trip';
 import { TravelModeList } from '../src/components/ui/travel-mode-list';
 import {
   abandonLeg,
@@ -360,6 +362,8 @@ export default function Home() {
   const [dayEndAsk, setDayEndAsk] = React.useState<{ key: number; tour: ActiveTour } | null>(null);
   const answerDayEnd = React.useRef<((a: DayEndChoice | null) => void) | null>(null);
   const [tourOver, setTourOver] = React.useState<TourSummary | null>(null);
+  /* Bumped to ask "Are you on tour?" after a punch-in far from home. */
+  const [askTrip, setAskTrip] = React.useState(0);
 
   /*
    * The clock, as state and ticked — never read during render.
@@ -1005,6 +1009,7 @@ export default function Home() {
 
       set({ gps: fix ? 'locked' : 'off' });
       load();
+      if (await looksOnTour(fix).catch(() => false)) setAskTrip((n) => n + 1);
 
       askWhyAwayFromBase(row.id, fix, base, radius, 'Day started', !!(await activeTourOn(isoDate(new Date()))));
     } finally {
@@ -1175,6 +1180,7 @@ export default function Home() {
           ? {
               dayEnd: choice.kind,
               nightHaltCity: choice.kind === 'night_halt' ? choice.city : null,
+              nightHaltHotel: choice.kind === 'night_halt' ? choice.hotel || null : null,
               tourId: tour.id,
             }
           : undefined,
@@ -1184,7 +1190,9 @@ export default function Home() {
          covering tomorrow here at once and at the office when it lands. */
       if (out.ok && tour && choice?.kind === 'home' && todayIso < tour.lastDay) {
         try {
-          await endTourEarly(tour.id, todayIso);
+          const trip = await openTrip();
+          if (trip && trip.id === tour.id) await endTrip(tour.id, Date.now());
+          else await endTourEarly(tour.id, todayIso);
         } catch {
           notify('Punched out. The tour end did not save. Tell your manager you are back.', 'warn');
         }
@@ -1713,6 +1721,7 @@ export default function Home() {
           spentPaise={tourFacts.spentPaise}
         />
       ) : null}
+      {userId ? <TripCard userId={userId} ask={askTrip} notify={notify} /> : null}
       <HomeTimeCard running={!!day?.running} sessionInAt={day?.sessions.find((x) => x.outAt == null)?.inAt ?? null} />
       {/* ---- whether this phone will record the day at all ----
 

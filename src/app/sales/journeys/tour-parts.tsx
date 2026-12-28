@@ -42,13 +42,13 @@ export function TourBand({ tour, stay = "" }: { tour: TourSummary; stay?: string
       </span>
       <span className="flex-1" />
       <span className="text-brand-hover">{tourStatusWords(tour)}</span>
-      {tour.state === "pending" && tour.approvalId && !stay ? (
+      {tour.approvalId && (tour.state.endsWith("approved") || (tour.state === "pending" && !stay)) ? (
         <Link
           href={`/sales/journeys?tab=team&tour=${tour.approvalId}`}
           scroll={false}
           className="font-semibold text-brand-hover"
         >
-          Review tour
+          {tour.state.endsWith("approved") ? "Tour times" : "Review tour"}
         </Link>
       ) : null}
     </div>

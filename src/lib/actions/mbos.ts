@@ -1,5 +1,7 @@
 import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
+import { tourMealsFrom, tripDates } from "@/lib/services/tour-trip-service";
+import { refreshTripDays } from "@/lib/services/expense-submit-service";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
 import { followAliases } from "@/lib/services/customer-alias-service";
 import { saveFailureCause, saveFailureMessage } from "@/lib/mbos/hold-rules";
@@ -8828,8 +8830,9 @@ const attendanceSchema = z.object({
    * answer). See docs/agents/app-ids-and-journeys.md, OUTSTATION TOURS.
    */
   /* An answer this build does not know is no answer, never a refused day. */
-  dayEnd: z.enum(["night_halt", "overnight", "home"]).nullish().catch(undefined),
+  dayEnd: z.enum(["night_halt", "overnight", "home", "other"]).nullish().catch(undefined),
   nightHaltCity: z.string().trim().max(120).nullish(),
+  nightHaltHotel: z.string().trim().max(160).nullish().catch(undefined),
   tourId: z.string().max(80).nullish(),
 });
 
@@ -8916,6 +8919,7 @@ async function handleAttendance(
       ? { nightHaltCity: p.nightHaltCity?.trim() || null }
       : {}),
     ...(tourRef !== undefined ? { tourId: tourRef } : {}),
+    ...(p.nightHaltHotel !== undefined ? { nightHaltHotel: p.nightHaltHotel?.trim() || null } : {}),
   };
 
   /* The last close was the phone's, at home, rather than his. */
@@ -9498,10 +9502,17 @@ const tourSchema = z.object({
     /* Nights the server cannot read cost the nights, never the tour. */
     .catch(undefined),
   travelMode: z.string().max(60).nullish(),
+  /* Started from the phone without a request. Meals wait for approval. */
+  startedAt: z.number().int().positive().nullish().catch(undefined),
 });
 
+/* Old builds send `endedOn` alone. A build with Start/End tour sends instants. */
 const tourUpdateSchema = z.object({
-  endedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  startedAt: z.number().int().positive().nullish().catch(undefined),
+  endedAt: z.number().int().positive().nullish().catch(undefined),
+  /* The phone ended it because it saw him back home. */
+  endedByApp: z.union([z.boolean(), z.number()]).nullish(),
 });
 
 /**
@@ -9539,6 +9550,7 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
       notes: p.notes ?? null,
       nights: (p.nights ?? []).filter((n) => n.date >= p.startDate && n.date <= p.endDate),
       travelMode: p.travelMode?.trim() || null,
+      startedAt: p.startedAt && p.startedAt <= Date.now() + CLOCK_SLACK_MS ? new Date(p.startedAt) : null,
       clientCreatedAt: new Date(item.clientCreatedAt),
       createdById: principal.user.id,
       updatedById: principal.user.id,
@@ -9567,7 +9579,10 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
 async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
   const parsed = tourUpdateSchema.safeParse(item.payload);
   if (!parsed.success) return validationRejection(parsed.error);
-  const { endedOn } = parsed.data;
+  const p = parsed.data;
+  if (!p.endedOn && !p.startedAt && !p.endedAt) {
+    return { kind: "rejected", value: reject("validation", "Nothing to change on that tour.") };
+  }
 
   const [tour] = await db
     .select({
@@ -9576,45 +9591,91 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
       startDate: mbosTours.startDate,
       endDate: mbosTours.endDate,
       endedOn: mbosTours.endedOn,
+      startedAt: mbosTours.startedAt,
+      endedAt: mbosTours.endedAt,
+      timesSetById: mbosTours.timesSetById,
       cities: mbosTours.cities,
     })
     .from(mbosTours)
     .where(eq(mbosTours.id, item.entityId))
     .limit(1);
   if (!tour) {
-    return { kind: "retry", message: "That tour has not reached the office yet. Ending it will be sent once it has." };
+    return { kind: "retry", message: "That tour has not reached the office yet. This will be sent once it has." };
   }
   if (tour.userId !== principal.user.id) {
-    return { kind: "rejected", value: reject("not_permitted", "That tour is not yours to end.") };
+    return { kind: "rejected", value: reject("not_permitted", "That tour is not yours to change.") };
   }
-  if (endedOn < tour.startDate) {
+  if (p.endedOn && p.endedOn < tour.startDate) {
     return {
       kind: "rejected",
       value: reject("validation", "A tour cannot end before the day it started."),
     };
   }
+
+  /* TIMES A MANAGER WROTE STAND. A phone catching up late does not undo them. */
+  const decided = tour.timesSetById != null;
+  const latest = Date.now() + CLOCK_SLACK_MS;
+  const startedAt =
+    !decided && !tour.startedAt && p.startedAt && p.startedAt <= latest ? new Date(p.startedAt) : null;
+  const from = startedAt ?? tour.startedAt;
+  const endedAt =
+    !decided && from && p.endedAt && p.endedAt <= latest && p.endedAt > from.getTime()
+      ? new Date(p.endedAt)
+      : null;
   /* Past the planned end is the planned end: the tour never covered it. */
-  const last = endedOn > tour.endDate ? tour.endDate : endedOn;
-  if (tour.endedOn === last) return { kind: "accepted", value: { serverId: tour.id } };
+  const day = endedAt ? calendarDate(endedAt) : (p.endedOn ?? null);
+  const last = day ? [day, tour.endDate].sort()[0]! : null;
+  const newEndedOn = last && last >= tour.startDate && last !== tour.endedOn ? last : null;
+  if (!startedAt && !endedAt && !newEndedOn) return { kind: "accepted", value: { serverId: tour.id } };
 
   await db
     .update(mbosTours)
-    .set({ endedOn: last, updatedAt: new Date(), updatedById: principal.user.id })
+    .set({
+      ...(startedAt ? { startedAt } : {}),
+      ...(endedAt ? { endedAt } : {}),
+      ...(newEndedOn ? { endedOn: newEndedOn } : {}),
+      updatedAt: new Date(),
+      updatedById: principal.user.id,
+    })
     .where(eq(mbosTours.id, tour.id));
 
+  /* Priced now, so his phone shows the meals today and not after tonight's job.
+     Never fails the sync: the nightly pass reaches the same dates. */
+  const floor = await tourMealsFrom();
+  if (floor && from) {
+    const dates = tripDates(from, endedAt ?? tour.endedAt, tour.endDate, floor, calendarDate(new Date()));
+    await refreshTripDays(dates.map((d) => ({ userId: tour.userId, day: d })));
+  }
+
   const where = tour.cities.length ? tour.cities.join(" → ") : "his tour";
-  await notifyManagers(
-    "field.tour.ended",
-    "manager",
-    principal.user.id,
-    "Back home from a tour",
-    `${principal.user.name} is back home from ${where}. The tour ended on ${last}` +
-      (last < tour.endDate ? `, before the planned ${tour.endDate}.` : "."),
-    "/sales/journeys",
-  );
+  if (startedAt) {
+    await notifyManagers(
+      "field.tour.started",
+      "manager",
+      principal.user.id,
+      "A tour has started",
+      `${principal.user.name} has started the tour to ${where}.`,
+      "/sales/journeys",
+    );
+  }
+  if (endedAt || newEndedOn) {
+    await notifyManagers(
+      "field.tour.ended",
+      "manager",
+      principal.user.id,
+      "Back home from a tour",
+      `${principal.user.name} is back home from ${where}. The tour ended on ${last ?? tour.endedOn}` +
+        (last && last < tour.endDate ? `, before the planned ${tour.endDate}.` : ".") +
+        (p.endedByApp ? " The app ended it on seeing him at home, so please check the time." : ""),
+      "/sales/journeys",
+    );
+  }
 
   return { kind: "accepted", value: { serverId: tour.id } };
 }
+
+/* A handset clock a few minutes ahead is still telling the truth. */
+const CLOCK_SLACK_MS = 15 * 60_000;
 
 const territoryRequestSchema = z.object({
   kind: z.enum(["accept", "change"]),

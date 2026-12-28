@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { money, monthLabel } from "@/lib/format";
 import { tourSpan } from "@/lib/tour-runs";
-import { tourLastDaySql, tourStateSql } from "@/lib/services/tour-service";
+import { tourApprovedSql, tourLastDaySql, tourStateSql } from "@/lib/services/tour-service";
+import { tourMealsFrom, tripDates } from "@/lib/services/tour-trip-service";
 import { monthDuePaise } from "@/lib/services/expense-ledger-service";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -102,7 +103,7 @@ import {
   placeSentence,
   type OwnerPlace,
 } from "@/lib/services/lead-desk-assignment-service";
-import { refreshDayMoney, repriceDay, rescoreLeg } from "@/lib/services/expense-submit-service";
+import { refreshDayMoney, refreshTripDays, repriceDay, rescoreLeg } from "@/lib/services/expense-submit-service";
 import { ensureDay } from "@/lib/services/expense-service";
 import { writeHometowns } from "@/lib/services/hometown-service";
 import { ADMIN } from "@/lib/admin-routes";
@@ -2050,6 +2051,101 @@ const proposeTourSchema = z.object({
  * then on the days are outstation days: his day may stay open past midnight
  * and away from base is expected. docs/agents/app-ids-and-journeys.md.
  */
+const tripTimesSchema = z.object({
+  tourId: z.string().min(1),
+  /** "YYYY-MM-DDTHH:MM" in India's wall clock, or blank to clear. */
+  startedAt: z.string().regex(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})?$/, "Pick a date and a time."),
+  endedAt: z.string().regex(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})?$/, "Pick a date and a time."),
+});
+
+/**
+ * RECORD WHEN A TOUR ACTUALLY STARTED AND ENDED. These are what meals are
+ * worked out from on the tour's dates, so it is a manager's, for his own team,
+ * and never his own. Every date the old or the new times touch is re-worked.
+ */
+export async function setTourTripTimes(input: z.input<typeof tripTimesSchema>): Promise<Result> {
+  try {
+    const user = await requireSalesAccess({ modules: ["sales.journeys", "sales.approvals"], manager: true });
+    const parsed = tripTimesSchema.safeParse(input);
+    if (!parsed.success) return err(parsed.error.issues[0]?.message ?? "Check the times.", "validation");
+    const p = parsed.data;
+
+    const [tour] = await db.select().from(mbosTours).where(eq(mbosTours.id, p.tourId)).limit(1);
+    if (!tour) return err("That tour no longer exists.", "not_found");
+    if (tour.userId === user.id) {
+      return err("This is your own tour. Somebody else has to record its times.", "not_permitted");
+    }
+    if (await salesmanOutsideScope(tour.userId)) return err(NOT_YOUR_TEAM, "not_permitted");
+    const [approved] = (await db.execute(
+      sql`select ${tourApprovedSql(sql`${tour.id}`)} as ok`,
+    )) as unknown as { ok: boolean }[];
+    if (!approved?.ok) return err("Approve the tour before recording its times.", "conflict");
+
+    const startedAt = p.startedAt ? new Date(`${p.startedAt}:00+05:30`) : null;
+    const endedAt = p.endedAt ? new Date(`${p.endedAt}:00+05:30`) : null;
+    const startDay = p.startedAt.slice(0, 10);
+    const endDay = p.endedAt.slice(0, 10);
+    if (endedAt && !startedAt) return err("Record when it started as well.", "validation");
+    if (startedAt && (startDay < tour.startDate || startDay > tour.endDate)) {
+      return err(`The start has to be between ${tour.startDate} and ${tour.endDate}, the tour's dates.`, "validation");
+    }
+    if (endedAt && startedAt && endedAt <= startedAt) return err("It cannot end before it started.", "validation");
+    if (endedAt && endDay > tour.endDate) {
+      return err(`The tour is approved to ${tour.endDate}. A later return needs the tour extended first.`, "validation");
+    }
+    const now = new Date();
+    if ((startedAt && startedAt > now) || (endedAt && endedAt > now)) {
+      return err("A time that has not happened yet cannot be recorded.", "validation");
+    }
+
+    await db
+      .update(mbosTours)
+      .set({
+        startedAt,
+        endedAt,
+        timesSetById: user.id,
+        timesSetAt: now,
+        /* A recorded return is the last tour date; clearing one we wrote reopens it. */
+        ...(endedAt ? { endedOn: endDay } : tour.endedAt ? { endedOn: null } : {}),
+        updatedAt: now,
+        updatedById: user.id,
+      })
+      .where(eq(mbosTours.id, tour.id));
+    await db.insert(auditLog).values({
+      id: gen("aud"),
+      actorId: user.id,
+      action: "mbos.tour.times",
+      entityType: "mbos_tour",
+      entityId: tour.id,
+      beforeState: { startedAt: tour.startedAt, endedAt: tour.endedAt } as never,
+      afterState: { startedAt, endedAt } as never,
+    });
+
+    const floor = (await tourMealsFrom()) ?? tour.startDate;
+    const todayIs = await today();
+    const days = new Set<string>();
+    if (tour.startedAt) {
+      for (const d of tripDates(tour.startedAt, tour.endedAt, tour.endDate, floor, todayIs)) days.add(d);
+    }
+    if (startedAt) for (const d of tripDates(startedAt, endedAt, tour.endDate, floor, todayIs)) days.add(d);
+    await refreshTripDays([...days].map((day) => ({ userId: tour.userId, day })));
+
+    try {
+      revalidatePath("/sales/journeys");
+      revalidatePath("/sales/expenses");
+    } catch {
+      /* no request context */
+    }
+    return okVoid(
+      (await tourMealsFrom())
+        ? "Tour times saved and the meals worked out again."
+        : "Tour times saved. Meals still follow punch times until a start date is set in Settings.",
+    );
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
 export async function proposeTour(input: {
   salesmanId: string;
   startDate: string;

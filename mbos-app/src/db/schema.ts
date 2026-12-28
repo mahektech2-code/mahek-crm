@@ -2370,6 +2370,13 @@ export const MIGRATIONS: string[][] = [
        syncMessage TEXT
      );`,
   ],
+
+  /* Start tour / End tour, and the hotel said at a night halt. */
+  [
+    `ALTER TABLE tours ADD COLUMN startedAt INTEGER;`,
+    `ALTER TABLE tours ADD COLUMN endedAt INTEGER;`,
+    `ALTER TABLE attendance_days ADD COLUMN nightHaltHotel TEXT;`,
+  ],
 ];
 
 /**

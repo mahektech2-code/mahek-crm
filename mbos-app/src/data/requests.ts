@@ -488,6 +488,8 @@ export async function requestTour(args: {
   nights?: { date: string; city: string }[];
   /** The trip's travel mode key, if he said. */
   travelMode?: string | null;
+  /** He is leaving now, with no request made: meals wait for approval. */
+  startedAt?: number | null;
 }): Promise<{ ok: true; id: string } | { ok: false; message: string }> {
   if (args.endDate < args.startDate) {
     return { ok: false, message: 'The end date is before the start date.' };
@@ -499,9 +501,10 @@ export async function requestTour(args: {
     entityType: 'tour',
     // Paperwork, done wherever he happens to be sitting — see `journey.ts`'s
     // `answer()` for the same reasoning on agreeing a proposed day.
-    location: false,
+    location: args.startedAt != null,
     row: {
       ...base,
+      ...(args.startedAt != null ? { startedAt: args.startedAt } : {}),
       userId: args.userId,
       startDate: args.startDate,
       endDate: args.endDate,
