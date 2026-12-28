@@ -451,7 +451,7 @@ async function traceRm(lot: string): Promise<TraceResult> {
 
 async function traceOrders(where: ReturnType<typeof sql>, kind: "order" | "bill", code: string): Promise<TraceResult> {
   const lines = await q(sql`
-    select o.id, o.order_no as "orderNo", o.tally_bill_no as bill, p.name as sku, o.qty_cans as qty, coalesce(dc.name, c.name) as customer, d.verification, d.dispatch_date::text as dispatched
+    select o.id, o.order_no as "orderNo", o.tally_bill_no as bill, p.name as sku, coalesce(o.dispatched_qty_cans, o.qty_cans) as qty, coalesce(dc.name, c.name) as customer, d.verification, d.dispatch_date::text as dispatched
       from erp_orders o join products p on p.id = o.sku_id join customers c on c.id = o.billing_customer_id left join customers dc on dc.id = o.delivery_customer_id
       left join erp_order_details d on d.order_id = o.id
      where ${where} order by p.name

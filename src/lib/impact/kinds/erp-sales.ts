@@ -155,6 +155,7 @@ export const orderUnbillImpact: ImpactSource = {
       const billed = order.filter((l) => l.inDetails);
       if (!billed.length) continue;
       if (billed.some((l) => l.dispatched)) refused.push(`order ${no} has been dispatch-verified`);
+      else if (billed.some((l) => l.invoiceCheck === "Approved")) refused.push(`invoice ${billed[0].o.tallyBillNo ?? ""} on order ${no} is approved; an administrator cancels it (Admin Console → Invoices)`);
       else back.push(...billed);
     }
     const blockers = back.length ? [] : [refused.length ? `Not undone: ${refused.join("; ")}.` : "Only a billed order that has not been dispatch-verified goes back."];

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Callout, cx, SectionLabel } from "@/components/ui/primitives";
+import { CorrectionList } from "@/components/bills/invoice-corrections";
 import { stamp } from "@/lib/format";
 import { inr, nf } from "@/lib/erp/ui";
 import { erpInvoicePanel } from "@/lib/actions/erp-tracking";
@@ -51,7 +52,8 @@ function Body({ data, row, screen }: PanelProps & { data: Data }) {
     };
   }, [data.orderNo, n]);
 
-  const replace = row.actions?.find((a) => a.id === "invoiceFile");
+  /* An approved invoice's PDF is replaced by an administrator's correction, so the refused button is not drawn here. */
+  const replace = row.actions?.find((a) => a.id === "invoiceFile" && !a.why);
   const doReplace = () => replace && ui.act(screen, replace, row.id, () => setN((x) => x + 1));
 
   if (error) return <Callout tone="danger">{error}</Callout>;
@@ -64,12 +66,13 @@ function Body({ data, row, screen }: PanelProps & { data: Data }) {
         <span className="text-sm font-semibold text-ink">{view.invoiceNo ?? "No invoice number"}</span>
         {view.invoiceDate ? <span className="text-meta text-muted">{view.invoiceDate}</span> : null}
         {view.check ? <CheckPill c={view.check} /> : null}
+        {view.cancelled ? <span className="rounded-control bg-danger-soft px-2 py-0.5 text-meta font-medium text-danger">Invoice cancelled</span> : null}
         <span className="inline-flex items-center gap-1.5 rounded-control bg-canvas px-2 py-0.5 text-meta text-body" title="Transporter">
           <Icon n="truck" s={14} />
           {data.transporter ?? <span className="text-danger">No transporter</span>}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-2.5">
-          {f ? (
+          {f && !view.cancelled ? (
             <>
               <Copies value={copies} onChange={setCopies} />
               <PrintButton busy={busy} disabled={!doc} onClick={() => doc && void print([doc], copies)} />
@@ -83,8 +86,15 @@ function Body({ data, row, screen }: PanelProps & { data: Data }) {
         </span>
       </div>
 
-      <div className={cx("grid gap-3.5", lines.length > 0 && "lg:grid-cols-[1.6fr_1fr]")}>
-        {f ? (
+      {view.corrections.length ? (
+        <div className="grid gap-1">
+          <SectionLabel>Corrections to this invoice</SectionLabel>
+          <CorrectionList rows={view.corrections} className="rounded-card border border-line bg-surface" />
+        </div>
+      ) : null}
+      <div className={cx("grid gap-3.5", lines.length > 0 && !view.cancelled && "lg:grid-cols-[1.6fr_1fr]")}>
+        {/* A cancelled invoice is history: its goods are listed, its PDF is no longer handed out. */}
+        {view.cancelled ? null : f ? (
           /* Our own viewer: a photographed invoice arrives as a page of the same PDF. */
           <PdfViewer key={f.id} url={erpInvoicesPdfHref([view.orderNo])} onDoc={setDoc} className="h-[70vh]" />
         ) : (

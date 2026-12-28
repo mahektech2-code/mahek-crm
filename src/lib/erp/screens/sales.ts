@@ -25,6 +25,7 @@ import { answerOpenSend, checkOpenSend, createBillInTally, tallyBillRecorded, ta
 import { handDateRefusal, handNumberRefusal, handWhileOnlineRefusal, openingTab, readHandReason, spellTypedNumber } from "@/lib/tally/manual-bill";
 import { probeTallyHosts } from "@/lib/services/tally-sync-service";
 import { canFor } from "@/lib/access-control";
+import { ADMIN } from "@/lib/admin-routes";
 import { billPrefix } from "@/lib/tally/sales-voucher";
 import { resolvePriceList, type CustomerGeo, type Resolution } from "@/lib/engines/price-resolution";
 import { discountTermSentence } from "@/lib/price-list-labels";
@@ -104,6 +105,7 @@ import { confirmImpact } from "@/lib/impact/registry";
 import { impactBatchKey } from "@/lib/impact/batch-key";
 import { readConfirmation } from "@/lib/impact/types";
 import { roundedTotal } from "@/lib/bill-round";
+import { cancelledNumberRefusal } from "@/lib/services/cancelled-invoices";
 import { billSummary } from "@/lib/erp/bill-summary";
 import { isOpenRequest, lockedByRequest, waitedMinutes, waitedText } from "../engines/bill-request";
 
@@ -133,7 +135,7 @@ const DUE_WORD: Record<NonNullable<Due>, string> = { today: "Dispatch today", to
 
 /* ============================================================ the lines */
 
-type Sku = {
+export type Sku = {
   id: string;
   name: string;
   fgId: string | null;
@@ -149,7 +151,7 @@ type Sku = {
 };
 
 /* The catalogue and the price book are the same for every line on a page and are asked for by each sales reading; read once per page. */
-function skuCatalogue(): Promise<Map<string, Sku>> {
+export function skuCatalogue(): Promise<Map<string, Sku>> {
   return readOnceKeyed("erp.skuCatalogue", readSkuCatalogue);
 }
 
@@ -612,7 +614,7 @@ function lineFlags(l: OrderLine): string[] {
 type Tx0 = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** What the invoice checker is shown, and what a later change is measured against. */
-function invoiceSnapshot(order: OrderLine[]): InvoiceSnapshot {
+export function invoiceSnapshot(order: OrderLine[]): InvoiceSnapshot {
   const billed = order.filter((l) => l.inDetails && l.o.status !== "Cancel");
   const first = billed[0] ?? order[0];
   return {
@@ -623,7 +625,7 @@ function invoiceSnapshot(order: OrderLine[]): InvoiceSnapshot {
 }
 
 /** A line of the order's check history (`erp_order_reviews`), appended and never edited. */
-async function addReview(
+export async function addReview(
   tx: Tx0 | typeof db,
   ctx: ErpContext,
   orderNo: number,
@@ -709,7 +711,7 @@ async function reopenOrderCheck(ctx: ErpContext, orderNo: number, why: string) {
  * reset where the figures did not move. A rejected invoice that is corrected
  * goes back to the checker the same way.
  */
-async function reopenInvoiceCheck(ctx: ErpContext, orderNo: number, before: InvoiceSnapshot) {
+export async function reopenInvoiceCheck(ctx: ErpContext, orderNo: number, before: InvoiceSnapshot) {
   const order = await orderLines({ orderNos: [orderNo] });
   const billed = order.filter((l) => l.inDetails && !l.dispatched);
   if (!billed.length) return;
@@ -1474,7 +1476,7 @@ function orderList(scope: Scope): ScreenModule {
         const rows = (await db.execute(sql`select distinct order_no as n, linked_from_order_no as f from erp_orders where linked_from_order_no in ${orderNos}`)) as unknown as { n: number; f: number }[];
         for (const r of rows) continued.set(Number(r.f), [...(continued.get(Number(r.f)) ?? []), Number(r.n)]);
       }
-      const [prices, reviews, gates, holdsOpen, invoiceFiles, gateWords] = await Promise.all([
+      const [prices, reviews, gates, holdsOpen, invoiceFiles, gateWords, corrects] = await Promise.all([
         /* Read for the lines drawn, not inside orderLines: the badges and the dashboard count lines and never price them. */
         priceBook(shown.map((l) => l.billing.id)),
         reviewsFor(orderNos),
@@ -1482,6 +1484,7 @@ function orderList(scope: Scope): ScreenModule {
         openHolds(orderNos),
         invoiceFilesFor(orderNos),
         labels ? Promise.resolve(new Map<number, string>()) : orderGateWords(orderNos),
+        canFor(ctx.user, "invoice.correct"),
       ]);
       return {
         spec: {
@@ -1544,9 +1547,10 @@ function orderList(scope: Scope): ScreenModule {
                 ...(holdsOpen.get(l.o.orderNo)?.kind === "hold" && holdsOpen.get(l.o.orderNo)?.department === "office" ? [{ id: "resolveHold", l: "Resolve hold", primary: true, prompt: RESOLVE_PROMPT(holdsOpen.get(l.o.orderNo)!) } as ActionSpec] : []),
                 ...(billed
                   ? [
-                      { id: "unbill", l: "Undo billing", why: dispatched ? "It has been dispatch-verified" : "", impact: { kind: "erp-order-unbill", id: l.o.id } } as ActionSpec,
-                      { id: "invoiceFile", l: hasPdf ? "Replace invoice PDF" : "Add invoice PDF", primary: checking && !hasPdf, prompt: INVOICE_FILE_PROMPT(l.o.orderNo, hasPdf) } as ActionSpec,
-                      changeInvoiceAction(ctx, l, dispatched),
+                      { id: "unbill", l: "Undo billing", why: finalInvoice(live) ? FINAL_INVOICE : "", impact: { kind: "erp-order-unbill", id: l.o.id } } as ActionSpec,
+                      { id: "invoiceFile", l: hasPdf ? "Replace invoice PDF" : "Add invoice PDF", why: hasPdf && finalInvoice(live) ? FINAL_INVOICE : "", primary: checking && !hasPdf, prompt: INVOICE_FILE_PROMPT(l.o.orderNo, hasPdf) } as ActionSpec,
+                      changeInvoiceAction(l, finalInvoice(live)),
+                      ...(corrects ? [correctInvoiceLink(l.o.orderNo)] : []),
                     ]
                   : billRequestActions(l, live, blockers, requester)),
                 ...(checker && l.inDetails && !l.dispatched
@@ -2044,7 +2048,7 @@ async function doResolveHold(ctx: ErpContext, id: string, values: Record<string,
   return okVoid(`Hold on order ${no} resolved${ready}${sendWords(told)}`);
 }
 
-/** The Tally invoice as a PDF, on a billed order — added later, or replaced. A replaced PDF on an approved invoice goes back to the checker. */
+/** The Tally invoice as a PDF, on a billed order — added later, or replaced. Replacing an approved invoice's is a correction (`finalInvoice`). */
 async function doInvoiceFile(ctx: ErpContext, id: string, values: Record<string, string>): Promise<Result<unknown>> {
   const fileId = text(values.file);
   if (!fileId) return fieldErr("file", "Choose the invoice PDF");
@@ -2053,22 +2057,15 @@ async function doInvoiceFile(ctx: ErpContext, id: string, values: Record<string,
   if (!billed.length) return err("The order is not billed yet; Bill it takes the invoice PDF.", "rule_violation");
   const no = billed[0].o.orderNo;
   const had = await invoiceFileFor(no);
-  const reopen = !!had && billed.every((l) => l.invoiceCheck === "Approved") && !billed.some((l) => l.dispatched);
+  if (had && finalInvoice(billed)) return err(`${FINAL_INVOICE}.`, "not_permitted");
   let bound = false;
   await db.transaction(async (tx) => {
     bound = await bindInvoiceFile(tx as unknown as typeof db, fileId, no, ctx.user.id);
-    if (!bound || !reopen) return;
-    await tx
-      .update(erpOrderDetails)
-      .set({ invoiceCheck: "Pending", invoiceCheckedById: null, invoiceCheckedAt: null, updatedAt: new Date(), updatedById: ctx.user.id })
-      .where(inArray(erpOrderDetails.orderId, billed.map((l) => l.o.id)));
-    await addReview(tx, ctx, no, "invoice", "reset", "Invoice PDF replaced");
   });
   if (!bound) return fieldErr("file", "That file could not be attached — upload it again.");
   await erpAudit(ctx, "erp.order.invoiceFile", "erp_order", String(no), had ? { file: had.id } : null, { file: fileId });
-  if (reopen) await tell("erp.invoice.check_again", "checkers", await holdersOf("checkInvoices"), `Invoice to check again · order ${no}`, `${billed[0].billing.name}: the invoice PDF was replaced.`, erpLink("invoiceCheck", {}));
   await syncOrderTracking([no], { userId: ctx.user.id });
-  return okVoid(`Invoice PDF ${had ? "replaced" : "added"} · order ${no}${reopen ? " · back with the invoice checker" : ""}`);
+  return okVoid(`Invoice PDF ${had ? "replaced" : "added"} · order ${no}`);
 }
 
 /* ---------------------------------------------------- step 5: the bill */
@@ -2081,22 +2078,24 @@ async function doInvoiceFile(ctx: ErpContext, id: string, values: Record<string,
  * "MMI/26-27/ 900" did not match "MMI/26-27/900".
  */
 /**
- * CHANGE INVOICE, as both menus offer it. Before dispatch anybody on the screen
- * corrects it; once the goods have left only an administrator does, and says
- * why, because the number is on a bill Accounts are collecting against.
+ * AN APPROVED INVOICE IS AN ADMINISTRATOR'S. Until its check passes the people
+ * making it still correct it here; from then on every change — number, date,
+ * GST, PDF, taking it back out of billing — is a correction with a reason and a
+ * history, made from Admin Console → Invoices by whoever holds
+ * `invoice.correct`. Neither Accounts nor the factory does.
  */
-function changeInvoiceAction(ctx: ErpContext, l: OrderLine, dispatched: boolean): ActionSpec {
-  const sub = dispatched
-    ? "This order has been dispatch-verified: the bill in Accounts takes the new number. Correct it in Tally too."
-    : "An approved invoice goes back to the checker.";
-  const prompt = invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, sub, { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() });
-  /* The field is there for an administrator even before dispatch: an order
-     sharing this invoice may already have left, and the reason is asked then. */
-  if (ctx.administrator) prompt.fields.push({ k: "reason", l: "Reason (needed once dispatched)", t: "area", req: dispatched });
-  return { id: "changeInvoice", l: "Change invoice", why: dispatched && !ctx.administrator ? "Dispatch-verified: only an administrator changes it" : "", prompt };
+const finalInvoice = (ls: { inDetails: boolean; dispatched: boolean; invoiceCheck: string | null }[]) => ls.some((l) => l.inDetails && (l.dispatched || l.invoiceCheck === "Approved"));
+const FINAL_INVOICE = "The invoice is approved, so only an administrator corrects or cancels it (Admin Console → Invoices)";
+
+function changeInvoiceAction(l: OrderLine, final: boolean): ActionSpec {
+  const prompt = invoicePrompt(`Change the invoice · order ${l.o.orderNo}`, "It has not been approved yet.", { invoiceNo: l.o.tallyBillNo ?? "", invoiceDate: l.o.invoiceDate ?? today() });
+  return { id: "changeInvoice", l: "Change invoice", why: final ? FINAL_INVOICE : "", prompt };
 }
 
-async function invoiceHolders(except: number[], key: string): Promise<(InvoiceHolder & { spelled: string })[]> {
+/** The way to the correction form, for whoever may use it. */
+const correctInvoiceLink = (orderNo: number): ActionSpec => ({ id: "correctInvoice", l: "Correct or cancel invoice", href: ADMIN.invoice(`erp:${orderNo}`) });
+
+export async function invoiceHolders(except: number[], key: string): Promise<(InvoiceHolder & { spelled: string })[]> {
   const rows = (await db.execute(sql`
     select distinct on (o.order_no) o.order_no as n, o.billing_customer_id as "billingId", c.name as "billingName",
            o.invoice_date::text as "invoiceDate", o.tally_bill_no as spelled
@@ -2145,7 +2144,7 @@ async function doBill(ctx: ErpContext, ids: string[], values: Record<string, str
   const party = orders[0][1][0].billing;
   const nos = orders.map(([no]) => no);
   const holders = await invoiceHolders(nos, inv.key);
-  const refusal = invoiceShareRefusal(inv.no, party.id, inv.date, holders);
+  const refusal = (await cancelledNumberRefusal(inv.no)) ?? invoiceShareRefusal(inv.no, party.id, inv.date, holders);
   if (refusal) return fieldErr("invoiceNo", refusal);
   /* Joining an invoice takes the number as it is already written, so the book
      sees one spelling — "mmi/26-27/ 900" would be a different bill number. */
@@ -2656,7 +2655,7 @@ export async function openBillRequestCount(): Promise<{ n: number; oldestAt: Dat
 }
 
 /** The ERP context an Accounts person acts with here: their own account, no ERP powers, and every write audited as Accounts. */
-function accountsCtx(user: ErpContext["user"]): ErpContext {
+export function accountsCtx(user: ErpContext["user"]): ErpContext {
   return { user, actor: user, viewingAs: null, level: null, administrator: false, powers: new Set(), screens: new Set(), assignedGodowns: [], workingGodown: null, designation: null, department: null };
 }
 
@@ -2792,6 +2791,7 @@ async function doUnbill(ctx: ErpContext, ids: string[]) {
     const billed = order.filter((l) => l.inDetails);
     if (!billed.length) continue;
     if (billed.some((l) => l.dispatched)) refused.push(`order ${no} has been dispatch-verified`);
+    else if (finalInvoice(billed)) refused.push(`invoice ${billed[0].o.tallyBillNo ?? ""} on order ${no} is approved; an administrator cancels it (Admin Console → Invoices)`);
     else back.push(...billed);
   }
   if (!back.length) return err(refused.length ? `Not undone: ${refused.join("; ")}.` : "Only a billed order that has not been dispatch-verified goes back.", "rule_violation");
@@ -2827,11 +2827,9 @@ async function doUnbill(ctx: ErpContext, ids: string[]) {
  * and correcting it on one order would leave the others disagreeing. Taking a
  * single order off a shared invoice is Undo billing, then Bill it again.
  *
- * AFTER DISPATCH it is an administrator's, with a reason. The order book is
- * rewritten from the ERP below, so the bill in Accounts takes the new number
- * without anybody retyping it there, and keeps its payments — it is the same
- * row. The transport record and the bill request hold their own copy of the
- * number, so those move with it.
+ * ONCE APPROVED it is an administrator's correction (`finalInvoice`), made
+ * from Admin Console → Invoices. The transport record and the bill request hold
+ * their own copy of the number, so those move with it.
  */
 async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<string, string>) {
   const inv = readInvoice(values);
@@ -2845,25 +2843,10 @@ async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<strin
   const sharing = oldKey ? (await invoiceHolders([no], oldKey)).filter((h) => h.billingId === party.id).map((h) => h.orderNo) : [];
   const byNo = new Map<number, OrderLine[]>([[no, order]]);
   if (sharing.length) for (const l of await orderLines({ orderNos: sharing })) byNo.set(l.o.orderNo, [...(byNo.get(l.o.orderNo) ?? []), l]);
-  const left = [...byNo.entries()].filter(([, ls]) => ls.some((l) => l.inDetails && l.dispatched)).map(([n]) => n);
-  const reason = text(values.reason);
-  if (left.length) {
-    if (!ctx.administrator) return err(`Invoice ${billed[0].o.tallyBillNo} is on order${left.length === 1 ? "" : "s"} ${left.join(", ")}, already dispatch-verified, so only an administrator changes it now.`, "not_permitted");
-    if (!reason) return fieldErr("reason", "Say why the number is changing after dispatch");
-  }
+  if (finalInvoice([...byNo.values()].flat())) return err(`${FINAL_INVOICE}.`, "not_permitted");
   const nos = [...byNo.keys()];
-  const refusal = invoiceShareRefusal(inv.no, party.id, inv.date, await invoiceHolders(nos, inv.key));
+  const refusal = (await cancelledNumberRefusal(inv.no)) ?? invoiceShareRefusal(inv.no, party.id, inv.date, await invoiceHolders(nos, inv.key));
   if (refusal) return fieldErr("invoiceNo", refusal);
-  if (left.length) {
-    /* Another party's bill already under this number would leave ours suffixed
-       in Accounts, silently differing from what was typed. */
-    const [held] = (await db.execute(sql`
-      select c.name from bills b join customers c on c.id = b.customer_id
-       where b.customer_id <> ${party.id}
-         and upper(regexp_replace(b.bill_no, '[[:space:]]', '', 'g')) = ${inv.key}
-       limit 1`)) as unknown as { name: string }[];
-    if (held) return fieldErr("invoiceNo", `Accounts already have bill ${inv.no} for ${held.name}.`);
-  }
   const before = new Map(nos.map((n) => [n, invoiceSnapshot(byNo.get(n)!)]));
   await db
     .update(erpOrders)
@@ -2876,7 +2859,7 @@ async function doChangeInvoice(ctx: ErpContext, id: string, values: Record<strin
        where order_no in ${nos} and upper(regexp_replace(coalesce(tally_bill_no, ''), '[[:space:]]', '', 'g')) = ${oldKey}`);
   }
   const was = before.get(no)!;
-  await erpAudit(ctx, "erp.order.invoice", "erp_order", nos.join(","), { invoiceNo: was.invoiceNo, invoiceDate: was.invoiceDate }, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos, ...(left.length ? { reason, afterDispatch: left } : {}) });
+  await erpAudit(ctx, "erp.order.invoice", "erp_order", nos.join(","), { invoiceNo: was.invoiceNo, invoiceDate: was.invoiceDate }, { invoiceNo: inv.no, invoiceDate: inv.date, orderNos: nos });
   for (const n of nos) await reopenInvoiceCheck(ctx, n, before.get(n)!);
   /* Accounts allow one bill per number, so orders sharing an invoice have one
      bill under it and the rest suffixed. The bill holding the plain number is
@@ -3335,7 +3318,7 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
 }
 
 /** Gives a line's allocated lots and scanned boxes back to the shelf, inside the edit's transaction. */
-async function releaseLine(tx: Tx0, l: OrderLine, userId: string, why: string): Promise<number> {
+export async function releaseLine(tx: Tx0, l: OrderLine, userId: string, why: string): Promise<number> {
   await tx.delete(erpBatchCodes).where(eq(erpBatchCodes.orderId, l.o.id));
   const units = (await tx.execute(sql`select id, godown_id as "godownId" from erp_units where order_id = ${l.o.id} and status = 'scanned' for update`)) as unknown as { id: string; godownId: string | null }[];
   for (const u of units) {
@@ -3940,13 +3923,15 @@ function creditOf(credits: Map<string, number>, l: OrderLine, gstBp: number): nu
  * whole months, so it is summed over every billed line in the months the rows
  * fall in, not over the rows a window happens to hold.
  */
-export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean } = {}): Promise<{ rows: DetailRow[]; billTotal: Map<string, number>; monthly: Map<string, number> }> {
+export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean; withCancelled?: boolean } = {}): Promise<{ rows: DetailRow[]; billTotal: Map<string, number>; monthly: Map<string, number> }> {
   const [main, open] = await Promise.all([
     orderLines({ ...f, billed: true }),
     opts.withUnverified ? orderLines({ billed: true, openWork: true }) : Promise.resolve([] as OrderLine[]),
   ]);
   const seen = new Set(main.map((l) => l.o.id));
-  const ls = [...main, ...open.filter((l) => !seen.has(l.o.id))];
+  /* A billed line that is Cancel is an invoice an administrator cancelled after
+     the goods left: no sale, no margin. Only the register draws it, at nothing. */
+  const ls = [...main, ...open.filter((l) => !seen.has(l.o.id))].filter((l) => opts.withCancelled || l.o.status !== "Cancel");
   const ids = ls.map((l) => l.o.id);
   const [details, costs, credits, freight] = await Promise.all([
     ids.length ? db.select().from(erpOrderDetails).where(inArray(erpOrderDetails.orderId, ids)) : Promise.resolve([] as (typeof erpOrderDetails.$inferSelect)[]),
@@ -3966,7 +3951,9 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
   for (const d of details) {
     const l = byId.get(d.orderId);
     if (!l) continue;
-    const bill = billFigures({ type: l.type, qtyCans: l.o.qtyCans, litresPerCan: l.sku.litresPerCan, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, transportCostPaise: l.o.transportCostPaise, gstBp: d.gstBp });
+    const cancelled = l.o.status === "Cancel";
+    const worked = billFigures({ type: l.type, qtyCans: l.o.qtyCans, litresPerCan: l.sku.litresPerCan, ratePaise: l.o.ratePaise, discountBp: l.o.discountBp, transportCostPaise: l.o.transportCostPaise, gstBp: d.gstBp });
+    const bill = cancelled ? { ...worked, amountPaise: 0, discountedPaise: 0, finalPaise: 0 } : worked;
     /* An allocated lot always wins, even one with no rate yet. Only a line nobody
        allocated a lot to falls back on the sheet's cost, which is the WHOLE cost
        the sheet took off the amount — extras included, so none are added. */
@@ -3975,7 +3962,7 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
     const booked = d.extraExpensesPaise == null && !share ? null : (d.extraExpensesPaise ?? 0) + (share?.amountPaise ?? 0);
     const recovered = freightRecoveredPaise({ freightTerm: (d.transportId ? transportTerm.get(d.transportId) : null) ?? l.billing.freightTerm, chargedPaise: l.o.transportCostPaise, extraPaise: booked });
     const extras = booked == null ? null : booked - recovered;
-    const costing = allocated.length
+    const costing = cancelled ? null : allocated.length
       ? lotCosting({ type: l.type, qtyCans: l.o.qtyCans, litres: bill.litres, costs: allocated, extraPaise: extras })
       : (d.sheetCostingPaise ?? null);
     rows.push({
@@ -3988,7 +3975,7 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
       company: bill.company,
       costing,
       costSource: costing == null ? null : allocated.length ? "lots" : "sheet",
-      notCostedWhy: costing != null ? null : allocated.length ? "a lot it drew has no rate (or a rate of zero)" : "no lot allocated",
+      notCostedWhy: costing != null ? null : cancelled ? "the invoice was cancelled" : allocated.length ? "a lot it drew has no rate (or a rate of zero)" : "no lot allocated",
       freight: share,
       freightRecovered: recovered,
       margin: margin({ amountPaise: bill.amountPaise, discountedPaise: bill.discountedPaise, costingPaise: costing, creditNotePaise: creditOf(credits, l, d.gstBp) }),
@@ -4017,7 +4004,7 @@ export async function monthlySalesFor(days: (string | null)[]): Promise<Map<stri
   for (const m of months) {
     const w = monthWindow(m);
     const scope: LoadScope = { pd: `c:${w.from}:${w.to}`, window: w, ids: null, open: null };
-    const ls = await orderLines({ billed: true, window: { scope, on: "dispatch" } });
+    const ls = (await orderLines({ billed: true, window: { scope, on: "dispatch" } })).filter((l) => l.o.status !== "Cancel");
     const ds = ls.length ? await db.select({ id: erpOrderDetails.orderId, gst: erpOrderDetails.gstBp, day: erpOrderDetails.dispatchDate }).from(erpOrderDetails).where(inArray(erpOrderDetails.orderId, ls.map((l) => l.o.id))) : [];
     const d = new Map(ds.map((x) => [x.id, x]));
     for (const l of ls) {
@@ -4069,7 +4056,7 @@ const orderDetails: ScreenModule = {
     const f: LineFilter = scope.ids?.length ? { ids: scope.ids } : { window: { scope, on: "dispatch" } };
     const wide = scope.ids?.length ? null : tooWide(await countLines({ ...f, billed: true }), scope);
     const [{ rows, billTotal, monthly }, targetRows] = await Promise.all([
-      wide ? Promise.resolve({ rows: [] as DetailRow[], billTotal: new Map<string, number>(), monthly: new Map<string, number>() }) : detailRows(f, { withUnverified: !scope.ids?.length }),
+      wide ? Promise.resolve({ rows: [] as DetailRow[], billTotal: new Map<string, number>(), monthly: new Map<string, number>() }) : detailRows(f, { withUnverified: !scope.ids?.length, withCancelled: true }),
       db.execute(sql`select customer_id as c, year as y, month as m, target_amount as t from monthly_targets`) as unknown as Promise<{ c: string; y: number; m: number; t: number }[]>,
     ]);
     /* The customer's target for the month a line was dispatched in — the CRM's
@@ -4078,7 +4065,7 @@ const orderDetails: ScreenModule = {
     const byNo = new Map<number, string[]>();
     rows.forEach((r) => byNo.set(r.l.o.orderNo, [...(byNo.get(r.l.o.orderNo) ?? []), r.l.o.id]));
     const gates = await scanGateFor(db, rows.filter((r) => r.d.verification !== "Verified").map((r) => r.l.o.id));
-    const invoiceFiles = await invoiceFilesFor([...byNo.keys()]);
+    const [invoiceFiles, corrects] = await Promise.all([invoiceFilesFor([...byNo.keys()]), canFor(ctx.user, "invoice.correct")]);
     const all: Col[] = [
       ...orderCols(["date", "orderNo", "billing", "sku", "qty"]),
       { k: "amount", l: "Amount", t: "m", pw: "viewSalesAmounts" },
@@ -4154,7 +4141,9 @@ const orderDetails: ScreenModule = {
           /* The invoice check is required before dispatch: a pending check holds the goods as a rejected one does. */
           const approved = d.invoiceCheck === "Approved";
           const rejected = d.invoiceCheck === "Rejected";
-          const actions: ActionSpec[] = [
+          const final = approved || d.verification === "Verified";
+          const voided = l.o.status === "Cancel";
+          const actions: ActionSpec[] = voided ? [{ id: "trace", l: "Trace this order", href: erpTraceHref(orderTraceCode(l.o.orderNo)) }] : [
             {
               id: "verify",
               l: "Confirm dispatch",
@@ -4170,11 +4159,12 @@ const orderDetails: ScreenModule = {
               prompt: EXTRA_EXPENSE_PROMPT,
             },
             { id: "edit", l: "Dispatch details", loadsForm: true, why: l.o.status === "Cancel" ? "This line is cancelled" : "" },
-            { id: "invoiceFile", l: invoiceFiles.has(l.o.orderNo) ? "Replace invoice PDF" : "Add invoice PDF", primary: !invoiceFiles.has(l.o.orderNo), prompt: INVOICE_FILE_PROMPT(l.o.orderNo, invoiceFiles.has(l.o.orderNo)) },
-            { id: "gst", l: "Change GST", why: d.verification === "Verified" ? "The line has been dispatch-verified" : "", prompt: { title: "GST", submit: "Save", fields: [{ k: "gst", l: "GST", t: "select", req: true, opts: ["18%", "0%"] }], init: { gst: d.gstBp ? "18%" : "0%" } } },
+            { id: "invoiceFile", l: invoiceFiles.has(l.o.orderNo) ? "Replace invoice PDF" : "Add invoice PDF", why: invoiceFiles.has(l.o.orderNo) && final ? FINAL_INVOICE : "", primary: !invoiceFiles.has(l.o.orderNo), prompt: INVOICE_FILE_PROMPT(l.o.orderNo, invoiceFiles.has(l.o.orderNo)) },
+            { id: "gst", l: "Change GST", why: final ? FINAL_INVOICE : "", prompt: { title: "GST", submit: "Save", fields: [{ k: "gst", l: "GST", t: "select", req: true, opts: ["18%", "0%"] }], init: { gst: d.gstBp ? "18%" : "0%" } } },
             /* The same two the Orders tabs carry, so a bill found here is undone or corrected here (`lineHandlers`). Both refuse once the order has left. */
-            { id: "unbill", l: "Undo billing", why: d.verification === "Verified" ? "It has been dispatch-verified" : "", impact: { kind: "erp-order-unbill", id: l.o.id } },
-            changeInvoiceAction(ctx, l, d.verification === "Verified"),
+            { id: "unbill", l: "Undo billing", why: final ? FINAL_INVOICE : "", impact: { kind: "erp-order-unbill", id: l.o.id } },
+            changeInvoiceAction(l, final),
+            ...(corrects ? [correctInvoiceLink(l.o.orderNo)] : []),
             { id: "select", l: "Show the whole order", href: erpLink("orderDetails", { f: (byNo.get(l.o.orderNo) ?? []).join(","), fl: `Order ${l.o.orderNo}` }) },
             { id: "view", l: "Open the order", href: erpLink("orders", { open: l.o.id }) },
             { id: "scan", l: gate ? "Scan its boxes" : "Dispatch desk", primary: !!gate, href: erpDispatchHref(l.o.orderNo) },
@@ -4196,7 +4186,7 @@ const orderDetails: ScreenModule = {
                 discount: l.o.discountBp == null ? null : l.o.discountBp / 100,
                 dispatchDate: d.dispatchDate,
                 invoiceCheck: d.invoiceCheck,
-                verification: d.verification === "Verified" ? "Dispatched" : d.verification === "Not Verify" ? "Not verified" : gate ? "Scanning" : approved ? "Ready to dispatch" : rejected ? "Invoice rejected" : "Waiting for the invoice check",
+                verification: voided ? "Invoice cancelled" : d.verification === "Verified" ? "Dispatched" : d.verification === "Not Verify" ? "Not verified" : gate ? "Scanning" : approved ? "Ready to dispatch" : rejected ? "Invoice rejected" : "Waiting for the invoice check",
                 vehicle: d.vehicleNo,
                 qty: l.o.qtyCans,
                 monthly: r.monthId ? monthSale : null,
@@ -4285,7 +4275,7 @@ const orderDetails: ScreenModule = {
       if (gst == null) return fieldErr("gst", "GST is required");
       const [d] = await db.select().from(erpOrderDetails).where(eq(erpOrderDetails.orderId, id));
       if (!d) return err("That line is not in order details.", "not_found");
-      if (d.verification === "Verified") return err("The line has been dispatch-verified.", "rule_violation");
+      if (d.verification === "Verified" || d.invoiceCheck === "Approved") return err(`${FINAL_INVOICE}.`, "not_permitted");
       const nos = await orderNosOf([id]);
       const before = invoiceSnapshot(await orderLines({ orderNos: nos }));
       await db.update(erpOrderDetails).set({ gstBp: gst, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(erpOrderDetails.orderId, id));

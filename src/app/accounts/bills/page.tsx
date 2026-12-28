@@ -59,10 +59,11 @@ export default async function Page({
 
   const aging = bucketise(ages, config["bills.agingBuckets"]);
   const user = await requireUser();
-  const [orderNos, apps, canCredit] = await Promise.all([
+  const [orderNos, apps, canCredit, canCorrect] = await Promise.all([
     erpOrderNosFor(ledger.rows.map((r) => r.orderId ?? "")),
     listUserApps(user.id),
     canFor(user, "creditnote.issue"),
+    canFor(user, "invoice.correct"),
   ]);
 
   return (
@@ -82,7 +83,7 @@ export default async function Page({
         disputed: r.disputed,
         erpOrderNo: r.orderId ? (orderNos[r.orderId] ?? null) : null,
       }))}
-      links={{ ledger: true, erp: apps.includes("erp"), credit: canCredit }}
+      links={{ ledger: true, erp: apps.includes("erp"), credit: canCredit, correct: canCorrect }}
       total={ledger.total}
       page={page}
       perPage={perPage}

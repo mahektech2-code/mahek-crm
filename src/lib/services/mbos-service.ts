@@ -76,7 +76,7 @@ import {
    that drifts. */
 import { orderCountsSql, orderDeliveredSql, orderValueSql, PURCHASE_STATUSES } from "../order-status";
 import { nextPullCursorAt } from "../mbos/pull-cursor";
-import { withoutResentLeads } from "./lead-tombstone-rules";
+import { withoutResent, withoutResentLeads } from "./lead-tombstone-rules";
 import { invoicedOrderCountSql } from "./invoiced-orders";
 import { relationshipStageFor } from "../relationship-stage";
 /* §3.4 — a commitment is a day AND a size, in one place. */
@@ -4435,7 +4435,13 @@ export async function buildPull(
   const sentLeads = [...leadChanges, ...missingLeads] as unknown as { id: string }[];
   const leadsById = new Map<string, unknown>();
   for (const r of sentLeads) leadsById.set(r.id, r);
-  const deletionGroups = withoutResentLeads(deletionRows.groups, leadsById.keys());
+  /* The same for a bill an administrator moved to another customer: gone from
+     the phones of the old one, and sent afresh to whoever holds the new. */
+  const deletionGroups = withoutResent(
+    withoutResentLeads(deletionRows.groups, leadsById.keys()),
+    "customer_bills",
+    [...billChanges, ...missingBills].map((b) => (b as { id: string }).id),
+  );
 
   const notificationLastAt =
     freshNotifications.length === NOTIFICATIONS_PER_PULL

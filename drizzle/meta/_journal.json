@@ -3270,6 +3270,13 @@
       "when": 1797403600000,
       "tag": "0474_erp_cash_holders",
       "breakpoints": true
+    },
+    {
+      "idx": 468,
+      "version": "7",
+      "when": 1797404000000,
+      "tag": "0475_invoice_corrections",
+      "breakpoints": true
     }
   ]
 }

@@ -134,6 +134,9 @@ export const ADMIN = {
   expensePolicy: (id?: string) => withTab("/admin/expense-policy", id),
   sheets: (tab?: TabsOf<"sheets">) => withTab("/admin/sheets", tab),
   deletedLeads: "/admin/deleted-leads",
+  /** Correct and cancel sales invoices, their history, and what is left to do in Tally. */
+  invoices: "/admin/invoices",
+  invoice: (ref: string) => `/admin/invoices/edit?ref=${encodeURIComponent(ref)}`,
   integrations: "/admin/integrations",
   connector: "/admin/connector",
   /** TallyPrime on the office PCs: are they answering, every read, and Read now. */
@@ -222,6 +225,7 @@ export const ADMIN_GROUPS: AdminNavGroup[] = [
     items: [
       { href: ADMIN.catalogue(), label: "Catalogue", icon: "box", badge: "catalogue" },
       { href: ADMIN.sheets(), label: "Sheets & imports", icon: "sheet", badge: "sheets" },
+      { href: ADMIN.invoices, label: "Invoices", icon: "wallet", platform: true },
       { href: ADMIN.health, label: "Data health", icon: "pulse", platform: true },
       { href: ADMIN.deletedLeads, label: "Recycle bin", icon: "trash", platform: true },
     ],

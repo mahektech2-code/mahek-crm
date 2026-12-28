@@ -77,7 +77,8 @@ function fullyReturnedSql(o: string): SQL {
       select 1 from erp_orders eo
        where eo.order_no::text = substring(${a}.external_ref from 5)
          and eo.status <> 'Cancel'
-         and eo.qty_cans > coalesce((
+         /* Every can that left, or is billed: a corrected invoice may say fewer than went. */
+         and greatest(eo.qty_cans, coalesce(eo.dispatched_qty_cans, 0)) > coalesce((
            select sum(er.received_qty)
              from erp_customer_returns er
             where er.order_id = eo.id

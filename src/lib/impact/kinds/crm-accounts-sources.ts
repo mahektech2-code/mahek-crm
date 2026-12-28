@@ -48,6 +48,8 @@ export const CRM_ACCOUNTS_SOURCES: Record<string, () => Promise<ImpactSource>> =
   "accounts-receipt-reverse": () => import("./accounts").then((m) => m.receiptReverseImpact),
   /** `cancelCreditNoteAction` — an issued credit note taken back, by the complaint's id. */
   "accounts-creditnote-cancel": () => import("./accounts").then((m) => m.creditNoteCancelImpact),
+  /** `applyInvoiceCorrectionAction` — the id is the correction's own draft. */
+  "invoice-correction": () => import("./invoice-correction").then((m) => m.invoiceCorrectionImpact),
   /** `bankReverseForReturn` — the id is `impactPair(lineId, receiptId)`. */
   "accounts-bank-return": () => import("./accounts").then((m) => m.bankReturnImpact),
   /** `bankUndo` — a bank line's match undone. */

@@ -107,13 +107,13 @@ const LINE_COLS = sql`
   o.id as "orderId", o.order_no as "orderNo", d.transport_id as "transportId",
   coalesce(t.bill_no, o.tally_bill_no) as "billNo",
   c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product, p.id as "productId",
-  (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
-  o.qty_cans as cans,
+  (coalesce(o.dispatched_qty_cans, o.qty_cans) * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
+  coalesce(o.dispatched_qty_cans, o.qty_cans) as cans,
   coalesce(t.payment_type, c.freight_term) as "freightTerm",
   t.vehicle_no as "vehicleNo", d.dispatch_date::text as "dispatchOn",
   (${INVOICE_DATE})::text as "invoiceDate",
   coalesce(t.transporter, o.transporter) as transporter,
-  o.status = 'Cancel' or d.transport_id is null as gone,
+  (o.status = 'Cancel' and coalesce(d.dispatch_status, '') <> 'Dispatched') or d.transport_id is null as gone,
   tk.bill_id as "takenById", tk.bill_no as "takenNo", tk.lr_no as "takenLr"`;
 
 const LINE_FROM = sql`
@@ -244,7 +244,7 @@ export async function recentVehicles(days?: number): Promise<VehicleTrip[]> {
       select upper(regexp_replace(t.vehicle_no, '\\s', '', 'g')) as vkey, t.vehicle_no, d.dispatch_date, o.billing_customer_id as cid,
              coalesce(t.transporter, o.transporter) as transporter,
              lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\\s-]+', '_', 'g')) in ('paid', 'paid_by_customer') as paid,
-             (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
+             (coalesce(o.dispatched_qty_cans, o.qty_cans) * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres,
              (exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live) or ${OLD_PAID} or ${EXTRA_PAID}) as billed
         from erp_order_details d
         join erp_orders o on o.id = d.order_id
@@ -252,7 +252,7 @@ export async function recentVehicles(days?: number): Promise<VehicleTrip[]> {
         join customers c on c.id = o.billing_customer_id
         left join products p on p.id = o.sku_id
         left join finished_goods fg on fg.id = p.finished_good_id
-       where d.dispatch_date >= ${since}::date and coalesce(trim(t.vehicle_no), '') <> '' and o.status <> 'Cancel'
+       where d.dispatch_date >= ${since}::date and coalesce(trim(t.vehicle_no), '') <> '' and (o.status <> 'Cancel' or d.dispatch_status = 'Dispatched') and coalesce(o.dispatched_qty_cans, o.qty_cans) > 0
     )
     select min(vehicle_no) as "vehicleNo", dispatch_date::text as "dispatchOn", mode() within group (order by transporter) as transporter,
            count(*)::int as lines, count(distinct cid)::int as customers,
@@ -327,13 +327,13 @@ export async function waitingBills(days?: number): Promise<WaitingBill[]> {
     with l as (
       select upper(regexp_replace(coalesce(t.vehicle_no, ''), '\s', '', 'g')) as vkey, trim(coalesce(t.vehicle_no, '')) as vehicle_no, d.dispatch_date, t.id as tid, o.id as oid,
              nullif(trim(t.lr_no), '') as lr_no,
-             coalesce(p.name, 'Unknown product') as product, o.qty_cans as cans,
+             coalesce(p.name, 'Unknown product') as product, coalesce(o.dispatched_qty_cans, o.qty_cans) as cans,
              case when coalesce(pk.box_type, '') not in ('', 'Empty Drum') and coalesce(p.cans_per_box, 0) > 1
-                  then ceil(o.qty_cans::numeric / p.cans_per_box) else o.qty_cans end as boxes,
+                  then ceil(coalesce(o.dispatched_qty_cans, o.qty_cans)::numeric / p.cans_per_box) else coalesce(o.dispatched_qty_cans, o.qty_cans) end as boxes,
              nullif(trim(coalesce(t.bill_no, o.tally_bill_no)), '') as bill_no, t.bill_date, c.name as party,
              ${INVOICE_DATE} as invoice_date,
              coalesce(t.transporter, o.transporter) as transporter,
-             (o.qty_cans * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres
+             (coalesce(o.dispatched_qty_cans, o.qty_cans) * coalesce(p.millilitres_per_can, fg.millilitres)::float8 / 1000) as litres
         from erp_order_details d
         join erp_orders o on o.id = d.order_id
         join erp_transports t on t.id = d.transport_id
@@ -341,7 +341,7 @@ export async function waitingBills(days?: number): Promise<WaitingBill[]> {
         left join products p on p.id = o.sku_id
         left join finished_goods fg on fg.id = p.finished_good_id
         left join erp_product_packing pk on pk.product_id = p.id
-       where d.dispatch_date >= ${since}::date and o.status <> 'Cancel'
+       where d.dispatch_date >= ${since}::date and (o.status <> 'Cancel' or d.dispatch_status = 'Dispatched') and coalesce(o.dispatched_qty_cans, o.qty_cans) > 0
          and lower(regexp_replace(coalesce(t.payment_type, c.freight_term, ''), '[\s-]+', '_', 'g')) in ('paid', 'paid_by_customer')
          and not exists (select 1 from erp_freight_bill_lines bl where bl.order_id = o.id and bl.live)
          and not ${OLD_PAID}
@@ -474,7 +474,7 @@ export async function freightBills(opts: { status: "pending" | "paid"; from?: st
       select bl.bill_id as "billId", bl.order_id as "orderId", o.order_no as "orderNo", coalesce(t.bill_no, o.tally_bill_no) as "billNo",
              (${INVOICE_DATE})::text as "invoiceDate",
              c.name as customer, c.id as "customerId", coalesce(p.name, 'Unknown product') as product,
-             o.qty_cans as cans, bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
+             coalesce(o.dispatched_qty_cans, o.qty_cans) as cans, bl.litres::float8 as litres, bl.amount_paise as "amountPaise"
         from erp_freight_bill_lines bl
         join erp_orders o on o.id = bl.order_id
         join customers c on c.id = o.billing_customer_id

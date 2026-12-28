@@ -15,6 +15,9 @@ import { SyncNow } from "./sync-now";
 import { Suppliers } from "./suppliers-view";
 import { act, Cards, href, num, Pill, td, th, type Params } from "./ui";
 import { MoneyInAndOut, WhatLedgersAreFor } from "./money-view";
+import { CorrectionList } from "@/components/bills/invoice-corrections";
+import { correctionList, tallyUpdatesWaiting } from "@/lib/services/invoice-corrections-read";
+import { matchKey } from "@/lib/engines/tally-compare";
 import type { DebtorStatus, SaleStatus } from "@/lib/engines/tally-compare";
 
 export const metadata = { title: "Tally — Accounts — MahekOne" };
@@ -58,8 +61,8 @@ const signedMoney = (p: number) => (p === 0 ? "₹0" : `${p > 0 ? "+" : "−"}${
 
 export default async function TallyPage({ searchParams }: { searchParams: Promise<Params> }) {
   const p = await searchParams;
-  const view = (["debtors", "receipts", "suppliers", "vouchers", "money", "ledgers"] as const).find((v) => v === p.view) ?? "bills";
-  const [current, stuck] = await Promise.all([currentTallyCompany(), tallyBillsNeedingAttention()]);
+  const view = (["debtors", "receipts", "suppliers", "vouchers", "money", "ledgers", "corrections"] as const).find((v) => v === p.view) ?? "bills";
+  const [current, stuck, waiting] = await Promise.all([currentTallyCompany(), tallyBillsNeedingAttention(), tallyUpdatesWaiting()]);
   const now = nowMs();
   const user = await requireUser();
   const [mayRecord, mayConfirm] = await Promise.all([canFor(user, "payment.record"), canFor(user, "payment.confirm")]);
@@ -96,6 +99,7 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
     ["vouchers", "Vouchers"],
     ["money", "Money in and out"],
     ["ledgers", "What ledgers are for"],
+    ["corrections", "Corrected invoices"],
   ];
 
   return (
@@ -130,6 +134,12 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
             ))}
           </ul>
         </div>
+      ) : null}
+
+      {waiting && view !== "corrections" ? (
+        <Banner tone="warn" title={waiting === 1 ? "A corrected invoice is waiting for Tally" : `${waiting} corrected invoices are waiting for Tally`}>
+          MahekOne does not change them in Tally. <Link href="/accounts/tally?view=corrections">See what to change</Link>.
+        </Banner>
       ) : null}
 
       <div className="mb-3.5 flex gap-1 border-b border-line">
@@ -181,6 +191,7 @@ export default async function TallyPage({ searchParams }: { searchParams: Promis
       {view === "suppliers" ? <Suppliers company={company} main={current.company} p={p} may={{ link: mayRecord, settle: mayConfirm }} /> : null}
       {view === "vouchers" ? <Vouchers company={company} p={p} /> : null}
       {view === "money" ? <MoneyInAndOut p={{ ...p, company }} seesBalances={mayConfirm} /> : null}
+      {view === "corrections" ? <Corrections q={(p.q ?? "").trim()} /> : null}
       {view === "ledgers" ? <WhatLedgersAreFor p={{ ...p, company }} canConfirm={mayRecord} /> : null}
     </div>
   );
@@ -192,8 +203,31 @@ async function ToLookAt({ company }: { company: string }) {
   return n ? <span className="ml-1.5 rounded-full bg-brand-soft px-1.5 text-[11px] text-brand-deep tabular-nums">{n.toLocaleString("en-IN")}</span> : null;
 }
 
+/** Every invoice an administrator corrected or cancelled, and what Tally still has to be told. */
+async function Corrections({ q }: { q: string }) {
+  const rows = await correctionList({ q });
+  const todo = rows.filter((r) => r.tallyState === "pending");
+  const rest = rows.filter((r) => r.tallyState !== "pending");
+  return (
+    <div className="grid gap-3.5">
+      <form className="flex items-center gap-2" action="/accounts/tally">
+        <input type="hidden" name="view" value="corrections" />
+        <input name="q" defaultValue={q} placeholder="Invoice number, order number or customer" className="h-8 w-[320px] rounded-[8px] border border-line px-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-brand" />
+      </form>
+      <section className="overflow-hidden rounded-[12px] border border-line bg-surface">
+        <h2 className="border-b border-divider px-4 py-2.5 text-[14px] font-bold text-heading">Update in Tally</h2>
+        {todo.length ? <CorrectionList rows={todo} named /> : <p className="px-4 py-5 text-[13px] text-muted">Nothing to update in Tally.</p>}
+      </section>
+      <section className="overflow-hidden rounded-[12px] border border-line bg-surface">
+        <h2 className="border-b border-divider px-4 py-2.5 text-[14px] font-bold text-heading">History</h2>
+        {rest.length ? <CorrectionList rows={rest} named /> : <p className="px-4 py-5 text-[13px] text-muted">{q ? "Nothing matches." : "Nothing else has been corrected or cancelled."}</p>}
+      </section>
+    </div>
+  );
+}
+
 async function Bills({ company, p }: { company: string; p: Params }) {
-  const { rows, summary, from } = await tallySalesComparison(company);
+  const { rows, summary, from, corrected } = await tallySalesComparison(company);
   const status = SALE_ORDER.includes(p.status as SaleStatus) ? (p.status as SaleStatus) : null;
   const q = (p.q ?? "").trim().toUpperCase();
   const shown = rows.filter(
@@ -266,6 +300,11 @@ async function Bills({ company, p }: { company: string; p: Params }) {
                 <td className={cx(td, num, r.status === "amount" && "font-[650] text-danger")}>{r.status === "amount" ? signedMoney(r.diffPaise) : ""}</td>
                 <td className={td}>
                   <Pill tone={SALE_STATUS[r.status].tone}>{SALE_STATUS[r.status].label}</Pill>
+                  {r.status !== "match" && corrected.has(matchKey(r.number)) ? (
+                    <Link href={"/accounts/tally?view=corrections"} className="mt-1 block text-[11.5px] font-[650] text-brand-deep">
+                      {corrected.get(matchKey(r.number)) === "cancel" ? "Cancelled here. Update Tally" : "Corrected here. Update Tally"}
+                    </Link>
+                  ) : null}
                 </td>
               </tr>
             ))}

@@ -11,6 +11,7 @@ import { billedRequestsBetween, openBillRequests, type BilledRequestRow, type Bi
 import { matchKey } from "@/lib/engines/tally-compare";
 import { tallyStanding, type TallyStanding } from "@/lib/tally/billed-today";
 import { currentTallyCompany } from "./tally-read-service";
+import { deadInvoiceNumbers } from "@/lib/services/cancelled-invoices";
 
 /* ---------------------------------------------------------------------------
  * ACCOUNTS → BILLS TO MAKE IN TALLY. Every bill the factory has asked for,
@@ -97,6 +98,8 @@ async function foundInTally(rows: BillRequestRow[], company: string, typesRaw: s
          and upper(regexp_replace(tally_bill_no, '[[:space:]]', '', 'g')) in ${keys}
     `)) as unknown as { k: string }[];
     for (const u of used) taken.add(u.k);
+    /* Nor is one an administrator cancelled or moved away from: Tally may still hold it until somebody updates it. */
+    for (const n of await deadInvoiceNumbers()) taken.add(invoiceKey(n)!);
   }
   /* The names Tally may call each customer: its own, and every debtor ledger carrying its GSTIN. */
   const ids = [...new Set(rows.map((r) => r.billingId))];

@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { correctionsOf, type CorrectionRow } from "@/lib/services/invoice-corrections-read";
 import { invoiceFileFor, invoiceFilesFor } from "./order-tracking";
 
 /* The order record's Invoice tab: the PDF it opens, every upload, and the check. */
@@ -12,6 +13,9 @@ export type InvoicePanel = {
   file: { id: string; filename: string; contentType: string } | null;
   uploads: { id: string; filename: string; at: string; by: string | null; current: boolean }[];
   check: { state: string; by: string | null; at: string | null; note: string | null } | null;
+  /** The invoice was cancelled: nothing live on the order carries it. */
+  cancelled: boolean;
+  corrections: CorrectionRow[];
 };
 
 type Row = Record<string, unknown>;
@@ -35,9 +39,13 @@ export async function invoicePanel(orderNo: number): Promise<InvoicePanel> {
      order by d.invoice_checked_at desc nulls last
      limit 1
   `)) as unknown as Row[];
+  const corrections = await correctionsOf({ orderNos: [orderNo] });
+  const dead = !c && corrections[0]?.kind === "cancel" ? corrections[0] : null;
   return {
     orderNo,
-    invoiceNo: str(c?.no),
+    cancelled: !!dead,
+    corrections,
+    invoiceNo: str(c?.no) ?? dead?.invoiceNo ?? null,
     invoiceDate: c?.date ? String(c.date).slice(0, 10) : null,
     file: file ? { id: file.id, filename: file.filename, contentType: (await contentTypeOf(file.id)) ?? "application/pdf" } : null,
     uploads: uploads.map((u) => ({ id: String(u.id), filename: String(u.filename), at: iso(u.at)!, by: str(u.by), current: String(u.id) === file?.id })),

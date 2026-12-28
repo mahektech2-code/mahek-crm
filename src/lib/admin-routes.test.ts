@@ -54,6 +54,8 @@ test("every address the console builds has a page behind it", () => {
     ADMIN.person("u_1", "sessions"),
     ADMIN.settings,
     ADMIN.deletedLeads,
+    ADMIN.invoices,
+    ADMIN.invoice("erp:1"),
     ADMIN.integrations,
     ADMIN.handsets,
     ADMIN.jobs,

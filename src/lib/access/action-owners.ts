@@ -105,4 +105,5 @@ export const ACTION_OWNERS: Record<Capability, Partial<Record<AppId, Owner[]>>> 
 
   "config.write": { crm: [e("crm.settings")], sales: [e("sales.prefs")], admin: [e("admin.console")] },
   "access.manage": { admin: [d("admin.console")] },
+  "invoice.correct": { admin: [d("admin.console")] },
 };

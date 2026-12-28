@@ -51,12 +51,13 @@ export default async function Page({
   const page = Math.max(Number(params.page) || 1, 1);
 
   const user = await requireUser();
-  const [ledger, totals, ages, apps, canCredit] = await Promise.all([
+  const [ledger, totals, ages, apps, canCredit, canCorrect] = await Promise.all([
     fieldInvoicesPage({ show, q }, { page, perPage }),
     fieldInvoiceTotals(),
     fieldInvoiceAges(),
     listUserApps(user.id),
     canFor(user, "creditnote.issue"),
+    canFor(user, "invoice.correct"),
   ]);
   /* The Sales Dashboard has no ledger of its own: a row leads to Accounts'
      for whoever holds Accounts, and to the ERP order for whoever holds the
@@ -78,7 +79,7 @@ export default async function Page({
       query={q ?? ""}
       page={page}
       perPage={perPage}
-      links={{ ledger: accounts, erp: apps.includes("erp"), credit: accounts && canCredit }}
+      links={{ ledger: accounts, erp: apps.includes("erp"), credit: accounts && canCredit, correct: canCorrect }}
     />
   );
 }

@@ -113,6 +113,8 @@ export const MERGE_REGISTRY: MergeSpec[] = [
   move("erp_money_txns"),
   move("erp_order_inbox"),
   move("erp_customer_returns"),
+  move("invoice_corrections"),
+  move("invoice_corrections", "customer_id_after"),
   /* ---- the sheets: so a re-read keeps matching the survivor ---- */
   move("sheet_order_rows", "matched_customer_id"),
   move("sheet_taken_order_rows", "matched_customer_id"),

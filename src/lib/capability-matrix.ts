@@ -27,6 +27,8 @@ export const CAPABILITIES = [
   "lead.trash",
   /** Listing the trash and bringing a lead back — the Admin Console's, admin only. */
   "lead.restore",
+  /** Correcting or cancelling a sales invoice at any stage — the administrator only, never Accounts or production. */
+  "invoice.correct",
   "call.log",
   "order.capture",
   "reminder.write",
@@ -315,6 +317,12 @@ const ADMIN_ONLY: ReadonlySet<Capability> = new Set<Capability>([
    * whoever deleted the wrong one of the pair.
    */
   "lead.restore",
+  /*
+   * A corrected invoice rewrites the ledger, the sale and what a customer was
+   * told they owe. The client's rule: only Admin, and Accounts and production
+   * must not have it at any level.
+   */
+  "invoice.correct",
   /*
    * §12 — appointing a distributor, which is the SECOND step of that chain and
    * not the manager's own recommendation.

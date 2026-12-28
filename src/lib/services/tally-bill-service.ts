@@ -9,6 +9,7 @@ import { ask, lastGoodTallyRun, parseHosts, TallyUnreachable } from "@/lib/servi
 import { tallyReach, UNFINISHED_SEND, type OpenSend, type TallyReach } from "@/lib/tally/manual-bill";
 import { billPrefix, buildSalesVoucher, nextBillNumber, parseImportResult, placeOfSupply, type VoucherLineInput } from "@/lib/tally/sales-voucher";
 import { COMPANIES_REQUEST, otherCompanyNames, parseCompanies, parseVouchers, pickCompany, vouchersRequest } from "@/lib/tally/xml";
+import { cancelledInvoiceNumbers } from "@/lib/services/cancelled-invoices";
 
 /* ---------------------------------------------------------------------------
  * CREATING THE BILL IN TALLY (docs/agents/tally.md). Confirm on Accounts →
@@ -226,7 +227,7 @@ export async function createBillInTally(a: TallyBillAsk): Promise<Result<TallyBi
     const prefix = billPrefix(t("tally.billNumberFormat"), a.date);
     const ours = await tx.select({ n: erpOrders.tallyBillNo }).from(erpOrders).where(ilike(erpOrders.tallyBillNo, `${prefix.replace(/[%_]/g, "\\$&")}%`));
     const sent = await tx.select({ n: tallyBillWrites.voucherNumber }).from(tallyBillWrites).where(and(eq(tallyBillWrites.company, company), ne(tallyBillWrites.status, "failed")));
-    const number = nextBillNumber(prefix, [...taken, ...ours.map((r) => r.n), ...sent.map((r) => r.n)]);
+    const number = nextBillNumber(prefix, [...taken, ...ours.map((r) => r.n), ...sent.map((r) => r.n), ...(await cancelledInvoiceNumbers())]);
 
     const voucher = buildSalesVoucher({
       company,

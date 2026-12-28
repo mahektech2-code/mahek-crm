@@ -364,3 +364,9 @@ first, only to say what paid them.
 
 Until 28 December a person ticked each bill and only exact amounts counted, so
 lump and part payments left paid bills outstanding.
+
+## Invoices corrected in MahekOne (December 2026)
+
+An administrator's correction or cancellation is not written to Tally. It waits
+on Accounts › Tally › Corrected invoices until a read agrees; see
+`invoice-corrections.md`.

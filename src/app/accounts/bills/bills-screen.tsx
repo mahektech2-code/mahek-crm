@@ -288,7 +288,7 @@ export function BillsScreen({
                     </Pill>
                   </Cell>
                   <Cell align="right">
-                    <BillRowLinks customerId={r.customerId} erpOrderNo={r.erpOrderNo} links={links} />
+                    <BillRowLinks billId={r.id} customerId={r.customerId} erpOrderNo={r.erpOrderNo} links={links} />
                   </Cell>
                 </Row>
                 {openBillId === r.id ? (

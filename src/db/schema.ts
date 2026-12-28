@@ -14331,6 +14331,12 @@ export const erpOrders = pgTable(
       .references(() => products.id),
     qtyCans: integer("qty_cans").notNull(),
     /**
+     * 0475: what physically LEFT, set the first time an administrator corrects
+     * the billed quantity after dispatch (0 on a line the correction added).
+     * Null: the billed quantity is what left. A correction never moves stock.
+     */
+    dispatchedQtyCans: integer("dispatched_qty_cans"),
+    /**
      * Under Process | Ready | Hold From Office | Cancel.
      *
      * Mahek Plus also had Today, Tomorrow and Delay, which are dates written as
@@ -14383,6 +14389,8 @@ export const erpOrders = pgTable(
     linkedFromOrderNo: integer("linked_from_order_no"),
     /** The Tally invoice's date, recorded beside its number. */
     invoiceDate: date("invoice_date"),
+    /** 0475: the bill date an administrator put on the book. Null: the dispatch date, as always. */
+    bookBillDate: date("book_bill_date"),
     /** Dispatch stickers recorded on the LINE: they go on before billing, when there is no order-details row yet (0286). */
     stickersAt: timestamp("stickers_at", { withTimezone: true }),
     stickersById: text("stickers_by_id").references(() => users.id),
@@ -21841,6 +21849,65 @@ export const tallyEinvoices = pgTable(
   (t) => [primaryKey({ columns: [t.company, t.guid] }), index("tally_einvoices_number_idx").on(t.voucherNumber)],
 );
 export type TallyEinvoice = typeof tallyEinvoices.$inferSelect;
+
+/** One field of an invoice, as it was and as it became — already in words. */
+export type InvoiceFieldChange = { field: string; before: string | null; after: string | null };
+
+/**
+ * 0475: A SALES INVOICE CORRECTED OR CANCELLED by the platform administrator —
+ * the audit trail the client asked for, one row per act: what it said, what it
+ * says, who, when and why. Appended, never edited, except `tallyState`, which a
+ * read of Tally clears. See docs/agents/invoice-corrections.md.
+ */
+export const invoiceCorrections = pgTable(
+  "invoice_corrections",
+  {
+    id: text("id").primaryKey(),
+    /** edit | cancel. */
+    kind: text("kind").$type<"edit" | "cancel">().notNull(),
+    /** How a cancel was done: after_dispatch | bill_again | order_too | sheet. */
+    way: text("way").$type<"after_dispatch" | "bill_again" | "order_too" | "sheet">(),
+    invoiceNo: text("invoice_no").notNull(),
+    /** Null on a cancel. */
+    invoiceNoAfter: text("invoice_no_after"),
+    invoiceDate: date("invoice_date"),
+    invoiceDateAfter: date("invoice_date_after"),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    customerIdAfter: text("customer_id_after").references(() => customers.id, { onDelete: "cascade" }),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    amountAfterPaise: bigint("amount_after_paise", { mode: "number" }).notNull(),
+    orderNos: integer("order_nos").array().notNull().default(sql`'{}'`),
+    /** The bills' external refs or ids — they outlive the bills a cancel removes. */
+    billRefs: text("bill_refs").array().notNull().default(sql`'{}'`),
+    /** The goods had left when it was corrected. */
+    dispatched: boolean("dispatched").notNull().default(false),
+    changes: jsonb("changes").$type<InvoiceFieldChange[]>().notNull().default([]),
+    beforeState: jsonb("before_state").notNull(),
+    afterState: jsonb("after_state"),
+    /** Money taken off the bill and left on the customer's account. */
+    onAccountPaise: bigint("on_account_paise", { mode: "number" }).notNull().default(0),
+    reason: text("reason").notNull(),
+    /** What the administrator says was done under GST: einvoice_cancelled | credit_note. */
+    gstDeclaration: text("gst_declaration").$type<"einvoice_cancelled" | "credit_note">(),
+    gstReference: text("gst_reference"),
+    /** pending until a Tally read agrees | done | not_needed (nothing Tally holds changed) | superseded (a later correction waits instead). */
+    tallyState: text("tally_state").$type<"pending" | "done" | "not_needed" | "superseded">().notNull().default("pending"),
+    tallyClearedAt: timestamp("tally_cleared_at", { withTimezone: true }),
+    byId: text("by_id").references(() => users.id),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("invoice_corrections_at_idx").on(t.at.desc()),
+    index("invoice_corrections_customer_idx").on(t.customerId),
+    index("invoice_corrections_customer_after_idx").on(t.customerIdAfter),
+    index("invoice_corrections_refs_idx").using("gin", t.billRefs),
+    index("invoice_corrections_orders_idx").using("gin", t.orderNos),
+    index("invoice_corrections_tally_idx").on(t.tallyState).where(sql`tally_state = 'pending'`),
+  ],
+);
+export type InvoiceCorrection = typeof invoiceCorrections.$inferSelect;
 
 /**
  * A Tally stock item as Tally last said it — read with the ledgers so a

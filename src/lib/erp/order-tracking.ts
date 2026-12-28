@@ -898,6 +898,17 @@ export async function publicOrderTracking(token: string, now: Date = new Date())
   return viewOf(hit.t, hit.view, token, now);
 }
 
+/** An order link whose every line is cancelled: the page says so, and shows no invoice. Null where it is not that. */
+export async function cancelledOrder(token: string): Promise<{ orderNo: number; sent: boolean } | null> {
+  const hit = await byToken(token);
+  if (!hit) return null;
+  const [r] = (await db.execute(sql`
+    select bool_and(o.status = 'Cancel') as gone, bool_or(d.dispatch_status = 'Dispatched') as sent
+      from erp_orders o left join erp_order_details d on d.order_id = o.id
+     where o.order_no = ${hit.t.orderNo} and o.source = 'erp'`)) as unknown as { gone: boolean | null; sent: boolean | null }[];
+  return r?.gone ? { orderNo: hit.t.orderNo, sent: !!r.sent } : null;
+}
+
 /** What a submission through this link may do right now — null where the link may not rate. Counts no open. */
 export async function ratingTarget(token: string, now: Date = new Date()) {
   const hit = await byToken(token);
