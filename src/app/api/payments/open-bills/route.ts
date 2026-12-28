@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { opensTheBook } from "@/app/api/book-door";
+import { getConfig } from "@/lib/config/store";
 import { onAccountBalance, openBillsFor } from "@/lib/services/receipt-service";
 
 /**
@@ -24,11 +25,17 @@ export async function GET(request: Request) {
   if (!customerId) return NextResponse.json({ bills: [] }, { status: 400 });
 
   try {
-    const [bills, onAccount] = await Promise.all([
+    const [bills, onAccount, config] = await Promise.all([
       openBillsFor(customerId),
       onAccountBalance(customerId),
+      getConfig(),
     ]);
-    return NextResponse.json({ bills, onAccount });
+    return NextResponse.json({
+      bills,
+      onAccount,
+      allowOnAccount: config["payments.allowOnAccountRemainder"],
+      defaultOption: config["payments.defaultAllocation"],
+    });
   } catch {
     return NextResponse.json({ bills: [], onAccount: 0 }, { status: 403 });
   }

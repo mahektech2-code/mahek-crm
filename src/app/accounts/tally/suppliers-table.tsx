@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
 import { Button, Checkbox, cx, Field, Input } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
-import { linkTallySupplier, markSupplierBillsPaid, openSupplier } from "@/lib/actions/tally-suppliers";
-import { longDate, money, shortDate, shortDateWithYear } from "@/lib/format";
+import { linkTallySupplier, matchSupplierToTally, openSupplier } from "@/lib/actions/tally-suppliers";
+import { money, shortDate, shortDateWithYear, signedMoney } from "@/lib/format";
 import type { SupplierRow, SupplierSettlement } from "@/lib/services/tally-suppliers-service";
 import { act, Heads, num, small, td, Two } from "./ui";
 
-const titleOf = (name: string) => `Mark ${name}’${name.endsWith("s") ? "" : "s"} bills paid`;
+const titleOf = (name: string) => `${name}: bills and payments`;
 type May = { link: boolean; settle: boolean };
 type Open = { what: "settle" | "link"; row: SupplierRow } | null;
 
@@ -24,7 +24,7 @@ export function SuppliersTable({ rows, ledgers, may }: { rows: SupplierRow[]; le
   return (
     <>
       <table className="w-full border-collapse">
-        <Heads h={["Supplier", ["Unpaid in MahekOne"], ["Owed in Tally"], ["Likely already paid"], "Last paid in Tally", ""]} />
+        <Heads h={["Supplier", ["Unpaid in MahekOne"], ["Owed in Tally"], ["Difference"], "Last paid in Tally", ""]} />
         <tbody>
           {rows.map((r) => (
             <tr key={r.supplierId} className="hover:bg-canvas">
@@ -33,7 +33,10 @@ export function SuppliersTable({ rows, ledgers, may }: { rows: SupplierRow[]; le
               </td>
               <td className={cx(td, num)}>{money(r.unpaidPaise)}</td>
               <td className={cx(td, num)}>{r.owedPaise === null ? "—" : money(r.owedPaise)}</td>
-              <td className={cx(td, num, "font-[650] text-ink")}>{r.likelyPaidPaise === null ? "—" : money(r.likelyPaidPaise)}</td>
+              <td className={cx(td, num, r.differencePaise ? "font-[650] text-danger" : "text-muted")}>
+                {r.differencePaise === null ? "—" : r.differencePaise ? signedMoney(r.differencePaise) : "None"}
+                {r.waitingPaise ? <div className={cx(small, "font-normal")}>{money(r.waitingPaise)} not in Tally yet</div> : null}
+              </td>
               <td className={td}>{r.lastPaid ? shortDate(r.lastPaid) : <span className="text-muted">{r.party ? "Never" : "Not linked"}</span>}</td>
               <td className={cx(td, "text-right")}>
                 {r.party ? (
@@ -42,7 +45,7 @@ export function SuppliersTable({ rows, ledgers, may }: { rows: SupplierRow[]; le
                       Change link
                     </button>
                     <button type="button" className={act} onClick={() => setOpen({ what: "settle", row: r })}>
-                      Mark bills paid
+                      Bills and payments
                     </button>
                   </>
                 ) : (
@@ -55,7 +58,7 @@ export function SuppliersTable({ rows, ledgers, may }: { rows: SupplierRow[]; le
           ))}
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={6} className={cx(td, "py-6 text-center text-muted")}>No supplier has an unpaid bill here.</td>
+              <td colSpan={6} className={cx(td, "py-6 text-center text-muted")}>Nothing is owed to any supplier.</td>
             </tr>
           ) : null}
         </tbody>
@@ -117,8 +120,8 @@ function Settle({ row, may, close, done }: { row: SupplierRow; may: boolean; clo
   }, [row.supplierId]);
   if (!s || "error" in s)
     return (
-      <Modal open onClose={close} width={720} title={titleOf(row.name)} footer={<Button onClick={close}>Close</Button>}>
-        <p className={s ? "text-sm text-danger" : "text-sm text-muted"}>{s ? s.error : "Finding the payments…"}</p>
+      <Modal open onClose={close} width={860} title={titleOf(row.name)} footer={<Button onClick={close}>Close</Button>}>
+        <p className={s ? "text-sm text-danger" : "text-sm text-muted"}>{s ? s.error : "Opening the bills…"}</p>
       </Modal>
     );
   return <SettleForm d={s.d} may={may} close={close} done={done} />;
@@ -126,74 +129,92 @@ function Settle({ row, may, close, done }: { row: SupplierRow; may: boolean; clo
 
 function SettleForm({ d, may, close, done }: { d: SupplierSettlement; may: boolean; close: () => void; done: () => void }) {
   const { run } = useToast();
-  const paid = d.rows.filter((r) => r.payment);
-  const old = d.rows.filter((r) => r.old);
-  const [off, setOff] = React.useState<ReadonlySet<string>>(new Set());
-  const [closeOld, setCloseOld] = React.useState(false);
+  const [leave, setLeave] = React.useState<ReadonlySet<string>>(() => new Set(d.rows.filter((r) => r.skip).map((r) => r.id)));
+  const [paidToo, setPaidToo] = React.useState(false);
   const [busy, go] = React.useTransition();
-  const ticked = paid.filter((r) => !off.has(r.id));
-  const all = [...ticked, ...(closeOld ? old : [])];
-  const total = all.reduce((a, r) => a + r.amountPaise, 0);
+  const flipped = d.rows.some((r) => leave.has(r.id) !== r.skip);
+  const changing = d.rows.filter((r) => r.next).length;
+  const here = d.rows.reduce((a, r) => a + r.nowLeftPaise, 0);
+  const waiting = d.rows.filter((r) => r.waiting).reduce((a, r) => a + r.nowLeftPaise, 0);
+  const shown = d.rows.filter((r) => paidToo || r.nowLeftPaise > 0 || r.next || r.skip);
   const flip = (id: string) =>
-    setOff((was) => {
+    setLeave((was) => {
       const next = new Set(was);
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  /* The ones Tally paid first: they are what this is for. */
-  const rows = [...paid, ...d.rows.filter((r) => !r.payment)];
+  const why = !may ? "Settling bills is for whoever confirms payments in Accounts." : !changing && !flipped ? "Every bill already agrees with Tally." : undefined;
   return (
     <Modal
       open
       onClose={close}
-      width={720}
+      width={860}
       title={titleOf(d.name)}
       footer={
         <>
           <Button onClick={close}>Close</Button>
-          <Button
-            variant="primary"
-            disabled={!may || busy || !all.length}
-            title={!may ? "Marking bills paid is for whoever confirms payments in Accounts." : !all.length ? "Tick the bills Tally shows as paid." : undefined}
-            onClick={() => go(async () => void ((await run(markSupplierBillsPaid({ supplierId: d.supplierId, ids: ticked.map((r) => r.id), old: closeOld }))).ok && done()))}
-          >
-            {busy ? "Saving…" : `Mark ${all.length} bill${all.length === 1 ? "" : "s"} paid, ${money(total)}`}
+          <Button variant="primary" disabled={busy || !!why} title={why} onClick={() => go(async () => void ((await run(matchSupplierToTally({ supplierId: d.supplierId, leave: [...leave] }))).ok && done()))}>
+            {busy ? "Matching…" : "Match to Tally"}
           </Button>
         </>
       }
     >
-      <p className="mb-3 text-[13px] text-pretty text-muted">Ticked where Tally paid exactly this bill’s amount after its date. Untick anything that is wrong. Bills without a match are left unpaid.</p>
-      <div className="max-h-[52vh] overflow-y-auto">
+      <dl className="mb-3 grid grid-cols-3 gap-3 text-[13px]">
+        <Sum label="Still to pay here" paise={here} />
+        <Sum label="Owed in Tally" paise={d.owedPaise} />
+        <Sum label="Not in Tally yet" paise={waiting} />
+      </dl>
+      <div className="max-h-[52vh] overflow-auto">
         <table className="w-full border-collapse">
-          <Heads h={["", "Bill", "Purchased", ["Amount"], "Payment in Tally"]} />
+          <Heads h={["Bill", "Purchased", ["Amount"], "Payments", ["Still to pay"], "Tally settles it"]} />
           <tbody>
-            {rows.map((r) => {
-              const on = !!r.payment && !off.has(r.id);
-              return (
-                <tr key={r.id} className={on ? "bg-brand-soft" : undefined}>
-                  <td className={cx(td, "w-8")}>
-                    <input type="checkbox" aria-label={`Mark ${r.ref} paid`} disabled={!r.payment} title={r.payment ? undefined : "Tally has no payment for this bill."} checked={on} onChange={() => flip(r.id)} className="h-[15px] w-[15px] accent-brand" />
-                  </td>
-                  <td className={cx(td, "max-w-[200px] overflow-hidden font-mono text-[12px] text-ellipsis text-brand-deep")} title={r.ref}>{r.ref}</td>
-                  <td className={td}>{r.date ? shortDateWithYear(r.date, d.booksFrom ?? r.date) : "—"}</td>
-                  <td className={cx(td, num, "font-[650] text-ink")}>{money(r.amountPaise)}</td>
-                  <td className={cx(td, !r.payment && "text-muted")}>
-                    {r.payment ? `${money(r.payment.amountPaise)} on ${shortDate(r.payment.date)}` : r.old ? "Before Tally’s books began" : r.earlier ? `Same amount paid ${shortDate(r.earlier)}, before this bill` : "No payment of this amount"}
-                  </td>
-                </tr>
-              );
-            })}
+            {shown.map((r) => (
+              <tr key={r.id} className={cx("align-top", r.next && !leave.has(r.id) && "bg-brand-soft")}>
+                <td className={cx(td, "max-w-[180px] overflow-hidden font-mono text-[12px] text-ellipsis text-brand-deep")} title={r.ref}>{r.ref}</td>
+                <td className={td}>{r.date ? shortDateWithYear(r.date, d.booksFrom ?? r.date) : "—"}</td>
+                <td className={cx(td, num, "font-[650] text-ink")}>{money(r.amountPaise)}</td>
+                <td className={cx(td, "whitespace-normal")}>
+                  {r.payments.map((p, i) => (
+                    <div key={i} title={[p.reference, p.by].filter(Boolean).join(" · ") || undefined}>
+                      {money(p.amountPaise)} on {shortDateWithYear(p.date, d.booksFrom ?? p.date)} <span className="text-muted">{p.source === "tally" ? "from Tally" : (p.by ?? "recorded here")}</span>
+                    </div>
+                  ))}
+                  {r.next && !leave.has(r.id) ? (
+                    <div className="font-medium text-brand-deep">
+                      {r.next.length ? `Will be ${r.next.map((n) => `${money(n.amountPaise)} on ${shortDateWithYear(n.date, d.booksFrom ?? n.date)}`).join(", ")}` : "Tally’s payment will come off"}
+                    </div>
+                  ) : !r.payments.length ? (
+                    <span className="text-muted">{r.waiting ? "Not in Tally yet" : "None"}</span>
+                  ) : null}
+                </td>
+                <td className={cx(td, num, r.nowLeftPaise ? "font-[650] text-ink" : "text-muted")}>{r.nowLeftPaise ? money(r.nowLeftPaise) : "Paid"}</td>
+                <td className={cx(td, "text-center")}>
+                  <input type="checkbox" aria-label={`Let Tally settle ${r.ref}`} disabled={!may} checked={!leave.has(r.id)} onChange={() => flip(r.id)} className="h-[15px] w-[15px] accent-brand" />
+                </td>
+              </tr>
+            ))}
+            {shown.length === 0 ? (
+              <tr>
+                <td colSpan={6} className={cx(td, "py-6 text-center text-muted")}>{d.rows.length ? "Every bill is paid." : "MahekOne has no purchase bill from this supplier."}</td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </div>
-      {old.length && d.booksFrom ? (
+      {d.rows.length > shown.length || paidToo ? (
         <div className="mt-3">
-          <Checkbox label={`Also close bills from before ${longDate(d.booksFrom)} that Tally’s opening balance does not include`} checked={closeOld} onChange={(e) => setCloseOld(e.target.checked)} />
-          <div className={cx(small, "mt-0.5 ml-6")}>
-            {old.length.toLocaleString("en-IN")} bill{old.length === 1 ? "" : "s"}, {money(old.reduce((a, r) => a + r.amountPaise, 0))}
-          </div>
+          <Checkbox label="Show paid bills too" checked={paidToo} onChange={(e) => setPaidToo(e.target.checked)} />
         </div>
       ) : null}
     </Modal>
+  );
+}
+
+function Sum({ label, paise }: { label: string; paise: number }) {
+  return (
+    <div>
+      <dt className={small}>{label}</dt>
+      <dd className="m-0 text-[17px] font-semibold text-ink tabular-nums">{money(paise)}</dd>
+    </div>
   );
 }

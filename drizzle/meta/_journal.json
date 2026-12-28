@@ -3240,7 +3240,14 @@
       "idx": 463,
       "version": "7",
       "when": 1797403000000,
-      "tag": "0470_tour_trip_times",
+      "tag": "0470_vendor_payout_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 464,
+      "version": "7",
+      "when": 1797403100000,
+      "tag": "0471_tour_trip_times",
       "breakpoints": true
     }
   ]

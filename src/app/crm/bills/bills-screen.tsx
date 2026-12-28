@@ -25,10 +25,12 @@ import { useToast } from "@/components/ui/toast";
 import { yearLabel } from "@/lib/year-period";
 import { YearFilter } from "@/components/ui/year-filter";
 import { BillDetailPanel } from "@/components/bills/bill-detail-panel";
+import { AllocationPicker, pickRequest, previewPick, startingPick, useOpenBills, type AllocationPick } from "@/components/payments/allocation-picker";
+import type { PaymentWhere } from "@/lib/services/payment-service";
 import { recordPayment } from "@/lib/actions/crm";
 import { EditPaymentDialog } from "@/app/accounts/edit-payment-dialog";
 import type { ReportedReceipt } from "@/lib/services/payment-service";
-import { ageLabel, money, rupeesFromPaise, shortDate, today } from "@/lib/format";
+import { ageLabel, money, parseRupees, rupeesFromPaise, shortDate, today } from "@/lib/format";
 import { PaymentModeFields } from "@/components/crm/payment-mode-fields";
 
 /* ---------------------------------------------------------------------------
@@ -600,11 +602,12 @@ export function BillsScreen({
         today={businessDay}
         bill={paying}
         onClose={() => setPaying(null)}
-        onSubmit={async (amount, mode, reference, receivedOn, instrumentDate) => {
+        onSubmit={async (amount, mode, reference, receivedOn, instrumentDate, where) => {
           if (!paying) return;
           const result = await run(
             recordPayment({
               billId: paying.id,
+              where,
               amount,
               mode,
               reference,
@@ -647,6 +650,7 @@ type BillPaymentProps = {
     receivedOn: string,
     /** The date on the cheque, where the mode carries one. */
     instrumentDate: string,
+    where: PaymentWhere,
   ) => Promise<void>;
 };
 
@@ -666,6 +670,12 @@ function BillPaymentModalBody({ bill, onClose, onSubmit, modes, datedModes, toda
   const [instrumentDate, setInstrumentDate] = React.useState("");
   const [receivedOn, setReceivedOn] = React.useState(today());
   const [busy, setBusy] = React.useState(false);
+  const open = useOpenBills(bill?.customerId ?? null);
+  /** Null: nobody has chosen, so the bill this was opened from. */
+  const [chosen, setChosen] = React.useState<AllocationPick | null>(null);
+  const paise = parseRupees(amount) ?? 0;
+  const pick = chosen ?? { ...startingPick("settle"), selected: bill ? [bill.id] : [] };
+  const wrong = !open ? "Reading their open bills…" : previewPick(open.bills, paise, pick, open.allowOnAccount).errors[0];
 
   return (
     <Modal
@@ -679,11 +689,12 @@ function BillPaymentModalBody({ bill, onClose, onSubmit, modes, datedModes, toda
           </Button>
           <Button
             variant="primary"
-            disabled={busy}
+            disabled={busy || !paise || !!wrong}
+            title={!paise ? "Enter the amount received" : wrong}
             onClick={async () => {
               setBusy(true);
               try {
-                await onSubmit(amount, mode, reference, receivedOn, instrumentDate);
+                await onSubmit(amount, mode, reference, receivedOn, instrumentDate, pickRequest(pick));
               } finally {
                 setBusy(false);
               }
@@ -701,7 +712,6 @@ function BillPaymentModalBody({ bill, onClose, onSubmit, modes, datedModes, toda
       <div className="grid grid-cols-2 gap-3">
         <Field
           label="Amount received"
-          hint={bill ? `Up to ${money(bill.balance)}` : undefined}
         >
           <MoneyInput value={amount} onChange={(e) => setAmount(e.target.value)} />
         </Field>
@@ -724,6 +734,12 @@ function BillPaymentModalBody({ bill, onClose, onSubmit, modes, datedModes, toda
           onInstrumentDate={setInstrumentDate}
         />
       </div>
+      <div className="mt-4 mb-1.5 text-[12px] font-medium text-muted">Against which bills</div>
+      {open ? (
+        <AllocationPicker bills={open.bills} amount={paise} value={pick} onChange={setChosen} allowOnAccount={open.allowOnAccount} />
+      ) : (
+        <p className="m-0 text-[13px] text-muted">Reading their open bills…</p>
+      )}
     </Modal>
   );
 }

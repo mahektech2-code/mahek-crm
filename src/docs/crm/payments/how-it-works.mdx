@@ -101,7 +101,7 @@ A collections call can produce a promise and its reminder, a payment spread over
 | Outcome | Requires | Writes |
 |---|---|---|
 | Payment promised | Amount, date (today or later) | Attempt with the promise; reminder (payment promise) for the next working day after the date |
-| Already paid | Amount | A **reported** receipt, allocated across the oldest open bills; proof photographs bound afterwards |
+| Already paid | Amount | A **reported** receipt, allocated where the caller chose (on account when nothing is chosen); proof photographs bound afterwards |
 | Call back later | Date | Callback reminder |
 | Dispute raised | — | Billing complaint at the default priority and deadline; oldest open bill marked disputed |
 | Refused to commit | — | Floor raised one stage |
@@ -188,7 +188,6 @@ A payment a day or two past its term is ordinary business. Counting those flagge
 The figure adds up every payment line dated this month in your book — including money only reported on a call, money on hold, and money accounts rejected. Every other money figure is confirmed-only. Its "of … due" companion and the *Outstanding* card also include bills that are not stated as owed.
 </Callout>
 
-- **The "Already paid" outcome's own description is out of date.** It says the amount "is applied to the oldest bills first, and the outstanding figure updates everywhere". The amount is allocated, but recorded as reported: outstanding does not move until accounts confirm.
 - **The slow-payer count is of payment lines, not bills.** A bill paid late in two instalments counts as two late payments; the lookback is 30 days per month rather than calendar months.
 - **Raising the floor needs a call, and stage 1 refuses calls.** A stage 1 customer who refuses or cannot be reached cannot have their floor raised from the panel.
 - **The collections audit row records no hat.** It is written without the role and app that allowed it.

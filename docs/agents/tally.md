@@ -335,11 +335,32 @@ exactly 100 times Tally's; the dialog offers what was typed with its point back.
 belong to MELODY MARKETING, MMI/ to MAHEK. Comparing a customer's whole
 outstanding with one company's ledger made both look wrong.
 
-## Supplier payments (24 December 2026)
+## Supplier payments (24 December 2026, reworked 28 December)
 
-Bills Cash flow still shows unpaid, beside what Tally says we owe
-(`engines/tally-suppliers.ts`). A supplier is linked by two or more purchase
-bills with the same number AND amount, or by hand (`tally_supplier_links`). A
-bill is ticked only when Tally paid exactly its amount after its date. Bills
-from before Tally's books began are closed only by their own tick box. Marking
-paid goes through the ordinary vendor payout and is audited.
+What is still to pay on purchase bills comes to what Tally says we owe that
+supplier. Every read of Tally ends in `settleAllSuppliers`
+(`tally.settleSuppliers`, on by default); a person does one supplier with
+Match to Tally on Accounts → Tally → Supplier payments. The rules are
+`engines/tally-suppliers.ts`, in this order: a bill from before Tally's books
+that it did not open owing is paid; a payment of exactly a bill's amount, on
+or after its date, paid that bill; of the rest the NEWEST are what is owed,
+the last in part. Payments left over are laid on the settled bills oldest
+first, only to say what paid them.
+
+- **Payments are rows** (`vendor_payout_payments`); the paid columns on
+  `vendor_payouts` are their cache, rebuilt by `restatePayout`. Nothing else
+  writes them. An open payout with a paid amount is part paid. A row is voided,
+  never deleted.
+- **`tally` rows are derived**, for the company they came from: worked out
+  again each read and replaced only when the answer changed. A person's rows,
+  and last year's company's, are never touched. A payment recorded here and
+  also in Tally (same money within a week) counts once.
+- **Left alone:** a bill bought since Tally's last purchase bill from them (not
+  typed there yet), and one a person kept back (`tally_skip`, also set when
+  Tally's payment is undone on Cash flow).
+- A supplier is linked by two or more purchase bills with the same number AND
+  amount, by one GSTIN, or by hand (`tally_supplier_links`). An unlinked one is
+  never settled. Any difference left is said on the screen, not forced away.
+
+Until 28 December a person ticked each bill and only exact amounts counted, so
+lump and part payments left paid bills outstanding.

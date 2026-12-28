@@ -828,6 +828,16 @@ export const SETTINGS = [
     max: 30,
   },
   {
+    key: "payments.defaultAllocation",
+    type: "text",
+    category: "payments",
+    label: "Where a payment goes when nobody chooses",
+    description:
+      "The option a new payment starts on in Accounts, and what the server does when a payment arrives with none chosen. On account holds the money against no bill until somebody points it at one; oldest and newest settle open bills from that end. The person entering it can always choose differently, and money already recorded is not moved.",
+    default: "on-account",
+    options: ["on-account", "oldest", "newest"],
+  },
+  {
     key: "payments.allowOnAccountRemainder",
     type: "boolean",
     category: "payments",
@@ -1246,6 +1256,15 @@ export const SETTINGS = [
     label: "Read Tally",
     description:
       "Every half hour MahekOne reads the ledgers, vouchers and stock items from TallyPrime on the office PCs, over Tailscale. Reading writes nothing to Tally (only Confirm creates the bill in Tally does, and only when it is on). Off, the sync does nothing and says so.",
+    default: true,
+  },
+  {
+    key: "tally.settleSuppliers",
+    type: "boolean",
+    category: "payments",
+    label: "Settle supplier bills from Tally",
+    description:
+      "After each read, every purchase bill of a supplier linked to Tally is marked paid, or part paid, so that what is still to pay comes to Tally's balance for that supplier. Payments a person recorded are never changed. Off, bills change only when somebody presses Match to Tally.",
     default: true,
   },
   {
@@ -9241,6 +9260,7 @@ export type Config = {
 
   "payments.reportedQuietDays": number;
   "payments.paidCoolingDays": number;
+  "payments.defaultAllocation": "on-account" | "oldest" | "newest";
   "payments.allowOnAccountRemainder": boolean;
   "people.amChangeReasons": string[];
   "people.companyName": string;
@@ -9284,6 +9304,7 @@ export type Config = {
   "bankStatements.model": string;
   "bankStatements.pdfRetentionDays": number;
   "bankStatements.maxPdfMb": number;
+  "tally.settleSuppliers": boolean;
   "tally.enabled": boolean;
   "tally.hosts": string;
   "tally.readFrom": string;

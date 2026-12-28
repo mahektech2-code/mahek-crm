@@ -21,11 +21,11 @@ import { assignedUserId, resolveScope, assertCustomerInScope } from "../access-c
 import { getConfig } from "../config/store";
 import { bindAttachments } from "./attachment-service";
 import { isAttemptAllowed } from "../engines/escalation";
-import { allocate, type AllocationLine } from "../engines/allocation";
+import { allocate, optionRequest, type AllocationLine } from "../engines/allocation";
 import { addDays, onOrAfterWorkingDay } from "../business-date";
 import { recomputeFollowUpState, today } from "../recompute";
 import { err, ok, type Result } from "../result";
-import { getFollowUpDetail, getPaymentFollowUpPlan } from "./payment-service";
+import { getFollowUpDetail, getPaymentFollowUpPlan, whereSchema } from "./payment-service";
 import { nextStepForCustomer } from "./queue-service";
 import { closeRemindersOnEvidence } from "./worklist-services";
 import type { NextStep } from "../engines/next-step";
@@ -131,7 +131,7 @@ export const PAY_OUTCOMES: PayOutcomeDefinition[] = [
       "Check with accounts",
     ],
     consequence:
-      "The amount is applied to the oldest bills first, and the outstanding figure updates everywhere.",
+      "Accounts are asked to confirm it. Nothing leaves outstanding until they do.",
   },
   {
     key: "callback",
@@ -210,6 +210,8 @@ export const logFollowUpSchema = z.object({
   ]),
   /** Whole rupees from the form; stored as paise. */
   amount: z.coerce.number().positive().optional(),
+  /** `paid`: where the money goes. Nothing said: `payments.defaultAllocation`. */
+  where: whereSchema.optional(),
   date: z.string().optional(),
   notes: z.string().max(4000).optional(),
   chips: z.array(z.string()).default([]),
@@ -383,7 +385,9 @@ export async function logPaymentFollowUp(
         paid: b.paid,
       })),
       {
-        mode: "auto",
+        ...(input.where
+          ? { mode: input.where.allocation, order: input.where.order, selectedBillIds: input.where.selectedBillIds, custom: input.where.custom }
+          : optionRequest(config["payments.defaultAllocation"])),
         amount: amountPaise,
         allowOnAccount: config["payments.allowOnAccountRemainder"],
       },
