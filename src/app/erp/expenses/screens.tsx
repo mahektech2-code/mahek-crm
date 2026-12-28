@@ -4,11 +4,11 @@ import { Card, cx, Td, Th, Tr } from "@/components/ui/primitives";
 import { CardGrid } from "@/components/ui/card-grid";
 import { fd, fdLong, inr, nf } from "@/lib/erp/ui";
 import { erpLink } from "@/lib/erp/registry";
-import { MONEY_KIND_LABEL } from "@/lib/erp/engines/money";
+import { MONEY_KIND_LABEL, NO_HOLDER, sourceLabelOf } from "@/lib/erp/engines/money";
 import { advanceEditLock, type AdvanceRow, type TxnRow } from "@/lib/erp/money";
 import type { bankView, statementView, TxnDetail } from "@/lib/erp/money-views";
 import { CancelTxn, Drawer, EditAdvance, FilterBar, ImportStatement, MatchButton, MatchLink, MoreTabs, OpenRow, ReviewButtons, SettleBox, SplitLink, type FilterDef } from "./money-client";
-import { AccountMark, labelClass, Note, Pill, SumStrip, Timeline, type KitAccount } from "./money-ui";
+import { AccountMark, labelClass, Note, Pill, SumStrip, Timeline, type KitAccount, type MoneyKit } from "./money-ui";
 
 /* ---------------------------------------------------------------------------
  * PETTY CASH'S PAGES, drawn as docs/erp/money-flow draws them: the four
@@ -67,7 +67,7 @@ export function SegSwitch({ tabs }: { tabs: Tab[] }) {
   );
 }
 
-const QUICK_ICON: Record<string, string> = { Expense: "rupee", "Petty cash spend": "wallet", "Money received": "doc", "Move money": "swap", Advance: "person" };
+const QUICK_ICON: Record<string, string> = { Expense: "rupee", "Petty cash spend": "wallet", "Money received": "doc", "Move money": "swap", "Cash to a person": "person", Advance: "person" };
 
 /** Home's add buttons: every kind of entry, one tap each. */
 export function QuickAdd({ items }: { items: { l: string; sub: string; href: string }[] }) {
@@ -278,7 +278,7 @@ export function TxnTable({
         : kind === "review"
           ? [t.label, t.date, t.category ?? "", t.payee ?? "", paidFromText(t), rupees(t), t.by ?? "", reviewText(t)]
           : kind === "cancelled"
-            ? [t.label, t.date, MONEY_KIND_LABEL[t.kind], t.payee ?? t.customer ?? t.payer ?? t.advanceEmployee ?? "", rupees(t), t.cancelReason ?? ""]
+            ? [t.label, t.date, MONEY_KIND_LABEL[t.kind], t.payee ?? t.customer ?? t.payer ?? t.advanceEmployee ?? t.toHolder ?? "", rupees(t), t.cancelReason ?? ""]
             : kind === "expenses"
               ? [
                   t.label,
@@ -406,7 +406,7 @@ export function TxnTable({
                 ) : kind === "cancelled" ? (
                   <>
                     <Td>{MONEY_KIND_LABEL[t.kind]}</Td>
-                    <Td className="font-semibold text-ink">{t.payee ?? t.customer ?? t.payer ?? t.advanceEmployee ?? "—"}</Td>
+                    <Td className="font-semibold text-ink">{t.payee ?? t.customer ?? t.payer ?? t.advanceEmployee ?? t.toHolder ?? "—"}</Td>
                     <Td align="right" className="font-bold text-muted line-through">
                       {inr(t.amountPaise)}
                     </Td>
@@ -444,7 +444,7 @@ export function TxnTable({
 export function TxnDrawerView({ d, accounts, approver, canWrite }: { d: TxnDetail; accounts: KitAccount[]; approver: boolean; canWrite: boolean }) {
   const t = d.t;
   const title = t.kind === "receipt" ? (t.toKind === "bank" ? "Bank receipt" : "Cash receipt") : t.kind === "expense" ? (t.petty || t.advanceId ? "Petty cash expense" : "Expense") : MONEY_KIND_LABEL[t.kind];
-  const party = t.kind === "receipt" ? (t.customer ?? t.payer) : t.kind === "transfer" ? `${t.from} → ${t.to}` : (t.payee ?? t.advanceEmployee);
+  const party = t.kind === "receipt" ? (t.customer ?? t.payer) : t.kind === "transfer" ? `${t.from} → ${t.to}` : t.kind === "handover" ? `${t.fromHolder ?? NO_HOLDER} → ${t.toHolder ?? "?"}` : (t.payee ?? t.advanceEmployee);
   const cashReceipt = t.kind === "receipt" && t.toKind !== "bank";
   const used = d.uses.filter((u) => u.status === "active").reduce((s, u) => s + u.amountPaise, 0);
   const first = d.history[0];
@@ -474,6 +474,24 @@ export function TxnDrawerView({ d, accounts, approver, canWrite }: { d: TxnDetai
             <div>
               <div className="text-sm text-muted">{t.kind === "receipt" ? `${short(t.to)} balance after` : `${short(t.from ?? t.to)} balance after`}</div>
               <div className="font-semibold text-ink tabular-nums">{inr(d.balanceAfter)}</div>
+            </div>
+          ) : null}
+          {t.fromKind && t.fromKind !== "bank" ? (
+            <div>
+              <div className="text-sm text-muted">Cash left the hands of</div>
+              <div className="font-semibold text-ink">{t.fromHolder ?? NO_HOLDER}</div>
+            </div>
+          ) : null}
+          {t.toKind && t.toKind !== "bank" ? (
+            <div>
+              <div className="text-sm text-muted">Cash went to</div>
+              <div className="font-semibold text-ink">{t.toHolder ?? NO_HOLDER}</div>
+            </div>
+          ) : null}
+          {(t.fromKind && t.fromKind !== "bank") || (t.toKind && t.toKind !== "bank") ? (
+            <div>
+              <div className="text-sm text-muted">Which cash</div>
+              <div className="font-semibold text-ink">{sourceLabelOf(t.cashSource)}</div>
             </div>
           ) : null}
           {t.kind === "receipt" ? (
@@ -560,7 +578,7 @@ export function TxnDrawerView({ d, accounts, approver, canWrite }: { d: TxnDetai
             />
           </div>
         ) : null}
-        {cashReceipt ? <Note tone="info">Cash isn&apos;t kept separately per customer — the ledger tracks one cash balance. Links show what this receipt paid for, where somebody linked it.</Note> : null}
+        {cashReceipt ? <Note tone="info">Cash isn&apos;t kept separately per customer — it is one customer collection, held by whoever has it. Links show what this receipt paid for, where somebody linked it.</Note> : null}
 
         <div className="border-t border-divider pt-4 text-sm leading-6 text-muted">
           History:{" "}
@@ -654,7 +672,7 @@ export function AdvancePage({
   me,
   approver,
   canWrite,
-  accounts,
+  kit,
   billsHref,
   backHref,
 }: {
@@ -664,12 +682,13 @@ export function AdvancePage({
   history: { at: string; who: string | null; action: string }[];
   approver: boolean;
   canWrite: boolean;
-  accounts: KitAccount[];
+  kit: Pick<MoneyKit, "accounts" | "pots" | "employees" | "meId">;
   billsHref: string;
   backHref: string;
 }) {
   const s = advanceTone(a);
   const p = a.position;
+  const accounts = kit.accounts;
   const allBills = a.bills.filter((b) => b.status === "active").reduce((x, b) => x + b.amountPaise, 0);
   const diff = p.given - allBills;
   const first = a.employee.split(" ")[0];
@@ -780,6 +799,8 @@ export function AdvancePage({
             <div className="mb-1.5 text-sm font-semibold text-body">{diff < 0 ? "Pay it back from" : "Return it into"}</div>
             <SettleBox
               advanceId={a.id}
+              move={p.settleAmount > 0 ? "in" : p.settleAmount < 0 ? "out" : null}
+              kit={{ accounts, pots: kit.pots, employees: kit.employees, meId: kit.meId }}
               accounts={cashAccounts.length ? cashAccounts : accounts.map((x) => x.name)}
               defaultAccount={a.issueTxn?.from && cashAccounts.includes(a.issueTxn.from) ? a.issueTxn.from : (cashAccounts[0] ?? "")}
               verb={verb}

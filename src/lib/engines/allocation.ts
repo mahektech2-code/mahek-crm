@@ -6,10 +6,11 @@ import { money } from "../format";
  *
  * One arrival of money, several bills it might settle. This decides which.
  *
- * Three ways of asking the same question, because accounts ask it three ways:
- * "put it against the oldest" (auto), "these two are settled" (settle), and
- * "₹40,000 of it is for bill 118" (custom). All three come back as the same
- * list of lines, so the caller writes one kind of row whichever was used.
+ * Four ways of asking the same question, because accounts ask it four ways:
+ * "put it against the oldest" or newest (auto), "these two are settled"
+ * (settle), "₹40,000 of it is for bill 118" (custom), and "against nothing
+ * yet" (on-account). All of them come back as the same list of lines, so the
+ * caller writes one kind of row whichever was used.
  *
  * Money left over is not an error. A round-figure transfer against an awkward
  * balance, or money sent before the bill exists, both leave a remainder, and
@@ -31,7 +32,8 @@ export type AllocatableBill = {
   paid: number;
 };
 
-export type AllocationMode = "auto" | "settle" | "custom";
+export const ALLOCATION_MODES = ["auto", "settle", "custom", "on-account"] as const;
+export type AllocationMode = (typeof ALLOCATION_MODES)[number];
 
 /**
  * Which end of the book an automatic spread starts from.
@@ -43,6 +45,31 @@ export type AllocationMode = "auto" | "settle" | "custom";
  * leave the one they were talking about standing.
  */
 export type AllocationOrder = "oldest" | "newest";
+
+/**
+ * THE FIVE OPTIONS, named once. Every screen that takes a customer's payment
+ * draws this list, so no two of them offer a different set or different words.
+ */
+export const ALLOCATION_OPTIONS = [
+  { key: "oldest", label: "Oldest bill first", hint: "Settles the oldest open bills first" },
+  { key: "newest", label: "Newest bill first", hint: "Settles the newest open bills first" },
+  { key: "settle", label: "Settle particular bills", hint: "Tick what this payment clears" },
+  { key: "custom", label: "Split it myself", hint: "Type how much goes against each" },
+  { key: "on-account", label: "On account", hint: "Not against any bill" },
+] as const satisfies readonly { key: string; label: string; hint: string }[];
+export type AllocationOption = (typeof ALLOCATION_OPTIONS)[number]["key"];
+
+export const ALLOCATION_KEYS = ["oldest", "newest", "settle", "custom", "on-account"] as const satisfies readonly AllocationOption[];
+
+/** What an option asks the engine for. */
+export function optionRequest(option: AllocationOption): { mode: AllocationMode; order: AllocationOrder } {
+  if (option === "oldest" || option === "newest") return { mode: "auto", order: option };
+  return { mode: option, order: "oldest" };
+}
+
+export function optionOf(mode: AllocationMode, order?: AllocationOrder): AllocationOption {
+  return mode === "auto" ? (order ?? "oldest") : mode;
+}
 
 export type AllocationRequest = {
   mode: AllocationMode;
@@ -126,11 +153,13 @@ export function allocate(
     }
     const live = picked.filter((b): b is AllocatableBill => Boolean(b));
     const needed = live.reduce((sum, b) => sum + billBalance(b), 0);
-    if (live.length && amount < needed) {
+    /* ONE bill ticked is part-paid: there is only one place the money can go.
+       Two or more and short is a question — which of them is left owing? */
+    if (live.length > 1 && amount < needed) {
       // Not a rounding slip — the person ticked bills worth more than the money
       // that arrived, so say what settling them would take.
       errors.push(
-        `Settling those bills takes ${rupees(needed)}, which is more than the ${rupees(amount)} received. Use a custom split instead.`,
+        `Settling those bills takes ${rupees(needed)}, which is more than the ${rupees(amount)} received. Split it yourself instead.`,
       );
     }
     let left = amount;
@@ -176,7 +205,9 @@ export function allocate(
   if (onAccount > 0) {
     if (request.allowOnAccount === false) {
       errors.push(
-        `${rupees(onAccount)} is not against any bill. Split the whole amount, or allow money on account.`,
+        request.mode === "on-account"
+          ? "Money on account is switched off in Settings. Choose the bills this payment is for."
+          : `${rupees(onAccount)} is not against any bill. Split the whole amount, or allow money on account.`,
       );
     } else {
       lines.push({ billId: null, billNo: null, amount: onAccount });

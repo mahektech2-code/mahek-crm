@@ -46,6 +46,7 @@ async function floatFor(emp: typeof employees.$inferSelect, no: number, status: 
 
 before(async () => {
   await db.execute(sql`truncate users, employees, hrms_exits, hrms_user_powers, erp_advances, erp_money_txns, audit_log restart identity cascade`);
+  await db.execute(sql`insert into erp_money_accounts (id, name, kind, sort) values ('macc_cash', 'Cash in Hand', 'cash', 3) on conflict do nothing`);
   const base = { rowNumber: 0, officeName: "Ambernath", status: "active", raw: {}, rowHash: "x", sheetStatus: "present", source: "hrms", netSalaryPaise: 2000000, dateOfJoining: "2024-01-01" } as const;
   [leaver] = await db.insert(employees).values({ ...base, id: id("emp"), employeeCode: "CASH-1", name: "Cash Leaver" }).returning();
   [other] = await db.insert(employees).values({ ...base, id: id("emp"), employeeCode: "CASH-2", name: "Cash Other" }).returning();
@@ -105,5 +106,18 @@ describe("leaving with company cash", () => {
     await db.update(erpAdvances).set({ status: "settled" }).where(eq(erpAdvances.id, advanceId));
     const after = await exitDesk(await as(hr), { open: exit.id });
     assert.equal(after.open?.checklist.find((c) => c.key === "erpCash")?.state, "done");
+  });
+});
+
+describe("cash in their own name", () => {
+  test("a leaver still holding cash on Petty Cash is not settled until it is handed over", async () => {
+    const [u] = await db.insert(users).values({ id: id("usr"), name: "Cash Leaver", email: "cash.leaver@cash.test", phone: testPhone(), passwordHash: "x", role: "associate", initials: "CL", employeeId: leaver.id }).returning();
+    const row = { txnDate: "2026-12-01", amountPaise: 70000, mode: "Cash", cashSource: "collection" } as const;
+    await db.insert(erpMoneyTxns).values({ ...row, id: id("etx"), txnNo: 950, kind: "receipt", toAccountId: "macc_cash", toHolderId: u.id });
+    const held = (await cashHeldBy([leaver.id])).get(leaver.id) ?? [];
+    assert.deepEqual(held.map((h) => [h.kind, h.paise]), [["hand", 70000]]);
+    assert.ok(settleBlockers({ clearance: {}, lines: null, assetsOut: 0, cashOpen: held }).some((b) => /₹700\.00 of company cash is still in their name/.test(b)));
+    await db.insert(erpMoneyTxns).values({ ...row, id: id("etx"), txnNo: 951, kind: "handover", fromAccountId: "macc_cash", toAccountId: "macc_cash", fromHolderId: u.id, toHolderId: hr.id });
+    assert.equal((await cashHeldBy([leaver.id])).get(leaver.id), undefined);
   });
 });

@@ -1,4 +1,5 @@
 import "server-only";
+import { graceKey, liveGrace } from "./attendance-grace";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -253,6 +254,9 @@ export async function workdayState(ctx: HrmsSelf): Promise<WorkdayState> {
     ? (await db.select({ id: hrmsWorkdayClaims.id }).from(hrmsWorkdayClaims).where(and(eq(hrmsWorkdayClaims.attendanceId, row.id), eq(hrmsWorkdayClaims.status, "pending")))).length
     : 0;
   const lastActivity = row?.lastActivityAt?.getTime() ?? null;
+  const running = phase === "working" || phase === "break" || phase === "auto_break";
+  /* Grace HR allowed on today counts once the day is closed, as it does on the register. */
+  const graceMin = running ? 0 : ((await liveGrace({ employeeIds: [me.id], from: date, to: date })).get(graceKey(me.id, date))?.minutes ?? 0);
   return {
     ...base,
     phase,
@@ -265,7 +269,7 @@ export async function workdayState(ctx: HrmsSelf): Promise<WorkdayState> {
     offDay,
     holidayName: off.holidayName,
     verdict: sessions.length
-      ? dayVerdict({ workedMin: Math.floor(worked / 60_000), presentMin: th.presentMin, halfMin: th.halfMin, offDay, running: phase === "working" || phase === "break" || phase === "auto_break" })
+      ? dayVerdict({ workedMin: Math.floor(worked / 60_000) + graceMin, presentMin: th.presentMin, halfMin: th.halfMin, offDay, running })
       : null,
     idleWarn: idleState(sessions, lastActivity, now, cfg).warn,
     onHandset: !!handset && !row,

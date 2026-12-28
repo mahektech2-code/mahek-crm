@@ -613,6 +613,12 @@ export const APP_MODULES: AppModule[] = [
    * customer they are.
    */
   accounts(
+    "cash",
+    "Cash with people",
+    "Money",
+    "Company cash person by person — bank withdrawals and customer collections kept apart — with what each received, spent, passed on and still holds. Read from the ERP's Petty Cash, where it is entered. Everybody's balances need the ERP's “Accountant for Petty Cash” power; anybody else sees their own.",
+  ),
+  accounts(
     "expenses",
     "Expenses",
     "Money",

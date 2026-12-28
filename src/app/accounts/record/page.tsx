@@ -23,6 +23,7 @@ export default async function Page() {
       referenceRequiredModes={config["payments.referenceRequiredModes"]}
       datedModes={config["payments.datedModes"]}
       tallyRules={{ tolerancePaise: config["tally.receiptTolerancePaise"], sameDays: config["tally.receiptSameDays"], nearDays: config["tally.receiptNearDays"] }}
+      defaultOption={config["payments.defaultAllocation"]}
       allowOnAccount={config["payments.allowOnAccountRemainder"]}
     />
   );

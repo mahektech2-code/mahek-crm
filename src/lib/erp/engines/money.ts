@@ -13,13 +13,15 @@
  *   advance         an account → an employee's advance (cash in their hand)
  *   advance_return  the unspent part of an advance → back into an account
  *   advance_topup   an account → the employee, for what they spent beyond it
+ *   handover        cash from one person's hands to another's, in the SAME
+ *                   account: no balance and no total moves, only who holds it
  *
  * An expense is entered when it is PAID. There is no unpaid state: the
  * Production Head records petty cash as it goes out, and an office expense is
  * entered against the account it left.
  * ------------------------------------------------------------------------- */
 
-export const MONEY_KINDS = ["expense", "receipt", "transfer", "advance", "advance_return", "advance_topup"] as const;
+export const MONEY_KINDS = ["expense", "receipt", "transfer", "advance", "advance_return", "advance_topup", "handover"] as const;
 export type MoneyKind = (typeof MONEY_KINDS)[number];
 
 export const MONEY_KIND_LABEL: Record<MoneyKind, string> = {
@@ -29,6 +31,7 @@ export const MONEY_KIND_LABEL: Record<MoneyKind, string> = {
   advance: "Advance given",
   advance_return: "Advance returned",
   advance_topup: "Advance top-up",
+  handover: "Cash given to a person",
 };
 
 export const ACCOUNT_KINDS = ["bank", "cash", "petty"] as const;
@@ -207,7 +210,8 @@ export type StatementRow<T> = { t: T; inPaise: number; outPaise: number; balance
  */
 export function statement<T extends MoneyTxnLike>(accountId: string, openingPaise: number, txns: T[]): { rows: StatementRow<T>[]; opening: number; inPaise: number; outPaise: number; closing: number } {
   const mine = txns
-    .filter((t) => t.status === "active" && (t.fromAccountId === accountId || t.toAccountId === accountId))
+    /* A handover starts and ends in the same account: nothing came in or went out. */
+    .filter((t) => t.status === "active" && t.fromAccountId !== t.toAccountId && (t.fromAccountId === accountId || t.toAccountId === accountId))
     .sort((a, b) => (a.date === b.date ? a.txnNo - b.txnNo : a.date < b.date ? -1 : 1));
   let bal = openingPaise;
   let inP = 0;
@@ -229,6 +233,165 @@ export function statement<T extends MoneyTxnLike>(accountId: string, openingPais
 export function cashUse(source: { amountPaise: number }, uses: { amountPaise: number; status: string }[]): { used: number; left: number } {
   const used = uses.filter((u) => u.status === "active").reduce((s, u) => s + u.amountPaise, 0);
   return { used, left: source.amountPaise - used };
+}
+
+/* ------------------------------------------------------------ who holds cash */
+
+/** The two kinds of company cash, kept apart. Null everywhere means nobody recorded which. */
+export const CASH_SOURCES = ["withdrawal", "collection"] as const;
+export type CashSourceKind = (typeof CASH_SOURCES)[number];
+
+export const CASH_SOURCE_LABEL: Record<CashSourceKind | "none", string> = {
+  withdrawal: "Bank withdrawal cash",
+  collection: "Customer collection / petty cash",
+  none: "Earlier cash, source not recorded",
+};
+export const sourceLabelOf = (s: CashSourceKind | null): string => CASH_SOURCE_LABEL[s ?? "none"];
+
+/** What cash not in anybody's name is called on a screen. */
+export const NO_HOLDER = "Not with a named person";
+
+/**
+ * A POT: the cash of ONE source that ONE person holds in ONE cash account.
+ * Every rupee of cash is in exactly one pot, so the pots of an account add up
+ * to that account's balance and nothing can be counted twice.
+ */
+export type Pot = { accountId: string; holderId: string | null; source: CashSourceKind | null };
+
+export const potKey = (p: Pot): string => `${p.accountId}|${p.holderId ?? ""}|${p.source ?? ""}`;
+
+/** The pot a picker sent back, or null for anything that is not one. */
+export function potOf(key: string | null | undefined): Pot | null {
+  const m = /^([^|]+)\|([^|]*)\|(withdrawal|collection|)$/.exec(key ?? "");
+  return m ? { accountId: m[1], holderId: m[2] || null, source: (m[3] || null) as CashSourceKind | null } : null;
+}
+
+export type CashTxnLike = Pick<MoneyTxnLike, "kind" | "amountPaise" | "fromAccountId" | "toAccountId" | "status"> & {
+  /** The accounts' kinds; a bank side holds no cash. */
+  fromKind: string | null;
+  toKind: string | null;
+  fromHolderId: string | null;
+  toHolderId: string | null;
+  cashSource: CashSourceKind | null;
+};
+
+/** What a leg on a pot was, for the person-wise table. */
+export type CashBucket = "received" | "expense" | "transferIn" | "transferOut" | "other";
+
+export type CashLeg = Pot & { delta: number; bucket: CashBucket };
+
+/**
+ * Every pot a transaction touches. Received: a customer's cash, or a
+ * withdrawal. Expense: an expense. A transfer between two people is on both,
+ * never income or expense. The rest — paid into a bank, given or topped up as
+ * an advance, an advance's unspent part back — is "other", shown in a column
+ * of its own so each row still adds up.
+ */
+export function cashLegs(t: CashTxnLike): CashLeg[] {
+  if (t.status !== "active") return [];
+  const out = !!t.fromAccountId && !!t.fromKind && t.fromKind !== "bank";
+  const into = !!t.toAccountId && !!t.toKind && t.toKind !== "bank";
+  const between = out && into;
+  /* The same person's cash put in another box is not a transfer to anybody. */
+  const same = between && t.fromHolderId === t.toHolderId;
+  const legsOut: CashLeg[] = [];
+  if (out)
+    legsOut.push({
+      accountId: t.fromAccountId!,
+      holderId: t.fromHolderId,
+      source: t.cashSource,
+      delta: -t.amountPaise,
+      bucket: t.kind === "expense" ? "expense" : between && !same ? "transferOut" : "other",
+    });
+  if (into)
+    legsOut.push({
+      accountId: t.toAccountId!,
+      holderId: t.toHolderId,
+      source: t.cashSource,
+      delta: t.amountPaise,
+      bucket: t.kind === "receipt" || (t.kind === "transfer" && !out) ? "received" : between && !same ? "transferIn" : "other",
+    });
+  return legsOut;
+}
+
+export type HolderRow = {
+  holderId: string | null;
+  /** What they held before the period. Zero when the board covers all time. */
+  before: number;
+  received: number;
+  expense: number;
+  transferIn: number;
+  transferOut: number;
+  /** Banked, given out as advances, or an advance's unspent part back: + in, − out. */
+  other: number;
+  balance: number;
+  bySource: Record<CashSourceKind | "none", number>;
+};
+
+export type CashBoard = {
+  rows: HolderRow[];
+  total: Omit<HolderRow, "holderId">;
+};
+
+const emptyRow = (): Omit<HolderRow, "holderId"> => ({ before: 0, received: 0, expense: 0, transferIn: 0, transferOut: 0, other: 0, balance: 0, bySource: { withdrawal: 0, collection: 0, none: 0 } });
+
+/**
+ * Person by person. `before + received − expense + transferIn − transferOut +
+ * other = balance` on every row and on the total, and the total's transfers in
+ * and out are equal: a transfer moves nothing in total. An opening balance is
+ * cash with no person and no recorded source.
+ */
+export function cashBoard(legs: (CashLeg & { inPeriod: boolean })[], openings: { accountId: string; openingPaise: number }[] = []): CashBoard {
+  const rows = new Map<string, HolderRow>();
+  const row = (h: string | null) => {
+    const k = h ?? "";
+    let r = rows.get(k);
+    if (!r) rows.set(k, (r = { holderId: h, ...emptyRow() }));
+    return r;
+  };
+  for (const o of openings) {
+    if (!o.openingPaise) continue;
+    const r = row(null);
+    r.before += o.openingPaise;
+    r.balance += o.openingPaise;
+    r.bySource.none += o.openingPaise;
+  }
+  for (const l of legs) {
+    const r = row(l.holderId);
+    r.balance += l.delta;
+    r.bySource[l.source ?? "none"] += l.delta;
+    if (!l.inPeriod) r.before += l.delta;
+    else if (l.bucket === "other") r.other += l.delta;
+    else r[l.bucket] += Math.abs(l.delta);
+  }
+  const total = emptyRow();
+  for (const r of rows.values()) {
+    for (const k of ["before", "received", "expense", "transferIn", "transferOut", "other", "balance"] as const) total[k] += r[k];
+    for (const k of ["withdrawal", "collection", "none"] as const) total.bySource[k] += r.bySource[k];
+  }
+  return { rows: [...rows.values()], total };
+}
+
+/** Each pot's balance: its legs, and an account's opening in the pot with no person and no source. */
+export function potBalances(legs: CashLeg[], openings: { accountId: string; openingPaise: number }[] = []): Map<string, number> {
+  const out = new Map<string, number>();
+  const add = (p: Pot, v: number) => out.set(potKey(p), (out.get(potKey(p)) ?? 0) + v);
+  for (const o of openings) if (o.openingPaise) add({ accountId: o.accountId, holderId: null, source: null }, o.openingPaise);
+  for (const l of legs) add(l, l.delta);
+  return out;
+}
+
+/**
+ * What can be paid out of a pot. A named person's: what is in it. Cash with no
+ * named person: also no more than ALL such cash in that account holds, because
+ * older spending without a recorded source came out of it too, and one source's
+ * line alone would offer cash that is already gone.
+ */
+export function potLeft(p: Pot, balances: Map<string, number>): number {
+  const mine = balances.get(potKey(p)) ?? 0;
+  if (p.holderId) return mine;
+  const pool = [null, ...CASH_SOURCES].reduce((s, src) => s + (balances.get(potKey({ ...p, source: src })) ?? 0), 0);
+  return Math.min(mine, pool);
 }
 
 /* ------------------------------------------------------------ bank statements */

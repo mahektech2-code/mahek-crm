@@ -1,6 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
+import { isPorter, PORTER } from "./engines/logistics";
 import { listedTransporter, transporterKey } from "./engines/lr-read";
 
 /* ---------------------------------------------------------------------------
@@ -114,6 +115,8 @@ export async function listedTransporterName(
 ): Promise<{ ok: true; name: string | null } | { ok: false; error: string }> {
   const typed = (raw ?? "").trim().replace(/\s+/g, " ");
   if (!typed) return { ok: true, name: null };
+  /* A reserved name the forms offer themselves: it saves whether or not its row is there. */
+  if (isPorter(typed)) return { ok: true, name: PORTER };
   if (kept && kept.trim().replace(/\s+/g, " ").toLowerCase() === typed.toLowerCase()) return { ok: true, name: kept };
   const names = ((await ex.execute(sql`select name from erp_transporters`)) as unknown as { name: string }[]).map((r) => r.name);
   const { name, near } = listedTransporter(typed, names);

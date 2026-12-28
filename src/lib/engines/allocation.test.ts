@@ -2,9 +2,13 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ALLOCATION_KEYS,
+  ALLOCATION_OPTIONS,
   allocate,
   billBalance,
   oldestFirst,
+  optionOf,
+  optionRequest,
   type AllocatableBill,
 } from "./allocation";
 
@@ -155,6 +159,23 @@ describe("E8 settle — these bills are cleared", () => {
     assert.equal(r.errors.length, 1);
     assert.match(r.errors[0], /₹25,000/);
     assert.match(r.errors[0], /₹20,000/);
+  });
+
+  test("one ticked bill is part-paid: there is only one place the money can go", () => {
+    const r = allocate(BOOK, { mode: "settle", amount: 4_000_00, selectedBillIds: ["b1"] });
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.lines, [{ billId: "b1", billNo: "INV-101", amount: 4_000_00 }]);
+  });
+
+  test("on account names no bill, and is refused where money on account is switched off", () => {
+    const r = allocate(BOOK, { mode: "on-account", amount: 4_000_00 });
+    assert.deepEqual(r.lines, [{ billId: null, billNo: null, amount: 4_000_00 }]);
+    assert.equal(allocate(BOOK, { mode: "on-account", amount: 4_000_00, allowOnAccount: false }).errors.length, 1);
+  });
+
+  test("the five options ask the engine for what they say", () => {
+    assert.deepEqual(ALLOCATION_OPTIONS.map((o) => o.key), [...ALLOCATION_KEYS]);
+    for (const k of ALLOCATION_KEYS) assert.equal(optionOf(optionRequest(k).mode, optionRequest(k).order), k);
   });
 
   test("ticking nothing is an error, not an empty allocation", () => {

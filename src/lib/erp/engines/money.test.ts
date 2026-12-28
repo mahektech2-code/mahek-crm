@@ -6,10 +6,17 @@ import {
   advanceLate,
   advancePosition,
   bankLineKey,
+  cashBoard,
+  cashLegs,
   cashUse,
   duplicateOf,
   isIncomeOrExpense,
   legs,
+  potBalances,
+  potKey,
+  potLeft,
+  potOf,
+  type CashTxnLike,
   matchCandidates,
   parseBankAmount,
   parseBankDate,
@@ -193,4 +200,39 @@ test("petty cash and advance bills always go to review; an office expense only a
   assert.equal(reviewFor({ petty: false, advance: false, amountPaise: 50_000_00 }, 50_000_00), "none");
   assert.equal(reviewFor({ petty: false, advance: false, amountPaise: 50_000_01 }, 50_000_00), "to_review");
   assert.equal(reviewFor({ petty: false, advance: false, amountPaise: 99_999_999 }, 0), "none");
+});
+
+const cashTxn = (o: Partial<CashTxnLike>): CashTxnLike => ({ kind: "receipt", amountPaise: 0, fromAccountId: null, toAccountId: null, fromKind: null, toKind: null, fromHolderId: null, toHolderId: null, cashSource: null, status: "active", ...o });
+const held = [
+  cashTxn({ toAccountId: "cash", toKind: "cash", toHolderId: "pritesh", cashSource: "collection", amountPaise: 10_000 }),
+  cashTxn({ kind: "transfer", fromAccountId: "bank", fromKind: "bank", toAccountId: "cash", toKind: "cash", toHolderId: "ankit", cashSource: "withdrawal", amountPaise: 15_000 }),
+  cashTxn({ kind: "expense", fromAccountId: "cash", fromKind: "cash", fromHolderId: "pritesh", cashSource: "collection", amountPaise: 5_000 }),
+  cashTxn({ kind: "expense", fromAccountId: "cash", fromKind: "cash", fromHolderId: "ankit", cashSource: "withdrawal", amountPaise: 3_000 }),
+];
+const boardOf = (ts: CashTxnLike[]) => cashBoard(ts.flatMap(cashLegs).map((l) => ({ ...l, inPeriod: true })));
+
+test("the person-wise table: received less expense is the balance, and the people add up to the company", () => {
+  const b = boardOf(held);
+  const of = (id: string) => b.rows.find((r) => r.holderId === id)!;
+  assert.deepEqual([of("pritesh").received, of("pritesh").expense, of("pritesh").balance], [10_000, 5_000, 5_000]);
+  assert.deepEqual([of("ankit").received, of("ankit").expense, of("ankit").balance], [15_000, 3_000, 12_000]);
+  assert.deepEqual([b.total.received, b.total.expense, b.total.balance], [25_000, 8_000, 17_000]);
+  assert.deepEqual(b.total.bySource, { withdrawal: 12_000, collection: 5_000, none: 0 });
+});
+
+test("cash passed between people moves two people and nothing in total; a cancelled one moves nobody", () => {
+  const give = cashTxn({ kind: "handover", fromAccountId: "cash", fromKind: "cash", toAccountId: "cash", toKind: "cash", fromHolderId: "pritesh", toHolderId: "ankit", cashSource: "collection", amountPaise: 2_000 });
+  const b = boardOf([...held, give]);
+  assert.deepEqual(b.rows.map((r) => [r.holderId, r.balance]).sort(), [["ankit", 14_000], ["pritesh", 3_000]]);
+  assert.deepEqual([b.total.received, b.total.expense, b.total.balance, b.total.transferIn - b.total.transferOut], [25_000, 8_000, 17_000, 0]);
+  assert.equal(isIncomeOrExpense({ ...give, id: "g" } as never), null);
+  assert.deepEqual(boardOf([...held, { ...give, status: "cancelled" }]), boardOf(held));
+});
+
+test("a pot is an account, a person and a source; what is in nobody's name cannot be offered beyond the account's own total", () => {
+  assert.deepEqual(potOf(potKey({ accountId: "cash", holderId: null, source: "collection" })), { accountId: "cash", holderId: null, source: "collection" });
+  assert.equal(potOf("nonsense"), null);
+  const old = [cashTxn({ toAccountId: "cash", toKind: "cash", cashSource: "collection", amountPaise: 1_000 }), cashTxn({ kind: "expense", fromAccountId: "cash", fromKind: "cash", amountPaise: 700 })];
+  const bal = potBalances(old.flatMap(cashLegs));
+  assert.equal(potLeft({ accountId: "cash", holderId: null, source: "collection" }, bal), 300, "the older expense with no source came out of the same cash");
 });

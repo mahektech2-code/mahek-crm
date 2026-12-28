@@ -61,6 +61,10 @@ export async function collectPayment(args: {
   chequePhotoId?: string | null;
   isAdvance?: boolean;
   billRefs?: string[];
+  /** Which option he chose, in the server's words (`ALLOCATION_OPTIONS`). */
+  allocation: 'oldest' | 'newest' | 'settle' | 'custom' | 'on-account';
+  /** `custom`: his own split, paise by bill id. */
+  billAmounts?: Record<string, number>;
 }): Promise<{ paymentId: string; receiptRef: string; closedFollowUps: number }> {
   const base = await stamp('payment');
 
@@ -136,6 +140,8 @@ export async function collectPayment(args: {
         instrumentDate: args.chequeDate ?? undefined,
         chequePhotoId: args.chequePhotoId ?? undefined,
         billIds: args.billRefs ?? undefined,
+        allocation: args.allocation,
+        billAmounts: args.billAmounts,
         receivedAt: todayIst(),
         visitId: args.visitId ?? undefined,
         localReceiptRef: receiptRef,

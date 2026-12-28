@@ -1,4 +1,5 @@
 import "server-only";
+import type { AllocationMode } from "@/lib/engines/allocation";
 import { addPayoutPayments, lockPayout, restatePayout } from "@/lib/services/payout-payments";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql, type SQL } from "drizzle-orm";
@@ -39,6 +40,7 @@ import { PAY_MODES, txnLabel } from "@/lib/erp/engines/money";
 import { today } from "@/lib/recompute";
 import { err, fieldErr, ok, okVoid, type Result } from "@/lib/result";
 import { fileStorage } from "@/lib/storage";
+import { staffChoices } from "./person-identity-service";
 import { confirmReceipt, recordReceipt, rejectReceipt, reverseReceipt } from "./receipt-service";
 import { readStatementPdf, StatementLocked } from "./bank-statement-reader";
 
@@ -1190,7 +1192,7 @@ export type MarkInput = {
   customerId?: string | null;
   mode?: string | null;
   reference?: string | null;
-  allocation?: "auto" | "settle" | "custom";
+  allocation?: AllocationMode;
   order?: "oldest" | "newest";
   billIds?: string[];
   custom?: Record<string, number>;
@@ -1198,6 +1200,9 @@ export type MarkInput = {
   payoutId?: string | null;
   /** transfer */
   counterAccountId?: string | null;
+  /** transfer with a cash account: whose cash was paid in (`potKey`), or who has the cash that was drawn. */
+  pot?: string | null;
+  toHolder?: string | null;
   /** expense and the rest */
   category?: string | null;
   party?: string | null;
@@ -1209,7 +1214,7 @@ export type MarkInput = {
 async function txnForLine(
   actor: M.Actor,
   line: LineView,
-  x: { as: "transfer" | "charges" | "expense" | "salary" | "tax" | "other_out" | "other_in"; counter?: string; category?: string | null; party?: string | null; description?: string | null; note?: string | null; via?: "suggestion" | "hand" },
+  x: { as: "transfer" | "charges" | "expense" | "salary" | "tax" | "other_out" | "other_in"; counter?: string; category?: string | null; party?: string | null; description?: string | null; note?: string | null; via?: "suggestion" | "hand" } & M.CashAsk,
 ): Promise<Result<{ id: string; label: string }>> {
   const amount = amountOf(line);
   const note = x.note?.trim() || `From the ${line.account} statement: ${line.description}`;
@@ -1226,6 +1231,8 @@ async function txnForLine(
       source: null,
       note,
       files: [],
+      pot: x.pot,
+      toHolder: x.toHolder,
     });
   } else if (x.as === "other_in") {
     saved = await M.saveReceipt(actor, {
@@ -1292,8 +1299,8 @@ export async function markLine(lineId: string, x: MarkInput): Promise<Result<{ m
       reference: x.reference?.trim() || line.reference || undefined,
       instrumentDate: (await getConfig())["payments.datedModes"].includes(mode) ? line.date : undefined,
       note: x.note?.trim() || `From the ${line.account} statement: ${line.description}`,
-      allocation: x.allocation ?? "auto",
-      order: x.order ?? "oldest",
+      allocation: x.allocation,
+      order: x.order,
       selectedBillIds: x.billIds ?? [],
       custom: x.custom ?? {},
       source: "accounts",
@@ -1314,7 +1321,7 @@ export async function markLine(lineId: string, x: MarkInput): Promise<Result<{ m
     const [other] = x.counterAccountId ? await db.select().from(erpMoneyAccounts).where(eq(erpMoneyAccounts.id, x.counterAccountId)) : [];
     if (!other) return fieldErr("counterAccountId", "Choose the other account.");
     if (other.id === line.accountId) return fieldErr("counterAccountId", "Choose a different account from this one.");
-    const made = await txnForLine(actor, line, { as: "transfer", counter: other.name, note: x.note });
+    const made = await txnForLine(actor, line, { as: "transfer", counter: other.name, note: x.note, pot: x.pot?.trim() || null, toHolder: x.toHolder?.trim() || null });
     if (!made.ok) return made;
     message = `${made.data.label} · transfer ${credit ? "from" : "to"} ${other.name}`;
   } else {
@@ -1502,6 +1509,10 @@ export type MarkKit = {
   guessCustomerId: string | null;
   payouts: { id: string; label: string; payee: string; amountPaise: number; payOn: string }[];
   accounts: { id: string; name: string; kind: string }[];
+  /** For a transfer with a cash account: whose cash it can be, and who can hold it. Only for whoever may mark lines. */
+  pots: M.PotChoice[];
+  people: { id: string; name: string; dept: string | null }[];
+  meId: string;
   categories: string[];
   modes: string[];
 };
@@ -1509,7 +1520,11 @@ export type MarkKit = {
 export async function markKit(lineId: string): Promise<MarkKit | null> {
   const [l] = await q<{ description: string; debit: number }>(sql`select description, debit_paise::float8 as debit from erp_bank_lines where id = ${lineId}`);
   if (!l) return null;
-  const [customers, payouts, accounts, configured, cfg] = await Promise.all([
+  /* Whose cash there is, and how much, is only for whoever may mark the line. */
+  const may = await desk("payment.confirm");
+  const [pots, people, customers, payouts, accounts, configured, cfg] = await Promise.all([
+    may.ctx ? M.potChoices(actorOf(may.ctx)) : Promise.resolve([]),
+    may.ctx ? staffChoices([may.ctx.user.id]) : Promise.resolve([]),
     q<{ id: string; name: string; city: string | null }>(sql`select id, name, city from customers where kind = 'customer' and status <> 'deactivated' order by name limit 6000`),
     q<{ id: string; label: string; payee: string; amount: number; payOn: string }>(sql`
       select p.id, coalesce('PR-' || p.pr_number, 'VP-' || upper(substr(p.id, 5, 4))) as label, p.payee_name as payee, (p.amount_paise - coalesce(p.paid_amount_paise, 0))::float8 as amount, p.pay_on::text as "payOn"
@@ -1529,17 +1544,12 @@ export async function markKit(lineId: string): Promise<MarkKit | null> {
     guessCustomerId: guess ?? null,
     payouts: payouts.map((p) => ({ id: p.id, label: p.label, payee: p.payee, amountPaise: Number(p.amount), payOn: p.payOn })),
     accounts,
+    pots,
+    people,
+    meId: may.ctx?.user.id ?? "",
     categories: configured.length ? [...new Set([...configured, "Salary", "GST / TDS", "Bank charges", "Other"])] : [...new Set([...DEFAULT_CATEGORIES, "Salary", "GST / TDS"])],
     modes: cfg["payments.modes"].filter((m: string) => m !== "Adjustment" && m !== "Credit note"),
   };
-}
-
-export async function customerBills(customerId: string) {
-  return (
-    await q<{ id: string; no: string; billDate: string; dueDate: string | null; balance: number }>(sql`
-      select id, bill_no as no, bill_date::text as "billDate", due_date::text as "dueDate", (amount - paid_amount)::float8 as balance
-        from bills where customer_id = ${customerId} and amount > paid_amount and not disputed order by bill_date, bill_no limit 60`)
-  ).map((b) => ({ ...b, balance: Number(b.balance) }));
 }
 
 /* ---------------------------------------------------------------- history */

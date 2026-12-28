@@ -1965,7 +1965,7 @@ async function fillOwnHistory(pull: FullPull): Promise<number> {
 async function refreshTours(rows: unknown[] | undefined): Promise<number> {
   if (!rows?.length) return 0;
   const known = await knownColumns('tours');
-  const FIELDS = ['endedOn', 'nights', 'advancePaise', 'travelMode'].filter((c) => known.has(c));
+  const FIELDS = ['endedOn', 'nights', 'advancePaise', 'travelMode', 'startedAt', 'endedAt'].filter((c) => known.has(c));
   if (!FIELDS.length) return 0;
   await eachRow('tours', rows, async (raw) => {
     const r = raw as Row;

@@ -17,7 +17,9 @@ import {
   teamDayHistory,
   gpsForLeg,
   duplicatesForDay,
+  ensureDay,
 } from "./expense-service";
+import { tripClockFor } from "./tour-trip-service";
 import { resolveSubject, classOfCity, ensurePolicyRow } from "./expense-policy-service";
 import { placeNameSql } from "./place-filter-service";
 import { awayFromHometown } from "@/lib/expense-hometown";
@@ -292,6 +294,8 @@ async function awayOnDay(
   day: string,
   d: { destinationCity: string | null; overnight: boolean; departedFromHometown: boolean },
 ): Promise<boolean> {
+  /* A recorded tour is away from home whatever the shops say. */
+  if (await tripClockFor(userId, day)) return true;
   const homes = await db.execute<{ city: string }>(
     sql`select city from expense_hometowns where user_id = ${userId}`,
   );
@@ -405,6 +409,25 @@ export async function refreshDayMoney(userId: string, day: string): Promise<void
     ...dropSmallDistanceGaps([...c.exceptions, ...anomalies], minGap),
     ...duplicates,
   ]);
+}
+
+/**
+ * Work out these tour dates, creating the day where he never punched — a travel
+ * day with no punch still earns its meals.
+ */
+export async function refreshTripDays(days: readonly { userId: string; day: string }[]): Promise<number> {
+  let done = 0;
+  for (const d of days) {
+    try {
+      await ensureDay(d.userId, d.day, null);
+      await refreshDayMoney(d.userId, d.day);
+      done++;
+    } catch (e) {
+      /* One date that cannot be priced must not stop the rest. */
+      console.error("tour day not priced", d.userId, d.day, e);
+    }
+  }
+  return done;
 }
 
 /**

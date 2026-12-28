@@ -134,8 +134,8 @@ export type SettingDefinition = {
    * only way back from a bad pin would be a database write.
    */
   nullable?: boolean;
-  /** Text settings only: the value is a small PNG or JPEG as a data: URL. */
-  format?: "image";
+  /** Text settings only: a small PNG or JPEG as a data: URL, or a YYYY-MM-DD date. */
+  format?: "image" | "date";
 };
 
 /**
@@ -826,6 +826,16 @@ export const SETTINGS = [
     default: 1,
     min: 0,
     max: 30,
+  },
+  {
+    key: "payments.defaultAllocation",
+    type: "text",
+    category: "payments",
+    label: "Where a payment goes when nobody chooses",
+    description:
+      "The option a new payment starts on in Accounts, and what the server does when a payment arrives with none chosen. On account holds the money against no bill until somebody points it at one; oldest and newest settle open bills from that end. The person entering it can always choose differently, and money already recorded is not moved.",
+    default: "on-account",
+    options: ["on-account", "oldest", "newest"],
   },
   {
     key: "payments.allowOnAccountRemainder",
@@ -4374,6 +4384,30 @@ export const SETTINGS = [
     max: 365,
   },
 
+  {
+    key: "mbos.expenses.tourMealsFrom",
+    type: "text",
+    nullable: true,
+    format: "date",
+    category: "mbos-expenses",
+    label: "Meals follow tour times from this date",
+    description:
+      "YYYY-MM-DD. From this date, where a manager has recorded when a tour started and ended, meals are worked out from those times instead of punch-in and punch-out. Blank keeps the old rule on every day.",
+    default: "",
+  },
+
+  {
+    key: "mbos.tours.awayKm",
+    type: "integer",
+    category: "mbos-expenses",
+    label: "Out-of-town distance for tours",
+    description:
+      "Kilometres from a salesman's approved home pin beyond which he counts as out of town. A punch-in farther than this with no tour asks him whether he is on tour, and a started tour ends itself on coming home only after he has been this far away.",
+    default: 25,
+    min: 5,
+    max: 500,
+  },
+
   /* --------------------------------------------- travel and expense policy */
   {
     key: "expenses.policyFallbackToConfig",
@@ -6026,6 +6060,14 @@ export const SETTINGS = [
     label: "Break reasons",
     description: "Offered when somebody starts a break, separated by commas. Picking one is optional, and no reason has a time limit of its own.",
     default: "Lunch, Tea, Prayer, Personal, Meeting outside, Other",
+  },
+  {
+    key: "hrms.attendance.graceReasons",
+    type: "text",
+    category: "hrms",
+    label: "Grace time reasons",
+    description: "Offered when HR adds grace time to an attendance day, separated by commas. One must be picked.",
+    default: "Office closed early, Official work outside, Power or internet failure, System problem, Transport delay, Medical or emergency, Permission from manager, Other",
   },
   {
     key: "hrms.office.maxRangeM",
@@ -8524,6 +8566,9 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
           error: `${def.label} must be one of: ${def.options.join(", ")}.`,
         };
       }
+      if (def.format === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        return { ok: false, error: `${def.label} must be a date written as YYYY-MM-DD.` };
+      }
       if (def.format === "image") {
         const problem = imageSettingError(raw);
         if (problem) return { ok: false, error: `${def.label} ${problem}` };
@@ -9223,6 +9268,7 @@ export type Config = {
 
   "payments.reportedQuietDays": number;
   "payments.paidCoolingDays": number;
+  "payments.defaultAllocation": "on-account" | "oldest" | "newest";
   "payments.allowOnAccountRemainder": boolean;
   "people.amChangeReasons": string[];
   "people.companyName": string;
@@ -9482,6 +9528,7 @@ export type Config = {
   "hrms.workday.idleFromHour": number;
   "hrms.workday.breakOutMinutes": number;
   "hrms.workday.breakReasons": string;
+  "hrms.attendance.graceReasons": string;
   "hrms.office.maxRangeM": number;
   "hrms.ot.enabled": boolean;
   "hrms.ot.minMinutes": number;
@@ -9830,6 +9877,8 @@ export type Config = {
 
   "mbos.expenses.billPhotoThresholdPaise": number;
   "mbos.expenses.backdatedDaysAllowed": number;
+  "mbos.expenses.tourMealsFrom": string;
+  "mbos.tours.awayKm": number;
   "expenses.policyFallbackToConfig": boolean;
   "expenses.gpsRoadFactorBps": number;
   "expenses.gpsMinCoveragePct": number;

@@ -368,7 +368,7 @@ describe("the screens", () => {
     }
     const counts = await V.tabCounts([...keys, "advances", "bankLines"], "month", day);
     assert.equal(typeof counts.expenses, "number");
-    const kit = await V.moneyKitData(day);
+    const kit = await V.moneyKitData(day, { id: ctx.user.id, approver: true, administrator: true });
     assert.ok(kit.accounts.length >= 4);
     assert.match(kit.nextTxn, /^TXN-\d{2}-\d{5}$/);
     const st = await V.statementView("macc_cash", "all", day);
@@ -384,6 +384,5 @@ describe("the screens", () => {
     assert.deepEqual(V.periodRange("7d", "2026-03-03"), { from: "2026-02-25", to: "2026-03-03" });
     assert.equal(V.periodOf(undefined), "7d", "petty cash opens on the last seven days, like every register");
     assert.deepEqual(V.periodRange("fy", "2026-03-15"), { from: "2025-04-01", to: "2026-03-15" });
-    void ctx;
   });
 });

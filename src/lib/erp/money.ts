@@ -13,21 +13,34 @@ import {
   advanceLabel,
   advancePosition,
   bankLineKey,
+  cashLegs,
   cashUse,
   duplicateOf,
   FROM_CUSTOMER_CASH,
   FROM_WITHDRAWAL,
   matchCandidates,
+  NO_HOLDER,
   parseBankStatement,
   PAY_MODES,
+  potBalances,
+  potKey,
+  potLeft,
+  potOf,
   reviewFor,
+  sourceLabelOf,
   splitRefusal,
   txnLabel,
   type AdvancePosition,
+  type CashLeg,
+  type CashSourceKind,
+  type CashTxnLike,
   type MoneyKind,
+  type Pot,
   type Review,
 } from "./engines/money";
 import { erpId, nextNumber } from "./server";
+import { erpLink } from "./registry";
+import { notifyEvent } from "@/lib/notify-event";
 
 /* ---------------------------------------------------------------------------
  * The Petty Cash module's reads and writes. The rules are the pure engine
@@ -70,7 +83,8 @@ async function audit(actor: Actor, action: string, entityId: string | null, afte
 }
 
 /** A refusal thrown from inside a transaction, so everything it wrote rolls back. */
-class Refused extends Error {
+/** A refusal that undoes the transaction it was raised in. One class for Petty Cash and the scrap desk, whose transactions write Petty Cash rows. */
+export class Refused extends Error {
   constructor(public r: Result<never>) {
     super("refused");
   }
@@ -141,6 +155,13 @@ export type TxnRow = {
   scrapReceiptId: string | null;
   sourceTxnId: string | null;
   sourceLabel: string | null;
+  /** Whose hands cash left and went into, by account id, with the name today to show. */
+  fromHolderId: string | null;
+  toHolderId: string | null;
+  fromHolder: string | null;
+  toHolder: string | null;
+  /** Which cash it is. Null: no cash moved, or nobody recorded it. */
+  cashSource: CashSourceKind | null;
   advanceId: string | null;
   advanceLabel: string | null;
   advanceEmployee: string | null;
@@ -186,6 +207,7 @@ export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnR
            t.mode, t.reference, t.category, t.subcategory, t.department, t.payee, t.invoice_no as "invoiceNo", t.description, t.petty, t.customer_id as "customerId",
            c.name as customer, t.payer, t.bills_text as "billsText", t.scrap_receipt_id as "scrapReceiptId",
            t.source_txn_id as "sourceTxnId", s.txn_no as "sourceNo", s.txn_date::text as "sourceDate",
+           t.from_holder_id as "fromHolderId", t.to_holder_id as "toHolderId", fh.name as "fromHolder", th.name as "toHolder", t.cash_source as "cashSource",
            t.advance_id as "advanceId", a.advance_no as "advanceNo", a.issued_on::text as "advanceOn", coalesce(au.name, a.employee_name) as "advanceEmployee",
            t.no_bill_reason as "noBillReason", t.review, t.review_note as "reviewNote", rv.name as "reviewedBy", t.reviewed_at::text as "reviewedAt",
            t.duplicate_override as "duplicateOverride", t.status, t.cancel_reason as "cancelReason", t.note,
@@ -201,6 +223,8 @@ export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnR
       left join users au on au.id = a.user_id
       left join users u on u.id = t.created_by_id
       left join users rv on rv.id = t.reviewed_by_id
+      left join users fh on fh.id = t.from_holder_id
+      left join users th on th.id = t.to_holder_id
      where ${where}
      order by t.txn_date desc, t.txn_no desc`);
   return rows.map((r) => ({
@@ -232,6 +256,11 @@ export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnR
     scrapReceiptId: (r.scrapReceiptId as string) ?? null,
     sourceTxnId: (r.sourceTxnId as string) ?? null,
     sourceLabel: r.sourceNo != null ? txnLabel(Number(r.sourceNo), r.sourceDate as string) : null,
+    fromHolderId: (r.fromHolderId as string) ?? null,
+    toHolderId: (r.toHolderId as string) ?? null,
+    fromHolder: (r.fromHolder as string) ?? null,
+    toHolder: (r.toHolder as string) ?? null,
+    cashSource: (r.cashSource as CashSourceKind) ?? null,
     advanceId: (r.advanceId as string) ?? null,
     advanceLabel: r.advanceNo != null ? advanceLabel(Number(r.advanceNo), r.advanceOn as string) : null,
     advanceEmployee: (r.advanceEmployee as string) ?? null,
@@ -253,7 +282,8 @@ export async function txnRows(where: SQL = sql`true`, ex: Ex = db): Promise<TxnR
 }
 
 /** Who paid, or who was paid — the one name a list shows for a row. */
-export function partyOf(t: Pick<TxnRow, "kind" | "payee" | "customer" | "payer" | "advanceEmployee" | "from" | "to">): string {
+export function partyOf(t: Pick<TxnRow, "kind" | "payee" | "customer" | "payer" | "advanceEmployee" | "from" | "to" | "fromHolder" | "toHolder">): string {
+  if (t.kind === "handover") return `${t.fromHolder ?? NO_HOLDER} → ${t.toHolder ?? "?"}`;
   if (t.kind === "receipt") return t.customer ?? t.payer ?? "—";
   if (t.kind === "transfer") return `${t.from ?? "?"} → ${t.to ?? "?"}`;
   if (t.kind === "advance" || t.kind === "advance_return" || t.kind === "advance_topup") return t.advanceEmployee ?? "—";
@@ -289,6 +319,189 @@ export async function cashSources(kind: "customer" | "withdrawal", ex: Ex = db):
     .map((r) => ({ id: r.id, left: cashUse(r, [{ amountPaise: r.usedPaise, status: "active" }]).left, r }))
     .filter((x) => x.left > 0)
     .map((x) => ({ id: x.id, left: x.left, label: `${x.r.label} · ${kind === "customer" ? partyOf(x.r) : x.r.from} · ${inr(x.left)} left` }));
+}
+
+/* ==================================================== who holds the cash */
+
+/** One pot of cash as a picker offers it. `left` null: the person asking does not see what it holds. */
+export type PotChoice = { key: string; accountId: string; account: string; holderId: string | null; holder: string | null; source: CashSourceKind | null; left: number | null };
+
+/** Every live leg on a cash or petty cash account, grouped — the one read every person-wise figure comes from. */
+async function legRows(ex: Ex, range: { from: string; to: string } | null, accounts?: string[]): Promise<(CashLeg & { inPeriod: boolean })[]> {
+  const only = accounts?.length ? sql`and (t.from_account_id in ${accounts} or t.to_account_id in ${accounts})` : sql``;
+  const inPeriod = range ? sql`t.txn_date between ${range.from}::date and ${range.to}::date` : sql`true`;
+  const rows = await q<Record<string, unknown>>(ex, sql`
+    select x.kind, x."fromAccountId", x."toAccountId", x."fromKind", x."toKind", x."fromHolderId", x."toHolderId", x."cashSource", x."inPeriod", sum(x.amount)::float8 as amount
+      from (select t.kind, t.from_account_id as "fromAccountId", t.to_account_id as "toAccountId", fa.kind as "fromKind", ta.kind as "toKind",
+                   t.from_holder_id as "fromHolderId", t.to_holder_id as "toHolderId", t.cash_source as "cashSource", (${inPeriod}) as "inPeriod", t.amount_paise as amount
+              from erp_money_txns t
+              left join erp_money_accounts fa on fa.id = t.from_account_id
+              left join erp_money_accounts ta on ta.id = t.to_account_id
+             where t.status = 'active' and (fa.kind <> 'bank' or ta.kind <> 'bank') ${only}) x
+     group by 1, 2, 3, 4, 5, 6, 7, 8, 9`);
+  return rows.flatMap((r) => cashLegs({ ...(r as unknown as CashTxnLike), status: "active", amountPaise: Number(r.amount) }).map((l) => ({ ...l, inPeriod: !!r.inPeriod })));
+}
+
+/** The legs behind the person-wise board, and what the cash accounts opened with. */
+export async function cashBoardData(range: { from: string; to: string } | null): Promise<{ legs: (CashLeg & { inPeriod: boolean })[]; openings: { accountId: string; openingPaise: number }[] }> {
+  const [legs, accounts] = await Promise.all([legRows(db, range), moneyAccounts()]);
+  return { legs, openings: accounts.filter((a) => a.kind !== "bank").map((a) => ({ accountId: a.id, openingPaise: a.openingPaise })) };
+}
+
+async function potBalanceMap(ex: Ex, accountIds?: string[]): Promise<Map<string, number>> {
+  const accounts = (await moneyAccounts()).filter((a) => a.kind !== "bank" && (!accountIds || accountIds.includes(a.id)));
+  const ids = new Set(accounts.map((a) => a.id));
+  const legs = await legRows(ex, null, accountIds);
+  return potBalances(legs.filter((l) => ids.has(l.accountId)), accounts.map((a) => ({ accountId: a.id, openingPaise: a.openingPaise })));
+}
+
+/**
+ * The cash a person may pay out of. The accountant: everybody's, with what is
+ * in each. Anybody else: their own, and cash not yet in anybody's name — which
+ * is offered without its amount, since balances are not theirs to see.
+ */
+export async function potChoices(actor: Pick<Actor, "id" | "approver" | "administrator">): Promise<PotChoice[]> {
+  const all = seesBalances(actor);
+  const [bal, accounts] = await Promise.all([potBalanceMap(db), moneyAccounts()]);
+  const pots = [...bal.keys()]
+    .map((k) => potOf(k)!)
+    .map((p) => ({ p, left: potLeft(p, bal) }))
+    .filter((x) => x.left > 0 && (all || !x.p.holderId || x.p.holderId === actor.id));
+  const names = await holderNames(pots.map((x) => x.p.holderId));
+  const order = new Map(accounts.map((a, i) => [a.id, i]));
+  return pots
+    .map(({ p, left }) => ({ key: potKey(p), ...p, account: accounts.find((a) => a.id === p.accountId)?.name ?? "", holder: p.holderId ? (names.get(p.holderId) ?? null) : null, left: all || p.holderId === actor.id ? left : null }))
+    .sort((a, b) => Number(b.holderId === actor.id) - Number(a.holderId === actor.id) || Number(!a.holderId) - Number(!b.holderId) || (a.holder ?? "").localeCompare(b.holder ?? "") || (order.get(a.accountId) ?? 0) - (order.get(b.accountId) ?? 0));
+}
+
+export async function holderNames(ids: (string | null)[]): Promise<Map<string, string>> {
+  const want = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!want.length) return new Map();
+  const rows = await q<{ id: string; name: string }>(db, sql`select id, name from users where id in ${want}`);
+  return new Map(rows.map((r) => [r.id, r.name]));
+}
+
+/**
+ * WHOSE CASH, as a form sends it. A field left out means the caller does not
+ * ask — a correction keeps what the row says, and a new row says nobody
+ * recorded it. A field sent empty means it was asked and not answered, which
+ * is refused.
+ */
+export type CashAsk = {
+  /** The pot the cash leaves (`potKey`). */
+  pot?: string | null;
+  /** Who has the cash now, by account id. */
+  toHolder?: string | null;
+};
+
+type CashSide = { fromHolderId: string | null; toHolderId: string | null; cashSource: CashSourceKind | null; asked: Pot | null };
+type Acc = Pick<MoneyAccount, "id" | "name" | "kind"> | null;
+
+/** Resolves who and which cash for one row. `traced` is what the row itself proves about the cash; `poolOk` whether cash in nobody's name may be used. */
+async function cashSide(tx: Ex, actor: Actor, x: CashAsk & { from: Acc; to: Acc; traced: CashSourceKind | null; poolOk?: boolean }, before: TxnRow | null): Promise<Result<CashSide>> {
+  const out = !!x.from && x.from.kind !== "bank";
+  const into = !!x.to && x.to.kind !== "bank";
+  const side: CashSide = { fromHolderId: null, toHolderId: null, cashSource: null, asked: null };
+  if (out) {
+    if (x.pot === undefined) {
+      const same = before?.fromAccountId === x.from!.id;
+      side.fromHolderId = same ? before!.fromHolderId : null;
+      side.cashSource = x.traced ?? (same ? before!.cashSource : null);
+    } else {
+      const p = potOf(x.pot);
+      if (!p) return fieldErr("pot", "Choose whose cash it is.");
+      if (p.accountId !== x.from!.id) return fieldErr("pot", `Choose cash that is in ${x.from!.name}.`);
+      if (p.holderId && p.holderId !== actor.id && !actor.approver && p.holderId !== before?.fromHolderId) return fieldErr("pot", "You can only use the cash that is with you.");
+      if (!p.holderId && x.poolOk === false && !actor.approver) return fieldErr("pot", "Only the accountant gives out cash that is not with a named person.");
+      if (p.holderId && !(await holderNames([p.holderId])).size) return fieldErr("pot", "Choose whose cash it is.");
+      if (x.traced && p.source !== x.traced) return fieldErr("pot", `That cash is ${sourceLabelOf(x.traced).toLowerCase()} — choose the same kind here.`);
+      side.fromHolderId = p.holderId;
+      side.cashSource = p.source;
+      side.asked = p;
+    }
+  } else if (into) side.cashSource = x.traced;
+  if (into) {
+    if (x.toHolder === undefined) side.toHolderId = before?.toAccountId === x.to!.id ? before!.toHolderId : null;
+    else {
+      if (!x.toHolder) return fieldErr("toHolder", "Choose who has the cash now.");
+      const [u] = await q<{ active: boolean; name: string }>(tx, sql`select active, name from users where id = ${x.toHolder}`);
+      if (!u) return fieldErr("toHolder", "Choose who has the cash from the list.");
+      if (!u.active && before?.toHolderId !== x.toHolder) return fieldErr("toHolder", `${u.name} no longer works here.`);
+      side.toHolderId = x.toHolder;
+    }
+  }
+  return ok(side);
+}
+
+/**
+ * NOBODY PAYS OUT CASH THEY DO NOT HOLD. Every write that touches cash goes
+ * through here: it locks the people whose cash moves, writes, and rolls back
+ * if a named person is left below zero and lower than they were. Two spends at
+ * once take turns on the lock, so the second sees what the first left. Cash in
+ * nobody's name is held to the same only where the row chose it (`asked`): the
+ * older books let an account run below zero, with an alert.
+ */
+async function withCash<T>(tx: Tx, actor: Actor, rows: (CashTxnLike | null)[], asked: Pot | null, write: () => Promise<Result<T>>, spent?: string): Promise<Result<T>> {
+  const pots = new Map(rows.flatMap((r) => (r ? cashLegs(r) : [])).map((l) => [potKey(l), { accountId: l.accountId, holderId: l.holderId, source: l.source } as Pot]));
+  if (!pots.size) return write();
+  for (const k of [...new Set([...pots.values()].map((p) => `erp-cash|${p.accountId}|${p.holderId ?? ""}`))].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${k}))`);
+  const accounts = [...new Set([...pots.values()].map((p) => p.accountId))];
+  const was = await potBalanceMap(tx, accounts);
+  const res = await write();
+  if (!res.ok) return res;
+  const now = await potBalanceMap(tx, accounts);
+  for (const [k, p] of pots) {
+    if (!p.holderId && !(asked && potKey(asked) === k)) continue;
+    const a = potLeft(p, was);
+    const b = potLeft(p, now);
+    if (b >= 0 || b >= a) continue;
+    if (spent) return refuse(err(spent, "rule_violation"));
+    const who = p.holderId ? ((await holderNames([p.holderId])).get(p.holderId) ?? "They") : null;
+    const kind = sourceLabelOf(p.source).toLowerCase();
+    if (!who) return refuse(fieldErr("amount", seesBalances(actor) ? `Only ${inr(Math.max(0, a))} of that ${kind} is there.` : "There is not that much cash there."));
+    return refuse(fieldErr("amount", p.holderId === actor.id ? `You have only ${inr(Math.max(0, a))} of ${kind}.` : `${who} has only ${inr(Math.max(0, a))} of ${kind}.`));
+  }
+  return res;
+}
+
+/** Tells somebody cash was put in their name, or taken back out of it. Never the person who did it. */
+export async function tellHolder(actor: Actor, holderId: string | null, event: "erp.cash.given" | "erp.cash.taken_back", title: string, body: string) {
+  if (!holderId || holderId === actor.id) return;
+  /* The link opens the ERP; somebody without it is told all the same, with no link. */
+  const [a] = await q<{ n: number }>(db, sql`select count(*)::int as n from app_access where user_id = ${holderId} and app = 'erp'`);
+  await notifyEvent(event, { message: { title, body, kind: "info", ...(Number(a?.n) ? { href: erpLink("cashPeople") } : { general: true as const }) }, to: { holder: [holderId] }, actorId: actor.id }).catch(() => undefined);
+}
+
+export type HandoverInput = { date: string; pot: string | null; toHolder: string | null; amountPaise: number | null; note: string | null; files: string[] };
+
+/** Cash from one person's hands to another's: one row, both people. The account, the totals, income and expense do not move. */
+export async function saveHandover(actor: Actor, x: HandoverInput): Promise<Result<{ id: string; label: string }>> {
+  if (!x.date) return fieldErr("date", "When was it given?");
+  if (x.date > today()) return fieldErr("date", "A transfer cannot be dated in the future.");
+  if (!(x.amountPaise && x.amountPaise > 0)) return fieldErr("amount", "Enter the amount.");
+  const p = potOf(x.pot);
+  if (!p) return fieldErr("pot", "Choose whose cash it is.");
+  const acc = (await moneyAccounts()).find((a) => a.id === p.accountId && a.kind !== "bank") ?? null;
+  if (!acc) return fieldErr("pot", "Choose whose cash it is.");
+  if (p.holderId && p.holderId === x.toHolder) return fieldErr("toHolder", "Choose somebody else: they already hold it.");
+  const r = await inTx<{ id: string; label: string; to: string; from: string | null; source: CashSourceKind | null }>(async (tx) => {
+    const c = await cashSide(tx, actor, { pot: x.pot, toHolder: x.toHolder, from: acc, to: acc, traced: null, poolOk: false }, null);
+    if (!c.ok) return c;
+    const { asked, ...held } = c.data;
+    const row = { kind: "handover" as const, amountPaise: x.amountPaise!, fromAccountId: acc.id, toAccountId: acc.id, ...held };
+    return withCash(tx, actor, [{ ...row, fromKind: acc.kind, toKind: acc.kind, status: "active" }], asked, async () => {
+      const id = erpId("mtx");
+      const no = await nextNumber(tx, "moneyTxn");
+      await tx.insert(erpMoneyTxns).values({ id, txnNo: no, txnDate: x.date, ...row, mode: "Cash", note: x.note, createdById: actor.id });
+      await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
+      return ok({ id, label: txnLabel(no, x.date), to: held.toHolderId!, from: held.fromHolderId, source: held.cashSource });
+    });
+  });
+  if (!r.ok) return r;
+  await audit(actor, "erp.money.handover.create", r.data.id, { ...x, files: x.files.length });
+  const names = await holderNames([r.data.to, r.data.from]);
+  await tellHolder(actor, r.data.to, "erp.cash.given", `${inr(x.amountPaise)} cash given to you`, `${r.data.label}: ${sourceLabelOf(r.data.source).toLowerCase()} from ${r.data.from ? (names.get(r.data.from) ?? actor.name) : actor.name}. It is in your name until you spend or pass it on.`);
+  return ok({ id: r.data.id, label: r.data.label }, `${r.data.label} · ${inr(x.amountPaise)} given to ${names.get(r.data.to) ?? ""}`);
 }
 
 /* ================================================================ writes */
@@ -336,7 +549,7 @@ export type ExpenseInput = {
    * as before and these two columns are not touched.
    */
   short?: { subcategory: string | null; department: string | null };
-};
+} & Pick<CashAsk, "pot">;
 
 /** Records an expense — always one already paid. On `id`, corrects it, keeping the before in the audit log. */
 export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result<{ id: string; label: string }>> {
@@ -404,9 +617,14 @@ export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result
       const mine = before?.sourceTxnId === sourceId ? before.amountPaise : 0;
       if (!left || left.left + mine < x.amountPaise!) return fieldErr("amount", `Only ${inr((left?.left ?? 0) + mine)} is left of ${left?.label ?? "that cash"}.`);
     }
+    const from = (await moneyAccounts()).find((a) => a.id === fromId) ?? null;
+    const c = await cashSide(tx, actor, { pot: x.pot, from, to: null, traced: sourceKind ? (sourceKind === "customer" ? "collection" : "withdrawal") : null }, before);
+    if (!c.ok) return c;
+    const { asked, ...held } = c.data;
     const values = {
+      ...held,
       txnDate: x.date,
-      kind: "expense",
+      kind: "expense" as const,
       amountPaise: x.amountPaise!,
       fromAccountId: fromId,
       toAccountId: null,
@@ -423,20 +641,22 @@ export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result
       note: x.note,
       updatedAt: new Date(),
     };
-    let id = x.id ?? "";
-    let no = before?.txnNo ?? 0;
-    if (before) {
-      /* A fixed send-back goes back to the accountant; an approved row stays approved (only the accountant can touch it); a correction that lifts an expense over the limit needs review. */
-      const review: Review =
-        before.review === "sent_back" ? "to_review" : before.review === "none" ? reviewFor({ petty: x.petty, advance: false, amountPaise: x.amountPaise! }, cfg["erp.money.approvalAbovePaise"]) : before.review;
-      await tx.update(erpMoneyTxns).set({ ...values, review }).where(eq(erpMoneyTxns.id, before.id));
-    } else {
-      id = erpId("mtx");
-      no = await nextNumber(tx, "moneyTxn");
-      await tx.insert(erpMoneyTxns).values({ id, txnNo: no, ...values, review: reviewFor({ petty: x.petty, advance: false, amountPaise: x.amountPaise! }, cfg["erp.money.approvalAbovePaise"]), createdById: actor.id });
-    }
-    await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
-    return ok({ id, label: txnLabel(no, x.date), before });
+    return withCash(tx, actor, [before, { ...values, fromKind: from?.kind ?? null, toKind: null, status: "active" }], asked, async () => {
+      let id = x.id ?? "";
+      let no = before?.txnNo ?? 0;
+      if (before) {
+        /* A fixed send-back goes back to the accountant; an approved row stays approved (only the accountant can touch it); a correction that lifts an expense over the limit needs review. */
+        const review: Review =
+          before.review === "sent_back" ? "to_review" : before.review === "none" ? reviewFor({ petty: x.petty, advance: false, amountPaise: x.amountPaise! }, cfg["erp.money.approvalAbovePaise"]) : before.review;
+        await tx.update(erpMoneyTxns).set({ ...values, review }).where(eq(erpMoneyTxns.id, before.id));
+      } else {
+        id = erpId("mtx");
+        no = await nextNumber(tx, "moneyTxn");
+        await tx.insert(erpMoneyTxns).values({ id, txnNo: no, ...values, review: reviewFor({ petty: x.petty, advance: false, amountPaise: x.amountPaise! }, cfg["erp.money.approvalAbovePaise"]), createdById: actor.id });
+      }
+      await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
+      return ok({ id, label: txnLabel(no, x.date), before });
+    });
   });
   if (!r.ok) return r;
   await audit(actor, x.id ? "erp.money.expense.edit" : "erp.money.expense.create", r.data.id, { ...x, files: x.files.length }, r.data.before);
@@ -445,7 +665,7 @@ export async function saveExpense(actor: Actor, x: ExpenseInput): Promise<Result
   return ok({ id: r.data.id, label: r.data.label }, `${r.data.label} ${x.id ? "corrected" : "saved"} · ${acc?.name ?? ""} now ${inr(bal)}${bal < 0 ? " — below zero" : ""}`);
 }
 
-export type ReceiptInput = { id?: string; date: string; into: string | null; amountPaise: number | null; customer: string | null; payer: string | null; mode: string | null; reference: string | null; billsText: string | null; note: string | null; files: string[] };
+export type ReceiptInput = { id?: string; date: string; into: string | null; amountPaise: number | null; customer: string | null; payer: string | null; mode: string | null; reference: string | null; billsText: string | null; note: string | null; files: string[] } & Pick<CashAsk, "toHolder">;
 
 export async function saveReceipt(actor: Actor, x: ReceiptInput): Promise<Result<{ id: string; label: string }>> {
   if (!x.date) return fieldErr("date", "When did it arrive?");
@@ -461,7 +681,7 @@ export async function saveReceipt(actor: Actor, x: ReceiptInput): Promise<Result
     if (!customerId) return fieldErr("customer", "Choose the customer from the list.");
   }
   if (!customerId && !x.payer) return fieldErr("customer", "Choose the customer, or name who paid.");
-  const r = await inTx<{ id: string; label: string; before: TxnRow | null }>(async (tx) => {
+  const r = await inTx<{ id: string; label: string; before: TxnRow | null; held: Omit<CashSide, "asked"> }>(async (tx) => {
     let before: TxnRow | null = null;
     if (x.id) {
       await tx.execute(sql`select id from erp_money_txns where id = ${x.id} for update`);
@@ -473,25 +693,31 @@ export async function saveReceipt(actor: Actor, x: ReceiptInput): Promise<Result
       if (before.matchedPaise > 0 && (before.amountPaise !== x.amountPaise || before.toAccountId !== acc.id)) return err("This receipt is matched to a bank line. Undo the match first.", "rule_violation");
       if (before.usedPaise > x.amountPaise!) return err(`${inr(before.usedPaise)} of this cash has already been paid onward.`, "rule_violation");
     }
-    const values = { txnDate: x.date, kind: "receipt", amountPaise: x.amountPaise!, fromAccountId: null, toAccountId: acc.id, mode: x.mode, reference: x.reference, customerId, payer: customerId ? null : x.payer, billsText: x.billsText, note: x.note, updatedAt: new Date() };
-    let id = x.id ?? "";
-    let no = before?.txnNo ?? 0;
-    if (before) await tx.update(erpMoneyTxns).set(values).where(eq(erpMoneyTxns.id, before.id));
-    else {
-      id = erpId("mtx");
-      no = await nextNumber(tx, "moneyTxn");
-      await tx.insert(erpMoneyTxns).values({ id, txnNo: no, ...values, createdById: actor.id });
-    }
-    await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
-    return ok({ id, label: txnLabel(no, x.date), before });
+    const c = await cashSide(tx, actor, { toHolder: x.toHolder, from: null, to: acc, traced: "collection" }, before);
+    if (!c.ok) return c;
+    const { asked, ...held } = c.data;
+    const values = { ...held, txnDate: x.date, kind: "receipt" as const, amountPaise: x.amountPaise!, fromAccountId: null, toAccountId: acc.id, mode: x.mode, reference: x.reference, customerId, payer: customerId ? null : x.payer, billsText: x.billsText, note: x.note, updatedAt: new Date() };
+    return withCash(tx, actor, [before, { ...values, fromKind: null, toKind: acc.kind, status: "active" }], asked, async () => {
+      let id = x.id ?? "";
+      let no = before?.txnNo ?? 0;
+      if (before) await tx.update(erpMoneyTxns).set(values).where(eq(erpMoneyTxns.id, before.id));
+      else {
+        id = erpId("mtx");
+        no = await nextNumber(tx, "moneyTxn");
+        await tx.insert(erpMoneyTxns).values({ id, txnNo: no, ...values, createdById: actor.id });
+      }
+      await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
+      return ok({ id, label: txnLabel(no, x.date), before, held });
+    });
   });
   if (!r.ok) return r;
   await audit(actor, x.id ? "erp.money.receipt.edit" : "erp.money.receipt.create", r.data.id, { ...x, files: x.files.length }, r.data.before);
+  if (r.data.held.toHolderId !== r.data.before?.toHolderId) await tellHolder(actor, r.data.held.toHolderId, "erp.cash.given", `${inr(x.amountPaise)} cash put in your name`, `${r.data.label}: received from ${x.customer ?? x.payer ?? "a customer"}, recorded by ${actor.name}.`);
   const bal = (await accountBalanceMap()).get(acc.id) ?? 0;
   return ok({ id: r.data.id, label: r.data.label }, `${r.data.label} ${x.id ? "corrected" : "recorded"} · ${acc.name} now ${inr(bal)}`);
 }
 
-export type TransferInput = { id?: string; date: string; from: string | null; to: string | null; amountPaise: number | null; mode: string | null; reference: string | null; source: string | null; note: string | null; files: string[] };
+export type TransferInput = { id?: string; date: string; from: string | null; to: string | null; amountPaise: number | null; mode: string | null; reference: string | null; source: string | null; note: string | null; files: string[] } & CashAsk;
 
 export async function saveTransfer(actor: Actor, x: TransferInput): Promise<Result<{ id: string; label: string }>> {
   if (!x.date) return fieldErr("date", "When did it move?");
@@ -503,7 +729,7 @@ export async function saveTransfer(actor: Actor, x: TransferInput): Promise<Resu
   if (from.id === to.id) return fieldErr("to", "A transfer moves money between two different accounts.");
   if (!(x.amountPaise && x.amountPaise > 0)) return fieldErr("amount", "Enter the amount.");
   if (!x.mode || !(PAY_MODES as readonly string[]).includes(x.mode)) return fieldErr("mode", "Choose how it moved.");
-  const r = await inTx<{ id: string; label: string; before: TxnRow | null }>(async (tx) => {
+  const r = await inTx<{ id: string; label: string; before: TxnRow | null; held: Omit<CashSide, "asked"> }>(async (tx) => {
     let before: TxnRow | null = null;
     if (x.id) {
       await tx.execute(sql`select id from erp_money_txns where id = ${x.id} for update`);
@@ -524,20 +750,26 @@ export async function saveTransfer(actor: Actor, x: TransferInput): Promise<Resu
       const mine = before?.sourceTxnId === sourceId ? before.amountPaise : 0;
       if (!left || left.left + mine < x.amountPaise!) return fieldErr("amount", `Only ${inr((left?.left ?? 0) + mine)} is left of ${left?.label ?? "that cash"}.`);
     }
-    const values = { txnDate: x.date, kind: "transfer", amountPaise: x.amountPaise!, fromAccountId: from.id, toAccountId: to.id, mode: x.mode, reference: x.reference, sourceTxnId: sourceId, note: x.note, updatedAt: new Date() };
-    let id = x.id ?? "";
-    let no = before?.txnNo ?? 0;
-    if (before) await tx.update(erpMoneyTxns).set(values).where(eq(erpMoneyTxns.id, before.id));
-    else {
-      id = erpId("mtx");
-      no = await nextNumber(tx, "moneyTxn");
-      await tx.insert(erpMoneyTxns).values({ id, txnNo: no, ...values, createdById: actor.id });
-    }
-    await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
-    return ok({ id, label: txnLabel(no, x.date), before });
+    const c = await cashSide(tx, actor, { pot: x.pot, toHolder: x.toHolder, from, to, traced: sourceId ? "collection" : from.kind === "bank" && to.kind !== "bank" ? "withdrawal" : null }, before);
+    if (!c.ok) return c;
+    const { asked, ...held } = c.data;
+    const values = { ...held, txnDate: x.date, kind: "transfer" as const, amountPaise: x.amountPaise!, fromAccountId: from.id, toAccountId: to.id, mode: x.mode, reference: x.reference, sourceTxnId: sourceId, note: x.note, updatedAt: new Date() };
+    return withCash(tx, actor, [before, { ...values, fromKind: from.kind, toKind: to.kind, status: "active" }], asked, async () => {
+      let id = x.id ?? "";
+      let no = before?.txnNo ?? 0;
+      if (before) await tx.update(erpMoneyTxns).set(values).where(eq(erpMoneyTxns.id, before.id));
+      else {
+        id = erpId("mtx");
+        no = await nextNumber(tx, "moneyTxn");
+        await tx.insert(erpMoneyTxns).values({ id, txnNo: no, ...values, createdById: actor.id });
+      }
+      await bindErpFiles(tx as unknown as typeof db, x.files, "erp_money_txn", id, actor.id);
+      return ok({ id, label: txnLabel(no, x.date), before, held });
+    });
   });
   if (!r.ok) return r;
   await audit(actor, x.id ? "erp.money.transfer.edit" : "erp.money.transfer.create", r.data.id, { ...x, files: x.files.length }, r.data.before);
+  if (r.data.held.toHolderId !== r.data.before?.toHolderId) await tellHolder(actor, r.data.held.toHolderId, "erp.cash.given", `${inr(x.amountPaise)} cash put in your name`, `${r.data.label}: ${from.name} to ${to.name}, recorded by ${actor.name}.`);
   const bal = await accountBalanceMap();
   return ok({ id: r.data.id, label: r.data.label }, `${r.data.label} · ${from.name} ${inr(bal.get(from.id) ?? 0)} · ${to.name} ${inr(bal.get(to.id) ?? 0)}`);
 }
@@ -560,9 +792,20 @@ export async function reviewTxns(actor: Actor, ids: string[], decision: "approve
   return okVoid(`${go.length} ${decision === "approved" ? "approved" : "sent back"}${skipped}`);
 }
 
+/** Why taking cash back out of somebody's hands is refused once they have used it. */
+export const cashSpentWhy = (t: Pick<TxnRow, "toHolder">): string => `${t.toHolder ?? "The person holding it"} has already spent or passed on part of this cash. Cancel those first.`;
+
+/** Whether cancelling `t` would leave the person it went to below zero — for the report shown before a cancel. */
+export async function cancelLeavesShort(t: TxnRow): Promise<boolean> {
+  if (!t.toHolderId || !t.toAccountId || t.toKind === "bank") return false;
+  const bal = await potBalanceMap(db, [t.toAccountId]);
+  return (bal.get(potKey({ accountId: t.toAccountId, holderId: t.toHolderId, source: t.cashSource })) ?? 0) < t.amountPaise;
+}
+
 /** Cancels a transaction with a reason. It stays, marked cancelled, and its legs stop counting. */
 export async function cancelTxn(actor: Actor, id: string, reason: string): Promise<Result> {
   if (reason.trim().length < 10) return fieldErr("reason", "Say why (10 characters or more).");
+  let gone: TxnRow | null = null;
   const r = await inTx(async (tx) => {
     await tx.execute(sql`select id from erp_money_txns where id = ${id} for update`);
     const [t] = await txnRows(sql`t.id = ${id}`, tx);
@@ -578,10 +821,24 @@ export async function cancelTxn(actor: Actor, id: string, reason: string): Promi
       const [a] = await tx.select().from(erpAdvances).where(eq(erpAdvances.id, t.advanceId));
       if (a?.status === "settled") return err("The advance is settled. Reopen it first.", "rule_violation");
     }
-    await tx.update(erpMoneyTxns).set({ status: "cancelled", cancelReason: reason.trim(), cancelledById: actor.id, cancelledAt: new Date(), updatedAt: new Date() }).where(eq(erpMoneyTxns.id, id));
-    return okVoid(`${t.label} cancelled`);
+    return withCash(
+      tx,
+      actor,
+      [t],
+      null,
+      async () => {
+        await tx.update(erpMoneyTxns).set({ status: "cancelled", cancelReason: reason.trim(), cancelledById: actor.id, cancelledAt: new Date(), updatedAt: new Date() }).where(eq(erpMoneyTxns.id, id));
+        gone = t;
+        return okVoid(`${t.label} cancelled`);
+      },
+      cashSpentWhy(t),
+    );
   });
-  if (r.ok) await audit(actor, "erp.money.cancel", id, { reason });
+  if (r.ok) {
+    await audit(actor, "erp.money.cancel", id, { reason });
+    const t = gone as TxnRow | null;
+    if (t?.toHolderId) await tellHolder(actor, t.toHolderId, "erp.cash.taken_back", `${inr(t.amountPaise)} cash taken out of your name`, `${t.label} was cancelled by ${actor.name}: ${reason.trim()}`);
+  }
   return r;
 }
 
@@ -649,7 +906,7 @@ export async function advanceRows(where: SQL = sql`true`): Promise<AdvanceRow[]>
 }
 
 /** `userId` is the person it is given to — the account the picker offered, never a name. */
-export type AdvanceInput = { userId: string | null; amountPaise: number | null; date: string; purpose: string | null; billsDueOn: string | null; from: string | null; mode: string | null; reference: string | null; note: string | null };
+export type AdvanceInput = { userId: string | null; amountPaise: number | null; date: string; purpose: string | null; billsDueOn: string | null; from: string | null; mode: string | null; reference: string | null; note: string | null } & Pick<CashAsk, "pot">;
 
 /** Gives an employee a lump sum: a transfer out of an account into their hands, not an expense. */
 export async function giveAdvance(actor: Actor, x: AdvanceInput): Promise<Result<{ id: string; label: string }>> {
@@ -688,12 +945,17 @@ export async function giveAdvance(actor: Actor, x: AdvanceInput): Promise<Result
            limit 1`,
     );
     if (open) return fieldErr("employee", `${open.who} still holds ${advanceLabel(Number(open.no), open.on)}. Settle it before giving another.`);
-    const id = erpId("adv");
-    const no = await nextNumber(tx, "advance");
-    await tx.insert(erpAdvances).values({ id, advanceNo: no, userId: person.id, employeeId: person.employeeId, employeeName: person.name, purpose: x.purpose, issuedOn: x.date, billsDueOn: x.billsDueOn, createdById: actor.id });
-    const tno = await nextNumber(tx, "moneyTxn");
-    await tx.insert(erpMoneyTxns).values({ id: erpId("mtx"), txnNo: tno, txnDate: x.date, kind: "advance", amountPaise: x.amountPaise!, fromAccountId: from.id, mode: x.mode, reference: x.reference, advanceId: id, description: x.purpose, note: x.note, createdById: actor.id });
-    return ok({ id, label: advanceLabel(no, x.date) });
+    const c = await cashSide(tx, actor, { pot: x.pot, from, to: null, traced: null }, null);
+    if (!c.ok) return c;
+    const { asked, ...held } = c.data;
+    return withCash(tx, actor, [{ kind: "advance", amountPaise: x.amountPaise!, fromAccountId: from.id, toAccountId: null, fromKind: from.kind, toKind: null, status: "active", ...held }], asked, async () => {
+      const id = erpId("adv");
+      const no = await nextNumber(tx, "advance");
+      await tx.insert(erpAdvances).values({ id, advanceNo: no, userId: person.id, employeeId: person.employeeId, employeeName: person.name, purpose: x.purpose, issuedOn: x.date, billsDueOn: x.billsDueOn, createdById: actor.id });
+      const tno = await nextNumber(tx, "moneyTxn");
+      await tx.insert(erpMoneyTxns).values({ id: erpId("mtx"), txnNo: tno, txnDate: x.date, kind: "advance", amountPaise: x.amountPaise!, fromAccountId: from.id, ...held, mode: x.mode, reference: x.reference, advanceId: id, description: x.purpose, note: x.note, createdById: actor.id });
+      return ok({ id, label: advanceLabel(no, x.date) });
+    });
   });
   if (!r.ok) return r;
   await audit(actor, "erp.money.advance.give", r.data.id, x);
@@ -720,7 +982,7 @@ export function advanceEditLock(a: Pick<AdvanceRow, "status" | "bills" | "issueT
   return { why: "", moneyWhy };
 }
 
-export type AdvanceEdit = { amountPaise: number | null; date: string; purpose: string | null; billsDueOn: string | null; from: string | null; mode: string | null; reference: string | null; note: string | null };
+export type AdvanceEdit = { amountPaise: number | null; date: string; purpose: string | null; billsDueOn: string | null; from: string | null; mode: string | null; reference: string | null; note: string | null } & Pick<CashAsk, "pot">;
 
 /** Corrects an advance and the row that paid it out, in place, keeping the before in the audit log. Who holds it never changes: that is a cancel and a new advance. */
 export async function editAdvance(actor: Actor, advanceId: string, x: AdvanceEdit): Promise<Result> {
@@ -741,14 +1003,20 @@ export async function editAdvance(actor: Actor, advanceId: string, x: AdvanceEdi
     const from = (await moneyAccounts()).find((m) => m.id === issue.fromAccountId && m.name === x.from) ?? (await accountByName(tx, x.from));
     if (!from) return fieldErr("from", "Choose the account it was given from.");
     if (lock.moneyWhy && (x.amountPaise !== issue.amountPaise || x.date !== a.issuedOn || from.id !== issue.fromAccountId || (issue.mode != null && x.mode !== issue.mode))) return err(`${lock.moneyWhy}.`, "rule_violation");
-    await tx.update(erpAdvances).set({ purpose: x.purpose, issuedOn: x.date, billsDueOn: x.billsDueOn }).where(eq(erpAdvances.id, advanceId));
-    await tx
-      .update(erpMoneyTxns)
-      .set({ txnDate: x.date, amountPaise: x.amountPaise!, fromAccountId: from.id, mode: x.mode, reference: x.reference, description: x.purpose, note: x.note, updatedAt: new Date() })
-      .where(eq(erpMoneyTxns.id, issue.id));
-    return ok({
-      label: advanceLabel(a.no, x.date),
-      before: { amountPaise: issue.amountPaise, date: a.issuedOn, purpose: a.purpose, billsDueOn: a.billsDueOn, from: issue.from, mode: issue.mode, reference: issue.reference, note: issue.note },
+    const c = await cashSide(tx, actor, { pot: x.pot, from, to: null, traced: null }, issue);
+    if (!c.ok) return c;
+    const { asked, ...held } = c.data;
+    if (lock.moneyWhy && (held.fromHolderId !== issue.fromHolderId || held.cashSource !== issue.cashSource)) return err(`${lock.moneyWhy}.`, "rule_violation");
+    return withCash(tx, actor, [issue, { ...issue, ...held, amountPaise: x.amountPaise!, fromAccountId: from.id, fromKind: from.kind }], asked, async () => {
+      await tx.update(erpAdvances).set({ purpose: x.purpose, issuedOn: x.date, billsDueOn: x.billsDueOn }).where(eq(erpAdvances.id, advanceId));
+      await tx
+        .update(erpMoneyTxns)
+        .set({ ...held, txnDate: x.date, amountPaise: x.amountPaise!, fromAccountId: from.id, mode: x.mode, reference: x.reference, description: x.purpose, note: x.note, updatedAt: new Date() })
+        .where(eq(erpMoneyTxns.id, issue.id));
+      return ok({
+        label: advanceLabel(a.no, x.date),
+        before: { amountPaise: issue.amountPaise, date: a.issuedOn, purpose: a.purpose, billsDueOn: a.billsDueOn, from: issue.from, mode: issue.mode, reference: issue.reference, note: issue.note, fromHolderId: issue.fromHolderId, cashSource: issue.cashSource },
+      });
     });
   });
   if (!r.ok) return r;
@@ -809,7 +1077,7 @@ export async function submitAdvanceBills(actor: Actor, advanceId: string, bills:
 }
 
 /** Closes an advance: the unspent part comes back, or the overspend is paid out — one transaction either way. */
-export async function settleAdvance(actor: Actor, advanceId: string, accountName: string | null, mode: string | null): Promise<Result> {
+export async function settleAdvance(actor: Actor, advanceId: string, accountName: string | null, mode: string | null, ask: CashAsk = {}): Promise<Result> {
   if (!actor.approver) return err("Only the accountant settles an advance.", "not_permitted");
   const acc = await accountByName(db, accountName);
   if (!acc) return fieldErr("account", "Choose the account.");
@@ -820,20 +1088,28 @@ export async function settleAdvance(actor: Actor, advanceId: string, accountName
     if (a.position.settleWhy) return err(a.position.settleWhy, "rule_violation");
     const amount = a.position.settleAmount;
     if (amount !== 0) {
-      const no = await nextNumber(tx, "moneyTxn");
-      await tx.insert(erpMoneyTxns).values({
-        id: erpId("mtx"),
-        txnNo: no,
-        txnDate: today(),
-        kind: amount > 0 ? "advance_return" : "advance_topup",
-        amountPaise: Math.abs(amount),
-        fromAccountId: amount > 0 ? null : acc.id,
-        toAccountId: amount > 0 ? acc.id : null,
-        mode: mode ?? "Cash",
-        advanceId,
-        description: amount > 0 ? `Unspent part of ${a.label} returned` : `Spent beyond ${a.label}, paid back to ${a.employee}`,
-        createdById: actor.id,
+      const back = amount > 0;
+      /* The unspent part is the same cash the advance was given from. */
+      const given = a.issueTxn?.fromKind === "bank" ? ("withdrawal" as const) : (a.issueTxn?.cashSource ?? null);
+      const c = await cashSide(tx, actor, { ...ask, from: back ? null : acc, to: back ? acc : null, traced: back ? given : null }, null);
+      if (!c.ok) return c;
+      const { asked, ...held } = c.data;
+      const row = { kind: back ? ("advance_return" as const) : ("advance_topup" as const), amountPaise: Math.abs(amount), fromAccountId: back ? null : acc.id, toAccountId: back ? acc.id : null, ...held };
+      const paid = await withCash(tx, actor, [{ ...row, fromKind: back ? null : acc.kind, toKind: back ? acc.kind : null, status: "active" }], asked, async () => {
+        const no = await nextNumber(tx, "moneyTxn");
+        await tx.insert(erpMoneyTxns).values({
+          id: erpId("mtx"),
+          txnNo: no,
+          txnDate: today(),
+          ...row,
+          mode: mode ?? "Cash",
+          advanceId,
+          description: amount > 0 ? `Unspent part of ${a.label} returned` : `Spent beyond ${a.label}, paid back to ${a.employee}`,
+          createdById: actor.id,
+        });
+        return okVoid();
       });
+      if (!paid.ok) return paid;
     }
     await tx.update(erpAdvances).set({ status: "settled", settledAt: new Date(), settledById: actor.id }).where(eq(erpAdvances.id, advanceId));
     return okVoid(amount > 0 ? `${a.label} settled · ${inr(amount)} returned to ${acc.name}` : amount < 0 ? `${a.label} settled · ${inr(-amount)} paid to ${a.employee} from ${acc.name}` : `${a.label} settled · nothing left over`);
@@ -852,9 +1128,12 @@ export async function reopenAdvance(actor: Actor, advanceId: string, reason: str
     if (a.status !== "settled") return err("Only a settled advance is reopened.", "rule_violation");
     const [m] = await q<{ n: number }>(tx, sql`select count(*)::int as n from erp_bank_matches m join erp_money_txns t on t.id = m.txn_id where t.advance_id = ${advanceId} and t.kind in ('advance_return', 'advance_topup') and t.status = 'active' and m.voided_at is null`);
     if (Number(m?.n) > 0) return err("The settlement is matched to a bank line. Undo the match first.", "rule_violation");
-    await tx.update(erpMoneyTxns).set({ status: "cancelled", cancelReason: `Advance reopened: ${reason.trim()}`, cancelledById: actor.id, cancelledAt: new Date(), updatedAt: new Date() }).where(and(eq(erpMoneyTxns.advanceId, advanceId), sql`${erpMoneyTxns.kind} in ('advance_return', 'advance_topup')`, eq(erpMoneyTxns.status, "active")));
-    await tx.update(erpAdvances).set({ status: "open", settledAt: null, settledById: null }).where(eq(erpAdvances.id, advanceId));
-    return okVoid("Advance open again");
+    const undone = await txnRows(sql`t.advance_id = ${advanceId} and t.kind in ('advance_return', 'advance_topup') and t.status = 'active'`, tx);
+    return withCash(tx, actor, undone, null, async () => {
+      await tx.update(erpMoneyTxns).set({ status: "cancelled", cancelReason: `Advance reopened: ${reason.trim()}`, cancelledById: actor.id, cancelledAt: new Date(), updatedAt: new Date() }).where(and(eq(erpMoneyTxns.advanceId, advanceId), sql`${erpMoneyTxns.kind} in ('advance_return', 'advance_topup')`, eq(erpMoneyTxns.status, "active")));
+      await tx.update(erpAdvances).set({ status: "open", settledAt: null, settledById: null }).where(eq(erpAdvances.id, advanceId));
+      return okVoid("Advance open again");
+    }, cashSpentWhy({ toHolder: undone.find((u) => u.toHolder)?.toHolder ?? null }));
   });
   if (r.ok) await audit(actor, "erp.money.advance.reopen", advanceId, { reason });
   return r;
@@ -1129,16 +1408,24 @@ export async function saveAccount(actor: Actor, x: { id?: string; name: string |
 
 /* ------------------------------------------------------------- scrap receipts */
 
+/** The scrap desk's writes: they reach Petty Cash through a receipt, with their own powers already checked. */
+const SCRAP_DESK: Actor = { id: "", name: "", administrator: false, approver: false };
+/** The scrap forms call the field `heldBy`. */
+const heldByErr = (r: Result<never>): Result<never> => (r.ok ? r : fieldErr("heldBy", r.fieldErrors?.[0]?.message ?? r.error));
+
 /**
  * The money side of a scrap buyer's receipt, written in the receipt's own
  * transaction: one arrival of money, one row here, so the balances include it.
  */
-export async function recordScrapMoney(tx: Ex & { insert: Tx["insert"] }, x: { scrapReceiptId: string; date: string; mode: string; amountPaise: number; accountName: string | null; payer: string; reference: string | null; note: string | null; createdById: string }): Promise<Result<null>> {
+export async function recordScrapMoney(tx: Ex & { insert: Tx["insert"] }, x: { scrapReceiptId: string; date: string; mode: string; amountPaise: number; accountName: string | null; payer: string; reference: string | null; note: string | null; createdById: string; toHolder?: string | null }): Promise<Result<null>> {
   const acc = (await moneyAccounts()).find((a) => a.name === x.accountName && a.active) ?? null;
   if (!acc) return fieldErr("into", "Choose the account it came into.");
   if (acc.kind !== "bank" && x.mode !== "Cash") return fieldErr("into", `${acc.name} only takes cash.`);
+  /* Only money coming in, so nobody's cash can run short. */
+  const c = await cashSide(tx, SCRAP_DESK, { toHolder: x.toHolder, from: null, to: acc, traced: "collection" }, null);
+  if (!c.ok) return heldByErr(c);
   const no = await nextNumber(tx, "moneyTxn");
-  await tx.insert(erpMoneyTxns).values({ id: erpId("mtx"), txnNo: no, txnDate: x.date, kind: "receipt", amountPaise: x.amountPaise, toAccountId: acc.id, mode: x.mode === "Bank transfer" ? "NEFT" : x.mode, reference: x.reference, payer: x.payer, scrapReceiptId: x.scrapReceiptId, note: x.note, createdById: x.createdById });
+  await tx.insert(erpMoneyTxns).values({ id: erpId("mtx"), txnNo: no, txnDate: x.date, toHolderId: c.data.toHolderId, cashSource: c.data.cashSource, kind: "receipt", amountPaise: x.amountPaise, toAccountId: acc.id, mode: x.mode === "Bank transfer" ? "NEFT" : x.mode, reference: x.reference, payer: x.payer, scrapReceiptId: x.scrapReceiptId, note: x.note, createdById: x.createdById });
   return ok(null);
 }
 
@@ -1149,7 +1436,7 @@ export async function recordScrapMoney(tx: Ex & { insert: Tx["insert"] }, x: { s
  */
 export async function editScrapMoney(
   tx: Tx,
-  x: { scrapReceiptId: string; date: string; mode: string; amountPaise: number; accountName: string | null; payer: string; reference: string | null; note: string | null; matchedToSales: boolean },
+  x: { scrapReceiptId: string; date: string; mode: string; amountPaise: number; accountName: string | null; payer: string; reference: string | null; note: string | null; matchedToSales: boolean; toHolder?: string | null },
 ): Promise<Result<{ before: string | null }>> {
   await tx.execute(sql`select id from erp_money_txns where scrap_receipt_id = ${x.scrapReceiptId} and status = 'active' for update`);
   const [t] = await txnRows(sql`t.scrap_receipt_id = ${x.scrapReceiptId} and t.status = 'active'`, tx);
@@ -1164,11 +1451,23 @@ export async function editScrapMoney(
   if (t.matchedPaise > 0 && (moved || x.amountPaise !== t.amountPaise)) return err("Its money is matched to a bank line. Undo that match first to change the amount or the account.", "rule_violation");
   if (t.usedPaise > 0 && moved) return fieldErr("into", "Cash from it has been paid onward, so it stays in the account it came into.");
   if (t.usedPaise > x.amountPaise) return fieldErr("amount", `${inr(t.usedPaise)} of it has been paid onward — it cannot be less than that.`);
-  await tx
-    .update(erpMoneyTxns)
-    .set({ txnDate: x.date, amountPaise: x.amountPaise, toAccountId: acc.id, mode: x.mode === "Bank transfer" ? "NEFT" : x.mode, reference: x.reference, payer: x.payer, note: x.note, updatedAt: new Date() })
-    .where(eq(erpMoneyTxns.id, t.id));
-  return ok({ before: t.to });
+  const c = await cashSide(tx, SCRAP_DESK, { toHolder: x.toHolder, from: null, to: acc, traced: "collection" }, t);
+  if (!c.ok) return heldByErr(c);
+  const held = { toHolderId: c.data.toHolderId, cashSource: c.data.cashSource };
+  return withCash(
+    tx,
+    SCRAP_DESK,
+    [t, { ...t, ...held, amountPaise: x.amountPaise, toAccountId: acc.id, toKind: acc.kind }],
+    null,
+    async () => {
+      await tx
+        .update(erpMoneyTxns)
+        .set({ ...held, txnDate: x.date, amountPaise: x.amountPaise, toAccountId: acc.id, mode: x.mode === "Bank transfer" ? "NEFT" : x.mode, reference: x.reference, payer: x.payer, note: x.note, updatedAt: new Date() })
+        .where(eq(erpMoneyTxns.id, t.id));
+      return ok({ before: t.to });
+    },
+    cashSpentWhy(t),
+  );
 }
 
 export async function cancelScrapMoney(tx: Tx, scrapReceiptId: string, reason: string, byId: string): Promise<Result<null>> {
@@ -1176,8 +1475,17 @@ export async function cancelScrapMoney(tx: Tx, scrapReceiptId: string, reason: s
   if (!t) return ok(null);
   if (t.matchedPaise > 0) return err("Its money is matched to a bank line. Undo that match on Petty Cash → Bank statement first.", "rule_violation");
   if (t.usedPaise > 0) return err("Cash from it has been paid onward. Cancel those first.", "rule_violation");
-  await tx.update(erpMoneyTxns).set({ status: "cancelled", cancelReason: `Scrap receipt voided: ${reason}`, cancelledById: byId, cancelledAt: new Date(), updatedAt: new Date() }).where(eq(erpMoneyTxns.id, t.id));
-  return ok(null);
+  return withCash(
+    tx,
+    SCRAP_DESK,
+    [t],
+    null,
+    async () => {
+      await tx.update(erpMoneyTxns).set({ status: "cancelled", cancelReason: `Scrap receipt voided: ${reason}`, cancelledById: byId, cancelledAt: new Date(), updatedAt: new Date() }).where(eq(erpMoneyTxns.id, t.id));
+      return ok(null);
+    },
+    cashSpentWhy(t),
+  );
 }
 
 /* ---------------------------------------------------------------- overview */

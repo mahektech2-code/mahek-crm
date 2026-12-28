@@ -21,7 +21,7 @@
  * settled exactly as before (`settle`). With nothing named, it is the oldest
  * first spread it always was (`auto`).
  */
-import { billBalance, oldestFirst, type AllocatableBill, type AllocationRequest } from "./allocation";
+import { allocate, billBalance, oldestFirst, optionRequest, type AllocatableBill, type AllocationOption, type AllocationRequest } from "./allocation";
 
 export type FieldCollectionPlan = {
   request: AllocationRequest;
@@ -33,8 +33,27 @@ export type FieldCollectionPlan = {
 
 export function planFieldCollection(
   bills: readonly AllocatableBill[],
-  input: { amountPaise: number; billIds?: readonly string[] | null },
+  input: {
+    amountPaise: number;
+    billIds?: readonly string[] | null;
+    /** What the salesman chose. Absent from builds before the five options: named bills are settled, nothing named goes oldest first, which is what those screens say. */
+    allocation?: AllocationOption | null;
+    /** `custom`: his own split, paise by bill id. */
+    billAmounts?: Readonly<Record<string, number>> | null;
+  },
 ): FieldCollectionPlan {
+  const said = input.allocation ?? null;
+  if (said === "oldest" || said === "newest" || said === "on-account") {
+    return { request: { ...optionRequest(said), amount: input.amountPaise }, flag: null, settledNamed: [] };
+  }
+  if (said === "custom" && input.billAmounts) {
+    const request: AllocationRequest = { mode: "custom", amount: input.amountPaise, custom: input.billAmounts };
+    if (!allocate(bills, request).errors.length) return { request, flag: null, settledNamed: [] };
+    /* His split no longer fits. The money is real, so the bills he named are
+       filled as far as they go, and accounts are told below. */
+    const plan = planFieldCollection(bills, { amountPaise: input.amountPaise, billIds: Object.keys(input.billAmounts) });
+    return { ...plan, flag: plan.flag ?? "The salesman split this between bills himself, but a bill has changed since, so it was applied to them oldest first. Check where it should go before confirming." };
+  }
   const named = [...new Set(input.billIds ?? [])];
   if (!named.length) return { request: { mode: "auto", amount: input.amountPaise }, flag: null, settledNamed: [] };
 

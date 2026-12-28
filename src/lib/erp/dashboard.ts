@@ -26,6 +26,8 @@ import { openMismatches } from "./floor-checks";
 import { adjustmentReasonLabel } from "./engines/stock-check";
 import type { Tone } from "./ui";
 import { fd, nf } from "./ui";
+import { cashPeople } from "./cash-people";
+import { CASH_SOURCE_LABEL, CASH_SOURCES } from "./engines/money";
 import { moneyOverview, seesBalances } from "./money";
 
 /* ---------------------------------------------------------------------------
@@ -530,6 +532,13 @@ export async function dashboardSections(ctx: ErpContext, godownName: string | nu
     /* Balances are the accountant's and an administrator's only (`seesBalances`). */
     const sees = seesBalances({ approver: ctx.powers.has("approveMoney"), administrator: ctx.administrator });
     const tiles: Tile[] = (sees ? o.accounts : []).map((a) => ({ l: a.name, v: rupees(a.balance), sub: a.kind === "bank" && a.unmatched ? `${a.unmatched} bank lines not matched` : "balance", tone: a.balance < 0 && a.kind !== "bank" ? ("danger" as Tone) : undefined, href: tileHref(a.kind === "bank" ? (a.id === "macc_icici" ? "stmtIcici" : "stmtKotak") : a.kind === "petty" ? "stmtPetty" : "stmtCash", null, "") }));
+    /* The company's cash by which cash it is, and each person's own for them. */
+    if (has("cashPeople")) {
+      const cash = await cashPeople({ id: ctx.user.id, approver: ctx.powers.has("approveMoney"), administrator: ctx.administrator }, { period: "all", history: "all" }, today());
+      const href = tileHref("cashPeople", null, "");
+      if (sees) for (const src of CASH_SOURCES) tiles.push({ l: CASH_SOURCE_LABEL[src], v: rupees(cash.total.bySource[src]), sub: "of the cash held", tone: cash.total.bySource[src] < 0 ? "danger" : undefined, href });
+      else if (cash.total.balance) tiles.push({ l: "Company cash with you", v: rupees(cash.total.balance), sub: "in your name", href });
+    }
     if (ctx.powers.has("approveMoney")) tiles.push({ l: "Waiting for review", v: nf(o.review.n + o.pettyReview.n), sub: rupees(o.review.paise + o.pettyReview.paise), tone: o.review.n + o.pettyReview.n ? ("warn" as Tone) : undefined, href: tileHref("moneyReview", null, "") });
     if (o.advancesOpen.n) tiles.push({ l: "Advances open", v: nf(o.advancesOpen.n), sub: `${rupees(o.advancesOpen.withThem)} with employees${o.advancesOpen.late ? ` · ${o.advancesOpen.late} late` : ""}`, tone: o.advancesOpen.late ? ("danger" as Tone) : undefined, href: tileHref("advances", null, "") });
     push("Petty Cash", tiles);

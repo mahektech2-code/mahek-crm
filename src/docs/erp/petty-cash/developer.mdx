@@ -13,6 +13,7 @@ Petty Cash is one ERP screen (`expenses`, so its grant `erp.expenses` is the one
 | Screens | `src/app/erp/expenses/screens.tsx` | lists, statement, drawer, advance page, bank view |
 | Dialogs | `src/app/erp/expenses/money-dialogs.tsx` | expense, petty cash, receipt, transfer, advance, bills |
 | Reads / writes | `src/lib/erp/money-views.ts`, `src/lib/actions/erp-money.ts` | the screens' reads, the dialogs' server actions |
+| Cash with people | `src/lib/erp/cash-people.ts`, `src/app/erp/expenses/cash-people.tsx` | who holds the cash, both kinds, the history; also mounted at `/accounts/cash` (`accounts.cash`) |
 | Record panel | `src/app/erp/_ui/panels/money.tsx` | figures, where the money went, the bills |
 | Scrap receipts | `src/lib/erp/drums.ts` | `recordReceipt` writes the money row in its own transaction |
 
@@ -21,6 +22,14 @@ Petty Cash is one ERP screen (`expenses`, so its grant `erp.expenses` is the one
 <Code file="src/lib/erp/engines/money.ts" symbol="legs" />
 
 <Code file="src/lib/erp/engines/money.ts" symbol="advancePosition" />
+
+## Who holds the cash
+
+`withCash` in `src/lib/erp/money.ts` guards every write that touches cash: it locks the people, writes, and rolls back if a named person ends below zero.
+
+<Code file="src/lib/erp/engines/money.ts" symbol="cashLegs" />
+
+<Code file="src/lib/erp/engines/money.ts" symbol="cashBoard" />
 
 ## Matching a bank line
 
@@ -52,3 +61,4 @@ The old `erp_credits` and `erp_expenses` are kept and read only by the Old recor
 |---|---|---|
 | `npm run test` | `src/lib/erp/engines/money.test.ts` | legs, balances, statements, advances, duplicates, bank statement parsing and matching |
 | `npm run test:integration` | `src/lib/erp/erp-money.test.ts` | every write end to end: expenses and review, traced cash, advances, bank import and matching, scrap receipts, every tab loading |
+| `npm run test:integration` | `src/lib/erp/erp-cash-people.test.ts` | person-wise balances, both sources, transfers, two spends at once, cancelling, who sees what |

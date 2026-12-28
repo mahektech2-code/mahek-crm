@@ -26,6 +26,7 @@ import {
 } from "@/lib/actions/crm";
 import { ageLabel, cleanDecimal, money, parseDecimal, parseRupees, rupeesFromPaise, shortDate, stamp, today as todayISO } from "@/lib/format";
 import { whenLabel } from "@/lib/whatsapp-status";
+import { AllocationPicker, CustomerAllocation, pickRequest, previewPick, startingPick, useOpenBills, type AllocationPick } from "@/components/payments/allocation-picker";
 import { PaymentModeFields } from "@/components/crm/payment-mode-fields";
 import type { FollowUpPanelData } from "@/lib/services/payment-followup-service";
 import type { ReminderPreview } from "@/lib/services/whatsapp-service";
@@ -187,6 +188,7 @@ function PanelBody({
 
   const [outcome, setOutcome] = React.useState<string | null>(null);
   const [amount, setAmount] = React.useState("");
+  const [where, setWhere] = React.useState<AllocationPick | null>(null);
   const [date, setDate] = React.useState("");
   const [chips, setChips] = React.useState<string[]>([]);
   const [typed, setTyped] = React.useState("");
@@ -270,6 +272,7 @@ function PanelBody({
           customerId: panel.customerId,
           outcome: def.key as Exclude<typeof def.key, "part">,
           amount: parseDecimal(amount) ?? undefined,
+          where: def.key === "paid" && where ? pickRequest(where) : undefined,
           date: date || undefined,
           notes: notes.trim() || undefined,
           chips,
@@ -489,6 +492,7 @@ function PanelBody({
                       if (key === outcome) return;
                       setOutcome(key);
                       setAmount("");
+                      setWhere(null);
                       setDate("");
                       // Quick notes belong to an outcome; what was typed
                       // belongs to the call, so a change of mind keeps it.
@@ -497,6 +501,9 @@ function PanelBody({
                     }}
                     amount={amount}
                     setAmount={setAmount}
+                    customerId={panel.customerId}
+                    where={where}
+                    setWhere={setWhere}
                     date={date}
                     setDate={setDate}
                     chips={chips}
@@ -595,6 +602,7 @@ function PanelBody({
             datedModes={datedModes}
             today={businessDay}
             bill={bill}
+            customerId={panel?.customerId ?? null}
             customerName={panel?.name ?? ""}
             onClose={() => setPayingBill(null)}
             onDone={async () => {
@@ -628,6 +636,7 @@ function RecordPaymentForm({
   datedModes,
   today: businessDay,
   bill,
+  customerId,
   customerName,
   onClose,
   onDone,
@@ -636,6 +645,7 @@ function RecordPaymentForm({
   datedModes: string[];
   today: string;
   bill: FollowUpPanelData["bills"][number];
+  customerId: string | null;
   customerName: string;
   onClose: () => void;
   onDone: () => void | Promise<void>;
@@ -665,7 +675,13 @@ function RecordPaymentForm({
   // What the bill will read after this is saved, shown while it is typed —
   // the same "here is what happens next" the panel's context bar gives.
   const entered = parseRupees(amount) ?? 0;
-  const leftOpen = bill.balance - entered;
+  const open = useOpenBills(customerId);
+  /** Null: nobody has chosen, so the bill this was opened from. */
+  const [chosen, setChosen] = React.useState<AllocationPick | null>(null);
+  const pick = chosen ?? { ...startingPick("settle"), selected: [bill.id] };
+  const split = previewPick(open?.bills ?? [], entered, pick, open?.allowOnAccount ?? true);
+  const wrong = !open ? "Reading their open bills…" : !entered ? "Enter the amount received" : split.errors[0];
+  const leftOpen = bill.balance - (split.lines.find((l) => l.billId === bill.id)?.amount ?? 0);
 
   return (
     <BodyPortal>
@@ -734,10 +750,10 @@ function RecordPaymentForm({
               <div
                 className={cx(
                   "text-sm font-semibold",
-                  leftOpen < 0 ? "text-danger" : "text-brand-hover",
+                  "text-brand-hover",
                 )}
               >
-                {leftOpen < 0 ? `${money(-leftOpen)} over` : money(leftOpen)}
+                {money(leftOpen)}
               </div>
             </div>
           </div>
@@ -752,10 +768,9 @@ function RecordPaymentForm({
                     ? error.message
                     : undefined
                 }
-                hint={error ? undefined : `Up to ${money(bill.balance)} on this bill`}
               >
                 <MoneyInput
-                  invalid={Boolean(error) || leftOpen < 0}
+                  invalid={Boolean(error)}
                   value={amount}
                   onChange={(e) => {
                     setAmount(cleanDecimal(e.target.value));
@@ -785,11 +800,12 @@ function RecordPaymentForm({
               />
             </div>
 
-            {leftOpen < 0 ? (
-              <div className="mt-3 rounded-[4px] border border-warn-line bg-warn-soft px-2.5 py-2 text-[13px] text-warn-ink">
-                {money(-leftOpen)} more than this bill has open — put the rest on the next bill.
-              </div>
-            ) : null}
+            <div className="mt-4 mb-1.5 text-[12px] font-medium text-muted">Against which bills</div>
+            {open ? (
+              <AllocationPicker bills={open.bills} amount={entered} value={pick} onChange={setChosen} allowOnAccount={open.allowOnAccount} />
+            ) : (
+              <p className="m-0 text-[13px] text-muted">Reading their open bills…</p>
+            )}
           </div>
 
           {/* ------------------------------------------------------- footer */}
@@ -799,13 +815,15 @@ function RecordPaymentForm({
               Cancel
             </Button>
             <Button
-              disabled={busy}
+              disabled={busy || !!wrong}
+              title={wrong}
               onClick={async () => {
                 setBusy(true);
                 try {
                   const result = await run(
                     recordPayment({
                       billId: bill.id,
+                      where: pickRequest(pick),
                       amount,
                       mode,
                       reference: reference || undefined,
@@ -1027,8 +1045,8 @@ function AccountPane({
         )}
         {panel.bills.length ? (
           <div className="mt-1.5 text-[12px] text-muted">
-            No bill named? Log <span className="font-medium text-body">Already paid</span> —
-            it clears the oldest first.
+            No bill named? Log <span className="font-medium text-body">Already paid</span> and
+            choose where it goes.
           </div>
         ) : null}
       </div>
@@ -1100,6 +1118,10 @@ function LogPane(props: {
   onPick: (key: string) => void;
   amount: string;
   setAmount: (v: string) => void;
+  customerId: string;
+  /** Null: nobody has chosen where it goes. */
+  where: AllocationPick | null;
+  setWhere: (p: AllocationPick) => void;
   date: string;
   setDate: (v: string) => void;
   chips: string[];
@@ -1171,6 +1193,12 @@ function LogPane(props: {
                   />
                 </Field>
               ) : null}
+            </div>
+          ) : null}
+
+          {def.key === "paid" ? (
+            <div className="mb-3">
+              <CustomerAllocation customerId={props.customerId} amount={parseRupees(props.amount) ?? 0} value={props.where} onChange={props.setWhere} />
             </div>
           ) : null}
 

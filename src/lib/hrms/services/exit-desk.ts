@@ -149,8 +149,8 @@ export async function exitDesk(ctx: HrmsContext, sp: Record<string, string | und
         adv && adv.paise > 0 ? money(adv.paise) : "",
         { sub: !settledRow && lines && (adv?.paise ?? 0) < owedNow ? `${money(owedNow)} owed — the statement recovers ${money(adv?.paise ?? 0)}` : undefined },
       ),
-      item("erpCash", cash.length ? "Company cash from the ERP accounted for" : "No open ERP cash advance", cash.length === 0, "", {
-        sub: cash.length ? `${cash.map((x) => `${x.label} · ${money(x.paise)} not yet accounted for${x.billsWaiting ? " (bills waiting for review)" : ""}`).join(" · ")} — account for the bills or return it in the ERP before settling` : undefined,
+      item("erpCash", cash.length ? "Company cash from the ERP accounted for" : "No company cash with them", cash.length === 0, "", {
+        sub: cash.length ? `${cash.map((x) => `${x.label} · ${money(x.paise)} not yet accounted for${x.billsWaiting ? " (bills waiting for review)" : ""}`).join(" · ")} — account for the bills, or hand the cash over on Petty Cash, before settling` : undefined,
         state: cash.length ? "warn" : "done",
       }),
       item("signin", "MahekOne sign-in switched off", !!chosen.signinOffAt, chosen.signinOffAt ? at(chosen.signinOffAt) : "", { act: chosen.signinOffAt || chosen.status !== "Notice" ? undefined : "signOff" }),

@@ -31,6 +31,7 @@ async function run<T>(fn: (actor: M.Actor, ctx: ErpContext) => Promise<Result<T>
     const res = await fn(actorOf(ctx), ctx);
     revalidatePath("/erp/expenses");
     revalidatePath("/erp");
+    revalidatePath("/accounts/cash");
     return res;
   } catch (e) {
     return refused(e);
@@ -83,6 +84,8 @@ export async function erpMoneyExpense(x: M.ExpenseInput) {
       note: s(x.note),
       files: list(x.files),
       duplicateOverride: !!x.duplicateOverride,
+      /* The dialogs always ask whose cash; an empty answer is refused where the account is cash. */
+      pot: s(x.pot),
       ...(x.short ? { short: { subcategory: s(x.short.subcategory), department: s(x.short.department) } } : {}),
     }),
   );
@@ -101,6 +104,7 @@ export async function erpMoneyReceipt(x: M.ReceiptInput) {
       billsText: s(x.billsText),
       note: s(x.note),
       files: list(x.files),
+      toHolder: s(x.toHolder),
     }),
   );
 }
@@ -117,8 +121,15 @@ export async function erpMoneyTransfer(x: M.TransferInput) {
       source: s(x.source),
       note: s(x.note),
       files: list(x.files),
+      pot: s(x.pot),
+      toHolder: s(x.toHolder),
     }),
   );
+}
+
+/** Company cash from one person to another. */
+export async function erpMoneyHandover(x: M.HandoverInput) {
+  return run((a) => M.saveHandover(a, { date: s(x.date) ?? "", pot: s(x.pot), toHolder: s(x.toHolder), amountPaise: n(x.amountPaise), note: s(x.note), files: list(x.files) }));
 }
 
 export async function erpMoneyAdvance(x: M.AdvanceInput) {
@@ -133,6 +144,7 @@ export async function erpMoneyAdvance(x: M.AdvanceInput) {
       mode: s(x.mode),
       reference: s(x.reference),
       note: s(x.note),
+      pot: s(x.pot),
     }),
   );
 }
@@ -165,8 +177,8 @@ export async function erpMoneyCancel(id: string, reason: string, confirmation?: 
   });
 }
 
-export async function erpMoneySettle(advanceId: string, account: string) {
-  return runTick("edit", (a) => M.settleAdvance(a, String(advanceId), s(account), null));
+export async function erpMoneySettle(advanceId: string, account: string, ask: M.CashAsk = {}) {
+  return runTick("edit", (a) => M.settleAdvance(a, String(advanceId), s(account), null, { pot: s(ask?.pot), toHolder: s(ask?.toHolder) }));
 }
 
 export async function erpMoneyMatch(lineId: string, txnIds: string[]) {

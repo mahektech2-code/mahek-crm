@@ -9295,6 +9295,7 @@ export const mbosAttendanceDays = pgTable(
      */
     dayEnd: text("day_end"),
     nightHaltCity: text("night_halt_city"),
+    nightHaltHotel: text("night_halt_hotel"),
     tourId: text("tour_id").references(() => mbosTours.id, { onDelete: "set null" }),
   },
   (t) => [
@@ -9959,6 +9960,11 @@ export const mbosTours = pgTable(
     proposedById: text("proposed_by_id").references(() => users.id),
     /** The last day actually on tour, when he came home before `end_date`. */
     endedOn: date("ended_on"),
+    /** When he actually left and came back. Null = not recorded, and meals follow the punches. */
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    timesSetById: text("times_set_by_id").references(() => users.id),
+    timesSetAt: timestamp("times_set_at", { withTimezone: true }),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );
@@ -14318,6 +14324,8 @@ export const erpOrders = pgTable(
       .notNull()
       .references(() => customers.id),
     transporter: text("transporter"),
+    /** 0473 — the hired vehicle's number where the goods go by Porter; asked again, and required, at dispatch. */
+    vehicleNo: text("vehicle_no"),
     skuId: text("sku_id")
       .notNull()
       .references(() => products.id),
@@ -14453,6 +14461,8 @@ export const erpOrderIntakes = pgTable(
       .references(() => customers.id),
     deliveryCustomerId: text("delivery_customer_id").references(() => customers.id),
     transporter: text("transporter"),
+    /** 0473 — the hired vehicle's number where the goods go by Porter; asked again, and required, at dispatch. */
+    vehicleNo: text("vehicle_no"),
     dispatchOn: date("dispatch_on"),
     remark: text("remark"),
     inboxId: text("inbox_id"),
@@ -16364,7 +16374,7 @@ export const erpMoneyTxns = pgTable(
     id: text("id").primaryKey(),
     txnNo: integer("txn_no").notNull(),
     txnDate: date("txn_date").notNull(),
-    /** expense | receipt | transfer | advance | advance_return | advance_topup. */
+    /** expense | receipt | transfer | advance | advance_return | advance_topup | handover. */
     kind: text("kind").notNull(),
     amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
     fromAccountId: text("from_account_id").references(() => erpMoneyAccounts.id),
@@ -16393,6 +16403,12 @@ export const erpMoneyTxns = pgTable(
     scrapReceiptId: text("scrap_receipt_id").references(() => erpCashReceipts.id),
     /** The cash this was paid from: a customer's cash receipt, or a withdrawal. */
     sourceTxnId: text("source_txn_id").references((): AnyPgColumn => erpMoneyTxns.id),
+    /** Whose hands the cash left. Null: a bank account, or cash not with a named person. */
+    fromHolderId: text("from_holder_id").references(() => users.id),
+    /** Whose hands the cash went into. Null as above. */
+    toHolderId: text("to_holder_id").references(() => users.id),
+    /** Which cash it is: withdrawal (out of a bank) | collection (from a customer). Null: no cash moved, or nobody recorded it. */
+    cashSource: text("cash_source"),
     advanceId: text("advance_id").references(() => erpAdvances.id),
     /** A bill submitted with no paper: why. */
     noBillReason: text("no_bill_reason"),
@@ -16420,9 +16436,16 @@ export const erpMoneyTxns = pgTable(
     index("erp_money_txns_invoice_idx").on(t.invoiceNo),
     index("erp_money_txns_advance_idx").on(t.advanceId),
     index("erp_money_txns_source_idx").on(t.sourceTxnId),
+    index("erp_money_txns_from_holder_idx").on(t.fromHolderId),
+    index("erp_money_txns_to_holder_idx").on(t.toHolderId),
     uniqueIndex("erp_money_txns_scrap_key").on(t.scrapReceiptId),
     check("erp_money_txns_amount_check", sql`${t.amountPaise} > 0`),
-    check("erp_money_txns_kind_check", sql`${t.kind} in ('expense', 'receipt', 'transfer', 'advance', 'advance_return', 'advance_topup')`),
+    check("erp_money_txns_kind_check", sql`${t.kind} in ('expense', 'receipt', 'transfer', 'advance', 'advance_return', 'advance_topup', 'handover')`),
+    check("erp_money_txns_cash_source_check", sql`${t.cashSource} is null or ${t.cashSource} in ('withdrawal', 'collection')`),
+    check(
+      "erp_money_txns_handover_check",
+      sql`${t.kind} <> 'handover' or (${t.fromAccountId} is not null and ${t.toAccountId} is not null and ${t.fromAccountId} = ${t.toAccountId} and ${t.toHolderId} is not null and ${t.fromHolderId} is distinct from ${t.toHolderId})`,
+    ),
     check("erp_money_txns_status_check", sql`${t.status} in ('active', 'cancelled')`),
     check("erp_money_txns_review_check", sql`${t.review} in ('none', 'to_review', 'approved', 'sent_back')`),
     check("erp_money_txns_cancel_check", sql`(${t.status} = 'cancelled') = (${t.cancelReason} is not null)`),
@@ -17605,6 +17628,7 @@ export const hrmsSeries = pgTable("hrms_series", {
 });
 
 export type HrmsOffice = typeof hrmsOffices.$inferSelect;
+export type HrmsAttendanceGrace = typeof hrmsAttendanceGrace.$inferSelect;
 export type HrmsAttendance = typeof hrmsAttendance.$inferSelect;
 export type HrmsLeaveRequest = typeof hrmsLeaveRequests.$inferSelect;
 export type HrmsSalary = typeof hrmsSalaries.$inferSelect;
@@ -23001,6 +23025,37 @@ export const hrmsAttendanceCorrections = pgTable(
   (t) => [
     index("hrms_attendance_corrections_emp_idx").on(t.employeeId, t.date),
     check("hrms_attendance_corrections_source", sql`${t.source} in ('self','officer','hr','help')`),
+  ],
+);
+
+/**
+ * GRACE TIME HR allows on one day (`lib/hrms/grace.ts`): counted with the
+ * worked time when the day is judged Full Day, Half Day or Absent. The punches
+ * are never edited. One live row per person per day; changing or removing it
+ * closes the old row (`removed_at`), so the history stays.
+ */
+export const hrmsAttendanceGrace = pgTable(
+  "hrms_attendance_grace",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    minutes: integer("minutes").notNull(),
+    reason: text("reason").notNull(),
+    note: text("note").notNull(),
+    createdById: text("created_by_id"),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedById: text("removed_by_id"),
+    removedByName: text("removed_by_name"),
+  },
+  (t) => [
+    index("hrms_attendance_grace_emp_idx").on(t.employeeId, t.date),
+    uniqueIndex("hrms_attendance_grace_live_key").on(t.employeeId, t.date).where(sql`${t.removedAt} is null`),
+    check("hrms_attendance_grace_minutes", sql`${t.minutes} between 1 and 1440`),
   ],
 );
 

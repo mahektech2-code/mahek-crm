@@ -11,7 +11,7 @@ Collections is three pure engines wired to three services. **E3** (`engines/esca
 | Mode fields | `src/components/crm/payment-mode-fields.tsx` | Mode, reference, cheque date — one component for three screens |
 | Engine E3 | `src/lib/engines/escalation.ts` | `effectiveDueDate`, `escalationStage`, `prescribeChannel`, `isAttemptAllowed`, `isSlowPayer`, `agingBucket` |
 | Engine E7 | `src/lib/engines/payment-followup.ts` | `callingOpensOn`, `nextMessageOn`, `nextCallOn`, `planPaymentFollowUps`, `blockingReason`, `reportedQuiet`, `paidCooling` |
-| Allocation | `src/lib/engines/allocation.ts` | `allocate` — oldest first, newest first, settle these, split it myself |
+| Allocation | `src/lib/engines/allocation.ts` | `allocate` — oldest first, newest first, settle these, split it myself, on account |
 | Worklist reads | `src/lib/services/payment-service.ts` | `getPaymentFollowUpPlan`, `followUpWorklistPage`, `paymentCadenceFor`, `collectionsMetrics`, `recordFollowUpAttempt`, `recordPayment` |
 | Logging a call | `src/lib/services/payment-followup-service.ts` | `PAY_OUTCOMES`, `offeredPayOutcomes`, `logFollowUpSchema`, `logPaymentFollowUp`, `stageOneBatch`, `getFollowUpPanel` |
 | Money | `src/lib/services/receipt-service.ts` | `recordReceipt`, `holdReceipt`, `confirmReceipt`, `rejectReceipt`, `reverseReceipt`, `matchesForEntry`, `confirmAsMatch`, `receiptStatusSentence` |
