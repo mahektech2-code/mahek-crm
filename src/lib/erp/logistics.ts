@@ -27,6 +27,9 @@ import {
   CLOSED,
   deliversDirect,
   isMahekVehicle,
+  isPorter,
+  needsSignedCopy,
+  PORTER,
   plateIn,
   isProofKind,
   MAHEK_VEHICLE,
@@ -1166,8 +1169,8 @@ export async function attachLr(
   const lrNo = lr.lrNo;
   const ts = await load([...new Set(transportIds)]);
   if (ts.length !== new Set(transportIds).size) return err("A bill you ticked is no longer in logistics. Refresh and try again.", "conflict");
-  const own = ts.find((t) => isMahekVehicle(t.transporter));
-  if (own) return err(`Order ${own.orderNo} goes in a Mahek Vehicle, which carries no LR. Change who delivers it first.`, "rule_violation");
+  const own = ts.find((t) => needsSignedCopy(t.transporter));
+  if (own) return err(`Order ${own.orderNo} goes ${isMahekVehicle(own.transporter) ? "in a Mahek Vehicle" : "by Porter"}, which carries no LR. Change who delivers it first.`, "rule_violation");
   const delivery = await deliveryParties(ts.map((t) => t.orderNo));
   const refusal = attachRefusal(
     ts.map((t) => ({ id: t.id, orderNo: t.orderNo, deliveryPartyId: delivery.get(t.orderNo) ?? t.billingCustomerId, lrId: t.lrId, materialStage: t.materialStage, bill: t.billNo?.trim() ? `${t.billingCustomerId}|${t.billNo.trim().toUpperCase()}` : null })),
@@ -1465,12 +1468,12 @@ export async function markDelivered(
     const noLr = ts.find((t) => !t.lrId && !deliversDirect(t.transporter, direct));
     if (noLr) return err(`Order ${noLr.orderNo} has no LR yet. Attach its LR on the Documents desk before marking it delivered.`, "rule_violation");
   }
-  const own = ts.filter((t) => isMahekVehicle(t.transporter));
+  const own = ts.filter((t) => needsSignedCopy(t.transporter));
   const closedBy = named ? ts : own;
   let copy: typeof erpLrs.$inferSelect | null = null;
   if (closedBy.length) {
     const want = named || own.find((t) => t.signedCopyId)?.signedCopyId || null;
-    if (!want) return fieldErr("signedCopy", "A Mahek Vehicle delivery needs the customer-signed copy. Upload it or pick one waiting on the desk.");
+    if (!want) return fieldErr("signedCopy", "A Mahek Vehicle or Porter delivery needs the customer-signed copy. Upload it or pick one waiting on the desk.");
     [copy] = await db.select().from(erpLrs).where(eq(erpLrs.id, want));
     if (!copy || copy.status === "void" || copy.kind !== "signed_copy") return fieldErr("signedCopy", "That signed copy is not on the desk.");
     const elsewhere = copy.status === "assigned" && !closedBy.some((t) => t.signedCopyId === copy!.id);
@@ -1516,7 +1519,8 @@ export async function setDeliveredBy(ctx: ErpContext, transportIds: string[], tr
     transporter = listed.name;
   }
   const lr = ts.find((t) => t.lrId);
-  if (toOwn && lr) return err(`Order ${lr.orderNo} is under LR ${lr.lrNo}. Take it off the LR first.`, "rule_violation");
+  const toPorter = isPorter(transporter);
+  if ((toOwn || toPorter) && lr) return err(`Order ${lr.orderNo} is under LR ${lr.lrNo}. Take it off the LR first.`, "rule_violation");
   const moving = ts.filter((t) => (t.transporter ?? "").toLowerCase() !== transporter.toLowerCase());
   if (!moving.length) return okVoid("No change");
   await db.transaction(async (tx) => {
@@ -1525,10 +1529,10 @@ export async function setDeliveredBy(ctx: ErpContext, transportIds: string[], tr
       const plate = toOwn && !t.vehicleNo ? plateIn(t.transporter) : null;
       await tx
         .update(erpTransports)
-        .set({ transporter, ...(toOwn ? { trackStatus: "Track", reminderDate: t.reminderDate ?? today() } : {}), ...(plate ? { vehicleNo: plate } : {}), updatedAt: new Date(), updatedById: ctx.user.id })
+        .set({ transporter, ...(toOwn || toPorter ? { trackStatus: "Track", reminderDate: t.reminderDate ?? today() } : {}), ...(plate ? { vehicleNo: plate } : {}), updatedAt: new Date(), updatedById: ctx.user.id })
         .where(eq(erpTransports.id, t.id));
     }
-    await tx.execute(sql`update erp_orders set transporter = ${transporter}, updated_at = now() where id in (select order_id from erp_order_details where transport_id in ${moving.map((t) => t.id)})`);
+    await tx.execute(sql`update erp_orders set transporter = ${transporter}, vehicle_no = case when ${toPorter}::boolean then vehicle_no else null end, updated_at = now() where id in (select order_id from erp_order_details where transport_id in ${moving.map((t) => t.id)})`);
     /* What it said before is kept on the timeline — "MH-04 NB-7322 Sunil" names a driver nothing else records. */
     const was = [...new Set(moving.map((t) => t.transporter?.trim()).filter((x): x is string => !!x))];
     await addEvent(tx as unknown as typeof db, ctx, moving.map((t) => t.id), "delivered_by", null, `Delivered by ${transporter}${was.length ? ` (was ${was.join(", ")})` : ""}`, false);
@@ -1653,6 +1657,9 @@ export async function saveTransporter(
     /* OUR OWN VEHICLE IS A RESERVED NAME: renaming or switching it off would strand every Mahek Vehicle order. */
     if (isMahekVehicle(before.name) && !isMahekVehicle(name)) return fieldErr("name", `${MAHEK_VEHICLE} is our own vehicle and keeps its name`);
     if (isMahekVehicle(before.name) && input.active === false) return fieldErr("active", `${MAHEK_VEHICLE} cannot be switched off — orders choose it on "Delivered by"`);
+    /* PORTER IS RESERVED THE SAME WAY (0473), and its "no LR" mark with it. */
+    if (isPorter(before.name) && !isPorter(name)) return fieldErr("name", `${PORTER} is a choice on "Delivered by" and keeps its name`);
+    if (isPorter(before.name) && (input.active === false || input.deliversDirect === false)) return fieldErr("active", `${PORTER} cannot be switched off or given an LR — orders choose it on "Delivered by"`);
     const beforeGodowns = (await transporters()).find((t) => t.id === id)?.godowns ?? [];
     const renamed = before.name !== name;
     if (renamed) {
@@ -1694,6 +1701,7 @@ export async function mergeTransporter(ctx: ErpContext, fromId: string, intoId: 
   const [into] = await db.select().from(erpTransporters).where(eq(erpTransporters.id, intoId));
   if (!from || !into) return err("That transporter is gone.", "not_found");
   if (isMahekVehicle(from.name) || isMahekVehicle(into.name)) return err(`${MAHEK_VEHICLE} is our own vehicle, not a transporter — it cannot be merged.`, "rule_violation");
+  if (isPorter(from.name) || isPorter(into.name)) return err(`${PORTER} is a choice on "Delivered by" — it cannot be merged.`, "rule_violation");
   const refusal = await confirmImpact("erp-transporter-merge", transporterMergeKey(fromId, intoId), confirmation);
   if (refusal) return refusal;
   let rewritten: Record<string, number> = {};

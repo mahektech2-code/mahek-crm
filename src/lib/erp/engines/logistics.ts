@@ -121,6 +121,23 @@ export function isMahekVehicle(transporter: string | null | undefined): boolean 
 }
 
 /**
+ * PORTER is a vehicle hired on the day, carried by a second reserved
+ * transporter of that name (0473). It goes straight to the shop like our own
+ * vehicle — no godown, no LR — and closes the same way: with the
+ * customer-signed copy. It is NOT ours, so no screen calls it Mahek Vehicle.
+ */
+export const PORTER = "Porter";
+
+export function isPorter(transporter: string | null | undefined): boolean {
+  return (transporter ?? "").trim().toLowerCase() === PORTER.toLowerCase();
+}
+
+/** Closes only with the customer-signed copy: our own vehicle, or a Porter. */
+export function needsSignedCopy(transporter: string | null | undefined): boolean {
+  return isMahekVehicle(transporter) || isPorter(transporter);
+}
+
+/**
  * WHO CARRIES A DIRECT BILL, as a screen names it: "Mahek Vehicle" for ours,
  * and the transporter's own name for a tempo marked to deliver direct — with
  * the quotes the list was typed with taken off. Drawing "Mahek Vehicle" on a
@@ -145,7 +162,7 @@ export function directWho(transporter: string | null | undefined): string {
  * `direct` is the set of lower-cased names marked so.
  */
 export function deliversDirect(transporter: string | null | undefined, direct: ReadonlySet<string> = new Set()): boolean {
-  return isMahekVehicle(transporter) || direct.has((transporter ?? "").trim().toLowerCase());
+  return needsSignedCopy(transporter) || direct.has((transporter ?? "").trim().toLowerCase());
 }
 
 /**
@@ -186,7 +203,7 @@ export function phaseOf(t: { lrNo: string | null; materialStage: string; transpo
   if (t.materialStage === CLOSED) return "delivered";
   if (t.lrNo && t.lrNo.trim()) return "onRoad";
   /* Our own vehicle — or a tempo marked to deliver direct — goes from the gate to the party: no transporter's godown, no LR to wait for. */
-  if (isMahekVehicle(t.transporter) || t.direct) return "onRoad";
+  if (needsSignedCopy(t.transporter) || t.direct) return "onRoad";
   return stageStep(t.materialStage) >= 1 ? "lrPending" : "toTransport";
 }
 

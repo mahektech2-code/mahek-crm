@@ -8,7 +8,7 @@ import { createDirectCustomer, listCustomerFormChoices } from "@/lib/actions/cus
 import { CustomerPlacePicker } from "@/components/customers/customer-place-picker";
 import { resolveCustomerPick, rungNameOf } from "@/lib/customer-place";
 import { DELIVERED_BY, DELIVERED_BY_WORD, transporterFor } from "@/lib/delivered-by";
-import { isMahekVehicle } from "@/lib/erp/engines/logistics";
+import { needsSignedCopy } from "@/lib/erp/engines/logistics";
 import type { PlaceOption, PlacePick } from "@/lib/erp/transporter-godowns";
 import type { PlaceKind } from "@/lib/place-parse";
 import { NEW_CUSTOMER_TAB, newCustomerSchema, seatFromPick, type NewCustomerInput } from "@/lib/new-customer";
@@ -399,7 +399,7 @@ function AddCustomerBody({
               <Field label="Transporter" hint="Who carries their goods. The ERP fills each order's transporter from this.">
                 <Select value={values.transporter} onChange={set("transporter")} disabled={transporters === null}>
                   <option value="">{transporters === null ? "Loading transporters…" : "Not stated"}</option>
-                  {(transporters ?? []).filter((t) => !isMahekVehicle(t)).map((t) => (
+                  {(transporters ?? []).filter((t) => !needsSignedCopy(t)).map((t) => (
                     <option key={t} value={t}>
                       {t}
                     </option>

@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { deliveredByOf } from "@/lib/delivered-by";
 import { APP_TIMEZONE, calendarDate } from "@/lib/business-date";
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   customers,
@@ -36,7 +36,7 @@ import { stamp } from "@/lib/format";
 import { activeScopesAndLists, chainedRate, geographyOf, resolveOptions, rowsForLists } from "@/lib/services/price-list-service";
 import type { ErpContext } from "../access";
 import { listedTransporterName, transporterChoices } from "../transporter-rename";
-import { freightWord, isMahekVehicle, MAHEK_VEHICLE } from "../engines/logistics";
+import { freightWord, isMahekVehicle, MAHEK_VEHICLE, CLOSED, PORTER, isPorter, needsSignedCopy } from "../engines/logistics";
 import { erpAudit, erpId, int, num, paise, rupeesField, stampLine, text, visibleCols, withoutHidden, type ScreenModule } from "../server";
 import type { ActionSpec, BulkSpec, CellValue, FieldSpec, FormSpec, ListRow, StatSpec } from "../ui";
 import { fd, fillOf, inr, nf, withFills } from "../ui";
@@ -740,12 +740,13 @@ function customerDecides(p: CustomerRow): boolean {
 /** "Delivered by" as an order already written opens: its own transporter answers it, else the party may have to. */
 function deliveredByInit(transporter: string | null | undefined, party: CustomerRow): string {
   if (isMahekVehicle(transporter)) return MAHEK_VEHICLE;
+  if (isPorter(transporter)) return PORTER;
   return !transporter?.trim() && customerDecides(party) ? "" : "Transporter";
 }
 
 function deliveryChoiceRefusal(h: Record<string, string>, party: CustomerRow) {
   if (!customerDecides(party) || (DELIVERED_BY as readonly string[]).includes((h.deliveredBy ?? "").trim())) return null;
-  return fieldErr("deliveredBy", `${party.name} decides how the goods travel. Ask them, then pick Transporter or ${MAHEK_VEHICLE}.`);
+  return fieldErr("deliveredBy", `${party.name} decides how the goods travel. Ask them, then pick Transporter, ${MAHEK_VEHICLE} or ${PORTER}.`);
 }
 
 const ASK_THE_CUSTOMER = "Decide by customer — ask them, then pick below";
@@ -768,7 +769,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
      changeable there; an order never writes it back to the party. A party
      whose own transporter is our vehicle opens on it. A saved name the list
      does not carry is still shown, and says so. */
-  const offered = carriers.filter((c) => !isMahekVehicle(c));
+  const offered = carriers.filter((c) => !needsSignedCopy(c));
   const listed = new Map(carriers.map((c) => [c.trim().toLowerCase(), c]));
   const ownDefault: Record<string, string> = {};
   const usual: Record<string, string> = {};
@@ -780,10 +781,11 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
     }
   const notListed: Record<string, string> = {};
   const noteUnlisted = (name: string) => {
-    if (name && !isMahekVehicle(name) && !listed.has(name.trim().toLowerCase())) notListed[name] = `${name} — Not on the list`;
+    if (name && !needsSignedCopy(name) && !listed.has(name.trim().toLowerCase())) notListed[name] = `${name} — Not on the list`;
   };
   for (const [name, v] of Object.entries(party)) {
     if (isMahekVehicle(v.t)) ownDefault[name] = MAHEK_VEHICLE;
+    else if (isPorter(v.t)) ownDefault[name] = PORTER;
     else if (v.t.trim()) {
       usual[name] = listed.get(v.t.trim().toLowerCase()) ?? v.t;
       noteUnlisted(usual[name]);
@@ -823,7 +825,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
           },
         }),
     init: fixed
-      ? { orderFixed: String(fixed.orderNo), date: fixed.date, godown: fixed.godown, billing: fixed.billing, delivery: fixed.delivery, transporter: isMahekVehicle(fixed.transporter) ? "" : fixed.transporter, deliveredBy: isMahekVehicle(fixed.transporter) ? MAHEK_VEHICLE : "Transporter", source: fixed.source }
+      ? { orderFixed: String(fixed.orderNo), date: fixed.date, godown: fixed.godown, billing: fixed.billing, delivery: fixed.delivery, transporter: needsSignedCopy(fixed.transporter) ? "" : fixed.transporter, deliveredBy: isMahekVehicle(fixed.transporter) ? MAHEK_VEHICLE : isPorter(fixed.transporter) ? PORTER : "Transporter", source: fixed.source }
       : { date: today(), godown: ctx.workingGodown?.name ?? "", deliveredBy: "Transporter" },
     data: { party, cpb, loose },
     ...(fixed ? {} : { confirmParty: PARTY_FIELDS }),
@@ -847,6 +849,7 @@ export async function orderForm(ctx: ErpContext, fixed?: { orderNo: number; date
         fillBy: { ...byReceiver, map: ownDefault, otherwise: "Transporter" },
       },
       { k: "transporter", l: "Transporter", t: "select", opts: offered, optLabels: notListed, when: { k: "deliveredBy", eq: "Transporter" }, hint: "Starts as the delivery party's usual transporter. A change here is for this order only.", fillBy: { ...byReceiver, map: usual, otherwise: "" } },
+      VEHICLE_FIELD,
       { k: "dispatchOn", l: "Dispatch on", t: "date", hint: "The day it should leave — the requested date, if the customer gave one. The lists say today, tomorrow or late from it." },
       ...(pricing ? ([{ k: "priceList", l: "Price list", t: "text", readOnly: true, untagged: true, fillBy: { by: ["billing"], map: pricing.list, otherwise: "" } }] as FieldSpec[]) : []),
       ...(pricing && seeAmounts
@@ -911,8 +914,8 @@ export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeL
   /* The TO's own transporter stands; only a blank one shows the party's usual. Nothing is written until Save. */
   const carrierField = base.header.find((f) => f.k === "transporter")!;
   const saved = intake.transporter ?? "";
-  const transporter = isMahekVehicle(saved) ? "" : saved || (fillOf(carrierField, { delivery, billing }) ?? "");
-  const unlisted = saved && !isMahekVehicle(saved) && !carrierField.opts?.some((o) => o.toLowerCase() === saved.trim().toLowerCase());
+  const transporter = needsSignedCopy(saved) ? "" : saved || (fillOf(carrierField, { delivery, billing }) ?? "");
+  const unlisted = saved && !needsSignedCopy(saved) && !carrierField.opts?.some((o) => o.toLowerCase() === saved.trim().toLowerCase());
   return {
     ...base,
     screen,
@@ -934,6 +937,7 @@ export async function intakeForm(ctx: ErpContext, intake: Intake, lines: IntakeL
       delivery,
       deliveredBy: deliveredByInit(intake.transporter, parties.find((x) => x.id === (intake.deliveryCustomerId ?? intake.billingCustomerId)) ?? parties.find((x) => x.id === intake.billingCustomerId)!),
       transporter,
+      vehicleNo: intake.vehicleNo ?? "",
       dispatchOn: intake.dispatchOn ?? "",
     },
     initLines: lines.map((l) => ({
@@ -994,19 +998,22 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
   const seeRate = ctx.powers.has("viewSalesRate");
   const seeAmounts = ctx.powers.has("viewSalesAmounts");
   const locked = l.inDetails || l.allocations > 0;
+  /* A dispatched line opens for its carrier, vehicle and remark: its status, day and freight are history. */
+  const gone = l.dispatched;
   return {
     screen: "orders",
     id: "edit",
     recordId: id,
     title: `Dispatch details · order ${l.o.orderNo} · ${l.sku.name}`,
     /* No edits once an order has its order number (the Order Hub): only how and when it leaves. */
-    sub: locked ? "Lots are allocated to this line. Its goods, quantity, party and price are fixed." : "Its goods, quantity, party and price are fixed: the order has its order number.",
+    sub: `${gone ? "It has left: only who delivers it and the remark can change." : locked ? "Lots are allocated to this line. Its goods, quantity, party and price are fixed." : "Its goods, quantity, party and price are fixed: the order has its order number."} Delivered by and the vehicle number apply to the whole order.`,
     submit: "Save",
     init: {
       status: ORDER_STATUSES.includes(l.o.status) ? l.o.status : "Under Process",
       dispatchOn: l.o.dispatchOn ?? "",
       delivery: keyOf(l.delivery),
-      transporter: isMahekVehicle(l.o.transporter) ? "" : (l.o.transporter ?? ""),
+      transporter: needsSignedCopy(l.o.transporter) ? "" : (l.o.transporter ?? ""),
+      vehicleNo: l.o.vehicleNo ?? "",
       deliveredBy: deliveredByInit(l.o.transporter, l.delivery),
       qty: String(l.o.qtyCans),
       rate: rupeesField(l.o.ratePaise),
@@ -1015,15 +1022,16 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
       remark: l.o.remark ?? "",
     },
     header: [
-      { k: "status", l: "Status", t: "select", req: true, opts: ORDER_STATUSES, sec: "Order", hint: "Under Process and Ready are production's; Hold From Office and Cancel are the order's." },
-      { k: "dispatchOn", l: "Dispatch on", t: "date", hint: "Blank: not planned yet." },
+      { k: "status", l: "Status", t: "select", req: true, opts: ORDER_STATUSES, readOnly: gone, sec: "Order", hint: "Under Process and Ready are production's; Hold From Office and Cancel are the order's." },
+      { k: "dispatchOn", l: "Dispatch on", t: "date", readOnly: gone, hint: "Blank: not planned yet." },
       { k: "delivery", l: "Delivery party", t: "select", req: true, opts: names, readOnly: true },
       { k: "deliveredBy", l: "Delivered by", t: "select", req: true, opts: [...DELIVERED_BY] },
-      { k: "transporter", l: "Transporter", t: "select", opts: carriers.filter((c) => !isMahekVehicle(c)), when: { k: "deliveredBy", eq: "Transporter" }, hint: "From the transporter list. A new one is added under Transporters first." },
+      { k: "transporter", l: "Transporter", t: "select", opts: carriers.filter((c) => !needsSignedCopy(c)), when: { k: "deliveredBy", eq: "Transporter" }, hint: "From the transporter list. A new one is added under Transporters first." },
+      VEHICLE_FIELD,
       { k: "qty", l: "Order qty (cans)", t: "num", req: true, min: 1, readOnly: true, sec: "Quantity and price" },
       ...(seeRate ? ([{ k: "rate", l: "Rate (₹)", t: "num", min: 0, readOnly: true }] as FieldSpec[]) : []),
       ...(seeAmounts ? ([{ k: "discount", l: "Discount %", t: "num", min: 0, max: 100, readOnly: true }] as FieldSpec[]) : []),
-      { k: "transport", l: "Freight charged to the customer (₹)", t: "num", min: 0, sec: "Billing", hint: "Added to the bill. Not the transport payment, which Logistics records against the trip." },
+      { k: "transport", l: "Freight charged to the customer (₹)", t: "num", min: 0, readOnly: gone, sec: "Billing", hint: "Added to the bill. Not the transport payment, which Logistics records against the trip." },
       { k: "remark", l: "Remark", t: "area", mic: true },
     ],
   };
@@ -1520,6 +1528,7 @@ function orderList(scope: Scope): ScreenModule {
           return labels
             ? [
                 { id: "labels", l: `Print dispatch stickers · order ${l.o.orderNo}`, primary: true, href: erpLabelsHref({ order: l.o.orderNo }) },
+                { id: "edit", l: "Dispatch details", loadsForm: true, why: l.o.status === "Cancel" ? "This line is cancelled" : "" },
               ]
             : [
                 /* No Edit order and no Undo verification: an order with its order
@@ -3200,7 +3209,7 @@ export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: 
     const res = await editIntake(
       ctx.user.id,
       editTo.id,
-      { orderSource: source, orderDate: date, godownId, billingId: billing.id, deliveryId: delivery.id, transporter: carrier.name ?? delivery.p?.transporter ?? null, dispatchOn: text(h.dispatchOn) },
+      { orderSource: source, orderDate: date, godownId, billingId: billing.id, deliveryId: delivery.id, transporter: carrier.name ?? delivery.p?.transporter ?? null, vehicleNo: h.vehicleNo === undefined && isPorter(carrier.name ?? delivery.p?.transporter) ? undefined : vehicleOf(carrier.name ?? delivery.p?.transporter ?? null, h.vehicleNo, null), dispatchOn: text(h.dispatchOn) },
       intakeLines,
     );
     if (!res.ok) return res;
@@ -3228,6 +3237,7 @@ export async function saveOrder(ctx: ErpContext, h: Record<string, string>, ls: 
         billingId: billing.id,
         deliveryId: delivery.id,
         transporter: carrier.name ?? delivery.p?.transporter ?? null,
+        vehicleNo: vehicleOf(carrier.name ?? delivery.p?.transporter ?? null, h.vehicleNo, null),
         dispatchOn: text(h.dispatchOn),
         inboxId: text(h.inboxId),
         takenById: ctx.user.id,
@@ -3306,11 +3316,12 @@ async function editOrderForm(ctx: ErpContext, id: string): Promise<FormSpec | nu
       dispatchOn: first.o.dispatchOn ?? "",
       billing: billingKey,
       delivery: first.delivery.id !== first.billing.id ? deliveryKey : "",
-      transporter: isMahekVehicle(first.o.transporter) ? "" : (first.o.transporter ?? ""),
+      transporter: needsSignedCopy(first.o.transporter) ? "" : (first.o.transporter ?? ""),
+      vehicleNo: first.o.vehicleNo ?? "",
       deliveredBy: deliveredByInit(first.o.transporter, first.delivery),
     },
     header: base.header.map((f) =>
-      f.k === "billing" || f.k === "delivery" || f.k === "dispatchOn" || f.k === "transporter" || f.k === "deliveredBy" ? { ...f, readOnly: false } : f,
+      f.k === "billing" || f.k === "delivery" || f.k === "dispatchOn" || f.k === "transporter" || f.k === "deliveredBy" || f.k === "vehicleNo" ? { ...f, readOnly: false } : f,
     ),
     initLines: all.map((l) => ({
       lineId: l.o.id,
@@ -3397,7 +3408,7 @@ async function saveEditOrder(ctx: ErpContext, h: Record<string, string>, ls: Rec
     }
     parsed.push({ i, was: same ? was : null, sku, qty, rate, discount, remark: text(v.remark), price });
   }
-  const shared = { billingCustomerId: billing.id, deliveryCustomerId: delivery.id, transporter: carrier.name ?? delivery.p?.transporter ?? null, dispatchOn: text(h.dispatchOn) };
+  const shared = { billingCustomerId: billing.id, deliveryCustomerId: delivery.id, transporter: carrier.name ?? delivery.p?.transporter ?? null, vehicleNo: vehicleOf(carrier.name ?? delivery.p?.transporter ?? null, h.vehicleNo, head.o.vehicleNo), dispatchOn: text(h.dispatchOn) };
   const done = await writeOrderEdit(no, all, head, parsed, shared, ctx.user.id, " · Taken off by the Production Head");
   await erpAudit(ctx, "erp.order.editWhole", "erp_order", String(no), { lines: all.length }, { lines: parsed.length, removed: done.removed, returnedBoxes: done.returned, backToUnderProcess: done.short });
   await syncBookOrders([no]);
@@ -3411,7 +3422,7 @@ function editSavedWords(no: number, done: { returned: number; short: number }): 
 }
 
 type EditedLine = { was: OrderLine | null; sku: Sku; qty: number; rate: number | null; discount: number | null; remark: string | null; price: PriceDecision | null };
-type EditShared = { billingCustomerId: string; deliveryCustomerId: string; transporter: string | null; dispatchOn: string | null };
+type EditShared = { billingCustomerId: string; deliveryCustomerId: string; transporter: string | null; vehicleNo: string | null; dispatchOn: string | null };
 
 /**
  * THE WRITE HALF OF AN ORDER EDIT, whoever is editing: lines taken off are
@@ -3578,7 +3589,7 @@ export async function editOrderLinesByAccounts(userId: string, no: number, input
     parsed.push({ was: same ? was : null, sku, qty: v.qtyCans, rate: v.ratePaise, discount: v.discountBp, remark: was?.o.remark ?? null, price });
   }
   /* The header as it stands: Accounts change the lines and nothing else. */
-  const shared: EditShared = { billingCustomerId: head.o.billingCustomerId, deliveryCustomerId: head.o.deliveryCustomerId, transporter: head.o.transporter ?? null, dispatchOn: head.o.dispatchOn ?? null };
+  const shared: EditShared = { billingCustomerId: head.o.billingCustomerId, deliveryCustomerId: head.o.deliveryCustomerId, transporter: head.o.transporter ?? null, vehicleNo: head.o.vehicleNo ?? null, dispatchOn: head.o.dispatchOn ?? null };
   const done = await writeOrderEdit(no, all, head, parsed, shared, userId, " · Taken off by Accounts");
   return {
     ok: true,
@@ -3588,6 +3599,59 @@ export async function editOrderLinesByAccounts(userId: string, no: number, input
       after: input,
     },
   };
+}
+
+/**
+ * WHAT PINS THE CARRIER once the goods have left: an LR somebody issued, a
+ * delivery already recorded, or money shared out against the trip they went on.
+ */
+async function carrierLock(orderNo: number): Promise<string | null> {
+  const [r] = (await db.execute(sql`
+    select bool_or(t.lr_id is not null or coalesce(t.lr_no, '') <> '') as lr,
+           bool_or(t.material_stage = ${CLOSED}) as delivered,
+           bool_or(exists (select 1 from erp_transport_allocations a where a.transport_id = t.id and not a.reversed)
+                or exists (select 1 from erp_freight_bill_lines f join erp_orders o on o.id = f.order_id where o.order_no = t.order_no and f.live)) as paid
+      from erp_transports t
+     where t.order_no = ${orderNo}
+       and exists (select 1 from erp_order_details d where d.transport_id = t.id)
+  `)) as unknown as { lr: boolean | null; delivered: boolean | null; paid: boolean | null }[];
+  if (r?.delivered) return `Order ${orderNo} is delivered, so who delivered it cannot change.`;
+  if (r?.lr) return `Order ${orderNo} has an LR, so who delivers it cannot change. Take it off the LR first.`;
+  if (r?.paid) return `Order ${orderNo} has transport money or a freight bill against it. Reverse that first.`;
+  return null;
+}
+
+/**
+ * THE BILL AND ITS TRIP FOLLOW THE ORDER. Logistics reads the bill, so a changed
+ * carrier or vehicle goes onto it — except where an LR is attached, which is the
+ * word on who has the goods. A dispatched bill also takes the new number on its
+ * dispatch record and moves to that vehicle's trip for the day.
+ */
+async function moveConsignments(tx: Tx, orderNo: number, was: string | null, now: string | null, vehicleNo: string | null, userId: string) {
+  if (!now) return;
+  /* A plate belongs to a Porter: moving on to one takes its number, moving off one drops it. */
+  const vehicleMoves = isPorter(now) || isPorter(was);
+  const rows = (await tx.execute(sql`
+    select t.id, (select max(d.dispatch_date)::text from erp_order_details d where d.transport_id = t.id and d.verification = 'Verified') as date
+      from erp_transports t
+     where t.order_no = ${orderNo} and t.lr_id is null and t.material_stage <> ${CLOSED}
+  `)) as unknown as { id: string; date: string | null }[];
+  for (const r of rows) {
+    await tx
+      .update(erpTransports)
+      .set({
+        transporter: now,
+        ...(vehicleMoves ? { vehicleNo, tripId: null } : {}),
+        ...(isPorter(now) && r.date ? { trackStatus: "Track", reminderDate: today() } : {}),
+        updatedAt: new Date(),
+        updatedById: userId,
+      })
+      .where(eq(erpTransports.id, r.id));
+    if (vehicleMoves && r.date) {
+      await tx.update(erpOrderDetails).set({ vehicleNo, updatedAt: new Date(), updatedById: userId }).where(eq(erpOrderDetails.transportId, r.id));
+      await assignTripsAtDispatch(tx, [{ transportId: r.id, date: r.date, vehicleNo, driver: null, transporter: now }], userId);
+    }
+  }
 }
 
 async function saveEdit(ctx: ErpContext, h: Record<string, string>, id?: string): Promise<Result<unknown>> {
@@ -3613,32 +3677,41 @@ async function saveEdit(ctx: ErpContext, h: Record<string, string>, id?: string)
     const short = (await stockShortfalls([{ l, need }])).get(l.o.id);
     if (short) return fieldErr("status", `Stock is not there: ${short}`);
   }
+  if (l.dispatched && (status !== l.o.status || (text(h.dispatchOn) ?? null) !== (l.o.dispatchOn ?? null) || (paise(h.transport) ?? 0) !== (l.o.transportCostPaise ?? 0)))
+    return err("This line has left: only who delivers it and the remark can change.", "rule_violation");
   const unchosen = deliveryChoiceRefusal(h, l.delivery);
   if (unchosen) return unchosen;
   const transporter = await listedTransporterName(db, text(carrierOf(h)), l.o.transporter);
   if (!transporter.ok) return fieldErr("transporter", transporter.error);
+  /* WHO DELIVERS IT IS A FACT ABOUT THE ORDER: it and the vehicle number go on every line. */
+  const vehicleNo = vehicleOf(transporter.name, h.vehicleNo, l.o.vehicleNo);
+  const moved = (transporter.name ?? "") !== (l.o.transporter ?? "") || (vehicleNo ?? "") !== (l.o.vehicleNo ?? "");
+  const order = await orderLines({ orderNos: [l.o.orderNo] });
+  const left = order.filter((x) => x.dispatched && x.o.status !== "Cancel");
+  if (moved && left.length) {
+    if (isPorter(transporter.name) && !vehicleNo) return fieldErr("vehicleNo", "It has left by Porter: enter the vehicle number");
+    const held = await carrierLock(l.o.orderNo);
+    if (held) return err(held, "rule_violation");
+  }
   const values: Partial<typeof erpOrders.$inferInsert> = {
     status,
     dispatchOn: text(h.dispatchOn),
     qtyCans: qty,
     deliveryCustomerId: l.o.deliveryCustomerId,
     transporter: transporter.name,
+    vehicleNo,
     transportCostPaise: paise(h.transport) ?? 0,
     remark: text(h.remark),
   };
-  const order = await orderLines({ orderNos: [l.o.orderNo] });
   const before = invoiceSnapshot(order);
   await db.transaction(async (tx) => {
     await tx.update(erpOrders).set({ ...values, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(erpOrders.id, id));
-    /* The bill took the order's transporter when it was raised, and the
-       Logistics desk reads the bill — so a changed transporter follows onto
-       it. Not where an LR is attached: the goods are already with whoever
-       issued that LR, and the LR is the word on who has them. */
-    if (values.transporter && values.transporter !== l.o.transporter)
-      await tx
-        .update(erpTransports)
-        .set({ transporter: values.transporter, updatedAt: new Date(), updatedById: ctx.user.id })
-        .where(and(eq(erpTransports.orderNo, l.o.orderNo), isNull(erpTransports.lrId)));
+    if (!moved) return;
+    await tx
+      .update(erpOrders)
+      .set({ transporter: transporter.name, vehicleNo, updatedAt: new Date(), updatedById: ctx.user.id })
+      .where(and(eq(erpOrders.orderNo, l.o.orderNo), sql`${erpOrders.status} <> 'Cancel'`));
+    await moveConsignments(tx, l.o.orderNo, l.o.transporter, transporter.name, vehicleNo, ctx.user.id);
   });
   await erpAudit(ctx, "erp.order.edit", "erp_order", id, l.o, values);
   /* The freight charged moves the invoice's figures: the checker looks again. */
@@ -4087,7 +4160,7 @@ const orderDetails: ScreenModule = {
               l: "Confirm dispatch",
               primary: verifiable && !gate && approved,
               why: d.verification === "Verified" ? "Already dispatched." : rejected ? "The invoice was rejected; correct it first." : !approved ? "Waiting for the invoice check." : gate ? `Boxes to scan: ${gate}.` : "",
-              prompt: DISPATCH_PROMPT(`Order ${l.o.orderNo} leaves whole — every billed line of it.`),
+              prompt: DISPATCH_PROMPT(`Order ${l.o.orderNo} leaves whole — every billed line of it.`, l.o.vehicleNo),
             },
             ...(ctx.administrator && d.verification !== "Not Verify" ? [{ id: "notVerify", l: "Mark not verified", impact: { kind: "erp-dispatch-unverify", id: d.orderId } } as ActionSpec] : []),
             {
@@ -4096,6 +4169,7 @@ const orderDetails: ScreenModule = {
               why: d.extraExpensesPaise != null ? "Already entered" : "",
               prompt: EXTRA_EXPENSE_PROMPT,
             },
+            { id: "edit", l: "Dispatch details", loadsForm: true, why: l.o.status === "Cancel" ? "This line is cancelled" : "" },
             { id: "invoiceFile", l: invoiceFiles.has(l.o.orderNo) ? "Replace invoice PDF" : "Add invoice PDF", primary: !invoiceFiles.has(l.o.orderNo), prompt: INVOICE_FILE_PROMPT(l.o.orderNo, invoiceFiles.has(l.o.orderNo)) },
             { id: "gst", l: "Change GST", why: d.verification === "Verified" ? "The line has been dispatch-verified" : "", prompt: { title: "GST", submit: "Save", fields: [{ k: "gst", l: "GST", t: "select", req: true, opts: ["18%", "0%"] }], init: { gst: d.gstBp ? "18%" : "0%" } } },
             /* The same two the Orders tabs carry, so a bill found here is undone or corrected here (`lineHandlers`). Both refuse once the order has left. */
@@ -4182,6 +4256,8 @@ const orderDetails: ScreenModule = {
         }),
     };
   },
+  formLoaders: { edit: editForm },
+  forms: { edit: (ctx, h, _l, id) => saveEdit(ctx, h, id) },
   bulk: {
     verify: (ctx, ids, values) => verify(ctx, ids, values),
     extra: (ctx, ids, values) => setExtraExpenses(ctx, ids, values),
@@ -4222,7 +4298,18 @@ const orderDetails: ScreenModule = {
 };
 
 /** Who takes the goods to the party: a transporter (proof: the LR) or our own vehicle (proof: the customer-signed copy). */
-export const DELIVERED_BY = ["Transporter", MAHEK_VEHICLE] as const;
+export const DELIVERED_BY = ["Transporter", MAHEK_VEHICLE, PORTER] as const;
+
+/** Asked only for a Porter. Optional on an order — one is often booked last — and required at dispatch. */
+const VEHICLE_FIELD: FieldSpec = { k: "vehicleNo", l: "Vehicle number", t: "text", when: { k: "deliveredBy", eq: PORTER }, hint: "The Porter's vehicle. It can be left for now; dispatch asks for it." };
+
+const plateText = (v: string | undefined | null) => text(v ?? undefined)?.toUpperCase().replace(/\s+/g, " ") ?? null;
+
+/** The vehicle number an order keeps beside its carrier: a Porter's only. `kept` stands for a form that never sent the box. */
+function vehicleOf(carrier: string | null, sent: string | undefined, kept: string | null): string | null {
+  if (!isPorter(carrier)) return null;
+  return sent === undefined ? kept : plateText(sent);
+}
 
 /**
  * The transporter a form means. "Delivered by: Mahek Vehicle" IS the transporter;
@@ -4230,22 +4317,23 @@ export const DELIVERED_BY = ["Transporter", MAHEK_VEHICLE] as const;
  */
 export function carrierOf(h: Record<string, string>): string {
   if ((h.deliveredBy ?? "").trim() === MAHEK_VEHICLE) return MAHEK_VEHICLE;
-  if ((h.deliveredBy ?? "").trim() === "Transporter" && isMahekVehicle(h.transporter)) return "";
+  if ((h.deliveredBy ?? "").trim() === PORTER) return PORTER;
+  if ((h.deliveredBy ?? "").trim() === "Transporter" && needsSignedCopy(h.transporter)) return "";
   return h.transporter ?? "";
 }
 
 /** What dispatch records as the goods leave (PRD step 9) — asked on the row, the bulk bar and the Dispatch desk alike. */
-export const DISPATCH_PROMPT = (sub: string): NonNullable<ActionSpec["prompt"]> => ({
+export const DISPATCH_PROMPT = (sub: string, vehicleNo?: string | null): NonNullable<ActionSpec["prompt"]> => ({
   title: "Confirm dispatch",
   sub,
   submit: "Dispatch",
   fields: [
     { k: "date", l: "Dispatch date", t: "date", req: true },
-    { k: "vehicle", l: "Vehicle / tempo / truck no.", t: "text", hint: "Needed for a Mahek Vehicle. Bills on the same vehicle the same day travel as one trip in Logistics." },
+    { k: "vehicle", l: "Vehicle / tempo / truck no.", t: "text", hint: "Needed for a Mahek Vehicle or a Porter. Bills on the same vehicle the same day travel as one trip in Logistics." },
     { k: "driver", l: "Driver or transporter", t: "text", hint: "For a Mahek Vehicle: the driver's name and mobile — Logistics rings them for updates." },
     { k: "remark", l: "Dispatch remark or exception", t: "area", mic: true },
   ],
-  init: { date: today() },
+  init: { date: today(), ...(vehicleNo ? { vehicle: vehicleNo } : {}) },
 });
 
 /**
@@ -4260,7 +4348,7 @@ export const DISPATCH_PROMPT = (sub: string): NonNullable<ActionSpec["prompt"]> 
 async function verify(ctx: ErpContext, ids: string[], values: Record<string, string>): Promise<Result<unknown>> {
   const date = text(values.date);
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fieldErr("date", "Dispatch date is required");
-  const vehicle = text(values.vehicle)?.toUpperCase().replace(/\s+/g, " ") ?? null;
+  const vehicle = plateText(values.vehicle);
   const driver = text(values.driver);
   const remark = text(values.remark);
   const orders = await wholeOrders(ids);
@@ -4304,11 +4392,21 @@ async function verify(ctx: ErpContext, ids: string[], values: Record<string, str
   const own = leaving.find((l) => isMahekVehicle(l.o.transporter ?? l.delivery.p?.transporter));
   if (own && !vehicle) return fieldErr("vehicle", `Order ${own.o.orderNo} goes in a Mahek Vehicle — enter the vehicle number`);
   if (own && !driver) return fieldErr("driver", `Order ${own.o.orderNo} goes in a Mahek Vehicle — enter the driver's name and mobile`);
+  /* What was typed now stands; a Porter left blank here keeps the number already on the order. */
+  const vehicleFor = (l: OrderLine) => vehicle ?? l.o.vehicleNo ?? null;
+  const unnamed = leaving.find((l) => isPorter(l.o.transporter ?? l.delivery.p?.transporter) && !vehicleFor(l));
+  if (unnamed) return fieldErr("vehicle", `Order ${unnamed.o.orderNo} goes by Porter — enter the vehicle number`);
   await db.transaction(async (tx) => {
-    await tx
-      .update(erpOrderDetails)
-      .set({ verification: "Verified", dispatchStatus: "Dispatched", dispatchedAt: new Date(), dispatchDate: date, vehicleNo: vehicle, driver, dispatchRemark: remark, updatedAt: new Date(), updatedById: ctx.user.id })
-      .where(inArray(erpOrderDetails.orderId, leaving.map((l) => l.o.id)));
+    for (const no of new Set(leaving.map((l) => l.o.orderNo))) {
+      const mine = leaving.filter((l) => l.o.orderNo === no);
+      const plate = vehicleFor(mine[0]);
+      await tx
+        .update(erpOrderDetails)
+        .set({ verification: "Verified", dispatchStatus: "Dispatched", dispatchedAt: new Date(), dispatchDate: date, vehicleNo: plate, driver, dispatchRemark: remark, updatedAt: new Date(), updatedById: ctx.user.id })
+        .where(inArray(erpOrderDetails.orderId, mine.map((l) => l.o.id)));
+      if (isPorter(mine[0].o.transporter ?? mine[0].delivery.p?.transporter))
+        await tx.update(erpOrders).set({ vehicleNo: plate, updatedAt: new Date(), updatedById: ctx.user.id }).where(inArray(erpOrders.id, mine.map((l) => l.o.id)));
+    }
     await markDispatched(tx, leaving.map((l) => l.o.id), ctx.user.id, date);
     /* §18: what was verified together leaves as one consignment, and reaches Logistics now — on the trip its vehicle makes. */
     await openTransports(tx, leaving, date, ctx.user.id, new Map([...d].map(([k, v]) => [k, v.extraExpensesPaise ?? null])));
@@ -4385,7 +4483,7 @@ export async function openTransports(
         billNo: first.o.tallyBillNo,
         transporter: first.o.transporter ?? first.delivery.p?.transporter ?? null,
         /* Our own vehicle is on the road the moment it leaves, and the driver is rung from today. */
-        ...(isMahekVehicle(first.o.transporter ?? first.delivery.p?.transporter) ? { trackStatus: "Track", reminderDate: date } : {}),
+        ...(needsSignedCopy(first.o.transporter ?? first.delivery.p?.transporter) ? { trackStatus: "Track", reminderDate: date } : {}),
         area: first.delivery.area,
         paymentType: first.billing.freightTerm,
         extraExpensePaise: expense,

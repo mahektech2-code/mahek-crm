@@ -3256,6 +3256,13 @@
       "when": 1797403200000,
       "tag": "0472_hrms_attendance_grace",
       "breakpoints": true
+    },
+    {
+      "idx": 466,
+      "version": "7",
+      "when": 1797403300000,
+      "tag": "0473_porter_delivery",
+      "breakpoints": true
     }
   ]
 }
