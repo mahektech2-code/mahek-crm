@@ -85,6 +85,7 @@ export type AttendanceDay = {
   /** How a tour day ended — `night_halt`, `overnight`, `home` — null off tour. */
   dayEnd?: string | null;
   nightHaltCity?: string | null;
+  nightHaltHotel?: string | null;
   tourId?: string | null;
   syncState: string;
 };
@@ -94,8 +95,9 @@ export type AttendanceDay = {
  * payload (`dayEnd`, `nightHaltCity`, `tourId`) and is kept on the row.
  */
 export type DayEnd = {
-  dayEnd: 'night_halt' | 'overnight' | 'home';
+  dayEnd: 'night_halt' | 'overnight' | 'home' | 'other';
   nightHaltCity: string | null;
+  nightHaltHotel?: string | null;
   tourId: string;
 };
 
@@ -336,7 +338,7 @@ export async function checkIn(args: {
     /* Punching back in un-ends the day: a night halt said at six is not how
        the day ended if he went back out at eight. */
     const reopened = existing.dayEnd != null;
-    await run('UPDATE attendance_days SET sessions = ?, checkOutAt = NULL, dayEnd = NULL, nightHaltCity = NULL WHERE id = ?', [
+    await run('UPDATE attendance_days SET sessions = ?, checkOutAt = NULL, dayEnd = NULL, nightHaltCity = NULL, nightHaltHotel = NULL WHERE id = ?', [
       JSON.stringify(sessions),
       existing.id,
     ]);
@@ -358,7 +360,7 @@ export async function checkIn(args: {
         day,
         sessions,
         resumedAt: Date.now(),
-        ...(reopened ? { dayEnd: null, nightHaltCity: null } : {}),
+        ...(reopened ? { dayEnd: null, nightHaltCity: null, nightHaltHotel: null } : {}),
         /* The afternoon's check-in is its own reading. A phone whose battery
            manager has since been turned back on is a phone that stopped being
            able to record at lunchtime, and the day should say so. */
@@ -523,14 +525,14 @@ export async function checkOut(
     `UPDATE attendance_days
         SET sessions = ?, checkOutAt = ?, checkOutLat = ?, checkOutLng = ?,
             checkOutSelfieId = ?, workedMinutes = ?, status = ?,
-            dayEnd = ?, nightHaltCity = ?, tourId = COALESCE(?, tourId)
+            dayEnd = ?, nightHaltCity = ?, nightHaltHotel = ?, tourId = COALESCE(?, tourId)
       WHERE id = ?`,
     [
       JSON.stringify(sessions), at, fix?.lat ?? null, fix?.lng ?? null,
       /* The LAST out's photograph, mirroring `checkOutAt` beside it. The
          per-session ids are the record; this is what a screen reads. */
       selfieMediaId, worked, verdict.status,
-      end?.dayEnd ?? null, end?.nightHaltCity ?? null, end?.tourId ?? null,
+      end?.dayEnd ?? null, end?.nightHaltCity ?? null, end?.nightHaltHotel ?? null, end?.tourId ?? null,
       row.id,
     ],
   );
@@ -555,7 +557,7 @@ export async function checkOut(
       workedMinutes: worked,
       status: verdict.status,
       /* Only on a tour day; absent keeps an older server's schema happy. */
-      ...(end ? { dayEnd: end.dayEnd, nightHaltCity: end.nightHaltCity, tourId: end.tourId } : {}),
+      ...(end ? { dayEnd: end.dayEnd, nightHaltCity: end.nightHaltCity, nightHaltHotel: end.nightHaltHotel ?? null, tourId: end.tourId } : {}),
     },
     where,
   });

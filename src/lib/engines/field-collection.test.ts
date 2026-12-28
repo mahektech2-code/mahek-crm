@@ -48,3 +48,14 @@ test("a bill no longer on the account at all is treated like a settled one", () 
   assert.ok(plan.flag);
   assert.equal(allocate(bills, plan.request).lines[0].billId, "b2");
 });
+
+test("the option he chose decides, and a split that no longer fits is kept and flagged", () => {
+  const plan = (x: object) => planFieldCollection(bills, { amountPaise: 1_000_00, ...x });
+  assert.deepEqual(plan({ allocation: "on-account" }).request, { mode: "on-account", order: "oldest", amount: 1_000_00 });
+  assert.equal(plan({ allocation: "newest" }).request.order, "newest");
+  const id = bills.find((b) => b.amount > b.paid)!.id;
+  assert.equal(plan({ allocation: "custom", billAmounts: { [id]: 1_00 } }).request.mode, "custom");
+  const stale = plan({ allocation: "custom", billAmounts: { [id]: 900_000_000_00 } });
+  assert.match(stale.flag ?? "", /Check where it should go/);
+  assert.equal(allocate(bills, stale.request).lines.reduce((n, l) => n + l.amount, 0), 1_000_00);
+});

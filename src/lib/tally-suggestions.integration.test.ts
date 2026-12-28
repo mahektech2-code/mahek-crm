@@ -12,13 +12,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appAccess, appSettings, auditLog, bills, customers, erpSuppliers, expenseEntries, notifications, payments, regularBillAlerts, tallyCompanies, tallyLedgerRoles,
-  tallyLedgers, tallySyncRuns, tallyVoucherLines, tallyVouchers, users, vendorPayouts,
+  tallyLedgers, tallySyncRuns, tallyVoucherLines, tallyVouchers, users, vendorPayoutPayments, vendorPayouts,
 } from "@/db/schema";
 import { enterExpenseFromTally, enterExpensesFromTally } from "@/lib/actions/expense-entries";
 import { amendReceiptAction, recordReceiptAction } from "@/lib/actions/payments";
 import { dropRegularBill, saveRegularBill } from "@/lib/actions/regular-bills";
 import { enterTallyReceipt, leaveTallyReceipt, lookAgainAtReceipt, openTallyReceipt, tallyReceiptsWaiting } from "@/lib/actions/tally-receipts";
-import { linkTallySupplier, markSupplierBillsPaid, openSupplier } from "@/lib/actions/tally-suppliers";
+import { linkTallySupplier, matchSupplierToTally, openSupplier } from "@/lib/actions/tally-suppliers";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig } from "@/lib/config/store";
 import { storedSettingValue } from "@/lib/config/storage";
@@ -27,10 +27,11 @@ import { lastMonths } from "@/lib/engines/regular-bills";
 import { addDays } from "@/lib/format";
 import { today as businessDay } from "@/lib/recompute";
 import { cashPosition } from "@/lib/services/cash-position-service";
+import { listPayouts, markPayoutPaid, reopenPayout } from "@/lib/services/vendor-payout-service";
 import { reverseReceipt } from "@/lib/services/receipt-service";
 import { regularBillsList, tellRegularBills } from "@/lib/services/regular-bills-service";
 import { receiptByKey, receiptKey, receiptsFor, receiptsToLookAt } from "@/lib/services/tally-receipts-service";
-import { supplierPayments } from "@/lib/services/tally-suppliers-service";
+import { settleAllSuppliers, supplierPayments } from "@/lib/services/tally-suppliers-service";
 import { tallyDebtors } from "@/lib/services/tally-read-service";
 
 const MAHEK = "MAHEK SUGGEST TEST";
@@ -77,7 +78,7 @@ const why = (r: { ok: boolean; error?: string }) => {
 before(async () => {
   assert.match((await db.execute(sql`select current_database() as d`) as unknown as Array<{ d: string }>)[0].d, /mahekone_test/, "never on a working database");
   day = await businessDay();
-  await db.execute(sql`truncate customers, bills, payments, payment_receipts, vendor_payouts, erp_suppliers, tally_sync_runs, tally_companies, tally_ledgers, tally_ledger_roles, tally_vouchers, tally_voucher_lines, tally_party_links, tally_receipt_reviews, tally_supplier_links, regular_bills, regular_bill_alerts, expense_entries, expense_allocations, expense_assignments, notifications cascade`);
+  await db.execute(sql`truncate customers, bills, payments, payment_receipts, vendor_payouts, vendor_payout_payments, erp_suppliers, tally_sync_runs, tally_companies, tally_ledgers, tally_ledger_roles, tally_vouchers, tally_voucher_lines, tally_party_links, tally_receipt_reviews, tally_supplier_links, regular_bills, regular_bill_alerts, expense_entries, expense_allocations, expense_assignments, notifications cascade`);
   for (const [key, value] of [["tally.receiptsFrom", ago(60)], ["expenses.matchFrom", ago(60)]] as const)
     await db.insert(appSettings).values({ key, value: storedSettingValue(value), valueType: "text", category: "payments", label: "x" }).onConflictDoUpdate({ target: appSettings.key, set: { value: storedSettingValue(value) } });
   invalidateConfig();
@@ -148,7 +149,7 @@ test("entering: against that company's bills only, once, and again after it is r
   assert.equal(e.customer?.name, "Kwality Auto Paints");
   assert.deepEqual(e.bills.map((b) => b.billNo), ["MMI/26-27/0001", "MMI/26-27/0002", "MMI/26-27/0003"], "Melody's bill is not offered");
   assert.equal(e.tallyBalancePaise, 2_438_500);
-  const x = { key, customerId: "cus_kw", amountPaise: 4_378_200, receivedAt: ago(13), mode: e.mode, reference: e.tally.reference ?? "" };
+  const x = { key, customerId: "cus_kw", amountPaise: 4_378_200, receivedAt: ago(13), mode: e.mode, reference: e.tally.reference ?? "", allocation: "auto" as const, order: "oldest" as const };
   const { receiptId } = must(await enterTallyReceipt(x));
   const on = await db.select({ no: bills.billNo, paise: payments.amount }).from(payments).leftJoin(bills, eq(bills.id, payments.billId)).where(eq(payments.receiptId, receiptId));
   assert.deepEqual(on.map((l) => [l.no, l.paise]).sort(), [["MMI/26-27/0001", 2_076_400], ["MMI/26-27/0002", 2_301_800]]);
@@ -208,9 +209,9 @@ test("debtors: a customer both companies bill owes each only its own", async () 
   assert.equal(mah.mahekPaise, 0, "its three bills are paid; Melody's is not counted here");
 });
 
-test("suppliers: linked by their bills, one payment settles one bill, last year's only when asked", async () => {
+test("suppliers: what is still to pay comes to Tally's balance, in part where it must, and later payments follow", async () => {
   await db.insert(erpSuppliers).values([{ id: "sup_g", name: "Garnet Chemicals" }, { id: "sup_p", name: "Parth Traders" }]);
-  const bill = (id: string, supplierId: string, reference: string, amountPaise: number, purchaseDate: string) => ({ id, source: "purchase", purchaseKey: `${supplierId}|${id}`, supplierId, payeeName: supplierId, reference, amountPaise, purchaseDate, dueDate: purchaseDate, payOn: purchaseDate });
+  const bill = (id: string, supplierId: string, reference: string, amountPaise: number, purchaseDate: string) => ({ id, source: "manual", supplierId, payeeName: supplierId, reference, amountPaise, purchaseDate, dueDate: purchaseDate, payOn: purchaseDate });
   await db.insert(vendorPayouts).values([
     bill("p1", "sup_g", "GCC1", 184_080, ago(50)),
     bill("p2", "sup_g", "GCC2", 184_080, ago(40)),
@@ -223,28 +224,62 @@ test("suppliers: linked by their bills, one payment settles one bill, last year'
   await db.update(tallyVouchers).set({ amountPaise: 184_080 }).where(sql`${tallyVouchers.guid} in ('b:GCC1', 'b:GCC2')`);
   await paidOut("sp1", "Garnet Chemical Corporation", 184_080, ago(30));
 
+  must(await linkTallySupplier("sup_g", "Garnet Chemical Corporation"));
   const { rows, ledgers } = await supplierPayments(MAHEK);
   const g = rows.find((r) => r.supplierId === "sup_g")!;
-  assert.deepEqual([g.party, g.bills, g.owedPaise, g.likelyPaidPaise, g.lastPaid], ["Garnet Chemical Corporation", 5, 300_000, 845_160 - 300_000, ago(30)]);
+  assert.deepEqual([g.party, g.bills, g.owedPaise, g.differencePaise, g.lastPaid], ["Garnet Chemical Corporation", 5, 300_000, 845_160 - 300_000, ago(30)]);
   assert.equal(rows.find((r) => r.supplierId === "sup_p")!.party, null);
   assert.ok(ledgers.includes("Parth Enterprise"));
 
-  const s = must(await openSupplier("sup_g"));
-  assert.deepEqual(s.rows.filter((r) => r.payment).map((r) => r.id), ["p1"], "one payment, one bill: the older");
-  assert.deepEqual(s.rows.filter((r) => r.old).map((r) => r.id), ["p5"], "Tally opened owing the newest of last year's");
-  assert.match(why(await markSupplierBillsPaid({ supplierId: "sup_g", ids: ["p3"], old: false })), /changed since you opened/);
-  assert.deepEqual(must(await markSupplierBillsPaid({ supplierId: "sup_g", ids: ["p1"], old: true })), { bills: 2, paise: 261_080 });
-  const [p1] = await db.select().from(vendorPayouts).where(eq(vendorPayouts.id, "p1"));
-  assert.deepEqual([p1.status, p1.paidOn, p1.paidAmountPaise, p1.paidById], ["paid", ago(30), 184_080, desk.id]);
-  assert.equal(must(await openSupplier("sup_g")).rows.filter((r) => r.payment).length, 0, "that payment is spent: it does not settle the next bill of the same amount");
-  assert.equal((await db.select().from(auditLog).where(and(eq(auditLog.action, "payout.paid"), eq(auditLog.entityId, "p5"), eq(auditLog.actorId, desk.id)))).length, 1);
+  const before = must(await openSupplier("sup_g"));
+  assert.deepEqual(before.rows.filter((r) => r.next).map((r) => r.id).sort(), ["p1", "p2", "p4", "p5"]);
+  assert.equal((await db.select().from(vendorPayoutPayments)).length, 0, "looking changes nothing");
+  assert.match((await settleAllSuppliers(MAHEK)) ?? "", /4 supplier bills settled/);
+  assert.equal(await settleAllSuppliers(MAHEK), null, "nothing changed in Tally, so nothing is written");
+  const at = async (id: string) => (await db.select().from(vendorPayouts).where(eq(vendorPayouts.id, id)))[0];
+  assert.deepEqual([(await at("p1")).status, (await at("p1")).paidOn, (await at("p1")).paidAmountPaise], ["paid", ago(30), 184_080], "one payment, one bill: the older");
+  assert.equal((await at("p3")).status, "open");
+  assert.equal((await supplierPayments(MAHEK)).rows.find((r) => r.supplierId === "sup_g")!.differencePaise, 0);
+  assert.equal((await db.select().from(auditLog).where(and(eq(auditLog.action, "payout.paid"), eq(auditLog.entityId, "p5")))).length, 1);
+
+  /* The next payment in Tally pays part of what is left. */
+  const owes = (paise: number) => db.update(tallyLedgers).set({ closingPaise: -paise }).where(eq(tallyLedgers.name, "Garnet Chemical Corporation"));
+  await paidOut("sp2", "Garnet Chemical Corporation", 120_000, ago(2));
+  await owes(180_000);
+  await settleAllSuppliers(MAHEK);
+  assert.deepEqual([(await at("p3")).status, (await at("p3")).paidAmountPaise], ["open", 120_000]);
+  const p3 = (await listPayouts()).find((p) => p.id === "p3")!;
+  assert.deepEqual([p3.balancePaise, p3.payments.map((y) => [y.source, y.amountPaise, y.paidOn])], [180_000, [["tally", 120_000, ago(2)]]]);
+
+  /* Taken out of Tally again: it is owed again, and the history keeps both. */
+  await db.update(tallyVouchers).set({ removedAt: new Date() }).where(eq(tallyVouchers.guid, "sp2"));
+  await owes(300_000);
+  await settleAllSuppliers(MAHEK);
+  assert.equal((await at("p3")).paidAmountPaise, null);
+  assert.equal((await db.select().from(vendorPayoutPayments).where(eq(vendorPayoutPayments.payoutId, "p3"))).length, 1);
+
+  /* A person records a part payment before Tally has it; Tally's copy of it is not a second one. */
+  assert.ok((await markPayoutPaid("p3", { paidOn: day, amountPaise: 50_000, mode: "UPI" })).ok);
+  await settleAllSuppliers(MAHEK);
+  assert.equal((await at("p3")).paidAmountPaise, 50_000);
+  await paidOut("sp3", "Garnet Chemical Corporation", 50_000, day);
+  await owes(250_000);
+  await settleAllSuppliers(MAHEK);
+  assert.deepEqual([(await at("p3")).paidAmountPaise, (await at("p3")).status], [50_000, "open"]);
+
+  /* Undone by a person: Tally leaves it alone until let. */
+  assert.ok((await reopenPayout("p1", "wrong bill")).ok);
+  await settleAllSuppliers(MAHEK);
+  assert.deepEqual([(await at("p1")).status, (await at("p1")).tallySkip], ["open", true]);
+  must(await matchSupplierToTally({ supplierId: "sup_g", leave: [] }));
+  assert.deepEqual([(await at("p1")).status, (await at("p1")).paidById], ["paid", desk.id]);
 
   assert.match(why(await openSupplier("sup_p")), /which Tally ledger/);
   assert.match(why(await linkTallySupplier("sup_p", "ICICI")), /supplier's ledger/);
   must(await linkTallySupplier("sup_p", "Parth Enterprise"));
   assert.equal((await supplierPayments(MAHEK)).rows.find((r) => r.supplierId === "sup_p")!.party, "Parth Enterprise");
   setTestUser(clerk);
-  assert.equal((await markSupplierBillsPaid({ supplierId: "sup_g", ids: [], old: true })).ok, false);
+  assert.equal((await matchSupplierToTally({ supplierId: "sup_g", leave: [] })).ok, false);
   setTestUser(desk);
 });
 

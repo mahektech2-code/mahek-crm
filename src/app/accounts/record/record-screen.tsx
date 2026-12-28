@@ -18,8 +18,9 @@ import { cleanDecimal, longDate, money, parseRupees, rupeesFromPaise, shortDate 
 import {
   allocate,
   type AllocatableBill,
-  type AllocationMode,
-  type AllocationOrder,
+  ALLOCATION_OPTIONS,
+  optionRequest,
+  type AllocationOption,
 } from "@/lib/engines/allocation";
 import { CustomerSearch, type Hit } from "../customer-search";
 import { Banner, Pill, ScreenHeader } from "../parts";
@@ -54,6 +55,7 @@ export function RecordScreen({
   referenceRequiredModes,
   datedModes,
   allowOnAccount,
+  defaultOption,
   tallyRules,
 }: {
   confirmsOnSave: boolean;
@@ -63,6 +65,8 @@ export function RecordScreen({
   /** Modes whose instrument carries a date of its own — see payments.datedModes. */
   datedModes: string[];
   allowOnAccount: boolean;
+  /** `payments.defaultAllocation`: where the money goes until somebody chooses. */
+  defaultOption: AllocationOption;
   /** How close a Tally receipt has to be for the typed amount to be checked against it. */
   tallyRules: ReceiptRules;
 }) {
@@ -92,6 +96,7 @@ export function RecordScreen({
             referenceRequiredModes={referenceRequiredModes}
             datedModes={datedModes}
             allowOnAccount={allowOnAccount}
+            defaultOption={defaultOption}
             tallyRules={tallyRules}
             onBack={() => setPicked(null)}
           />
@@ -118,6 +123,7 @@ function PaymentForm({
   referenceRequiredModes,
   datedModes,
   allowOnAccount,
+  defaultOption,
   tallyRules,
   onBack,
 }: {
@@ -129,6 +135,8 @@ function PaymentForm({
   /** Modes whose instrument carries a date of its own — see payments.datedModes. */
   datedModes: string[];
   allowOnAccount: boolean;
+  /** `payments.defaultAllocation`: where the money goes until somebody chooses. */
+  defaultOption: AllocationOption;
   tallyRules: ReceiptRules;
   onBack: () => void;
 }) {
@@ -144,15 +152,8 @@ function PaymentForm({
   /** The date written on the cheque — see `payments.datedModes`. */
   const [instrumentDate, setInstrumentDate] = React.useState("");
   const [note, setNote] = React.useState("");
-  const [allocation, setAllocation] = React.useState<AllocationMode>("auto");
-  /**
-   * Which end of the book an automatic spread starts from. Oldest is the
-   * ordinary answer; newest is for the customer paying against the invoice in
-   * front of them, where clearing a bill from March would settle the wrong one.
-   * It only means anything under `auto` — the other two modes have already been
-   * told which bills.
-   */
-  const [order, setOrder] = React.useState<AllocationOrder>("oldest");
+  const [option, setOption] = React.useState<AllocationOption>(defaultOption);
+  const { mode: allocation, order } = optionRequest(option);
   const [selected, setSelected] = React.useState<string[]>([]);
   const [custom, setCustom] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
@@ -334,12 +335,7 @@ function PaymentForm({
                 ? "Saving…"
                 : undefined;
 
-  const hint =
-    allocation === "settle"
-      ? "Tick what this payment clears"
-      : allocation === "custom"
-        ? "Type how much goes against each"
-        : "Oldest first";
+  const hint = ALLOCATION_OPTIONS.find((o) => o.key === option)!.hint;
 
   return (
     <>
@@ -490,7 +486,7 @@ function PaymentForm({
           )}
           {bills?.length && preview.onAccount > 0 ? (
             <div className="flex items-center justify-between border-t border-divider px-3.5 py-2.5 text-sm">
-              <span>Left over, on account</span>
+              <span>{preview.allocated ? "Left over, on account" : "On account"}</span>
               <b className={cx("font-semibold tabular-nums", tally ? "text-danger" : "text-warn-ink")}>{money(preview.onAccount)}</b>
             </div>
           ) : null}
@@ -625,28 +621,19 @@ function PaymentForm({
                 Against which bills
               </div>
 
-              {(
-                [
-                  ["auto", "oldest", "Oldest bill first"],
-                  // For the customer paying against the invoice in front of
-                  // them. Spreading that money from the oldest end settles a
-                  // bill from March and leaves the one they were talking about
-                  // standing, which is the argument nobody wants to have.
-                  ["auto", "newest", "Newest bill first"],
-                  ["settle", null, "Settle particular bills"],
-                  ["custom", null, "Split it myself"],
-                ] as const
-              ).map(([key, dir, label]) => {
-                const active = allocation === key && (dir === null || order === dir);
+              {ALLOCATION_OPTIONS.map(({ key, label }) => {
+                const active = option === key;
+                const off = key === "on-account" && !allowOnAccount;
                 return (
                   <button
-                    key={`${key}-${dir ?? ""}`}
-                    onClick={() => {
-                      setAllocation(key);
-                      if (dir) setOrder(dir);
-                    }}
+                    key={key}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={off}
+                    title={off ? "Money on account is switched off in Settings" : undefined}
+                    onClick={() => setOption(key)}
                     className={cx(
-                      "mb-1.5 flex w-full cursor-pointer items-center gap-2 rounded-[4px] border px-3 py-2.25 text-left text-sm",
+                      "mb-1.5 flex w-full cursor-pointer items-center disabled:cursor-not-allowed disabled:opacity-50 gap-2 rounded-[4px] border px-3 py-2.25 text-left text-sm",
                       active
                         ? "border-brand bg-brand-soft font-medium text-[#5223E0]"
                         : "border-line bg-surface text-body hover:bg-canvas",

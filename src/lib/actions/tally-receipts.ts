@@ -10,7 +10,7 @@ import { requireCapability } from "@/lib/access-control";
 import type { Capability } from "@/lib/capability-matrix";
 import type { TallyReceipt } from "@/lib/engines/tally-receipts";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
-import { recordReceipt } from "@/lib/services/receipt-service";
+import { recordReceipt, type RecordReceiptInput } from "@/lib/services/receipt-service";
 import { enteredForKey, receiptByKey, receiptEntry, unenteredFor, type ReceiptEntry } from "@/lib/services/tally-receipts-service";
 
 /* ---------------------------------------------------------------------------
@@ -43,11 +43,11 @@ export async function openTallyReceipt(key: string, customerId?: string): Promis
   }
 }
 
-export type EnterReceiptInput = { key: string; customerId: string; amountPaise: number; receivedAt: string; mode: string; reference: string; instrumentDate?: string };
+export type EnterReceiptInput = { key: string; customerId: string; amountPaise: number; receivedAt: string; mode: string; reference: string; instrumentDate?: string } & Pick<RecordReceiptInput, "allocation" | "order" | "selectedBillIds" | "custom">;
 
 /**
- * Enters the payment Tally received: confirmed, against that company's bills,
- * oldest first. It carries the Tally receipt it came from, so two people
+ * Enters the payment Tally received: confirmed, and against that company's bills
+ * only, whichever way the person says. It carries the Tally receipt it came from, so two people
  * pressing at once enter it once, and it is matched to it whatever changes.
  */
 export async function enterTallyReceipt(x: EnterReceiptInput): Promise<Result<{ receiptId: string }>> {
@@ -71,7 +71,10 @@ export async function enterTallyReceipt(x: EnterReceiptInput): Promise<Result<{ 
       reference: x.reference.trim() || undefined,
       instrumentDate: x.instrumentDate || undefined,
       note: `Entered from Tally: ${entry.tally.party}`,
-      allocation: "auto",
+      allocation: x.allocation,
+      order: x.order,
+      selectedBillIds: x.selectedBillIds,
+      custom: x.custom,
       onlyBillIds: entry.bills.map((b) => b.id),
       source: "accounts",
       idempotencyKey: n ? `${madeFrom}#${n}` : madeFrom,

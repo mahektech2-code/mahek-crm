@@ -134,8 +134,8 @@ export type SettingDefinition = {
    * only way back from a bad pin would be a database write.
    */
   nullable?: boolean;
-  /** Text settings only: the value is a small PNG or JPEG as a data: URL. */
-  format?: "image";
+  /** Text settings only: a small PNG or JPEG as a data: URL, or a YYYY-MM-DD date. */
+  format?: "image" | "date";
 };
 
 /**
@@ -828,6 +828,16 @@ export const SETTINGS = [
     max: 30,
   },
   {
+    key: "payments.defaultAllocation",
+    type: "text",
+    category: "payments",
+    label: "Where a payment goes when nobody chooses",
+    description:
+      "The option a new payment starts on in Accounts, and what the server does when a payment arrives with none chosen. On account holds the money against no bill until somebody points it at one; oldest and newest settle open bills from that end. The person entering it can always choose differently, and money already recorded is not moved.",
+    default: "on-account",
+    options: ["on-account", "oldest", "newest"],
+  },
+  {
     key: "payments.allowOnAccountRemainder",
     type: "boolean",
     category: "payments",
@@ -1246,6 +1256,15 @@ export const SETTINGS = [
     label: "Read Tally",
     description:
       "Every half hour MahekOne reads the ledgers, vouchers and stock items from TallyPrime on the office PCs, over Tailscale. Reading writes nothing to Tally (only Confirm creates the bill in Tally does, and only when it is on). Off, the sync does nothing and says so.",
+    default: true,
+  },
+  {
+    key: "tally.settleSuppliers",
+    type: "boolean",
+    category: "payments",
+    label: "Settle supplier bills from Tally",
+    description:
+      "After each read, every purchase bill of a supplier linked to Tally is marked paid, or part paid, so that what is still to pay comes to Tally's balance for that supplier. Payments a person recorded are never changed. Off, bills change only when somebody presses Match to Tally.",
     default: true,
   },
   {
@@ -4363,6 +4382,30 @@ export const SETTINGS = [
     default: 30,
     min: 0,
     max: 365,
+  },
+
+  {
+    key: "mbos.expenses.tourMealsFrom",
+    type: "text",
+    nullable: true,
+    format: "date",
+    category: "mbos-expenses",
+    label: "Meals follow tour times from this date",
+    description:
+      "YYYY-MM-DD. From this date, where a manager has recorded when a tour started and ended, meals are worked out from those times instead of punch-in and punch-out. Blank keeps the old rule on every day.",
+    default: "",
+  },
+
+  {
+    key: "mbos.tours.awayKm",
+    type: "integer",
+    category: "mbos-expenses",
+    label: "Out-of-town distance for tours",
+    description:
+      "Kilometres from a salesman's approved home pin beyond which he counts as out of town. A punch-in farther than this with no tour asks him whether he is on tour, and a started tour ends itself on coming home only after he has been this far away.",
+    default: 25,
+    min: 5,
+    max: 500,
   },
 
   /* --------------------------------------------- travel and expense policy */
@@ -8523,6 +8566,9 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
           error: `${def.label} must be one of: ${def.options.join(", ")}.`,
         };
       }
+      if (def.format === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        return { ok: false, error: `${def.label} must be a date written as YYYY-MM-DD.` };
+      }
       if (def.format === "image") {
         const problem = imageSettingError(raw);
         if (problem) return { ok: false, error: `${def.label} ${problem}` };
@@ -9222,6 +9268,7 @@ export type Config = {
 
   "payments.reportedQuietDays": number;
   "payments.paidCoolingDays": number;
+  "payments.defaultAllocation": "on-account" | "oldest" | "newest";
   "payments.allowOnAccountRemainder": boolean;
   "people.amChangeReasons": string[];
   "people.companyName": string;
@@ -9265,6 +9312,7 @@ export type Config = {
   "bankStatements.model": string;
   "bankStatements.pdfRetentionDays": number;
   "bankStatements.maxPdfMb": number;
+  "tally.settleSuppliers": boolean;
   "tally.enabled": boolean;
   "tally.hosts": string;
   "tally.readFrom": string;
@@ -9829,6 +9877,8 @@ export type Config = {
 
   "mbos.expenses.billPhotoThresholdPaise": number;
   "mbos.expenses.backdatedDaysAllowed": number;
+  "mbos.expenses.tourMealsFrom": string;
+  "mbos.tours.awayKm": number;
   "expenses.policyFallbackToConfig": boolean;
   "expenses.gpsRoadFactorBps": number;
   "expenses.gpsMinCoveragePct": number;

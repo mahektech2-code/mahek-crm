@@ -9295,6 +9295,7 @@ export const mbosAttendanceDays = pgTable(
      */
     dayEnd: text("day_end"),
     nightHaltCity: text("night_halt_city"),
+    nightHaltHotel: text("night_halt_hotel"),
     tourId: text("tour_id").references(() => mbosTours.id, { onDelete: "set null" }),
   },
   (t) => [
@@ -9959,6 +9960,11 @@ export const mbosTours = pgTable(
     proposedById: text("proposed_by_id").references(() => users.id),
     /** The last day actually on tour, when he came home before `end_date`. */
     endedOn: date("ended_on"),
+    /** When he actually left and came back. Null = not recorded, and meals follow the punches. */
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    timesSetById: text("times_set_by_id").references(() => users.id),
+    timesSetAt: timestamp("times_set_at", { withTimezone: true }),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );
@@ -16560,7 +16566,8 @@ export const erpBankMatches = pgTable(
     check("erp_bank_matches_amount_check", sql`${t.amountPaise} > 0`),
     check("erp_bank_matches_one_target_check", sql`num_nonnulls(${t.txnId}, ${t.receiptId}, ${t.payoutId}) = 1`),
     uniqueIndex("erp_bank_matches_receipt_live_key").on(t.receiptId).where(sql`${t.voidedAt} is null and ${t.receiptId} is not null`),
-    uniqueIndex("erp_bank_matches_payout_live_key").on(t.payoutId).where(sql`${t.voidedAt} is null and ${t.payoutId} is not null`),
+    /* A payout can be paid in parts, so by more than one line — but by each line once. */
+    uniqueIndex("erp_bank_matches_payout_line_live_key").on(t.lineId, t.payoutId).where(sql`${t.voidedAt} is null and ${t.payoutId} is not null`),
   ],
 );
 
@@ -18703,11 +18710,14 @@ export const vendorPayouts = pgTable(
     /** open | on_hold | paid | cancelled. */
     status: text("status").notNull().default("open"),
     holdReason: text("hold_reason"),
+    /** These five are caches of `vendor_payout_payments`, written by `restatePayout`. An open payout with a paid amount is part paid. */
     paidOn: date("paid_on"),
     paidAmountPaise: bigint("paid_amount_paise", { mode: "number" }),
     paymentMode: text("payment_mode"),
     paymentReference: text("payment_reference"),
     paidById: text("paid_by_id").references(() => users.id),
+    /** A person said Tally is not to settle this one. */
+    tallySkip: boolean("tally_skip").notNull().default(false),
     cancelReason: text("cancel_reason"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -18725,6 +18735,43 @@ export const vendorPayouts = pgTable(
       sql`${t.amountPaise} >= 0 and (${t.paidAmountPaise} is null or ${t.paidAmountPaise} >= 0)`,
     ),
     check("vendor_payouts_purchase_key_check", sql`(${t.source} = 'purchase') = (${t.purchaseKey} is not null)`),
+  ],
+);
+
+/**
+ * EVERY PAYMENT AGAINST A PAYOUT. `tally` rows are worked out again from
+ * Tally's books on each read (docs/agents/tally.md, "Supplier payments") and
+ * replaced when the answer changes; the rest are what a person recorded. A row
+ * is voided, never deleted, so the history stays whole.
+ */
+export const vendorPayoutPayments = pgTable(
+  "vendor_payout_payments",
+  {
+    id: text("id").primaryKey(),
+    payoutId: text("payout_id")
+      .notNull()
+      .references(() => vendorPayouts.id, { onDelete: "cascade" }),
+    paidOn: date("paid_on").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    mode: text("mode"),
+    reference: text("reference"),
+    /** The payout is settled by this, whatever the difference. */
+    closes: boolean("closes").notNull().default(false),
+    /** manual | bank | tally. */
+    source: text("source").notNull(),
+    tallyCompany: text("tally_company"),
+    /** Null on a tally row: Tally's balance says it is settled, and no one payment does. */
+    tallyGuid: text("tally_guid"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    createdById: text("created_by_id").references(() => users.id),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedById: text("voided_by_id").references(() => users.id),
+    voidReason: text("void_reason"),
+  },
+  (t) => [
+    index("vendor_payout_payments_payout_idx").on(t.payoutId),
+    check("vendor_payout_payments_amount_check", sql`${t.amountPaise} >= 0`),
+    check("vendor_payout_payments_source_check", sql`${t.source} in ('manual', 'bank', 'tally')`),
   ],
 );
 

@@ -421,6 +421,9 @@ async function confirmReportedPayments(customerId: string): Promise<number> {
 
 /* ------------------------------------------------- journey 1: buying cycle */
 
+/** The person chose Oldest bill first. */
+const OLDEST_FIRST = { allocation: "auto" as const, order: "oldest" as const, selectedBillIds: [], custom: {} };
+
 describe("Journey 1 - a new customer earns their own buying cycle", () => {
   test("orders replace the default cycle, and the customer reaches the queue when due", async () => {
     const customer = await makeCustomer(priya.id);
@@ -5371,6 +5374,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     const saved = await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 1_00_000,
       chips: [],
       idempotencyKey: randomUUID(),
@@ -5418,6 +5422,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 1_00_000,
       chips: [],
       idempotencyKey: randomUUID(),
@@ -5452,6 +5457,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 1_00_000,
       chips: [],
       idempotencyKey: randomUUID(),
@@ -5473,6 +5479,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 1_00_000,
       chips: [],
       idempotencyKey: randomUUID(),
@@ -5501,6 +5508,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
       amount: 1_00_000_00,
       receivedAt: TODAY,
       mode: "Bank transfer",
+      allocation: "auto",
       reference: "UTR55512",
       idempotencyKey: randomUUID(),
     });
@@ -5533,6 +5541,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 50_000,
       chips: [],
       idempotencyKey: randomUUID(),
@@ -5609,6 +5618,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 1_00_000,
       chips: [],
       idempotencyKey: randomUUID(),
@@ -5644,6 +5654,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     const first = await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 10_000,
       chips: [],
       idempotencyKey: key,
@@ -5651,6 +5662,7 @@ describe("Logging a collections call - one outcome, one transaction", () => {
     const second = await logPaymentFollowUp({
       customerId: customer.id,
       outcome: "paid",
+      where: OLDEST_FIRST,
       amount: 10_000,
       chips: [],
       idempotencyKey: key,

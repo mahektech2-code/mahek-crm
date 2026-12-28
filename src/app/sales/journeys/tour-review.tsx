@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { decideApproval } from "@/lib/actions/sales";
+import { decideApproval, setTourTripTimes } from "@/lib/actions/sales";
 import type { TourReview } from "@/lib/services/journey-service";
 import { money } from "@/lib/format";
 import { policyAdvancePaise, tourRangeLabel, tourSpan } from "@/lib/tour-runs";
@@ -170,6 +170,10 @@ export function TourReviewPanel({
           </p>
         ) : null}
 
+        {review.approvalState === "approved" || review.approvalState === "partially_approved" ? (
+          <TripTimes tourId={tour.id} startedAt={tour.startedAt} endedAt={tour.endedAt} />
+        ) : null}
+
         <div>
           <span className="mb-1.5 block text-[13px] font-semibold text-ink">Advance to pay</span>
           <div className="flex flex-wrap items-center gap-3">
@@ -251,6 +255,56 @@ export function TourReviewPanel({
         onConfirm={() => void sendBack()}
       />
     </Drawer>
+  );
+}
+
+/** When he actually left and came back — what the tour's meals are worked out from. */
+function TripTimes({ tourId, startedAt, endedAt }: { tourId: string; startedAt: string | null; endedAt: string | null }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [start, setStart] = React.useState(startedAt ?? "");
+  const [end, setEnd] = React.useState(endedAt ?? "");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const unchanged = start === (startedAt ?? "") && end === (endedAt ?? "");
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await setTourTripTimes({ tourId, startedAt: start, endedAt: end });
+      if (!result.ok) return setError(result.error);
+      toast.push(result.message ?? "Tour times saved.");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const box = "h-10 w-full rounded-control border border-line bg-surface px-3 text-[14px] text-ink focus:border-brand";
+  return (
+    <div className="space-y-2 rounded-[6px] border border-line bg-surface p-3">
+      <span className="block text-[13px] font-semibold text-ink">Actual tour times</span>
+      {error ? <Banner tone="danger" title="That did not save" body={error} /> : null}
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="text-[12px] text-muted">
+          Left
+          <input type="datetime-local" className={box} value={start} disabled={busy} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label className="text-[12px] text-muted">
+          Came back
+          <input type="datetime-local" className={box} value={end} disabled={busy} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[12px] text-muted">
+          Meals on these dates follow these times, not punch-in and punch-out. Leave “Came back” blank while he is out.
+        </p>
+        <Button disabled={busy || unchanged} title={unchanged ? "Nothing changed." : undefined} onClick={() => void save()}>
+          {busy ? "Saving…" : "Save times"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

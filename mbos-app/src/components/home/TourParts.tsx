@@ -190,7 +190,8 @@ export function OvernightCard({
 /* ----------------------------------------------------- how does today end */
 
 export type DayEndChoice =
-  | { kind: 'night_halt'; city: string }
+  | { kind: 'night_halt'; city: string; hotel: string }
+  | { kind: 'other' }
   | { kind: 'overnight' }
   | { kind: 'home' };
 
@@ -209,11 +210,13 @@ export function DayEndChoiceSheet({
 }) {
   const [kind, setKind] = React.useState<DayEndChoice['kind']>(tour.isLastDay ? 'home' : 'night_halt');
   const [city, setCity] = React.useState(tour.tonight ?? tour.cityToday ?? '');
+  const [hotel, setHotel] = React.useState('');
   const [err, setErr] = React.useState<string | null>(null);
 
   const options: { kind: DayEndChoice['kind']; title: string; sub: string }[] = [
-    { kind: 'night_halt', title: 'Night halt', sub: 'Staying at a hotel or lodge tonight' },
+    { kind: 'night_halt', title: 'Hotel', sub: 'Staying at a hotel or lodge tonight' },
     { kind: 'overnight', title: 'Travelling overnight', sub: 'Night bus or train. The day stays open until you arrive.' },
+    { kind: 'other', title: 'Other place', sub: 'With family, a dealer or elsewhere. No hotel bill.' },
     {
       kind: 'home',
       title: 'Back home, tour over',
@@ -224,7 +227,7 @@ export function DayEndChoiceSheet({
   const next = () => {
     if (kind === 'night_halt') {
       if (!city.trim()) return setErr('Say where you are staying tonight.');
-      return onDone({ kind, city: city.trim() });
+      return onDone({ kind, city: city.trim(), hotel: hotel.trim() });
     }
     onDone({ kind });
   };
@@ -285,6 +288,16 @@ export function DayEndChoiceSheet({
                         setErr(null);
                       }}
                       placeholder="Town"
+                      style={{ borderWidth: 0, minHeight: 44, paddingHorizontal: 0, backgroundColor: 'transparent' }}
+                    />
+                  </View>
+                  <T style={[{ fontSize: 12, lineHeight: 16, color: C.ink, marginTop: 10 }, weight(700)]}>Hotel name</T>
+                  <View style={{ marginTop: 4, borderWidth: 1, borderColor: C.border, borderRadius: 14, backgroundColor: C.surface, paddingHorizontal: 12 }}>
+                    <Input
+                      value={hotel}
+                      accessibilityLabel="Hotel name"
+                      onChangeText={setHotel}
+                      placeholder="Hotel or lodge"
                       style={{ borderWidth: 0, minHeight: 44, paddingHorizontal: 0, backgroundColor: 'transparent' }}
                     />
                   </View>

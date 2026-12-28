@@ -23,6 +23,7 @@ import { gpsDistanceForLeg, type Fix, type TrailOptions } from "@/lib/engines/tr
 import { duplicateCandidates, type ClaimFacts } from "@/lib/engines/expense-fraud";
 import { getConfig } from "@/lib/config/store";
 import { policyForDate, resolveSubject } from "./expense-policy-service";
+import { tripClockFor } from "./tour-trip-service";
 
 /* ---------------------------------------------------------------------------
  * A day of expenses, and what it is worth.
@@ -338,7 +339,22 @@ export async function priceDay(userId: string, day: string): Promise<DayAnswer |
     };
   }
 
-  const computation = computeDay(policy, subject, factsFor(row, legs, lines));
+  /* On a tour date with recorded times, the trip says when he was away — a
+     punch-out on the road is not coming home. */
+  let facts = factsFor(row, legs, lines);
+  const trip = await tripClockFor(userId, day);
+  if (trip) {
+    facts = {
+      ...facts,
+      clock: {
+        ...facts.clock,
+        departedMinutes: trip.departedMinutes,
+        returnedMinutes: trip.returnedMinutes,
+      },
+      departedFromHometown: true,
+    };
+  }
+  const computation = computeDay(policy, subject, facts);
   return {
     day: row,
     legs,
