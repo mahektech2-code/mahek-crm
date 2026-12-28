@@ -190,6 +190,7 @@ const files = [
   "src/lib/erp/erp-traceability.test.ts",
   "src/lib/erp/erp-sales.test.ts",
   "src/lib/erp/erp-logistics.test.ts",
+  "src/lib/erp/erp-porter.test.ts",
   // Customer order tracking: one link per order, every step recorded once, holds, documents, messages.
   "src/lib/erp/erp-order-tracking.test.ts",
   "src/lib/erp/erp-money.test.ts",
@@ -260,6 +261,7 @@ const files = [
   // HR's attendance register: cells and Paid days as payroll counts them, a
   // correction kept beside the punch, the day off worked, the monthly lock.
   "src/lib/hrms/integration/attendance-register.test.ts",
+  "src/lib/hrms/integration/attendance-grace.test.ts",
   // Hire: identity is the phone, gating is enforced, an override is a named
   // act, an interviewer's scope is narrow, and the record is append-only.
   "src/lib/hire/integration/core.test.ts",

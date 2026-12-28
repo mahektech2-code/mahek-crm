@@ -34,6 +34,8 @@ export type AttendanceDay = {
   halfMin?: number | null;
   /** week_off · holiday · leave: a day off somebody worked anyway. */
   offDay?: string | null;
+  /** Grace time HR allowed, counted with the worked time for the verdict only. */
+  graceMin?: number | null;
 };
 
 export type DayFigures = {
@@ -67,6 +69,11 @@ export function hms(min: number): string {
   return `${Math.floor(a / 60)}:${String(a % 60).padStart(2, "0")}:00`;
 }
 
+/** The hours rule itself, on the minutes counted for the day (worked + grace). */
+export function verdictOn(countedMin: number, presentMin: number, halfMin: number): "Full Day" | "Half Day" | "Absent" {
+  return countedMin >= presentMin ? "Full Day" : countedMin >= halfMin ? "Half Day" : "Absent";
+}
+
 export function dayFigures(r: AttendanceDay, cfg: AttendanceCfg, today: string): DayFigures {
   const qr = r.method === "qr";
   const inM = tmin(r.checkIn);
@@ -84,15 +91,20 @@ export function dayFigures(r: AttendanceDay, cfg: AttendanceCfg, today: string):
   const lateBeyondGrace = false;
   const target = r.targetMin ?? null;
   const pct = workedMin != null && target ? Math.round((workedMin * 100) / target) : null;
+  /* Grace counts towards the verdict only: the hours worked, the percentage
+     and the difference stay what the punches say. */
+  const graceMin = r.graceMin ?? 0;
+  const countedMin = workedMin == null ? null : workedMin + graceMin;
+  const countedPct = countedMin != null && target ? Math.round((countedMin * 100) / target) : null;
   let workDay: DayFigures["workDay"] = "";
   const presentMin = r.presentMin ?? cfg.presentMin ?? null;
   const halfMin = r.halfMin ?? cfg.halfMin ?? null;
   if (workedMin != null && r.offDay) {
     workDay = "Extra";
   } else if (workedMin != null && presentMin != null) {
-    workDay = workedMin >= presentMin ? "Full Day" : workedMin >= (halfMin ?? 0) ? "Half Day" : "Absent";
+    workDay = verdictOn(workedMin + graceMin, presentMin, halfMin ?? 0);
   } else if (workedMin != null) {
-    const full = qr ? (pct ?? 0) > cfg.qrFullDayPercent : (pct ?? 0) >= cfg.fullDayPercent;
+    const full = qr ? (countedPct ?? 0) > cfg.qrFullDayPercent : (countedPct ?? 0) >= cfg.fullDayPercent;
     workDay = target ? (full ? "Full Day" : "Half Day") : "Full Day";
   }
   const current = r.checkOut ? "Present" : r.date === today ? "Working" : "No check-out";

@@ -69,7 +69,7 @@ withdrawal is Cash in Hand with `source_txn_id` naming the receipt or the
 transfer, locked and refused beyond what is left of it; a deposit may name the
 receipt too, so a cash receipt says where its cash went.
 
-**EVERY RUPEE OF CASH HAS A PERSON AND A SOURCE (Dec 2026, 0473).** Still the
+**EVERY RUPEE OF CASH HAS A PERSON AND A SOURCE (Dec 2026, 0474).** Still the
 one ledger: a row that takes cash out of a cash or petty cash account says
 whose hands it left (`from_holder_id`), one that puts cash in says who has it
 (`to_holder_id`), both by `users.id`, and `cash_source` says which cash it is:
@@ -79,7 +79,7 @@ account always add up to that account's balance. `cashBoard` in
 `engines/money.ts` is the only arithmetic and `lib/erp/cash-people.ts` the only
 read, behind Petty Cash › Cash, Accounts › Cash with people, the ERP
 dashboard's tiles and HRMS. Null source is "Earlier cash, source not recorded",
-null holder "Not with a named person"; 0473 filled the source only where the
+null holder "Not with a named person"; 0474 filled the source only where the
 row itself proved it, and named nobody. Never guess either.
 Cash from one person to another is one row of kind `handover` with the SAME
 account on both sides, so no account, total, income or expense moves; the

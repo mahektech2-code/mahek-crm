@@ -1,15 +1,21 @@
 import "server-only";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests } from "@/db/schema";
+import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceGrace, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests, type HrmsAttendanceGrace } from "@/db/schema";
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import { parseCsv } from "@/lib/csv";
+import { getConfig } from "@/lib/config/store";
+import { stamp } from "@/lib/format";
+import type { Result } from "@/lib/result";
 import type { ActionSpec, ColSpec, Contact, FormSpec, ListRow, RowField, ToolSpec } from "@/lib/erp/ui";
 import { has, managesFor, scopeOf, type HrmsContext, type Scope } from "../access";
 import { hrmsAudit, hrmsId, inTx, refuse, stampLine, text, today, fieldErr, okVoid, err, ok, type HrmsScreenModule, type ScreenQuery } from "../server";
 import { allPeople, byId, isActive, markableStaff, staffInReach, timingMap, visibleIds, type Person } from "../services/people";
-import { attendanceCfg, attendanceRows, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
+import { attendanceByIds, attendanceCfg, attendanceRows, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
+import { closeGrace, graceHistory } from "../services/attendance-grace";
+import { graceSpan, typedMinutes, verdictWith, type GraceDay } from "../grace";
+import { tellPowerHolders } from "../services/notify";
 import { minutesBetween, timeRemark } from "../engines/attendance";
 import { holidayApplies } from "../engines/leave";
 import { addDaysISO, distanceLabel, hm, tmin, weekdayOf, fdShort, datesBetween, nowHM, daysIn, monthOf } from "../time";
@@ -52,7 +58,7 @@ const COLS: ColSpec[] = [
   { k: "out", l: "Check-out", t: "t" },
   { k: "dur", l: "Duration", t: "t" },
   { k: "late", l: "Office start", t: "t" },
-  { k: "workDay", l: "Day", t: "s" },
+  { k: "workDay", l: "Day", t: "s", sub: "grace" },
   { k: "current", l: "Status", t: "s" },
   { k: "pct", l: "Working %", t: "n", u: "%" },
   { k: "distance", l: "Distance", t: "t" },
@@ -70,9 +76,151 @@ function flagsOf(r: DayRow, t: string): string[] {
   return f;
 }
 
+/* ------------------------------------------------------------- grace time */
+
+type GraceRules = { reasons: string[]; presentMin: number; halfMin: number };
+
+async function graceRules(): Promise<GraceRules> {
+  const [c, cfg] = await Promise.all([getConfig(), attendanceCfg()]);
+  return { reasons: c["hrms.attendance.graceReasons"].split(",").map((x) => x.trim()).filter(Boolean), presentMin: cfg.presentMin ?? 0, halfMin: cfg.halfMin ?? 0 };
+}
+
+const graceDay = (r: DayRow, rules: GraceRules): GraceDay => ({
+  workedMin: r.fig.workedMin ?? 0,
+  graceMin: r.graceMin,
+  presentMin: r.presentMin ?? rules.presentMin,
+  halfMin: r.halfMin ?? rules.halfMin,
+});
+
+/** Why grace cannot go on this day, in the words the button and the refusal share. */
+function graceRefusal(ctx: HrmsContext, r: DayRow): string | null {
+  if (r.offDay) return "A day off is never counted Absent, so it takes no grace";
+  if (!r.checkOut) return "Check out first";
+  if (r.employeeId === ctx.employee?.id) return "Somebody else adds grace to your own days";
+  return null;
+}
+
+function graceFields(rules: GraceRules) {
+  return [
+    { k: "hours", l: "Hours", t: "num" as const, sec: "Grace time", inline: true, big: true, min: 0, untagged: true },
+    { k: "mins", l: "Minutes", t: "num" as const, sec: "Grace time", inline: true, big: true, min: 0, untagged: true },
+    { k: "reason", l: "Reason", t: "select" as const, req: true, opts: rules.reasons },
+    { k: "note", l: "Note", t: "area" as const, req: true, mic: true },
+  ];
+}
+
+function graceActions(ctx: HrmsContext, r: DayRow, rules: GraceRules, live: HrmsAttendanceGrace | undefined): ActionSpec[] {
+  if (!has(ctx, "editAtt") || r.offDay) return [];
+  const why = graceRefusal(ctx, r);
+  const a: ActionSpec[] = [
+    {
+      id: "grace",
+      l: live ? "Edit grace time" : "Add grace time",
+      why: why ?? undefined,
+      prompt: {
+        title: live ? "Edit grace time" : "Add grace time",
+        sub: `${fdShort(r.date)} · ${r.checkIn} – ${r.checkOut ?? "…"}. The punches are not changed.`,
+        submit: "Save grace",
+        init: live ? { hours: String(Math.floor(live.minutes / 60)), mins: String(live.minutes % 60), reason: live.reason, note: live.note } : {},
+        fields: graceFields(rules),
+        preview: { kind: "grace", days: { [r.id]: graceDay(r, rules) }, ids: [r.id] },
+      },
+    },
+  ];
+  if (live) a.push({ id: "removeGrace", l: "Remove grace time", why: why ?? undefined, confirm: `Remove the ${graceSpan(live.minutes)} grace time from ${fdShort(r.date)}? The day is judged on the hours worked again.` });
+  return a;
+}
+
+/** The day's grace, and what it replaced, as the record lists them. */
+function graceRecord(r: DayRow, rows: HrmsAttendanceGrace[]): RowField[] {
+  const mine = rows.filter((g) => g.employeeId === r.employeeId && g.date === r.date);
+  const live = mine.find((g) => !g.removedAt);
+  const earlier = mine.filter((g) => g.removedAt);
+  return [
+    ...(live
+      ? [
+          { l: "Grace time", v: graceSpan(live.minutes) },
+          { l: "Counted time", v: hm((r.fig.workedMin ?? 0) + live.minutes), der: true },
+          { l: "Grace reason", v: live.reason },
+          { l: "Grace note", v: live.note },
+          { l: "Grace added by", v: `${live.createdByName ?? "—"} · ${stamp(live.createdAt)}`, der: true },
+        ]
+      : []),
+    ...earlier.map((g, i) => ({
+      l: earlier.length > 1 ? `Earlier grace ${i + 1}` : "Earlier grace",
+      v: `${graceSpan(g.minutes)} · ${g.reason} · ${g.note} · by ${g.createdByName ?? "—"} ${stamp(g.createdAt)}, replaced or removed by ${g.removedByName ?? "—"} ${stamp(g.removedAt)}`,
+      der: true,
+    })),
+  ];
+}
+
+/**
+ * One grace on one day or many. Every day is judged on its own: what cannot
+ * take it is skipped and counted, and a single day is refused in words. One
+ * notification goes to the HRMS administrators for the whole act.
+ */
+async function applyGrace(ctx: HrmsContext, ids: string[], v: Record<string, string>): Promise<Result> {
+  if (!has(ctx, "editAtt")) return err("Only someone who can edit attendance can add grace time", "not_permitted");
+  const rules = await graceRules();
+  const minutes = typedMinutes(v.hours, v.mins);
+  if (minutes == null) return fieldErr("hours", "Enter whole hours and minutes");
+  if (minutes < 1) return fieldErr("mins", "Enter the grace time");
+  if (minutes > 1440) return fieldErr("hours", "Grace time cannot be more than one full day");
+  const reason = text(v.reason);
+  if (!reason || !rules.reasons.includes(reason)) return fieldErr("reason", "Pick a reason from the list");
+  const note = text(v.note);
+  if (!note) return fieldErr("note", "Write a note");
+
+  const rows = await attendanceByIds(ids);
+  if (!rows.length) return err("That day no longer exists.", "not_found");
+  const take: DayRow[] = [];
+  let why = "";
+  for (const r of rows) {
+    const no = graceRefusal(ctx, r) ?? (await lockRefusal([r.date]));
+    if (no) why = no;
+    else take.push(r);
+  }
+  if (!take.length) return err(why);
+
+  const by = { id: ctx.user.id, name: ctx.user.name };
+  const done = await inTx(async (tx) => {
+    for (const r of take) {
+      await closeGrace(tx, r.employeeId, r.date, by);
+      await tx.insert(hrmsAttendanceGrace).values({ id: hrmsId("hgrc"), employeeId: r.employeeId, date: r.date, minutes, reason, note, createdById: by.id, createdByName: by.name });
+    }
+    return okVoid("");
+  });
+  if (!done.ok) return done;
+
+  const people = byId(await allPeople());
+  const changes = take.map((r) => {
+    const d = graceDay(r, rules);
+    return { r, name: people.get(r.employeeId)?.name ?? "an employee", was: verdictWith(d, d.graceMin), now: verdictWith(d, minutes), had: r.graceMin };
+  });
+  for (const c of changes)
+    await hrmsAudit(ctx, "hrms.attendance.grace", "hrms_attendance", c.r.id, { graceMin: c.had }, { graceMin: minutes, reason, note, employeeId: c.r.employeeId, date: c.r.date });
+  const moved = changes.filter((c) => c.was !== c.now).length;
+  const one = changes.length === 1 ? changes[0] : null;
+  const verb = one?.had ? "changed grace to" : "added";
+  const who = one ? `${one.name} · ${fdShort(one.r.date)}` : `${changes.length} days (${changes.slice(0, 3).map((c) => c.name).join(", ")}${changes.length > 3 ? ` +${changes.length - 3}` : ""})`;
+  await tellPowerHolders("hrms.attendance.grace", "admins", ctx.user.id, "admin", {
+    title: `${ctx.user.name} ${verb} ${graceSpan(minutes)}${one?.had ? "" : " grace"} for ${who}`,
+    body: `${one ? `${one.was} → ${one.now}` : `${moved} of ${changes.length} days change`} · ${reason}: ${note}`,
+    kind: "warn",
+    href: hrmsLink("attendance", { scope: "all", ...(one ? { emp: one.r.employeeId, from: one.r.date } : {}) }),
+  });
+  const skipped = rows.length - take.length;
+  return okVoid(
+    one
+      ? `${graceSpan(minutes)} grace saved for ${one.name} · ${one.was} → ${one.now}`
+      : `${graceSpan(minutes)} grace saved for ${changes.length} days · ${moved} changed${skipped ? ` · ${skipped} skipped` : ""}`,
+  );
+}
+
 function actionsFor(ctx: HrmsContext, r: DayRow, t: string): ActionSpec[] {
   /* A handset day is the field app's record: corrected there, by the person or
-     on the Sales Dashboard's attendance screen, never written over from here. */
+     on the Sales Dashboard's attendance screen, never written over from here.
+     Grace is not a correction of it — it is HRMS's own allowance. */
   if (isFieldDay(r)) return [];
   const own = r.employeeId === ctx.employee?.id;
   const a: ActionSpec[] = [];
@@ -136,7 +284,14 @@ function actionsFor(ctx: HrmsContext, r: DayRow, t: string): ActionSpec[] {
   return a;
 }
 
-export function attendanceRow(ctx: HrmsContext, r: DayRow, p: Person | undefined, t: string, corrections: Correction[] = []): ListRow {
+export function attendanceRow(
+  ctx: HrmsContext,
+  r: DayRow,
+  p: Person | undefined,
+  t: string,
+  corrections: Correction[] = [],
+  grace?: { rules: GraceRules; rows: HrmsAttendanceGrace[] },
+): ListRow {
   const name = p?.name ?? "";
   /* A recorded punch is never lost: the day carries the time everybody reads,
      and every change made to it is listed here beside what it said before. */
@@ -153,6 +308,7 @@ export function attendanceRow(ctx: HrmsContext, r: DayRow, p: Person | undefined
     { l: "Working hours", v: hm(r.fig.workedMin), der: true },
     { l: "Working hour difference", v: hm(r.fig.differenceMin), der: true },
     { l: "Time remark", v: timeRemark(r.fig, name, r.method), der: true },
+    ...(grace ? graceRecord(r, grace.rows) : []),
     { l: "Remark", v: r.remark ?? "" },
     {
       l: "How it was recorded",
@@ -197,13 +353,18 @@ export function attendanceRow(ctx: HrmsContext, r: DayRow, p: Person | undefined
       pct: r.fig.pct,
       distance: r.method === "officer" ? "Marked by department head" : distanceLabel(r.distanceM),
       dayTab: r.date === t ? "Today" : "Earlier",
+      grace: r.graceMin ? `+${graceSpan(r.graceMin)} grace` : "",
     },
     flags: flagsOf(r, t),
     title: `${name} · ${fdShort(r.date)}`,
     header: `${r.checkIn} – ${r.checkOut ?? "…"} · ${r.fig.current}`,
     fields,
     contacts,
-    actions: actionsFor(ctx, r, t),
+    actions: [
+      ...actionsFor(ctx, r, t),
+      /* A handset day takes grace too: actionsFor offers it nothing else. */
+      ...(grace ? graceActions(ctx, r, grace.rules, grace.rows.find((g) => !g.removedAt && g.employeeId === r.employeeId && g.date === r.date)) : []),
+    ],
     by: stampLine(r.markedByName, r.createdAt),
   };
 }
@@ -292,10 +453,12 @@ const attendance: HrmsScreenModule = {
     const one = q.emp && (!visible || visible.has(q.emp)) ? people.find((p) => p.id === q.emp) : undefined;
     const ids = one ? new Set([one.id]) : visible;
     const from = q.from ?? addDaysISO(t, -cfg.defaultWindowDays);
-    const [rows, todays, corr] = await Promise.all([
+    const [rows, todays, corr, rules, graces] = await Promise.all([
       attendanceRows({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
       attendanceRows({ from: t, to: t }),
       correctionsFor(ids ? [...ids] : null, from, q.to ?? t),
+      graceRules(),
+      graceHistory({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
     ]);
     const marked = new Set(todays.map((r) => `${r.employeeId}|${r.date}`));
     const pb = byId(people);
@@ -321,13 +484,57 @@ const attendance: HrmsScreenModule = {
         newForm: markForm(ctx, people, marked, t),
         newLabel: "Mark attendance for staff",
         tools: importTools(ctx),
+        ...(has(ctx, "editAtt")
+          ? {
+              bulk: [
+                {
+                  id: "grace",
+                  l: "Add grace time",
+                  prompt: {
+                    title: "Add grace time",
+                    sub: "The same grace goes on every ticked day, replacing any grace already there.",
+                    submit: "Save grace",
+                    fields: graceFields(rules),
+                    preview: { kind: "grace" as const, ids: [], days: Object.fromEntries(rows.filter((r) => !graceRefusal(ctx, r)).map((r) => [r.id, graceDay(r, rules)])) },
+                  },
+                },
+              ],
+            }
+          : {}),
         noDataLine: "No attendance in this window yet.",
         hrms: extras,
       },
-      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr)),
+      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr, { rules, rows: graces })),
     };
   },
+  bulk: {
+    grace: applyGrace,
+  },
   actions: {
+    async grace(ctx, id, v) {
+      return applyGrace(ctx, [id], v);
+    },
+    async removeGrace(ctx, id) {
+      if (!has(ctx, "editAtt")) return err("Only someone who can edit attendance can remove grace time", "not_permitted");
+      const [r] = await attendanceByIds([id]);
+      if (!r) return err("That day no longer exists.", "not_found");
+      const no = graceRefusal(ctx, r) ?? (await lockRefusal([r.date]));
+      if (no) return err(no);
+      const rules = await graceRules();
+      const was = await db.transaction((tx) => closeGrace(tx, r.employeeId, r.date, { id: ctx.user.id, name: ctx.user.name }));
+      if (!was) return err(`${fdShort(r.date)} has no grace time on it.`);
+      const d = graceDay(r, rules);
+      const change = `${verdictWith(d, was.minutes)} → ${verdictWith(d, 0)}`;
+      const name = byId(await allPeople()).get(r.employeeId)?.name ?? "an employee";
+      await hrmsAudit(ctx, "hrms.attendance.graceRemoved", "hrms_attendance", id, { graceMin: was.minutes, reason: was.reason, note: was.note, employeeId: r.employeeId, date: r.date }, { graceMin: 0 });
+      await tellPowerHolders("hrms.attendance.grace", "admins", ctx.user.id, "admin", {
+        title: `${ctx.user.name} removed ${graceSpan(was.minutes)} grace for ${name} · ${fdShort(r.date)}`,
+        body: `${change} · it was added for ${was.reason}: ${was.note}`,
+        kind: "warn",
+        href: hrmsLink("attendance", { scope: "all", emp: r.employeeId, from: r.date }),
+      });
+      return okVoid(`Grace removed · ${change}`);
+    },
     async checkOutLate(ctx, id, v) {
       const [r] = await db.select().from(hrmsAttendance).where(eq(hrmsAttendance.id, id));
       if (!r || r.employeeId !== ctx.employee?.id) return err("That day is not yours.", "not_permitted");
@@ -433,6 +640,8 @@ const attendance: HrmsScreenModule = {
       if (refusal) return refusal;
       await db.transaction(async (tx) => {
         await tx.delete(hrmsAttendance).where(eq(hrmsAttendance.id, id));
+        /* Grace belongs to the day it was allowed on; a day entered again starts without it. */
+        await closeGrace(tx, r.employeeId, r.date, { id: ctx.user.id, name: ctx.user.name });
         /* Removing is a status, never a delete (the attachment rule), and the
            day's photographs used to be left bound to a day that no longer
            exists: `canReadHrmsAttachment` looks the day up, so nobody could

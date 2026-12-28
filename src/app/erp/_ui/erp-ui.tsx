@@ -10,6 +10,7 @@ import { DialogBody, DialogTitle, DialogFooter, DialogHeader, ErpDialog, StepBar
 import { pageOfError, planPages, plural } from "./form-pages";
 import { useToast } from "@/components/ui/toast";
 import type { ActionSpec, BulkSpec, FieldSpec, FormSpec, PromptSpec, ToolResult, ToolSpec } from "@/lib/erp/ui";
+import { gracePreviewLines, typedMinutes } from "@/lib/hrms/grace";
 import { fd, fillOf, refillOf, impactPart, inr, inrRate, resolveField, whenHolds } from "@/lib/erp/ui";
 import { runCalc } from "@/lib/erp/calc";
 import "@/lib/erp/calcs";
@@ -250,7 +251,8 @@ export function ErpUiProvider({
       }
       const go = () => {
         if (b.prompt) {
-          prompt(b.prompt, async (v) => {
+          const asked = b.prompt.preview ? { ...b.prompt, preview: { ...b.prompt.preview, ids } } : b.prompt;
+          prompt(asked, async (v) => {
             const res = await kit.runBulk(screen, b.id, ids, v);
             if (res.ok) finish(res, after);
             return res;
@@ -433,6 +435,7 @@ function PromptDialog({ state, onClose }: { state: PromptState; onClose: () => v
      a field the server demands on this answer — the chemical scrap weight on a
      scrap decision — wore the "Optional" tag and was only refused after Save. */
   const shown = spec.fields.filter((f) => whenHolds(f.when, v)).map((f) => resolveField(f, v));
+  const preview = spec.preview ? gracePreviewLines(spec.preview, typedMinutes(v.hours, v.mins)) : [];
   const submit = async () => {
     const e: Record<string, string> = {};
     shown.forEach((f) => {
@@ -513,6 +516,16 @@ function PromptDialog({ state, onClose }: { state: PromptState; onClose: () => v
             </section>
           );
         })}
+        {preview.length ? (
+          <div role="status" className="rounded-control border border-brand-softer bg-brand-soft px-3 py-2">
+            <p className="text-sm font-semibold text-brand-deep">{preview[0]}</p>
+            {preview.slice(1).map((l) => (
+              <p key={l} className="text-meta text-muted">
+                {l}
+              </p>
+            ))}
+          </div>
+        ) : null}
       </div>
     </Modal>
   );

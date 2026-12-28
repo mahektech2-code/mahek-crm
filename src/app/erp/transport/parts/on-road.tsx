@@ -13,7 +13,7 @@ import { linkClass, SubTitle } from "../../_ui/look";
 import { erpLogisticsClearIssue, erpLogisticsDelivered, erpLogisticsDeliveredBy, erpLogisticsIssue, erpLogisticsUploadLrs } from "@/lib/actions/erp-logistics";
 import { Icon } from "../../_ui/icons";
 import { shrinkImage } from "@/lib/shrink-image";
-import { callDue, daysBetween, directWho, isMahekVehicle, ISSUES, MAHEK_VEHICLE, runningLate, trackingLink } from "@/lib/erp/engines/logistics";
+import { callDue, daysBetween, directWho, ISSUES, needsSignedCopy, MAHEK_VEHICLE, runningLate, trackingLink } from "@/lib/erp/engines/logistics";
 import { delayReasonForIssue, reasonsFor } from "@/lib/erp/engines/order-tracking";
 import type { Consignment, RouteSuggestions, UploadedLr } from "@/lib/erp/logistics";
 import { EditLrDialog } from "./edit-lr";
@@ -319,8 +319,8 @@ export function OnRoad({
         <UpdateLrDialog key={`u${dialog.group[0].id}`} group={dialog.group} today={today} callEveryDays={callEveryDays} notifyOn={notifyOn} suggestions={suggestions ?? null} onClose={() => setDialog(null)} />
       ) : dialog?.kind === "deliveredBy" ? (
         <DeliveredByDialog key={`by${dialog.group[0].id}`} group={dialog.group} transporters={transporters} onClose={() => setDialog(null)} />
-      ) : /* The signed copy is demanded of our own vehicle only: a tempo marked to deliver direct closes as any bill does, as it always has. */
-        dialog?.kind === "delivered" && isMahekVehicle(dialog.group[0].transporter) ? (
+      ) : /* The signed copy is demanded of our own vehicle and a Porter: any other tempo marked to deliver direct closes as any bill does. */
+        dialog?.kind === "delivered" && needsSignedCopy(dialog.group[0].transporter) ? (
         <SignedDeliveredDialog key={`sd${dialog.group[0].id}`} group={dialog.group} today={today} notifyOn={notifyOn} waiting={signedWaiting} onClose={() => setDialog(null)} />
       ) : dialog ? (
         <ActionDialog key={`${dialog.kind}${dialog.group[0].id}`} dialog={{ kind: dialog.kind, group: dialog.group }} today={today} notifyOn={notifyOn} onClose={() => setDialog(null)} />

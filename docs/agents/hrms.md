@@ -49,6 +49,17 @@ person's working hours do not cover), holidays and approved leave are never
 Absent; worked anyway, the day is `off_day` and "Extra" — counted by no
 payroll figure. Half a day of leave lowers the bar to the half-day hours.
 
+**GRACE TIME IS COUNTED, NEVER PUNCHED.** HR may allow extra minutes on one
+day (the office closed early, the power failed): the verdict is judged on
+worked + grace, while check-in, check-out, worked hours and percentage stay as
+punched (`lib/hrms/grace.ts`, `hrms_attendance_grace`). It is applied in
+`attendanceRows`, so the register, the monthly report and payroll agree without
+knowing about it. One live row per person per day; a change or removal closes
+the old row, never deletes it. It takes the attendance-edit power, needs a
+reason (`hrms.attendance.graceReasons`) and a note, and is refused before
+check-out, on a day off, on your own day and in a locked month. HRMS
+administrators are told once per act, one day or many.
+
 **THE LOCK IS ON** (`hrms.workday.lockEnabled`, on by default since `0333`;
 it shipped off and Mahek asked for it on). Every app is covered — header and sidebar too — before punching in, on a
 break and after punching out, and `requireUser` REFUSES SERVER ACTIONS for

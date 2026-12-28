@@ -53,7 +53,7 @@ export function DispatchDesk({ board, boxes, me, canDecide, administrator, canVe
   const [error, setError] = useState<{ title: string; text: string } | null>(null);
   const [reason, setReason] = useState("");
   const [date, setDate] = useState(today);
-  const [vehicle, setVehicle] = useState("");
+  const [vehicle, setVehicle] = useState(board.vehicleNo ?? "");
   /* The order already names who carries it; start from that rather than a blank. */
   const [driver, setDriver] = useState(board.transporter ?? "");
   const [remark, setRemark] = useState("");

@@ -63,6 +63,7 @@ import {
   editPromise,
   recordFollowUpAttempt,
   recordPayment as recordPaymentService,
+  type PaymentWhere,
 } from "@/lib/services/payment-service";
 import {
   logPaymentFollowUp,
@@ -595,7 +596,9 @@ export async function cancelPromiseAction(
 }
 
 export async function recordPayment(input: {
-  billId: string;
+  billId?: string;
+  customerId?: string;
+  where?: PaymentWhere;
   amount: string;
   mode: string;
   reference?: string;
@@ -612,6 +615,8 @@ export async function recordPayment(input: {
     }
     const r = await recordPaymentService({
       billId: input.billId,
+      customerId: input.customerId,
+      where: input.where,
       amount,
       paidAt: input.receivedOn,
       mode: input.mode,
@@ -640,6 +645,8 @@ export async function logPaymentFollowUpAction(input: {
   date?: string;
   notes?: string;
   chips?: string[];
+  /** `paid`: where the money goes. Nothing said: `payments.defaultAllocation`. */
+  where?: PaymentWhere;
   /** §5.2 — payment proof already uploaded, bound when the attempt saves. */
   attachmentIds?: string[];
   idempotencyKey: string;

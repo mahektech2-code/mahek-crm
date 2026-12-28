@@ -47,6 +47,8 @@ export type IntakeInput = {
   billingId: string;
   deliveryId?: string | null;
   transporter?: string | null;
+  /** A Porter's vehicle number. */
+  vehicleNo?: string | null;
   dispatchOn?: string | null;
   remark?: string | null;
   inboxId?: string | null;
@@ -153,6 +155,7 @@ export async function createIntake(
       billingCustomerId: input.billingId,
       deliveryCustomerId: input.deliveryId ?? input.billingId,
       transporter: input.transporter ?? null,
+      vehicleNo: input.vehicleNo ?? null,
       dispatchOn: input.dispatchOn ?? null,
       remark: input.remark ?? null,
       inboxId: input.inboxId ?? null,
@@ -420,6 +423,7 @@ export async function editIntake(userId: string, id: string, header: Partial<Omi
         ...(header.billingId !== undefined ? { billingCustomerId: header.billingId } : {}),
         ...(header.deliveryId !== undefined ? { deliveryCustomerId: header.deliveryId } : {}),
         ...(header.transporter !== undefined ? { transporter: header.transporter } : {}),
+        ...(header.vehicleNo !== undefined ? { vehicleNo: header.vehicleNo } : {}),
         ...(header.dispatchOn !== undefined ? { dispatchOn: header.dispatchOn } : {}),
         ...(header.remark !== undefined ? { remark: header.remark } : {}),
         status: "open",
@@ -518,6 +522,7 @@ async function makeOrder(tx: Tx, intake: Intake, lines: IntakeLine[], userId: st
       billingCustomerId: intake.billingCustomerId,
       deliveryCustomerId: intake.deliveryCustomerId ?? intake.billingCustomerId,
       transporter: intake.transporter,
+      vehicleNo: intake.vehicleNo,
       skuId: l.skuId,
       qtyCans: l.qtyCans,
       ratePaise: l.ratePaise,

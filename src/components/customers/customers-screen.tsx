@@ -39,7 +39,7 @@ import { CustomerContactsPanel } from "@/components/customers/customer-contacts-
 import { CustomerPlacePicker } from "@/components/customers/customer-place-picker";
 import { customerPick, resolveCustomerPick, samePick } from "@/lib/customer-place";
 import { DELIVERED_BY, DELIVERED_BY_WORD, deliveredByOf, transporterFor } from "@/lib/delivered-by";
-import { isMahekVehicle } from "@/lib/erp/engines/logistics";
+import { needsSignedCopy } from "@/lib/erp/engines/logistics";
 import type { PlacePick } from "@/lib/erp/transporter-godowns";
 import type { PlaceKind } from "@/lib/place-parse";
 import { birthdaySentence, type UpcomingBirthday } from "@/lib/customer-contacts";
@@ -2817,7 +2817,7 @@ function CustomerFormBody({
                   {detail.transporter && !editor.options.transporters.includes(detail.transporter) ? (
                     <option value={detail.transporter}>{detail.transporter}</option>
                   ) : null}
-                  {editor.options.transporters.filter((t) => !isMahekVehicle(t)).map((t) => (
+                  {editor.options.transporters.filter((t) => !needsSignedCopy(t)).map((t) => (
                     <option key={t} value={t}>
                       {t}
                     </option>

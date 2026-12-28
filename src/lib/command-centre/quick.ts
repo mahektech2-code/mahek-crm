@@ -14,6 +14,7 @@ import { decidePriceRequest } from "@/lib/actions/price-lists";
 import { whatsappServiceState } from "@/lib/services/whatsapp-switch-service";
 import { parseRupees } from "@/lib/format";
 import { crore } from "./format";
+import { optionRequest, type AllocationOption } from "@/lib/engines/allocation";
 import { fromOwning, refusal, type Ctx } from "./provider";
 import { providerFor } from "./registry";
 import type { FormSpec, Result, SectionKey } from "./types";
@@ -58,6 +59,14 @@ export const QUICK_SECTION: readonly SectionKey[] = [
   "system", // run a sync
 ];
 
+/** The picker's answer, sent as text. Nothing chosen: the server's default. */
+function readWhere(text: string | undefined) {
+  if (!text) return null;
+  const { option, selected, custom } = JSON.parse(text) as { option: AllocationOption; selected: string[]; custom: Record<string, number> };
+  const { mode, order } = optionRequest(option);
+  return { allocation: mode, order, selectedBillIds: mode === "settle" ? selected : [], custom: mode === "custom" ? custom : {} };
+}
+
 const opt = (v: string, l?: string) => ({ v, l: l ?? v });
 
 export async function quickForm(ctx: Ctx, index: number): Promise<FormSpec> {
@@ -98,7 +107,7 @@ export async function quickForm(ctx: Ctx, index: number): Promise<FormSpec> {
         title: "Record a payment",
         sub: "Money you have seen in the bank",
         submit: "Record and confirm",
-        consequence: "Recorded as confirmed: the oldest open bills are settled first, outstanding drops, and the customer leaves the collections list.",
+        consequence: "Recorded as confirmed: outstanding drops by what goes against bills.",
         fields: [
           { k: "cust", label: "Customer", type: "customer", search: "customer", req: true, ph: "Search by name, city or phone" },
           { k: "amt", label: "Amount received (₹)", type: "money", ph: "1,00,000", req: true },
@@ -106,6 +115,7 @@ export async function quickForm(ctx: Ctx, index: number): Promise<FormSpec> {
           { k: "ref", label: "Reference", cond: "needed unless cash", ph: "UTR or cheque number", hint: "This is how accounts finds it in the bank statement again." },
           { k: "chequeDate", label: "Date on the cheque", type: "date", when: { k: "mode", in: config["payments.datedModes"] } },
           { k: "on", label: "Received on", type: "date", req: true },
+          { k: "where", label: "Against which bills", type: "allocation", req: true },
         ],
         init: { mode: config["payments.modes"][0] ?? "", on: day },
       };
@@ -252,6 +262,7 @@ export async function quickRun(ctx: Ctx, index: number, v: Record<string, string
         need(fe, "mode", v.mode, "How is needed");
         need(fe, "on", v.on, "Received on is needed");
         if (v.mode && !/cash/i.test(v.mode) && !v.ref?.trim()) fe.ref = "A reference is needed for this mode";
+        const where = readWhere(v.where);
         if (Object.keys(fe).length) return { ok: false, error: "Not saved yet", fieldErrors: fe };
         const r = await recordReceiptAction({
           customerId: v.cust,
@@ -260,6 +271,7 @@ export async function quickRun(ctx: Ctx, index: number, v: Record<string, string
           mode: v.mode,
           reference: v.ref || undefined,
           instrumentDate: v.chequeDate || undefined,
+          ...(where ?? {}),
           source: "accounts",
           idempotencyKey: `cc-${randomUUID()}`,
         });

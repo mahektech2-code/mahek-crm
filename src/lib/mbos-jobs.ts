@@ -480,6 +480,10 @@ async function sweepPushFailures(): Promise<Counted> {
 async function refreshRecentAllowances(windowDays: number): Promise<Counted> {
   const { refreshDayMoney } = await import("./services/expense-submit-service");
   const day = await today();
+  /* A tour date with no punch has no day record yet, so make those first. */
+  const { tripDaysSince } = await import("./services/tour-trip-service");
+  const { ensureDay } = await import("./services/expense-service");
+  for (const d of await tripDaysSince(addDays(day, -windowDays))) await ensureDay(d.userId, d.day, null);
   const days = await db.execute<{ userId: string; day: string }>(sql`
     select d.user_id as "userId", d.day::text as day
       from mbos_expense_days d

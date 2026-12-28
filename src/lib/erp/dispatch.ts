@@ -208,6 +208,8 @@ export type DispatchBoard = {
   delivery: string;
   area: string | null;
   transporter: string | null;
+  /** A Porter's vehicle number, where the order already carries one. */
+  vehicleNo: string | null;
   dispatchOn: string | null;
   lines: (ScanLine & { /** The line's own status: Ready, Cancel, Under Process or Hold From Office. */ status: string; billed: boolean; verification: string | null; invoiceCheck: string | null; gate: string | null; unitsExist: boolean })[];
   /** The Tally invoice on the order, once billed. */
@@ -228,7 +230,7 @@ export async function dispatchBoard(orderNo: number): Promise<DispatchBoard | nu
   const ids = lines.map((l) => l.id);
   const [head, rows, units, scans, overrides, withUnits, cfg] = await Promise.all([
     q<Row>(db, sql`
-      select bc.name as billing, dc.name as delivery, coalesce(dc.area, dc.city) as area, o.transporter, o.dispatch_on::text as "dispatchOn",
+      select bc.name as billing, dc.name as delivery, coalesce(dc.area, dc.city) as area, o.transporter, o.vehicle_no as "vehicleNo", o.dispatch_on::text as "dispatchOn",
              (select max(o2.tally_bill_no) from erp_orders o2 where o2.order_no = o.order_no and o2.entry_status = 'Done') as "invoiceNo"
         from erp_orders o join customers bc on bc.id = o.billing_customer_id left join customers dc on dc.id = o.delivery_customer_id
        where o.order_no = ${orderNo} limit 1
@@ -263,6 +265,7 @@ export async function dispatchBoard(orderNo: number): Promise<DispatchBoard | nu
     delivery: String(h.delivery ?? h.billing ?? ""),
     area: h.area == null ? null : String(h.area),
     transporter: h.transporter == null ? null : String(h.transporter),
+    vehicleNo: h.vehicleNo == null ? null : String(h.vehicleNo),
     dispatchOn: h.dispatchOn == null ? null : String(h.dispatchOn),
     invoiceNo: h.invoiceNo == null ? null : String(h.invoiceNo),
     lines: lines.map((l) => {

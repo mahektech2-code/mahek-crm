@@ -315,6 +315,9 @@ export type TourSummary = {
   /** The travel mode's label where the id names one. */
   travelModeLabel: string | null;
   purpose: string | null;
+  /** When he actually left and came back, as "YYYY-MM-DDTHH:MM" in India; null = not recorded. */
+  startedAt: string | null;
+  endedAt: string | null;
   /** The advance ASKED (or offered, on a tour the office proposed). */
   estimatedCostPaise: number | null;
   /** `pending` | `approved` | `partially_approved` | `rejected`. */
@@ -342,6 +345,8 @@ export async function toursBetween(from: string, to: string, userId?: string): P
            (select m.label from mbos_travel_modes m
              where m.id = t.travel_mode or m.key = t.travel_mode limit 1) as "travelModeLabel",
            t.purpose, t.estimated_cost_paise::bigint as "estimatedCostPaise",
+           to_char(t.started_at at time zone ${APP_TIMEZONE}, 'YYYY-MM-DD"T"HH24:MI') as "startedAt",
+           to_char(t.ended_at at time zone ${APP_TIMEZONE}, 'YYYY-MM-DD"T"HH24:MI') as "endedAt",
            coalesce(${tourStateSql(sql`t.id`)}, 'pending') as state,
            ${tourAdvanceSql(sql`t.id`, sql`t.estimated_cost_paise`)} as "advancePaise",
            (select ap.id from mbos_approvals ap where ap.subject_id = t.id and ap.type = 'tour'
