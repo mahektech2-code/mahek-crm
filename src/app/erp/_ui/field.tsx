@@ -342,7 +342,7 @@ function Control({
       max={f.max}
       step={f.t === "num" ? "any" : undefined}
       onChange={(e) => onChange(e.target.value)}
-      className={control(error, cx(f.readOnly && "bg-canvas text-muted", unit.unit && (unit.unitBefore ? "pl-6" : "pr-12")))}
+      className={control(error, cx(f.readOnly && "bg-canvas text-muted", unit.unit && (unit.unitBefore ? "pl-6" : "pr-12"), f.big && "h-14 text-center text-2xl font-semibold tabular-nums"))}
     />
   );
   const withUnit = !unit.unit ? (

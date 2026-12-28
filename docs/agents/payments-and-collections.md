@@ -210,15 +210,27 @@ refusing it is how a receipt gets recorded for the wrong amount to make the
 screen accept it.
 
 **Allocation is pure, and the screen runs the same function the server does.**
-`lib/engines/allocation.ts` takes bills, an amount and one of four
-instructions — oldest first, newest first, settle these, split it myself — and
-returns lines. Accounts are deciding where the money goes, so a preview that
+`lib/engines/allocation.ts` takes bills, an amount and one of FIVE
+options (`ALLOCATION_OPTIONS`) — oldest first, newest first, settle particular
+bills, split it myself, on account — and returns lines. Every screen that takes
+a customer's payment draws the same `AllocationPicker`
+(`components/payments/allocation-picker.tsx`): Accounts record, review, bank
+statement, Tally receipts and On account; the CRM's three payment forms;
+Command Centre's quick form. MBOS offers the five in its own words.
+
+**Nothing chosen goes ON ACCOUNT** (`payments.defaultAllocation`, owner's client,
+28 December 2026; it was oldest first until then). `recordReceipt` reads the
+setting when the caller names no allocation, so no caller may guess one. A form
+opened from one bill starts with that bill ticked, which is a choice. More than
+the chosen bills owe stays on account. An MBOS build from before the five
+options sends no `allocation` and still settles oldest first, because that is
+what its screen told the salesman. Accounts are deciding where the money goes, so a preview that
 disagreed with the save would be worse than no preview. What a bill offers is
 its whole unconfirmed balance: money merely reported against it is shown beside
 it and never subtracted, and the duplicate is caught at the point of entry
 instead.
 
-**Only the automatic spread has a direction.** Oldest first is the default and
+**Only the automatic spread has a direction.** Oldest first is
 the ordinary answer — the oldest debt is the one aging, and clearing it is what
 takes a customer off the collections list. Newest first is for the customer
 paying against the invoice in front of them, where spreading from the oldest
@@ -248,8 +260,8 @@ ARRIVING against a settled bill is no longer refused — see below.)
 **A collections call is logged in one place, and it is one transaction.** The
 follow-up panel opens over the worklist and never navigates away — a
 telecaller working a list of twelve should not lose their place to look at a
-bill. One outcome can produce a promise, its reminder, a payment spread over
-the oldest bills first, a billing complaint and a raised stage floor; a
+bill. One outcome can produce a promise, its reminder, a payment put where
+the caller chose, a billing complaint and a raised stage floor; a
 half-saved one leaves the account describing something that never happened.
 The seven outcomes and what each requires are declared once, in
 `lib/services/payment-followup-service.ts`, and the screen reads that list —
@@ -423,3 +435,11 @@ somebody's hand stays theirs to bank after the shop moves to somebody else.
 differs, the screen says so and offers Tally's amount; saving a different one
 needs a reason, which `recordReceiptAction` checks on the server too. No Tally
 receipt means no warning: Tally may simply not have it yet.
+
+**MONEY ON ACCOUNT HAS A LEDGER, AND IS APPLIED BY CHOICE.** Accounts → On
+account opens each customer's ledger (what is held, receipt by receipt, and
+every time some was put against a bill, by whom) and applies the credit by any
+of the four bill options, across as many bills as it reaches. `applyOnAccount`
+moves lines and splits the last one; it never writes `paid_amount`, and each
+bill it touches gets its own `payment.apply_on_account` audit row, which is what
+the ledger reads.

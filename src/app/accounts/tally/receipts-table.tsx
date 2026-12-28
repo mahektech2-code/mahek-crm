@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AllocationPicker, pickRequest, previewPick, startingPick, type AllocationPick } from "@/components/payments/allocation-picker";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/modal";
@@ -9,8 +10,8 @@ import { VoiceTextarea } from "@/components/ui/dictate";
 import { useToast } from "@/components/ui/toast";
 import { amendReceiptAction, receiptForEditAction } from "@/lib/actions/payments";
 import { enterTallyReceipt, leaveTallyReceipt, lookAgainAtReceipt, openTallyReceipt } from "@/lib/actions/tally-receipts";
-import { allocate, billBalance } from "@/lib/engines/allocation";
-import { longDate, money, parseRupees, rupeesFromPaise, shortDate } from "@/lib/format";
+import { billBalance } from "@/lib/engines/allocation";
+import { money, parseRupees, rupeesFromPaise, shortDate } from "@/lib/format";
 import type { ReceiptForEdit } from "@/lib/services/receipt-service";
 import type { ReceiptEntry, ReceiptView } from "@/lib/services/tally-receipts-service";
 import { CustomerSearch } from "../customer-search";
@@ -127,7 +128,6 @@ function Leave({ rowKey, title, label, back, done }: { rowKey: string; title: st
   );
 }
 
-const COUNT = ["", "", "two ", "three ", "four ", "five "];
 
 function EnterReceipt({ row, close, done }: { row: ReceiptView; close: () => void; done: () => void }) {
   const t = row.tally!;
@@ -170,10 +170,8 @@ function EnterForm({ e, close, done, leave }: { e: ReceiptEntry; close: () => vo
   const [instrumentDate, setInstrumentDate] = React.useState("");
   const [busy, go] = React.useTransition();
   const amount = parseRupees(amountText) ?? 0;
-  const split = allocate(e.bills, { mode: "auto", amount, allowOnAccount: e.allowOnAccount });
-  const on = new Map(split.lines.filter((l) => l.billId).map((l) => [l.billId!, l.amount]));
-  const taken = split.lines.filter((l) => l.billId).length;
-  const whole = taken > 0 && split.onAccount === 0 && e.bills.filter((b) => on.has(b.id)).every((b) => on.get(b.id) === billBalance(b));
+  const [pick, setPick] = React.useState<AllocationPick>(() => startingPick(e.defaultOption));
+  const split = previewPick(e.bills, amount, pick, e.allowOnAccount);
   const owes = e.bills.reduce((a, b) => a + billBalance(b), 0) - split.allocated;
   const dated = e.datedModes.includes(mode);
   const blocked =
@@ -193,7 +191,7 @@ function EnterForm({ e, close, done, leave }: { e: ReceiptEntry; close: () => vo
             variant="primary"
             disabled={busy || !!blocked}
             title={blocked}
-            onClick={() => go(async () => void ((await run(enterTallyReceipt({ key: entryKey, customerId, amountPaise: amount, receivedAt, mode, reference, instrumentDate: dated ? instrumentDate : undefined }))).ok && done()))}
+            onClick={() => go(async () => void ((await run(enterTallyReceipt({ key: entryKey, customerId, amountPaise: amount, receivedAt, mode, reference, instrumentDate: dated ? instrumentDate : undefined, ...pickRequest(pick) }))).ok && done()))}
           >
             {busy ? "Entering…" : "Enter payment"}
           </Button>
@@ -201,7 +199,7 @@ function EnterForm({ e, close, done, leave }: { e: ReceiptEntry; close: () => vo
       }
     >
       <p className="mb-3 text-[13px] text-pretty text-muted">
-        Filled in from Tally’s receipt of {shortDate(e.tally.date)}. {whole ? `It is exactly the ${taken === 1 ? "oldest bill" : `${COUNT[taken] ?? `${taken} `}oldest bills`}. ` : ""}Nothing is saved until you enter it, and it counts as confirmed because Tally already has the money.
+        Filled in from Tally’s receipt of {shortDate(e.tally.date)}. Nothing is saved until you enter it, and it counts as confirmed because Tally already has the money.
       </p>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Field label="Amount (₹)">
@@ -227,24 +225,7 @@ function EnterForm({ e, close, done, leave }: { e: ReceiptEntry; close: () => vo
         ) : null}
       </div>
       <div className="mt-4 mb-2 text-[11px] font-medium tracking-[0.04em] text-muted uppercase">Against which bills</div>
-      <div className="max-h-[260px] overflow-y-auto rounded-[6px] border border-line">
-        {e.bills.map((b) => (
-          <div key={b.id} className={cx("flex items-center gap-3 border-t border-divider px-3 py-2 first:border-t-0", on.has(b.id) ? "bg-brand-soft" : "bg-surface")}>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium text-ink">{b.billNo}</span>
-              <span className="block text-[13px] text-muted">{longDate(b.billDate)}</span>
-            </span>
-            <span className="w-[100px] text-right text-sm tabular-nums text-ink">{money(billBalance(b))}</span>
-            <span className="w-[100px] text-right text-sm font-medium tabular-nums text-[#5223E0]">{on.has(b.id) ? money(on.get(b.id)!) : "—"}</span>
-          </div>
-        ))}
-        {split.onAccount > 0 || !e.bills.length ? (
-          <div className="flex items-center justify-between border-t border-divider px-3 py-2 text-sm first:border-t-0">
-            <span className="text-body">{e.bills.length ? "Left over, on account" : "No bill is open, so it goes on account"}</span>
-            <b className="font-semibold tabular-nums text-warn-ink">{money(split.onAccount)}</b>
-          </div>
-        ) : null}
-      </div>
+      <AllocationPicker bills={e.bills} amount={amount} value={pick} onChange={setPick} allowOnAccount={e.allowOnAccount} />
       <p className="mt-3 mb-0 text-[13px] text-body">
         After this, {name} owes <b className="text-ink">{money(owes)}</b>.
         {e.tallyBalancePaise === null ? "" : e.tallyBalancePaise >= 0 ? ` Tally says ${money(e.tallyBalancePaise)}.` : ` Tally has them ${money(-e.tallyBalancePaise)} in credit.`}

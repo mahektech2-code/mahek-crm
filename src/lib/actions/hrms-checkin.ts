@@ -10,6 +10,7 @@ import { hrmsAudit, hrmsId, today, now, first } from "@/lib/hrms/server";
 import { attendanceCfg, fieldDayOn } from "@/lib/hrms/services/attendance";
 import { timingMap } from "@/lib/hrms/services/people";
 import { decideCheckIn, decideCheckOut, dayFigures, minutesBetween, type CheckInRefusal } from "@/lib/hrms/engines/attendance";
+import { graceKey, liveGrace } from "@/lib/hrms/services/attendance-grace";
 import { metresBetween, weekdayOf, hm } from "@/lib/hrms/time";
 import { bindHrmsFiles } from "@/lib/hrms/attachments";
 import { getConfig } from "@/lib/config/store";
@@ -188,7 +189,7 @@ export async function hrmsCheckOut(input: Fix & { photoId?: string | null }): Pr
     if (input.photoId) await bindHrmsFiles(tx, [input.photoId], "hrms_attendance", row.id, ctx.user.id);
   });
   await hrmsAudit(ctx, "hrms.attendance.checkOut", "hrms_attendance", row.id, null, { at: nowT });
-  const fig = dayFigures({ ...row, ...patch, checkOut: patch.checkOut ?? nowT, stoppageMin: patch.stoppageMin ?? row.stoppageMin }, cfg, t);
+  const fig = dayFigures({ ...row, ...patch, checkOut: patch.checkOut ?? nowT, stoppageMin: patch.stoppageMin ?? row.stoppageMin, graceMin: (await liveGrace({ employeeIds: [row.employeeId], from: row.date, to: row.date })).get(graceKey(row.employeeId, row.date))?.minutes }, cfg, t);
   forgetLock(ctx.user.id);
   refresh();
   return ok({}, `Punched out at ${nowT} · ${hm(fig.workedMin)} worked · ${fig.workDay === "Full Day" ? "Present" : fig.workDay}`);

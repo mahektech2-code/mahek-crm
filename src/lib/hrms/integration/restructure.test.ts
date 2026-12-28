@@ -474,7 +474,8 @@ describe("one record across HRMS and the field app", () => {
     const { rows } = await mod("attendance").load(ctx, { scope: "all", from: date });
     const row = rows.find((r) => r.id === d.id);
     assert.ok(row, "the register lists it");
-    assert.deepEqual(row!.actions, [], "corrected on the field app, not here");
+    /* Grace is HRMS's own allowance, not a correction of the handset's record. */
+    assert.deepEqual((row!.actions ?? []).filter((a) => a.id !== "grace"), [], "corrected on the field app, not here");
     assert.ok(Array.isArray(await approvedLeave([strangerEmp.id])));
   });
 

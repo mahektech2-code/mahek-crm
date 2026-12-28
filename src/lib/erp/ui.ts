@@ -161,6 +161,8 @@ export type FieldSpec = {
    * other tiles next to it — for a dialog that asks for several pictures at once.
    */
   tile?: boolean;
+  /** A number typed into a large, centred box (hours and minutes). */
+  big?: boolean;
   /** A short field that shares a row with the inline fields beside it. */
   inline?: boolean;
   /** Required only while this holds — "weight with drum" is needed for a kg item, not a litre one. */
@@ -311,6 +313,12 @@ export type FormSpec = {
 /* ---------------------------------------------------------------- actions */
 
 export type PromptSpec = {
+  /**
+   * HRMS grace time: the days the dialog is about to change, so it can say
+   * what each becomes as the time is typed. A bulk prompt carries every day
+   * that can take it and is narrowed to the ticked ids when opened.
+   */
+  preview?: import("@/lib/hrms/grace").GracePreview;
   title: string;
   sub?: string;
   submit: string;

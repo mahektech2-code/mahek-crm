@@ -130,3 +130,23 @@ for a tour as well as `sales.expenses`. Days inside a tour carry a band and a
 "Night in X" line; the Team strip brackets them and Today says "On tour · day
 2 of 3". There is still no advance LEDGER: the approved figure is what was
 agreed, not a record of a GPay transfer.
+
+## START TOUR AND END TOUR
+
+Punch-in and punch-out are duty hours. They never start or end a tour.
+
+`mbos_tours.started_at`/`ended_at` are when he really left and came back. From
+`mbos.expenses.tourMealsFrom` (blank = off) meals on those dates are worked out
+from them, on every date of the trip, punched or not (`engines/tour-days.ts`).
+Trips stop at the approved last date. Meal times stay policy rules.
+
+Three things write them: the handset's Start/End tour (`data/trip.ts`), the
+phone ending a tour itself once it has seen him beyond `mbos.tours.awayKm` and
+then back inside the home circle (`engines/trip-home.ts`, he can correct the
+time), and a manager on Journeys & visits. A manager's times are marked
+(`times_set_by_id`) and a handset never overwrites them. A tour started on the
+phone with no request pays nothing until it is approved.
+
+Not built: a native geofence (the arrival is only seen from readings the app
+already takes), holding meals until a manager confirms an app-ended time, hotel
+check-in time, and one-hotel-claim-per-night.

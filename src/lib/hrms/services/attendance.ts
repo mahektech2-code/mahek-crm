@@ -7,6 +7,7 @@ import { dayFigures, minutesBetween, type AttendanceCfg, type DayFigures } from 
 import { holidayApplies, holidaysInside, type HolidayRef } from "../engines/leave";
 import { datesBetween, monthOf, nowHM, tmin, weekdayOf } from "../time";
 import { today } from "../server";
+import { graceKey, liveGrace } from "./attendance-grace";
 
 /* ---------------------------------------------------------------------------
  * Attendance, holidays and leave, read the one way every screen reads them —
@@ -29,7 +30,7 @@ export async function attendanceCfg(): Promise<AttendanceCfg & { privilegedRange
   };
 }
 
-export type DayRow = HrmsAttendance & { fig: DayFigures };
+export type DayRow = HrmsAttendance & { fig: DayFigures; graceMin: number };
 
 /**
  * Attendance rows, optionally for some employees and a date range, each with
@@ -55,11 +56,35 @@ export async function attendanceRows(opts: { employeeIds?: string[] | null; from
   }
   if (opts.from) conds.push(gte(hrmsAttendance.date, opts.from));
   if (opts.to) conds.push(lte(hrmsAttendance.date, opts.to));
-  const [rows, field] = await Promise.all([db.select().from(hrmsAttendance).where(conds.length ? and(...conds) : undefined), fieldDays(opts)]);
+  const [rows, field, grace] = await Promise.all([db.select().from(hrmsAttendance).where(conds.length ? and(...conds) : undefined), fieldDays(opts), liveGrace(opts)]);
   const t = today();
   const web = new Set(rows.map((r) => `${r.employeeId}|${r.date}`));
   const all = [...rows, ...field.filter((f) => !web.has(`${f.employeeId}|${f.date}`))];
-  return all.map((r) => ({ ...r, fig: dayFigures({ ...r, targetMin: r.targetMin }, cfg, t) }));
+  return all.map((r) => {
+    const graceMin = grace.get(graceKey(r.employeeId, r.date))?.minutes ?? 0;
+    return { ...r, graceMin, fig: dayFigures({ ...r, targetMin: r.targetMin, graceMin }, cfg, t) };
+  });
+}
+
+/** Register rows by their ids, the field app's ("mbos:…") included. */
+export async function attendanceByIds(ids: string[]): Promise<DayRow[]> {
+  const web = ids.filter((id) => !id.startsWith(FIELD_PREFIX));
+  const field = ids.filter((id) => id.startsWith(FIELD_PREFIX)).map((id) => id.slice(FIELD_PREFIX.length));
+  const of: { employeeId: string; date: string }[] = [];
+  if (web.length) of.push(...(await db.select({ employeeId: hrmsAttendance.employeeId, date: hrmsAttendance.date }).from(hrmsAttendance).where(inArray(hrmsAttendance.id, web))));
+  if (field.length)
+    of.push(
+      ...((await db.execute(sql`
+        select u.employee_id as "employeeId", d.day::text as "date"
+          from mbos_attendance_days d join users u on u.id = d.user_id and u.employee_id is not null
+         where d.id in ${field}
+      `)) as unknown as { employeeId: string; date: string }[]),
+    );
+  if (!of.length) return [];
+  const dates = of.map((x) => x.date).sort();
+  const rows = await attendanceRows({ employeeIds: [...new Set(of.map((x) => x.employeeId))], from: dates[0], to: dates.at(-1) });
+  const wanted = new Set(ids);
+  return rows.filter((r) => wanted.has(r.id));
 }
 
 /** A register row that is a handset day, read from the field app and corrected there. */

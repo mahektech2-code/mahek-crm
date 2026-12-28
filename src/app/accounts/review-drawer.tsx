@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Button, PaiseInput, cx } from "@/components/ui/primitives";
+import { Button, cx } from "@/components/ui/primitives";
 import { Drawer, DrawerHeader } from "@/components/ui/overlays";
 import { ReasonImpactDialog } from "@/components/ui/reason-impact-dialog";
 import { VoiceTextarea } from "@/components/ui/dictate";
@@ -15,7 +15,7 @@ import {
   holdReceiptAction,
   rejectReceiptAction,
 } from "@/lib/actions/payments";
-import { allocate, type AllocatableBill } from "@/lib/engines/allocation";
+import { AllocationPicker, pickRequest, startingPick, type AllocationPick } from "@/components/payments/allocation-picker";
 import {
   issueCreditNoteAction,
   refuseCreditNoteAction,
@@ -54,6 +54,12 @@ type Line = {
   cansPerBox: number;
 };
 
+/** What confirming sends for a pick. */
+const toConfirm = (p: AllocationPick) => {
+  const { allocation: mode, ...rest } = pickRequest(p);
+  return { mode, ...rest };
+};
+
 export function ReviewDrawer({
   kind,
   row,
@@ -90,7 +96,7 @@ export function ReviewDrawer({
    * once somebody touches the allocation, so an untouched review sends nothing
    * and the receipt keeps the lines it came with.
    */
-  const [alloc, setAlloc] = React.useState<AllocationChoice | null>(null);
+  const [alloc, setAlloc] = React.useState<AllocationPick | null>(null);
   /** Which of the two negative paths the reason box is collecting for. */
   const [reasonFor, setReasonFor] = React.useState<"reject" | "hold">("reject");
   /** Declining an order: the reason typed here, then the impact modal before it is sent. */
@@ -155,7 +161,7 @@ export function ReviewDrawer({
         kind === "orders"
           ? await run(approveOrderAction(row.id))
           : kind === "payments"
-            ? await run(confirmReceiptAction(row.id, alloc ?? undefined))
+            ? await run(confirmReceiptAction(row.id, alloc ? toConfirm(alloc) : undefined))
             : await run(
                 issueCreditNoteAction({
                   complaintId: row.id,
@@ -519,8 +525,8 @@ function PaymentBody({
   detail: PaymentDetail;
   amount: number;
   customerName: string;
-  alloc: AllocationChoice | null;
-  onAlloc: (a: AllocationChoice | null) => void;
+  alloc: AllocationPick | null;
+  onAlloc: (a: AllocationPick | null) => void;
   canDecide: boolean;
 }) {
   const bills = detail.lines.filter((l) => l.billId);
@@ -633,7 +639,7 @@ function PaymentBody({
         {canDecide ? (
           <button
             type="button"
-            onClick={() => onAlloc(alloc ? null : { mode: "auto" })}
+            onClick={() => onAlloc(alloc ? null : startingPick("oldest"))}
             className="cursor-pointer border-none bg-transparent p-0 text-[13px] text-brand hover:text-brand-hover"
           >
             {alloc ? "Leave it as reported" : "Put it somewhere else"}
@@ -642,12 +648,25 @@ function PaymentBody({
       </div>
 
       {alloc ? (
-        <AllocationEditor
-          amount={amount}
-          openBills={detail.openBills}
-          choice={alloc}
-          onChoice={onAlloc}
-        />
+        <div className="mt-2">
+          <AllocationPicker
+            bills={detail.openBills.map((b) => ({
+              id: b.id,
+              billNo: b.billNo,
+              billDate: b.billDate,
+              amount: b.balance,
+              paid: 0,
+              // Named, never subtracted: what another receipt claims is still owed.
+              note: [b.daysOverdue > 0 ? `${days(b.daysOverdue)} overdue` : "", b.claimed > 0 ? `${money(b.claimed)} already claimed` : ""].filter(Boolean).join(" · ") || undefined,
+            }))}
+            amount={amount}
+            value={alloc}
+            onChange={onAlloc}
+            // Whether a remainder is ACCEPTED is the server's answer; showing
+            // it here is what makes a refusal understandable when it comes.
+            allowOnAccount
+          />
+        </div>
       ) : bills.length ? (
         <div className="mt-2 overflow-hidden rounded-[4px] border border-line">
           {bills.map((l) => (
@@ -676,170 +695,6 @@ function PaymentBody({
       <div className="mt-2 text-[13px] text-muted">
         {customerName} owes {money(detail.outstanding)} in total.
       </div>
-    </div>
-  );
-}
-
-/* -------------------------------------------------- where the money goes */
-
-export type AllocationChoice = {
-  mode: "auto" | "settle" | "custom";
-  selectedBillIds?: string[];
-  custom?: Record<string, number>;
-};
-
-/**
- * The three instructions, and a live preview run through the SAME pure engine
- * the server runs.
- *
- * Accounts are deciding where money goes, so a preview that disagreed with the
- * save would be worse than no preview at all — which is why `allocate` is pure
- * and why this imports it rather than reimplementing the arithmetic for a
- * screen.
- *
- * `claimed` comes off each bill's balance before anything is offered. Money
- * another undecided receipt has already asked of a bill is not available to
- * this one, and two people writing down one transfer is the ordinary way an
- * account ends up over-credited.
- */
-function AllocationEditor({
-  amount,
-  openBills,
-  choice,
-  onChoice,
-}: {
-  amount: number;
-  openBills: PaymentDetail["openBills"];
-  choice: AllocationChoice;
-  onChoice: (a: AllocationChoice) => void;
-}) {
-  const allocatable: AllocatableBill[] = openBills.map((b) => ({
-    id: b.id,
-    billNo: b.billNo,
-    billDate: b.billDate,
-    amount: b.balance + b.claimed,
-    paid: b.claimed,
-  }));
-
-  const preview = allocate(allocatable, {
-    mode: choice.mode,
-    amount,
-    selectedBillIds: choice.selectedBillIds ?? [],
-    custom: choice.custom ?? {},
-    // The preview is allowed to show a remainder on account. Whether it is
-    // ACCEPTED is the server's answer, from configuration — showing it here is
-    // what makes a refusal understandable when it comes.
-    allowOnAccount: true,
-  });
-
-  const selected = new Set(choice.selectedBillIds ?? []);
-
-  return (
-    <div className="mt-2">
-      <div className="flex gap-1.5">
-        {(
-          [
-            ["auto", "Oldest first"],
-            ["settle", "Settle these"],
-            ["custom", "Split it myself"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => onChoice({ ...choice, mode: key })}
-            className={cx(
-              "h-8 cursor-pointer rounded-[4px] border px-2.5 text-[13px]",
-              choice.mode === key
-                ? "border-brand bg-brand-soft font-medium text-brand"
-                : "border-line bg-surface text-body hover:border-line-strong",
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {!openBills.length ? (
-        <div className="mt-2 rounded-[4px] border border-line px-3 py-2.5 text-[13px] text-pretty text-muted">
-          Nothing is open on this account — every bill has been settled by something else
-          since this was reported. The whole amount goes on account, and is offered against
-          their next bill.
-        </div>
-      ) : null}
-
-      <div className="mt-2 overflow-hidden rounded-[4px] border border-line empty:hidden">
-        {openBills.map((b) => {
-          const line = preview.lines.find((l) => l.billId === b.id);
-          return (
-            <div
-              key={b.id}
-              className="flex items-center gap-2.5 border-b border-canvas px-3 py-2.5 text-sm last:border-0"
-            >
-              {choice.mode === "settle" ? (
-                <input
-                  type="checkbox"
-                  checked={selected.has(b.id)}
-                  onChange={(e) => {
-                    const next = new Set(selected);
-                    if (e.target.checked) next.add(b.id);
-                    else next.delete(b.id);
-                    onChoice({ ...choice, selectedBillIds: [...next] });
-                  }}
-                  aria-label={`Settle ${b.billNo}`}
-                  className="size-4 flex-none cursor-pointer"
-                />
-              ) : null}
-
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-ink">{b.billNo}</span>
-                <span className="mt-px block text-[11px] text-muted">
-                  {money(b.balance)} open
-                  {b.daysOverdue > 0 ? ` · ${days(b.daysOverdue)} overdue` : ""}
-                  {/* Named rather than silently subtracted: a bill that looks
-                      smaller than the ledger says is a bill somebody queries. */}
-                  {b.claimed > 0 ? ` · ${money(b.claimed)} already claimed` : ""}
-                </span>
-              </span>
-
-              {choice.mode === "custom" ? (
-                <span className="flex h-8 w-28 flex-none items-center rounded-[4px] border border-line px-2">
-                  <span className="mr-1 text-[13px] text-muted">₹</span>
-                  <PaiseInput
-                    paise={choice.custom?.[b.id]}
-                    onPaise={(paise) =>
-                      onChoice({
-                        ...choice,
-                        custom: { ...(choice.custom ?? {}), [b.id]: paise ?? 0 },
-                      })
-                    }
-                    placeholder="0"
-                    aria-label={`Amount against ${b.billNo}`}
-                    className="w-full border-none bg-transparent text-right text-sm tabular-nums outline-none"
-                  />
-                </span>
-              ) : (
-                <span className="flex-none text-sm font-medium tabular-nums text-ink">
-                  {line ? money(line.amount) : "—"}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {preview.onAccount > 0 ? (
-        <div className="mt-2 rounded-[4px] border border-warn-line bg-warn-soft px-3 py-2 text-[13px] text-pretty text-warn-ink">
-          {money(preview.onAccount)} would sit on account — received, not against a bill,
-          and offered against their next one.
-        </div>
-      ) : null}
-
-      {preview.errors.length ? (
-        <div className="mt-2 rounded-[4px] border border-danger-soft bg-danger-soft px-3 py-2 text-[13px] text-pretty text-danger">
-          {preview.errors[0]}
-        </div>
-      ) : null}
     </div>
   );
 }

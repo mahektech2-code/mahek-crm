@@ -1,4 +1,5 @@
 import { listUserApps } from "@/lib/access";
+import { getConfig } from "@/lib/config/store";
 import { webApps } from "@/lib/apps";
 import { initialsOf } from "@/lib/format";
 import { hatForHeader } from "@/lib/hat-for-header";
@@ -21,13 +22,14 @@ import "@/styles/v4-theme.css";
  */
 export default async function HrmsLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireHrmsApp();
-  const [apps, hat, navCounts, notifications, inbox] = await Promise.all([
+  const [apps, hat, navCounts, notifications, inbox, config] = await Promise.all([
     listUserApps(ctx.user.id),
     hatForHeader(ctx.user, "hrms"),
     hrmsNavCounts(ctx),
     listNotifications(ctx.user.id),
     /* The inbox's badge is its own rows, counted — never a second rule. */
     ctx.screens.has("inbox") ? inboxFor(ctx) : Promise.resolve([]),
+    getConfig(),
   ]);
   const counts: Record<string, number> = { ...navCounts, inbox: inbox.length };
 
@@ -60,6 +62,7 @@ export default async function HrmsLayout({ children }: { children: React.ReactNo
       hat={hat}
       notifications={notifications}
       apps={webApps(apps)}
+      voice={config["voice.enabled"]}
     >
       {children}
     </HrmsShell>

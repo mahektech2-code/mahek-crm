@@ -122,7 +122,7 @@ export function isMahekVehicle(transporter: string | null | undefined): boolean 
 
 /**
  * PORTER is a vehicle hired on the day, carried by a second reserved
- * transporter of that name (0470). It goes straight to the shop like our own
+ * transporter of that name (0473). It goes straight to the shop like our own
  * vehicle — no godown, no LR — and closes the same way: with the
  * customer-signed copy. It is NOT ours, so no screen calls it Mahek Vehicle.
  */

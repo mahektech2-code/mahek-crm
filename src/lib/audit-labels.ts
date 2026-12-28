@@ -700,6 +700,10 @@ const DESCRIBE: Record<string, Describer> = {
     says: ["marked", strong(rupees(c.a.amount) ?? "a payout"), "to", strong(str(c.a.payee) ?? "a vendor"), "paid"],
     changes: false,
   }),
+  "payout.part_paid": (c) => ({
+    says: ["recorded", strong(rupees(c.a.amount) ?? "a part payment"), "paid to", strong(str(c.a.payee) ?? "a vendor"), "—", strong(rupees(c.a.stillToPay) ?? "the rest"), "still to pay"],
+    changes: false,
+  }),
   "payout.reopen": (c) => ({ says: ["reopened a paid payout to", strong(str(c.a.payee) ?? "a vendor")], changes: false }),
   "payout.cancel": (c) => ({ says: ["cancelled the payout to", strong(str(c.a.payee) ?? "a vendor")], changes: false }),
   "payout.edit": (c) => ["corrected the payout to", strong(str(c.a.payee) ?? "a vendor"), "—", strong(rupees(c.a.amount) ?? "an amount")],
@@ -837,6 +841,8 @@ const DESCRIBE: Record<string, Describer> = {
   "expense.exception_rejected": () => ({ says: ["rejected an expense that broke the policy"], changes: false }),
   "expense.exception_corrected": () => ({ says: ["corrected an expense that broke the policy"], changes: false }),
   "hrms.leave.apply": () => ({ says: ["applied for leave"], changes: false }),
+  "hrms.attendance.grace": () => ({ says: ["set grace time on a day of attendance"], changes: false }),
+  "hrms.attendance.graceRemoved": () => ({ says: ["removed grace time from a day of attendance"], changes: false }),
   "hrms.attendance.editHelp": () => ({ says: ["let a QR-code day be corrected"], changes: false }),
   "hrms.workday.break": () => ({ says: ["started a break"], changes: false }),
   "hrms.policy.add": () => ({ says: ["added a policy to the register"], changes: false }),
@@ -1119,6 +1125,7 @@ const DESCRIBE: Record<string, Describer> = {
 
   /* ---- field */
   "mbos.journey.propose": (c) => ({ says: ["proposed a journey plan to", c.user(c.e.entityId, str(c.a.salesman) ?? "a salesman"), journeyDates(c)], changes: false }),
+  "mbos.tour.times": () => ({ says: ["recorded when a tour started and ended"], changes: false }),
   "mbos.tour.propose": (c) => ({ says: ["proposed an outstation tour for", strong(str(c.a.salesman) ?? "a salesman"), journeyDates(c)], changes: false }),
   "mbos.journey.answered": (c) => ({
     says: [c.a.answer === "refused" ? "refused the day proposed for" : "agreed the day proposed for", strong(str(c.a.planDate) ?? "a day")],

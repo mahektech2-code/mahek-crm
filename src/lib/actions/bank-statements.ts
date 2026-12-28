@@ -99,11 +99,6 @@ export async function bankMarkKit(lineId: string): Promise<S.MarkKit | null> {
   return S.markKit(String(lineId));
 }
 
-export async function bankCustomerBills(customerId: string) {
-  if (!(await opens(...REC))) return [];
-  return S.customerBills(String(customerId));
-}
-
 export async function bankMark(lineId: string, x: S.MarkInput) {
   return run(REC, () => S.markLine(String(lineId), x));
 }

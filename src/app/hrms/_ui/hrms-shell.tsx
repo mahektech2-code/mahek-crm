@@ -46,6 +46,7 @@ export function HrmsShell({
   hat,
   notifications,
   apps,
+  voice,
   children,
 }: {
   nav: NavGroup[];
@@ -53,6 +54,8 @@ export function HrmsShell({
   hat: { label: string; sentence: string };
   notifications: Notification[];
   apps: AppDefinition[];
+  /** Whether dictation is switched on, so `mic` fields draw their microphone. */
+  voice: boolean;
   children: React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -79,7 +82,7 @@ export function HrmsShell({
 
   return (
     <ToastProvider>
-      <ErpUiProvider kit={HRMS_KIT}>
+      <ErpUiProvider kit={HRMS_KIT} voice={voice}>
         {/* THE ERP'S FRAME (Nov 2026). `data-v4` is what `styles/v4-theme.css`
             answers to, and `data-v4-app="hrms"` puts this app's spaced-capital
             labels into sentence case, as the CRM's and the Sales Dashboard's

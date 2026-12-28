@@ -3282,6 +3282,8 @@ export async function myToursFor(userId: string, sinceIso?: string) {
                 null until somebody approves — see tour-service.ts. */
              t.nights::text as nights, t.travel_mode as "travelMode",
              t.ended_on::text as "endedOn",
+             (extract(epoch from t.started_at) * 1000)::double precision as "startedAt",
+             (extract(epoch from t.ended_at) * 1000)::double precision as "endedAt",
              (${tourAdvanceSql(sql`t.id`, sql`t.estimated_cost_paise`)})::double precision as "advancePaise",
              (extract(epoch from coalesce(t.client_created_at, t.server_created_at)) * 1000)::double precision as "clientCreatedAt",
              (extract(epoch from t.server_created_at) * 1000)::double precision as "serverCreatedAt"

@@ -1657,7 +1657,7 @@ export async function saveTransporter(
     /* OUR OWN VEHICLE IS A RESERVED NAME: renaming or switching it off would strand every Mahek Vehicle order. */
     if (isMahekVehicle(before.name) && !isMahekVehicle(name)) return fieldErr("name", `${MAHEK_VEHICLE} is our own vehicle and keeps its name`);
     if (isMahekVehicle(before.name) && input.active === false) return fieldErr("active", `${MAHEK_VEHICLE} cannot be switched off — orders choose it on "Delivered by"`);
-    /* PORTER IS RESERVED THE SAME WAY (0470), and its "no LR" mark with it. */
+    /* PORTER IS RESERVED THE SAME WAY (0473), and its "no LR" mark with it. */
     if (isPorter(before.name) && !isPorter(name)) return fieldErr("name", `${PORTER} is a choice on "Delivered by" and keeps its name`);
     if (isPorter(before.name) && (input.active === false || input.deliversDirect === false)) return fieldErr("active", `${PORTER} cannot be switched off or given an LR — orders choose it on "Delivered by"`);
     const beforeGodowns = (await transporters()).find((t) => t.id === id)?.godowns ?? [];
