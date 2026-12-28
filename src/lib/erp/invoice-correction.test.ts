@@ -159,6 +159,7 @@ after(async () => {
   await db.execute(sql`delete from app_settings`);
   invalidateConfig();
   setTestUser(null);
+  await db.$client.end();
 });
 
 describe("who may", () => {
