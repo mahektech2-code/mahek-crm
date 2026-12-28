@@ -3,11 +3,13 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { cx } from "@/components/ui/primitives";
+import { AllocationPicker, pickRequest, previewPick, startingPick, useOpenBills, type AllocationPick } from "@/components/payments/allocation-picker";
+import { Modal } from "@/components/ui/modal";
+import { Button, cx } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
-import { applyOnAccountAction } from "@/lib/actions/accounts";
-import { money } from "@/lib/format";
-import type { OnAccountHolder } from "@/lib/services/on-account-service";
+import { applyOnAccountAction, onAccountLedgerAction } from "@/lib/actions/accounts";
+import { longDate, money } from "@/lib/format";
+import type { OnAccountEntry, OnAccountHolder } from "@/lib/services/on-account-service";
 import {
   Cell,
   Empty,
@@ -36,8 +38,7 @@ export function OnAccountScreen({
   canApply: boolean;
 }) {
   const router = useRouter();
-  const { run } = useToast();
-  const [busy, setBusy] = React.useState<string | null>(null);
+  const [open, setOpen] = React.useState<{ holder: OnAccountHolder; apply: boolean } | null>(null);
 
   const total = holders.reduce((a, h) => a + h.amount, 0);
 
@@ -106,7 +107,7 @@ export function OnAccountScreen({
                     </Cell>
                     <Cell className="text-muted">
                       {h.oldestOpenBillId
-                        ? `Would settle ${money(Math.min(h.amount, h.oldestOpenBalance))} of ${h.oldestOpenBillNo}, the oldest open bill`
+                        ? `${money(Math.min(h.amount, h.outstanding))} can go against open bills`
                         : "Offered against their next bill"}
                     </Cell>
                     <Cell align="right">
@@ -123,14 +124,17 @@ export function OnAccountScreen({
                         Receipts
                       </Link>
                       <button
-                        disabled={!can || busy === h.customerId}
+                        type="button"
+                        onClick={() => setOpen({ holder: h, apply: false })}
+                        className="h-7.5 cursor-pointer rounded-[4px] border border-line-strong bg-surface px-3 text-[13px] font-medium whitespace-nowrap text-body hover:bg-canvas"
+                      >
+                        Ledger
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!can}
                         title={why}
-                        onClick={async () => {
-                          setBusy(h.customerId);
-                          const r = await run(applyOnAccountAction(h.customerId));
-                          setBusy(null);
-                          if (r.ok) router.refresh();
-                        }}
+                        onClick={() => setOpen({ holder: h, apply: true })}
                         className={cx(
                           "h-7.5 rounded-[4px] border px-3 text-[13px] font-medium whitespace-nowrap",
                           can
@@ -138,7 +142,7 @@ export function OnAccountScreen({
                             : "cursor-not-allowed border-divider bg-surface text-line-strong",
                         )}
                       >
-                        {busy === h.customerId ? "Applying…" : "Apply to a bill"}
+                        Apply to bills
                       </button>
                       </span>
                     </Cell>
@@ -149,6 +153,111 @@ export function OnAccountScreen({
           </div>
         )}
       </div>
+      {open?.apply ? (
+        <ApplyDialog
+          key={open.holder.customerId}
+          holder={open.holder}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            setOpen(null);
+            router.refresh();
+          }}
+        />
+      ) : open ? (
+        <LedgerDialog key={open.holder.customerId} holder={open.holder} onClose={() => setOpen(null)} />
+      ) : null}
     </div>
+  );
+}
+
+/** Four of the five options: it is on account already. */
+const APPLY = ["oldest", "newest", "settle", "custom"] as const;
+
+function ApplyDialog({ holder, onClose, onDone }: { holder: OnAccountHolder; onClose: () => void; onDone: () => void }) {
+  const { run } = useToast();
+  const read = useOpenBills(holder.customerId);
+  const [pick, setPick] = React.useState<AllocationPick>(() => startingPick("oldest"));
+  const [busy, go] = React.useTransition();
+  const split = read ? previewPick(read.bills, holder.amount, pick, true) : null;
+  const why = !split ? "Reading their open bills…" : (split.errors[0] ?? (split.allocated ? undefined : "Nothing open to apply it to"));
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width={620}
+      title={`Apply ${holder.customerName}’s ${money(holder.amount)}`}
+      footer={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button
+            variant="primary"
+            disabled={busy || !!why}
+            title={why}
+            onClick={() =>
+              go(async () => {
+                const { allocation, ...rest } = pickRequest(pick);
+                if ((await run(applyOnAccountAction(holder.customerId, { mode: allocation, ...rest }))).ok) onDone();
+              })
+            }
+          >
+            {busy ? "Applying…" : split?.allocated ? `Apply ${money(split.allocated)}` : "Apply"}
+          </Button>
+        </>
+      }
+    >
+      {read ? (
+        <AllocationPicker bills={read.bills} amount={holder.amount} value={pick} onChange={setPick} allowOnAccount options={APPLY} leftOver="Stays on account" />
+      ) : (
+        <p className="m-0 text-sm text-muted">Reading their open bills…</p>
+      )}
+    </Modal>
+  );
+}
+
+function LedgerDialog({ holder, onClose }: { holder: OnAccountHolder; onClose: () => void }) {
+  const [rows, setRows] = React.useState<OnAccountEntry[] | { error: string } | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    onAccountLedgerAction(holder.customerId).then(
+      (r) => live && setRows(r.ok ? r.data : { error: r.error }),
+      () => live && setRows({ error: "Could not open it. Try again." }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [holder.customerId]);
+  return (
+    <Modal open onClose={onClose} width={720} title={`${holder.customerName} · ${money(holder.amount)} on account`} footer={<Button onClick={onClose}>Close</Button>}>
+      {!rows ? (
+        <p className="m-0 text-sm text-muted">Opening the ledger…</p>
+      ) : "error" in rows ? (
+        <p className="m-0 text-sm text-danger">{rows.error}</p>
+      ) : (
+        <div className="max-h-[52vh] overflow-y-auto">
+          <Table
+            minWidth={600}
+            head={
+              <>
+                <HeadCell>Date</HeadCell>
+                <HeadCell>What</HeadCell>
+                <HeadCell>Reference or by whom</HeadCell>
+                <HeadCell align="right">Held now</HeadCell>
+                <HeadCell align="right">Applied</HeadCell>
+              </>
+            }
+          >
+            {rows.map((r, i) => (
+              <Row key={i} striped={i % 2 === 1}>
+                <Cell>{longDate(r.at)}</Cell>
+                <Cell className="text-ink">{r.kind === "held" ? r.what : `Put against ${r.what}`}</Cell>
+                <Cell className="text-muted">{r.detail ?? "—"}</Cell>
+                <Cell align="right">{r.kind === "held" ? money(r.amount) : ""}</Cell>
+                <Cell align="right">{r.kind === "applied" ? money(r.amount) : ""}</Cell>
+              </Row>
+            ))}
+          </Table>
+        </div>
+      )}
+    </Modal>
   );
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { ALLOCATION_MODES } from "@/lib/engines/allocation";
 import { randomUUID } from "node:crypto";
 import { cache } from "react";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
@@ -1094,8 +1095,21 @@ export async function cancelPromise(input: {
 
 /* ------------------------------------------------------------ record payment */
 
+/** Where a payment goes, as the picker sends it (`pickRequest`). */
+export const whereSchema = z.object({
+  allocation: z.enum(ALLOCATION_MODES),
+  order: z.enum(["oldest", "newest"]),
+  selectedBillIds: z.array(z.string()),
+  custom: z.record(z.string(), z.number().int().nonnegative()),
+});
+export type PaymentWhere = z.infer<typeof whereSchema>;
+
 export const paymentSchema = z.object({
-  billId: z.string().min(1),
+  /** The bill the person was on, or — with none — the customer paying. */
+  billId: z.string().min(1).optional(),
+  customerId: z.string().min(1).optional(),
+  /** Where it goes. Nothing said with a bill named: that bill, and any extra on account. */
+  where: whereSchema.optional(),
   amount: z.number().int().positive(),
   paidAt: z.string().min(1),
   mode: z.string().default("Bank transfer"),
@@ -1106,7 +1120,7 @@ export const paymentSchema = z.object({
 });
 
 /**
- * A payment against one named bill, as the bills ledger and the collections
+ * A payment against one named bill, or wherever the person says, as the bills ledger and the collections
  * screens ask for it.
  *
  * Kept as its own entry point because that is genuinely how it is asked from
@@ -1128,18 +1142,20 @@ export async function recordPayment(
   }
   const input = parsed.data;
 
-  const [bill] = await db.select().from(bills).where(eq(bills.id, input.billId));
-  if (!bill) return err("That bill no longer exists.", "not_found");
+  const [bill] = input.billId ? await db.select().from(bills).where(eq(bills.id, input.billId)) : [];
+  if (input.billId && !bill) return err("That bill no longer exists.", "not_found");
+  const customerId = bill?.customerId ?? input.customerId;
+  if (!customerId) return err("Choose the customer who paid.", "validation", [{ field: "customerId", message: "Choose the customer who paid." }]);
 
   const result = await recordReceipt({
-    customerId: bill.customerId,
+    customerId,
     amount: input.amount,
     receivedAt: input.paidAt,
     mode: input.mode,
     reference: input.reference,
     instrumentDate: input.instrumentDate,
-    allocation: "custom",
-    custom: { [bill.id]: input.amount },
+    // This bill, and anything beyond what it owes stays on account.
+    ...(input.where ?? (bill ? { allocation: "settle" as const, selectedBillIds: [bill.id] } : {})),
     source: "bills_screen",
     idempotencyKey: input.idempotencyKey,
   });

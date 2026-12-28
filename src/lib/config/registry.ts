@@ -828,6 +828,16 @@ export const SETTINGS = [
     max: 30,
   },
   {
+    key: "payments.defaultAllocation",
+    type: "text",
+    category: "payments",
+    label: "Where a payment goes when nobody chooses",
+    description:
+      "The option a new payment starts on in Accounts, and what the server does when a payment arrives with none chosen. On account holds the money against no bill until somebody points it at one; oldest and newest settle open bills from that end. The person entering it can always choose differently, and money already recorded is not moved.",
+    default: "on-account",
+    options: ["on-account", "oldest", "newest"],
+  },
+  {
     key: "payments.allowOnAccountRemainder",
     type: "boolean",
     category: "payments",
@@ -9223,6 +9233,7 @@ export type Config = {
 
   "payments.reportedQuietDays": number;
   "payments.paidCoolingDays": number;
+  "payments.defaultAllocation": "on-account" | "oldest" | "newest";
   "payments.allowOnAccountRemainder": boolean;
   "people.amChangeReasons": string[];
   "people.companyName": string;

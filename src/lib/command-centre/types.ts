@@ -133,7 +133,7 @@ export type Cell = {
 export type FieldSpec = {
   k: string;
   label: string;
-  type?: "text" | "area" | "select" | "date" | "money" | "customer" | "person" | "number" | "product";
+  type?: "text" | "area" | "select" | "date" | "money" | "customer" | "person" | "number" | "product" | "allocation";
   options?: { v: string; l: string }[];
   req?: boolean;
   /** "needed unless cash" — printed where "optional" would be. */

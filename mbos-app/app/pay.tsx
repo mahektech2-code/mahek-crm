@@ -49,8 +49,8 @@ import { useBoot } from '../src/state/boot';
  * `collectPayment` has always taken `billRefs`, the server has always read
  * them as `billIds` and allocated in `settle` mode — and no screen ever filled
  * it, so every collection spread OLDEST FIRST however plainly the customer was
- * paying against the invoice in his hand. Naming nothing still spreads oldest
- * first, which is the right default and is now SAID rather than assumed.
+ * paying against the invoice in his hand. Naming nothing is a
+ * choice of its own now: from the oldest, from the newest, or on account.
  *
  * **IT IS THREE STEPS, IN THE ORDER THE COUNTER ASKS THEM.** Who is paying,
  * which of their unpaid bills, then how much and how. It used to be one form
@@ -100,6 +100,14 @@ const TRANSFER_MODES: PaymentMode[] = ['UPI', 'Bank transfer'];
  * screen counting them.
  */
 const BILLS_SHOWN = 5;
+
+/** Naming no bill, said three ways. The keys are the server's (`ALLOCATION_OPTIONS`). */
+type NoBill = 'oldest' | 'newest' | 'on-account';
+const NO_BILL: readonly { key: NoBill; label: string; hint: string }[] = [
+  { key: 'oldest', label: 'Oldest bills first', hint: 'Any extra stays on account.' },
+  { key: 'newest', label: 'Newest bills first', hint: 'Any extra stays on account.' },
+  { key: 'on-account', label: 'On account', hint: 'Not against any bill yet.' },
+];
 /**
  * A cheque has two dates and they answer different questions: the day it was
  * handed over, and the day written across it. A cheque given on the 3rd and
@@ -306,9 +314,11 @@ export default function PayScreen() {
   const [utr, setUtr] = React.useState('');
   /* Null until this customer's bills have been read — "none" is a fact only once they have. */
   const [bills, setBills] = React.useState<CustomerBill[] | null>(null);
-  /* He said this money is not against any particular bill — advance, or
-     "just take it off what we owe". It still spreads oldest first. */
-  const [noBill, setNoBill] = React.useState(false);
+  /* Naming no bill is still a choice: from the oldest, from the newest, or
+     against nothing yet (`on-account`). Null: he has not said. */
+  const [noBill, setNoBill] = React.useState<NoBill | null>(null);
+  /** His own split between the ticked bills, as typed. Null: they are settled oldest first. */
+  const [split, setSplit] = React.useState<Record<string, string> | null>(null);
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
   /** One way: folding a ticked bill back out of sight is how a receipt gets
    *  named against something he can no longer see. */
@@ -371,8 +381,7 @@ export default function PayScreen() {
    * NEWEST FIRST, which is presentation and nothing else.
    *
    * `openCustomerBills` reads them oldest first because that is the order the
-   * automatic spread settles them in — and naming nothing still spreads oldest
-   * first on the server, which the line under the list says. But the bill the
+   * automatic spread settles them in. But the bill the
    * customer is actually paying against is the one he was just handed, and
    * oldest-first put it at the bottom of a list with no cap on it.
    */
@@ -387,7 +396,7 @@ export default function PayScreen() {
   /* Step 3 opens once there is somebody paying and something to pay against —
      a bill, an explicit "not against a bill", or a shop with no unpaid bills
      on this phone at all. */
-  const billsAnswered = !!payer && bills !== null && (chosen.length > 0 || noBill || openBills.length === 0);
+  const billsAnswered = !!payer && bills !== null && (chosen.length > 0 || noBill !== null || openBills.length === 0);
 
   const chooseCustomer = (id: string | null) => {
     setCustId(id);
@@ -397,7 +406,7 @@ export default function PayScreen() {
     if (!id) setC(null);
     setBills(null);
     setPicked(new Set());
-    setNoBill(false);
+    setNoBill(null);
     setAllBills(false);
     set({ payAmt: '' });
   };
@@ -415,18 +424,32 @@ export default function PayScreen() {
     if (next.has(b.id)) next.delete(b.id);
     else next.add(b.id);
     setPicked(next);
-    setNoBill(false);
+    setNoBill(null);
     const owed = openBills.filter((x) => next.has(x.id)).reduce((n, x) => n + (x.balancePaise ?? 0), 0);
     /* To the paisa. Rounded to the rupee, the difference went on account. */
     set({ payAmt: typedFromPaise(owed) });
   };
-  const onAccountPaise = Math.max(0, amtPaise - namedPaise);
+  const splitting = split !== null && chosen.length > 1;
+  const splitPaise = Object.fromEntries(chosen.map((b) => [b.id, paiseFromTyped(split?.[b.id] ?? '')] as const).filter(([, v]) => v > 0));
+  const splitTotal = Object.values(splitPaise).reduce((n, v) => n + v, 0);
+  /** Why his split cannot be saved, or null. */
+  const splitWrong = !splitting
+    ? null
+    : splitTotal <= 0
+      ? 'Type how much goes against each bill.'
+      : chosen.some((b) => (splitPaise[b.id] ?? 0) > (b.balancePaise ?? 0))
+        ? 'One bill has more against it than it owes.'
+        : amtPaise > 0 && splitTotal > amtPaise
+          ? `The split comes to ${inrFromPaise(splitTotal)}, more than the amount.`
+          : null;
+  const onAccountPaise = Math.max(0, amtPaise - (splitting ? splitTotal : namedPaise));
   /* A cheque with no number, no date and no photograph is a promise, not an
      instrument — all three are required before this one saves. The DATE is the
      one nobody was asked for: see `CHEQUE_DATE_LINE`. */
   const payOk =
     !!payMode &&
     amtPaise > 0 &&
+    !splitWrong &&
     (!needsCheque || (payChq.trim().length > 0 && !!chequeDate && !!chequePhotoId));
 
   const photographCheque = async () => {
@@ -512,16 +535,17 @@ export default function PayScreen() {
         mode,
         chequeNumber: needsCheque ? payChq.trim() : null,
         reference: isTransfer ? utr.trim() || null : null,
-        /* "Not against a particular bill" is what an advance is. */
-        isAdvance: noBill && chosen.length === 0,
+        /* On account is what an advance is. */
+        isAdvance: noBill === 'on-account' && chosen.length === 0,
         /* The day written ACROSS the cheque, which is the only thing that says
            whether accounts can bank it this morning. `collectPayment` has taken
            it since it was written and no screen ever filled it. */
         chequeDate: needsCheque ? chequeDate : null,
         chequePhotoId: needsCheque ? chequePhotoId : null,
-        /* Named bills, or nothing — in which case the server spreads it oldest
-           first, exactly as it always has. */
         billRefs: chosen.length ? chosen.map((b) => b.id) : undefined,
+        /* Nothing named and nothing chosen is a shop with no open bill here. */
+        allocation: splitting ? 'custom' : chosen.length ? 'settle' : (noBill ?? 'on-account'),
+        billAmounts: splitting ? splitPaise : undefined,
       }));
     } catch {
       busyRef.current = false;
@@ -570,6 +594,8 @@ export default function PayScreen() {
     setChequeDate('');
     setPickingDate(false);
     setPicked(new Set());
+    setSplit(null);
+    setNoBill(null);
     setUtr('');
 
     const closed = closedMessage(closedFollowUps);
@@ -602,6 +628,8 @@ export default function PayScreen() {
   const stepsLit = !current ? 1 : !billsAnswered ? 2 : 3;
   const whyOff = busy
     ? 'The last one is still being recorded.'
+    : splitWrong
+      ? splitWrong
     : needsCheque
       ? 'A cheque needs its number, the date written on it, and a photograph.'
       : 'Pick how they are paying and enter the amount first.';
@@ -773,7 +801,7 @@ export default function PayScreen() {
                     setPickingPayer(false);
                     setBills(null);
                     setPicked(new Set());
-                    setNoBill(false);
+                    setNoBill(null);
                   }}
                   style={{ minHeight: 44, borderRadius: 14, borderWidth: o.id === payerId ? 2 : 1, borderColor: o.id === payerId ? C.primary : C.hairline, paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center' }}>
                   <T style={[{ fontSize: 13, lineHeight: 18, color: o.onBook ? C.ink : C.faint }, weight(700)]}>{o.name}</T>
@@ -958,39 +986,74 @@ export default function PayScreen() {
               </Pressable>
             ) : null}
 
-            {chosen.length === 0 ? (
+            {chosen.length === 0
+              ? NO_BILL.map((o) => {
+                  const on = noBill === o.key;
+                  return (
+                    <Pressable
+                      key={o.key}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: on }}
+                      accessibilityLabel={`${o.label}. ${o.hint}`}
+                      onPress={() => {
+                        feedback('select');
+                        animateLayout();
+                        setNoBill(on ? null : o.key);
+                      }}
+                      style={{
+                        marginTop: 4,
+                        minHeight: 52,
+                        borderRadius: 16,
+                        backgroundColor: on ? C.primaryTint : C.surface,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                      }}>
+                      <Tick on={on} />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <T style={[{ fontSize: 14, lineHeight: 19, color: on ? C.primaryDeep : C.ink }, weight(700)]}>{o.label}</T>
+                        <Presence show={on}>
+                          <T style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>{o.hint}</T>
+                        </Presence>
+                      </View>
+                    </Pressable>
+                  );
+                })
+              : null}
+
+            {chosen.length > 1 ? (
               <Pressable
                 accessibilityRole="checkbox"
-                accessibilityState={{ checked: noBill }}
-                accessibilityLabel="Not against a particular bill"
-                accessibilityHint="It goes against their oldest bills first, and anything over sits on account."
+                accessibilityState={{ checked: splitting }}
+                accessibilityLabel="Split it between these bills"
                 onPress={() => {
                   feedback('select');
                   animateLayout();
-                  setNoBill((v) => !v);
+                  setSplit((v) => (v ? null : {}));
                 }}
-                style={{
-                  marginTop: 4,
-                  minHeight: 52,
-                  borderRadius: 16,
-                  backgroundColor: noBill ? C.primaryTint : C.surface,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 10,
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                }}>
-                <Tick on={noBill} />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <T style={[{ fontSize: 14, lineHeight: 19, color: noBill ? C.primaryDeep : C.ink }, weight(700)]}>
-                    Not against a bill
-                  </T>
-                  <Presence show={noBill}>
-                    <T style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>Oldest bills first; any extra on account.</T>
-                  </Presence>
-                </View>
+                style={{ marginTop: 4, minHeight: 48, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6 }}>
+                <Tick on={splitting} />
+                <T style={[{ flex: 1, fontSize: 14, lineHeight: 19, color: splitting ? C.primaryDeep : C.ink }, weight(700)]}>Split it myself</T>
               </Pressable>
             ) : null}
+            {splitting
+              ? chosen.map((b) => (
+                  <View key={b.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, marginTop: 6 }}>
+                    <T style={[{ flex: 1, fontSize: 14, lineHeight: 19, color: C.ink }, weight(700)]}>{b.billNo ?? 'Bill'}</T>
+                    <TextInput
+                      value={split?.[b.id] ?? ''}
+                      onChangeText={(v) => setSplit((was) => ({ ...(was ?? {}), [b.id]: cleanAmount(v) }))}
+                      placeholder="0"
+                      placeholderTextColor={C.faint}
+                      keyboardType="decimal-pad"
+                      accessibilityLabel={`Amount against ${b.billNo ?? 'this bill'}`}
+                      style={[{ width: 130, minHeight: 48, borderRadius: 14, backgroundColor: C.canvas, paddingHorizontal: 12, fontSize: 16, color: C.ink, textAlign: 'right' }, weight(700), tabular]}
+                    />
+                  </View>
+                ))
+              : null}
           </View>
 
           {/* What naming nothing DOES, said rather than assumed — and what a
@@ -998,11 +1061,12 @@ export default function PayScreen() {
               salesman will be asked about. */}
           <T style={{ fontSize: 13, lineHeight: 18, color: C.muted, marginTop: 10, paddingHorizontal: 6 }}>
             {chosen.length === 0 ? (
-              noBill ? null : 'Pick the bill they are paying.'
+              noBill ? null : 'Pick the bill they are paying, or where the money goes.'
             ) : (
               <>
                 <T style={[{ fontSize: 13, color: C.ink }, weight(700)]}>{chosen.length + ' picked'}</T>
                 {onAccountPaise > 0 && amtPaise > 0 ? ` · ${inrFromPaise(onAccountPaise)} extra kept as advance on the account.` : '.'}
+                {splitWrong ? <T style={{ fontSize: 13, color: C.danger }}>{' ' + splitWrong}</T> : null}
               </>
             )}
           </T>

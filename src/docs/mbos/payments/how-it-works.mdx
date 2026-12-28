@@ -30,7 +30,9 @@ A telecaller's word once reduced outstanding on the spot, and a transfer that ne
 The bill picker shows only bills with a balance above zero, oldest first, from the bills the phone holds for the last <Setting k="mbos.sync.statementMonths" /> months.
 
 - **Bills ticked** — the office settles exactly those, in that order. Any amount over what they owe becomes **money on account**, and the screen says so before the salesman confirms.
-- **"Not against a particular bill"** — the office spreads the money oldest bill first. Anything left sits on account.
+- **Bills ticked, with an amount typed against each** — the office puts exactly those amounts on those bills.
+- **Oldest bills first / Newest bills first** — the office spreads the money in that direction. Anything left sits on account.
+- **On account** — against no bill, until Accounts apply it.
 
 <Rule title="A bill already settled is refused, not re-pointed">
 If a bill the salesman named has been paid by something else by the time the phone syncs, the office refuses the receipt with the code `bill_settled` and the message names the bill. It does **not** quietly move the money to another bill.

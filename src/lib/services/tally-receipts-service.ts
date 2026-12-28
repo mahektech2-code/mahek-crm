@@ -186,6 +186,7 @@ export async function receiptEntry(key: string, customerId?: string) {
     datedModes: config["payments.datedModes"],
     referenceRequiredModes: config["payments.referenceRequiredModes"],
     allowOnAccount: config["payments.allowOnAccountRemainder"],
+    defaultOption: config["payments.defaultAllocation"],
     mode: modes.find((m) => (row.tally!.isCash ? /cash/i : /transfer/i).test(m)) ?? modes[0],
   };
 }

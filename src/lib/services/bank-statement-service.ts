@@ -1,4 +1,5 @@
 import "server-only";
+import type { AllocationMode } from "@/lib/engines/allocation";
 import { addPayoutPayments, lockPayout, restatePayout } from "@/lib/services/payout-payments";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql, type SQL } from "drizzle-orm";
@@ -1190,7 +1191,7 @@ export type MarkInput = {
   customerId?: string | null;
   mode?: string | null;
   reference?: string | null;
-  allocation?: "auto" | "settle" | "custom";
+  allocation?: AllocationMode;
   order?: "oldest" | "newest";
   billIds?: string[];
   custom?: Record<string, number>;
@@ -1292,8 +1293,8 @@ export async function markLine(lineId: string, x: MarkInput): Promise<Result<{ m
       reference: x.reference?.trim() || line.reference || undefined,
       instrumentDate: (await getConfig())["payments.datedModes"].includes(mode) ? line.date : undefined,
       note: x.note?.trim() || `From the ${line.account} statement: ${line.description}`,
-      allocation: x.allocation ?? "auto",
-      order: x.order ?? "oldest",
+      allocation: x.allocation,
+      order: x.order,
       selectedBillIds: x.billIds ?? [],
       custom: x.custom ?? {},
       source: "accounts",
@@ -1532,14 +1533,6 @@ export async function markKit(lineId: string): Promise<MarkKit | null> {
     categories: configured.length ? [...new Set([...configured, "Salary", "GST / TDS", "Bank charges", "Other"])] : [...new Set([...DEFAULT_CATEGORIES, "Salary", "GST / TDS"])],
     modes: cfg["payments.modes"].filter((m: string) => m !== "Adjustment" && m !== "Credit note"),
   };
-}
-
-export async function customerBills(customerId: string) {
-  return (
-    await q<{ id: string; no: string; billDate: string; dueDate: string | null; balance: number }>(sql`
-      select id, bill_no as no, bill_date::text as "billDate", due_date::text as "dueDate", (amount - paid_amount)::float8 as balance
-        from bills where customer_id = ${customerId} and amount > paid_amount and not disputed order by bill_date, bill_no limit 60`)
-  ).map((b) => ({ ...b, balance: Number(b.balance) }));
 }
 
 /* ---------------------------------------------------------------- history */

@@ -21,7 +21,8 @@ import {
   viewAsAction,
 } from "./actions";
 import { C, DesignStyles, EASE, Hov, Icon, PILL, Pulse, upper } from "./ui";
-import { addDays } from "@/lib/format";
+import { CustomerAllocation, type AllocationPick } from "@/components/payments/allocation-picker";
+import { addDays, parseRupees } from "@/lib/format";
 import { AppFrame } from "@/components/shell/app-frame";
 import { ASK_BUTTON, crumbFor, DeskTabs, FounderHeader, FounderSidebar, QUICK_BUTTON, SEARCH_BOX, TITLES, TitleBlock, useFounderSidebar, WHATSAPP_TABS } from "./chrome";
 import type { AppDefinition } from "@/lib/apps";
@@ -1786,7 +1787,7 @@ function FormModal({ form, setForm }: { form: FormState; setForm: React.Dispatch
             const bad = !!form.errors[x.k];
             const value = form.values[x.k] ?? "";
             return (
-              <label key={x.k} style={{ display: "block" }}>
+              <FieldBox key={x.k} group={x.type === "allocation"}>
                 <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: C.muted, marginBottom: 5 }}>
                   {x.label + (x.req ? "" : x.cond ? ` · ${x.cond}` : " · optional")}
                 </span>
@@ -1806,6 +1807,13 @@ function FormModal({ form, setForm }: { form: FormState; setForm: React.Dispatch
                       </option>
                     ))}
                   </select>
+                ) : x.type === "allocation" ? (
+                  <CustomerAllocation
+                    customerId={form.values.cust || null}
+                    amount={parseRupees(form.values.amt ?? "") ?? 0}
+                    value={value ? (JSON.parse(value) as AllocationPick) : null}
+                    onChange={(p) => set(x.k, JSON.stringify(p))}
+                  />
                 ) : x.type === "customer" || x.type === "person" || x.type === "product" ? (
                   <SearchPick field={x} value={value} bad={bad} onPick={(v) => set(x.k, v)} />
                 ) : (
@@ -1821,7 +1829,7 @@ function FormModal({ form, setForm }: { form: FormState; setForm: React.Dispatch
                 )}
                 {bad ? <span style={{ display: "block", fontSize: 13, color: C.bad, marginTop: 4 }}>{form.errors[x.k]}</span> : null}
                 {x.hint ? <span style={{ display: "block", fontSize: 12, color: C.muted, marginTop: 4 }}>{x.hint}</span> : null}
-              </label>
+              </FieldBox>
             );
           })}
           {f.consequence ? (
@@ -1852,6 +1860,12 @@ function FormModal({ form, setForm }: { form: FormState; setForm: React.Dispatch
 }
 
 /** A searchable pick for a customer, a person or a product — real rows, searched on the server. */
+/** A label around one box; a plain group around several. */
+function FieldBox({ group, children }: { group: boolean; children: React.ReactNode }) {
+  const Tag = group ? "div" : "label";
+  return <Tag style={{ display: "block" }}>{children}</Tag>;
+}
+
 function SearchPick({ field, value, bad, onPick }: { field: FieldSpec; value: string; bad: boolean; onPick: (v: string) => void }) {
   const [q, setQ] = React.useState("");
   const [label, setLabel] = React.useState("");

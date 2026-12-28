@@ -7,10 +7,11 @@ import {
   issueCreditNote,
   refuseCreditNote,
 } from "@/lib/services/credit-note-service";
-import { applyOnAccount } from "@/lib/services/on-account-service";
+import { applyOnAccount, onAccountLedger, type OnAccountEntry } from "@/lib/services/on-account-service";
+import type { ConfirmAllocation } from "@/lib/services/receipt-service";
 import { confirmImpact } from "@/lib/impact/registry";
 import type { ImpactConfirmation } from "@/lib/impact/types";
-import { err, fromThrown, type Result } from "@/lib/result";
+import { err, fromThrown, ok, type Result } from "@/lib/result";
 
 /* ---------------------------------------------------------------------------
  * Writes for the Accounts app's own screens.
@@ -84,11 +85,21 @@ export async function cancelCreditNoteAction(
   }
 }
 
+/** What is held for one customer and what has been applied, for the On account dialog. */
+export async function onAccountLedgerAction(customerId: string): Promise<Result<OnAccountEntry[]>> {
+  try {
+    return ok(await onAccountLedger(customerId));
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
 export async function applyOnAccountAction(
   customerId: string,
-): Promise<Result<{ applied: number; billNo: string }>> {
+  how?: ConfirmAllocation,
+): Promise<Result<{ applied: number; bills: string[] }>> {
   try {
-    const result = await applyOnAccount(customerId);
+    const result = await applyOnAccount(customerId, how);
     if (result.ok) refreshAccounts();
     return result;
   } catch (e) {

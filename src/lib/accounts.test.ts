@@ -49,6 +49,7 @@ import {
 } from "@/lib/services/credit-note-service";
 import {
   applyOnAccount,
+  onAccountLedger,
   onAccountHolders,
 } from "@/lib/services/on-account-service";
 import { importState } from "@/lib/services/bill-import-service";
@@ -1155,13 +1156,58 @@ describe("On account", () => {
     const done = await applyOnAccount(customer.id);
     assert.equal(done.ok, true, done.ok ? "" : done.error);
     assert.equal(done.ok && done.data.applied, 2_000_00);
-    assert.equal(done.ok && done.data.billNo, "MMI/26-27/9001");
+    assert.deepEqual(done.ok && done.data.bills, ["MMI/26-27/9001"]);
 
     const [b] = await db.select().from(bills).where(eq(bills.id, next.id));
     assert.equal(b.paidAmount, 2_000_00);
     const [c] = await db.select().from(customers).where(eq(customers.id, customer.id));
     assert.equal(c.outstanding, 3_000_00);
     assert.equal((await onAccountHolders()).length, 0, "the credit is spent");
+  });
+
+  test("it goes against the newest bill, or by hand across several, and never past what was held", async () => {
+    const customer = await makeCustomer();
+    await overpay(customer.id, 10_000_00, 0);
+    const old = await makeBill(customer.id, 4_000_00, { billDate: addDays(TODAY, -40) });
+    const mid = await makeBill(customer.id, 4_000_00, { billDate: addDays(TODAY, -20) });
+    const fresh = await makeBill(customer.id, 4_000_00, { billDate: TODAY });
+    const paid = async () => {
+      const rows = await db.select().from(bills).where(eq(bills.customerId, customer.id));
+      return [old, mid, fresh].map((b) => rows.find((r) => r.id === b.id)!.paidAmount);
+    };
+
+    const over = await applyOnAccount(customer.id, { mode: "custom", custom: { [old.id]: 4_000_00, [mid.id]: 4_000_00, [fresh.id]: 4_000_00 } });
+    assert.equal(over.ok, false, "more than is held");
+    assert.deepEqual(await paid(), [0, 0, 0]);
+
+    const split = await applyOnAccount(customer.id, { mode: "custom", custom: { [old.id]: 1_000_00, [mid.id]: 2_000_00 } });
+    assert.equal(split.ok, true, split.ok ? "" : split.error);
+    assert.deepEqual(await paid(), [1_000_00, 2_000_00, 0]);
+    assert.equal((await onAccountHolders())[0].amount, 7_000_00);
+
+    const newest = await applyOnAccount(customer.id, { mode: "auto", order: "newest" });
+    assert.equal(newest.ok, true, newest.ok ? "" : newest.error);
+    assert.deepEqual(await paid(), [2_000_00, 4_000_00, 4_000_00], "newest first, the oldest last");
+    assert.equal((await onAccountHolders()).length, 0);
+
+    const lines = await db.select().from(payments).where(eq(payments.customerId, customer.id));
+    assert.equal(lines.reduce((n, l) => n + l.amount, 0), 10_000_00, "no money made or lost");
+
+    const ledger = await onAccountLedger(customer.id);
+    assert.equal(ledger.filter((e) => e.kind === "applied").reduce((n, e) => n + e.amount, 0), 10_000_00);
+  });
+
+  test("a payment with nothing chosen goes on account, and the setting can say otherwise", async () => {
+    const customer = await makeCustomer();
+    const bill = await makeBill(customer.id, 5_000_00);
+    const record = (key: string) => recordReceipt({ customerId: customer.id, amount: 1_000_00, receivedAt: TODAY, mode: "UPI", reference: key, idempotencyKey: `unsaid-${key}` });
+    const first = await record("a");
+    assert.equal(first.ok && first.data.onAccount, 1_000_00);
+    await updateSetting("payments.defaultAllocation", "oldest", deepa.id);
+    const second = await record("b");
+    assert.equal(second.ok && second.data.allocated, 1_000_00);
+    const [b] = await db.select().from(bills).where(eq(bills.id, bill.id));
+    assert.equal(b.paidAmount, 1_000_00);
   });
 
   test("a credit larger than the bill splits, and the rest stays on account", async () => {

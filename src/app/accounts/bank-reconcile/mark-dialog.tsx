@@ -1,22 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { cx, PaiseInput } from "@/components/ui/primitives";
+import { AllocationPicker, pickRequest, previewPick, startingPick, useOpenBills, type AllocationPick } from "@/components/payments/allocation-picker";
+import { billBalance } from "@/lib/engines/allocation";
+import { cx } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
-import { bankCustomerBills, bankEditLine, bankLineDetail, bankMark, bankMarkKit } from "@/lib/actions/bank-statements";
+import { bankEditLine, bankLineDetail, bankMark, bankMarkKit } from "@/lib/actions/bank-statements";
 import { MARK_IN, MARK_OUT, type MarkKind } from "@/lib/engines/bank-statements";
 import type { LineView, MarkKit } from "@/lib/services/bank-statement-service";
 import { Btn, dayLabel, Dialog, FieldLabel, figure, inputCls, inr, labelCls, Note, Pill } from "../bank-statements/bank-ui";
 
 /* ---------------------------------------------------------------------------
  * MARKING A LINE BY HAND — what a line nothing explains actually is. Money in
- * is a customer payment (applied to their open bills, oldest first), a
+ * is a customer payment (put against the bills the person chooses), a
  * transfer from one of our accounts, or other money in. Money out is a vendor
  * payment, an expense, salary, GST / TDS, bank charges, a transfer or other
  * money out. Saving creates the record that was missing and matches it.
  * ------------------------------------------------------------------------- */
 
-type Bill = { id: string; no: string; billDate: string; dueDate: string | null; balance: number };
 
 export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string; preset?: string; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
@@ -25,11 +26,8 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
   const [as, setAs] = React.useState<MarkKind | null>((preset as MarkKind) ?? null);
   const [customerId, setCustomerId] = React.useState<string | null>(null);
   const [custQuery, setCustQuery] = React.useState("");
-  const [bills, setBills] = React.useState<Bill[]>([]);
-  const [alloc, setAlloc] = React.useState<"auto" | "custom">("auto");
-  const [order, setOrder] = React.useState<"oldest" | "newest">("oldest");
-  const [custom, setCustom] = React.useState<Record<string, number>>({});
-  const [ticked, setTicked] = React.useState<Set<string> | null>(null);
+  /** Null: nobody has chosen, so the configured default. */
+  const [chosen, setChosen] = React.useState<AllocationPick | null>(null);
   const [mode, setMode] = React.useState("");
   const [reference, setReference] = React.useState("");
   const [payoutId, setPayoutId] = React.useState<string | null>(null);
@@ -58,19 +56,7 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
     })();
   }, [lineId]);
 
-  React.useEffect(() => {
-    if (!customerId) return;
-    let stop = false;
-    void bankCustomerBills(customerId).then((b) => {
-      if (stop) return;
-      setBills(b as Bill[]);
-      setCustom({});
-      setTicked(null);
-    });
-    return () => {
-      stop = true;
-    };
-  }, [customerId]);
+  const open = useOpenBills(customerId);
 
   if (!line || !kit)
     return (
@@ -83,25 +69,11 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
   const amount = line.debitPaise || line.creditPaise;
   const choices = credit ? MARK_IN : MARK_OUT;
   const customer = kit.customers.find((c) => c.id === customerId) ?? null;
-  const outstanding = bills.reduce((s, b) => s + b.balance, 0);
-
-  /* What the payment would settle — the same oldest-first spread the server runs. */
-  const spread: Record<string, number> = {};
-  if (alloc === "custom") Object.assign(spread, custom);
-  else {
-    let left = amount;
-    const list = (ticked ? bills.filter((b) => ticked.has(b.id)) : bills).slice();
-    if (order === "newest") list.reverse();
-    for (const b of list) {
-      if (left <= 0) break;
-      const take = Math.min(left, b.balance);
-      spread[b.id] = take;
-      left -= take;
-    }
-  }
-  const applied = Object.values(spread).reduce((s, x) => s + x, 0);
-  const onAccount = amount - applied;
-  const moved = bills.filter((b) => (spread[b.id] ?? 0) > 0);
+  const bills = open?.bills ?? [];
+  const pick = chosen ?? startingPick(open?.defaultOption ?? "on-account");
+  const split = previewPick(bills, amount, pick, open?.allowOnAccount ?? true);
+  const outstanding = bills.reduce((s, b) => s + billBalance(b), 0);
+  const moved = split.lines.flatMap((l) => (l.billNo ? [l.billNo] : []));
 
   const picked = kit.payouts.find((p) => p.id === payoutId);
   const matches = custQuery.trim().length >= 2 ? kit.customers.filter((c) => `${c.name} ${c.city ?? ""}`.toLowerCase().includes(custQuery.trim().toLowerCase())).slice(0, 8) : [];
@@ -109,6 +81,7 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
   async function save() {
     if (!as) return;
     setBusy(true);
+    const where = pickRequest(pick);
     try {
       const r = await toast.run(
         bankMark(lineId, {
@@ -116,10 +89,10 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
           customerId,
           mode,
           reference: reference || null,
-          allocation: alloc === "custom" ? "custom" : ticked ? "settle" : "auto",
-          order,
-          billIds: ticked ? [...ticked] : [],
-          custom: alloc === "custom" ? custom : {},
+          allocation: where.allocation,
+          order: where.order,
+          billIds: where.selectedBillIds,
+          custom: where.custom,
           payoutId,
           counterAccountId: counter,
           category: category || null,
@@ -138,7 +111,7 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
 
   const ready =
     as === "customer_payment"
-      ? !!customerId && (alloc !== "custom" || applied <= amount)
+      ? !!customerId && !!open && !split.errors.length
       : as === "vendor_payment"
         ? !!payoutId
         : as === "transfer"
@@ -209,7 +182,7 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
               <div className="relative">
                 <FieldLabel required>Customer</FieldLabel>
                 {customer ? (
-                  <button type="button" onClick={() => setCustomerId(null)} className={cx(inputCls, "flex cursor-pointer items-center text-left")}>
+                  <button type="button" onClick={() => (setCustomerId(null), setChosen(null))} className={cx(inputCls, "flex cursor-pointer items-center text-left")}>
                     <span className="truncate">
                       {customer.name}
                       {customer.city ? ` · ${customer.city}` : ""}
@@ -257,91 +230,17 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
             {customer ? (
               <div>
                 <div className={cx(labelCls, "mb-1.5")}>Apply to open bills · outstanding {inr(outstanding)}</div>
-                {bills.length ? (
-                  <div className="overflow-hidden rounded-[12px] border border-line">
-                    <table className="w-full border-collapse">
-                      <thead>
-                        <tr>
-                          {["", "Bill", "Billed", "Due", "Balance", "Applied"].map((h, i) => (
-                            <th key={i} className={cx("border-b border-line bg-[#fafbfc] px-2.5 py-2 text-left text-[11px] font-bold tracking-[0.06em] text-muted uppercase", i >= 4 && "text-right")}>
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bills.map((b) => {
-                          const on = (spread[b.id] ?? 0) > 0;
-                          const late = b.dueDate && b.dueDate < line.date ? Math.round((Date.parse(line.date) - Date.parse(b.dueDate)) / 86_400_000) : 0;
-                          return (
-                            <tr key={b.id}>
-                              <td className="border-b border-divider px-2.5 py-[7px] text-[12px]">
-                                <input
-                                  type="checkbox"
-                                  className="h-[15px] w-[15px] cursor-pointer accent-brand"
-                                  checked={alloc === "custom" ? (custom[b.id] ?? 0) > 0 : ticked ? ticked.has(b.id) : on}
-                                  onChange={(e) => {
-                                    if (alloc === "custom") {
-                                      const n = { ...custom };
-                                      if (e.target.checked) n[b.id] = Math.min(b.balance, Math.max(0, amount - Object.values(custom).reduce((s, x) => s + x, 0)));
-                                      else delete n[b.id];
-                                      setCustom(n);
-                                    } else {
-                                      const t = new Set(ticked ?? bills.filter((x) => (spread[x.id] ?? 0) > 0).map((x) => x.id));
-                                      if (e.target.checked) t.add(b.id);
-                                      else t.delete(b.id);
-                                      setTicked(t);
-                                    }
-                                  }}
-                                />
-                              </td>
-                              <td className="border-b border-divider px-2.5 py-[7px] text-[12px]">{on ? <b className="text-ink">{b.no}</b> : b.no}</td>
-                              <td className="border-b border-divider px-2.5 py-[7px] text-[12px]">{dayLabel(b.billDate)}</td>
-                              <td className="border-b border-divider px-2.5 py-[7px] text-[12px]">{late ? <Pill tone="danger">{late} days late</Pill> : b.dueDate ? dayLabel(b.dueDate) : "—"}</td>
-                              <td className="border-b border-divider px-2.5 py-[7px] text-right text-[12px] tabular-nums">{inr(b.balance)}</td>
-                              <td className="border-b border-divider px-2.5 py-[7px] text-right text-[12px] tabular-nums">
-                                {alloc === "custom" ? (
-                                  <PaiseInput
-                                    className="h-7 w-[100px] rounded-[6px] border border-line px-1.5 text-right text-[12px] outline-none focus:border-brand"
-                                    paise={custom[b.id]}
-                                    onPaise={(v) => setCustom({ ...custom, [b.id]: Math.min(v ?? 0, b.balance) })}
-                                  />
-                                ) : on ? (
-                                  <b className="text-ink">{inr(spread[b.id])}</b>
-                                ) : (
-                                  <span className="text-muted">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                {open ? (
+                  <AllocationPicker bills={bills} amount={amount} value={pick} onChange={setChosen} allowOnAccount={open.allowOnAccount} />
                 ) : (
-                  <Note tone="i">{customer.name} has no open bills. The whole amount goes on account.</Note>
+                  <div className="text-[12.5px] text-muted">Reading their open bills…</div>
                 )}
-                <div className="mt-1.5 text-[11.5px] text-muted">
-                  <SpreadLink on={alloc === "auto" && order === "oldest"} onClick={() => (setAlloc("auto"), setOrder("oldest"), setTicked(null))}>
-                    Oldest first
-                  </SpreadLink>
-                  {" · "}
-                  <SpreadLink on={alloc === "auto" && order === "newest"} onClick={() => (setAlloc("auto"), setOrder("newest"), setTicked(null))}>
-                    newest first
-                  </SpreadLink>
-                  {" · "}
-                  <SpreadLink on={alloc === "custom"} onClick={() => (setAlloc("custom"), setCustom({ ...spread }))}>
-                    split it myself
-                  </SpreadLink>
-                  {" · "}
-                  {onAccount > 0 ? `${inr(onAccount)} left over goes on account` : onAccount < 0 ? <span className="text-danger">{inr(-onAccount)} more than the line — take some off</span> : "nothing left over for on account"}
-                </div>
               </div>
             ) : null}
             {customer ? (
               <Note tone="i">
                 Saving records a <b>confirmed</b> receipt dated {dayLabel(line.date)}, linked to this bank line.
-                {moved.length ? ` ${moved.length === 1 ? "Bill" : "Bills"} ${moved.map((b) => b.no.split("/").pop()).join(" and ")} move, and` : ""} {customer.name}&apos;s outstanding becomes {inr(Math.max(0, outstanding - applied))}.
+                {moved.length ? ` ${moved.length === 1 ? "Bill" : "Bills"} ${moved.map((n) => n.split("/").pop()).join(" and ")} move, and` : ""} {customer.name}&apos;s outstanding becomes {inr(Math.max(0, outstanding - split.allocated))}.
               </Note>
             ) : null}
           </>
@@ -426,16 +325,6 @@ export function MarkDialog({ lineId, preset, onClose, onDone }: { lineId: string
         ) : null}
       </div>
     </Dialog>
-  );
-}
-
-function SpreadLink({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return on ? (
-    <span className="font-[650] text-body">{children}</span>
-  ) : (
-    <button type="button" onClick={onClick} className="cursor-pointer border-none bg-transparent p-0 font-semibold text-brand hover:underline">
-      {children}
-    </button>
   );
 }
 
