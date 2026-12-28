@@ -134,8 +134,8 @@ export type SettingDefinition = {
    * only way back from a bad pin would be a database write.
    */
   nullable?: boolean;
-  /** Text settings only: the value is a small PNG or JPEG as a data: URL. */
-  format?: "image";
+  /** Text settings only: a small PNG or JPEG as a data: URL, or a YYYY-MM-DD date. */
+  format?: "image" | "date";
 };
 
 /**
@@ -4365,6 +4365,30 @@ export const SETTINGS = [
     max: 365,
   },
 
+  {
+    key: "mbos.expenses.tourMealsFrom",
+    type: "text",
+    nullable: true,
+    format: "date",
+    category: "mbos-expenses",
+    label: "Meals follow tour times from this date",
+    description:
+      "YYYY-MM-DD. From this date, where a manager has recorded when a tour started and ended, meals are worked out from those times instead of punch-in and punch-out. Blank keeps the old rule on every day.",
+    default: "",
+  },
+
+  {
+    key: "mbos.tours.awayKm",
+    type: "integer",
+    category: "mbos-expenses",
+    label: "Out-of-town distance for tours",
+    description:
+      "Kilometres from a salesman's approved home pin beyond which he counts as out of town. A punch-in farther than this with no tour asks him whether he is on tour, and a started tour ends itself on coming home only after he has been this far away.",
+    default: 25,
+    min: 5,
+    max: 500,
+  },
+
   /* --------------------------------------------- travel and expense policy */
   {
     key: "expenses.policyFallbackToConfig",
@@ -8515,6 +8539,9 @@ export function validateSetting(key: string, raw: unknown): ValidationResult {
           error: `${def.label} must be one of: ${def.options.join(", ")}.`,
         };
       }
+      if (def.format === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        return { ok: false, error: `${def.label} must be a date written as YYYY-MM-DD.` };
+      }
       if (def.format === "image") {
         const problem = imageSettingError(raw);
         if (problem) return { ok: false, error: `${def.label} ${problem}` };
@@ -9820,6 +9847,8 @@ export type Config = {
 
   "mbos.expenses.billPhotoThresholdPaise": number;
   "mbos.expenses.backdatedDaysAllowed": number;
+  "mbos.expenses.tourMealsFrom": string;
+  "mbos.tours.awayKm": number;
   "expenses.policyFallbackToConfig": boolean;
   "expenses.gpsRoadFactorBps": number;
   "expenses.gpsMinCoveragePct": number;

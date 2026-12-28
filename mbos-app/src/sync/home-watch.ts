@@ -6,6 +6,7 @@ import { currentSession } from '../data/session';
 import { closeDayAtHome, currentRow, openSession, sessionsOf } from '../data/attendance';
 import { readArrival } from '../data/arrival';
 import { readHomePin } from '../data/home-pin';
+import { watchTripHome } from '../data/trip';
 import { watchHome, type WatchReading, type WatchState } from '../engines/home-watch';
 import { ensureVisitReminderChannel, VISIT_REMINDER_CHANNEL } from '../native/push';
 import { hhmm } from '../lib/format';
@@ -38,6 +39,15 @@ export async function watchForHome(reading: WatchReading | null): Promise<void> 
   try {
     const session = await currentSession();
     if (!session) return;
+    /* A started tour is watched whether or not he is punched in. */
+    const ended = await watchTripHome(reading);
+    if (ended) {
+      await say(
+        'Your tour was ended',
+        `You were seen at home at ${clock(ended.at)}. If you reached at another time, open the app and correct it.`,
+        'tour-ended',
+      );
+    }
     const pin = (await readHomePin()).approved;
     if (!pin) return;
     const row = await currentRow(session.user.id);

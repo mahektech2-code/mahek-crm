@@ -9295,6 +9295,7 @@ export const mbosAttendanceDays = pgTable(
      */
     dayEnd: text("day_end"),
     nightHaltCity: text("night_halt_city"),
+    nightHaltHotel: text("night_halt_hotel"),
     tourId: text("tour_id").references(() => mbosTours.id, { onDelete: "set null" }),
   },
   (t) => [
@@ -9959,6 +9960,11 @@ export const mbosTours = pgTable(
     proposedById: text("proposed_by_id").references(() => users.id),
     /** The last day actually on tour, when he came home before `end_date`. */
     endedOn: date("ended_on"),
+    /** When he actually left and came back. Null = not recorded, and meals follow the punches. */
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    timesSetById: text("times_set_by_id").references(() => users.id),
+    timesSetAt: timestamp("times_set_at", { withTimezone: true }),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );

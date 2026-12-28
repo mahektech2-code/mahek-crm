@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, mbosAttendanceDays, mbosDevices, mbosTours, notifications, users } from "@/db/schema";
+import { appAccess, appSettings, expensePolicyAssignments, expensePolicySets, mbosAttendanceDays, mbosDevices, mbosTours, notifications, users } from "@/db/schema";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { setTestUser } from "@/lib/auth";
 import { decideApproval, proposeTour } from "@/lib/actions/sales";
@@ -29,6 +29,7 @@ import { approvedTourDays, isOnApprovedTour } from "@/lib/services/tour-service"
 import { teamJourneySummary, tourReview } from "@/lib/services/journey-service";
 import type { SyncItem } from "@/lib/mbos/types";
 import { testPhone } from "@/lib/test-phone";
+import { calendarDate } from "@/lib/business-date";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 
@@ -127,7 +128,8 @@ beforeEach(async () => {
   await db.execute(sql`
     truncate table
       mbos_tours, mbos_approvals, mbos_attendance_days, mbos_devices,
-      notifications, audit_log, app_access, sessions, users, app_settings
+      notifications, audit_log, app_access, sessions, users, app_settings,
+      expense_policy_assignments, mbos_expenses, mbos_expense_days, mbos_travel_legs
     restart identity cascade
   `);
   invalidateConfig();
@@ -304,4 +306,73 @@ test("a run proposed as a tour from the office is approved as it is made and rea
   assert.equal(day.dayEnd, "night_halt");
   assert.equal(day.nightHaltCity, "Amravati");
   assert.equal(day.tourId, tourId);
+});
+
+/* START TOUR AND END TOUR from the phone: meals follow those two instants,
+   with no punch on any of the dates. */
+test("meals are paid from the start and end of the tour, not from punches", async () => {
+  const ago = (n: number) => calendarDate(new Date(Date.now() - n * 86_400_000));
+  const [d1, d2, d3] = [ago(3), ago(2), ago(1)];
+  const at = (day: string, time: string) => Date.parse(`${day}T${time}:00+05:30`);
+
+  await db.update(appSettings).set({ value: d1 }).where(eq(appSettings.key, "mbos.expenses.tourMealsFrom"));
+  invalidateConfig();
+
+  const ANY = { grade: null, cityClass: null };
+  const meal = (m: string, amountPaise: number, from: number) => [
+    { ...ANY, kind: "meal_rate", meal: m, amountPaise },
+    {
+      ...ANY,
+      kind: "meal_entitlement",
+      meal: m,
+      windowFromMinutes: from * 60,
+      windowToMinutes: (from + 1) * 60,
+      returnedAfterMinutes: null,
+      minAwayMinutes: null,
+      awayFromHometownOnly: true,
+    },
+  ];
+  const setId = id("xpol");
+  await db.insert(expensePolicySets).values({
+    id: setId,
+    name: `Tour test ${setId}`,
+    rules: [...meal("breakfast", 10_000, 7), ...meal("lunch", 20_000, 13), ...meal("dinner", 25_000, 20)],
+  });
+  await db.insert(expensePolicyAssignments).values({ userId: salesman.id, setId });
+
+  const tourId = id("mbos_tour");
+  const approvalId = id("mbos_approval");
+  await ingestSyncBatch(principal, [
+    item({ entityType: "tour", entityId: tourId, payload: { startDate: d1, endDate: d3, cities: ["Sambalpur"] } }),
+    item({
+      entityType: "approval",
+      entityId: approvalId,
+      dependsOn: [tourId],
+      payload: { type: "tour", subjectType: "tour", subjectId: tourId, reason: "Dealers" },
+    }),
+  ]);
+  const decided = await decideApproval({ approvalId, decision: "approved", approvedAmountPaise: 0, note: "ok" });
+  assert.ok(decided.ok, JSON.stringify(decided));
+
+  const send = async (payload: Record<string, unknown>) => {
+    const [r] = await ingestSyncBatch(principal, [item({ entityType: "tour", entityId: tourId, op: "update", payload })]);
+    assert.equal(r.status, "accepted", JSON.stringify(r));
+  };
+  await send({ startedAt: at(d1, "19:30") });
+  await send({ endedAt: at(d3, "05:00"), endedOn: d3 });
+
+  const food = await db.execute<{ day: string; paise: number }>(sql`
+    select expense_date::text as day, sum(amount_paise)::int as paise
+      from mbos_expenses
+     where user_id = ${salesman.id} and source_type = 'expense_day' and category = 'food'
+       and amount_paise > 0
+     group by 1 order by 1
+  `);
+  assert.deepEqual([...food].map((r) => [r.day, r.paise]), [[d1, 25_000], [d2, 55_000]]);
+
+  /* A time a manager wrote is not undone by a phone catching up late. */
+  await db.update(mbosTours).set({ timesSetById: manager.id }).where(eq(mbosTours.id, tourId));
+  await send({ endedAt: at(d3, "22:00"), endedOn: d3 });
+  const [row] = await db.select().from(mbosTours).where(eq(mbosTours.id, tourId));
+  assert.equal(row.endedAt?.getTime(), at(d3, "05:00"));
 });
