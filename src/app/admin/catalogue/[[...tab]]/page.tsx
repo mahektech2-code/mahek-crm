@@ -10,7 +10,7 @@ import {
   listPackItems,
   listSkus,
 } from "@/lib/services/catalogue-service";
-import { BOX_TYPES } from "@/lib/erp/refs";
+import { boxTypeOptions } from "@/lib/erp/refs";
 import { SOURCE_DISCREPANCIES } from "@/db/catalogue-seed";
 import { AdminPage } from "../../_shell/admin-page";
 import { adminContext } from "../../_shell/context";
@@ -106,7 +106,7 @@ export default async function CataloguePage({
           exceptions,
           aliases,
           packItems,
-          boxTypes: BOX_TYPES,
+          boxTypes: await boxTypeOptions(),
           filters: { query: one("q"), formulationId: one("formulation"), brandId: one("brand"), status, open: one("open") },
           edited,
           priceSource: config["products.priceSource"],

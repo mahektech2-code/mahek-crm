@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { INDIA_STATES } from "@/lib/india-states";
 import { db } from "@/db";
-import { erpRefValues } from "@/db/schema";
+import { erpRawMaterials, erpRefValues } from "@/db/schema";
 
 /* ---------------------------------------------------------------------------
  * The editable value lists (spec §3). Open lists live here so a manager can
@@ -40,10 +40,23 @@ export async function refValues(listKey: string): Promise<string[]> {
   return rows.map((r) => r.value);
 }
 
+/**
+ * What a SKU's box type may be: every active Box in the raw material master,
+ * then "Empty Drum". The name is what counts the box's stock, so it is the
+ * material's own name.
+ */
+export async function boxTypeOptions(): Promise<string[]> {
+  const rows = await db
+    .select({ name: erpRawMaterials.name })
+    .from(erpRawMaterials)
+    .where(and(eq(erpRawMaterials.active, true), eq(erpRawMaterials.materialType, "Box")))
+    .orderBy(asc(erpRawMaterials.serialNo));
+  return [...rows.map((r) => r.name).filter((n) => n !== "Empty Drum"), "Empty Drum"];
+}
+
 /* ------------------------------------------------------------ fixed lists */
 
 export const RM_UNITS = ["Kg", "Litre", "Unit"];
-export const BOX_TYPES = ["Empty Box 1 Liter", "Empty Box 5 Liter", "Empty Box 10 Liter", "Empty Box 20 Liter", "Empty Drum"];
 export const PAYMENT_TYPES = ["Paid", "To Pay", "Paid by customer"];
 export const DELIVERY_TYPES = ["Door Delivery", "Godown Delivery"];
 export const WEIGHT_TYPES = ["No Weight", "With Weight"];

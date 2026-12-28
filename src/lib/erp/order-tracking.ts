@@ -161,7 +161,7 @@ async function readOrders(orderNos: number[]): Promise<Map<number, OrderBasics>>
         qtyCans: Number(r.qtyCans),
         litresPerCan: r.ml == null ? null : Number(r.ml) / 1000,
         cansPerBox: Number(r.cpb ?? 1),
-        boxed: boxType.startsWith("Empty Box"),
+        boxed: boxType !== "" && boxType !== "Empty Drum",
         drum: boxType === "Empty Drum",
       },
     });

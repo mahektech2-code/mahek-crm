@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { erpProductPacking, erpRawMaterials, products } from "@/db/schema";
 import { readTab } from "@/lib/sheets";
 import { partySheetId } from "@/lib/services/party-sync-service";
-import { BOX_TYPES } from "./refs";
+import { boxTypeOptions } from "./refs";
 import { erpId } from "./server";
 import { planPackingImport, PACKING_MATERIAL_TYPES, type PackingPlan } from "./packing-plan";
 
@@ -49,7 +49,7 @@ export async function importPackingFromMahekPlus(opts: { dryRun: boolean; userId
     existingMaterials,
     skus,
     packedProductIds: new Set(packed.map((p) => p.id)),
-    boxTypes: BOX_TYPES,
+    boxTypes: await boxTypeOptions(),
   });
   const { materials, packing, ...rest } = plan;
 
