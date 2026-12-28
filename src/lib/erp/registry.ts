@@ -333,6 +333,7 @@ export const ERP_GROUPS: ErpGroup[] = [
         sv("Receipts", "receiptsBank", "Bank"),
         sv("Receipts", "receiptsCash", "Cash"),
         sv("Receipts", "receiptsUnmatched", "Not matched to bank"),
+        sv("Cash & Bank", "cashPeople", "Cash with people"),
         sv("Cash & Bank", "moneyTransfers", "Transfers"),
         /* Petty Cash statements: OUR record of each account. Drawn as one tab
            with the accounts inside it; the BANK's record is Accounts → Bank

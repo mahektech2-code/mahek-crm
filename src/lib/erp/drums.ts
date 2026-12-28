@@ -46,7 +46,7 @@ import { erpId, nextNumber } from "./server";
 import { drumGolive, reclaimLent, syncDrumStock } from "./drum-stock";
 import { CHEMICAL_SCRAP } from "./engines/returns";
 import { returnSplit } from "./engines/drum-ledger";
-import { cancelScrapMoney, editScrapMoney, moneyAccounts, recordScrapMoney } from "./money";
+import { cancelScrapMoney, editScrapMoney, moneyAccounts, recordScrapMoney, Refused, tellHolder } from "./money";
 
 /* ---------------------------------------------------------------------------
  * EMPTY DRUMS, SCRAP SALE, VENDOR RETURNS AND SCRAP RECEIVABLES — the writes
@@ -106,6 +106,8 @@ async function inTx<T>(fn: (tx: Tx) => Promise<Result<T>>): Promise<Result<T>> {
     return await db.transaction(fn);
   } catch (e) {
     if (e instanceof Refusal) return e.result as Result<T>;
+    /* Petty Cash refuses the cash side of a scrap receipt the same way. */
+    if (e instanceof Refused) return e.r as Result<T>;
     throw e;
   }
 }
@@ -782,7 +784,7 @@ export async function confirmScrapSale(actor: Actor, id: string, d: { refKind: "
  * CASH FROM A SCRAP BUYER counts at once: the receipt, its one Petty Cash
  * entry and its match to the sale are written together, or not at all.
  */
-export async function recordScrapCash(actor: Actor, saleId: string, x: { amountPaise: number; date: string; collectedBy: string }): Promise<Result> {
+export async function recordScrapCash(actor: Actor, saleId: string, x: { amountPaise: number; date: string; collectedBy: string; /** Who has the cash now, by account id. */ heldBy?: string | null }): Promise<Result> {
   if (!(x.amountPaise > 0)) return fieldErr("amount", "Enter the amount received.");
   if (!x.date) return fieldErr("date", "Enter the date it was received.");
   if (!x.collectedBy.trim()) return fieldErr("collectedBy", "Say who collected it.");
@@ -805,13 +807,14 @@ export async function recordScrapCash(actor: Actor, saleId: string, x: { amountP
     const [buyer] = await q<{ name: string }>(tx, sql`select name from erp_scrap_buyers where id = ${sl.buyerId}`);
     const note = `${scrapSaleLabel(sl.saleNo)} · collected by ${x.collectedBy.trim()}`;
     await tx.insert(erpCashReceipts).values({ id, receiptNo, receiptDate: x.date, mode: "Cash", amountPaise: x.amountPaise, buyerId: sl.buyerId, payer: null, reference: null, note, collectedBy: x.collectedBy.trim(), createdById: actor.id });
-    const money = await recordScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: "Cash", amountPaise: x.amountPaise, accountName: account.name, payer: buyer?.name ?? "Scrap buyer", reference: null, note, createdById: actor.id });
+    const money = await recordScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: "Cash", amountPaise: x.amountPaise, accountName: account.name, payer: buyer?.name ?? "Scrap buyer", reference: null, note, createdById: actor.id, toHolder: x.heldBy });
     if (!money.ok) return refuse(money);
     await tx.insert(erpScrapAllocations).values({ id: erpId("salloc"), receiptId: id, saleId, amountPaise: x.amountPaise, byId: actor.id });
     return ok({ id, said: `${receiptLabel(receiptNo)} · ₹${(x.amountPaise / 100).toLocaleString("en-IN")} received · ₹${((owed - x.amountPaise) / 100).toLocaleString("en-IN")} still owed` });
   });
   if (!r.ok) return r;
   await audit(actor, "erp.scrap.cash", "erp_cash_receipt", r.data.id, { saleId, ...x });
+  await tellHolder({ ...actor, administrator: false, approver: false }, x.heldBy ?? null, "erp.cash.given", `₹${(x.amountPaise / 100).toLocaleString("en-IN")} cash put in your name`, `${r.data.said.split(" · ")[0]}: from a scrap buyer, recorded by ${actor.name}.`);
   return okVoid(r.data.said);
 }
 
@@ -1026,7 +1029,7 @@ export async function editDrumReturn(actor: Actor, id: string, x: { date: string
 
 export const RECEIPT_MODES = ["Cash", "Bank transfer", "UPI", "Cheque"];
 
-export async function recordReceipt(actor: Actor, x: { date: string; mode: string; amountPaise: number; buyerId: string | null; payer: string | null; reference: string | null; note: string | null; into: string | null }): Promise<Result<{ id: string; receiptNo: number }>> {
+export async function recordReceipt(actor: Actor, x: { date: string; mode: string; amountPaise: number; buyerId: string | null; payer: string | null; reference: string | null; note: string | null; into: string | null; heldBy?: string | null }): Promise<Result<{ id: string; receiptNo: number }>> {
   if (!RECEIPT_MODES.includes(x.mode)) return fieldErr("mode", "Choose how the money came.");
   if (!(x.amountPaise > 0)) return fieldErr("amount", "Enter the amount received.");
   if (!x.buyerId && !x.payer) return fieldErr("buyer", "Name the scrap buyer, or who the money came from.");
@@ -1036,11 +1039,12 @@ export async function recordReceipt(actor: Actor, x: { date: string; mode: strin
     await tx.insert(erpCashReceipts).values({ id, receiptNo, receiptDate: x.date, mode: x.mode, amountPaise: x.amountPaise, buyerId: x.buyerId, payer: x.payer, reference: x.reference, note: x.note, createdById: actor.id });
     /* The same money, once, in Petty Cash: a receipt into the account it landed in, so every balance includes it. */
     const [buyer] = x.buyerId ? await q<{ name: string }>(tx, sql`select name from erp_scrap_buyers where id = ${x.buyerId}`) : [];
-    const money = await recordScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: x.mode, amountPaise: x.amountPaise, accountName: x.into, payer: buyer?.name ?? x.payer ?? "Scrap buyer", reference: x.reference, note: x.note, createdById: actor.id });
+    const money = await recordScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: x.mode, amountPaise: x.amountPaise, accountName: x.into, payer: buyer?.name ?? x.payer ?? "Scrap buyer", reference: x.reference, note: x.note, createdById: actor.id, toHolder: x.heldBy });
     if (!money.ok) return refuse(money);
     return ok({ id, receiptNo });
   });
   if (r.ok) await audit(actor, "erp.receipt.create", "erp_cash_receipt", r.data.id, x);
+  if (r.ok && x.mode === "Cash") await tellHolder({ ...actor, administrator: false, approver: false }, x.heldBy ?? null, "erp.cash.given", `₹${(x.amountPaise / 100).toLocaleString("en-IN")} cash put in your name`, `${receiptLabel(r.data.receiptNo)}: from a scrap buyer, recorded by ${actor.name}.`);
   return r.ok ? ok(r.data, `${receiptLabel(r.data.receiptNo)} recorded`) : r;
 }
 
@@ -1051,7 +1055,7 @@ export async function recordReceipt(actor: Actor, x: { date: string; mode: strin
  * reference and note can always be put right. The money row refuses on its
  * own account what a bank match or onward cash forbids.
  */
-export async function editReceipt(actor: Actor, id: string, x: { date: string; mode: string; amountPaise: number; buyerId: string | null; payer: string | null; reference: string | null; note: string | null; into: string | null }): Promise<Result> {
+export async function editReceipt(actor: Actor, id: string, x: { date: string; mode: string; amountPaise: number; buyerId: string | null; payer: string | null; reference: string | null; note: string | null; into: string | null; heldBy?: string | null }): Promise<Result> {
   if (!x.date) return fieldErr("date", "Enter the date it was received.");
   if (!RECEIPT_MODES.includes(x.mode)) return fieldErr("mode", "Choose how the money came.");
   if (!(x.amountPaise > 0)) return fieldErr("amount", "Enter the amount received.");
@@ -1066,7 +1070,7 @@ export async function editReceipt(actor: Actor, id: string, x: { date: string; m
       return err("This receipt is matched to a sale. Undo the match first to change the amount, buyer or mode.", "rule_violation");
     await tx.update(erpCashReceipts).set({ receiptDate: x.date, mode: x.mode, amountPaise: x.amountPaise, buyerId: x.buyerId, payer: x.payer, reference: x.reference, note: x.note }).where(eq(erpCashReceipts.id, id));
     const [buyer] = x.buyerId ? await q<{ name: string }>(tx, sql`select name from erp_scrap_buyers where id = ${x.buyerId}`) : [];
-    const money = await editScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: x.mode, amountPaise: x.amountPaise, accountName: x.into, payer: buyer?.name ?? x.payer ?? "Scrap buyer", reference: x.reference, note: x.note, matchedToSales: matched });
+    const money = await editScrapMoney(tx, { scrapReceiptId: id, date: x.date, mode: x.mode, amountPaise: x.amountPaise, accountName: x.into, payer: buyer?.name ?? x.payer ?? "Scrap buyer", reference: x.reference, note: x.note, matchedToSales: matched, toHolder: x.heldBy });
     if (!money.ok) return refuse(money);
     return ok({ before: { receiptDate: c.receiptDate, mode: c.mode, amountPaise: Number(c.amountPaise), buyerId: c.buyerId, payer: c.payer, reference: c.reference, note: c.note, into: money.data.before }, receiptNo: c.receiptNo });
   });

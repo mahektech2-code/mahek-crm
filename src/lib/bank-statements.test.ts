@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { appAccess, bankStatementUploads, bills, customers, erpBankLines, paymentReceipts, users, vendorPayouts } from "@/db/schema";
+import { appAccess, bankStatementUploads, bills, customers, erpBankLines, erpMoneyTxns, paymentReceipts, users, vendorPayouts } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig } from "@/lib/config/store";
 import { checkBalances, checkRows, type ReadRow } from "@/lib/engines/bank-statements";
@@ -276,6 +276,30 @@ describe("less arrived than was reported", () => {
     assert.equal(confirmed.length, 2, "a second receipt was written for the second decision");
     const [m] = (await db.execute(sql`select receipt_id as "receiptId" from erp_bank_matches where line_id = ${short} and voided_at is null`)) as unknown as { receiptId: string }[];
     assert.notEqual(m.receiptId, firstReceipt, "the line is matched to the new receipt");
+  });
+});
+
+describe("cash drawn and cash paid in", () => {
+  test("a withdrawal says who has the cash, a deposit says whose cash was paid in", async () => {
+    setTestUser(manager);
+    const line = async (o: { debitPaise?: number; creditPaise?: number }) => {
+      const id = `ebl_cash_${o.debitPaise ? "out" : "in"}`;
+      await db.insert(erpBankLines).values({ id, accountId: "macc_kotak", lineDate: today(), description: o.debitPaise ? "ATM WDL" : "CASH DEP", debitPaise: 0, creditPaise: 0, ...o, lineKey: id, importBatch: "cash" } as typeof erpBankLines.$inferInsert);
+      return id;
+    };
+    const out = await line({ debitPaise: 500_000 });
+    assert.equal(msg(await S.markLine(out, { as: "transfer", counterAccountId: "macc_cash" })), "Choose who has the cash now.");
+    assert.equal(msg(await S.markLine(out, { as: "transfer", counterAccountId: "macc_cash", toHolder: clerk.id })), "ok");
+    const [w] = await db.select().from(erpMoneyTxns).where(eq(erpMoneyTxns.toHolderId, clerk.id));
+    assert.deepEqual([w.cashSource, w.amountPaise], ["withdrawal", 500_000]);
+
+    const back = await line({ creditPaise: 200_000 });
+    assert.equal(msg(await S.markLine(back, { as: "transfer", counterAccountId: "macc_cash" })), "Choose whose cash it is.");
+    const kit = await S.markKit(back);
+    const pot = kit?.pots.find((p) => p.holderId === clerk.id);
+    assert.equal(pot?.left, 500_000);
+    assert.equal(msg(await S.markLine(back, { as: "transfer", counterAccountId: "macc_cash", pot: pot!.key })), "ok");
+    assert.equal((await S.markKit(back))?.pots.find((p) => p.holderId === clerk.id)?.left, 300_000);
   });
 });
 

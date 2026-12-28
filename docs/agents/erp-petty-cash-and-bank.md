@@ -5,7 +5,7 @@
 **ITS SCREENS ARE ITS OWN, DRAWN AS THE MOCKUPS (docs/erp/money-flow).**
 `app/erp/expenses/page.tsx` routes each tab: the lists, the four statements,
 an advance's page (`?adv=`) and the bank statement are `screens.tsx`; the
-dialogs (`?dlg=expense|petty|receipt|transfer|advance|bills`, which "+ New"
+dialogs (`?dlg=expense|petty|receipt|transfer|handover|advance|bills`, which "+ New"
 links to) are `money-dialogs.tsx` on `money-ui.tsx`'s pieces (account letter,
 Paid-from cards saying balance before → after, three-bar steps); a row opens
 its record in a drawer (`?open=`, `money-client.tsx`). Reports, Audit trail,
@@ -26,7 +26,7 @@ read by the Old records tab.
 
 **FOUR TABS, A SWITCH INSIDE, AND "MORE" (Nov 2026).** The team found the
 two levels of tabs (four sections × up to six tabs) and the busy forms
-frightening. The page now draws Home · Paid · Received · Moved (+ To approve
+frightening. The page now draws Home · Paid · Received · Cash · Moved (+ To approve
 for the accountant), and inside a tab a small switch (`SegSwitch`): Paid is
 Expenses · Petty cash · Advances, Received is All · Not in bank yet.
 Statements, Accounts, Reports, Audit trail, All expenses, Cancelled and Old
@@ -68,6 +68,39 @@ paid onward.
 withdrawal is Cash in Hand with `source_txn_id` naming the receipt or the
 transfer, locked and refused beyond what is left of it; a deposit may name the
 receipt too, so a cash receipt says where its cash went.
+
+**EVERY RUPEE OF CASH HAS A PERSON AND A SOURCE (Dec 2026, 0474).** Still the
+one ledger: a row that takes cash out of a cash or petty cash account says
+whose hands it left (`from_holder_id`), one that puts cash in says who has it
+(`to_holder_id`), both by `users.id`, and `cash_source` says which cash it is:
+`withdrawal` (Bank withdrawal cash) or `collection` (Customer collection /
+petty cash). A POT is account + holder + source (`potKey`), and the pots of an
+account always add up to that account's balance. `cashBoard` in
+`engines/money.ts` is the only arithmetic and `lib/erp/cash-people.ts` the only
+read, behind Petty Cash › Cash, Accounts › Cash with people, the ERP
+dashboard's tiles and HRMS. Null source is "Earlier cash, source not recorded",
+null holder "Not with a named person"; 0474 filled the source only where the
+row itself proved it, and named nobody. Never guess either.
+Cash from one person to another is one row of kind `handover` with the SAME
+account on both sides, so no account, total, income or expense moves; the
+receiver is told (`erp.cash.given`), and told again if it is cancelled.
+`withCash` guards every write: it locks the people, writes, and rolls back if a
+named person ends below zero, so two spends at once cannot use the same cash,
+and money already spent or passed on cannot be cancelled from under them. It
+refuses by THROWING `Refused`; a transaction that writes a Petty Cash row
+outside `money.ts` (the scrap desk) must catch it.
+A form that asks sends `pot` / `toHolder` as null when blank, which is refused;
+one that never asks leaves them undefined, which keeps the row's own. Everybody
+uses their own cash; the accountant anybody's. Cash in nobody's name can be
+spent by the team, but only the accountant hands it to a person. Amounts follow
+`seesBalances`: anybody else sees only their own row.
+AN OPEN ADVANCE IS NOT CASH HELD: it has already left the account. The table
+shows it in a column of its own and no balance or total includes it.
+DELIBERATELY NOT HERE, because each would count the same cash twice: MBOS's
+"cash in hand" and Sales › Payments (a salesman's collection not yet handed
+in — it becomes company cash when it is entered as money received), a cash
+`payment_receipts` row confirmed in Accounts (no link to a Petty Cash receipt
+exists), and the Accounts cash-flow position (Tally's own figure).
 
 **AN ADVANCE IS NOT AN EXPENSE.** `erp_advances`: giving one is a row of kind
 `advance` out of an account; the employee's bills are expenses with

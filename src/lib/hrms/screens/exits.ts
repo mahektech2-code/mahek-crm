@@ -493,7 +493,7 @@ export const exits: HrmsScreenModule = {
         { key: "otherRecover", label: "Other recovery", kind: "recover", paise: toPaise(v.otherRecover) },
         { key: "notice", label: unserved ? `Unserved notice, ${unserved} day${unserved === 1 ? "" : "s"}` : "Notice-period recovery", kind: "shown", paise: toPaise(v.notice), note: "Draft policy · not deducted" },
         { key: "training", label: "Training cost", kind: "shown", paise: trainingPaise, note: text(v.trainingNote) ?? (trainingPaise ? "legal review · not deducted" : "no contract clause — left blank") },
-        { key: "erpCash", label: "Company cash not accounted for (ERP cash advance)", kind: "shown", paise: erpCash, note: erpCash ? "from the ERP · not deducted — account for it there" : "no open cash advance" },
+        { key: "erpCash", label: "Company cash not accounted for (ERP advance or cash in hand)", kind: "shown", paise: erpCash, note: erpCash ? "from the ERP · not deducted — account for it there" : "no company cash with them" },
       ];
       const t = fnfTotals(lines);
       await db

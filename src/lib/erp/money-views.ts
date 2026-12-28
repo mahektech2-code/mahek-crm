@@ -16,7 +16,9 @@ import {
   hrmsDepartments,
   moneyAccounts,
   partyOf,
+  potChoices,
   txnRows,
+  type Actor,
   type AdvanceRow,
   type BankLineRow,
   type MoneyAccount,
@@ -176,14 +178,16 @@ export async function filterOptions(key: string): Promise<{ categories: string[]
 export const DEFAULT_CATEGORIES = ["Petrol", "Tea / food", "Transportation", "Freight", "Courier", "Labour", "Repairs & maintenance", "Hardware", "Testing material", "Packing material", "Stationery", "Electricity", "Rent", "Telephone & internet", "Bank charges", "Other"];
 
 /** Everything a Petty Cash dialog offers: the accounts and their balances, the lists, the next numbers. */
-export async function moneyKitData(day: string) {
-  const [accounts, bal, configured, subcats, depts, emps, customers, customerCash, withdrawals, cfg, [nt], [na], open] = await Promise.all([
+export async function moneyKitData(day: string, actor: Pick<Actor, "id" | "approver" | "administrator">) {
+  const [pots, accounts, bal, configured, subcats, depts, emps, customers, customerCash, withdrawals, cfg, [nt], [na], open] = await Promise.all([
+    potChoices(actor),
     moneyAccounts(),
     accountBalanceMap(),
     refValues("expenseCategory"),
     refValues("expenseSubcategory"),
     hrmsDepartments(),
-    staffChoices(),
+    /* Whoever is asking may hold cash themselves, even with no HRMS link. */
+    staffChoices([actor.id]),
     customerChoices(),
     cashSources("customer"),
     cashSources("withdrawal"),
@@ -203,6 +207,7 @@ export async function moneyKitData(day: string) {
     subcategories: subcats,
     departments: depts,
     employees: emps.map((e) => ({ id: e.id, name: e.name, dept: e.dept, open: openUsers.has(e.id) || openEmployees.has(e.employeeId ?? "") })),
+    pots,
     customers,
     customerCash,
     withdrawals,

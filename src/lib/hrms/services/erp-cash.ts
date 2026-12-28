@@ -3,6 +3,7 @@ import { inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { erpAdvances, users } from "@/db/schema";
 import { advanceRows } from "@/lib/erp/money";
+import { cashInHandOf } from "@/lib/erp/cash-people";
 
 /* ---------------------------------------------------------------------------
  * CASH THE ERP HANDED A PERSON TO SPEND FOR THE COMPANY, read where HRMS looks
@@ -17,9 +18,9 @@ import { advanceRows } from "@/lib/erp/money";
  * own position (`advanceRows`), never recomputed here.
  * ------------------------------------------------------------------------- */
 
-export type CashHeld = { id: string; label: string; paise: number; billsWaiting: boolean };
+export type CashHeld = { id: string; label: string; paise: number; billsWaiting: boolean; /** An open advance, or company cash in their own name on Petty Cash. */ kind: "advance" | "hand" };
 
-/** Open ERP cash advances by employee, with what no approved bill or return yet accounts for. */
+/** Company cash by employee: open ERP cash advances, with what no approved bill or return yet accounts for, and cash in their own name. */
 export async function cashHeldBy(employeeIds: string[]): Promise<Map<string, CashHeld[]>> {
   const out = new Map<string, CashHeld[]>();
   if (!employeeIds.length) return out;
@@ -27,9 +28,8 @@ export async function cashHeldBy(employeeIds: string[]): Promise<Map<string, Cas
   const rows = await advanceRows(
     sql`a.status = 'open' and (a.employee_id in ${employeeIds} or a.user_id in (select u.id from users u where u.employee_id in ${employeeIds}))`,
   );
-  if (!rows.length) return out;
   const [heads, accounts] = await Promise.all([
-    db.select({ id: erpAdvances.id, employeeId: erpAdvances.employeeId }).from(erpAdvances).where(inArray(erpAdvances.id, rows.map((r) => r.id))),
+    rows.length ? db.select({ id: erpAdvances.id, employeeId: erpAdvances.employeeId }).from(erpAdvances).where(inArray(erpAdvances.id, rows.map((r) => r.id))) : Promise.resolve([]),
     db.select({ id: users.id, employeeId: users.employeeId }).from(users).where(inArray(users.employeeId, employeeIds)),
   ]);
   const byAdvance = new Map(heads.map((h) => [h.id, h.employeeId]));
@@ -38,8 +38,14 @@ export async function cashHeldBy(employeeIds: string[]): Promise<Map<string, Cas
     const emp = byAdvance.get(r.id) ?? (r.userId ? byUser.get(r.userId) : null);
     if (!emp) continue;
     const list = out.get(emp) ?? [];
-    list.push({ id: r.id, label: r.label, paise: Math.max(0, r.position.settleAmount), billsWaiting: r.position.toReview > 0 });
+    list.push({ id: r.id, label: r.label, paise: Math.max(0, r.position.settleAmount), billsWaiting: r.position.toReview > 0, kind: "advance" });
     out.set(emp, list);
+  }
+  /* Cash in their own name: a receipt or a withdrawal they hold, or cash somebody gave them. */
+  for (const [userId, paise] of await cashInHandOf(accounts.map((a) => a.id))) {
+    const emp = byUser.get(userId);
+    if (!emp || paise <= 0) continue;
+    out.set(emp, [...(out.get(emp) ?? []), { id: `hand:${userId}`, label: "Cash in hand", paise, billsWaiting: false, kind: "hand" }]);
   }
   return out;
 }

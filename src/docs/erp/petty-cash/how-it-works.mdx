@@ -16,6 +16,18 @@ Bank → cash, cash → bank and bank → bank move money between our own accoun
 Petty cash paid out of a customer's cash, or out of a withdrawal, names that receipt or withdrawal. It can never spend more than is left of it. A cash receipt shows where its cash went: deposited, spent, or still in hand.
 </Rule>
 
+<Rule title="Every rupee of cash is with a person and has a source">
+Cash is either bank withdrawal cash or customer collection / petty cash, and it stays that kind as it is spent or passed on. A person's balance is what came to them less what left them, for each kind. The people's balances add up to the cash accounts' balances. Nobody can spend or pass on more than they hold of that kind, even when two entries are saved at the same moment.
+</Rule>
+
+<Rule title="Cash given to a person is neither income nor expense">
+It is one entry: the giver goes down, the receiver goes up, and the company's total does not move. Cancelling it puts the cash back, unless the receiver has already used it.
+</Rule>
+
+<Rule title="An open advance is not cash held">
+An advance has already left the cash. It is shown beside the person, and is in no balance or total.
+</Rule>
+
 <Rule title="An advance is the employee's until their bills are approved">
 Giving an advance moves money out of an account into the employee's hands; it is not an expense. Their bills are expenses drawn from the advance and move no account a second time. Settling needs every bill decided. The unspent part comes back to an account, or what they spent beyond it is paid to them — one transaction either way. An employee holds one open advance at a time.
 </Rule>
@@ -54,5 +66,6 @@ Both clear themselves once the condition is gone — see [alerts](/docs/erp/aler
 ## Where the code and the intent disagree today
 
 - A customer's receipt here records the bills it pays as written. It does not write the CRM ledger: Accounts still confirm customer money there.
+- Cash a salesman has collected and not yet handed in is not company cash here: it is on the sales app until it is entered as money received. A cash payment confirmed in Accounts does not enter Petty Cash by itself either.
 - An employee submits bills from the ERP. There is no factory-phone screen for it yet.
 - Correcting a transaction is written — whoever entered it until it is approved, then the accountant, and never the amount or account of one matched to a bank line — but the transaction record Petty Cash draws offers no **Correct** button, so a wrong entry is cancelled and entered again.

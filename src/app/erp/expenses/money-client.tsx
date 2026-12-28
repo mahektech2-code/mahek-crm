@@ -14,7 +14,7 @@ import { ErpDialog } from "../_ui/dialog";
 import { ImpactDialog } from "@/components/ui/impact-dialog";
 import { IconButton, linkClass } from "../_ui/look";
 import { useErpUi } from "../_ui/erp-ui";
-import { boxClass, MField, MoneyFoot, MoneyHead, Note } from "./money-ui";
+import { boxClass, HolderSelect, MField, MoneyFoot, MoneyHead, Note, potPicked, PotSelect, type MoneyKit } from "./money-ui";
 
 /* ---------------------------------------------------------------------------
  * The interactive parts of Petty Cash's pages: the filter bar, a row that
@@ -257,9 +257,14 @@ export function EditAdvance({ id, why }: { id: string; why: string }) {
 }
 
 /** Settle an advance: pay back from, or return into, an account. */
-export function SettleBox({ advanceId, accounts, verb, disabled, why, defaultAccount }: { advanceId: string; accounts: string[]; verb: string; disabled: boolean; why?: string | null; defaultAccount: string }) {
+export function SettleBox({ advanceId, accounts, verb, disabled, why, defaultAccount, move, kit }: { advanceId: string; accounts: string[]; verb: string; disabled: boolean; why?: string | null; defaultAccount: string; /** Cash coming back, going out to them, or neither. */ move: "in" | "out" | null; kit: Pick<MoneyKit, "accounts" | "pots" | "employees" | "meId"> }) {
   const { busy, act } = useAct();
   const [acc, setAcc] = React.useState(defaultAccount);
+  const [pot, setPot] = React.useState("");
+  const [holder, setHolder] = React.useState(kit.meId);
+  const account = kit.accounts.find((a) => a.name === acc);
+  const cash = !!move && !!account && account.kind !== "bank";
+  const pots = cash ? kit.pots.filter((p) => p.accountId === account.id) : [];
   return (
     <div className="grid gap-3">
       <select value={acc} onChange={(e) => setAcc(e.target.value)} className={boxClass(false, "cursor-pointer")} disabled={disabled}>
@@ -267,11 +272,21 @@ export function SettleBox({ advanceId, accounts, verb, disabled, why, defaultAcc
           <option key={a}>{a}</option>
         ))}
       </select>
+      {cash && move === "out" ? (
+        <MField label="Whose cash" req>
+          <PotSelect pots={pots} value={pot} onChange={setPot} meId={kit.meId} />
+        </MField>
+      ) : null}
+      {cash && move === "in" ? (
+        <MField label="Who has the cash now" req>
+          <HolderSelect kit={kit} value={holder} onChange={setHolder} />
+        </MField>
+      ) : null}
       <SettleNote />
       <button
         type="button"
         disabled={disabled || busy}
-        onClick={() => act(() => erpMoneySettle(advanceId, acc))}
+        onClick={() => act(() => erpMoneySettle(advanceId, acc, cash ? { pot: potPicked(pots, pot, kit.meId)?.key ?? null, toHolder: holder || null } : {}))}
         className={cx("h-10 rounded-control px-5 text-left text-sm font-semibold text-white", disabled ? "cursor-not-allowed bg-brand/45" : "cursor-pointer bg-brand hover:bg-brand-hover")}
       >
         {verb}

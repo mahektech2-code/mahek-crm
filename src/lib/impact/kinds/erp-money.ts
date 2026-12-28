@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { advanceLabel, txnLabel } from "@/lib/erp/engines/money";
-import { txnRows, type TxnRow } from "@/lib/erp/money";
+import { cancelLeavesShort, cashSpentWhy, txnRows, type TxnRow } from "@/lib/erp/money";
 import { inr } from "@/lib/erp/ui";
 import type { ImpactItem } from "../types";
 import type { ImpactSource } from "../registry";
@@ -26,6 +26,8 @@ const MONEY = ["expenses"];
 function balanceLines(ts: TxnRow[]): string[] {
   const by = new Map<string, number>();
   for (const t of ts) {
+    /* Cash given to a person stays in its account. */
+    if (t.fromAccountId && t.fromAccountId === t.toAccountId) continue;
     if (t.from) by.set(t.from, (by.get(t.from) ?? 0) + t.amountPaise);
     if (t.to) by.set(t.to, (by.get(t.to) ?? 0) - t.amountPaise);
   }
@@ -59,8 +61,16 @@ export const moneyTxnImpact: ImpactSource = {
       if (a?.status === "settled") blockers.push("The advance is settled. Reopen it first.");
     }
 
+    if (!blockers.length && (await cancelLeavesShort(t))) blockers.push(cashSpentWhy(t));
+
     const balances = balanceLines([t]);
+    /* Whose hands the cash goes back to, and whose it leaves. */
+    const people = [
+      ...(t.fromKind && t.fromKind !== "bank" && t.fromHolder ? [`${t.fromHolder} +${inr(t.amountPaise)}`] : []),
+      ...(t.toKind && t.toKind !== "bank" && t.toHolder ? [`${t.toHolder} −${inr(t.amountPaise)}`] : []),
+    ];
     const items: ImpactItem[] = [
+      ...(people.length ? [{ app: "ERP", label: `${many(people.length, "person", "people")} with company cash ${people.length === 1 ? "changes" : "change"}`, effect: "changed" as const, count: people.length, examples: people }] : []),
       {
         app: "ERP",
         label: `account ${many(balances.length, "balance")} in Petty Cash ${balances.length === 1 ? "changes" : "change"}`,
@@ -91,7 +101,7 @@ export const moneyTxnImpact: ImpactSource = {
     }
 
     return {
-      title: `${t.label} · ${t.kind} · ${inr(t.amountPaise)}`,
+      title: `${t.label} · ${t.kind === "handover" ? `cash given to ${t.toHolder ?? "a person"}` : t.kind} · ${inr(t.amountPaise)}`,
       verb: "Cancel",
       confirmWord: t.label,
       items: present(items),

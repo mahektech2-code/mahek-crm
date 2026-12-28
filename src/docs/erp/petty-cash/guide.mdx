@@ -1,4 +1,4 @@
-Petty Cash is one ERP module for every rupee that moves outside the order book: what we pay, what comes in, money moved between our own accounts, and lump sums handed to employees. It has four tabs — **Home**, **Paid**, **Received** and **Moved** — and the accountant has a fifth, **To approve**. Inside **Paid**, a small switch picks **Expenses**, **Petty cash** or **Advances**; inside **Received**, **All** or **Not in bank yet**. Everything rarely needed is under **More**. Every real movement of money is entered **once**, gets one number (`TXN-26-00423`), and changes the balances once.
+Petty Cash is one ERP module for every rupee that moves outside the order book: what we pay, what comes in, money moved between our own accounts, and lump sums handed to employees. It has five tabs — **Home**, **Paid**, **Received**, **Cash** and **Moved** — and the accountant has a sixth, **To approve**. Inside **Paid**, a small switch picks **Expenses**, **Petty cash** or **Advances**; inside **Received**, **All** or **Not in bank yet**. Everything rarely needed is under **More**. Every real movement of money is entered **once**, gets one number (`TXN-26-00423`), and changes the balances once.
 
 <Wireframe url="/erp/expenses" nav={["Dashboard", "#Petty Cash", "Petty Cash"]} active="Petty Cash" caption="Petty Cash, opening on Home">
   <WfBar>
@@ -7,7 +7,7 @@ Petty Cash is one ERP module for every rupee that moves outside the order book: 
     <WfButton primary>+ Add expense</WfButton>
     <Hotspot n={1} />
   </WfBar>
-  <WfTabs items={["Home", "Paid", "Received", "Moved", "To approve", "More ▾"]} active="Home" />
+  <WfTabs items={["Home", "Paid", "Received", "Cash", "Moved", "To approve", "More ▾"]} active="Home" />
   <Hotspot n={2} />
   <WfTable
     columns={["Kotak Bank", "ICICI Bank", "Cash in Hand", "Petty Cash"]}
@@ -23,7 +23,7 @@ Petty Cash is one ERP module for every rupee that moves outside the order book: 
 
 <Hotspots items={[
   <span key="1"><b>Add.</b> On a list, the button adds what that list holds — <b>Add expense</b> on Expenses, <b>Give advance</b> on Advances. Home has a button for every kind.</span>,
-  <span key="2"><b>Tabs, then a switch.</b> Paid, Received and Moved; the switch inside a tab picks the kind. <b>More ▾</b> holds the rest: statements, accounts, reports and the audit trail (the accountant's), all expenses, cancelled and old records.</span>,
+  <span key="2"><b>Tabs, then a switch.</b> Paid, Received, Cash and Moved; the switch inside a tab picks the kind. <b>More ▾</b> holds the rest: statements, accounts, reports and the audit trail (the accountant's), all expenses, cancelled and old records.</span>,
   <span key="3"><b>Balances — the accountant's only.</b> Every account's balance is its opening plus every transaction on it; nothing is typed in. Only the accountant and an ERP administrator see balances, statements, reports and the audit trail. Everybody else enters what was paid and received without ever seeing what the accounts hold.</span>,
   <span key="4"><b>Waiting.</b> Only what is actually waiting — to approve, to check, sent back to fix, advances open or late, not in bank yet, possible double entries and, for the accountant, bank lines to match. Each line opens the list behind it.</span>,
 ]} />
@@ -48,6 +48,19 @@ Petty Cash is one ERP module for every rupee that moves outside the order book: 
 ## Money coming in
 
 **Received → Add money received**: the amount, who paid — a customer from the list, or a name — which account it came into, the date and what it was for; for a bank account, how it came and the UTR. For a customer, it is put against their unpaid bills, oldest first; with none unpaid, the whole amount is kept on their account. **Not in bank yet** shows money the bank's statement has not shown yet. A cash receipt shows, when opened, **how this cash was used**: deposited, spent as petty cash, or still in hand. Scrap buyers' payments are recorded on [Scrap sales → Receipts](/docs/erp/empty-drums-scrap) and appear here too.
+
+## Who has the company's cash
+
+**Cash** shows every person holding company cash: what they **received**, what they **spent**, what was given to them and by them, and their **balance** now. Above it are the two kinds of cash, always kept apart — **Bank withdrawal cash** and **Customer collection / petty cash** — with the total cash received, the total cash expenses and the **total available company cash**. Cash from before this was recorded shows as **Earlier cash, source not recorded**, and as **Not with a named person** until the accountant gives it to somebody.
+
+<Steps>
+  <Step title="Cash comes in">On **Add money received** into cash, or **Move money** from a bank to cash, choose **Who has the cash now**. It is in that person's name from then on.</Step>
+  <Step title="Cash is spent">An expense, petty cash spend or advance paid in cash asks **Whose cash**. You can use the cash that is with you; the accountant can use anybody's. More than that person has is refused.</Step>
+  <Step title="Cash passes to somebody else">**Cash → Give cash to a person**: whose cash, who gets it, and how much. One entry moves it from one person to the other; the company's total stays the same. The other person gets a notification. Given to the wrong person? Open it and **Cancel this transaction** with a reason — refused once they have spent it.</Step>
+  <Step title="Look back">**History** lists every movement, by period, person and kind of cash. **Between people** shows only cash that changed hands.</Step>
+</Steps>
+
+You see your own cash. The accountant and an ERP administrator see everybody's. The same page, read-only, is **Accounts › Cash with people**.
 
 ## Moving money between our own accounts
 

@@ -19,6 +19,8 @@ import { Page } from "../_ui/page-head";
 import { linkClass, SectionTitle } from "../_ui/look";
 import { MoneyDialogHost } from "./money-dialogs";
 import type { FilterDef } from "./money-client";
+import { cashFiltersOf, CashPeopleView } from "./cash-people";
+import { cashPeople, cashPeriodOf } from "@/lib/erp/cash-people";
 import type { MoneyKit } from "./money-ui";
 import { AccountCards, SegSwitch, AdvancePage, AdvancesTable, Panel, QuickAdd, StatementView, TopTabs, TxnDrawerView, TxnTable, type ListKind, type Tab } from "./screens";
 import { Icon } from "@/components/shell/icons";
@@ -60,6 +62,7 @@ const GROUPS: { label: string; segs: { key: string; label: string }[]; also?: st
   /* Petty cash is not a switch of its own: it is Expenses with Type set to Petty cash (`?type=petty`). */
   { label: "Paid", segs: [{ key: "expenses", label: "Expenses" }, { key: "advances", label: "Advances" }], also: ["pettyExpenses"] },
   { label: "Received", segs: [{ key: "moneyReceipts", label: "All" }, { key: "receiptsUnmatched", label: "Not in bank yet" }], also: ["receiptsBank", "receiptsCash"] },
+  { label: "Cash", segs: [{ key: "cashPeople", label: "Cash" }] },
   { label: "Moved", segs: [{ key: "moneyTransfers", label: "Moved" }] },
   { label: "To approve", segs: [{ key: "moneyReview", label: "To approve" }] },
 ];
@@ -101,6 +104,7 @@ const ADD: Record<string, { l: string; dlg: string }> = {
   receiptsCash: { l: "Add money received", dlg: "receipt" },
   receiptsUnmatched: { l: "Add money received", dlg: "receipt" },
   moneyTransfers: { l: "Move money", dlg: "transfer" },
+  cashPeople: { l: "Give cash to a person", dlg: "handover" },
 };
 const EMPTY: Record<string, string> = {
   expenses: "No expenses this period. An expense is entered when it is paid, with the account it left; the Production Head's petty cash spends land here too.",
@@ -157,7 +161,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
 
   /* The tabs, the current tab's switch, and "More". The registry's views
      (and so every grant) are unchanged; this only decides how they are drawn. */
-  const [overview, kitBase, myDepartment] = await Promise.all([moneyOverview(day), moneyKitData(day), departmentOfUser(ctx.actor.id)]);
+  const [overview, kitBase, myDepartment] = await Promise.all([moneyOverview(day), moneyKitData(day, { id: ctx.user.id, approver: ctx.powers.has("approveMoney"), administrator: ctx.administrator }), departmentOfUser(ctx.actor.id)]);
   const toApprove = overview.review.n + overview.pettyReview.n + overview.sentBack.n;
   const main: Tab[] = [];
   let segs: Tab[] = [];
@@ -176,7 +180,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
   if (inStatements) segs = views.filter((v) => STATEMENTS[v.key]).map((v) => ({ key: v.key, label: v.label, href: erpLink(v.key), active: v.key === view }));
 
   /* Without balances, the accounts reach the browser without them too. */
-  const kit: MoneyKit = { ...kitBase, accounts: seesBal ? kitBase.accounts : kitBase.accounts.map((a) => ({ ...a, balance: 0 })), today: day, me: ctx.actor.name, myDepartment, approver, seesBalances: seesBal };
+  const kit: MoneyKit = { ...kitBase, accounts: seesBal ? kitBase.accounts : kitBase.accounts.map((a) => ({ ...a, balance: 0 })), today: day, me: ctx.actor.name, meId: ctx.user.id, myDepartment, approver, seesBalances: seesBal };
   const dlg = canWrite ? (one("dlg") ?? null) : null;
   const advId = one("adv") ?? null;
   const billsTarget = dlg === "bills" && advId ? await advanceView(advId) : null;
@@ -225,7 +229,9 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
     </Page>
   );
   const openId = one("open") ?? null;
-  const drawer = openId && (LIST_KIND[view] || STATEMENTS[view]) ? await txnDetail(openId) : null;
+  const found = openId && (LIST_KIND[view] || STATEMENTS[view] || view === "cashPeople") ? await txnDetail(openId) : null;
+  /* What passed between two other people is theirs and the accountant's to open. */
+  const drawer = found && !seesBal && (view === "cashPeople" || found.t.kind === "handover") && found.t.fromHolderId !== ctx.user.id && found.t.toHolderId !== ctx.user.id ? null : found;
   const drawerView = drawer ? <TxnDrawerView d={seesBal ? drawer : { ...drawer, balanceAfter: null }} accounts={kit.accounts} approver={approver} canWrite={canWrite} /> : null;
 
   /* ---------------------------------------------------------- the lists */
@@ -256,13 +262,25 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
     );
   }
 
+  /* --------------------------------------------------- cash with people */
+  if (view === "cashPeople") {
+    const f = cashFiltersOf(one, cashPeriodOf(one("p")));
+    const d = await cashPeople({ id: ctx.user.id, approver, administrator: ctx.administrator }, f, day);
+    return shell(
+      <>
+        <CashPeopleView d={d} f={f} href={here} openId={openId} />
+        {drawerView}
+      </>,
+    );
+  }
+
   /* ----------------------------------------------------------- advances */
   if (view === "advances") {
     if (advId && dlg !== "bills") {
       const d = await advanceView(advId);
       if (!d) notFound();
       return shell(
-        <AdvancePage a={d.a} files={d.files} history={d.history} me={ctx.actor.id} approver={approver} canWrite={canWrite} accounts={kit.accounts} billsHref={here({ dlg: "bills" })} backHref={erpLink("advances")} />,
+        <AdvancePage a={d.a} files={d.files} history={d.history} me={ctx.actor.id} approver={approver} canWrite={canWrite} kit={kit} billsHref={here({ dlg: "bills" })} backHref={erpLink("advances")} />,
       );
     }
     const rows = await advanceList();
@@ -343,7 +361,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
   const scope = { ...scopeFor(mod.window, query, openId), forms: "defer" as const };
   const { spec, rows, tooWide } = await withReadMemo(() => mod.load(ctx, scope));
   const page = lightPage(mod, { ...pageOf(spec, rows, query, FLAG), ...(mod.window ? { window: windowInfo(mod.window, scope, tooWide ?? null) } : {}) });
-  const found = openId ? (rows.find((r) => r.id === openId) ?? null) : null;
+  const openRow = openId ? (rows.find((r) => r.id === openId) ?? null) : null;
   const fParam = one("f");
   return shell(
     <>
@@ -353,7 +371,7 @@ export default async function PettyCashPage({ searchParams }: { searchParams: Pr
         spec={lightSpec({ ...spec, newMenu: undefined, strip: undefined })}
         rows={page.rows}
         server={{ ...page, query }}
-        openRow={found ? lightRow(mod, found) : null}
+        openRow={openRow ? lightRow(mod, openRow) : null}
         label={screen.label}
         tabs={[]}
         sections={null}
