@@ -11,11 +11,14 @@ export const HRMS_SOURCES: Record<string, () => Promise<ImpactSource>> = {
   "hire-blueprint-draft": () => import("./hire-blueprints").then((m) => m.hireBlueprintDraftImpact),
 
   /* HRMS → Leave, Overtime, Monthly report, Attendance. */
-  "hrms-leave-request": () => import("./hrms-time").then((m) => m.leaveRequestImpact),
-  "hrms-leave-credit": () => import("./hrms-time").then((m) => m.leaveCreditImpact),
-  "hrms-overtime": () => import("./hrms-time").then((m) => m.overtimeImpact),
-  "hrms-monthly-remark": () => import("./hrms-time").then((m) => m.monthlyRemarkImpact),
-  "hrms-attendance-day": () => import("./hrms-time").then((m) => m.attendanceDayImpact),
+  /* Named hrms-time until Turbopack gave its chunk the same short hash as the one
+     holding leads-more ("emitted to the same output path"). A chunk's name comes
+     from its files' paths, so a rename is what separates two. */
+  "hrms-leave-request": () => import("./hrms-attendance").then((m) => m.leaveRequestImpact),
+  "hrms-leave-credit": () => import("./hrms-attendance").then((m) => m.leaveCreditImpact),
+  "hrms-overtime": () => import("./hrms-attendance").then((m) => m.overtimeImpact),
+  "hrms-monthly-remark": () => import("./hrms-attendance").then((m) => m.monthlyRemarkImpact),
+  "hrms-attendance-day": () => import("./hrms-attendance").then((m) => m.attendanceDayImpact),
 
   /* HRMS → Help, Grievances, Documents, Announcements. */
   "hrms-help": () => import("./hrms-misc").then((m) => m.helpRequestImpact),
