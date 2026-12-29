@@ -169,6 +169,30 @@ async function fieldDays(opts: { employeeIds?: string[] | null; from?: string; t
   });
 }
 
+/** When a salesman left home and got back, "HH:MM"; null where the trail does not say. */
+export type HomeTimes = { left: string | null; back: string | null };
+
+/**
+ * The handset days' Left home and Back home — the same two columns the Sales
+ * Dashboard's attendance screen draws — keyed "employeeId|date". A key exists
+ * for every handset day, so its presence is what says "a salesman's day".
+ * Read for DISPLAY only: no figure, verdict or salary comes from these.
+ */
+export async function homeTimesFor(opts: { employeeIds?: string[] | null; from?: string; to?: string }): Promise<Map<string, HomeTimes>> {
+  if (opts.employeeIds && !opts.employeeIds.length) return new Map();
+  const rows = (await db.execute(sql`
+    select u.employee_id as "employeeId", d.day::text as "date",
+           d.home_left_at as "leftAt", d.home_back_at as "backAt"
+      from mbos_attendance_days d
+      join users u on u.id = d.user_id and u.employee_id is not null
+     where d.check_in_at is not null
+       ${opts.employeeIds ? sql`and u.employee_id in ${opts.employeeIds}` : sql``}
+       ${opts.from ? sql`and d.day >= ${opts.from}::date` : sql``}
+       ${opts.to ? sql`and d.day <= ${opts.to}::date` : sql``}
+  `)) as unknown as { employeeId: string; date: string; leftAt: string | null; backAt: string | null }[];
+  return new Map(rows.map((r) => [`${r.employeeId}|${r.date}`, { left: hhmm(r.leftAt), back: hhmm(r.backAt) }]));
+}
+
 /** The handset day a person has on a date, if they checked in on the field app. */
 export async function fieldDayOn(employeeId: string, date: string): Promise<HrmsAttendance | null> {
   return (await fieldDays({ employeeIds: [employeeId], from: date, to: date }))[0] ?? null;

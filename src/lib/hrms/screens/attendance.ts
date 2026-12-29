@@ -12,7 +12,7 @@ import type { ActionSpec, ColSpec, Contact, FormSpec, ListRow, RowField, ToolSpe
 import { has, managesFor, scopeOf, type HrmsContext, type Scope } from "../access";
 import { hrmsAudit, hrmsId, inTx, refuse, stampLine, text, today, fieldErr, okVoid, err, ok, type HrmsScreenModule, type ScreenQuery } from "../server";
 import { allPeople, byId, isActive, markableStaff, staffInReach, timingMap, visibleIds, type Person } from "../services/people";
-import { attendanceByIds, attendanceCfg, attendanceRows, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
+import { attendanceByIds, attendanceCfg, attendanceRows, fieldLeave, holidays, homeTimesFor, isFieldDay, type DayRow, type HomeTimes } from "../services/attendance";
 import { closeGrace, graceHistory } from "../services/attendance-grace";
 import { graceSpan, typedMinutes, verdictWith, type GraceDay } from "../grace";
 import { tellPowerHolders } from "../services/notify";
@@ -54,8 +54,8 @@ const COLS: ColSpec[] = [
   { k: "date", l: "Date", t: "d" },
   { k: "emp", l: "Employee", t: "b" },
   { k: "office", l: "Office", t: "t" },
-  { k: "in", l: "Check-in", t: "t" },
-  { k: "out", l: "Check-out", t: "t" },
+  { k: "in", l: "Check-in", t: "t", sub: "inNote" },
+  { k: "out", l: "Check-out", t: "t", sub: "outNote" },
   { k: "dur", l: "Duration", t: "t" },
   { k: "late", l: "Office start", t: "t" },
   { k: "workDay", l: "Day", t: "s", sub: "grace" },
@@ -291,6 +291,8 @@ export function attendanceRow(
   t: string,
   corrections: Correction[] = [],
   grace?: { rules: GraceRules; rows: HrmsAttendanceGrace[] },
+  /** A salesman's day on the Everyone list: home times stand in the two columns. */
+  home?: HomeTimes,
 ): ListRow {
   const name = p?.name ?? "";
   /* A recorded punch is never lost: the day carries the time everybody reads,
@@ -309,6 +311,8 @@ export function attendanceRow(
     { l: "Working hour difference", v: hm(r.fig.differenceMin), der: true },
     { l: "Time remark", v: timeRemark(r.fig, name, r.method), der: true },
     ...(grace ? graceRecord(r, grace.rows) : []),
+    /* The columns may be showing home times, so the punches are said here. */
+    ...(home ? [{ l: "Punched in – out", v: `${r.checkIn} – ${r.checkOut ?? "…"}` }] : []),
     { l: "Remark", v: r.remark ?? "" },
     {
       l: "How it was recorded",
@@ -344,8 +348,11 @@ export function attendanceRow(
       date: r.date,
       emp: name,
       office: r.officeName,
-      in: r.checkIn,
-      out: r.checkOut ?? "",
+      in: home?.left ?? r.checkIn,
+      out: home?.back ?? r.checkOut ?? "",
+      /* A punch standing in for a missing home time says so. */
+      inNote: home && !home.left ? "punch" : "",
+      outNote: home && !home.back && r.checkOut ? "punch" : "",
       dur: r.fig.durationMin == null ? (r.date === t ? "Working" : "No check-out") : hm(r.fig.durationMin),
       late: r.fig.lateTxt,
       workDay: r.fig.workDay,
@@ -453,12 +460,14 @@ const attendance: HrmsScreenModule = {
     const one = q.emp && (!visible || visible.has(q.emp)) ? people.find((p) => p.id === q.emp) : undefined;
     const ids = one ? new Set([one.id]) : visible;
     const from = q.from ?? addDaysISO(t, -cfg.defaultWindowDays);
-    const [rows, todays, corr, rules, graces] = await Promise.all([
+    const [rows, todays, corr, rules, graces, homes] = await Promise.all([
       attendanceRows({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
       attendanceRows({ from: t, to: t }),
       correctionsFor(ids ? [...ids] : null, from, q.to ?? t),
       graceRules(),
       graceHistory({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
+      /* Salesmen's Left home / Back home, on the Everyone filter only. */
+      scope === "all" ? homeTimesFor({ employeeIds: ids ? [...ids] : null, from, to: q.to }) : new Map<string, HomeTimes>(),
     ]);
     const marked = new Set(todays.map((r) => `${r.employeeId}|${r.date}`));
     const pb = byId(people);
@@ -504,7 +513,7 @@ const attendance: HrmsScreenModule = {
         noDataLine: "No attendance in this window yet.",
         hrms: extras,
       },
-      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr, { rules, rows: graces })),
+      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr, { rules, rows: graces }, homes.get(`${r.employeeId}|${r.date}`))),
     };
   },
   bulk: {
