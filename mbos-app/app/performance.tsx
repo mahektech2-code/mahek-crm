@@ -8,7 +8,7 @@ import { PrimaryButton, T } from '../src/components/ui/primitives';
 import { feedback } from '../src/components/ui/feedback';
 import { Glyph, type GlyphShape } from '../src/components/me/kit';
 import { BottomSheet, Calendar } from '../src/components/ui/overlays';
-import { Appear, CountUp, FillBar, Swap } from '../src/components/ui/motion';
+import { CountUp, FillBar, Swap } from '../src/components/ui/motion';
 import { color as C, weight, tabular, type as typeScale } from '../src/theme/tokens';
 import { dmy, inrFromPaise, plural, todayIst } from '../src/lib/format';
 import { activitySub, collectionLine } from '../src/engines/performance-labels';
@@ -26,13 +26,12 @@ import {
   fetchPerformance,
   listPerformance,
   litres,
-  priceNotVolume,
   shortfalls,
   untargetedLine,
   type PerformanceMonth,
 } from '../src/data/performance';
-import { CustomerTargetsCard, useCustomerTargets } from '../src/components/performance/customer-targets';
-import { useStore } from '../src/state/store';
+import { useCustomerTargets } from '../src/components/performance/customer-targets';
+import { Figure, asAt, monthName } from '../src/components/performance/figure';
 
 /**
  * Performance — his month, against what was actually asked for.
@@ -42,11 +41,8 @@ import { useStore } from '../src/state/store';
  * scores the month against it, and the whole thing comes down the sync as one
  * row per month.
  *
- * THE TWO NUMBERS THAT MATTER TOGETHER are revenue and volume. A price
- * revision moves the first and cannot move the second, so a month at target on
- * rupees and short on litres is a month that sold less and billed more — and
- * it is exactly the month somebody would otherwise be congratulated for. That
- * is why they sit side by side rather than in a list of six.
+ * REVENUE AND VOLUME are on their own page, `revenue-volume.tsx`, which this
+ * screen opens with the period on screen. The score still counts both.
  *
  * NOTHING HERE WRITES. There is no edit, no override and no local
  * recalculation of the score: the number a man is appraised on is the office's
@@ -61,11 +57,8 @@ import { useStore } from '../src/state/store';
  * one figure. Whose figures is the device token's answer, never a choice on
  * this screen: it is his, and only his.
  *
- * AND THE SHOPS BEHIND IT. Below his own figures sit his customers' monthly
- * targets — which shops are short, by how much, and what he has taken that
- * accounts have not approved yet. That is the half that tells him where the
- * rest of the month comes from; the half above only tells him how much is
- * left. They are kept for this month and last, like the score.
+ * AND THE SHOPS BEHIND IT are on `shop-targets.tsx`, opened from here with the
+ * same period. This screen only says how much is still open across them.
  */
 
 type Live =
@@ -141,14 +134,19 @@ export default function PerformanceScreen() {
       ? (months.find((m) => m.period === previousMonth(monthKey)) ?? null)
       : null;
   const dropped = current ? untargetedLine(current) : null;
-  const setStore = useStore((s) => s.set);
   const shops = useCustomerTargets(monthKey, visit);
-  const openShop = (customerId: string) => {
-    setStore({ custId: customerId });
-    router.push('/customer?from=performance');
-  };
   const collectedBp = current ? collectionShareBp(current) : null;
   const showsScore = Boolean(current && current.hasTarget && current.totalScoreBp !== null);
+
+  /* The shops behind his number have their own page. Drawn with no score too:
+     a man with nothing targeted can still carry customer targets. */
+  const shopsLink = (
+    <LinkRow
+      glyph={SHOP}
+      label="Shop targets"
+      onPress={() => router.push(`/shop-targets?from=performance&start=${period.from}&end=${period.to}`)}
+    />
+  );
 
   return (
     <AppFrame
@@ -283,74 +281,6 @@ export default function PerformanceScreen() {
               </View>
             </View>
           )}
-
-          {/* Revenue and volume, side by side and in that order. See the note
-              at the top of the file — this pairing is the point of the screen.
-
-              `inr()` TAKES RUPEES. Every money column on this row is paise, and
-              these five call sites passed the column straight in — so a month
-              of ₹8,50,000 was drawn as ₹8,50,00,000, against a target printed
-              100× too big as well. The "What is short" card at the foot of the
-              same screen has its own correct helper, so the two disagreed by
-              two decimal places with nothing saying which half to believe. */}
-          <View style={grid2}>
-            <Figure
-              glyph={RUPEE}
-              label="Revenue excl. GST"
-              value={inrFromPaise(current.revenueActualPaise)}
-              count={{ n: current.revenueActualPaise, format: (n) => inrFromPaise(Math.round(n)) }}
-              target={current.revenueTargetPaise ? inrFromPaise(current.revenueTargetPaise) : null}
-              bp={current.revenueAchievementBp}
-            />
-            <Figure
-              glyph={DROP}
-              label="Volume"
-              value={litres(current.volumeActualMl)}
-              count={{ n: current.volumeActualMl, format: litres }}
-              target={current.volumeTargetMl ? litres(current.volumeTargetMl) : null}
-              bp={current.volumeAchievementBp}
-            />
-          </View>
-
-          {/* The warning arrives a beat after the two figures it is about, so
-              it reads as a conclusion drawn from them rather than as part of
-              the furniture of the screen. */}
-          {priceNotVolume(current) ? (
-            <Appear
-              delay={360}
-              style={{
-                backgroundColor: C.warnBg,
-                borderRadius: 18,
-                paddingHorizontal: 14,
-                paddingVertical: 12,
-                marginTop: 10,
-                flexDirection: 'row',
-                gap: 10,
-                alignItems: 'flex-start',
-              }}>
-              <Glyph shapes={WARN} size={18} color={C.warnInk} />
-              <T style={{ flex: 1, fontSize: 13, lineHeight: 18, color: C.warnInk }}>
-                Rupee target reached, litres not. Prices went up but you sold less quantity — this month
-                is not as good as it looks.
-              </T>
-            </Appear>
-          ) : null}
-
-          {/* WHAT HE TOOK AND NOBODY HAS DECIDED YET. Revenue counts accepted
-              orders only, so on a busy morning the figure above lags what he
-              actually sold — and with nothing saying so it reads as a slow
-              day. Shown beside the revenue, never added to it. */}
-          {shops && shops.summary.waitingPaise ? (
-            <View
-              accessible
-              accessibilityLabel={`${inrFromPaise(shops.summary.waitingPaise)} more is waiting for the office to accept. It is not in the revenue above yet.`}
-              style={{ marginTop: 8, minHeight: 36, borderRadius: 18, backgroundColor: C.surface, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 }}>
-              <Glyph shapes={CLOCK} size={16} color={C.warnInk} />
-              <Text style={[{ flex: 1, fontSize: 13, lineHeight: 18, color: C.warnInk }, weight(600)]}>
-                {inrFromPaise(shops.summary.waitingPaise)} waiting for the office · not in revenue yet
-              </Text>
-            </View>
-          ) : null}
 
           <View style={grid2}>
             <Figure
@@ -515,6 +445,15 @@ export default function PerformanceScreen() {
             </View>
           ) : null}
 
+          {/* Revenue and volume have their own page. Their rupee figure sitting
+              above the shops' rupee total read as one target given twice. */}
+          <LinkRow
+            glyph={RUPEE}
+            label="Revenue and volume"
+            onPress={() => router.push(`/revenue-volume?from=performance&start=${period.from}&end=${period.to}`)}
+          />
+          {shopsLink}
+
           {shortfalls(current).length || shops?.summary.openPaise ? (
             <View style={[card, { marginTop: 10 }]}>
               <Text accessibilityRole="header" style={[{ fontSize: 15, lineHeight: 21, color: C.ink }, weight(700)]}>Still to reach</Text>
@@ -532,7 +471,7 @@ export default function PerformanceScreen() {
                     {shops.summary.counts.open === 1
                       ? 'one of your customers'
                       : `${shops.summary.counts.open} of your customers`}
-                    {' '}— the list is below.
+                    {' '}— see Shop targets.
                   </T>
                 </View>
               ) : null}
@@ -543,20 +482,8 @@ export default function PerformanceScreen() {
         </Swap>
       )}
 
-      {/* Outside the branch above on purpose: a man with no score this month
-          can still carry customer targets, and "nothing to show yet" over a
-          list of his own shops would be the screen hiding the half that is
-          there. */}
-      {months !== null && !waiting && !failed ? (
-        <CustomerTargetsCard
-          key={monthKey ?? 'range'}
-          period={monthKey}
-          monthWords={monthKey ? monthName(monthKey) : ''}
-          data={shops}
-          today={today}
-          onOpen={openShop}
-        />
-      ) : null}
+      {/* Where the figures above are not drawn, the shops are still there. */}
+      {months !== null && !waiting && !failed && !current ? shopsLink : null}
 
       {current ? (
         <View
@@ -603,6 +530,7 @@ const note = {
 } as const;
 const grid2 = { flexDirection: 'row', gap: 10, marginTop: 10 } as const;
 
+const CHEVRON: GlyphShape[] = [{ p: 'M9 6l6 6-6 6' }];
 const CAL: GlyphShape[] = [{ r: [4, 5, 16, 15, 2] }, { p: 'M4 10h16M9 3v4M15 3v4' }];
 const CAL_SMALL: GlyphShape[] = [{ r: [4, 5, 16, 15, 2] }, { p: 'M4 10h16' }];
 const SYNCED: GlyphShape[] = [{ p: 'M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z' }, { p: 'M9.5 13.5l2 2 3.5-3.5' }];
@@ -611,7 +539,6 @@ const CLOCK: GlyphShape[] = [{ c: [12, 12, 8] }, { p: 'M12 8v4l3 2' }];
 const TREND: GlyphShape[] = [{ p: 'M3 17l6-6 4 4 8-8' }];
 const RUPEE: GlyphShape[] = [{ p: 'M7 5h10M7 9h10M10 5c3 0 4 2 4 4s-2 4-5 4h-2l7 7' }];
 const DROP: GlyphShape[] = [{ p: 'M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z' }];
-const WARN: GlyphShape[] = [{ p: 'M12 4l9 16H3z' }, { p: 'M12 10v4M12 17h.01' }];
 const NEW_PERSON: GlyphShape[] = [{ c: [10, 8, 4] }, { p: 'M2 21c0-4 4-6 8-6M18 14v6M15 17h6' }];
 const CARD: GlyphShape[] = [{ r: [3, 6, 18, 13, 2] }, { p: 'M3 10h18' }];
 const PIN: GlyphShape[] = [{ p: 'M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z' }, { c: [12, 10, 2.5] }];
@@ -631,6 +558,21 @@ function shortfallGlyph(line: string): GlyphShape[] {
   if (l.includes('customer')) return PERSON;
   if (l.includes('visit') || l.includes('task')) return PIN;
   return MIX;
+}
+
+/** A white row that opens a page under this one. */
+function LinkRow({ glyph, label, onPress }: { glyph: GlyphShape[]; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [card, { marginTop: 10, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.85 : 1 }]}>
+      <Glyph shapes={glyph} size={18} color={C.muted} />
+      <Text style={[{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }, weight(700)]}>{label}</Text>
+      <Glyph shapes={CHEVRON} size={16} color={C.faint} />
+    </Pressable>
+  );
 }
 
 /** A 36 period pill: navy when it is the window on screen, white otherwise. */
@@ -888,87 +830,6 @@ function previousMonth(month: string): string {
 }
 
 /**
- * A figure with what it was against.
- *
- * Both, always. The percentage on its own hides that a target was small, and
- * the number on its own hides that it was missed. Version 3 draws each as its
- * own white card, two to a row, with the achievement as a tag.
- */
-function Figure({
-  label,
-  glyph,
-  value,
-  target,
-  base,
-  bp,
-  count,
-  bare = false,
-}: {
-  label: string;
-  glyph: GlyphShape[];
-  value: string;
-  /*
-   * The figure as a number, where it is one worth watching move. When the
-   * office's live answer replaces the synced copy, revenue and volume run to
-   * their new values rather than changing in place — so a morning's orders
-   * landing reads as the figure rising. Not from zero: the figure itself is not
-   * news on arrival, only its movement is.
-   */
-  count?: { n: number; format: (n: number) => string };
-  target: string | null;
-  /*
-   * WHAT THE FIGURE IS A SHARE OF, for the two components where it is one.
-   *
-   * Collection is old debt worked down and activity is tasks completed out of
-   * tasks set, and both were drawn as a bare number against an implied target.
-   * "₹2.4L of ₹4.86L" told him the target and never what the target was 60% of
-   * — so the one figure that explains his own number was on no screen he can
-   * open. Null where the office sent none, which an older row legitimately is.
-   */
-  base?: string | null;
-  bp: number | null;
-  /** The target is a sentence of its own ("3 formulations set"), not "of" a figure. */
-  bare?: boolean;
-}) {
-  const valueStyle = [typeScale.body, { fontSize: 24, lineHeight: 30, letterSpacing: -0.48, color: C.ink, marginTop: 6 }, weight(800), tabular];
-  const met = bp !== null && bp >= 10_000;
-  return (
-    <View style={{ flex: 1, minWidth: 0, backgroundColor: C.surface, borderRadius: 20, padding: 14 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Glyph shapes={glyph} size={14} color={C.muted} />
-        <Text numberOfLines={1} style={[{ flexShrink: 1, fontSize: 12, color: C.muted }, weight(700)]}>{label}</Text>
-      </View>
-      {count ? (
-        <CountUp value={count.n} format={count.format} style={valueStyle} />
-      ) : (
-        <Text style={valueStyle}>{value}</Text>
-      )}
-      <Text style={{ marginTop: 4, fontSize: 12, lineHeight: 17, color: target ? C.muted : C.faint }}>
-        {target ? (bare ? target : `of ${target}`) : 'no target'}
-      </Text>
-      {base ? <Text style={{ marginTop: 2, fontSize: 12, lineHeight: 17, color: C.muted }}>{base}</Text> : null}
-      {bp === null ? null : (
-        <View
-          style={{
-            marginTop: 8,
-            alignSelf: 'flex-start',
-            minHeight: 26,
-            paddingVertical: 3,
-            paddingHorizontal: 9,
-            borderRadius: 13,
-            backgroundColor: met ? C.successBg : C.warnBg,
-            justifyContent: 'center',
-          }}>
-          <Text style={[{ fontSize: 12, lineHeight: 17, color: met ? C.success : C.warnInk }, weight(800), tabular]}>
-            {(bp / 100).toFixed(0)}%
-          </Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-/**
  * The base under each of the two share components, in the phone's own words.
  *
  * `performance-labels` is the office's file, mirrored here and compared as text
@@ -979,32 +840,4 @@ function Figure({
  */
 function activityBaseLine(month: PerformanceMonth): string {
   return activitySub({ done: month.activityActual, base: month.activityAssigned });
-}
-
-function monthName(period: string): string {
-  const [y, m] = period.split('-').map(Number);
-  return new Intl.DateTimeFormat('en-GB', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  }).format(new Date(Date.UTC(y, m - 1, 15)));
-}
-
-/**
- * When the office last worked this out.
- *
- * Printed rather than hidden: these figures are a cache rebuilt hourly, and a
- * screen that implied they were live would be believed. The same courtesy the
- * credit limit and the outstanding balance already get here.
- */
-function asAt(iso: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return 'unknown';
-  return new Intl.DateTimeFormat('en-GB', {
-    hour: 'numeric',
-    minute: '2-digit',
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'Asia/Kolkata',
-  }).format(at);
 }

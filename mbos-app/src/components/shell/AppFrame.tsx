@@ -112,6 +112,7 @@ export const FROM_LABEL: Record<string, string> = {
   salary: 'Salary',
   expenses: 'Expenses',
   performance: 'Performance',
+  'shop-targets': 'Shop targets',
   catalogue: 'Catalogue',
   docs: 'Documents',
   'doc-view': 'Document',
