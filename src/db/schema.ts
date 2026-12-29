@@ -9965,6 +9965,10 @@ export const mbosTours = pgTable(
     endedAt: timestamp("ended_at", { withTimezone: true }),
     timesSetById: text("times_set_by_id").references(() => users.id),
     timesSetAt: timestamp("times_set_at", { withTimezone: true }),
+    /* Called off: by HR from HRMS, or declined by the salesman (then the two ids match). */
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledById: text("cancelled_by_id").references(() => users.id),
+    cancelReason: text("cancel_reason"),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );

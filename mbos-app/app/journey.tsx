@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Pressable } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AppFrame } from '../src/components/shell/AppFrame';
 import { HeroButton } from '../src/components/shell/Chrome';
 import { abandonLeg, openLegOf, travelModes, travelModesFor, type TravelLeg, type TravelMode } from '../src/data/travel';
@@ -116,6 +116,11 @@ export default function JourneyScreen() {
    * place.
    */
   const [tab, setTab] = React.useState<'today' | 'ahead' | 'past'>('today');
+  /* A tour notification opens this screen on the tab that lists tours. */
+  const { tour: tourParam } = useLocalSearchParams<{ tour?: string }>();
+  React.useEffect(() => {
+    if (tourParam) setTab('ahead');
+  }, [tourParam]);
   const [pastOpen, setPastOpen] = React.useState<PlanDay | null>(null);
   const [plannedOpen, setPlannedOpen] = React.useState<PlanDay | null>(null);
   const [leg, setLeg] = React.useState<TravelLeg | null>(null);
@@ -1482,7 +1487,11 @@ export default function JourneyScreen() {
               <GroupCard>
                 {tours.map((t) => {
                   const tone: BadgeTone =
-                    t.state === 'Approved' ? 'success' : t.state === 'Rejected' ? 'danger' : 'amber';
+                    t.state === 'Approved'
+                      ? 'success'
+                      : t.state === 'Rejected' || t.state === 'Cancelled' || t.state === 'Declined'
+                        ? 'danger'
+                        : 'amber';
                   /* Stored as JSON because a tour covers several towns. A row that
                      cannot be parsed shows the dates rather than breaking the list. */
                   let cities: string[] = [];

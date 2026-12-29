@@ -4397,6 +4397,18 @@ export const SETTINGS = [
   },
 
   {
+    key: "mbos.tours.pastEntryDays",
+    type: "integer",
+    category: "mbos-expenses",
+    label: "How late HR may add a past tour",
+    description:
+      "Days after a salesman came back within which HR may still add the tour he did not record. Older than this is refused.",
+    default: 15,
+    min: 1,
+    max: 90,
+  },
+
+  {
     key: "mbos.tours.awayKm",
     type: "integer",
     category: "mbos-expenses",
@@ -9878,6 +9890,7 @@ export type Config = {
   "mbos.expenses.billPhotoThresholdPaise": number;
   "mbos.expenses.backdatedDaysAllowed": number;
   "mbos.expenses.tourMealsFrom": string;
+  "mbos.tours.pastEntryDays": number;
   "mbos.tours.awayKm": number;
   "expenses.policyFallbackToConfig": boolean;
   "expenses.gpsRoadFactorBps": number;

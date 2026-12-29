@@ -3277,6 +3277,13 @@
       "when": 1797404000000,
       "tag": "0475_invoice_corrections",
       "breakpoints": true
+    },
+    {
+      "idx": 464,
+      "version": "7",
+      "when": 1797403100000,
+      "tag": "0471_tour_cancel",
+      "breakpoints": true
     }
   ]
 }
