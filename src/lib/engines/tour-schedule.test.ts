@@ -30,3 +30,9 @@ test("dates and travel amounts", () => {
   assert.equal(needsTravelAmount("own_bike"), true);
   assert.equal(needsTravelAmount("company_vehicle"), false);
 });
+
+test("a year that is still being typed gives no dates rather than throwing", () => {
+  assert.deepEqual(tourDates("0002-12-21", "2026-12-22"), []);
+  assert.deepEqual(tourDates("2026-12-21", "0202-12-22"), []);
+  assert.deepEqual(tourDates("", "2026-12-22"), []);
+});

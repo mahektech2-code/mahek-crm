@@ -268,6 +268,7 @@ async function check(actorId: string, p: TourInput, excludeTourId: string | null
   if (!p.purpose.trim()) return err("Say why.", "validation");
   if (p.to < p.from) return err("That tour ends before it starts.", "validation");
   const dates = tourDates(p.from, p.to, MAX_DAYS + 1);
+  if (!dates.length) return err("Check the dates.", "validation");
   if (dates.length > MAX_DAYS) return err(`A tour covers up to ${MAX_DAYS} days at a time.`, "validation");
   if (p.userId === actorId) return err("Somebody else has to schedule your own tour.", "not_permitted");
   const salesman = (await salesmenList()).find((s) => s.id === p.userId);

@@ -14,9 +14,14 @@ export function clashesWith(from: string, to: string, items: readonly Span[]): s
   return items.filter((i) => i.from <= to && i.to >= from).map((i) => i.label);
 }
 
-/** The dates of a tour, at most `limit` of them. */
+/* A date box reports every keystroke, so a year arrives as 0002, then 0020,
+   then 0202 before it is 2026. Those are not dates yet. */
+const WHOLE = /^20\d{2}-\d{2}-\d{2}$/;
+
+/** The dates of a tour, at most `limit` of them. None while a date is half typed. */
 export function tourDates(from: string, to: string, limit = 62): string[] {
   const out: string[] = [];
+  if (!WHOLE.test(from) || !WHOLE.test(to)) return out;
   for (let d = from; d <= to && out.length < limit; d = addDays(d as BusinessDate, 1)) out.push(d);
   return out;
 }
