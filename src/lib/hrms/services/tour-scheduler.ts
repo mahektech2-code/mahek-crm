@@ -204,7 +204,7 @@ export async function schedulerData(): Promise<SchedulerData> {
     tours,
     salesmen: salesmen.map(({ id: userId, name }) => ({ id: userId, name })),
     cities,
-    modes: modeRows.filter((m) => m.scope !== "leg").map((m) => ({ key: m.key, name: m.name })),
+    modes: modeRows.filter((m) => m.scope !== "leg").map((m) => ({ key: m.key, name: m.label })),
     today: todayIs,
     pastDays: config["mbos.tours.pastEntryDays"],
   };

@@ -25,6 +25,7 @@ import {
   scheduleTourAction,
 } from "@/lib/actions/hrms-tours";
 import { addDays, type BusinessDate } from "@/lib/business-date";
+import type { Result } from "@/lib/result";
 import { tourDates } from "@/lib/engines/tour-schedule";
 import type { Preview, SchedulerData, TourListRow, TourStatus } from "@/lib/hrms/services/tour-scheduler";
 
@@ -272,7 +273,7 @@ function TourForm({ form, data, onClose }: { form: Form; data: SchedulerData; on
 
   const save = () =>
     start(async () => {
-      const r = await toast.run(
+      const r = await toast.run<Result<unknown>>(
         past ? savePastTourAction(pastInput()) : t ? editTourAction(t.id, input()) : scheduleTourAction(input()),
       );
       if (r.ok) {

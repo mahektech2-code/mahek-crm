@@ -385,6 +385,8 @@ const files = [
   // Outstation tours: asked with nights, approved for an advance, ended early,
   // proposed from the office — and back down on the bootstrap and the delta.
   "src/lib/outstation-tours.test.ts",
+  // HR schedules, changes, cancels and back-dates a salesman's tour.
+  "src/lib/hr-tour-scheduler.test.ts",
   // Who a holiday reaches — company, state, city, named — on the right phones.
   "src/lib/holidays.test.ts",
   // Price lists: the engines are pure and the reader is pinned against the

@@ -114,6 +114,7 @@ export const WEIGHTS = {
   "src/lib/place-tree-filters.test.ts": 1,
   "src/lib/territory-requests.test.ts": 2,
   "src/lib/outstation-tours.test.ts": 2,
+  "src/lib/hr-tour-scheduler.test.ts": 2,
   "src/lib/holidays.test.ts": 3,
   "src/lib/price-lists.integration.test.ts": 8,
   "src/lib/price-sheets.integration.test.ts": 4,
