@@ -22591,13 +22591,43 @@ export const hrmsExitDisputes = pgTable(
 );
 export type HrmsExitDispute = typeof hrmsExitDisputes.$inferSelect;
 
-/**
- * A DIWALI BONUS CYCLE (HRMS PRD §9): the company's discretionary annual
- * scheme for one festival year. HR builds the list and management selects who
- * is in it; the Owner approves it and accounts pays it, three different
- * people. Statutory bonus is NOT here — the PRD keeps its ledger lines
- * separate and it is not built — so an award is `kind = 'diwali'`.
- */
+/** A BONUS: one amount for one person. HR adds it, the Owner approves, accounts pays (`lib/hrms/screens/bonus.ts`). */
+export const hrmsBonuses = pgTable(
+  "hrms_bonuses",
+  {
+    id: text("id").primaryKey(),
+    /** `BON-0001`. */
+    bonusNo: text("bonus_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    bonusOn: date("bonus_on").notNull(),
+    reason: text("reason").notNull(),
+    /** waiting · approved · paid · rejected · cancelled. */
+    status: text("status").notNull().default("waiting"),
+    addedById: text("added_by_id").notNull(),
+    addedByName: text("added_by_name").notNull(),
+    approvedById: text("approved_by_id"),
+    approvedByName: text("approved_by_name"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    rejectReason: text("reject_reason"),
+    paidById: text("paid_by_id"),
+    paidByName: text("paid_by_name"),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_bonuses_no_key").on(t.bonusNo),
+    check("hrms_bonuses_status", sql`${t.status} in ('waiting','approved','paid','rejected','cancelled')`),
+    check("hrms_bonuses_amount", sql`${t.amountPaise} > 0`),
+  ],
+);
+export type HrmsBonus = typeof hrmsBonuses.$inferSelect;
+
+/** RETIRED: the Diwali bonus cycles. No screen reads or writes them; kept for what they recorded. */
 export const hrmsBonusCycles = pgTable(
   "hrms_bonus_cycles",
   {

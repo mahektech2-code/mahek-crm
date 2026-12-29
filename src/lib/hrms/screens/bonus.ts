@@ -1,214 +1,175 @@
 import "server-only";
-import { desc, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { employees, hrmsBonusAwards, type HrmsBonusAward, type HrmsBonusCycle } from "@/db/schema";
+import { hrmsBonuses, type HrmsBonus } from "@/db/schema";
 import { inr, type ActionSpec, type FormSpec, type ListRow, type RowField } from "@/lib/erp/ui";
 import { has, type HrmsContext } from "../access";
-import { text, today, type HrmsScreenModule, type Values } from "../server";
-import { cycleStepRefusal, type CycleStatus, type CycleStep } from "../engines/bonus";
-import { approveCycle, buildCycle, cycleTotal, cyclesNewestFirst, overrideFactor, payCycle, recalculateCycle, selectAwards, sendBackCycle, submitCycle } from "../services/bonus";
+import { err, fieldErr, hrmsAudit, hrmsId, inTx, nextSeries, ok, okVoid, paise, text, today, type HrmsScreenModule, type Values } from "../server";
+import { BONUS_WORD, bonusStepRefusal, type BonusStatus, type BonusStep } from "../engines/bonus";
+import { allPeople, byId, isActive } from "../services/people";
 import { fdShort } from "../time";
 
 /* ---------------------------------------------------------------------------
- * THE DIWALI BONUS (HRMS PRD §9), as HR sees it: the cycles — build one, send
- * it for approval, approve, pay — and the awards inside, where management
- * selects who is in and HR may set an attendance factor with a reason. The
- * acts and their rules are `services/bonus.ts`; these screens only draw them.
+ * BONUS: HR adds one for a person, the Owner approves or rejects it, accounts
+ * pays it. Who may take which step is `engines/bonus.ts`.
  * ------------------------------------------------------------------------- */
 
 const money = (p: number) => inr(p) || "₹0";
-const WORD: Record<CycleStatus, string> = { draft: "Draft", awaiting_owner: "With the Owner", approved: "Approved, to pay", paid: "Paid" };
-const HR = "The bonus list is HR’s: it needs the HR power";
+const toPaise = (s: string | undefined) => paise(String(s ?? "").replace(/[₹,\s]/g, ""));
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function cycleForm(): FormSpec {
-  const year = Number(today().slice(0, 4));
+const NEEDS: Record<BonusStep | "add", string> = {
+  add: "Adding a bonus is HR’s: it needs the HR power",
+  cancel: "Adding a bonus is HR’s: it needs the HR power",
+  approve: "The Owner approves a bonus: it needs the “Approve payroll” power",
+  reject: "The Owner decides a bonus: it needs the “Approve payroll” power",
+  pay: "Accounts pays a bonus: it needs the “Pay salaries” power",
+};
+const holds = (ctx: HrmsContext, step: BonusStep | "add") => has(ctx, step === "pay" ? "pay" : step === "approve" || step === "reject" ? "payApprove" : "hr");
+
+async function newForm(): Promise<FormSpec> {
+  const people = (await allPeople()).filter(isActive);
   return {
-    screen: "bonusCycles",
+    screen: "bonus",
     id: "new",
-    title: "Open a Diwali bonus",
-    sub: "Lists everyone the scheme can include on Diwali’s date: not sales staff, not leavers, at least a month’s service. Management then selects who gets it.",
-    submit: "Build the list",
+    title: "Add a bonus",
+    sub: "It goes to the Owner for approval, then to accounts to pay.",
+    submit: "Send for approval",
     header: [
-      { k: "year", l: "Festival year", t: "text", req: true },
-      { k: "diwali", l: "Diwali’s date", t: "date", req: true, hint: "Service and attendance are counted up to this day." },
+      { k: "employee", l: "Employee", t: "select", req: true, opts: people.map((p) => p.id), optLabels: Object.fromEntries(people.map((p) => [p.id, `${p.name} · ${p.code}`])) },
+      { k: "amount", l: "Amount (₹)", t: "num", req: true, min: 0 },
+      { k: "bonusOn", l: "Date", t: "date", req: true },
+      { k: "reason", l: "What it is for", t: "area", req: true },
     ],
-    init: { year: String(year), diwali: "" },
+    init: { bonusOn: today() },
   };
 }
 
-function cycleActions(ctx: HrmsContext, c: HrmsBonusCycle, selected: number): ActionSpec[] {
-  const people = { status: c.status as CycleStatus, preparedById: c.preparedById, approvedById: c.approvedById };
-  const holds = (step: CycleStep): string | null => {
-    const power = step === "build" || step === "select" || step === "submit" ? has(ctx, "hr") : step === "approve" || step === "sendBack" ? has(ctx, "payApprove") : has(ctx, "pay");
-    if (!power) return step === "approve" || step === "sendBack" ? "The Owner approves: it needs the “Approve payroll” power" : step === "pay" ? "Accounts pays: it needs the “Pay salaries” power" : HR;
-    return cycleStepRefusal(people, step, ctx.user.id);
-  };
-  const mk = (step: CycleStep, a: ActionSpec): ActionSpec => ({ ...a, why: holds(step) ?? undefined });
-  const s = c.status as CycleStatus;
-  const out: ActionSpec[] = [];
-  if (s === "draft") {
-    out.push(mk("submit", { id: "submit", l: "Send for approval", primary: true, confirm: selected ? `Send ${selected} people for approval? The list is fixed once it is with the Owner.` : "Nobody is selected yet" }));
-    out.push(mk("select", { id: "recalculate", l: "Recalculate", confirm: "Work the list out again from today’s attendance? Your selections and overrides stay." }));
-  }
-  if (s === "awaiting_owner") {
-    out.push(mk("approve", { id: "approve", l: "Approve", primary: true, confirm: `Approve ${c.cycleNo}? Accounts then pays it.` }));
-    out.push(mk("sendBack", { id: "sendBack", l: "Send back", prompt: { title: "Send back to HR", submit: "Send back", fields: [{ k: "note", l: "What to change", t: "area", req: true }] } }));
-  }
-  if (s === "approved")
-    out.push(mk("pay", { id: "pay", l: "Mark paid", primary: true, prompt: { title: "Pay the bonus", sub: "One payment reference and date for the whole cycle.", submit: "Mark paid", fields: [{ k: "utr", l: "UTR / reference", t: "text", req: true }, { k: "paidOn", l: "Paid on", t: "date", req: true }], init: { paidOn: today() } } }));
-  return out;
+/** One audit code per step, spelled out: the audit log's wording test reads them. */
+const AUDIT: Record<BonusStep, string> = { approve: "hrms.bonus.approve", reject: "hrms.bonus.reject", cancel: "hrms.bonus.cancel", pay: "hrms.bonus.pay" };
+
+async function move(ctx: HrmsContext, id: string, step: BonusStep, to: BonusStatus, set: Partial<typeof hrmsBonuses.$inferInsert>, note: string, message: string) {
+  const [b] = await db.select().from(hrmsBonuses).where(eq(hrmsBonuses.id, id));
+  if (!b) return err("That bonus no longer exists.", "not_found");
+  if (!holds(ctx, step)) return err(NEEDS[step], "not_permitted");
+  const why = bonusStepRefusal({ status: b.status as BonusStatus, addedById: b.addedById, approvedById: b.approvedById }, step, ctx.user.id);
+  if (why) return err(why, "not_permitted");
+  /* Only from the status just read, so two people cannot both move it. */
+  const done = await db
+    .update(hrmsBonuses)
+    .set({ ...set, status: to, updatedAt: new Date() })
+    .where(and(eq(hrmsBonuses.id, id), eq(hrmsBonuses.status, b.status)))
+    .returning({ id: hrmsBonuses.id });
+  if (!done.length) return err("Someone else changed this at the same time. Reload and try again.");
+  await hrmsAudit(ctx, AUDIT[step], "hrms_bonuses", id, { status: b.status }, { status: to, note: note || null });
+  return okVoid(`${b.bonusNo} ${message}`);
 }
 
-export const bonusCycles: HrmsScreenModule = {
-  key: "bonusCycles",
+function actionsFor(ctx: HrmsContext, b: HrmsBonus): ActionSpec[] {
+  const people = { status: b.status as BonusStatus, addedById: b.addedById, approvedById: b.approvedById };
+  const why = (step: BonusStep) => (!holds(ctx, step) ? NEEDS[step] : (bonusStepRefusal(people, step, ctx.user.id) ?? undefined));
+  if (b.status === "waiting")
+    return [
+      { id: "approve", l: "Approve", primary: true, why: why("approve"), confirm: `Approve ${money(b.amountPaise)}? Accounts then pays it.` },
+      { id: "reject", l: "Reject", why: why("reject"), prompt: { title: "Reject the bonus", submit: "Reject", fields: [{ k: "reason", l: "Why", t: "area", req: true }] } },
+      { id: "cancel", l: "Cancel", why: why("cancel"), confirm: "Cancel this bonus? It stays on the list, marked Cancelled." },
+    ];
+  if (b.status === "approved")
+    return [
+      {
+        id: "pay",
+        l: "Mark paid",
+        primary: true,
+        why: why("pay"),
+        prompt: { title: "Pay the bonus", sub: money(b.amountPaise), submit: "Mark paid", fields: [{ k: "utr", l: "UTR / reference", t: "text", req: true }, { k: "paidOn", l: "Paid on", t: "date", req: true }], init: { paidOn: today() } },
+      },
+    ];
+  return [];
+}
+
+export const bonus: HrmsScreenModule = {
+  key: "bonus",
   async load(ctx) {
-    const cycles = await cyclesNewestFirst();
-    const awards = cycles.length ? await db.select().from(hrmsBonusAwards).where(inArray(hrmsBonusAwards.cycleId, cycles.map((c) => c.id))) : [];
-    const rows: ListRow[] = cycles.map((c) => {
-      const mine = awards.filter((a) => a.cycleId === c.id);
-      const chosen = mine.filter((a) => a.selected);
-      const total = cycleTotal(mine);
+    const [all, people] = await Promise.all([db.select().from(hrmsBonuses).orderBy(desc(hrmsBonuses.createdAt)), allPeople()]);
+    const who = byId(people);
+    const rows: ListRow[] = all.map((b) => {
+      const name = who.get(b.employeeId)?.name ?? "";
+      const status = BONUS_WORD[b.status as BonusStatus];
       const fields: RowField[] = [
-        { l: "Diwali", v: fdShort(c.diwaliDate) },
-        { l: "On the list", v: String(mine.length) },
-        { l: "Selected", v: String(chosen.length) },
-        { l: "Total to pay", v: money(total) },
-        { l: "Prepared by", v: c.preparedByName },
-        { l: "Approved by", v: c.approvedByName ?? "" },
-        { l: "Paid", v: c.paidOn ? `${fdShort(c.paidOn)} · ${c.paidByName ?? ""} · UTR ${c.utr ?? ""}` : "" },
-        { l: "History", v: c.history.map((h) => `${h.by}: ${h.act}${h.note ? ` — ${h.note}` : ""}`).join("\n"), der: true },
+        { l: "Employee", v: name },
+        { l: "Amount", v: money(b.amountPaise) },
+        { l: "Date", v: fdShort(b.bonusOn) },
+        { l: "What it is for", v: b.reason },
+        { l: "Added by", v: b.addedByName },
+        { l: "Approved by", v: b.approvedByName ?? "" },
+        { l: "Rejected", v: b.rejectReason ?? "" },
+        { l: "Paid", v: b.paidOn ? `${fdShort(b.paidOn)} · ${b.paidByName ?? ""} · UTR ${b.utr ?? ""}` : "" },
       ].filter((f) => f.v !== "");
-      return { id: c.id, v: { no: c.cycleNo, year: c.year, diwali: c.diwaliDate, selected: chosen.length, total, status: WORD[c.status as CycleStatus] }, flags: [], title: `${c.cycleNo} · Diwali ${c.year}`, header: `${WORD[c.status as CycleStatus]} · ${chosen.length} selected · ${money(total)}`, fields, actions: cycleActions(ctx, c, chosen.length) };
+      return { id: b.id, v: { no: b.bonusNo, name, on: b.bonusOn, amount: b.amountPaise, reason: b.reason, status }, flags: [], title: `${b.bonusNo} · ${name}`, header: `${status} · ${money(b.amountPaise)}`, fields, actions: actionsFor(ctx, b) };
     });
     return {
       spec: {
-        screen: "bonusCycles",
+        screen: "bonus",
         cols: [
-          { k: "no", l: "Cycle", t: "b" },
-          { k: "year", l: "Year", t: "t" },
-          { k: "diwali", l: "Diwali", t: "d" },
-          { k: "selected", l: "Selected", t: "n" },
-          { k: "total", l: "Total", t: "m" },
+          { k: "no", l: "No.", t: "b" },
+          { k: "name", l: "Employee", t: "b" },
+          { k: "on", l: "Date", t: "d" },
+          { k: "amount", l: "Amount", t: "m" },
+          { k: "reason", l: "For", t: "t" },
           { k: "status", l: "Status", t: "s" },
           { k: "f", l: "", t: "f" },
         ],
         hidden: [],
-        sortDefault: ["year", -1],
-        newForm: has(ctx, "hr") ? cycleForm() : undefined,
-        newLabel: "Open a Diwali bonus",
-        noDataLine: "No Diwali bonus has been opened. This is the company’s discretionary scheme — statutory bonus is separate and not part of it.",
+        sortDefault: ["on", -1],
+        newForm: has(ctx, "hr") ? await newForm() : undefined,
+        newLabel: "Add a bonus",
+        noDataLine: "No bonus has been added.",
       },
       rows,
     };
   },
   forms: {
     async new(ctx, h: Values) {
-      return buildCycle(ctx, { year: Number(text(h.year)), diwali: text(h.diwali) ?? "" });
+      if (!holds(ctx, "add")) return err(NEEDS.add, "not_permitted");
+      const employeeId = text(h.employee) ?? "";
+      const amount = toPaise(h.amount);
+      const bonusOn = text(h.bonusOn) ?? "";
+      const reason = text(h.reason) ?? "";
+      const person = (await allPeople()).find((p) => p.id === employeeId);
+      if (!person || !isActive(person)) return fieldErr("employee", "Pick an employee who is working now");
+      if (!amount || amount <= 0) return fieldErr("amount", "Enter the amount");
+      if (!DATE.test(bonusOn)) return fieldErr("bonusOn", "Enter the date");
+      if (!reason) return fieldErr("reason", "Say what it is for");
+      const id = hrmsId("hbon");
+      const box = { no: "" };
+      const res = await inTx(async (tx) => {
+        box.no = `BON-${String(await nextSeries(tx, "bonus")).padStart(4, "0")}`;
+        await tx.insert(hrmsBonuses).values({ id, bonusNo: box.no, employeeId, amountPaise: amount, bonusOn, reason, addedById: ctx.user.id, addedByName: ctx.user.name });
+        return ok({ id });
+      });
+      if (!res.ok) return res;
+      await hrmsAudit(ctx, "hrms.bonus.add", "hrms_bonuses", id, null, { employeeId, amount, bonusOn, reason });
+      return okVoid(`${box.no} sent for approval`);
     },
   },
   actions: {
-    async submit(ctx, id) {
-      return submitCycle(ctx, id);
-    },
-    async recalculate(ctx, id) {
-      return recalculateCycle(ctx, id);
-    },
     async approve(ctx, id) {
-      return approveCycle(ctx, id);
+      return move(ctx, id, "approve", "approved", { approvedById: ctx.user.id, approvedByName: ctx.user.name, approvedAt: new Date() }, "", "approved");
     },
-    async sendBack(ctx, id, v: Values) {
-      return sendBackCycle(ctx, id, text(v.note) ?? "");
+    async reject(ctx, id, v: Values) {
+      const reason = text(v.reason) ?? "";
+      if (!reason) return fieldErr("reason", "Say why");
+      return move(ctx, id, "reject", "rejected", { rejectReason: reason }, reason, "rejected");
+    },
+    async cancel(ctx, id) {
+      return move(ctx, id, "cancel", "cancelled", {}, "", "cancelled");
     },
     async pay(ctx, id, v: Values) {
-      return payCycle(ctx, id, { utr: text(v.utr) ?? "", paidOn: text(v.paidOn) ?? "" });
-    },
-  },
-};
-
-/* ---------------------------------------------------------------- awards */
-
-function awardActions(ctx: HrmsContext, c: HrmsBonusCycle, a: HrmsBonusAward): ActionSpec[] {
-  if (c.status !== "draft") return [];
-  const why = has(ctx, "hr") ? undefined : HR;
-  return [
-    { id: a.selected ? "unselect" : "select", l: a.selected ? "Take off the list" : "Select", primary: !a.selected, why },
-    {
-      id: "override",
-      l: "Set the attendance factor",
-      why,
-      prompt: {
-        title: "Attendance factor",
-        sub: `Attendance gave ${a.factorPct}%. Set another only with a reason; blank puts it back.`,
-        submit: "Save",
-        fields: [{ k: "pct", l: "Factor (%)", t: "text" }, { k: "reason", l: "Why", t: "area" }],
-        init: { pct: a.factorOverridePct != null ? String(a.factorOverridePct) : "", reason: a.overrideReason ?? "" },
-      },
-    },
-  ];
-}
-
-export const bonusAwards: HrmsScreenModule = {
-  key: "bonusAwards",
-  async load(ctx) {
-    const cycles = await cyclesNewestFirst();
-    const byCycle = new Map(cycles.map((c) => [c.id, c]));
-    const awards = cycles.length ? await db.select().from(hrmsBonusAwards).where(inArray(hrmsBonusAwards.cycleId, cycles.map((c) => c.id))).orderBy(desc(hrmsBonusAwards.createdAt)) : [];
-    const people = awards.length ? await db.select({ id: employees.id, name: employees.name, office: employees.officeName, code: employees.employeeCode }).from(employees).where(inArray(employees.id, awards.map((a) => a.employeeId))) : [];
-    const who = new Map(people.map((p) => [p.id, p]));
-    const rows: ListRow[] = awards.map((a) => {
-      const c = byCycle.get(a.cycleId)!;
-      const p = who.get(a.employeeId);
-      const factor = a.factorOverridePct ?? a.factorPct;
-      const fields: RowField[] = [
-        { l: "Cycle", v: `${c.cycleNo} · Diwali ${c.year}` },
-        { l: "One month’s gross", v: money(a.salaryPaise) },
-        { l: "Service", v: `${a.serviceMonths} months → ${a.sharePct}% of a year` },
-        { l: "Attendance factor", v: a.factorOverridePct != null ? `${a.factorOverridePct}% (set by HR; attendance gave ${a.factorPct}%)` : `${a.factorPct}%` },
-        { l: "Why it was set", v: a.overrideReason ?? "" },
-        { l: "Bonus", v: `${money(a.amountPaise)} = ${money(a.salaryPaise)} × ${a.sharePct}% × ${factor}%`, der: true },
-        { l: "Selected", v: a.selected ? "Yes" : "No" },
-      ].filter((f) => f.v !== "");
-      return { id: a.id, v: { name: p?.name ?? "", office: p?.office ?? "", cycle: c.cycleNo, months: a.serviceMonths, factor, amount: a.amountPaise, selected: a.selected ? "Yes" : "No", status: WORD[c.status as CycleStatus] }, flags: a.selected ? [] : ["notSelected"], title: `${p?.name ?? ""} · ${c.cycleNo}`, header: `${a.selected ? "Selected" : "Not selected"} · ${money(a.amountPaise)}`, fields, actions: awardActions(ctx, c, a) };
-    });
-    return {
-      spec: {
-        screen: "bonusAwards",
-        cols: [
-          { k: "name", l: "Employee", t: "b" },
-          { k: "office", l: "Office", t: "t" },
-          { k: "cycle", l: "Cycle", t: "t" },
-          { k: "months", l: "Months", t: "n" },
-          { k: "factor", l: "Attendance %", t: "n" },
-          { k: "amount", l: "Bonus", t: "m" },
-          { k: "selected", l: "Selected", t: "t" },
-          { k: "status", l: "Status", t: "s" },
-          { k: "f", l: "", t: "f" },
-        ],
-        hidden: [],
-        chips: "cycle",
-        sortDefault: ["name", 1],
-        noDataLine: "Open a Diwali bonus on Cycles first; everyone the scheme can include appears here for management to select.",
-      },
-      rows,
-    };
-  },
-  actions: {
-    async select(ctx, id) {
-      return selectAwards(ctx, [id], true);
-    },
-    async unselect(ctx, id) {
-      return selectAwards(ctx, [id], false);
-    },
-    async override(ctx, id, v: Values) {
-      return overrideFactor(ctx, id, { pct: v.pct ?? "", reason: v.reason ?? "" });
-    },
-  },
-  bulk: {
-    async select(ctx, ids) {
-      return selectAwards(ctx, ids, true);
-    },
-    async unselect(ctx, ids) {
-      return selectAwards(ctx, ids, false);
+      const utr = text(v.utr) ?? "";
+      const paidOn = text(v.paidOn) ?? "";
+      if (!utr) return fieldErr("utr", "Enter the payment UTR number");
+      if (!DATE.test(paidOn) || paidOn > today()) return fieldErr("paidOn", "Enter a payment date that is not in the future");
+      return move(ctx, id, "pay", "paid", { paidById: ctx.user.id, paidByName: ctx.user.name, paidOn, utr }, `UTR ${utr}`, "paid");
     },
   },
 };

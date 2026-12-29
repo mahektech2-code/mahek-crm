@@ -13,7 +13,7 @@ import { payrollRuns } from "./payroll-runs";
 import { statutory } from "./statutory";
 import { salaryStructure } from "./salary-structure";
 import { exitQuestions, resignations } from "./resignations";
-import { bonusAwards, bonusCycles } from "./bonus";
+import { bonus } from "./bonus";
 import { salesImports } from "./sales-import";
 import { scorecardAppeals, scorecards } from "./scorecard";
 
@@ -37,8 +37,7 @@ const ALL: HrmsScreenModule[] = [
   salaryStructure,
   resignations,
   exitQuestions,
-  bonusCycles,
-  bonusAwards,
+  bonus,
   salesImports,
   scorecards,
   scorecardAppeals,
