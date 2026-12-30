@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Drawer, DrawerHeader } from "@/components/ui/overlays";
 import { Button, Checkbox, Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
@@ -208,7 +209,7 @@ export function AddCreditNote({ start, onClose }: { start: CnStart; onClose: () 
                     </Button>
                   ) : null}
                 </div>
-                <dl className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-4 gap-y-2 text-sm">
+                <CardGrid min={180} gap="gap-x-4 gap-y-2" className="mt-2 text-sm">
                   {[
                     ["Salesman", customer.salesman],
                     ["Back office manager", customer.backOffice],
@@ -217,12 +218,12 @@ export function AddCreditNote({ start, onClose }: { start: CnStart; onClose: () 
                     ["Phone", customer.phone],
                     ["Outstanding", money(customer.outstanding)],
                   ].map(([label, value]) => (
-                    <div key={label}>
+                    <dl key={label}>
                       <dt className="text-[11px] tracking-[0.04em] text-muted uppercase">{label}</dt>
                       <dd className="text-ink">{value || "—"}</dd>
-                    </div>
+                    </dl>
                   ))}
-                </dl>
+                </CardGrid>
                 {customer.waiting > 0 ? (
                   <p className="mt-2 text-[13px] text-warn-ink">{customer.waiting} credit note already waiting for this customer. Check it is not the same one.</p>
                 ) : null}
