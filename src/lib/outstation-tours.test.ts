@@ -22,7 +22,7 @@ import { db } from "@/db";
 import { appAccess, appSettings, expensePolicyAssignments, expensePolicySets, mbosAttendanceDays, mbosDevices, mbosTours, notifications, users } from "@/db/schema";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { setTestUser } from "@/lib/auth";
-import { decideApproval, proposeTour } from "@/lib/actions/sales";
+import { decideApproval, proposeTour, setTourTripTimes } from "@/lib/actions/sales";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
 import { buildBootstrap, buildPull, type MbosPrincipal } from "@/lib/services/mbos-service";
 import { approvedTourDays, isOnApprovedTour } from "@/lib/services/tour-service";
@@ -375,4 +375,33 @@ test("meals are paid from the start and end of the tour, not from punches", asyn
   await send({ endedAt: at(d3, "22:00"), endedOn: d3 });
   const [row] = await db.select().from(mbosTours).where(eq(mbosTours.id, tourId));
   assert.equal(row.endedAt?.getTime(), at(d3, "05:00"));
+});
+
+/* He asked from one day and left the next: the tour starts when he did. */
+test("the tour's start date follows the departure the office records", async () => {
+  const tourId = id("mbos_tour");
+  const approvalId = id("mbos_approval");
+  await askForTour(tourId, approvalId);
+  const decided = await decideApproval({ approvalId, decision: "approved", approvedAmountPaise: 0, note: "ok" });
+  assert.ok(decided.ok, JSON.stringify(decided));
+
+  const read = async () => (await db.select().from(mbosTours).where(eq(mbosTours.id, tourId)))[0]!;
+  /* A time that has not happened is refused, so move the tour into the past. */
+  const past = (n: number) => calendarDate(new Date(Date.now() - n * 86_400_000));
+  const [first, second] = [past(3), past(2)];
+  await db.update(mbosTours).set({ startDate: first, endDate: past(1) }).where(eq(mbosTours.id, tourId));
+  setTestUser(manager);
+  const set = async (startedAt: string) => {
+    const r = await setTourTripTimes({ tourId, startedAt, endedAt: "" });
+    assert.ok(r.ok, JSON.stringify(r));
+    return read();
+  };
+
+  let row = await set(`${second}T07:00`);
+  assert.deepEqual([row.startDate, row.askedStartDate], [second, first]);
+  row = await set(`${first}T18:00`);
+  assert.deepEqual([row.startDate, row.askedStartDate], [first, null], "a wrong entry can be put right");
+  await set(`${second}T07:00`);
+  row = await set("");
+  assert.deepEqual([row.startDate, row.askedStartDate], [first, null], "clearing puts the asked date back");
 });
