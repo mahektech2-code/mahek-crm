@@ -105,6 +105,11 @@ themselves. The `prune` job keeps `latest`, the tag production is on and the
 one before it, and it runs LAST — after the deploy it is housekeeping for,
 never before the build.
 
+**Builds start warm.** Each deploy's `sourcemaps` job saves Next's compile cache
+to GitHub's cache as `next-cache-<sha>`, and the next deploy and every PR's
+`stack` job restore the newest one. To force a cold build, delete the
+`next-cache-*` entries under Actions › Caches.
+
 **It starts a garbage collection only when the next pushes might not fit.** A
 pending collection refuses pushes for up to a quarter of an hour, so starting
 one after every deploy made any merge inside that window wait for it — 7m55s
