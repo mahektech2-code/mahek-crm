@@ -392,16 +392,19 @@ async function markForm(ctx: HrmsContext, people: Person[], t: string): Promise<
     screen: "attendance",
     id: "mark",
     title: "Mark attendance for staff",
-    sub: "Field and other staff of your office who are not yet marked on the chosen date. A department head cannot be marked by someone else.",
+    sub: wide
+      ? "Every active employee who is not yet marked on the chosen date."
+      : "Field and other staff of your office who are not yet marked on the chosen date. A department head cannot be marked by someone else.",
     submit: "Mark attendance",
     init: { date: t, in: "09:30" },
     header: [
-      { k: "emp", l: "Employee", t: "select", req: true, optsBy: { by: "date", map: byDate }, hint: `Only active field and other staff of your office, not yet marked for this date. Dates go back ${MARK_BACK_DAYS} days.` },
+      { k: "emp", l: "Employee", t: "select", req: true, optsBy: { by: "date", map: byDate }, hint: `${wide ? "Active employees of every office" : "Only active field and other staff of your office"}, not yet marked for this date. Dates go back ${MARK_BACK_DAYS} days.` },
       { k: "date", l: "Date", t: "date", req: true },
       { k: "in", l: "Check-in time", t: "time", req: true },
       { k: "out", l: "Check-out time", t: "time" },
       { k: "stoppage", l: "Unplanned stoppage (min)", t: "num", min: 0 },
-      { k: "office", l: "Office", t: "text", readOnly: true, def: ctx.employee?.office ?? "" },
+      /* HR's list spans offices, and the day is saved under the employee's own. */
+      ...(wide ? [] : [{ k: "office", l: "Office", t: "text" as const, readOnly: true, def: ctx.employee?.office ?? "" }]),
       { k: "photo", l: "Photo", t: "photo" },
     ],
   };

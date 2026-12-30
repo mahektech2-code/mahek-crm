@@ -222,7 +222,7 @@ section states what each module must let people do.
   check-in time, check out on someone's behalf, edit, delete, import and export.
 - **Mark attendance for staff** (heads, admin, HR): pick an active Sales /
   Other employee of your office not yet marked today (admin / HR: any active
-  employee), excluding heads.
+  employee of any office, heads included).
 - **Check out by officer** with a time prompt.
 - **Pending check-outs** across staff (Ux permission).
 - **Absentees**: pick a date; list active employees with no attendance that

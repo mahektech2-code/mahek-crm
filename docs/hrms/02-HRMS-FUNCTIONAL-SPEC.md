@@ -446,6 +446,10 @@ When marking attendance for staff (source Valid_If on EMP ID for view
 - **minus** every employee whose Position ends in "Head",
 - **minus** employees who already have attendance on that date.
 
+**MahekOne differs for HR and admin** (decided 2026-12-30): they are offered
+every active employee not yet marked on that date, from every office, heads
+included, because HR keeps attendance for the whole company.
+
 Outside that form, the list is all active employees (admin editing). Error
 "invalid Name".
 
