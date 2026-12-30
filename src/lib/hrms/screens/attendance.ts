@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, gte, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceGrace, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests, type HrmsAttendanceGrace } from "@/db/schema";
 import { confirmImpact } from "@/lib/impact/registry";
@@ -369,19 +369,34 @@ export function attendanceRow(
   };
 }
 
-function markForm(ctx: HrmsContext, people: Person[], marked: Set<string>, t: string): FormSpec | undefined {
+/** How far back the mark form can offer names: about two payroll months. */
+const MARK_BACK_DAYS = 62;
+
+/**
+ * The Employee list follows the Date: each day offers who has no record on
+ * THAT day. Built once for today, it hid anybody present today from every
+ * earlier day they were absent.
+ */
+async function markForm(ctx: HrmsContext, people: Person[], t: string): Promise<FormSpec | undefined> {
   if (!has(ctx, "markStaff")) return undefined;
   const wide = has(ctx, "hr") || ctx.administrator;
-  const staff = markableStaff(ctx, people, wide).filter((p) => !marked.has(`${p.id}|${t}`));
+  const staff = markableStaff(ctx, people, wide);
+  const from = addDaysISO(t, -MARK_BACK_DAYS);
+  const rows = await db
+    .select({ employeeId: hrmsAttendance.employeeId, date: hrmsAttendance.date })
+    .from(hrmsAttendance)
+    .where(and(gte(hrmsAttendance.date, from), lte(hrmsAttendance.date, t)));
+  const marked = new Set(rows.map((r) => `${r.employeeId}|${r.date}`));
+  const byDate = Object.fromEntries(datesBetween(from, t).map((d) => [d, staff.filter((p) => !marked.has(`${p.id}|${d}`)).map(personOption)]));
   return {
     screen: "attendance",
     id: "mark",
     title: "Mark attendance for staff",
-    sub: "Field and other staff of your office who are not yet marked today. A department head cannot be marked by someone else.",
+    sub: "Field and other staff of your office who are not yet marked on the chosen date. A department head cannot be marked by someone else.",
     submit: "Mark attendance",
     init: { date: t, in: "09:30" },
     header: [
-      { k: "emp", l: "Employee", t: "select", req: true, opts: staff.map((p) => `${p.name} · ${p.code}`), hint: "Only active field and other staff of your office, not yet marked for this date." },
+      { k: "emp", l: "Employee", t: "select", req: true, optsBy: { by: "date", map: byDate }, hint: `Only active field and other staff of your office, not yet marked for this date. Dates go back ${MARK_BACK_DAYS} days.` },
       { k: "date", l: "Date", t: "date", req: true },
       { k: "in", l: "Check-in time", t: "time", req: true },
       { k: "out", l: "Check-out time", t: "time" },
@@ -453,14 +468,13 @@ const attendance: HrmsScreenModule = {
     const one = q.emp && (!visible || visible.has(q.emp)) ? people.find((p) => p.id === q.emp) : undefined;
     const ids = one ? new Set([one.id]) : visible;
     const from = q.from ?? addDaysISO(t, -cfg.defaultWindowDays);
-    const [rows, todays, corr, rules, graces] = await Promise.all([
+    const [rows, newForm, corr, rules, graces] = await Promise.all([
       attendanceRows({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
-      attendanceRows({ from: t, to: t }),
+      markForm(ctx, people, t),
       correctionsFor(ids ? [...ids] : null, from, q.to ?? t),
       graceRules(),
       graceHistory({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
     ]);
-    const marked = new Set(todays.map((r) => `${r.employeeId}|${r.date}`));
     const pb = byId(people);
     const myPending = ctx.employee ? rows.filter((r) => r.employeeId === ctx.employee!.id && !r.checkOut && r.date < t).length : 0;
     const extras: HrmsExtras = {
@@ -481,7 +495,7 @@ const attendance: HrmsScreenModule = {
         chips: "dayTab",
         sortDefault: ["date", -1],
         godownKey: "office",
-        newForm: markForm(ctx, people, marked, t),
+        newForm,
         newLabel: "Mark attendance for staff",
         tools: importTools(ctx),
         ...(has(ctx, "editAtt")
