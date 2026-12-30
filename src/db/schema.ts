@@ -3904,6 +3904,60 @@ export type OrderLine = {
   netAmount?: number;
 };
 
+/* ------------------------------------------------- credit notes raised (Add CN)
+ * The complaint is the credit note's record and its `cn_status` the state:
+ * under_review (waiting for approval) -> approved (waiting for Tally) ->
+ * issued, or rejected, or cancelled. These hold what a complaint cannot: the
+ * reason, the bill-and-SKU split, who raised and decided, and the Tally send.
+ * ------------------------------------------------------------------------- */
+
+export const creditNotes = pgTable("credit_notes", {
+  complaintId: text("complaint_id")
+    .primaryKey()
+    .references((): AnyPgColumn => complaints.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+  remarks: text("remarks"),
+  keepExcess: boolean("keep_excess").notNull().default(false),
+  /** Raised against a telecaller's request, rather than directly by accounts. */
+  fromRequest: boolean("from_request").notNull().default(false),
+  raisedById: text("raised_by_id").notNull().references((): AnyPgColumn => users.id),
+  raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedById: text("decided_by_id").references((): AnyPgColumn => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  rejectReason: text("reject_reason"),
+  /** null (never sent), sending, unknown, created, failed. */
+  tallyStatus: text("tally_status"),
+  tallyCompany: text("tally_company"),
+  tallyNumber: text("tally_number"),
+  tallyDate: date("tally_date"),
+  tallyRequest: text("tally_request"),
+  tallyResponse: text("tally_response"),
+  tallyError: text("tally_error"),
+  tallySentAt: timestamp("tally_sent_at", { withTimezone: true }),
+});
+
+export const creditNoteLines = pgTable(
+  "credit_note_lines",
+  {
+    id: text("id").primaryKey(),
+    complaintId: text("complaint_id")
+      .notNull()
+      .references((): AnyPgColumn => creditNotes.complaintId, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    billId: text("bill_id").notNull().references((): AnyPgColumn => bills.id),
+    /** The SKU as the order line names it; null where the bill carries no lines. */
+    product: text("product"),
+    /** The SKU's billed value on that bill, GST in. */
+    billedPaise: bigint("billed_paise", { mode: "number" }).notNull(),
+    mode: text("mode").$type<"amount" | "percent">().notNull(),
+    /** Paise for an amount; hundredths of a percent for a percentage. */
+    value: bigint("value", { mode: "number" }).notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    gstBp: integer("gst_bp").notNull(),
+  },
+  (t) => [index("credit_note_lines_complaint_idx").on(t.complaintId), index("credit_note_lines_bill_idx").on(t.billId)],
+);
+
 /* --------------------------------------------------------- §3.6 bill, payment */
 
 export const bills = pgTable(

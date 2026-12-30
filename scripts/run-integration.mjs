@@ -120,6 +120,8 @@ const files = [
   "src/lib/expense-payout-months.test.ts",
   // An issued credit note cancelled; a manual payout corrected while unpaid.
   "src/lib/accounts-corrections.test.ts",
+  // Add CN: raised by a clerk, approved by an admin, numbered by Tally.
+  "src/lib/credit-note-raise.integration.test.ts",
   "src/lib/order-decisions-impact.test.ts",
   // Correcting a promise, complaint, reminder or opportunity; cancelling and withdrawing.
   "src/lib/crm-edit-actions.test.ts",

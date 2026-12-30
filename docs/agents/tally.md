@@ -370,3 +370,20 @@ lump and part payments left paid bills outstanding.
 An administrator's correction or cancellation is not written to Tally. It waits
 on Accounts › Tally › Corrected invoices until a read agrees; see
 `invoice-corrections.md`.
+
+## Credit notes (Add CN)
+
+Accounts → Credit notes. A clerk raises a credit note across bills and SKUs
+(`credit-note-raise-service.ts`); nothing moves. Approving it (the Delete tick
+on that screen, `creditnote.issue`) sends one **Credit Note** accounting
+voucher to Tally (`lib/tally/credit-note-voucher.ts`, Create only), and only
+after Tally says CREATED is the Adjustment receipt written under Tally's
+number. A send with no answer is looked for in Tally before anything is sent
+again. Cancelling in MahekOne leaves the voucher in Tally; it is cancelled
+there by hand.
+
+Before the first real one: set the credit note ledger
+(`tally.creditNoteLedger`, blank sends nothing), check the voucher type and
+number series, and have the accountant confirm the GST treatment. Amounts
+include GST; the voucher books the tax back to the CGST/SGST (or IGST)
+ledgers at each line's rate (18% where the order states no net figure).

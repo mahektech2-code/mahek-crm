@@ -202,8 +202,8 @@ export const creditNoteCancelImpact: ImpactSource = {
   },
 
   async report(complaintId): Promise<ImpactBody | null> {
-    const [c] = await db.execute<{ customer: string; cnStatus: string | null; cnAmount: string | null; cnReference: string | null; receiptId: string | null; receiptStatus: string | null }>(sql`
-      select cu.name as customer, c.cn_status::text as "cnStatus", c.cn_amount as "cnAmount", c.cn_reference as "cnReference",
+    const [c] = await db.execute<{ customer: string; tallyNumber: string | null; cnStatus: string | null; cnAmount: string | null; cnReference: string | null; receiptId: string | null; receiptStatus: string | null }>(sql`
+      select cu.name as customer, (select n.tally_number from credit_notes n where n.complaint_id = c.id) as "tallyNumber", c.cn_status::text as "cnStatus", c.cn_amount as "cnAmount", c.cn_reference as "cnReference",
              r.id as "receiptId", r.status::text as "receiptStatus"
         from complaints c
         join customers cu on cu.id = c.customer_id
@@ -223,6 +223,15 @@ export const creditNoteCancelImpact: ImpactSource = {
       count: 1,
       note: "Its credit note reads Cancelled, and your reason is added to the complaint where the telecaller reads it. A new credit note is a new request.",
     });
+    if (c.tallyNumber) {
+      items.push({
+        app: "Tally",
+        label: `voucher ${c.tallyNumber} is left in Tally`,
+        effect: "changed",
+        count: 1,
+        note: "MahekOne never cancels a voucher. Cancel it in Tally by hand.",
+      });
+    }
     return {
       title: `the ${money(Number(c.cnAmount ?? 0))} credit note to ${c.customer}${c.cnReference ? ` (${c.cnReference})` : ""}`,
       verb: "Cancel",

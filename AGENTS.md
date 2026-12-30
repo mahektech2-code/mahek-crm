@@ -496,3 +496,11 @@ attendance and a switcher — only its own screens are missing. To build one:
 
 Nothing about the CRM is private to it, so nothing has to be duplicated or
 synced later.
+
+**A CREDIT NOTE IS RAISED BY ONE PERSON AND ISSUED BY ANOTHER, AND TALLY
+NUMBERS IT.** Add CN (`creditnote.raise`, Accounts) writes a complaint in
+`cn_status = under_review` with `credit_notes` and `credit_note_lines` beside
+it: the complaint is still the one credit note record. Approval
+(`creditnote.issue`, the Delete tick on Accounts → Credit notes) goes to Tally
+first and to the ledger only with Tally's voucher number. ERP SKU margin reads
+the lines per bill and SKU. See docs/agents/tally.md, "Credit notes (Add CN)".

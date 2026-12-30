@@ -7,6 +7,16 @@ import {
   issueCreditNote,
   refuseCreditNote,
 } from "@/lib/services/credit-note-service";
+import {
+  approveCreditNote,
+  cnCustomer,
+  creditNoteParty,
+  raiseCreditNote,
+  rejectCreditNote,
+  searchCnCustomers,
+  type RaiseInput,
+} from "@/lib/services/credit-note-raise-service";
+import { linkTallyParty } from "@/lib/services/tally-bill-service";
 import { applyOnAccount, onAccountLedger, type OnAccountEntry } from "@/lib/services/on-account-service";
 import type { ConfirmAllocation } from "@/lib/services/receipt-service";
 import { confirmImpact } from "@/lib/impact/registry";
@@ -43,6 +53,57 @@ export async function issueCreditNoteAction(input: {
   } catch (e) {
     return fromThrown(e);
   }
+}
+
+/* Add CN: a clerk raises, an approver sends it to Tally or rejects it. */
+
+async function answered<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return ok(await run());
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+export async function searchCnCustomersAction(query: string) {
+  return answered(() => searchCnCustomers(query));
+}
+
+export async function cnCustomerAction(customerId: string) {
+  return answered(() => cnCustomer(customerId));
+}
+
+export async function creditNotePartyAction(complaintId: string) {
+  return answered(() => creditNoteParty(complaintId));
+}
+
+async function written<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
+  try {
+    const result = await run();
+    if (result.ok) refreshAccounts();
+    return result;
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+export async function raiseCreditNoteAction(input: RaiseInput) {
+  return written(() => raiseCreditNote(input));
+}
+
+export async function approveCreditNoteAction(complaintId: string) {
+  return written(() => approveCreditNote(complaintId));
+}
+
+export async function rejectCreditNoteAction(complaintId: string, reason: string) {
+  return written(() => rejectCreditNote(complaintId, reason));
+}
+
+export async function linkCreditNotePartyAction(customerId: string, ledger: string) {
+  return written(async () => {
+    const ctx = await requireCapability("creditnote.issue");
+    return linkTallyParty(ctx.user.id, customerId, ledger);
+  });
 }
 
 export async function refuseCreditNoteAction(

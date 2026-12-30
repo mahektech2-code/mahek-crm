@@ -106,7 +106,7 @@ test("names are escaped, and the only request is Create of one Sales voucher", (
   assert.doesNotMatch(v.xml, /ACTION="(?:Alter|Delete|Cancel)"|<LEDGER |<STOCKITEM |<GROUP /);
 });
 
-test("MahekOne writes to Tally from one file only", () => {
+test("MahekOne writes to Tally from the two voucher files only", () => {
   const offenders: string[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
@@ -116,7 +116,7 @@ test("MahekOne writes to Tally from one file only", () => {
     }
   };
   walk(join(process.cwd(), "src"));
-  assert.deepEqual(offenders.map((p) => p.replace(/\\/g, "/").replace(/.*\/src\//, "src/")), ["src/lib/tally/sales-voucher.ts"]);
+  assert.deepEqual(offenders.map((p) => p.replace(/\\/g, "/").replace(/.*\/src\//, "src/")), ["src/lib/tally/credit-note-voucher.ts", "src/lib/tally/sales-voucher.ts"]);
 });
 
 test("the next number is one past every number either side holds", () => {

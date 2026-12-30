@@ -3908,9 +3908,15 @@ type DetailRow = {
  * margin. A credit note comes off the bill WITH GST, and the margin is before
  * GST, so it is taken back to the line's own rate.
  */
-function creditOf(credits: Map<string, number>, l: OrderLine, gstBp: number): number | null {
-  const paid = credits.get(`${l.o.billingCustomerId}|${l.o.tallyBillNo ?? ""}|${l.sku.name}`);
-  return paid == null ? null : Math.round((paid * 10000) / (10000 + gstBp));
+const creditKey = (l: OrderLine) => `${l.o.billingCustomerId}|${l.o.tallyBillNo ?? ""}|${l.sku.name}`;
+const creditWeight = (l: OrderLine) => Math.max(1, l.o.qtyCans * (l.o.ratePaise ?? 0));
+
+/** A credit note is per bill and SKU; where a bill carries that SKU on two lines, each gives back its share. */
+function creditOf(credits: Map<string, number>, weights: Map<string, number>, l: OrderLine, gstBp: number): number | null {
+  const paid = credits.get(creditKey(l));
+  if (paid == null) return null;
+  const share = creditWeight(l) / (weights.get(creditKey(l)) ?? creditWeight(l));
+  return Math.round((paid * share * 10000) / (10000 + gstBp));
 }
 
 /**
@@ -3947,6 +3953,11 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
       : [],
   );
   const byId = new Map(ls.map((l) => [l.o.id, l]));
+  const weights = new Map<string, number>();
+  for (const d of details) {
+    const l = byId.get(d.orderId);
+    if (l && l.o.status !== "Cancel") weights.set(creditKey(l), (weights.get(creditKey(l)) ?? 0) + creditWeight(l));
+  }
   const rows: DetailRow[] = [];
   for (const d of details) {
     const l = byId.get(d.orderId);
@@ -3978,8 +3989,8 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
       notCostedWhy: costing != null ? null : cancelled ? "the invoice was cancelled" : allocated.length ? "a lot it drew has no rate (or a rate of zero)" : "no lot allocated",
       freight: share,
       freightRecovered: recovered,
-      margin: margin({ amountPaise: bill.amountPaise, discountedPaise: bill.discountedPaise, costingPaise: costing, creditNotePaise: creditOf(credits, l, d.gstBp) }),
-      creditNote: creditOf(credits, l, d.gstBp),
+      margin: margin({ amountPaise: bill.amountPaise, discountedPaise: bill.discountedPaise, costingPaise: costing, creditNotePaise: creditOf(credits, weights, l, d.gstBp) }),
+      creditNote: creditOf(credits, weights, l, d.gstBp),
       monthId: monthId(d.dispatchDate),
     });
   }
