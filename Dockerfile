@@ -84,7 +84,16 @@ ENV NEXT_BUILD_SKIP_TYPECHECK=1
 # into the image history for anybody holding the image to read. Optional — a
 # build without it falls back to Next's random key and still works, it just
 # breaks open tabs again (see src/lib/version-skew.ts).
-RUN --mount=type=secret,id=actions_key \
+#
+# `.next/cache` IS A MOUNT SO IT NEVER BECOMES PART OF THE LAYER. Turbopack
+# writes ~3 GB of compile cache there. Left in the layer, the deploy's
+# `cache-to: mode=max` compressed it to a 2.7 GB blob and uploaded it after the
+# image was already pushed, with the deploy waiting 3.5 to 11.5 minutes for
+# it — and nothing ever read it back, because the next commit's `COPY . .`
+# invalidates this step. A cache mount is left out of layers and of the
+# exported cache; nothing below copies anything from it.
+RUN --mount=type=cache,target=/app/.next/cache \
+    --mount=type=secret,id=actions_key \
     if [ -s /run/secrets/actions_key ]; then \
       export NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /run/secrets/actions_key)"; \
     else \
