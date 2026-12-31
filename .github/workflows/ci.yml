@@ -352,6 +352,12 @@ jobs:
         run: |
           mkdir -p /tmp/stack
           cp deploy/docker-compose.yml Caddyfile deploy/restart.sh /tmp/stack/
+          # Host port 443 is sometimes already taken on GitHub's runners ("failed
+          # to bind host port 0.0.0.0:443", twice on 31 Dec 2026). Nothing here
+          # uses it, the app is reached on :80, so publish it elsewhere. The
+          # grep fails the job if the droplet's file ever stops publishing 443.
+          grep -q '"443:443"' /tmp/stack/docker-compose.yml
+          sed -i 's/"443:443"/"18443:443"/' /tmp/stack/docker-compose.yml
           cat > /tmp/stack/.env <<'ENV'
           IMAGE=mahekone:ci
           POSTGRES_PASSWORD=ci-not-a-secret
