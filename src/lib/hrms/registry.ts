@@ -180,6 +180,8 @@ export const HRMS_GROUPS: HrmsGroup[] = [
           t("leaveSetup", "Balances", "Paid leave credited to each person each month — on the 1st, or by hand.", "list", hr("hr", "entitle")),
         ],
       }),
+      /* A salesman's outstation tours, scheduled by HR and sent to the handset. Its own route. */
+      s("tours", "tours", "Tours", "cal", "Outstation tours for salesmen. The salesman is told in the Salesman App.", { view: "custom", ...hr("hr") }),
     ],
   },
   {

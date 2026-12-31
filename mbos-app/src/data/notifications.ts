@@ -1,4 +1,4 @@
-import { all, newId, one, run } from '../db';
+import { all, getKv, newId, one, run, setKv } from '../db';
 
 /**
  * In-app notifications.
@@ -56,6 +56,30 @@ export async function listNotifications(): Promise<Notification[]> {
     `SELECT id, title, body, kind, href, priority, acknowledged, readAt, ${CREATED_MS} AS createdAt
        FROM notifications ORDER BY ${CREATED_MS} DESC LIMIT 100`,
   );
+}
+
+/* ------------------------------------------------- the tour pop-up */
+
+const SNOOZE = 'notif.snooze.';
+
+/** Hide one pop-up until `until`. The row stays unread in the bell. */
+export async function snoozeAlert(id: string, until: number): Promise<void> {
+  await setKv(SNOOZE + id, String(until));
+}
+
+/** The newest unread notification about a tour that is not snoozed, and how
+    many more are behind it. */
+export async function tourAlert(): Promise<{ row: Notification; more: number } | null> {
+  const rows = await all<Notification>(
+    `SELECT id, title, body, kind, href, priority, acknowledged, readAt, ${CREATED_MS} AS createdAt
+       FROM notifications WHERE readAt IS NULL AND href LIKE '/journey?tour=%'
+      ORDER BY ${CREATED_MS} DESC LIMIT 10`,
+  ).catch(() => []);
+  const due: Notification[] = [];
+  for (const row of rows) {
+    if (Number(await getKv(SNOOZE + row.id).catch(() => null)) <= Date.now()) due.push(row);
+  }
+  return due.length ? { row: due[0], more: due.length - 1 } : null;
 }
 
 export async function unreadCount(): Promise<number> {

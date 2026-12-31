@@ -31,8 +31,11 @@ export function TripCard({
   userId,
   ask,
   notify,
+  version = 0,
 }: {
   userId: string;
+  /** Bumped when the pop-up starts or declines the tour, to read it again. */
+  version?: number;
   /** Bumped by Home after a punch-in far from home with no tour. */
   ask: number;
   notify: (message: string, tone?: 'success' | 'warn' | 'info' | 'error') => void;
@@ -70,6 +73,10 @@ export function TripCard({
       })();
     }, [load]),
   );
+
+  React.useEffect(() => {
+    if (version > 0) void load();
+  }, [version, load]);
 
   React.useEffect(() => {
     if (ask > 0) setAsked(true);

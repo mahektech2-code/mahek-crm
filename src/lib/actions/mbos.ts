@@ -158,6 +158,7 @@ import {
 } from "../engines/leave";
 import type { EventKey, SlotOf } from "../notification-events";
 import { notifyEvent } from "../notify-event";
+import { declineTour } from "@/lib/hrms/services/tour-scheduler";
 import { canFor } from "@/lib/access-control";
 import { managerOf, NO_MANAGER } from "@/lib/services/notification-recipients";
 import {
@@ -9513,6 +9514,8 @@ const tourUpdateSchema = z.object({
   endedAt: z.number().int().positive().nullish().catch(undefined),
   /* The phone ended it because it saw him back home. */
   endedByApp: z.union([z.boolean(), z.number()]).nullish(),
+  /* "I cannot go", with why. */
+  declinedReason: z.string().trim().min(1).max(500).nullish(),
 });
 
 /**
@@ -9580,7 +9583,7 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
   const parsed = tourUpdateSchema.safeParse(item.payload);
   if (!parsed.success) return validationRejection(parsed.error);
   const p = parsed.data;
-  if (!p.endedOn && !p.startedAt && !p.endedAt) {
+  if (!p.endedOn && !p.startedAt && !p.endedAt && !p.declinedReason) {
     return { kind: "rejected", value: reject("validation", "Nothing to change on that tour.") };
   }
 
@@ -9595,6 +9598,8 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
       endedAt: mbosTours.endedAt,
       timesSetById: mbosTours.timesSetById,
       cities: mbosTours.cities,
+      cancelledAt: mbosTours.cancelledAt,
+      proposedById: mbosTours.proposedById,
     })
     .from(mbosTours)
     .where(eq(mbosTours.id, item.entityId))
@@ -9605,6 +9610,28 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
   if (tour.userId !== principal.user.id) {
     return { kind: "rejected", value: reject("not_permitted", "That tour is not yours to change.") };
   }
+  /* THE CANCEL WINS. A phone that was offline still sends its Start or End,
+     and answering it as a fault would only leave it retrying. */
+  if (tour.cancelledAt) return { kind: "accepted", value: { serverId: tour.id } };
+
+  if (p.declinedReason) {
+    if (tour.startedAt) {
+      return { kind: "rejected", value: reject("validation", "That tour has already started. Ask HR to cancel it.") };
+    }
+    await declineTour(tour.id, principal.user.id, p.declinedReason);
+    if (tour.proposedById) {
+      const title = "A tour was declined";
+      const body = `${principal.user.name} declined the tour from ${tour.startDate} to ${tour.endDate}: ${p.declinedReason}`;
+      const where = { href: "/hrms/tours", mbosHref: null };
+      await notifyEvent("sales.tour.declined", {
+        message: { title, body, ...where },
+        to: { scheduler: { userId: tour.proposedById, title, body, ...where } } as never,
+        actorId: principal.user.id,
+      }).catch(() => {});
+    }
+    return { kind: "accepted", value: { serverId: tour.id } };
+  }
+
   if (p.endedOn && p.endedOn < tour.startDate) {
     return {
       kind: "rejected",

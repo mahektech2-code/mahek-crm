@@ -3276,7 +3276,11 @@ export async function myToursFor(userId: string, sinceIso?: string) {
       select t.id, t.user_id as "userId", t.start_date::text as "startDate",
              t.end_date::text as "endDate", t.cities, t.purpose,
              t.estimated_cost_paise as "estimatedCostPaise", t.notes,
-             coalesce(${verdict}, 'Pending') as state,
+             /* Called off reads as itself, not as a refusal: HR cancelled it,
+                or he declined it. */
+             case when t.cancelled_at is null then coalesce(${verdict}, 'Pending')
+                  when t.cancelled_by_id = t.user_id then 'Declined'
+                  else 'Cancelled' end as state,
              /* Outstation mode (0407). nights goes down as the JSON text the
                 handset's TEXT column holds; the advance is the APPROVED one,
                 null until somebody approves — see tour-service.ts. */
