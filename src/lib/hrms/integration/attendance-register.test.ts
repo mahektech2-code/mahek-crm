@@ -26,6 +26,7 @@ import {
   hrmsLeaveCredits,
   hrmsLeaveRequests,
   hrmsUserPowers,
+  mbosAttendanceDays,
   users,
 } from "@/db/schema";
 import { setTestUser } from "@/lib/auth";
@@ -37,6 +38,8 @@ import { extraDayPay, lockRefusal, openWords, registerMonth } from "@/lib/hrms/s
 import { allPeople } from "@/lib/hrms/services/people";
 import { seedConfig } from "@/lib/config/store";
 import { testPhone } from "@/lib/test-phone";
+import { ingestSyncBatch } from "@/lib/actions/mbos";
+import type { MbosPrincipal } from "@/lib/services/mbos-service";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 const mod = (k: string) => {
@@ -180,6 +183,40 @@ describe("the attendance register", () => {
     const { rows } = await mod("attendance").load(hr, { emp: worker.id, from: d(1), to: d(28), scope: "all" });
     const day = rows.find((x) => x.id === missedId)!;
     assert.ok(day.fields?.some((f) => f.l === "As punched" && String(f.v).startsWith("08:58")), JSON.stringify(day.fields));
+  });
+
+  test("a salesman's forgotten punch-out is set from HRMS, and his phone cannot reopen it", async () => {
+    const rowId = id("mbos_att");
+    const day = d(14);
+    const inAt = new Date(`${day}T09:00:00+05:30`).getTime();
+    const open = [{ inAt, outAt: null, inSelfieId: null, outSelfieId: null }];
+    await db.insert(mbosAttendanceDays).values({
+      id: rowId, userId: workerUser.id, day, checkInAt: new Date(inAt), sessions: open,
+      clientCreatedAt: new Date(inAt), createdById: workerUser.id, updatedById: workerUser.id,
+    });
+    const hr = await as(hrUser);
+    const { rows } = await mod("attendance").load(hr, { emp: worker.id, from: day, to: day, scope: "all" });
+    assert.ok(rows[0].actions?.some((a) => a.id === "officerOut"), JSON.stringify(rows[0]));
+
+    const r = await mod("attendance").actions!.officerOut(hr, `mbos:${rowId}`, { out: "18:00" });
+    assert.ok(r.ok, JSON.stringify(r));
+    const read = async () => (await db.select().from(mbosAttendanceDays).where(eq(mbosAttendanceDays.id, rowId)))[0];
+    let row = await read();
+    const outAt = new Date(`${day}T18:00:00+05:30`).getTime();
+    assert.equal(row.checkOutAt?.getTime(), outAt);
+    assert.equal(row.sessions[0].outAt, outAt);
+    assert.equal(row.workedSeconds, 9 * 3600);
+
+    /* The phone never heard, and sends the day again as it holds it. */
+    const [sent] = await ingestSyncBatch(
+      { user: workerUser, deviceId: "probe", role: "associate", scope: { kind: "own", userIds: [workerUser.id] } } as MbosPrincipal,
+      [{ queueId: id("q"), entityId: rowId, entityType: "attendance", op: "update", idempotencyKey: id("k"), clientCreatedAt: inAt,
+         payload: { id: rowId, day, checkInAt: inAt, sessions: open, resumedAt: inAt } }],
+    );
+    assert.equal(sent.status, "accepted", JSON.stringify(sent));
+    row = await read();
+    assert.equal(row.checkOutAt?.getTime(), outAt);
+    assert.equal(row.sessions[0].outAt, outAt);
   });
 
   test("a day off worked is decided once, by somebody else: a comp-off is a day of paid leave", async () => {
