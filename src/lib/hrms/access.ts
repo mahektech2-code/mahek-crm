@@ -1,13 +1,14 @@
 import "server-only";
 import { cache } from "react";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { employeeReporting, employees, hrmsUserPowers, type User } from "@/db/schema";
+import { appAccess, appScreenAccess, employeeReporting, employees, hrmsUserPowers, type User } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { isPlatformAdmin, levelInApp } from "@/lib/access-control";
 import { listUserApps, listUserModules } from "@/lib/access";
 import { getConfig } from "@/lib/config/store";
 import { HRMS_ALWAYS_OPEN, HRMS_SCREENS, gateOpen, hrmsListKeys, type HrmsScreen } from "./registry";
+import { powersAt, ticksOpenHr, type HrmsTicks } from "./screen-ticks";
 import { HRMS_POWERS, HRMS_POWER_LABEL, type HrmsPower } from "./powers";
 
 /* ---------------------------------------------------------------------------
@@ -62,6 +63,8 @@ export type HrmsContext = {
   team: ReadonlySet<string>;
   /** Holds the Admin Console's Access screen, where grants and powers are changed. */
   platformAdmin: boolean;
+  /** The screen ticks and position of a grant set in Manage access; null for one that never was. */
+  ticks?: HrmsTicks | null;
   /** Overtime / QR check-in switched on. */
   flags: { ot: boolean; qr: boolean };
 };
@@ -89,12 +92,16 @@ async function buildContext(withTeam: boolean): Promise<HrmsSelf | HrmsContext> 
   const level = (await levelInApp(user, "hrms")) as HrmsContext["level"];
   const administrator = level === "admin" || user.role === "admin";
 
-  const [powerRows, modules, config, platformAdmin] = await Promise.all([
+  const [powerRows, modules, config, platformAdmin, grant, tickRows] = await Promise.all([
     db.select({ power: hrmsUserPowers.power }).from(hrmsUserPowers).where(eq(hrmsUserPowers.userId, user.id)),
     level ? listUserModules(user.id, "hrms") : Promise.resolve([]),
     getConfig(),
     isPlatformAdmin(user),
+    db.select({ position: appAccess.position }).from(appAccess).where(and(eq(appAccess.userId, user.id), eq(appAccess.app, "hrms"))).limit(1),
+    db.select({ screen: appScreenAccess.screen, edit: appScreenAccess.canEdit, delete: appScreenAccess.canDelete }).from(appScreenAccess).where(and(eq(appScreenAccess.userId, user.id), eq(appScreenAccess.app, "hrms"))),
   ]);
+  const position = level ? (grant[0]?.position ?? null) : null;
+  const ticks: HrmsTicks | null = position ? { position, screens: new Map(tickRows.map((r) => [r.screen.replace(/^hrms\./, ""), r])) } : null;
 
   let employee: HrmsEmployeeRef | null = null;
   const pick = {
@@ -143,9 +150,10 @@ async function buildContext(withTeam: boolean): Promise<HrmsSelf | HrmsContext> 
   const role = administrator ? "admin" : level;
   const screens = new Set<string>();
   for (const sc of HRMS_SCREENS) {
-    if (!held.has(sc.key) || !gateOpen(sc, role, granted)) continue;
+    const hrs = ticksOpenHr(sc.key, ticks);
+    if (!held.has(sc.key) || !(hrs || gateOpen(sc, role, granted))) continue;
     if (!sc.views) screens.add(sc.key);
-    for (const tab of sc.views ?? []) if ((!tab.flag || flags[tab.flag]) && gateOpen(tab, role, granted)) screens.add(tab.key);
+    for (const tab of sc.views ?? []) if ((!tab.flag || flags[tab.flag]) && (hrs || gateOpen(tab, role, granted))) screens.add(tab.key);
   }
   /* A MANAGER decides their team's leave by role, the way a head marks and
      checks out their office by position: in `powers`, never `granted`, so it
@@ -156,7 +164,7 @@ async function buildContext(withTeam: boolean): Promise<HrmsSelf | HrmsContext> 
     powers.add("checkoutStaff");
   }
 
-  const self: HrmsSelf = { user, level, administrator, powers, granted, screens, employee, isHead, platformAdmin, flags };
+  const self: HrmsSelf = { user, level, administrator, powers, granted, screens, employee, isHead, platformAdmin, ticks, flags };
   if (!withTeam) return self;
   const team = employee ? await teamOf(employee) : new Set<string>();
   return { ...self, team };
@@ -181,6 +189,16 @@ async function teamOf(me: HrmsEmployeeRef): Promise<Set<string>> {
   return ids;
 }
 
+/**
+ * THE PERSON, STANDING ON ONE SCREEN: with the powers that screen's own Edit
+ * and Delete ticks carry there (`screen-ticks.ts`). Every page and write that
+ * belongs to a screen reads this one, never the plain context.
+ */
+export function atScreen<T extends HrmsSelf>(ctx: T, key: string): T {
+  const extra = powersAt(key, ctx.ticks ?? null).filter((p) => !ctx.granted.has(p));
+  return extra.length ? { ...ctx, powers: new Set([...ctx.powers, ...extra]), granted: new Set([...ctx.granted, ...extra]) } : ctx;
+}
+
 /** Whether this person holds a power. */
 export const has = (ctx: HrmsContext, p: HrmsPower) => ctx.powers.has(p);
 
@@ -190,7 +208,7 @@ export const has = (ctx: HrmsContext, p: HrmsPower) => ctx.powers.has(p);
  * powers; the team on the org chart for a manager or a head; else their own.
  */
 export function scopeOf(ctx: HrmsContext, ...widening: HrmsPower[]): Scope {
-  if (ctx.administrator) return "all";
+  if (ctx.administrator || ctx.ticks?.position === "everyone") return "all";
   if (widening.some((p) => ctx.granted.has(p))) return "all";
   if (ctx.level === "manager" || ctx.isHead || ctx.team.size > 0) return "team";
   return "mine";
@@ -251,7 +269,7 @@ export class HrmsNotPermitted extends Error {
  * screen the write belongs to and, where the act needs one, the power.
  */
 export async function requireHrmsWrite(screen: string, power?: HrmsPower): Promise<HrmsContext> {
-  const ctx = await hrmsContext();
+  const ctx = atScreen(await hrmsContext(), screen);
   const apps = await listUserApps(ctx.user.id);
   if (!apps.includes("hrms") || !ctx.level) throw new HrmsNotPermitted("HRMS is not on your account.");
   if (!ctx.screens.has(screen)) throw new HrmsNotPermitted("That HRMS screen is not on your account.");

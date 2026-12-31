@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { hrmsOffices, hrmsOfficeTimings } from "@/db/schema";
 import { err, fromThrown, okVoid, type Result } from "@/lib/result";
-import { HrmsNotPermitted, requireHrmsWrite } from "@/lib/hrms/access";
+import { has, HrmsNotPermitted, requireHrmsWrite } from "@/lib/hrms/access";
 import { hrmsAudit, hrmsId } from "@/lib/hrms/server";
 import { updateSettings } from "@/lib/config/store";
 import { tmin, WEEKDAYS } from "@/lib/hrms/time";
@@ -45,7 +45,7 @@ function refresh() {
 export async function saveAttendanceSettings(entries: Array<{ key: string; value: unknown }>): Promise<Result<undefined>> {
   try {
     const ctx = await requireHrmsWrite("attendanceRules");
-    if (!ctx.administrator) return err("Only the HR team changes attendance settings.", "not_permitted");
+    if (!has(ctx, "admin")) return err("Only the HR team changes attendance settings.", "not_permitted");
     const bad = entries.find((e) => !ATTENDANCE_KEYS.has(e.key));
     if (bad) return err("That setting is not changed here.", "not_permitted");
     const r = await updateSettings(entries, ctx.user.id);
@@ -64,7 +64,7 @@ export type OfficeDay = { weekday: string; working: boolean; inTime: string; out
 export async function saveOfficeWeek(officeId: string, days: OfficeDay[]): Promise<Result<undefined>> {
   try {
     const ctx = await requireHrmsWrite("officeTimings");
-    if (!ctx.administrator && !ctx.powers.has("timings")) return err("Office timings are changed by the HR team, or somebody with the Working hours power.", "not_permitted");
+    if (!has(ctx, "admin") && !has(ctx, "timings")) return err("Office timings are changed by the HR team, or somebody with the Working hours power.", "not_permitted");
     const [office] = await db.select().from(hrmsOffices).where(eq(hrmsOffices.id, officeId));
     if (!office) return err("That office no longer exists.", "not_found");
     const rows: (typeof hrmsOfficeTimings.$inferInsert)[] = [];

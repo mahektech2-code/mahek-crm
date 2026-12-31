@@ -16,12 +16,12 @@ import { teamBelow } from "@/lib/tasks/rules";
  * `lib/actions/expense-entries.ts`. See docs/agents/expenses.md.
  * ------------------------------------------------------------------------- */
 
-export type ExpenseDesk = { opens: boolean; mayReturn: boolean; maySetUp: boolean };
+export type ExpenseDesk = { opens: boolean; mayReturn: boolean; mayMatch: boolean; maySetUp: boolean };
 
 /** What the Accounts desk lets this person do. */
 export async function expenseDesk(user: User): Promise<ExpenseDesk> {
   const opens = await canOpenModule(user.id, "accounts.expenses");
-  return { opens, mayReturn: opens && (await canFor(user, "payment.record")), maySetUp: opens && (await canFor(user, "payment.confirm")) };
+  return { opens, mayReturn: opens && (await canFor(user, "payment.record")), mayMatch: opens && (await canFor(user, "expense.match")), maySetUp: opens && (await canFor(user, "expense.setup")) };
 }
 
 export async function expenseRules(all = false): Promise<Array<SubcategoryRule & { active: boolean }>> {

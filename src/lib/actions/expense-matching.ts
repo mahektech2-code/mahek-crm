@@ -57,10 +57,10 @@ function refresh() {
   }
 }
 
-async function deskWho(power: "payment.confirm" | "payment.record") {
+async function deskWho(power: "expense.match" | "payment.record") {
   const ctx = await requireCapability(power);
   const desk = await expenseDesk(ctx.user);
-  return (power === "payment.confirm" ? desk.maySetUp : desk.mayReturn) ? ctx : null;
+  return (power === "expense.match" ? desk.mayMatch : desk.mayReturn) ? ctx : null;
 }
 
 /** What an expense has been paid, read inside a transaction that already holds its row. */
@@ -78,8 +78,8 @@ export type MatchInput = { expenseId: string; key: string; amountPaise: number; 
 /** Accounts confirm that this payment (or this much of it) settles this expense. */
 export async function matchPayment(m: MatchInput): Promise<Result<{ id: string }>> {
   try {
-    const ctx = await deskWho("payment.confirm");
-    if (!ctx) return err("Only whoever confirms payments in Accounts matches them.", "not_permitted");
+    const ctx = await deskWho("expense.match");
+    if (!ctx) return err("Only somebody with Edit on Accounts › Expenses matches them.", "not_permitted");
     return await applyMatch(ctx, m, {});
   } catch (e) {
     return fromThrown(e);
@@ -186,8 +186,8 @@ async function applyMatch(ctx: MatchCtx, m: MatchInput, opts: { waiveCap?: boole
  */
 export async function askAdjustmentApproval(m: MatchInput): Promise<Result> {
   try {
-    const ctx = await deskWho("payment.confirm");
-    if (!ctx) return err("Only whoever confirms payments in Accounts records a difference.", "not_permitted");
+    const ctx = await deskWho("expense.match");
+    if (!ctx) return err("Only somebody with Edit on Accounts › Expenses records a difference.", "not_permitted");
     const kind = m.kind ?? "payment";
     if (kind === "payment") return err("Only a difference needs approving.");
     if ((m.reason?.trim().length ?? 0) < 3) return err("Say what the difference is.");
@@ -267,8 +267,8 @@ export async function decideAdjustment(approvalId: string, approve: boolean, rea
 /** A wrong match undone, with why. The expense and the payment are untouched; both are open again for what it covered. */
 export async function reverseMatch(allocationId: string, reason: string): Promise<Result> {
   try {
-    const ctx = await deskWho("payment.confirm");
-    if (!ctx) return err("Only whoever confirms payments in Accounts undoes a match.", "not_permitted");
+    const ctx = await deskWho("expense.match");
+    if (!ctx) return err("Only somebody with Edit on Accounts › Expenses undoes a match.", "not_permitted");
     if (reason.trim().length < 5) return err("Say why the match was wrong.");
     const done = await db.transaction(async (tx) => {
       const [a] = await tx.select().from(expenseAllocations).where(eq(expenseAllocations.id, allocationId)).for("update");
@@ -293,8 +293,8 @@ export async function reverseMatch(allocationId: string, reason: string): Promis
 /** Accounts check a claim the employee paid themselves: all of it, or less with the reason the rest is refused. */
 export async function acceptClaim(expenseId: string, acceptedPaise: number, reason: string): Promise<Result> {
   try {
-    const ctx = await deskWho("payment.confirm");
-    if (!ctx) return err("Only whoever confirms payments in Accounts checks a claim.", "not_permitted");
+    const ctx = await deskWho("expense.match");
+    if (!ctx) return err("Only somebody with Edit on Accounts › Expenses checks a claim.", "not_permitted");
     const done = await db.transaction(async (tx) => {
       const [e] = await tx.select().from(expenseEntries).where(eq(expenseEntries.id, expenseId)).for("update");
       if (!e) return err("That expense is not there.", "not_found");

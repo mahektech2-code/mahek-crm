@@ -601,3 +601,15 @@ call `mcpAppContext` names the tool's app and is answered before the proxy's
 header, so scope and capabilities follow the level held in that app. It
 widens nothing: `requestHat` still needs a real grant. See
 `docs/agents/mcp-connector.md`.
+
+## A tick says what it gives, or is not offered (31 December 2026)
+
+Manage access drew Edit and Delete on every screen of every app, and on many
+they did nothing. `lib/access/tick-words.ts` reads the words under a screen's
+name off the tables the checks use (`ACTION_OWNERS`, the power owners, HRMS's
+`screen-ticks.ts`), and a tick with no words is a dash whose title says where
+that work comes from. Give a screen a new decision by adding a capability with
+an owner there, and the dialog follows. `stillHidden` names what a held HRMS
+screen still hides. Work that answers to a tick on another screen is listed in
+`ELSEWHERE` (Tally receipts need Edit on Payments to confirm: that confirms
+real money, so it was not widened).

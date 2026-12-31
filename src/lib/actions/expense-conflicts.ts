@@ -47,10 +47,10 @@ async function audit(ex: Tx | typeof db, user: Pick<User, "id">, action: string,
   await ex.insert(auditLog).values({ id: newId("aud"), actorId: user.id, action, entityType, entityId: id, beforeState: before, afterState: after_ });
 }
 
-async function deskUser(power: "payment.confirm" | "payment.record") {
+async function deskUser(power: "expense.match" | "payment.record") {
   const ctx = await requireCapability(power);
   const desk = await expenseDesk(ctx.user);
-  return (power === "payment.confirm" ? desk.maySetUp : desk.mayReturn) ? ctx.user : null;
+  return (power === "expense.match" ? desk.mayMatch : desk.mayReturn) ? ctx.user : null;
 }
 
 /* ------------------------------------------------------------------ matches */
@@ -81,7 +81,7 @@ export async function matchSuggested(m: SuggestedMatch): Promise<Result<{ ids: s
 /** "Match the N strong ones": those the person was shown that are still strong now, one after the other. */
 export async function matchStrong(keys: string[]): Promise<Result<{ ids: string[]; refused: string[] }>> {
   try {
-    if (!(await deskUser("payment.confirm"))) return err("Only whoever confirms payments in Accounts matches them.", "not_permitted");
+    if (!(await deskUser("expense.match"))) return err("Only somebody with Edit on Accounts › Expenses matches them.", "not_permitted");
     const shown = new Set(keys.slice(0, 200));
     const strong = (await matchesView()).ready.filter((r) => r.strength === "strong" && shown.has(r.key));
     if (!strong.length) return err("None of them is a strong match any more. Look again.", "conflict");
@@ -106,8 +106,8 @@ export async function matchStrong(keys: string[]): Promise<Result<{ ids: string[
 /** "Not a match": this payment and these expenses are not suggested together again. */
 export async function rejectSuggestion(key: string, expenseIds: string[]): Promise<Result> {
   try {
-    const user = await deskUser("payment.confirm");
-    if (!user) return err("Only whoever confirms payments in Accounts decides a match.", "not_permitted");
+    const user = await deskUser("expense.match");
+    if (!user) return err("Only somebody with Edit on Accounts › Expenses decides a match.", "not_permitted");
     if (parseSourceKey(key)?.source !== "tally" || !expenseIds.length || expenseIds.length > 10) return err("That suggestion is not there.", "not_found");
     const real = await db.select({ id: expenseEntries.id }).from(expenseEntries).where(inArray(expenseEntries.id, expenseIds));
     if (!real.length) return err("That expense is not there.", "not_found");
@@ -126,8 +126,8 @@ export async function rejectSuggestion(key: string, expenseIds: string[]): Promi
 /** Petty Cash or HRMS counts this payment already: it needs no expense, and nothing can be matched to it. */
 export async function countedElsewhere(key: string): Promise<Result> {
   try {
-    const user = await deskUser("payment.confirm");
-    if (!user) return err("Only whoever confirms payments in Accounts decides this.", "not_permitted");
+    const user = await deskUser("expense.match");
+    if (!user) return err("Only somebody with Edit on Accounts › Expenses decides this.", "not_permitted");
     const row = (await matchesView()).none.find((r) => r.key === key);
     if (!row) return err("That payment is matched, or with a department. Look again.", "conflict");
     if (!row.draft?.warning) return err("Nothing in Petty Cash or HRMS is this payment.", "rule_violation");
@@ -149,8 +149,8 @@ export async function countedElsewhere(key: string): Promise<Result> {
 
 export async function undoElsewhere(key: string): Promise<Result> {
   try {
-    const user = await deskUser("payment.confirm");
-    if (!user) return err("Only whoever confirms payments in Accounts decides this.", "not_permitted");
+    const user = await deskUser("expense.match");
+    if (!user) return err("Only somebody with Edit on Accounts › Expenses decides this.", "not_permitted");
     const [gone] = await db.delete(expensePaymentsElsewhere).where(eq(expensePaymentsElsewhere.paymentKey, key)).returning();
     if (!gone) return err("It was undone already.", "conflict");
     await audit(db, user, "expense.payment.elsewhereUndo", "expense_payment", key, { amountPaise: gone.amountPaise, countedIn: gone.countedIn }, null);

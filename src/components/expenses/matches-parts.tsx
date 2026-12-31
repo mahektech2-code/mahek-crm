@@ -17,7 +17,7 @@ import { RaiseConflict, type Person } from "./conflict-parts";
 
 const STRENGTH: Record<Strength, string> = { strong: "Strong match", likely: "Likely match", weak: "Weak match" };
 const VERDICT = { same: ["Same", "text-success"], agrees: ["Agrees", "text-success"], differs: ["Differs", "text-danger"], missing: ["", "text-muted"] } as const;
-const NOT_ALLOWED = "Only whoever confirms payments in Accounts can do this.";
+const NOT_ALLOWED = "You need Edit on Accounts › Expenses to do this.";
 const nameOf = (p: { narration: string | null; paidTo: string | null }) => p.narration || p.paidTo || "Payment with no note";
 
 const pill = (on: boolean) => cx("rounded-full border px-3 py-1 text-[12.5px]", on ? "border-brand bg-brand-soft font-semibold text-brand-deep" : "border-line bg-surface text-body");

@@ -339,7 +339,7 @@ async function candidates(company: "mahek" | "melody" | null, from: string, to: 
 export async function expenseMatching(user: User, e: ExpenseRow) {
   const [allocations, desk, cfg] = await Promise.all([allocationsOf([e.id]), expenseDesk(user), matchSettings()]);
   const settlement = settlementOf(e, allocations, !e.billRequired || e.files > 0);
-  const mayMatch = desk.maySetUp;
+  const mayMatch = desk.mayMatch;
   let suggestions: Array<{ key: string; label: string; leftPaise: number; reasons: string[]; via: string }> = [];
   let adjustable: Array<{ key: string; label: string; roomPaise: number; leftPaise: number }> = [];
   if (mayMatch && e.status === "submitted") {

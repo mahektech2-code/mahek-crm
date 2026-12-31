@@ -32,7 +32,7 @@ a department, never to the app it was typed in.
 org chart, and the desk; its bill is read under the same question
 (`canSeeExpense`). Changed and cancelled only by whoever entered it. The desk
 sends it BACK with a reason (`payment.record`), and never edits it. Category
-rules are `payment.confirm`.
+rules are `expense.setup`.
 
 **The category rules are the workbook's.** `departments` is its "Position"
 column; `areaOf` reads HRMS's free-text department into those six words, and a
@@ -59,7 +59,7 @@ payment's key, so two people matching the same payment at once cannot exceed
 it. Rules: `engines/expense-matching.ts` (pure). Reads:
 `services/expense-matching-service.ts`. Writes: `actions/expense-matching.ts`.
 
-**ACCOUNTS CONFIRM EVERY MATCH** (`payment.confirm`). Suggestions only rank:
+**ACCOUNTS CONFIRM EVERY MATCH** (`expense.match`). Suggestions only rank:
 the department entered it for this payment > same UTR > bill number in the
 narration > same amount > payee words > the Tally ledger's purpose > days
 apart, each with its reason on the screen. Nothing is matched, and nothing is
@@ -120,7 +120,7 @@ allowance for an HRMS department: for one main category, or (category null)
 the department as a whole. Going past it needs somebody's approval. Accounts'
 financial budget is a separate reporting figure that needs no approval and is
 not built yet; never make one field do both. `amount_paise` null is "no
-limit", which is not the same as zero. Set by Accounts with `payment.confirm`
+limit", which is not the same as zero. Set by Accounts with `expense.setup`
 on the desk, or a platform administrator (Accounts → Expenses → Limits).
 
 **NEVER EDITED, NEVER STORED AS A BALANCE.** Each setting is a row from a month
@@ -152,7 +152,7 @@ request covering at least the same extra in the same month needs nothing new.
 Cancelling withdraws it.
 
 **WHO APPROVES** (`routeApproval`, from `orgManagerMap`): the person's manager.
-It goes to the Admin level instead (Accounts with `payment.confirm` on the
+It goes to the Admin level instead (Accounts with `expense.setup` on the
 desk, or a platform administrator; any one of them suffices) when:
 - they have no manager;
 - the manager is themselves Admin-level;
@@ -257,3 +257,15 @@ their compulsory bill. Only a founder accepts one without its bill
 **AN ERROR HERE IS NEVER THE SAVE'S ERROR.** Reading runs after the response and
 logs its own failures; nothing waits for a model except the two buttons that say
 so (Write it for me, Sync now) and the bill.
+
+## Who may do what (31 December 2026)
+
+Accounts › Expenses has its own ticks in Manage access. **Access** sends an
+expense back and asks a department. **Edit** (`expense.match`) matches and
+unmatches payments, records a difference, enters an expense from Tally and
+settles Accounts' conflicts. **Delete** (`expense.setup`) sets the categories
+and limits and approves what goes over one. They used to come with Edit on
+Payments to confirm, a different screen nobody thought to look at; 0482 gave
+the new ticks to everybody who held that. On HQ › Expenses, **Edit**
+(`expense.founder`) settles a conflict sent to the founders and accepts an
+expense without its bill.

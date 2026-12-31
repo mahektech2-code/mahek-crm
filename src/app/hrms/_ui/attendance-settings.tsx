@@ -20,7 +20,7 @@ export async function AttendanceRulesView({ ctx }: { ctx: HrmsContext }) {
   const c = await getConfig();
   return (
     <AttendanceSettingsEditor
-      canEdit={ctx.administrator}
+      canEdit={ctx.powers.has("admin")}
       timingsHref={hrmsLink("officeTimings")}
       initial={{
         lockEnabled: c["hrms.workday.lockEnabled"],
@@ -60,7 +60,7 @@ export async function OfficeTimingsView({ ctx, sp }: { ctx: HrmsContext; sp: Rec
   const week = await officeWeek(current.id);
   const staff = people.filter((p) => isActive(p));
   const headcount = (name: string) => staff.filter((p) => p.office === name).length;
-  const canEdit = ctx.administrator || ctx.powers.has("timings");
+  const canEdit = ctx.powers.has("admin") || ctx.powers.has("timings");
   const base = hrmsLink("officeTimings");
   const href = (id: string) => `${base}${base.includes("?") ? "&" : "?"}office=${encodeURIComponent(id)}`;
 

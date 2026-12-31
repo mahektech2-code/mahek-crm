@@ -3319,6 +3319,13 @@
       "when": 1797578000000,
       "tag": "0481_expense_ai_matching",
       "breakpoints": true
+    },
+    {
+      "idx": 475,
+      "version": "7",
+      "when": 1797579000000,
+      "tag": "0482_ticks_that_work",
+      "breakpoints": true
     }
   ]
 }
