@@ -21,13 +21,11 @@ import { color as C, weight, tabular, type BadgeTone } from '../src/theme/tokens
 /**
  * LEAVE (HR redesign, Dec 2026) — the canvas's "Ask for leave": two tabs, Ask
  * and Mine. Ask is the form itself, on the screen rather than in a sheet:
- * the kind, the days off a week strip, why, and a line saying what will be
+ * the days off a week strip, why (required), and a line saying what will be
  * sent before it is.
  *
- * NO BALANCE IS SHOWN, ANYWHERE. The canvas drew "3 days left" under each
- * kind; Mahek decided (17 Dec 2026) that a salesman is not shown how many
- * days of leave he has — whether a request is paid is the office's decision.
- * Each kind says what it is for instead. The phone still holds
+ * NO BALANCE IS SHOWN, ANYWHERE. Mahek decided (17 Dec 2026) that a salesman
+ * is not shown how many days of leave he has. The phone still holds
  * `leave_balances` because `applyForLeave` records the snapshot the office
  * reads, but nothing here draws a number from it.
  *
@@ -35,20 +33,11 @@ import { color as C, weight, tabular, type BadgeTone } from '../src/theme/tokens
  * office's working week and holidays): a holiday inside the days is named
  * and not counted.
  *
- * The kinds are the four the server records (`leaveTypeOf`), so a phone the
- * balances have not reached can still ask for sick leave on the morning it
- * is needed.
+ * HE IS NOT ASKED WHAT KIND OF LEAVE IT IS. The server still requires one, so
+ * every request goes as `KIND`.
  */
 
-const TYPES = ['Casual', 'Sick', 'Earned', 'Loss of pay'] as const;
-
-/** What each kind is FOR — the line the canvas spent on a balance. */
-const TYPE_LINE: Record<(typeof TYPES)[number], string> = {
-  Casual: 'Personal work',
-  Sick: 'When unwell',
-  Earned: 'Planned time off',
-  'Loss of pay': 'Without pay',
-};
+const KIND = 'Casual';
 
 const HALVES: [string, string][] = [
   ['Morning', 'First half'],
@@ -57,15 +46,15 @@ const HALVES: [string, string][] = [
 
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-type Draft = { type: string; from: string; to: string; half: string | null; reason: string };
-const EMPTY: Draft = { type: 'Casual', from: '', to: '', half: null, reason: '' };
+type Draft = { from: string; to: string; half: string | null; reason: string };
+const EMPTY: Draft = { from: '', to: '', half: null, reason: '' };
 
-type RetakeParams = { retake?: string; kind?: string; fromDate?: string; toDate?: string; half?: string; reason?: string };
+type RetakeParams = { retake?: string; fromDate?: string; toDate?: string; half?: string; reason?: string };
 
 /** A refused request asked again, from Not accepted: the form opens with what he asked the first time. */
 function draftFrom(p: RetakeParams): Draft | null {
   if (p.retake !== '1' || !p.fromDate) return null;
-  return { type: p.kind || EMPTY.type, from: p.fromDate, to: p.toDate || p.fromDate, half: p.half || null, reason: p.reason ?? '' };
+  return { from: p.fromDate, to: p.toDate || p.fromDate, half: p.half || null, reason: p.reason ?? '' };
 }
 
 const TONE: Record<string, BadgeTone> = { Pending: 'amber', Approved: 'success', Rejected: 'danger', Withdrawn: 'neutral' };
@@ -111,7 +100,7 @@ export default function LeaveScreen() {
   const [tab, setTab] = React.useState<'ask' | 'mine'>('ask');
   const [rows, setRows] = React.useState<LeaveRequest[] | null>(null);
   const [lv, setLv] = React.useState<Draft>(retaken ?? EMPTY);
-  const [err, setErr] = React.useState<'dates' | null>(null);
+  const [err, setErr] = React.useState<'dates' | 'reason' | null>(null);
   const [sending, setSending] = React.useState(false);
   const [calendar, setCalendar] = React.useState<LeaveCalendar | null>(null);
   const [named, setNamed] = React.useState<Map<string, string>>(new Map());
@@ -177,11 +166,15 @@ export default function LeaveScreen() {
       feedback('warning');
       return setErr('dates');
     }
+    if (!lv.reason.trim()) {
+      feedback('warning');
+      return setErr('reason');
+    }
     setSending(true);
     try {
       const outcome = await applyForLeave({
         userId: boot.session?.user.id ?? '',
-        kind: lv.type,
+        kind: KIND,
         span: single ? (lv.half ? 'half' : 'one') : 'many',
         fromDate: lv.from,
         toDate: single ? null : lv.to,
@@ -201,7 +194,7 @@ export default function LeaveScreen() {
   const withdraw = (l: LeaveRequest) =>
     askConfirm({
       title: neverWent(l) ? 'Remove this request?' : 'Withdraw this request?',
-      body: l.kind + ' · ' + whenOf(l) + (neverWent(l) ? '\n\nThe office never took it, so it is removed from this phone.' : ''),
+      body: whenOf(l) + (neverWent(l) ? '\n\nThe office never took it, so it is removed from this phone.' : ''),
       confirmLabel: 'Withdraw',
       run: () => {
         void withdrawLeave(l.id)
@@ -263,34 +256,6 @@ export default function LeaveScreen() {
 
       {tab === 'ask' ? (
         <>
-          <View>
-            <T style={[label, weight(700)]}>What kind?</T>
-            <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {TYPES.map((k) => {
-                const on = lv.type === k;
-                return (
-                  <Pressable
-                    key={k}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: on }}
-                    accessibilityLabel={k + ', ' + TYPE_LINE[k]}
-                    onPress={() => patch({ type: k })}
-                    style={{
-                      width: '48.6%',
-                      padding: 12,
-                      borderRadius: 16,
-                      backgroundColor: C.surface,
-                      borderWidth: 2,
-                      borderColor: on ? C.primary : 'transparent',
-                    }}>
-                    <T style={[{ fontSize: 15, color: C.ink }, weight(700)]}>{k}</T>
-                    <T style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{TYPE_LINE[k]}</T>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
           <View>
             <T style={[label, weight(700)]}>Which days?</T>
             <Card style={{ borderRadius: 20, padding: 14 }}>
@@ -364,15 +329,16 @@ export default function LeaveScreen() {
           <View>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginHorizontal: 4, marginBottom: 8 }}>
               <T style={[{ fontSize: 13, color: C.ink }, weight(700)]}>Why?</T>
-              <T style={{ fontSize: 12, color: C.muted }}>optional · tap and speak</T>
+              <T style={{ fontSize: 12, color: C.muted }}>required · tap and speak</T>
             </View>
             <VoiceField value={lv.reason} onChangeText={(v) => patch({ reason: v })} placeholder="Sister's wedding in Amravati" />
+            {err === 'reason' && !lv.reason.trim() ? <T style={{ fontSize: 13, color: C.danger, marginTop: 8 }}>Say why you need leave.</T> : null}
           </View>
 
           {lv.from && dayCount > 0 ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: C.primaryTint, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14 }}>
               <T style={[{ flex: 1, fontSize: 14.5, color: C.ink }, weight(700)]}>
-                {lv.type + ' · ' + span(lv.from, lv.to) + (single && lv.half ? ' · ' + HALVES.find((h) => h[0] === lv.half)?.[1] : '')}
+                {span(lv.from, lv.to) + (single && lv.half ? ' · ' + HALVES.find((h) => h[0] === lv.half)?.[1] : '')}
               </T>
               <T style={[{ fontSize: 14.5, color: C.primaryDeep }, weight(800), tabular]}>{lengthOf(dayCount)}</T>
             </View>
@@ -474,7 +440,7 @@ function RequestCard({ l, onWithdraw }: { l: LeaveRequest; onWithdraw?: () => vo
   return (
     <Card style={{ borderRadius: 22 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <T style={[{ flex: 1, minWidth: 0, fontSize: 17, lineHeight: 22, color: C.ink }, weight(800)]}>{l.kind}</T>
+        <T style={[{ flex: 1, minWidth: 0, fontSize: 17, lineHeight: 22, color: C.ink }, weight(800)]}>Leave</T>
         <Badge tone={TONE[l.state] ?? 'neutral'}>{STATE_LABEL[l.state] ?? l.state}</Badge>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
