@@ -70,11 +70,15 @@ export function visibleIds(ctx: HrmsContext, scope: Scope): Set<string> | null {
   return ids;
 }
 
-/** Active employees a head (or HR) may mark attendance for (spec §6.5). */
+/**
+ * Who somebody may mark attendance for (spec §6.5). `wide` (HR or an HRMS
+ * administrator) is every active employee, any office, heads included; a head
+ * is held to the field and other staff of their own office.
+ */
 export function markableStaff(ctx: HrmsContext, people: Person[], wide: boolean): Person[] {
   const office = ctx.employee?.office ?? null;
   return people.filter(
-    (p) => isActive(p) && !isHead(p) && (office == null || p.office === office) && (wide || isFieldOrOther(p)),
+    (p) => isActive(p) && (wide || (!isHead(p) && (office == null || p.office === office) && isFieldOrOther(p))),
   );
 }
 

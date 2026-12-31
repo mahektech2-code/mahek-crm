@@ -168,8 +168,9 @@ export default async function HrmsHome() {
   }
   if (ctx.powers.has("markStaff") && ctx.screens.has("attendance")) {
     const marked = new Set(rows.map((x) => x.employeeId));
-    const n = markableStaff(ctx, people, has(ctx, "hr") || ctx.administrator).filter((p) => !marked.has(p.id)).length;
-    if (n) watch.push({ l: `${n} staff not yet marked today`, sub: "Field and other staff of your office", action: "Mark", href: hrmsLink("attendance"), tone: "warn" });
+    const wide = has(ctx, "hr") || ctx.administrator;
+    const n = markableStaff(ctx, people, wide).filter((p) => !marked.has(p.id) && (!wide || company || groupIds.includes(p.id))).length;
+    if (n) watch.push({ l: `${n} staff not yet marked today`, sub: wide ? "Every active employee" : "Field and other staff of your office", action: "Mark", href: hrmsLink("attendance"), tone: "warn" });
   }
   if (ctx.powers.has("checkoutStaff") && ctx.screens.has("pendingOut")) {
     const reach = staffInReach(ctx, people, "checkoutStaff");
