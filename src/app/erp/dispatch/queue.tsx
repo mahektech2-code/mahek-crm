@@ -4,6 +4,7 @@ import { NavLink } from "@/components/shell/nav-link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { DispatchQueueRow } from "@/lib/erp/dispatch";
+import { groupQueue } from "@/lib/erp/engines/queue-groups";
 import { erpDispatchHref } from "@/lib/erp/trace-links";
 import { fd, nf } from "@/lib/erp/ui";
 import { Card, cx, EmptyState, Input } from "@/components/ui/primitives";
@@ -65,10 +66,15 @@ export function DispatchQueue({ queue, current, today }: { queue: DispatchQueueR
   const shown = queue.filter((o) => {
     for (const p of pickers) if (f[p.k].length && !p.of(o).some((v) => f[p.k].includes(v))) return false;
     if (!words.length) return true;
-    const hay = [String(o.orderNo), o.delivery, o.billing, o.area ?? "", o.transporter ?? "", o.godown, ...o.products].join(" ").toLowerCase();
+    const hay = [String(o.orderNo), o.delivery, o.billing, o.area ?? "", o.transporter ?? "", o.vehicleNo ?? "", o.godown, ...o.products].join(" ").toLowerCase();
     return words.every((w) => hay.includes(w));
   });
   const on = pickers.filter((p) => f[p.k].length).length;
+  const { ours, groups } = groupQueue(shown);
+  /* A group is shut until tapped. It starts open where it holds the order on
+     screen, or where somebody is searching: a match nobody can see is no match. */
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (key: string, rows: DispatchQueueRow[]) => toggled[key] ?? (on > 0 || words.length > 0 || rows.some((o) => o.orderNo === current));
 
   /* Enter opens the order when the answer is one: a typed number that is on the queue, or the only card left. */
   const go = () => {
@@ -76,6 +82,46 @@ export function DispatchQueue({ queue, current, today }: { queue: DispatchQueueR
     if (no != null && !queue.some((o) => o.orderNo === no)) return router.push(erpDispatchHref(no));
     const hit = no != null ? queue.find((o) => o.orderNo === no) : shown.length === 1 ? shown[0] : null;
     if (hit) router.push(erpDispatchHref(hit.orderNo));
+  };
+
+  const cardOf = (o: DispatchQueueRow) => {
+    const target = Math.round(o.target);
+    const done = target > 0 && o.scanned >= target;
+    const pct = o.target ? Math.min(100, Math.round((100 * o.scanned) / o.target)) : 0;
+    return (
+      <NavLink
+        key={o.orderNo}
+        href={erpDispatchHref(o.orderNo)}
+        aria-current={o.orderNo === current ? "page" : undefined}
+        className={cx(
+          "flex flex-col gap-2 rounded-[10px] border bg-surface px-3.5 py-3 text-ink no-underline hover:no-underline",
+          o.orderNo === current ? "border-brand ring-3 ring-brand-soft" : "border-line hover:border-line-strong",
+        )}
+      >
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="truncate text-sm font-semibold">{o.delivery}</span>
+          <span className="flex-none font-mono text-xs text-faint">{o.orderNo}</span>
+        </span>
+        <span className="truncate text-xs text-muted">
+          {o.godown} · <span className={cx(o.dispatchOn && o.dispatchOn < today ? "text-danger" : undefined)}>{o.dispatchOn ? `leaves ${fd(o.dispatchOn)}` : "no date"}</span> ·{" "}
+          {o.billed ? `billed ${o.billed} of ${o.lines}` : <span className="text-warn-ink">not billed</span>}
+        </span>
+        {o.billing && o.billing !== o.delivery ? <span className="truncate text-xs text-muted">Billed to {o.billing}</span> : null}
+        {o.area || o.transporter ? <span className="truncate text-xs text-muted">{[o.area, o.transporter].filter(Boolean).join(" · ")}</span> : null}
+        {target > 0 ? (
+          <span className="flex items-center gap-3">
+            <span className="h-1 flex-1 overflow-hidden rounded-full bg-divider">
+              <span className={cx("block h-full rounded-full", done ? "bg-success" : "bg-brand")} style={{ width: `${pct}%` }} />
+            </span>
+            <span className="flex-none text-meta text-body tabular-nums">
+              {nf(Math.min(o.scanned, target))}/{nf(target)}
+            </span>
+          </span>
+        ) : (
+          <span className="text-meta text-muted">Nothing to scan</span>
+        )}
+      </NavLink>
+    );
   };
 
   return (
@@ -163,45 +209,29 @@ export function DispatchQueue({ queue, current, today }: { queue: DispatchQueueR
       ) : null}
 
       {shown.length ? (
-        shown.map((o) => {
-          const target = Math.round(o.target);
-          const done = target > 0 && o.scanned >= target;
-          const pct = o.target ? Math.min(100, Math.round((100 * o.scanned) / o.target)) : 0;
-          return (
-            <NavLink
-              key={o.orderNo}
-              href={erpDispatchHref(o.orderNo)}
-              aria-current={o.orderNo === current ? "page" : undefined}
-              className={cx(
-                "flex flex-col gap-2 rounded-[10px] border bg-surface px-3.5 py-3 text-ink no-underline hover:no-underline",
-                o.orderNo === current ? "border-brand ring-3 ring-brand-soft" : "border-line hover:border-line-strong",
-              )}
-            >
-              <span className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-sm font-semibold">{o.delivery}</span>
-                <span className="flex-none font-mono text-xs text-faint">{o.orderNo}</span>
-              </span>
-              <span className="truncate text-xs text-muted">
-                {o.godown} · <span className={cx(o.dispatchOn && o.dispatchOn < today ? "text-danger" : undefined)}>{o.dispatchOn ? `leaves ${fd(o.dispatchOn)}` : "no date"}</span> ·{" "}
-                {o.billed ? `billed ${o.billed} of ${o.lines}` : <span className="text-warn-ink">not billed</span>}
-              </span>
-              {o.billing && o.billing !== o.delivery ? <span className="truncate text-xs text-muted">Billed to {o.billing}</span> : null}
-              {o.area || o.transporter ? <span className="truncate text-xs text-muted">{[o.area, o.transporter].filter(Boolean).join(" · ")}</span> : null}
-              {target > 0 ? (
-                <span className="flex items-center gap-3">
-                  <span className="h-1 flex-1 overflow-hidden rounded-full bg-divider">
-                    <span className={cx("block h-full rounded-full", done ? "bg-success" : "bg-brand")} style={{ width: `${pct}%` }} />
+        <>
+          {ours.map(cardOf)}
+          {groups.map((g) => {
+            const open = isOpen(g.key, g.rows);
+            return (
+              <div key={g.key} className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setToggled({ ...toggled, [g.key]: !open })}
+                  className={cx("flex cursor-pointer items-center gap-2 rounded-control border border-line px-3 py-2 text-left text-sm font-semibold", g.missing ? "bg-surface text-warn-ink" : "bg-brand-soft text-brand")}
+                >
+                  <span aria-hidden className="text-meta">{open ? "▼" : "▶"}</span>
+                  <span className="min-w-0 flex-1 truncate">{g.heading}</span>
+                  <span className="flex-none text-meta font-normal">
+                    {nf(g.rows.length)} {g.rows.length === 1 ? "order" : "orders"}
                   </span>
-                  <span className="flex-none text-meta text-body tabular-nums">
-                    {nf(Math.min(o.scanned, target))}/{nf(target)}
-                  </span>
-                </span>
-              ) : (
-                <span className="text-meta text-muted">Nothing to scan</span>
-              )}
-            </NavLink>
-          );
-        })
+                </button>
+                {open ? g.rows.map(cardOf) : null}
+              </div>
+            );
+          })}
+        </>
       ) : (
         <Card>
           {queue.length ? (
