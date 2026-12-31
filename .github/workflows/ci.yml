@@ -318,7 +318,13 @@ jobs:
       - run: npm ci
 
       - uses: ./.github/actions/swap
+      # The deploy's own limits (deploy.yml), so its build is what is proved here.
       - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: |
+            memory=12g
+            memory-swap=22g
+            cpu-shares=256
       - id: node
         uses: ./.github/actions/node-image
       # main's compile cache, saved by the deploy. Read only, like the layers.
