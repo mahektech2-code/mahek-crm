@@ -207,7 +207,7 @@ const SOON = 86_400_000;
 /** HQ → Expenses: a month's money out, how much of it is explained, and what waits for a founder. */
 export async function founderExpenses(month: string) {
   const [day, config, floor] = await Promise.all([today(), getConfig(), matchFloor()]);
-  const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const last = `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`;
   const to = last < day ? last : day;
   const [{ rows }, conflicts, view, unbilled] = await Promise.all([
     paymentRows({ from: `${month}-01`, to }),
