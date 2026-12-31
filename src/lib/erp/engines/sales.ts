@@ -88,14 +88,18 @@ export function lotCosting(p: { type: OrderType; qtyCans: number; litres: number
 export const costedRate = (c: number | null | undefined): number | null => (c != null && c > 0 ? c : null);
 
 /**
- * How much of a line's freight cost the customer has already paid us back. On a
- * "Paid by customer" line we pay the transporter and bill the same freight to
- * the customer, so it is not our expense. Never more than the cost booked: a
- * line whose transport bill is not entered yet recovers nothing.
+ * How much of a line's freight cost the customer pays, so is not our expense.
+ * On a "Paid by customer" line we pay the transporter and add the freight to the
+ * customer's bill, so the transport bill's share never counts in margin,
+ * whatever was typed as the freight charged. It stays on record as an expense.
+ * Any other extra expense on the line is recovered only up to what the charged
+ * figure has left over after that share.
  */
-export function freightRecoveredPaise(p: { freightTerm: string | null; chargedPaise: number | null; extraPaise: number | null }): number {
+export function freightRecoveredPaise(p: { freightTerm: string | null; chargedPaise: number | null; sharePaise: number | null; otherPaise: number | null }): number {
   if (freightKey(p.freightTerm) !== "paid_by_customer") return 0;
-  return Math.max(0, Math.min(p.chargedPaise ?? 0, p.extraPaise ?? 0));
+  const share = Math.max(0, p.sharePaise ?? 0);
+  const left = Math.max(0, (p.chargedPaise ?? 0) - share);
+  return share + Math.max(0, Math.min(left, p.otherPaise ?? 0));
 }
 
 export function margin(p: { amountPaise: number | null; discountedPaise: number | null; costingPaise: number | null; creditNotePaise: number | null }): number | null {

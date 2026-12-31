@@ -235,12 +235,14 @@ test("paid by customer is our transporter bill to pay, and buys at To Pay rates"
 });
 
 test("freight a paid-by-customer line was charged is not our expense", () => {
-  const r = (freightTerm: string | null, chargedPaise: number | null, extraPaise: number | null) => freightRecoveredPaise({ freightTerm, chargedPaise, extraPaise });
+  const r = (freightTerm: string | null, chargedPaise: number | null, sharePaise: number | null, otherPaise: number | null = null) =>
+    freightRecoveredPaise({ freightTerm, chargedPaise, sharePaise, otherPaise });
   assert.equal(r("paid_by_customer", 200_000, 200_000), 200_000);
-  assert.equal(r("paid_by_customer", 150_000, 200_000), 150_000, "charged less than we paid: the rest is ours");
-  assert.equal(r("paid_by_customer", 250_000, 200_000), 200_000, "never more than the cost booked");
+  assert.equal(r("paid_by_customer", 150_000, 200_000), 200_000, "the transport bill never counts, whatever was charged");
+  assert.equal(r("paid_by_customer", 0, 200_000), 200_000);
   assert.equal(r("paid_by_customer", 200_000, null), 0, "no transport bill entered yet");
-  assert.equal(r("paid_by_customer", 0, 200_000), 0);
+  assert.equal(r("paid_by_customer", 250_000, 200_000, 80_000), 250_000, "other extras only up to what the charge has left");
+  assert.equal(r("paid_by_customer", 0, 200_000, 80_000), 200_000);
   assert.equal(r("paid", 200_000, 200_000), 0);
   assert.equal(r("to_pay", 200_000, 200_000), 0);
   assert.equal(r(null, 200_000, 200_000), 0);
