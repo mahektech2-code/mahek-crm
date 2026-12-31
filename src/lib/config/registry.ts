@@ -1590,6 +1590,30 @@ export const SETTINGS = [
     default: "Sales",
   },
   {
+    key: "tally.creditNoteVoucherType",
+    type: "text",
+    category: "payments",
+    label: "Voucher type for credit notes",
+    description: "The Tally voucher type an approved credit note is created as, exactly as Tally names it.",
+    default: "Credit Note",
+  },
+  {
+    key: "tally.creditNoteNumberFormat",
+    type: "text",
+    category: "payments",
+    label: "Credit note number series",
+    description: "{fy} becomes the financial year. The next number is one past the highest Tally holds in this series.",
+    default: "CN/{fy}/",
+  },
+  {
+    key: "tally.creditNoteLedger",
+    type: "text",
+    category: "payments",
+    label: "Credit note (discount) ledger",
+    description: "The Tally ledger a credit note is booked to. Blank: approved credit notes wait, and nothing is sent to Tally.",
+    default: "",
+  },
+  {
     key: "tally.salesLedger",
     type: "text",
     category: "payments",
@@ -9358,6 +9382,9 @@ export type Config = {
   "tally.einvoiceDays": number;
   "tally.billNumberFormat": string;
   "tally.billVoucherType": string;
+  "tally.creditNoteVoucherType": string;
+  "tally.creditNoteNumberFormat": string;
+  "tally.creditNoteLedger": string;
   "tally.salesLedger": string;
   "tally.cgstLedger": string;
   "tally.sgstLedger": string;

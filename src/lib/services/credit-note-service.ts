@@ -8,6 +8,7 @@ import {
   auditLog,
   bills,
   complaints,
+  creditNotes,
   customers,
   paymentReceipts,
   payments,
@@ -93,6 +94,8 @@ export async function pendingCreditNotes(): Promise<CreditNoteRequest[]> {
       and(
         eq(complaints.requestCn, true),
         sql`coalesce(${complaints.cnStatus}, 'requested') in ('requested', 'under_review')`,
+        /* One already raised for approval is on that list instead. */
+        sql`not exists (select 1 from credit_notes n where n.complaint_id = complaints.id)`,
       ),
     )
     .orderBy(sql`complaints.created_at asc`);
@@ -195,6 +198,9 @@ export async function issueCreditNote(input: {
     .where(eq(complaints.id, input.complaintId));
 
   if (!row) return err("That request no longer exists.", "not_found");
+  if (await raised(input.complaintId)) {
+    return err("This one was raised for approval. Approve or reject it under Accounts → Credit notes.", "conflict");
+  }
   if (!row.complaint.requestCn) {
     return err("No credit note was asked for on this complaint.", "conflict");
   }
@@ -300,6 +306,12 @@ export async function issueCreditNote(input: {
   );
 }
 
+/** Whether a credit note was raised for approval on this complaint. */
+async function raised(complaintId: string): Promise<boolean> {
+  const [n] = await db.select({ id: creditNotes.complaintId }).from(creditNotes).where(eq(creditNotes.complaintId, complaintId));
+  return !!n;
+}
+
 /** Refuse one. The telecaller who raised it has to explain it, so say why. */
 export async function refuseCreditNote(
   complaintId: string,
@@ -318,6 +330,9 @@ export async function refuseCreditNote(
     .from(complaints)
     .where(eq(complaints.id, complaintId));
   if (!row) return err("That request no longer exists.", "not_found");
+  if (await raised(complaintId)) {
+    return err("This one was raised for approval. Reject it under Accounts → Credit notes.", "conflict");
+  }
 
   const status = row.cnStatus ?? "requested";
   if (status === "issued") {
@@ -419,7 +434,7 @@ export async function issuedCreditNotes(limit = 200): Promise<IssuedCreditNote[]
   }>(sql`
     select c.id as "complaintId", c.customer_id as "customerId", cu.name as "customerName",
            coalesce(c.cn_amount, r.amount, 0) as amount, c.cn_reference as reference,
-           b.bill_no as "billNo", c.category::text as category, c.description,
+           coalesce((select string_agg(distinct lb.bill_no, ', ') from credit_note_lines l join bills lb on lb.id = l.bill_id where l.complaint_id = c.id), b.bill_no) as "billNo", c.category::text as category, c.description,
            r.confirmed_at as "issuedAt", u.name as "issuedByName"
       from complaints c
       join customers cu on cu.id = c.customer_id

@@ -753,6 +753,10 @@ const DESCRIBE: Record<string, Describer> = {
   "order.accountsEdit": (c) => ({ says: ["changed the lines of order", strong(str(c.a.orderNo) ?? ""), "from", c.subject(), "before approving it"], changes: false }),
   "order.change.accept": (c) => ["accepted a change to an order from", c.subject()],
   "order.change.decline": (c) => ["declined a change to an order from", c.subject()],
+  "creditnote.raise": (c) => ({
+    says: ["raised a credit note of", strong(rupees(c.a.amount) ?? "an amount"), "for approval for", c.subject()],
+    changes: false,
+  }),
   "creditnote.issue": (c) => ({
     says: ["issued a credit note of", strong(rupees(c.a.amount) ?? "an amount"), "to", c.subject()],
     changes: false,

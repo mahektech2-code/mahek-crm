@@ -314,7 +314,7 @@ export async function tallyBillsNeedingAttention() {
  * company open — what the next number and every unfinished send are judged
  * against. `why` when none answered.
  */
-async function readTallyNumbers(hosts: string[], wanted: string, others: string, timeoutMs: number): Promise<{ host: string; company: string; taken: Array<string | null> } | { why: string }> {
+export async function readTallyNumbers(hosts: string[], wanted: string, others: string, timeoutMs: number): Promise<{ host: string; company: string; taken: Array<string | null> } | { why: string }> {
   const why: string[] = [];
   for (const h of hosts) {
     try {

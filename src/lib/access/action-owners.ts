@@ -93,7 +93,8 @@ export const ACTION_OWNERS: Record<Capability, Partial<Record<AppId, Owner[]>>> 
   "order.approve": { accounts: [e("accounts.approvals")] },
   "payment.record": { crm: [a("crm.payments")], sales: [a("sales.payments")], accounts: [a("accounts.record")], field: [a("field.collections")] },
   "payment.confirm": { accounts: [e("accounts.payments")] },
-  "creditnote.issue": { accounts: [e("accounts.credits")] },
+  "creditnote.raise": { accounts: [e("accounts.credits")] },
+  "creditnote.issue": { accounts: [d("accounts.credits")] },
   "sheet.import": { crm: [e("crm.settings")], sales: [e("sales.prefs")], accounts: [e("accounts.import")] },
 
   /* No Accounts screen draws the policy; held on the desk's home until somebody decides where it lives. */

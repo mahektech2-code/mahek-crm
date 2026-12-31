@@ -3298,6 +3298,13 @@
       "when": 1797405060000,
       "tag": "0478_hrms_bonus",
       "breakpoints": true
+    },
+    {
+      "idx": 472,
+      "version": "7",
+      "when": 1797405120000,
+      "tag": "0479_credit_note_approvals",
+      "breakpoints": true
     }
   ]
 }
