@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { hrmsAttendance, hrmsHolidays, hrmsLeaveRequests, hrmsStaffTimings, type HrmsAttendance } from "@/db/schema";
+import { hrmsAttendance, hrmsHolidays, hrmsLeaveRequests, hrmsStaffTimings, mbosAttendanceDays, type HrmsAttendance } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { dayFigures, minutesBetween, type AttendanceCfg, type DayFigures } from "../engines/attendance";
 import { holidayApplies, holidaysInside, type HolidayRef } from "../engines/leave";
@@ -42,9 +42,8 @@ export type DayRow = HrmsAttendance & { fig: DayFigures; graceMin: number };
  * the absentee list or payroll, and a salary prepared for him counted him
  * absent every day he had worked. His handset days are read here as rows of
  * the register, method "field", for anybody whose MahekOne account is linked
- * to their employee record. They are read-only in HRMS (`isFieldDay`): the
- * handset and the Sales Dashboard's attendance screen are where they are
- * corrected. Where a person has both a web check-in and a handset day on one
+ * to their employee record. They are read-only in HRMS (`isFieldDay`) but for
+ * one thing: a forgotten punch-out, closed by `closeFieldDay`. Where a person has both a web check-in and a handset day on one
  * date, the web row is the day — it is the one HRMS can edit.
  */
 export async function attendanceRows(opts: { employeeIds?: string[] | null; from?: string; to?: string }): Promise<DayRow[]> {
@@ -90,6 +89,34 @@ export async function attendanceByIds(ids: string[]): Promise<DayRow[]> {
 /** A register row that is a handset day, read from the field app and corrected there. */
 export const isFieldDay = (r: { id: string }) => r.id.startsWith(FIELD_PREFIX);
 const FIELD_PREFIX = "mbos:";
+
+/**
+ * A punch-out the salesman never made, written onto his handset day by the
+ * office. The open stretch is marked `closedBy: "office"` so a later re-send
+ * from his phone — which never learns of this — cannot reopen it
+ * (`handleAttendance`). False where the day is already closed or he punched in
+ * again after the time given.
+ */
+export async function closeFieldDay(q: Pick<typeof db, "execute">, rowId: string, out: string, byUserId: string): Promise<boolean> {
+  const dayId = rowId.slice(FIELD_PREFIX.length);
+  const [d] = (await q.execute(sql`
+    select day::text as "day", sessions, check_out_at as "checkOutAt" from mbos_attendance_days where id = ${dayId} for update
+  `)) as unknown as { day: string; sessions: MbosSession[] | null; checkOutAt: string | null }[];
+  if (!d || d.checkOutAt) return false;
+  const at = new Date(`${d.day}T${out}:00+05:30`);
+  const sessions = d.sessions ?? [];
+  if (sessions.some((s) => s.outAt == null && s.inAt >= at.getTime())) return false;
+  const closed = sessions.map((s) => (s.outAt == null ? { ...s, outAt: at.getTime(), closedBy: "office" as const } : s));
+  await q.execute(sql`
+    update mbos_attendance_days
+       set check_out_at = ${at.toISOString()}::timestamptz, sessions = ${JSON.stringify(closed)}::jsonb,
+           updated_at = now(), updated_by_id = ${byUserId}
+     where id = ${dayId}
+  `);
+  return true;
+}
+
+type MbosSession = NonNullable<(typeof mbosAttendanceDays.$inferSelect)["sessions"]>[number];
 
 /** HH:MM in the business's zone — a stored instant named in its zone before it becomes a wall clock. */
 const hhmm = (at: Date | string | null) => (at ? nowHM(new Date(at)) : null);

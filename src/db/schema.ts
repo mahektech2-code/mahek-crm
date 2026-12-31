@@ -9177,7 +9177,7 @@ export const mbosAttendanceDays = pgTable(
           /** Closed for him, not by him: once by `markMissedCheckouts`, now by the phone at home. */
           autoClosed?: boolean;
           /** Why it was closed for him: `home` (`closeDayAtHome`). */
-          closedBy?: "home";
+          closedBy?: "home" | "office";
         }[]
       >()
       .notNull()

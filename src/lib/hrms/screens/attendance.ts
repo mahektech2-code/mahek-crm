@@ -3,6 +3,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceGrace, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests, type HrmsAttendanceGrace } from "@/db/schema";
 import { confirmImpact } from "@/lib/impact/registry";
+import { recomputeAttendanceVerdicts } from "@/lib/services/attendance-verdict-service";
 import { readConfirmation } from "@/lib/impact/types";
 import { parseCsv } from "@/lib/csv";
 import { getConfig } from "@/lib/config/store";
@@ -12,7 +13,7 @@ import type { ActionSpec, ColSpec, Contact, FormSpec, ListRow, RowField, ToolSpe
 import { has, managesFor, scopeOf, type HrmsContext, type Scope } from "../access";
 import { hrmsAudit, hrmsId, inTx, refuse, stampLine, text, today, fieldErr, okVoid, err, ok, type HrmsScreenModule, type ScreenQuery } from "../server";
 import { allPeople, byId, isActive, markableStaff, staffInReach, timingMap, visibleIds, type Person } from "../services/people";
-import { attendanceByIds, attendanceCfg, attendanceRows, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
+import { attendanceByIds, attendanceCfg, attendanceRows, closeFieldDay, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
 import { closeGrace, graceHistory } from "../services/attendance-grace";
 import { graceSpan, typedMinutes, verdictWith, type GraceDay } from "../grace";
 import { tellPowerHolders } from "../services/notify";
@@ -217,13 +218,34 @@ async function applyGrace(ctx: HrmsContext, ids: string[], v: Record<string, str
   );
 }
 
+function officerOutAction(ctx: HrmsContext, r: DayRow): ActionSpec {
+  return {
+    id: "officerOut",
+    l: "Check out on their behalf",
+    why: has(ctx, "checkoutStaff") ? undefined : "Only a department head or someone who can check out other people can do this",
+    prompt: {
+      title: "Check out on their behalf",
+      sub: `${fdShort(r.date)} · checked in ${r.checkIn}`,
+      submit: "Check out",
+      init: { out: r.officialOut ?? "" },
+      fields: [
+        { k: "out", l: "Check-out time", t: "time", req: true },
+        { k: "remark", l: "Remark", t: "text" },
+      ],
+    },
+  };
+}
+
 function actionsFor(ctx: HrmsContext, r: DayRow, t: string): ActionSpec[] {
   /* A handset day is the field app's record: corrected there, by the person or
      on the Sales Dashboard's attendance screen, never written over from here.
      Grace is not a correction of it — it is HRMS's own allowance. */
-  if (isFieldDay(r)) return [];
   const own = r.employeeId === ctx.employee?.id;
   const a: ActionSpec[] = [];
+  /* The one thing done from here: a punch-out somebody forgot. Past days only
+     — the phone does not pull this, so closing today's would leave him
+     working on a day the office calls closed. */
+  if (isFieldDay(r)) return !r.checkOut && !own && r.date < t ? [officerOutAction(ctx, r)] : [];
   if (!r.checkOut && own) {
     if (r.date === t) a.push({ id: "goHome", l: "Check out", primary: true, href: "/hrms" });
     else
@@ -242,22 +264,7 @@ function actionsFor(ctx: HrmsContext, r: DayRow, t: string): ActionSpec[] {
         },
       });
   }
-  if (!r.checkOut && !own)
-    a.push({
-      id: "officerOut",
-      l: "Check out on their behalf",
-      why: has(ctx, "checkoutStaff") ? undefined : "Only a department head or someone who can check out other people can do this",
-      prompt: {
-        title: "Check out on their behalf",
-        sub: `${fdShort(r.date)} · checked in ${r.checkIn}`,
-        submit: "Check out",
-        init: { out: r.officialOut ?? "" },
-        fields: [
-          { k: "out", l: "Check-out time", t: "time", req: true },
-          { k: "remark", l: "Remark", t: "text" },
-        ],
-      },
-    });
+  if (!r.checkOut && !own) a.push(officerOutAction(ctx, r));
   if (has(ctx, "editAtt"))
     a.push({
       id: "setIn",
@@ -561,8 +568,12 @@ const attendance: HrmsScreenModule = {
     },
     async officerOut(ctx, id, v) {
       if (!has(ctx, "checkoutStaff")) return err("Only a department head or someone who can check out other people can do this", "not_permitted");
-      const [r] = await db.select().from(hrmsAttendance).where(eq(hrmsAttendance.id, id));
+      /* A handset day lives in the field app's table, not this one. */
+      const field = isFieldDay({ id });
+      const [r] = field ? await attendanceByIds([id]) : await db.select().from(hrmsAttendance).where(eq(hrmsAttendance.id, id));
       if (!r) return err("That day no longer exists.", "not_found");
+      if (field && r.employeeId === ctx.employee?.id) return err("Somebody else has to check you out of a field day", "not_permitted");
+      if (field && r.date >= today()) return err("He can still punch out on his phone today. Do this from tomorrow.");
       const reach = staffInReach(ctx, await allPeople(), "checkoutStaff");
       if (reach && !reach.has(r.employeeId)) return err("You can check out only your team and the staff of your office", "not_permitted");
       if (r.checkOut) return err(`Already checked out at ${r.checkOut} on ${fdShort(r.date)}`);
@@ -570,8 +581,12 @@ const attendance: HrmsScreenModule = {
       const locked = await lockRefusal([r.date]);
       if (locked) return err(locked);
       const remark = text(v.remark) ?? `Checked out by ${ctx.user.name}`;
-      await db.transaction(async (tx) => {
-        await tx.update(hrmsAttendance).set({ checkOut: v.out, remark, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+      const closed = await db.transaction(async (tx) => {
+        if (field) {
+          if (!(await closeFieldDay(tx, id, v.out, ctx.user.id))) return false;
+        } else {
+          await tx.update(hrmsAttendance).set({ checkOut: v.out, remark, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(hrmsAttendance.id, id));
+        }
         await recordCorrection(tx, {
           employeeId: r.employeeId,
           date: r.date,
@@ -583,7 +598,11 @@ const attendance: HrmsScreenModule = {
           askedBy: { id: ctx.user.id, name: ctx.user.name },
           approvedBy: { id: ctx.user.id, name: ctx.user.name },
         });
+        return true;
       });
+      if (!closed) return fieldErr("out", "He punched in again after that time, or the day is already closed");
+      /* The handset day's status and hours are a cache, rebuilt for that day. */
+      if (field) await recomputeAttendanceVerdicts({ from: r.date, to: r.date });
       await hrmsAudit(ctx, "hrms.attendance.officerCheckOut", "hrms_attendance", id, null, { checkOut: v.out });
       return okVoid(`Checked out at ${v.out}`);
     },
