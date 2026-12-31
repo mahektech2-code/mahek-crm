@@ -73,6 +73,8 @@ const files = [
   "src/lib/expense-entries.integration.test.ts",
   // Matching: payments to expenses, part payments, claims, and asking a department about a payment.
   "src/lib/expense-matching.integration.test.ts",
+  // What AI suggests about those payments, asking departments, and conflicts from raising to settling.
+  "src/lib/expense-ai.integration.test.ts",
   // Limits: monthly allowances, going past them, and who approves.
   "src/lib/expense-limits.integration.test.ts",
   // Tally's bank and cash line by line, both companies, on a fake Tally; and what a ledger is for, confirmed.

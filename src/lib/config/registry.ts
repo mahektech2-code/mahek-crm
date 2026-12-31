@@ -1414,6 +1414,44 @@ export const SETTINGS = [
     max: 720,
   },
   {
+    key: "expenses.aiMatching",
+    type: "boolean",
+    category: "payments",
+    label: "Expense matching: let AI read the payments",
+    description:
+      "AI reads each Tally payment nothing explains yet, with the expenses entered around it, and suggests the match or drafts the missing expense. A person still confirms every one. Off: the same screens work from the rules alone, and nothing is sent to an AI provider.",
+    default: true,
+  },
+  {
+    key: "expenses.aiModel",
+    type: "text",
+    category: "payments",
+    label: "Expense matching: OpenAI model",
+    description: "Used when OpenAI answers. It must accept images, because it also reads bills. The Claude model is under AI.",
+    default: "gpt-5-mini",
+  },
+  {
+    key: "expenses.aiStrongConfidence",
+    type: "integer",
+    category: "payments",
+    label: "Expense matching: how sure AI must be for a strong match (percent)",
+    description:
+      "Only strong matches are included in the one-press match. The amounts must also agree to the paisa, something besides the amount must agree, and no other expense may fit as well.",
+    default: 85,
+    min: 50,
+    max: 100,
+  },
+  {
+    key: "expenses.conflictEscalateDays",
+    type: "integer",
+    category: "payments",
+    label: "Expense conflicts: go to the founders after (days)",
+    description: "A conflict that has waited this many days with the same person or with Accounts goes to the founders by itself. 0: never.",
+    default: 5,
+    min: 0,
+    max: 60,
+  },
+  {
     key: "tally.timeoutSeconds",
     type: "integer",
     category: "payments",
@@ -9365,6 +9403,10 @@ export type Config = {
   "expenses.regularBillGraceDays": number;
   "expenses.managerApprovalCapPaise": number;
   "expenses.approvalReminderHours": number;
+  "expenses.aiMatching": boolean;
+  "expenses.aiModel": string;
+  "expenses.aiStrongConfidence": number;
+  "expenses.conflictEscalateDays": number;
   "tally.timeoutSeconds": number;
   "tally.salesVoucherTypes": string;
   "tally.amountTolerancePaise": number;

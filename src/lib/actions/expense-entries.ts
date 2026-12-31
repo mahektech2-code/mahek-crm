@@ -8,13 +8,15 @@ import { attachments, auditLog, employees, expenseApprovals, expenseAssignments,
 import { listUserApps } from "@/lib/access";
 import { requireCapability } from "@/lib/access-control";
 import { requireUser } from "@/lib/auth";
-import { entryLabel, EXPENSE_AREAS, expenseProblems, type ExpenseInput } from "@/lib/engines/expense-entries";
+import { entryLabel, EXPENSE_AREAS, expenseProblems, isExpenseCompany, type ExpenseInput } from "@/lib/engines/expense-entries";
+import { departmentOfUser } from "@/lib/erp/money";
 import { money } from "@/lib/format";
 import { notifyEvent } from "@/lib/notify-event";
 import { today } from "@/lib/recompute";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
+import { readPaymentsSoon } from "@/lib/services/expense-ai-service";
 import { canSeeExpense, expenseDesk, expenseRules, myExpensesHome, myExpensesLink, similarExpenses } from "@/lib/services/expense-entry-service";
-import { inDepartment, lockRefusal, takenOfSources, tallyOutLines } from "@/lib/services/expense-matching-service";
+import { inDepartment, lockRefusal, payableLine, paymentsLike, takenOfSources, tallyOutLines } from "@/lib/services/expense-matching-service";
 import { expenseCompanyOfTally, parseSourceKey } from "@/lib/engines/expense-matching";
 import { ledgerRoles } from "@/lib/services/tally-read-service";
 import { matchPayment } from "@/lib/actions/expense-matching";
@@ -45,6 +47,8 @@ async function audit(tx: Tx, who: Who, action: string, id: string, before: unkno
 }
 
 function refresh() {
+  /* What AI said about the payments may no longer hold. */
+  readPaymentsSoon();
   try {
     revalidatePath("/accounts/expenses");
   } catch {
@@ -90,6 +94,10 @@ async function save(id: string | null, x: ExpenseInput, billLater: boolean): Pro
       if (expenseCompanyOfTally(assignment.tallyCompany) !== x.company) return err("That payment was made by the other company. Choose its company.", "validation");
     }
     if (x.forEmployeeId && !(await db.select({ id: employees.id }).from(employees).where(eq(employees.id, x.forEmployeeId))).length) return err("That person is not in HRMS.", "not_found");
+
+    /* "Tally already has it: this one." Only a hint for Accounts, so one that no longer holds is dropped, not refused. */
+    const said = !id && !assignment && x.paymentKey ? await payableLine(x.paymentKey, { company: x.company, amountPaise: x.amountPaise! }) : null;
+    const saidFor = said ? x.department?.trim() || (await departmentOfUser(user.id)) || "No department" : null;
 
     const text = (s: string) => s.trim() || null;
     const values = {
@@ -166,6 +174,14 @@ async function save(id: string | null, x: ExpenseInput, billLater: boolean): Pro
         if (!made) return (await tx.select().from(expenseEntries).where(and(eq(expenseEntries.requestKey, x.requestKey), eq(expenseEntries.enteredById, user.id))))[0] ?? null;
         row = made;
         await audit(tx, user, "expense.enter", row.id, null, { no: row.entryNo, ...values });
+        if (said)
+          await tx
+            .insert(expenseAssignments)
+            .values({
+              id: `eas_${randomUUID().slice(0, 12)}`, tallyCompany: said.company, tallyVoucherGuid: said.voucherGuid, tallyLedgerGuid: said.ledgerGuid, amountPaise: said.absPaise, paidOn: said.date,
+              department: saidFor!, status: "submitted", expenseId: row.id, answeredById: user.id, answeredAt: new Date(),
+            })
+            .onConflictDoNothing();
         if (assignment) {
           const [taken] = await tx
             .update(expenseAssignments)
@@ -255,6 +271,18 @@ async function overLimitRefusal(m: { breaches: Breach[]; extraPaise: number }, r
     error: `This is ${money(m.extraPaise)} over the month's limit (${m.breaches.map((b) => b.scope).join("; ")}). Say why, and it goes to ${approvers.length ? approvers.join(" or ") : "an administrator"} to approve.`,
     detail: { overLimit: { extraPaise: m.extraPaise, breaches: m.breaches, approvers, why: route.why } },
   };
+}
+
+/** While an expense is being typed: the payment Tally already has for exactly this amount, if one is still unexplained. */
+export async function findPayment(x: { company: string; amountPaise: number; date: string }): Promise<Result<Array<{ key: string; label: string; cash: boolean }>>> {
+  try {
+    const user = await requireUser();
+    if (!(await listUserApps(user.id)).length) return err("No app is on your account.", "not_permitted");
+    if (!Number.isSafeInteger(x.amountPaise) || x.amountPaise <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || Number.isNaN(Date.parse(x.date)) || !isExpenseCompany(x.company)) return ok([]);
+    return ok(await paymentsLike({ ...x, company: x.company }));
+  } catch (e) {
+    return fromThrown(e);
+  }
 }
 
 /** Moves an expense that is not cancelled to `status`, with its reason. Null: already cancelled. */

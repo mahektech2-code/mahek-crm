@@ -176,6 +176,8 @@ export type JobName =
   | "website-review-expiry"
   /** Expense approvals still waiting past `expenses.approvalReminderHours`: whoever can approve is reminded, again each interval. Hourly. */
   | "expense-approval-reminders"
+  /** AI reads the Tally payments nothing explains yet, and conflicts that waited too long go to the founders. Hourly, and after each read of Tally. */
+  | "expense-ai"
   /** Accounts told once a month about each regular bill that is late or higher than usual. Hourly. */
   | "regular-bills"
   /** Phones still holding unsent records: a silent push to wake the quiet ones, and the salesman and his manager told past the alert hours. Half-hourly, from the cycle. */
@@ -935,6 +937,17 @@ async function expenseApprovalRemindersStep() {
   return { recordsAffected: n, detail: n ? `${n} waiting approval${n === 1 ? "" : "s"} reminded` : "nothing due a reminder" };
 }
 
+async function expenseAiStep() {
+  const { readPayments } = await import("./services/expense-ai-service");
+  const { escalateConflicts } = await import("./services/expense-conflict-notify");
+  const escalated = await escalateConflicts(new Date());
+  const r = await readPayments();
+  return {
+    recordsAffected: r.read + escalated,
+    detail: `${r.looked} payments unexplained · ${r.read} read again (${r.byModel} by AI) · ${r.matches} matches suggested · ${r.drafts} drafts${escalated ? ` · ${escalated} conflict${escalated === 1 ? "" : "s"} to the founders` : ""}`,
+  };
+}
+
 async function regularBillsStep() {
   const { istNow } = await import("./whatsapp-rules");
   /* Tally has the day's payments by the morning, and nobody is told at midnight. */
@@ -1151,6 +1164,11 @@ export async function runHourly(triggeredById?: string): Promise<JobResult[]> {
     results.push(await run("regular-bills", regularBillsStep, triggeredById));
   } catch (e) {
     console.error("Hourly: regular bills failed:", e instanceof Error ? e.message : e);
+  }
+  try {
+    results.push(await run("expense-ai", expenseAiStep, triggeredById));
+  } catch (e) {
+    console.error("Hourly: expense AI failed:", e instanceof Error ? e.message : e);
   }
   results.push(await run("accounts-sla", accountsSlaStep, triggeredById));
   results.push(await run("price-lists-supersede", priceListsSupersedeStep, triggeredById));
@@ -1717,7 +1735,12 @@ export async function runJob(
         await run(
           "tally-sync",
           // Somebody pressed Read Tally now: not held to the office-hours window.
-          async () => (await import("./services/tally-sync-service")).syncTally({ manual: !!triggeredById }),
+          async () => {
+            const r = await (await import("./services/tally-sync-service")).syncTally({ manual: !!triggeredById });
+            /* What came in is read straight after, without holding this job open for a model. */
+            void import("./services/expense-ai-service").then((m) => m.readPayments()).catch((e) => console.error("Expense AI: read after Tally failed:", e instanceof Error ? e.message : e));
+            return r;
+          },
           triggeredById,
         ),
       ];
@@ -1729,6 +1752,8 @@ export async function runJob(
       return [await run("regular-bills", regularBillsStep, triggeredById)];
     case "expense-approval-reminders":
       return [await run("expense-approval-reminders", expenseApprovalRemindersStep, triggeredById)];
+    case "expense-ai":
+      return [await run("expense-ai", expenseAiStep, triggeredById)];
     case "accounts-sla":
       return [await run("accounts-sla", accountsSlaStep, triggeredById)];
     case "feedback-fixes":

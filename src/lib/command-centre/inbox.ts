@@ -472,6 +472,25 @@ async function rules(): Promise<Rule[]> {
     });
   }
 
+  /* Expense conflicts handed to the founders, by a person or by waiting too long. */
+  const spent = await one(
+    db.execute<{ n: number; oldest: string | null }>(sql`
+      select count(*)::int as n, min(c.with_since)::text as oldest from expense_conflicts c where c.status = 'open' and c.with_who = 'founders'
+    `),
+  );
+  if (spent && spent.n > 0) {
+    out.push({
+      id: `expense-conflicts-${day}`,
+      sev: "Soon",
+      area: "Accounts",
+      since: spent.oldest ? `Waiting ${waited((Date.now() - Date.parse(spent.oldest)) / 3_600_000)}` : "Waiting",
+      title: `${plural(spent.n, "expense conflict")} to settle`,
+      why: "Accounts and the people who spent the money could not settle these between them.",
+      action: "Open Expenses",
+      go: "expenses",
+    });
+  }
+
   const order: Record<InboxSeverity, number> = { Urgent: 0, Soon: 1, Watch: 2 };
   return out.sort((a, b) => order[a.sev] - order[b.sev]);
 }

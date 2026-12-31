@@ -21,7 +21,10 @@ what the person SAID. No screen calls it paid on that word: the status reads
 
 **ONE SCREEN, MOUNTED IN FIVE APPS.** `components/expenses/expenses-page.tsx`
 at `MY_EXPENSES_PATH` (Accounts, CRM, ERP, Sales, HRMS), always open like My
-tasks, and with `desk` at `/accounts/expenses` (`accounts.expenses`). The list
+tasks, and with `desk` at `/accounts/expenses` (`accounts.expenses`). `/my-expenses` is the same
+screen outside every app (`app="any"`), linked from the launcher, for HQ, Hire,
+Factory and Tasks, which have none; it is not `AppFrame`, because it is opened
+on phones, so it brings its own `ToastProvider`. The list
 is the same whichever app it is opened in: an expense belongs to a person and
 a department, never to the app it was typed in.
 
@@ -184,3 +187,73 @@ paid in each of the last three months, or added by hand. Taking one off is
 remembered. The hourly job `regular-bills` tells Accounts from 10 am, once per
 bill, month and state (event `orders.regularBill.look`), when one is late,
 short of its usual number, or above usual by `expenses.regularBillHigherPercent`.
+
+## AI matching, conflicts and bill reading (31 December 2026)
+
+**IT IS READ AHEAD, AND IT ONLY SUGGESTS.** `services/expense-ai-service.ts`
+reads every Tally payment nothing explains yet, eight to a call, and keeps the
+answer in `expense_ai_reads`: the expenses it paid, or a DRAFT of the expense
+nobody entered. It runs after each read of Tally, after an expense or match
+changes (`readPaymentsSoon`, after the response), and hourly (`expense-ai`).
+A payment is asked about again only when its `fingerprint` changes (the
+payment, the expenses it could be, the records beside it), so a quiet hour
+costs nothing. The owner's rule stands: Accounts confirm every match, through
+`matchPayment`, which checks both sides again.
+
+**THE ARITHMETIC IS NEVER THE MODEL'S.** It picks numbers from a list we wrote
+and each pick is checked against it. `strengthOf` (pure, `engines/expense-ai.ts`)
+calls a match STRONG only when the model is sure enough
+(`expenses.aiStrongConfidence`), the amounts are equal to the paisa, something
+besides the amount agrees, and nothing else fits as well. "Match the N strong
+ones" takes only those, and only the ones the person was shown. `matchesView`
+lays the stored answer over today's rows, so a suggestion one side of which has
+moved is not offered. With no key, no credit or `expenses.aiMatching` off,
+`ruleMatch` and the ledger's purpose answer instead and the screen says so.
+"Not a match" is `expense_ai_rejections`, and that pair is never suggested
+again.
+
+**COUNTED SOMEWHERE ELSE ALREADY.** A cash payment Petty Cash has, or field
+expenses HRMS paid back, would be counted twice as an expense. The draft says so
+(`warning`), it is left out of "Ask for N", one press cannot enter it, and
+"Counted already" records `expense_payments_elsewhere`. `takenOfSources` counts
+that as all of the payment used, which is the one place that keeps every screen
+and `matchPayment` agreeing.
+
+**DRAFTS REACH A DEPARTMENT ONLY WHEN ACCOUNTS ASK IT** (`askDepartments`, an
+assignment as before). Its people see "Is this yours?" with the draft filled in.
+"Yes, enter it" is `confirmDraft` → `saveExpense`, so bills and limits refuse it
+exactly as the form would, and the form then opens filled in.
+
+**TALLY'S NOTES ARE ON THE EXPENSE LINE, not the bank line**, for most of the
+office's vouchers. `tallyOutLines` reads every line of the voucher; reading only
+the bank's left 97 of 113 payments looking as if they had no note.
+
+**WHILE TYPING AN EXPENSE**, `findPayment` says whether Tally already has a
+payment of exactly that amount. Only payments booked to an EXPENSE ledger,
+unexplained and with nobody: whoever types an amount must not learn of a salary
+or a supplier from it. "Yes, this is it" (`paymentKey`) writes a `submitted`
+assignment, a hint that makes the match strong, never a match.
+
+**A BILL FILLS THE FORM** (`/api/expenses/bill-read`, `readExpenseBill`): only
+the uploader's own file, before it belongs to an expense, only into boxes nobody
+typed in, each marked "From the bill" until it is changed.
+
+**A CONFLICT IS A CONVERSATION WITH ONE HOLDER** (`expense_conflicts`,
+`expense_conflict_messages`; `actions/expense-conflicts.ts`). It is with a
+person, Accounts or the founders. A person's answer hands it back to Accounts.
+Past `expenses.conflictEscalateDays` it goes to the founders, once, and then
+only they settle it. One open conflict per payment and expense, and a payment in
+conflict is not suggested. Its named ways out go through the ordinary actions
+(match, record a difference within the allowance, send the expense back); Tally
+is corrected by a person in Tally. AI writes a message the sender may change and
+proposes what to do; a proposal the sums do not allow is replaced by the rules'.
+
+**HQ › EXPENSES** (`/hq/expenses`, `founder.expenses`): the month's payments, how
+much is explained, department by department, conflicts with the founders,
+payments nobody entered past those same days, and expenses paid but missing
+their compulsory bill. Only a founder accepts one without its bill
+(`bill_waived_*`), and it then counts as explained everywhere.
+
+**AN ERROR HERE IS NEVER THE SAVE'S ERROR.** Reading runs after the response and
+logs its own failures; nothing waits for a model except the two buttons that say
+so (Write it for me, Sync now) and the bill.

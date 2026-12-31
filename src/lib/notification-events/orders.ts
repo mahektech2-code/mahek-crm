@@ -176,4 +176,22 @@ export const ORDER_EVENTS = [
     description: "An administrator decided a difference Accounts asked to record past their own allowance.",
     slots: [{ key: "requester", label: "Who asked", locked: true }],
   },
+  {
+    key: "orders.expense.conflict",
+    area: "orders",
+    label: "Expense conflict handed to somebody",
+    description: "Somebody raised a conflict about a payment or an expense, handed it on, or replied to it.",
+    slots: [
+      { key: "person", label: "The person it is with", locked: true },
+      { key: "accounts", label: "Accounts managers and admins with Expenses" },
+      { key: "founders", label: "Admins (Admin Console or HQ)" },
+    ],
+  },
+  {
+    key: "orders.expense.conflictSettled",
+    area: "orders",
+    label: "Expense conflict settled",
+    description: "A conflict about a payment or an expense was settled.",
+    slots: [{ key: "raiser", label: "Who raised it, and who it was with", locked: true }],
+  },
 ] as const satisfies readonly NotificationEventDef[];

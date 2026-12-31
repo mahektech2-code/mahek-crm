@@ -1,9 +1,11 @@
 import { requireUser } from "@/lib/auth";
 import { calendarDate } from "@/lib/business-date";
-import { expenseTotals, type ExpenseApp, MY_EXPENSES_PATH } from "@/lib/engines/expense-entries";
+import { ANY_APP_EXPENSES, expenseTotals, type ExpenseApp, MY_EXPENSES_PATH } from "@/lib/engines/expense-entries";
 import { expenseDesk, expenseDetail, expenseFormKit, expenseList, expenseRules, hasExpenseTeam, returnedToMe, type ExpenseFilter } from "@/lib/services/expense-entry-service";
 import { assignmentsForUser, expenseMatching, expensesForPayment, paymentsToMatch, withSettlement, type PaymentFilter } from "@/lib/services/expense-matching-service";
-import { addDays } from "@/lib/format";
+import { addDays, nowMs } from "@/lib/format";
+import { getConfig } from "@/lib/config/store";
+import { allConflicts, conflictPeople, matchesView, myConflicts, openConflictCount } from "@/lib/services/expense-matches-service";
 import { approvalsForUser, approvalsOfExpense, limitKit, limitsOverview, myDepartmentLimits } from "@/lib/services/expense-limits-service";
 import { regularBillChoices, regularBillsList } from "@/lib/services/regular-bills-service";
 import { ExpensesScreen } from "./expenses-screen";
@@ -18,12 +20,12 @@ const day = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !N
  * holds it; what they see here is theirs, their team's, or — for the desk,
  * whose module its route has checked — everyone's.
  */
-export async function ExpensesPage({ app, desk = false, searchParams }: { app: ExpenseApp; desk?: boolean; searchParams: Promise<Params> }) {
+export async function ExpensesPage({ app, desk = false, searchParams }: { app: ExpenseApp | "any"; desk?: boolean; searchParams: Promise<Params> }) {
   const [user, sp] = await Promise.all([requireUser(), searchParams]);
   const today = calendarDate(new Date());
   const team = !desk && (await hasExpenseTeam(user));
   const asked = one(sp.tab);
-  const tab = desk ? (asked === "categories" || asked === "payments" || asked === "regular" || asked === "limits" ? asked : "all") : asked === "team" && team ? "team" : "mine";
+  const tab = desk ? (asked === "matches" || asked === "conflicts" || asked === "categories" || asked === "payments" || asked === "regular" || asked === "limits" ? asked : "all") : asked === "team" && team ? "team" : "mine";
   const wantMonth = one(sp.month);
   const month = wantMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(wantMonth) ? wantMonth : today.slice(0, 7);
   const f: ExpenseFilter = {
@@ -38,7 +40,7 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
   const open = one(sp.open);
   const payKey = tab === "payments" ? (one(sp.pay) ?? null) : null;
   const pf: PaymentFilter = { from: day(one(sp.from)) ?? addDays(today, -30), to: f.to, company: f.company, show: f.show, q: f.q, all: one(sp.all) };
-  const listed = tab === "categories" || tab === "payments" || tab === "regular" || tab === "limits" ? [] : await expenseList(user, desk ? "all" : tab === "team" ? "team" : "mine", f);
+  const listed = tab === "matches" || tab === "conflicts" || tab === "categories" || tab === "payments" || tab === "regular" || tab === "limits" ? [] : await expenseList(user, desk ? "all" : tab === "team" ? "team" : "mine", f);
   const settled = (await withSettlement(listed)).filter((r) =>
     f.show === "verified" ? r.settlement.verification === "verified" : f.show === "review" ? r.settlement.verification === "review" : f.show === "partial" ? r.settlement.paidPaise > 0 && r.settlement.leftPaise > 0 : f.show === "approval" ? r.approval === "pending" : true,
   );
@@ -59,13 +61,20 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
   ]);
   const bills = tab === "regular" || tab === "payments" ? await regularBillsList() : null;
   const regular = tab === "regular" && bills ? { ...bills, choices: await regularBillChoices(bills.rows) } : null;
+  const [matches, conflicts, openConflicts, people, config] = await Promise.all([
+    tab === "matches" ? matchesView() : null,
+    tab === "conflicts" ? allConflicts() : tab === "mine" ? myConflicts(user.id) : [],
+    desk ? openConflictCount() : 0,
+    tab === "matches" || tab === "conflicts" || (desk && open) ? conflictPeople() : [],
+    getConfig(),
+  ]);
   const matching = detail ? await expenseMatching(user, detail) : null;
   const rows = settled;
   const SHOW = 300;
   return (
     <ExpensesScreen
       key={tab}
-      base={desk ? "/accounts/expenses" : MY_EXPENSES_PATH[app]}
+      base={desk ? "/accounts/expenses" : app === "any" ? ANY_APP_EXPENSES : MY_EXPENSES_PATH[app]}
       tab={tab}
       hasTeam={team}
       viewerId={user.id}
@@ -76,6 +85,10 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
       totals={expenseTotals(rows)}
       matching={matching}
       payments={payments ? { data: payments, filter: pf, pay, payKey } : null}
+      matches={matches}
+      conflicts={{ rows: conflicts, open: openConflicts, picked: one(sp.c) ?? null, escalateDays: config["expenses.conflictEscalateDays"], nowMs: nowMs() }}
+      people={people}
+      readsBills={config["expenses.aiMatching"]}
       regular={regular}
       regularKeys={bills ? bills.rows.map((r) => r.key) : []}
       assignments={assignments}

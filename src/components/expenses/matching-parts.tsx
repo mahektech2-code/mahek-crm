@@ -9,9 +9,11 @@ import { Badge, Button, Card, Checkbox, controlClass, cx, Field, Input, PaiseInp
 import { useToast } from "@/components/ui/toast";
 import { enterExpenseFromTally, enterExpensesFromTally } from "@/lib/actions/expense-entries";
 import { acceptClaim, answerAssignment, askAdjustmentApproval, assignPayment, matchPayment, reverseMatch, withdrawAssignment } from "@/lib/actions/expense-matching";
-import { entryLabel, EXPENSE_COMPANIES, type SubcategoryRule } from "@/lib/engines/expense-entries";
+import { confirmDraft } from "@/lib/actions/expense-conflicts";
+import { entryLabel, EXPENSE_COMPANIES, mayUse, type SubcategoryRule } from "@/lib/engines/expense-entries";
 import { ALLOCATION_KINDS, LINE_STATES, PAYMENT_STATES, type AllocationKind } from "@/lib/engines/expense-matching";
 import { money, shortDate } from "@/lib/format";
+import { AiNote } from "./ai-note";
 import type { ExpenseDetail, ExpenseRow } from "@/lib/services/expense-entry-service";
 import type { AssignmentView, ExpenseMatching, PaymentFilter, PaymentRow } from "@/lib/services/expense-matching-service";
 
@@ -648,38 +650,75 @@ function AssignDialog({ row, departments, rules, close }: { row: PaymentRow; dep
 /* ---------------------------------- My expenses: what Accounts asked */
 
 /** Payments Accounts asked this person's department to enter: enter it, point at one already entered, or say not ours. */
-export function AskedOfUs({ items, mine, departments, onEnter }: { items: AssignmentView[]; mine: ExpenseRow[]; departments: string[]; onEnter: (a: AssignmentView) => void }) {
+export function AskedOfUs({ items, mine, departments, rules, onEnter }: { items: AssignmentView[]; mine: ExpenseRow[]; departments: string[]; rules: SubcategoryRule[]; onEnter: (a: AssignmentView) => void }) {
   const router = useRouter();
   const { run } = useToast();
   const [linking, setLinking] = React.useState<AssignmentView | null>(null);
   const [refusing, setRefusing] = React.useState<AssignmentView | null>(null);
   const [pick, setPick] = React.useState("");
   const [suggest, setSuggest] = React.useState("");
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const names = new Map(rules.map((r) => [r.code, r.name]));
+  /* Refused for something the form asks (a bill, a limit): the form opens with the rest filled in. */
+  const yes = async (a: AssignmentView) => {
+    setBusy(a.id);
+    const r = await run(confirmDraft(a.id, crypto.randomUUID()));
+    setBusy(null);
+    if (r.ok) router.refresh();
+    else if (r.code === "conflict") router.refresh();
+    else onEnter(a);
+  };
   if (!items.length) return null;
   return (
     <Card className="mb-3.5 p-3">
-      <b className="text-[13px] text-ink">Accounts need these payments entered by your department</b>
-      {items.map((a) => (
-        <div key={a.id} className="mt-2 flex flex-wrap items-center gap-3 border-t border-divider pt-2">
-          <span className="min-w-[240px] flex-1 text-[12.8px]">
-            <b className="font-[650] text-ink tabular-nums">{money(a.amountPaise)}</b> paid {shortDate(a.paidOn)} · {a.label}
-            <span className={cx(small, "block")}>
-              {a.subcategoryName ? `Looks like ${a.subcategoryName}. ` : ""}
-              {a.note ?? ""}
-              {a.by ? ` — ${a.by}` : ""}
-            </span>
-          </span>
-          <Button size="sm" variant="primary" onClick={() => onEnter(a)}>
-            Enter it
-          </Button>
-          <Button size="sm" onClick={() => (setPick(""), setLinking(a))} disabled={!mine.length} title={mine.length ? undefined : "You have no expense sent in that it could be."}>
-            Already entered
-          </Button>
-          <Button size="sm" onClick={() => (setSuggest(""), setRefusing(a))}>
-            Not ours
-          </Button>
-        </div>
-      ))}
+      <b className="text-[15px] text-ink">Is this yours?</b>
+      <p className="mt-0.5 mb-1 text-[13px] text-muted">These were paid and are in Tally, and Accounts think your department spent them.</p>
+      {items.map((a) => {
+        const what = a.subcategoryName ?? names.get(a.draft?.subcategory ?? "") ?? null;
+        const rule = rules.find((r) => r.code === (a.subcategory ?? a.draft?.subcategory));
+        const one = !!rule && mayUse(rule, a.department) && !a.draft?.warning;
+        return (
+          <div key={a.id} className="mt-2.5 grid grid-cols-1 gap-x-5 gap-y-2.5 border-t border-divider pt-2.5 md:grid-cols-[minmax(200px,3fr)_7fr]">
+            <div className="min-w-0">
+              <b className="block text-[18px] text-ink tabular-nums">{money(a.amountPaise)}</b>
+              <span className="block text-[13px] break-words text-ink">{a.narration || a.label}</span>
+              <span className={cx(small, "block")}>
+                Paid {shortDate(a.paidOn)}
+                {a.by ? `, asked by ${a.by}` : ""}
+              </span>
+              {a.note ? <span className="block text-[12.5px] text-body">{a.note}</span> : null}
+            </div>
+            <div className="min-w-0">
+              {a.draft?.warning ? <p className="mt-0 mb-2 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-[13px] text-warn-ink">{a.draft.warning}</p> : null}
+              {a.reason ? a.byAi ? <AiNote className="mb-2">{a.reason}</AiNote> : <p className="mt-0 mb-2 text-[13px] text-body">{a.reason}</p> : null}
+              <dl className="mt-0 mb-2.5 flex flex-wrap gap-x-8 gap-y-1.5 text-[13px]">
+                {[["What for", what ?? "Not known"], ["Paid to", a.draft?.payee || "Not known"], ["Department", a.department]].map(([k, v]) => (
+                  <div key={k}>
+                    <dt className={small}>{k}</dt>
+                    <dd className="m-0 font-[650] text-ink">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="flex flex-wrap items-center gap-2">
+                {one ? (
+                  <Button variant="primary" disabled={busy !== null} onClick={() => yes(a)}>
+                    {busy === a.id ? "Entering…" : "Yes, enter it"}
+                  </Button>
+                ) : null}
+                <Button variant={one ? "secondary" : "primary"} disabled={busy !== null} onClick={() => onEnter(a)}>
+                  {one ? "Change something" : "Fill it in"}
+                </Button>
+                <Button onClick={() => (setSuggest(""), setRefusing(a))}>Not mine</Button>
+                {mine.length ? (
+                  <button type="button" className="text-[12.5px] text-brand-deep underline" onClick={() => (setPick(""), setLinking(a))}>
+                    I already entered it
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        );
+      })}
       {linking ? (
         <Modal
           open

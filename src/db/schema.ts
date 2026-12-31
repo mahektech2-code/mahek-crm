@@ -21,6 +21,7 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
+import type { ConflictProposal, ExpenseDraft } from "../lib/engines/expense-ai";
 
 /* ---------------------------------------------------------------------------
  * MahekOne — shared schema.
@@ -21669,6 +21670,10 @@ export const expenseEntries = pgTable(
     acceptedReason: text("accepted_reason"),
     acceptedById: text("accepted_by_id").references(() => users.id, { onDelete: "set null" }),
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    /** A founder accepted it without the bill its category asks for. */
+    billWaivedAt: timestamp("bill_waived_at", { withTimezone: true }),
+    billWaivedById: text("bill_waived_by_id").references(() => users.id, { onDelete: "set null" }),
+    billWaivedReason: text("bill_waived_reason"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -21890,6 +21895,128 @@ export const expenseApprovals = pgTable(
   ],
 );
 export type ExpenseApproval = typeof expenseApprovals.$inferSelect;
+
+/**
+ * WHAT AI MAKES OF ONE TALLY PAYMENT nothing explains yet (docs/agents/
+ * expenses.md, AI matching): the expense or expenses it looks like it paid, or
+ * a draft of the expense nobody entered. Worked out ahead so a screen opens at
+ * once; `fingerprint` is what it was worked out from. Only ever a suggestion.
+ */
+export const expenseAiReads = pgTable(
+  "expense_ai_reads",
+  {
+    paymentKey: text("payment_key").primaryKey(),
+    fingerprint: text("fingerprint").notNull(),
+    /** match | draft. */
+    outcome: text("outcome").notNull(),
+    /** strong | likely | weak: decided by the rules, never the model's word alone. */
+    strength: text("strength").notNull(),
+    confidence: integer("confidence").notNull().default(0),
+    expenseIds: text("expense_ids").array().notNull().default([]),
+    reason: text("reason").notNull(),
+    draft: jsonb("draft").$type<ExpenseDraft>(),
+    /** Who answered. Null: no model could, and the rules did. */
+    model: text("model"),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("expense_ai_reads_outcome_check", sql`${t.outcome} in ('match', 'draft')`),
+    check("expense_ai_reads_strength_check", sql`${t.strength} in ('strong', 'likely', 'weak')`),
+    check("expense_ai_reads_match_check", sql`(${t.outcome} = 'match') = (cardinality(${t.expenseIds}) > 0)`),
+  ],
+);
+
+/** "Not a match", as a person said it: that pair is not suggested again. */
+export const expenseAiRejections = pgTable(
+  "expense_ai_rejections",
+  {
+    paymentKey: text("payment_key").notNull(),
+    expenseId: text("expense_id")
+      .notNull()
+      .references(() => expenseEntries.id, { onDelete: "cascade" }),
+    byId: text("by_id").references(() => users.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "expense_ai_rejections_pk", columns: [t.paymentKey, t.expenseId] })],
+);
+
+/**
+ * A payment MahekOne counts somewhere else already: Petty Cash, or field
+ * expenses HRMS paid back. It needs no expense, and entering one would count
+ * the money twice. Its amount is used up, so nothing can be matched to it.
+ */
+export const expensePaymentsElsewhere = pgTable(
+  "expense_payments_elsewhere",
+  {
+    paymentKey: text("payment_key").primaryKey(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    countedIn: text("counted_in").notNull(),
+    byId: text("by_id").references(() => users.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("expense_payments_elsewhere_amount_check", sql`${t.amountPaise} > 0`)],
+);
+
+/**
+ * A DISAGREEMENT ABOUT A PAYMENT OR AN EXPENSE: who it is with now, what was
+ * said, and how it was settled. Settling one never moves money by itself.
+ */
+export const expenseConflicts = pgTable(
+  "expense_conflicts",
+  {
+    id: text("id").primaryKey(),
+    paymentKey: text("payment_key"),
+    expenseId: text("expense_id").references(() => expenseEntries.id),
+    /** What it is about, in words, as it stood when raised. */
+    title: text("title").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    /** amount | twice | payee | no_bill | unknown | other. */
+    kind: text("kind").notNull(),
+    /** person (`assigneeId`) | accounts | founders. */
+    withWho: text("with_who").notNull(),
+    assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    withSince: timestamp("with_since", { withTimezone: true }).notNull().defaultNow(),
+    status: text("status").notNull().default("open"),
+    /** What AI suggests doing about it. */
+    proposal: jsonb("proposal").$type<ConflictProposal>(),
+    raisedById: text("raised_by_id").references(() => users.id, { onDelete: "set null" }),
+    raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Went to the founders by itself after waiting too long. */
+    escalatedAt: timestamp("escalated_at", { withTimezone: true }),
+    settledById: text("settled_by_id").references(() => users.id, { onDelete: "set null" }),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    settledNote: text("settled_note"),
+  },
+  (t) => [
+    uniqueIndex("expense_conflicts_open_key")
+      .on(sql`(coalesce(${t.paymentKey}, ''))`, sql`(coalesce(${t.expenseId}, ''))`)
+      .where(sql`${t.status} = 'open'`),
+    index("expense_conflicts_with_idx").on(t.status, t.withWho, t.assigneeId),
+    check("expense_conflicts_about_check", sql`${t.paymentKey} is not null or ${t.expenseId} is not null`),
+    check("expense_conflicts_kind_check", sql`${t.kind} in ('amount', 'twice', 'payee', 'no_bill', 'unknown', 'other')`),
+    check("expense_conflicts_with_check", sql`${t.withWho} in ('person', 'accounts', 'founders')`),
+    check("expense_conflicts_status_check", sql`${t.status} in ('open', 'settled')`),
+    check("expense_conflicts_settled_check", sql`(${t.status} = 'settled') = (${t.settledAt} is not null)`),
+    check("expense_conflicts_amount_check", sql`${t.amountPaise} >= 0`),
+  ],
+);
+export type ExpenseConflict = typeof expenseConflicts.$inferSelect;
+
+export const expenseConflictMessages = pgTable(
+  "expense_conflict_messages",
+  {
+    id: text("id").primaryKey(),
+    conflictId: text("conflict_id")
+      .notNull()
+      .references(() => expenseConflicts.id, { onDelete: "cascade" }),
+    /** message | event (handed on, escalated, settled). */
+    kind: text("kind").notNull().default("message"),
+    body: text("body").notNull(),
+    byId: text("by_id").references(() => users.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [index("expense_conflict_messages_conflict_idx").on(t.conflictId, t.at), check("expense_conflict_messages_kind_check", sql`${t.kind} in ('message', 'event')`)],
+);
 
 /**
  * WHAT A TALLY LEDGER IS FOR, as a person confirmed it. No row: nobody has,

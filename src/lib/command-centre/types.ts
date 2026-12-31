@@ -28,6 +28,8 @@ export type SectionKey =
   | "money"
   /** Accounts deadlines — a desk at /hq/accounts-deadlines. */
   | "deadlines"
+  /** Expenses: what went out, what is explained, what waits for a founder. A desk at /hq/expenses. */
+  | "expenses"
   | "prices"
   | "whatsapp"
   | "people"
@@ -52,6 +54,7 @@ export const SECTION_KEYS: readonly SectionKey[] = [
   "service",
   "money",
   "deadlines",
+  "expenses",
   "prices",
   "whatsapp",
   "people",

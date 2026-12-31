@@ -3312,6 +3312,13 @@
       "when": 1797491520000,
       "tag": "0480_customer_brand_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 474,
+      "version": "7",
+      "when": 1797578000000,
+      "tag": "0481_expense_ai_matching",
+      "breakpoints": true
     }
   ]
 }

@@ -11,9 +11,10 @@ import { getConfig } from "@/lib/config/store";
 import { entryLabel } from "@/lib/engines/expense-entries";
 import { adjustAllowance, expenseCompanyOfTally, isAllocationKind, matchRefusal, parseSourceKey, settlementOf, settles, type AllocationKind } from "@/lib/engines/expense-matching";
 import { hrmsDepartments } from "@/lib/erp/money";
-import { money } from "@/lib/format";
+import { money, shortDate } from "@/lib/format";
 import { notifyEvent } from "@/lib/notify-event";
 import { err, fromThrown, ok, type Result } from "@/lib/result";
+import { readPaymentsSoon } from "@/lib/services/expense-ai-service";
 import { canSeeExpense, expenseDesk, myExpensesHome, myExpensesLink } from "@/lib/services/expense-entry-service";
 import { departmentPeople, inDepartment, pettyCashOut, tallyOutLines, takenOfSources } from "@/lib/services/expense-matching-service";
 import { mayDecide, platformAdminIds } from "@/lib/services/expense-limits-service";
@@ -47,6 +48,8 @@ async function audit(tx: Tx, ctx: { user: { id: string }; authorisedBy?: Desk["a
 }
 
 function refresh() {
+  /* What AI said about the payments may no longer hold. */
+  readPaymentsSoon();
   try {
     revalidatePath("/accounts/expenses");
   } catch {
@@ -67,7 +70,7 @@ async function settlementIn(tx: Tx, e: typeof expenseEntries.$inferSelect) {
     tx.select({ n: sql<number>`count(*)::int` }).from(attachments).where(and(eq(attachments.parentType, "expense_entry"), eq(attachments.parentId, e.id), eq(attachments.status, "available"))),
     tx.select().from(expenseAllocations).where(and(eq(expenseAllocations.expenseId, e.id), eq(expenseAllocations.status, "active"))),
   ]);
-  return { allocs, settlement: settlementOf(e, allocs, !sub?.billRequired || Number(files?.n ?? 0) > 0) };
+  return { allocs, settlement: settlementOf(e, allocs, !sub?.billRequired || !!e.billWaivedAt || Number(files?.n ?? 0) > 0) };
 }
 
 export type MatchInput = { expenseId: string; key: string; amountPaise: number; kind?: AllocationKind; reason?: string | null; via?: "suggestion" | "hand" | "assignment" };
@@ -364,7 +367,7 @@ export async function assignPayment(x: AssignInput): Promise<Result> {
           userId,
           kind: "info",
           title: `Enter a payment: ${money(line.absPaise)}`,
-          body: `Accounts found ${money(line.absPaise)} paid on ${line.date} from ${line.account}${x.note.trim() ? `: ${x.note.trim()}` : ""}. Enter the expense, or say it is not your department's.`,
+          body: `Accounts found ${money(line.absPaise)} paid on ${shortDate(line.date)} from ${line.account}${x.note.trim() ? `: ${x.note.trim()}` : ""}. Enter the expense, or say it is not your department's.`,
           ...(href ? { href } : { general: true as const }),
         };
       }),

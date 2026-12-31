@@ -70,6 +70,8 @@ npm run jobs -- erp-cycle-counts           # today's ABC cycle counts (Inventory
                            # Accuracy Control) — they also open hourly
 npm run jobs -- tally-sync                 # read TallyPrime on the office PCs
                            # (read-only, over Tailscale) — also every half hour
+npm run jobs -- expense-ai                 # AI reads the Tally payments nothing explains yet,
+                           # and late conflicts go to the founders — also hourly
 npm run jobs -- erp-alerts                 # the ERP's unusual-activity checks —
                            # they also run hourly
 npm run jobs -- erp-digest                 # yesterday's owner summary — it also
