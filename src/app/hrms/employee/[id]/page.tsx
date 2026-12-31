@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { PageHeader } from "@/components/ui/primitives";
-import { hrmsContext } from "@/lib/hrms/access";
+import { atScreen, hrmsContext } from "@/lib/hrms/access";
 import { employeeRecord, recordAccess } from "@/lib/hrms/services/employee-record";
 import { EmployeeRecordView, RECORD_TABS, type RecordTab } from "../../_ui/employee-record";
 
@@ -22,7 +22,7 @@ export default async function EmployeeRecordPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   const [{ id }, { tab }] = await Promise.all([params, searchParams]);
-  const ctx = await hrmsContext();
+  const ctx = atScreen(await hrmsContext(), "employees");
   const access = recordAccess(ctx, id);
   if (!access) {
     if (ctx.level === "associate" || ctx.employee?.id === id) redirect("/hrms");

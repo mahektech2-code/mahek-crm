@@ -1,5 +1,5 @@
 import { ListTabs, type ListTab } from "@/app/erp/_ui/list-screen";
-import { hrmsContext } from "@/lib/hrms/access";
+import { atScreen, hrmsContext } from "@/lib/hrms/access";
 import { policyDetail, policyOffices, policyRegister } from "@/lib/hrms/services/policies-register";
 import { accessCards, approvalMatrix, auditActors, auditTrail, readsApprovalMatrix, readsHrmsAudit } from "@/lib/hrms/services/policies-control";
 import { AccessAndAudit, MatrixView, PoliciesView } from "../_ui/policies-view";
@@ -17,7 +17,8 @@ type Sp = { tab?: string; p?: string; new?: string; edit?: string; who?: string;
  * open to an HRMS holder, and each tab asks its own question here.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<Sp> }) {
-  const [sp, ctx] = await Promise.all([searchParams, hrmsContext()]);
+  const [sp, plain] = await Promise.all([searchParams, hrmsContext()]);
+  const ctx = atScreen(plain, "policies");
   const matrixOpen = readsApprovalMatrix(ctx);
   const auditOpen = readsHrmsAudit(ctx);
   const tab = sp.tab === "matrix" && matrixOpen ? "matrix" : sp.tab === "audit" && auditOpen ? "audit" : "policies";

@@ -96,6 +96,7 @@ export async function ExpensesPage({ app, desk = false, searchParams }: { app: E
       returned={returned}
       kit={kit}
       mayReturn={desk && powers.mayReturn}
+      mayMatch={desk && powers.mayMatch}
       maySetUp={desk && powers.maySetUp}
       detail={detail}
       approvalHistory={detail ? history : []}

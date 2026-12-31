@@ -120,7 +120,7 @@ export async function breachesFor(x: { department: string | null; subcategoryCod
 
 /**
  * THE ADMIN-LEVEL APPROVERS: Accounts who set the expense rules
- * (`payment.confirm` on the Expenses desk) and platform administrators —
+ * (`expense.setup`, Delete on the Expenses desk) and platform administrators —
  * either one approves (PRD §7.2). Read off the grants, never a name.
  */
 export async function adminApproverIds(): Promise<string[]> {

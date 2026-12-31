@@ -352,8 +352,8 @@ export type FromTallyInput = { key: string; subcategory?: string | null; departm
  */
 export async function enterExpenseFromTally(x: FromTallyInput): Promise<Result<{ id: string }>> {
   try {
-    const ctx = await requireCapability("payment.confirm");
-    if (!(await expenseDesk(ctx.user)).maySetUp) return err("Only whoever confirms payments in Accounts enters them from Tally.", "not_permitted");
+    const ctx = await requireCapability("expense.match");
+    if (!(await expenseDesk(ctx.user)).mayMatch) return err("Only somebody with Edit on Accounts › Expenses enters them from Tally.", "not_permitted");
     const source = parseSourceKey(x.key);
     const [line] = source?.source === "tally" ? await tallyOutLines({ keys: [source] }) : [];
     if (!line) return err("That payment is not in Tally any more. Reload and look again.", "not_found");
@@ -422,7 +422,7 @@ export type SubcategoryRuleInput = { departments: string[]; billRequired: boolea
 /** Accounts → Expenses → Categories: who may use one, and what it asks for. Expenses already entered are not re-judged. */
 export async function setExpenseRule(code: string, r: SubcategoryRuleInput): Promise<Result> {
   try {
-    const ctx = await requireCapability("payment.confirm");
+    const ctx = await requireCapability("expense.setup");
     if (!(await expenseDesk(ctx.user)).maySetUp) return err("Expenses are not on your account.", "not_permitted");
     const departments = Object.keys(EXPENSE_AREAS).filter((a) => r.departments.includes(a));
     if (!departments.length) return err("Choose at least one department, or switch it off.");

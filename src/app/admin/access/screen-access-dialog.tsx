@@ -17,6 +17,7 @@ import { FactoryPlaceRow } from "./factory-place-row";
 import { loadScreenAccess, type ScreenAccessView } from "@/lib/actions/screen-access";
 import { HANDSET_LABELS } from "@/lib/access/handset-screens";
 import { moduleShape } from "@/lib/access/screen-permissions";
+import { fullHr, noTick, stillHidden, tickWords } from "@/lib/access/tick-words";
 import { isTabKey, tabsHeld, tabsOfPage } from "@/lib/access/tab-grants";
 import {
   emptyGrant,
@@ -59,6 +60,10 @@ const POSITIONS: { id: Position; label: string; line: string }[] = [
   { id: "manager", label: "Manager", line: "Sees their own and their team's records. Edit and Delete reach the team's too." },
   { id: "everyone", label: "Everyone", line: "Sees the whole company's records in this app." },
 ];
+
+/** In HRMS, Everyone is the HR team. */
+const positionLine = (app: AppId, p: (typeof POSITIONS)[number]) =>
+  app === "hrms" && p.id === "everyone" ? "The HR team. Sees everybody's records, and opens HR's lists on the screens ticked. Settings, Tours and Expense policy also need Edit." : p.line;
 
 const shapes = new Map<AppId, ModuleShape[]>();
 function shapeOf(app: AppId): ModuleShape[] {
@@ -436,7 +441,7 @@ function Editor({
                               <span aria-hidden className={cx("mt-0.5 h-4 w-4 flex-none rounded-full bg-surface", grant.position === p.id ? "border-[5px] border-brand" : "border-[1.5px] border-line-strong")} />
                               <span className="flex flex-col gap-0.5">
                                 <span className="font-bold text-ink">{p.label}</span>
-                                <span className="text-xs text-body">{p.line}</span>
+                                <span className="text-xs text-body">{positionLine(sel, p)}</span>
                               </span>
                             </button>
                           ))}
@@ -466,7 +471,12 @@ function Editor({
                 ) : (
                   <div className="flex min-h-0 flex-1 flex-col">
                     <div className="flex items-center gap-2 border-b border-divider px-5 py-2.5 text-xs">
-                      <span className="flex-1 text-body">{POSITIONS.find((p) => p.id === grant.position)!.label} — {POSITIONS.find((p) => p.id === grant.position)!.line}</span>
+                      <span className="flex-1 text-body">{POSITIONS.find((p) => p.id === grant.position)!.label} — {positionLine(sel, POSITIONS.find((p) => p.id === grant.position)!)}</span>
+                      {sel === "hrms" ? (
+                        <Button size="sm" onClick={() => update(() => fullHr(shape))} title="Everyone, and every HRMS screen with Edit and Delete. On Pay it gives Edit only: paying salaries and approving payroll are ticked by hand.">
+                          Full HR access
+                        </Button>
+                      ) : null}
                       <span className="text-muted">
                         {grant.modules.size} modules · {pagesIn(grant)} sub-modules · {[...grant.screens.values()].filter((t) => t.edit).length} edit ·{" "}
                         {[...grant.screens.values()].filter((t) => t.delete).length} delete
@@ -490,8 +500,10 @@ function Editor({
                           const given = grant.modules.has(m.module);
                           const open = given && !folded.has(`${sel}/${m.module}`);
                           const held = m.screens.filter((s) => grant.screens.has(s));
-                          const allEdit = held.length > 0 && m.screens.every((s) => grant.screens.get(s)?.edit);
-                          const allDel = held.length > 0 && m.screens.every((s) => grant.screens.get(s)?.delete);
+                          const canEdit = m.screens.filter((s) => tickWords(sel, s).edit.length);
+                          const canDelete = m.screens.filter((s) => tickWords(sel, s).delete.length);
+                          const allEdit = held.length > 0 && canEdit.every((s) => grant.screens.get(s)?.edit);
+                          const allDel = held.length > 0 && canDelete.every((s) => grant.screens.get(s)?.delete);
                           return (
                             <div key={m.module} className="overflow-hidden rounded-lg border border-line bg-surface">
                               <div className={cx("flex items-center py-2.5 pr-3.5 pl-2.5", given ? "bg-canvas" : "bg-surface")}>
@@ -521,17 +533,17 @@ function Editor({
                                 </span>
                                 <span className="w-[76px]" />
                                 <span className="flex w-[76px] flex-col items-center gap-0.5">
-                                  {given ? (
+                                  {given && canEdit.length ? (
                                     <>
-                                      <Tick label={`Edit in all of ${moduleLabel(m.module)}`} checked={allEdit} onChange={() => update((g) => m.screens.reduce((acc, s) => setEdit(acc, shape, s, !allEdit), g))} />
+                                      <Tick label={`Edit in all of ${moduleLabel(m.module)}`} checked={allEdit} onChange={() => update((g) => canEdit.reduce((acc, s) => setEdit(acc, shape, s, !allEdit), g))} />
                                       <span className="text-[10px] text-muted">all</span>
                                     </>
                                   ) : null}
                                 </span>
                                 <span className="flex w-[76px] flex-col items-center gap-0.5">
-                                  {given ? (
+                                  {given && canDelete.length ? (
                                     <>
-                                      <Tick label={`Delete in all of ${moduleLabel(m.module)}`} checked={allDel} onChange={() => update((g) => m.screens.reduce((acc, s) => setDelete(acc, shape, s, !allDel), g))} />
+                                      <Tick label={`Delete in all of ${moduleLabel(m.module)}`} checked={allDel} onChange={() => update((g) => canDelete.reduce((acc, s) => setDelete(acc, shape, s, !allDel), g))} />
                                       <span className="text-[10px] text-muted">all</span>
                                     </>
                                   ) : null}
@@ -556,12 +568,14 @@ function Editor({
                                 m.screens.map((s) => {
                                   const t = grant.screens.get(s);
                                   const tabs = tabsOfPage(s);
+                                  const words = tickWords(sel, s);
+                                  const hidden = stillHidden(sel, s, grant);
                                   const tabsShown = !!t && tabs.length > 0 && tabsOpen.has(s);
                                   const heldTabs = t ? tabsHeld(grant.screens, s).length : 0;
                                   return (
                                     <React.Fragment key={s}>
                                     <div className="flex min-h-[22px] items-center border-t border-divider bg-surface py-1.5 pr-3.5 pl-9 hover:bg-page">
-                                      <span className={cx("flex min-w-0 flex-1 items-center gap-2", t ? "text-body" : "text-faint")}>
+                                      <span className={cx("flex min-w-0 flex-1 flex-wrap items-center gap-x-2", t ? "text-body" : "text-faint")}>
                                         {screenLabel(s)}
                                         {tabs.length ? (
                                           t ? (
@@ -587,12 +601,18 @@ function Editor({
                                             <span className="text-2xs text-faint">{tabs.length} tabs</span>
                                           )
                                         ) : null}
+                                        {hidden ? <span className="w-full text-2xs font-semibold text-warn-ink">{hidden}</span> : null}
+                                        {t && (words.edit.length || words.delete.length) ? (
+                                          <span className="w-full pr-3 text-2xs text-muted">
+                                            {[words.edit.length ? `Edit: ${words.edit.join("; ")}` : "", words.delete.length ? `Delete: ${words.delete.join("; ")}` : ""].filter(Boolean).join(". ")}
+                                          </span>
+                                        ) : null}
                                       </span>
                                       <span className="flex w-[76px] justify-center">
                                         <Tick label={`Access to ${screenLabel(s)}`} checked={!!t} onChange={() => update((g) => tickAccess(g, shape, s, !t))} />
                                       </span>
                                       <span className="flex w-[76px] flex-col items-center gap-px">
-                                        <Tick label={`Edit in ${screenLabel(s)}`} checked={!!t?.edit} onChange={() => update((g) => setEdit(g, shape, s, !t?.edit))} />
+                                        {words.edit.length ? <Tick label={`Edit in ${screenLabel(s)}`} checked={!!t?.edit} onChange={() => update((g) => setEdit(g, shape, s, !t?.edit))} /> : <span className="text-faint" title={noTick(sel, "Edit")}>–</span>}
                                         {t?.autoEdit && t.delete ? (
                                           <span className="text-[10px] whitespace-nowrap text-muted" title="Ticked because Delete needs Edit. Unticking Delete takes it away again.">
                                             with Delete
@@ -600,7 +620,7 @@ function Editor({
                                         ) : null}
                                       </span>
                                       <span className="flex w-[76px] justify-center">
-                                        <Tick label={`Delete in ${screenLabel(s)}`} checked={!!t?.delete} onChange={() => update((g) => setDelete(g, shape, s, !t?.delete))} />
+                                        {words.delete.length ? <Tick label={`Delete in ${screenLabel(s)}`} checked={!!t?.delete} onChange={() => update((g) => setDelete(g, shape, s, !t?.delete))} /> : <span className="text-faint" title={noTick(sel, "Delete")}>–</span>}
                                       </span>
                                       <span className="w-[92px]" />
                                     </div>

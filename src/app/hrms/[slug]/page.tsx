@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/ui/primitives";
 import { ListTabs, type ListTab } from "@/app/erp/_ui/list-screen";
-import { holdsScreen, hrmsContext } from "@/lib/hrms/access";
+import { atScreen, holdsScreen, hrmsContext } from "@/lib/hrms/access";
 import { hrmsNavCounts } from "@/lib/hrms/counts";
 import { hrmsScreenBySlug } from "@/lib/hrms/registry";
 import { hrmsScreenModule } from "@/lib/hrms/screens";
@@ -59,7 +59,7 @@ export default async function HrmsScreenPage({
   const sp = await searchParams;
   const screen = hrmsScreenBySlug(slug);
   if (!screen || screen.view === "custom") notFound();
-  const ctx = await hrmsContext();
+  const ctx = atScreen(await hrmsContext(), screen.key);
   /* Not this person's: said in words rather than bounced, because a
      bookmarked HR screen that silently lands on Home reads as a broken link. */
   if (!holdsScreen(ctx, screen))

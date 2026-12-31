@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-o
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import { expenseAiReads, expenseAiRejections, expenseAllocations, expenseConflictMessages, expenseConflicts, expenseEntries, expensePaymentsElsewhere, users, type User } from "@/db/schema";
+import { canFor } from "@/lib/access-control";
 import { aiAvailable } from "@/lib/ai-model";
 import { founderAccess } from "@/lib/command-centre/access";
 import { getConfig } from "@/lib/config/store";
@@ -122,8 +123,8 @@ export type MatchesView = Awaited<ReturnType<typeof matchesView>>;
 /** Which side of a conflict somebody stands on. A founder is asked as HQ asks it. */
 export type Sides = { accounts: boolean; founder: boolean };
 export async function conflictSides(user: User): Promise<Sides> {
-  const [desk, hq] = await Promise.all([expenseDesk(user), founderAccess().catch(() => null)]);
-  return { accounts: desk.mayReturn || desk.maySetUp, founder: !!hq && hq.user.id === user.id && hq.allowed.includes("expenses") && (hq.level === "admin" || hq.level === "manager") };
+  const [desk, hq, decides] = await Promise.all([expenseDesk(user), founderAccess().catch(() => null), canFor(user, "expense.founder")]);
+  return { accounts: desk.mayReturn, founder: !!hq && hq.user.id === user.id && hq.allowed.includes("expenses") && decides };
 }
 
 const raiser = alias(users, "conflict_raiser");

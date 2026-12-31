@@ -82,6 +82,7 @@ export function ExpensesScreen(props: {
   returned: ExpenseRow[];
   kit: ExpenseFormKit;
   mayReturn: boolean;
+  mayMatch: boolean;
   maySetUp: boolean;
   detail: ExpenseDetail | null;
   approvalHistory: ApprovalView[];
@@ -144,7 +145,7 @@ export function ExpensesScreen(props: {
       ) : null}
 
       {tab === "matches" && props.matches ? (
-        <MatchesDesk data={props.matches} departments={kit.departments} rules={kit.rules} people={props.people} mayMatch={props.maySetUp} mayAsk={props.mayReturn} conflicts={props.conflicts.open} conflictsHref={`${base}?tab=conflicts`} />
+        <MatchesDesk data={props.matches} departments={kit.departments} rules={kit.rules} people={props.people} mayMatch={props.mayMatch} mayAsk={props.mayReturn} conflicts={props.conflicts.open} conflictsHref={`${base}?tab=conflicts`} />
       ) : tab === "conflicts" ? (
         <ConflictsDesk key={props.conflicts.picked ?? "all"} rows={props.conflicts.rows} picked={props.conflicts.picked} viewerId={viewerId} people={props.people} escalateDays={props.conflicts.escalateDays} nowMs={props.conflicts.nowMs} />
       ) : tab === "categories" ? (
@@ -163,7 +164,7 @@ export function ExpensesScreen(props: {
           departments={kit.departments}
           rules={kit.rules}
           regular={props.regularKeys}
-          mayMatch={props.maySetUp}
+          mayMatch={props.mayMatch}
           mayAssign={props.mayReturn}
         />
       ) : (
@@ -465,7 +466,7 @@ function CategoryRow({ r, may }: { r: Rule; may: boolean }) {
   const [busy, go] = React.useTransition();
   const sorted = (x: SubcategoryRuleInput) => JSON.stringify({ ...x, departments: [...x.departments].sort() });
   const changed = sorted(v) !== sorted(was);
-  const lock = { disabled: !may || busy, title: may ? undefined : "Only someone who confirms payments in Accounts can change this." };
+  const lock = { disabled: !may || busy, title: may ? undefined : "You need Delete on Accounts › Expenses to change this." };
   return (
     <tr className="align-top">
       <td className={td}>

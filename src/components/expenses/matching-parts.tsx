@@ -371,7 +371,7 @@ export function PaymentsToMatch({
                       type="checkbox"
                       aria-label={`Tick ${r.paidTo ?? "payment"}`}
                       disabled={!enterable(r)}
-                      title={enterable(r) ? undefined : !mayMatch ? "Only whoever confirms payments in Accounts enters them from Tally." : r.state !== "unmatched" || r.usedPaise ? "Already matched or with a department." : r.likely.length ? "Match it to the expense already entered." : "Say what this ledger is for first."}
+                      title={enterable(r) ? undefined : !mayMatch ? "You need Edit on Accounts › Expenses to enter them from Tally." : r.state !== "unmatched" || r.usedPaise ? "Already matched or with a department." : r.likely.length ? "Match it to the expense already entered." : "Say what this ledger is for first."}
                       checked={ticked.has(r.key) && enterable(r)}
                       onChange={() => flip(r.key)}
                       className="h-[15px] w-[15px] accent-brand"

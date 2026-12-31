@@ -65,6 +65,12 @@ export const CAPABILITIES = [
   "order.approve",
   "payment.record",
   "payment.confirm",
+  /** Matching a Tally payment to an expense, undoing one, checking a claim — Edit on Accounts → Expenses. */
+  "expense.match",
+  /** The expense categories, the spending limits and approving what goes over one — Delete there. */
+  "expense.setup",
+  /** Settling a conflict sent to the founders, accepting an expense without its bill — Edit on HQ → Expenses. */
+  "expense.founder",
   /** Raising a credit note for approval — the accounts clerk's; it moves no money. */
   "creditnote.raise",
   /** Approving, refusing and cancelling one — the Delete tick on Accounts → Credit notes. */
@@ -261,6 +267,8 @@ const MANAGER_ONLY: ReadonlySet<Capability> = new Set<Capability>([
 const ACCOUNTS_ONLY: ReadonlySet<Capability> = new Set<Capability>([
   "order.approve",
   "payment.confirm",
+  "expense.match",
+  "expense.setup",
   // Issuing a credit note takes money off what a customer owes, which is the
   // same kind of decision as confirming that money arrived — and for the same
   // reason it is not a manager's by seniority. The telecaller answers only
@@ -676,7 +684,7 @@ const PRICE_DESK: ReadonlySet<Capability> = new Set<Capability>(["pricelist.mana
  * an admin who has been given HQ can use it, and an admin
  * who has not cannot reach it through the side door.
  */
-const FOUNDER_DESK: ReadonlySet<Capability> = new Set<Capability>(["whatsapp.activate"]);
+const FOUNDER_DESK: ReadonlySet<Capability> = new Set<Capability>(["whatsapp.activate", "expense.founder"]);
 
 /** Raising a credit note is the Accounts app's at either level, and no other app's. */
 const CN_DESK: ReadonlySet<Capability> = new Set<Capability>(["creditnote.raise"]);
@@ -828,7 +836,7 @@ export const MATRIX: Record<AppId, AppMatrix> = {
      could not poll a document it had just uploaded. */
   founder: {
     associate: ["pricelist.read", "pricelist.manage", "whatsapp.activate"],
-    manager: ["team.report", "pricelist.read", "pricelist.manage", "whatsapp.activate"],
+    manager: ["team.report", "pricelist.read", "pricelist.manage", "whatsapp.activate", "expense.founder"],
   },
   /* Salaries and home addresses. Reading is the grant; there is no capability
      inside it yet, and inventing one nothing checks would be worse. */
