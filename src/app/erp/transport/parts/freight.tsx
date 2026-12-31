@@ -24,7 +24,7 @@ import {
   erpFreightVehicleLines,
 } from "@/lib/actions/erp-logistics";
 import { amountEditProblems, billProblems, costPerLitrePaise, freightBillNo, inFreightMonth, invoiceDates, invoiceDatesText, lineEligibility, paiseFromRupees, PAYMENT_MODE_LABEL, PAYMENT_MODES, shareCommonAmount, singleInvoiceDate, splitBill, type BillInput, type PaymentMode } from "@/lib/erp/engines/freight-bill";
-import { shortDay } from "@/lib/erp/engines/logistics";
+import { freightWord, shortDay } from "@/lib/erp/engines/logistics";
 import type { FreightBillView, FreightReport, FreightReportRow, VehicleLine, VehicleTrip, WaitingBill } from "@/lib/erp/freight-bills";
 import type { ActionSpec, ListRow, ListSpec } from "@/lib/erp/ui";
 import { ListScreen } from "../../_ui/list-screen";
@@ -1485,7 +1485,7 @@ function RowSplit({ r, st, onTick, onExtra, onAdd }: { r: EnterRow; st: ReturnTy
                   <Td align="right" className="font-medium">
                     {on && share.has(l.orderId) ? inr(share.get(l.orderId)!) : "—"}
                   </Td>
-                  <Td>{e.ok ? <Badge label="Paid" tone="success" /> : <Badge label={e.why} tone={e.kind === "taken" ? "danger" : "neutral"} />}</Td>
+                  <Td>{e.ok ? <Badge label={freightWord(l.freightTerm) ?? "Paid"} tone="success" /> : <Badge label={e.why} tone={e.kind === "taken" ? "danger" : "neutral"} />}</Td>
                 </Tr>
               );
             })}
@@ -1943,7 +1943,7 @@ function AddBillDialog({
                           </Td>
                           <Td>{l.product}</Td>
                           <Td align="right">{l.litres == null ? "—" : nf(l.litres)}</Td>
-                          <Td>{e.ok ? <Badge label="Paid" tone="success" /> : <Badge label={e.why} tone={e.kind === "taken" ? "danger" : "neutral"} />}</Td>
+                          <Td>{e.ok ? <Badge label={freightWord(l.freightTerm) ?? "Paid"} tone="success" /> : <Badge label={e.why} tone={e.kind === "taken" ? "danger" : "neutral"} />}</Td>
                         </Tr>
                       );
                     })}

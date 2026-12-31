@@ -3971,7 +3971,7 @@ export async function detailRows(f: LineFilter, opts: { withUnverified?: boolean
     const allocated = (costs.get(l.o.id) ?? []).map((c) => (l.type === "Drum" ? c.rate : c.perCan));
     const share = freight.get(l.o.id) ?? null;
     const booked = d.extraExpensesPaise == null && !share ? null : (d.extraExpensesPaise ?? 0) + (share?.amountPaise ?? 0);
-    const recovered = freightRecoveredPaise({ freightTerm: (d.transportId ? transportTerm.get(d.transportId) : null) ?? l.billing.freightTerm, chargedPaise: l.o.transportCostPaise, extraPaise: booked });
+    const recovered = freightRecoveredPaise({ freightTerm: (d.transportId ? transportTerm.get(d.transportId) : null) ?? l.billing.freightTerm, chargedPaise: l.o.transportCostPaise, sharePaise: share?.amountPaise ?? null, otherPaise: d.extraExpensesPaise });
     const extras = booked == null ? null : booked - recovered;
     const costing = cancelled ? null : allocated.length
       ? lotCosting({ type: l.type, qtyCans: l.o.qtyCans, litres: bill.litres, costs: allocated, extraPaise: extras })

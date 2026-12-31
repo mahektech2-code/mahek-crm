@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Badge, Button, Card, EmptyState, Input, MetricStrip, Select, Td, Textarea, Th, Tr } from "@/components/ui/primitives";
 import { Drawer, FilterPills } from "@/components/ui/overlays";
 import { ExportMenu } from "@/components/ui/export-menu";
+import { MonthTargetSection } from "./month-target-section";
 import { saveCustomerSalesNote } from "@/lib/actions/customer-sales-notes";
 import { NOTE_DETAILS_MAX, NOTE_REASONS, noteReasonLabel, type NoteReason } from "@/lib/customer-note-reasons";
 import { money, rupeesFromPaise, shortDate } from "@/lib/format";
@@ -419,6 +420,12 @@ function AnalyticsPanel({
         </div>
       </Card>
 
+      {isCurrent ? (
+        <MonthTargetSection key={r.id} customerId={r.id} />
+      ) : (
+        <div className="text-xs text-muted">Targets are shown for the running month only.</div>
+      )}
+
       <div className="text-xs text-muted">The cards below are as of today and do not change with the month.</div>
       <div className="grid grid-cols-2 gap-2">
         <Tile label="Last order" value={r.lastOrder ? shortDate(r.lastOrder) : "—"} sub={r.usualGap ? `Usually every ${r.usualGap} days` : "Usual gap: insufficient history"} />
@@ -433,13 +440,12 @@ function AnalyticsPanel({
       </div>
       <Card className="px-4 py-3">
         <div className="text-[11px] font-medium tracking-label text-muted uppercase">Average sales bills per month</div>
-        <div className="mt-1 grid grid-cols-2 gap-2">
+        <div className="mt-1 grid gap-2">
           <Tile
             label="Historical average"
             value={r.avgMonth === null ? "—" : money(r.avgMonth)}
             sub={r.billsPerMonth === null ? "Under three months of history" : `${r.billsPerMonth.toFixed(1)} bills a month · ${r.historyMonths} completed months`}
           />
-          <Tile current label="This month so far" value={money(r.monthToDate)} sub={`${r.monthBills} bill${r.monthBills === 1 ? "" : "s"} so far · to day ${day}`} />
         </div>
       </Card>
     </div>

@@ -3305,6 +3305,13 @@
       "when": 1797405120000,
       "tag": "0479_credit_note_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 473,
+      "version": "7",
+      "when": 1797491520000,
+      "tag": "0480_customer_brand_targets",
+      "breakpoints": true
     }
   ]
 }

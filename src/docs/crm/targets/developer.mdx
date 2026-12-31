@@ -77,6 +77,10 @@ sequenceDiagram
 
 `topCustomersReport` ranks company-wide with `rank <= topCustomers.count`, then filters the rows by `scopedToUsers` — rank first, scope second.
 
+## Litres by brand line
+
+`customer_brand_targets` holds millilitres per customer, brand line and month; it never changes `monthly_targets`. `brand-target-service.ts` reads achieved litres off the same bills the rupee figure uses (bill date, counting orders) and their order lines; a line the catalogue cannot match to a brand line adds nothing. The arithmetic is in `engines/brand-target.ts`. `setTarget` takes the lines as an optional last argument and replaces that month's set; `setTargetsBulk` fills only accounts with no litre target, from the three months before.
+
 ## Permissions
 
 <CapabilityGrid names={["target.set"]} />

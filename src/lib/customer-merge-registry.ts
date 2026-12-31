@@ -149,6 +149,9 @@ export const MERGE_REGISTRY: MergeSpec[] = [
   unique("monthly_targets", "customer_id", "A month the survivor already has a target for keeps it; the loser's figure for it stays on the losing record.", {
     keys: ["year", "month"],
   }),
+  unique("customer_brand_targets", "customer_id", "A brand line the survivor already has a litre target for keeps it; the loser's stays on the losing record.", {
+    keys: ["year", "month", "brand_id"],
+  }),
   unique("customer_health_snapshots", "customer_id", "A period the survivor already has a snapshot for keeps it.", { keys: ["period"] }),
   unique("top_customer_report_rows", "customer_id", "A report the survivor already appears in keeps its row.", { keys: ["report_id"] }),
   unique("studio_forward_recipients", "customer_id", "A forward the survivor is already a recipient of keeps that row.", { keys: ["forward_id"] }),

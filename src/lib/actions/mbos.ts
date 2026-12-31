@@ -8785,7 +8785,9 @@ const attendanceSchema = z.object({
                office can say "closed at home" — see
                docs/agents/home-time-and-field-integrity.md. */
             autoClosed: wireBoolean.nullish(),
-            closedBy: z.enum(["home"]).nullish(),
+            /* "office": HRMS closed it (`closeFieldDay`); a reinstalled phone
+               restores it and sends it back. */
+            closedBy: z.enum(["home", "office"]).nullish().catch(undefined),
           }),
         )
         .max(12),
@@ -8848,7 +8850,7 @@ async function handleAttendance(
   /* One row per person per day, and a second check-in reopens the same row
    * rather than becoming a second session — a lunch break is not two days. */
   const existing = await db
-    .select({ id: mbosAttendanceDays.id })
+    .select({ id: mbosAttendanceDays.id, sessions: mbosAttendanceDays.sessions })
     .from(mbosAttendanceDays)
     .where(
       and(eq(mbosAttendanceDays.userId, principal.user.id), eq(mbosAttendanceDays.day, p.day)),
@@ -8893,13 +8895,24 @@ async function handleAttendance(
    */
   const asksToRegularise = Boolean(p.regularisationRequested && p.regularisationReason?.trim());
 
-  const sessions = p.sessions?.map((x) => ({
-    inAt: x.inAt,
-    outAt: x.outAt ?? null,
-    inSelfieId: x.inSelfieId ?? null,
-    outSelfieId: x.outSelfieId ?? null,
-    ...(x.autoClosed ? { autoClosed: true, closedBy: x.closedBy ?? "home" } : {}),
-  }));
+  /* A stretch the office closed stays closed: the phone never hears of it, and
+     its open copy would otherwise wipe the hours. Its own punch-out wins. */
+  const officeClosed = new Map(
+    (existing[0]?.sessions ?? []).filter((x) => x.closedBy === "office").map((x) => [x.inAt, x.outAt]),
+  );
+  const sessions = p.sessions?.map((x) => {
+    const byOffice = x.outAt == null ? officeClosed.get(x.inAt) : undefined;
+    return {
+      inAt: x.inAt,
+      outAt: byOffice ?? x.outAt ?? null,
+      inSelfieId: x.inSelfieId ?? null,
+      outSelfieId: x.outSelfieId ?? null,
+      ...(x.autoClosed ? { autoClosed: true, closedBy: x.closedBy ?? ("home" as const) } : {}),
+      ...(byOffice != null || x.closedBy === "office" ? { closedBy: "office" as const } : {}),
+    };
+  });
+  /* Nothing left running after that, so a re-sent resume reopens nothing. */
+  const staysClosed = Boolean(officeClosed.size && sessions?.every((x) => x.outAt != null));
   /* The tour this day belongs to — kept only when it is a tour of HIS that
      has reached us. It is a foreign key, and a tour created on the phone a
      minute ago may still be in the outbox behind this row; the handset re-sends
@@ -9006,7 +9019,7 @@ async function handleAttendance(
          * Node 25, which is its own rule over there. */
         ...(p.checkOutAt
           ? { checkOutAt: new Date(p.checkOutAt) }
-          : p.resumedAt != null
+          : p.resumedAt != null && !staysClosed
             ? { checkOutAt: null }
             : p.checkInAt != null
               ? {
