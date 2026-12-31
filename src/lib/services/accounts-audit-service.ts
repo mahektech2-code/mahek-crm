@@ -33,6 +33,7 @@ const ACCOUNTS_ACTIONS = [
   "payment.hold",
   "payment.reverse",
   "payment.reallocate",
+  "creditnote.raise",
   "creditnote.issue",
   "creditnote.refuse",
   // Changing who an account answers to is an accounts decision, so it belongs
@@ -74,6 +75,7 @@ const KIND: Record<string, AuditRow["kind"]> = {
   "payment.reject": "reject",
   "payment.record": "record",
   "payment.apply_on_account": "record",
+  "creditnote.raise": "record",
   "creditnote.issue": "issue",
   "creditnote.refuse": "refuse",
   "customer.reassign": "record",

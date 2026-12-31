@@ -448,6 +448,15 @@ so nobody is rung while it waits; rejecting clears both. Only an admin may
 deactivate with no request behind it (including the ERP's Deactivate button) or
 edit `do_not_contact` directly. Reactivation is unchanged.
 
+**HR SCHEDULES TOURS TOO, on HRMS → Tours** (`hrms/services/tour-scheduler.ts`).
+The same `mbos_tours` row and `approved` approval the Sales Dashboard writes, so
+the handset and the meal rules need nothing new. A tour added after the trip (up
+to `mbos.tours.pastEntryDays`) writes the times he left and came back; a fare or
+hotel bill HR types needs a proof and is filed as an already approved expense.
+Another tour, approved leave or a listed holiday blocks the dates; a weekly off
+does not. CANCEL WINS: `cancelled_at` makes a late Start or End from an offline
+phone accepted and ignored.
+
 ## Testing
 
 `npm run test` runs the engine tests: pure, fast, no database. They pin the
@@ -496,3 +505,11 @@ attendance and a switcher — only its own screens are missing. To build one:
 
 Nothing about the CRM is private to it, so nothing has to be duplicated or
 synced later.
+
+**A CREDIT NOTE IS RAISED BY ONE PERSON AND ISSUED BY ANOTHER, AND TALLY
+NUMBERS IT.** Add CN (`creditnote.raise`, Accounts) writes a complaint in
+`cn_status = under_review` with `credit_notes` and `credit_note_lines` beside
+it: the complaint is still the one credit note record. Approval
+(`creditnote.issue`, the Delete tick on Accounts → Credit notes) goes to Tally
+first and to the ledger only with Tally's voucher number. ERP SKU margin reads
+the lines per bill and SKU. See docs/agents/tally.md, "Credit notes (Add CN)".

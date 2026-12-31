@@ -677,9 +677,23 @@ export async function issuedCreditNotes(): Promise<Map<string, number>> {
       from complaints c
       join bills b on b.id = c.bill_id
      where c.cn_status = 'issued' and c.cn_amount is not null
+       and not exists (select 1 from credit_note_lines l where l.complaint_id = c.id)
+     group by 1, 2, 3
+    union all
+    /* Raised with Add CN: each SKU line carries its own bill and amount. */
+    select c.customer_id, b.bill_no, l.product, sum(l.amount_paise)::bigint
+      from credit_note_lines l
+      join complaints c on c.id = l.complaint_id
+      join bills b on b.id = l.bill_id
+     where c.cn_status = 'issued'
      group by 1, 2, 3
   `)) as unknown as { customer: string; bill: string; goods: string | null; amount: string | number }[];
-  return new Map(rows.map((r) => [`${r.customer}|${r.bill}|${r.goods ?? ""}`, Number(r.amount)]));
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    const key = `${r.customer}|${r.bill}|${r.goods ?? ""}`;
+    out.set(key, (out.get(key) ?? 0) + Number(r.amount));
+  }
+  return out;
 }
 
 export const COMPLAINT_SCREENS: ScreenModule[] = [complaintList("requests"), complaintList("issueCn"), complaintList("complaints")];

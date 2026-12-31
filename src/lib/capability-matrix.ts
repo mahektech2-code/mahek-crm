@@ -65,6 +65,9 @@ export const CAPABILITIES = [
   "order.approve",
   "payment.record",
   "payment.confirm",
+  /** Raising a credit note for approval — the accounts clerk's; it moves no money. */
+  "creditnote.raise",
+  /** Approving, refusing and cancelling one — the Delete tick on Accounts → Credit notes. */
   "creditnote.issue",
   "sheet.import",
   "customer.reassign",
@@ -675,7 +678,11 @@ const PRICE_DESK: ReadonlySet<Capability> = new Set<Capability>(["pricelist.mana
  */
 const FOUNDER_DESK: ReadonlySet<Capability> = new Set<Capability>(["whatsapp.activate"]);
 
+/** Raising a credit note is the Accounts app's at either level, and no other app's. */
+const CN_DESK: ReadonlySet<Capability> = new Set<Capability>(["creditnote.raise"]);
+
 const restricted = new Set<Capability>([
+  ...CN_DESK,
   ...MANAGER_ONLY,
   ...ACCOUNTS_ONLY,
   ...ACCOUNTS_OR_MANAGER,
@@ -801,9 +808,10 @@ export const MATRIX: Record<AppId, AppMatrix> = {
      the field on Add customer, the lead bypass and the edit form — and a lead
      arriving with the seat already filled could not be converted at all. */
   accounts: {
-    associate: [...LEDGER_WORK, "lead.gstValidate", "pricelist.read", "pricelist.manage"],
+    associate: [...LEDGER_WORK, "creditnote.raise", "lead.gstValidate", "pricelist.read", "pricelist.manage"],
     manager: [
       ...LEDGER_WORK,
+      "creditnote.raise",
       ...LEDGER_DECISIONS,
       "customer.assignSalesManager",
       "lead.gstValidate",

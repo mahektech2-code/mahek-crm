@@ -73,6 +73,20 @@ export const SALES_EVENTS = [
     slots: [{ key: "salesman", label: "The salesman going on tour" }],
   },
   {
+    key: "sales.tour.changed",
+    area: "sales",
+    label: "Outstation tour changed or cancelled",
+    description: "HR changed or cancelled a salesman's outstation tour.",
+    slots: [{ key: "salesman", label: "The salesman whose tour it is", locked: true }],
+  },
+  {
+    key: "sales.tour.declined",
+    area: "sales",
+    label: "Outstation tour declined",
+    description: "A salesman declined a tour that was scheduled for him.",
+    slots: [{ key: "scheduler", label: "Who scheduled the tour", locked: true }],
+  },
+  {
     key: "sales.holiday.declared",
     area: "sales",
     label: "Field holiday declared",

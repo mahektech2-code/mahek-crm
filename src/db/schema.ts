@@ -3904,6 +3904,60 @@ export type OrderLine = {
   netAmount?: number;
 };
 
+/* ------------------------------------------------- credit notes raised (Add CN)
+ * The complaint is the credit note's record and its `cn_status` the state:
+ * under_review (waiting for approval) -> approved (waiting for Tally) ->
+ * issued, or rejected, or cancelled. These hold what a complaint cannot: the
+ * reason, the bill-and-SKU split, who raised and decided, and the Tally send.
+ * ------------------------------------------------------------------------- */
+
+export const creditNotes = pgTable("credit_notes", {
+  complaintId: text("complaint_id")
+    .primaryKey()
+    .references((): AnyPgColumn => complaints.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+  remarks: text("remarks"),
+  keepExcess: boolean("keep_excess").notNull().default(false),
+  /** Raised against a telecaller's request, rather than directly by accounts. */
+  fromRequest: boolean("from_request").notNull().default(false),
+  raisedById: text("raised_by_id").notNull().references((): AnyPgColumn => users.id),
+  raisedAt: timestamp("raised_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedById: text("decided_by_id").references((): AnyPgColumn => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  rejectReason: text("reject_reason"),
+  /** null (never sent), sending, unknown, created, failed. */
+  tallyStatus: text("tally_status"),
+  tallyCompany: text("tally_company"),
+  tallyNumber: text("tally_number"),
+  tallyDate: date("tally_date"),
+  tallyRequest: text("tally_request"),
+  tallyResponse: text("tally_response"),
+  tallyError: text("tally_error"),
+  tallySentAt: timestamp("tally_sent_at", { withTimezone: true }),
+});
+
+export const creditNoteLines = pgTable(
+  "credit_note_lines",
+  {
+    id: text("id").primaryKey(),
+    complaintId: text("complaint_id")
+      .notNull()
+      .references((): AnyPgColumn => creditNotes.complaintId, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    billId: text("bill_id").notNull().references((): AnyPgColumn => bills.id),
+    /** The SKU as the order line names it; null where the bill carries no lines. */
+    product: text("product"),
+    /** The SKU's billed value on that bill, GST in. */
+    billedPaise: bigint("billed_paise", { mode: "number" }).notNull(),
+    mode: text("mode").$type<"amount" | "percent">().notNull(),
+    /** Paise for an amount; hundredths of a percent for a percentage. */
+    value: bigint("value", { mode: "number" }).notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    gstBp: integer("gst_bp").notNull(),
+  },
+  (t) => [index("credit_note_lines_complaint_idx").on(t.complaintId), index("credit_note_lines_bill_idx").on(t.billId)],
+);
+
 /* --------------------------------------------------------- §3.6 bill, payment */
 
 export const bills = pgTable(
@@ -9942,6 +9996,8 @@ export const mbosTours = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     startDate: date("start_date").notNull(),
+    /** The start as asked, kept once a recorded departure has moved `start_date`. */
+    askedStartDate: date("asked_start_date"),
     endDate: date("end_date").notNull(),
     /** The cities as typed, in order. A list, because a tour is a route. */
     cities: jsonb("cities").$type<string[]>().notNull().default([]),
@@ -9965,6 +10021,10 @@ export const mbosTours = pgTable(
     endedAt: timestamp("ended_at", { withTimezone: true }),
     timesSetById: text("times_set_by_id").references(() => users.id),
     timesSetAt: timestamp("times_set_at", { withTimezone: true }),
+    /* Called off: by HR from HRMS, or declined by the salesman (then the two ids match). */
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledById: text("cancelled_by_id").references(() => users.id),
+    cancelReason: text("cancel_reason"),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );
@@ -22591,13 +22651,43 @@ export const hrmsExitDisputes = pgTable(
 );
 export type HrmsExitDispute = typeof hrmsExitDisputes.$inferSelect;
 
-/**
- * A DIWALI BONUS CYCLE (HRMS PRD §9): the company's discretionary annual
- * scheme for one festival year. HR builds the list and management selects who
- * is in it; the Owner approves it and accounts pays it, three different
- * people. Statutory bonus is NOT here — the PRD keeps its ledger lines
- * separate and it is not built — so an award is `kind = 'diwali'`.
- */
+/** A BONUS: one amount for one person. HR adds it, the Owner approves, accounts pays (`lib/hrms/screens/bonus.ts`). */
+export const hrmsBonuses = pgTable(
+  "hrms_bonuses",
+  {
+    id: text("id").primaryKey(),
+    /** `BON-0001`. */
+    bonusNo: text("bonus_no").notNull(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    bonusOn: date("bonus_on").notNull(),
+    reason: text("reason").notNull(),
+    /** waiting · approved · paid · rejected · cancelled. */
+    status: text("status").notNull().default("waiting"),
+    addedById: text("added_by_id").notNull(),
+    addedByName: text("added_by_name").notNull(),
+    approvedById: text("approved_by_id"),
+    approvedByName: text("approved_by_name"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    rejectReason: text("reject_reason"),
+    paidById: text("paid_by_id"),
+    paidByName: text("paid_by_name"),
+    paidOn: date("paid_on"),
+    utr: text("utr"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hrms_bonuses_no_key").on(t.bonusNo),
+    check("hrms_bonuses_status", sql`${t.status} in ('waiting','approved','paid','rejected','cancelled')`),
+    check("hrms_bonuses_amount", sql`${t.amountPaise} > 0`),
+  ],
+);
+export type HrmsBonus = typeof hrmsBonuses.$inferSelect;
+
+/** RETIRED: the Diwali bonus cycles. No screen reads or writes them; kept for what they recorded. */
 export const hrmsBonusCycles = pgTable(
   "hrms_bonus_cycles",
   {

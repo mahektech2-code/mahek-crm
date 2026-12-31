@@ -101,6 +101,18 @@ const nextConfig: NextConfig = {
 
   experimental: {
     /*
+     * NO COMPILE CACHE FOR `next build`. Next turns it on by default, and on
+     * this app it costs more than it gives. Measured on GitHub's 15 GB runners
+     * (31 Dec 2026), the same commit: with it a cold build peaked at 18 GB and
+     * compiled in 3.6 to 5.7 minutes; without it, 14.5 GB and 2.5 to 4.0. Builds
+     * that hung with "the hosted runner lost communication" were most likely
+     * this. Starting from a RESTORED cache was worse: one such build ran past
+     * 22 GB and was killed, and four more were still going after every build
+     * without one had finished. `next dev` keeps its own cache.
+     */
+    turbopackFileSystemCacheForBuild: false,
+
+    /*
      * How much of a request body survives `src/proxy.ts`. Next buffers a
      * proxied body so the proxy and the route can both read it, and past this
      * it keeps the first N bytes and says so only in the server log — the

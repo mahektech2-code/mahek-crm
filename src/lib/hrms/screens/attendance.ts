@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, gte, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceGrace, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests, type HrmsAttendanceGrace } from "@/db/schema";
 import { confirmImpact } from "@/lib/impact/registry";
@@ -12,7 +12,7 @@ import type { ActionSpec, ColSpec, Contact, FormSpec, ListRow, RowField, ToolSpe
 import { has, managesFor, scopeOf, type HrmsContext, type Scope } from "../access";
 import { hrmsAudit, hrmsId, inTx, refuse, stampLine, text, today, fieldErr, okVoid, err, ok, type HrmsScreenModule, type ScreenQuery } from "../server";
 import { allPeople, byId, isActive, markableStaff, staffInReach, timingMap, visibleIds, type Person } from "../services/people";
-import { attendanceByIds, attendanceCfg, attendanceRows, fieldLeave, holidays, isFieldDay, type DayRow } from "../services/attendance";
+import { attendanceByIds, attendanceCfg, attendanceRows, fieldLeave, holidays, homeTimesFor, isFieldDay, type DayRow, type HomeTimes } from "../services/attendance";
 import { closeGrace, graceHistory } from "../services/attendance-grace";
 import { graceSpan, typedMinutes, verdictWith, type GraceDay } from "../grace";
 import { tellPowerHolders } from "../services/notify";
@@ -54,8 +54,8 @@ const COLS: ColSpec[] = [
   { k: "date", l: "Date", t: "d" },
   { k: "emp", l: "Employee", t: "b" },
   { k: "office", l: "Office", t: "t" },
-  { k: "in", l: "Check-in", t: "t" },
-  { k: "out", l: "Check-out", t: "t" },
+  { k: "in", l: "Check-in", t: "t", sub: "inNote" },
+  { k: "out", l: "Check-out", t: "t", sub: "outNote" },
   { k: "dur", l: "Duration", t: "t" },
   { k: "late", l: "Office start", t: "t" },
   { k: "workDay", l: "Day", t: "s", sub: "grace" },
@@ -291,6 +291,8 @@ export function attendanceRow(
   t: string,
   corrections: Correction[] = [],
   grace?: { rules: GraceRules; rows: HrmsAttendanceGrace[] },
+  /** A salesman's day on the Everyone list: home times stand in the two columns. */
+  home?: HomeTimes,
 ): ListRow {
   const name = p?.name ?? "";
   /* A recorded punch is never lost: the day carries the time everybody reads,
@@ -309,6 +311,8 @@ export function attendanceRow(
     { l: "Working hour difference", v: hm(r.fig.differenceMin), der: true },
     { l: "Time remark", v: timeRemark(r.fig, name, r.method), der: true },
     ...(grace ? graceRecord(r, grace.rows) : []),
+    /* The columns may be showing home times, so the punches are said here. */
+    ...(home ? [{ l: "Punched in – out", v: `${r.checkIn} – ${r.checkOut ?? "…"}` }] : []),
     { l: "Remark", v: r.remark ?? "" },
     {
       l: "How it was recorded",
@@ -344,8 +348,11 @@ export function attendanceRow(
       date: r.date,
       emp: name,
       office: r.officeName,
-      in: r.checkIn,
-      out: r.checkOut ?? "",
+      in: home?.left ?? r.checkIn,
+      out: home?.back ?? r.checkOut ?? "",
+      /* A punch standing in for a missing home time says so. */
+      inNote: home && !home.left ? "punch" : "",
+      outNote: home && !home.back && r.checkOut ? "punch" : "",
       dur: r.fig.durationMin == null ? (r.date === t ? "Working" : "No check-out") : hm(r.fig.durationMin),
       late: r.fig.lateTxt,
       workDay: r.fig.workDay,
@@ -369,24 +376,42 @@ export function attendanceRow(
   };
 }
 
-function markForm(ctx: HrmsContext, people: Person[], marked: Set<string>, t: string): FormSpec | undefined {
+/** How far back the mark form can offer names: about two payroll months. */
+const MARK_BACK_DAYS = 62;
+
+/**
+ * The Employee list follows the Date: each day offers who has no record on
+ * THAT day. Built once for today, it hid anybody present today from every
+ * earlier day they were absent.
+ */
+async function markForm(ctx: HrmsContext, people: Person[], t: string): Promise<FormSpec | undefined> {
   if (!has(ctx, "markStaff")) return undefined;
   const wide = has(ctx, "hr") || ctx.administrator;
-  const staff = markableStaff(ctx, people, wide).filter((p) => !marked.has(`${p.id}|${t}`));
+  const staff = markableStaff(ctx, people, wide);
+  const from = addDaysISO(t, -MARK_BACK_DAYS);
+  const rows = await db
+    .select({ employeeId: hrmsAttendance.employeeId, date: hrmsAttendance.date })
+    .from(hrmsAttendance)
+    .where(and(gte(hrmsAttendance.date, from), lte(hrmsAttendance.date, t)));
+  const marked = new Set(rows.map((r) => `${r.employeeId}|${r.date}`));
+  const byDate = Object.fromEntries(datesBetween(from, t).map((d) => [d, staff.filter((p) => !marked.has(`${p.id}|${d}`)).map(personOption)]));
   return {
     screen: "attendance",
     id: "mark",
     title: "Mark attendance for staff",
-    sub: "Field and other staff of your office who are not yet marked today. A department head cannot be marked by someone else.",
+    sub: wide
+      ? "Every active employee who is not yet marked on the chosen date."
+      : "Field and other staff of your office who are not yet marked on the chosen date. A department head cannot be marked by someone else.",
     submit: "Mark attendance",
     init: { date: t, in: "09:30" },
     header: [
-      { k: "emp", l: "Employee", t: "select", req: true, opts: staff.map((p) => `${p.name} · ${p.code}`), hint: "Only active field and other staff of your office, not yet marked for this date." },
+      { k: "emp", l: "Employee", t: "select", req: true, optsBy: { by: "date", map: byDate }, hint: `${wide ? "Active employees of every office" : "Only active field and other staff of your office"}, not yet marked for this date. Dates go back ${MARK_BACK_DAYS} days.` },
       { k: "date", l: "Date", t: "date", req: true },
       { k: "in", l: "Check-in time", t: "time", req: true },
       { k: "out", l: "Check-out time", t: "time" },
       { k: "stoppage", l: "Unplanned stoppage (min)", t: "num", min: 0 },
-      { k: "office", l: "Office", t: "text", readOnly: true, def: ctx.employee?.office ?? "" },
+      /* HR's list spans offices, and the day is saved under the employee's own. */
+      ...(wide ? [] : [{ k: "office", l: "Office", t: "text" as const, readOnly: true, def: ctx.employee?.office ?? "" }]),
       { k: "photo", l: "Photo", t: "photo" },
     ],
   };
@@ -453,14 +478,15 @@ const attendance: HrmsScreenModule = {
     const one = q.emp && (!visible || visible.has(q.emp)) ? people.find((p) => p.id === q.emp) : undefined;
     const ids = one ? new Set([one.id]) : visible;
     const from = q.from ?? addDaysISO(t, -cfg.defaultWindowDays);
-    const [rows, todays, corr, rules, graces] = await Promise.all([
+    const [rows, newForm, corr, rules, graces, homes] = await Promise.all([
       attendanceRows({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
-      attendanceRows({ from: t, to: t }),
+      markForm(ctx, people, t),
       correctionsFor(ids ? [...ids] : null, from, q.to ?? t),
       graceRules(),
       graceHistory({ employeeIds: ids ? [...ids] : null, from, to: q.to }),
+      /* Salesmen's Left home / Back home, on the Everyone filter only. */
+      scope === "all" ? homeTimesFor({ employeeIds: ids ? [...ids] : null, from, to: q.to }) : new Map<string, HomeTimes>(),
     ]);
-    const marked = new Set(todays.map((r) => `${r.employeeId}|${r.date}`));
     const pb = byId(people);
     const myPending = ctx.employee ? rows.filter((r) => r.employeeId === ctx.employee!.id && !r.checkOut && r.date < t).length : 0;
     const extras: HrmsExtras = {
@@ -481,7 +507,7 @@ const attendance: HrmsScreenModule = {
         chips: "dayTab",
         sortDefault: ["date", -1],
         godownKey: "office",
-        newForm: markForm(ctx, people, marked, t),
+        newForm,
         newLabel: "Mark attendance for staff",
         tools: importTools(ctx),
         ...(has(ctx, "editAtt")
@@ -504,7 +530,7 @@ const attendance: HrmsScreenModule = {
         noDataLine: "No attendance in this window yet.",
         hrms: extras,
       },
-      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr, { rules, rows: graces })),
+      rows: rows.map((r) => attendanceRow(ctx, r, pb.get(r.employeeId), t, corr, { rules, rows: graces }, homes.get(`${r.employeeId}|${r.date}`))),
     };
   },
   bulk: {

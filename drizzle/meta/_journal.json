@@ -3277,6 +3277,34 @@
       "when": 1797404000000,
       "tag": "0475_invoice_corrections",
       "breakpoints": true
+    },
+    {
+      "idx": 469,
+      "version": "7",
+      "when": 1797404100000,
+      "tag": "0476_tour_cancel",
+      "breakpoints": true
+    },
+    {
+      "idx": 470,
+      "version": "7",
+      "when": 1797405000000,
+      "tag": "0477_tour_asked_start",
+      "breakpoints": true
+    },
+    {
+      "idx": 471,
+      "version": "7",
+      "when": 1797405060000,
+      "tag": "0478_hrms_bonus",
+      "breakpoints": true
+    },
+    {
+      "idx": 472,
+      "version": "7",
+      "when": 1797405120000,
+      "tag": "0479_credit_note_approvals",
+      "breakpoints": true
     }
   ]
 }

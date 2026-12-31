@@ -43,7 +43,7 @@ export async function openTrip(): Promise<Trip | null> {
   const rows = await all<Trip>(
     `SELECT ${COLUMNS} FROM tours
       WHERE startedAt IS NOT NULL AND endedAt IS NULL AND endedOn IS NULL
-        AND state NOT IN ('Rejected','Withdrawn') AND endDate >= ?
+        AND state NOT IN ('Rejected','Withdrawn','Cancelled','Declined') AND endDate >= ?
       ORDER BY startedAt DESC`,
     [isoDate(new Date(Date.now() - 7 * 86_400_000))],
   ).catch(() => []);
@@ -65,6 +65,19 @@ export async function startableTrip(): Promise<Trip | null> {
 export async function startTrip(tourId: string): Promise<void> {
   const { updateAndQueue } = await import('./write');
   await updateAndQueue({ table: 'tours', entityType: 'tour', id: tourId, patch: { startedAt: Date.now() } });
+}
+
+/** "I cannot go", before it has started. HR, who scheduled it, is told why. */
+export async function declineTrip(tourId: string, reason: string): Promise<void> {
+  const { updateAndQueue } = await import('./write');
+  await updateAndQueue({
+    table: 'tours',
+    entityType: 'tour',
+    id: tourId,
+    patch: { state: 'Declined', decisionNote: reason },
+    payloadExtras: { declinedReason: reason },
+    location: false,
+  });
 }
 
 export async function endTrip(tourId: string, at: number, byApp = false): Promise<void> {

@@ -1955,9 +1955,9 @@ async function fillOwnHistory(pull: FullPull): Promise<number> {
  * A TOUR ALREADY ON THE PHONE STILL HEARS WHAT THE OFFICE CHANGED ABOUT IT.
  *
  * `fillGaps` never touches a row it holds, which is right for what he typed —
- * but `endedOn` (he came home early, said from the office or another phone),
+ * but `startDate` (he left later than asked), `endedOn` (he came home early),
  * the nights and the advance are the office's to move, and outstation mode
- * reads all three. So those four columns are written over a tour that has
+ * reads them. So those columns are written over a tour that has
  * nothing of his in the outbox (`syncState = 'synced'`), and only the ones
  * the row actually carries: an older server sends none, and a missing column
  * is not a null.
@@ -1965,7 +1965,7 @@ async function fillOwnHistory(pull: FullPull): Promise<number> {
 async function refreshTours(rows: unknown[] | undefined): Promise<number> {
   if (!rows?.length) return 0;
   const known = await knownColumns('tours');
-  const FIELDS = ['endedOn', 'nights', 'advancePaise', 'travelMode', 'startedAt', 'endedAt'].filter((c) => known.has(c));
+  const FIELDS = ['startDate', 'endedOn', 'nights', 'advancePaise', 'travelMode', 'startedAt', 'endedAt'].filter((c) => known.has(c));
   if (!FIELDS.length) return 0;
   await eachRow('tours', rows, async (raw) => {
     const r = raw as Row;

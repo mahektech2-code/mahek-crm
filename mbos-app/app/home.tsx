@@ -70,6 +70,7 @@ import { SelfieCamera, type SelfieResult } from '../src/components/ui/selfie-cam
 import { OdometerCamera, type OdometerResult } from '../src/components/ui/odometer-camera';
 import { BottomSheet } from '../src/components/ui/overlays';
 import { TripCard } from '../src/components/home/TripCard';
+import { TourPopups } from '../src/components/home/TourPopups';
 import { endTrip, looksOnTour, openTrip } from '../src/data/trip';
 import { TravelModeList } from '../src/components/ui/travel-mode-list';
 import {
@@ -364,6 +365,7 @@ export default function Home() {
   const [tourOver, setTourOver] = React.useState<TourSummary | null>(null);
   /* Bumped to ask "Are you on tour?" after a punch-in far from home. */
   const [askTrip, setAskTrip] = React.useState(0);
+  const [tripVersion, setTripVersion] = React.useState(0);
 
   /*
    * The clock, as state and ticked — never read during render.
@@ -1721,7 +1723,8 @@ export default function Home() {
           spentPaise={tourFacts.spentPaise}
         />
       ) : null}
-      {userId ? <TripCard userId={userId} ask={askTrip} notify={notify} /> : null}
+      {userId ? <TripCard userId={userId} ask={askTrip} notify={notify} version={tripVersion} /> : null}
+      {userId ? <TourPopups notify={notify} onChanged={() => setTripVersion((n) => n + 1)} /> : null}
       <HomeTimeCard running={!!day?.running} sessionInAt={day?.sessions.find((x) => x.outAt == null)?.inAt ?? null} />
       {/* ---- whether this phone will record the day at all ----
 

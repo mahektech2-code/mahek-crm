@@ -120,6 +120,8 @@ const files = [
   "src/lib/expense-payout-months.test.ts",
   // An issued credit note cancelled; a manual payout corrected while unpaid.
   "src/lib/accounts-corrections.test.ts",
+  // Add CN: raised by a clerk, approved by an admin, numbered by Tally.
+  "src/lib/credit-note-raise.integration.test.ts",
   "src/lib/order-decisions-impact.test.ts",
   // Correcting a promise, complaint, reminder or opportunity; cancelling and withdrawing.
   "src/lib/crm-edit-actions.test.ts",
@@ -247,7 +249,7 @@ const files = [
   "src/lib/hrms/integration/erp-cash.test.ts",
   // Leaving from the employee's side: resign, HR accepts, the approved statement is theirs to read, and questions.
   "src/lib/hrms/integration/resignation.test.ts",
-  // The discretionary Diwali bonus: eligibility, the amount, selection, HR -> Owner -> accounts.
+  // Bonus: HR adds, the Owner approves, accounts pays.
   "src/lib/hrms/integration/bonus.test.ts",
   // The field app's final scores and kilometres, imported by source id; importing again adds nothing.
   "src/lib/hrms/integration/sales-import.test.ts",
@@ -385,6 +387,8 @@ const files = [
   // Outstation tours: asked with nights, approved for an advance, ended early,
   // proposed from the office — and back down on the bootstrap and the delta.
   "src/lib/outstation-tours.test.ts",
+  // HR schedules, changes, cancels and back-dates a salesman's tour.
+  "src/lib/hr-tour-scheduler.test.ts",
   // Who a holiday reaches — company, state, city, named — on the right phones.
   "src/lib/holidays.test.ts",
   // Price lists: the engines are pure and the reader is pinned against the

@@ -1590,6 +1590,30 @@ export const SETTINGS = [
     default: "Sales",
   },
   {
+    key: "tally.creditNoteVoucherType",
+    type: "text",
+    category: "payments",
+    label: "Voucher type for credit notes",
+    description: "The Tally voucher type an approved credit note is created as, exactly as Tally names it.",
+    default: "Credit Note",
+  },
+  {
+    key: "tally.creditNoteNumberFormat",
+    type: "text",
+    category: "payments",
+    label: "Credit note number series",
+    description: "{fy} becomes the financial year. The next number is one past the highest Tally holds in this series.",
+    default: "CN/{fy}/",
+  },
+  {
+    key: "tally.creditNoteLedger",
+    type: "text",
+    category: "payments",
+    label: "Credit note (discount) ledger",
+    description: "The Tally ledger a credit note is booked to. Blank: approved credit notes wait, and nothing is sent to Tally.",
+    default: "",
+  },
+  {
     key: "tally.salesLedger",
     type: "text",
     category: "payments",
@@ -4394,6 +4418,18 @@ export const SETTINGS = [
     description:
       "YYYY-MM-DD. From this date, where a manager has recorded when a tour started and ended, meals are worked out from those times instead of punch-in and punch-out. Blank keeps the old rule on every day.",
     default: "",
+  },
+
+  {
+    key: "mbos.tours.pastEntryDays",
+    type: "integer",
+    category: "mbos-expenses",
+    label: "How late HR may add a past tour",
+    description:
+      "Days after a salesman came back within which HR may still add the tour he did not record. Older than this is refused.",
+    default: 15,
+    min: 1,
+    max: 90,
   },
 
   {
@@ -9346,6 +9382,9 @@ export type Config = {
   "tally.einvoiceDays": number;
   "tally.billNumberFormat": string;
   "tally.billVoucherType": string;
+  "tally.creditNoteVoucherType": string;
+  "tally.creditNoteNumberFormat": string;
+  "tally.creditNoteLedger": string;
   "tally.salesLedger": string;
   "tally.cgstLedger": string;
   "tally.sgstLedger": string;
@@ -9878,6 +9917,7 @@ export type Config = {
   "mbos.expenses.billPhotoThresholdPaise": number;
   "mbos.expenses.backdatedDaysAllowed": number;
   "mbos.expenses.tourMealsFrom": string;
+  "mbos.tours.pastEntryDays": number;
   "mbos.tours.awayKm": number;
   "expenses.policyFallbackToConfig": boolean;
   "expenses.gpsRoadFactorBps": number;
