@@ -75,7 +75,7 @@ const tour = (from: string, to: string) => ({
 
 type Row = { id: string; state: string; startDate: string; advancePaise: number | string | null };
 const onPhone = async (tourId: string) => ((await buildBootstrap(principal)).myTours as Row[]).find((t) => t.id === tourId);
-const told = async () => (await db.select().from(notifications).where(eq(notifications.userId, salesman.id))).map((n) => n.title);
+const told = async () => (await db.select().from(notifications).where(eq(notifications.userId, salesman.id)).orderBy(notifications.createdAt)).map((n) => n.title);
 
 before(async () => {
   assert.match(process.env.DATABASE_URL ?? "", /mahekone_test/, "Integration tests must run against mahekone_test.");
