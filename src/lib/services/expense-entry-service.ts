@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { attachments, auditLog, employees, erpMoneyTxns, expenseCategories, expenseEntries, expenseSubcategories, users, type User } from "@/db/schema";
 import { canOpenModule, listUserApps } from "@/lib/access";
 import { canFor } from "@/lib/access-control";
-import { entryLabel, looksSame, MY_EXPENSES_PATH, type ExpenseApp, type SubcategoryRule } from "@/lib/engines/expense-entries";
+import { ANY_APP_EXPENSES, entryLabel, looksSame, MY_EXPENSES_PATH, type ExpenseApp, type SubcategoryRule } from "@/lib/engines/expense-entries";
 import { departmentOfUser, hrmsDepartments } from "@/lib/erp/money";
 import { orgManagerMap } from "@/lib/tasks/service";
 import { teamBelow } from "@/lib/tasks/rules";
@@ -83,7 +83,9 @@ const columns = {
   statusBy: decider.name,
   enteredById: expenseEntries.enteredById,
   enteredBy: enterer.name,
-  billRequired: expenseSubcategories.billRequired,
+  /* Not asked for once a founder accepted it without one. */
+  billRequired: sql<boolean>`(${expenseSubcategories.billRequired} and ${expenseEntries.billWaivedAt} is null)`,
+  billWaivedReason: expenseEntries.billWaivedReason,
   acceptedPaise: expenseEntries.acceptedPaise,
   acceptedReason: expenseEntries.acceptedReason,
   acceptedAt: expenseEntries.acceptedAt,
@@ -132,6 +134,9 @@ export async function expenseList(user: User, reach: ExpenseReach, f: ExpenseFil
     ),
   );
 }
+
+/** These expenses, for a caller that has already decided who may read them. */
+export const expensesByIds = async (ids: string[]): Promise<ExpenseRow[]> => (ids.length ? rowsWhere(inArray(expenseEntries.id, ids)) : []);
 
 /** Expenses sent back to this person, whatever month they belong to. */
 export const returnedToMe = (userId: string) => rowsWhere(and(eq(expenseEntries.enteredById, userId), eq(expenseEntries.status, "returned")));
@@ -187,12 +192,12 @@ export async function similarExpenses(x: { id: string | null; date: string; amou
 export async function myExpensesHome(userId: string): Promise<string | null> {
   const held = await listUserApps(userId);
   const app = (Object.keys(MY_EXPENSES_PATH) as ExpenseApp[]).find((a) => held.includes(a));
-  return app ? MY_EXPENSES_PATH[app] : null;
+  return app ? MY_EXPENSES_PATH[app] : held.length ? ANY_APP_EXPENSES : null;
 }
 
 /** My expenses in an app this person holds, for a notification to open. */
 export async function myExpensesLink(userId: string, entryId: string): Promise<string | null> {
   const held = await listUserApps(userId);
   const app = (Object.keys(MY_EXPENSES_PATH) as ExpenseApp[]).find((a) => held.includes(a));
-  return app ? `${MY_EXPENSES_PATH[app]}?open=${entryId}` : null;
+  return app ? `${MY_EXPENSES_PATH[app]}?open=${entryId}` : held.length ? `${ANY_APP_EXPENSES}?open=${entryId}` : null;
 }

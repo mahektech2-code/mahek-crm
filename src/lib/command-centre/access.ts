@@ -31,6 +31,7 @@ export const SECTION_MODULE: Record<SectionKey, string> = {
   service: "founder.service",
   money: "founder.money",
   deadlines: "founder.accounts-deadlines",
+  expenses: "founder.expenses",
   prices: "founder.price-lists",
   whatsapp: "founder.whatsapp",
   people: "founder.people",

@@ -1056,6 +1056,12 @@ export const APP_MODULES: AppModule[] = [
     "Orders, payments, credit notes and order changes the accounts desk has not decided inside its working-hours deadline — with the reason they gave and when they will look again — and what was decided late.",
   ),
   founder(
+    "expenses",
+    "Expenses",
+    "Operate",
+    "What the company spent as Tally has it, how much of it an expense explains, department by department, and the conflicts and missing bills that wait for a founder.",
+  ),
+  founder(
     "price-lists",
     "Price lists",
     "HQ desks",

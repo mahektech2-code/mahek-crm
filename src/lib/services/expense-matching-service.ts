@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { money } from "@/lib/format";
 import { db } from "@/db";
-import { attachments, expenseAllocations, expenseAssignments, expenseEntries, expenseSubcategories, users, type User } from "@/db/schema";
+import { attachments, expenseAiReads, expenseAllocations, expenseAssignments, expenseEntries, expenseSubcategories, users, type User } from "@/db/schema";
 import { APP_TIMEZONE } from "@/lib/business-date";
 import { getConfig } from "@/lib/config/store";
 import { entryLabel, statusOf } from "@/lib/engines/expense-entries";
@@ -81,7 +81,11 @@ export async function tallyOutLines(where: { companies: string[]; from?: string;
     await ex.execute(sql`
       select l.company, l.voucher_guid as "voucherGuid", l.ledger_guid as "ledgerGuid", max(l.ledger_name) as account,
              v.voucher_date::text as date, v.voucher_type as type, v.voucher_number as number,
-             (-sum(l.amount_paise))::float8 as "absPaise", max(l.reference) as reference, max(l.narration) as narration, max(lg.primary_group) as grp,
+             (-sum(l.amount_paise))::float8 as "absPaise", max(l.reference) as reference,
+             /* Tally keeps the words on the expense line more often than on the bank's: read both. */
+             (select string_agg(distinct nullif(trim(n.narration), ''), ' · ') from tally_voucher_lines n
+               where n.company = l.company and n.voucher_guid = l.voucher_guid) as narration,
+             max(lg.primary_group) as grp,
              (select string_agg(o.ledger_name, ', ' order by abs(o.amount_paise) desc) from tally_voucher_lines o
                where o.company = l.company and o.voucher_guid = l.voucher_guid and not o.is_money and o.amount_paise <> 0) as "paidTo",
              (select o.ledger_guid from tally_voucher_lines o
@@ -137,6 +141,15 @@ export async function takenOfSources(keys: string[], ex: Ex = db): Promise<Map<s
     if (uses({ kind: r.kind, amountPaise: Number(r.amount), status: "active" })) u.usedPaise += Number(r.amount);
     if (r.kind !== "payment") u.adjustedPaise += Number(r.amount);
     out.set(r.key, u);
+  }
+  /* Counted somewhere else already: all of it is used, and none of it is an allocation. */
+  const elsewhere = rowsOf<{ key: string; amount: number }>(
+    await ex.execute(sql`select payment_key as key, amount_paise::float8 as amount from expense_payments_elsewhere where payment_key in (${sql.join(keys.map((k) => sql`${k}`), sql`, `)})`),
+  );
+  for (const e of elsewhere) {
+    const u = out.get(e.key) ?? { usedPaise: 0, adjustedPaise: 0 };
+    u.usedPaise += Number(e.amount);
+    out.set(e.key, u);
   }
   return out;
 }
@@ -218,8 +231,10 @@ export async function withSettlement<R extends SettleIn & { paidBy: string; stat
   });
 }
 
+export type OpenExpense = ExpenseForMatch & { company: string; label: string };
+
 /** Expenses that something may still be paid against, in a window. */
-async function openExpenses(company: "mahek" | "melody" | null, from: string, to: string): Promise<Array<ExpenseForMatch & { company: string; label: string }>> {
+async function openExpenses(company: "mahek" | "melody" | null, from: string, to: string): Promise<OpenExpense[]> {
   const rows = await db
     .select({
       id: expenseEntries.id,
@@ -236,7 +251,7 @@ async function openExpenses(company: "mahek" | "melody" | null, from: string, to
       billNo: expenseEntries.billNo,
       subcategory: expenseEntries.subcategoryCode,
       subcategoryName: expenseSubcategories.name,
-      billRequired: expenseSubcategories.billRequired,
+      billRequired: sql<boolean>`(${expenseSubcategories.billRequired} and ${expenseEntries.billWaivedAt} is null)`,
       files: sql<number>`0`,
     })
     .from(expenseEntries)
@@ -353,7 +368,7 @@ export async function expenseMatching(user: User, e: ExpenseRow) {
 export type ExpenseMatching = Awaited<ReturnType<typeof expenseMatching>>;
 
 /** The first day Payments to match looks at: the setting, or the day the first expense was entered. */
-async function matchFloor(): Promise<string | null> {
+export async function matchFloor(): Promise<string | null> {
   const set = (await matchSettings()).matchFrom.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(set)) return set;
   const [r] = rowsOf<{ d: string | null }>(await db.execute(sql`select min((created_at at time zone ${APP_TIMEZONE})::date)::text as d from expense_entries`));
@@ -371,11 +386,28 @@ const SHOWN_KINDS: LedgerKind[] = ["expense", "unknown"];
  * has named: a supplier's or a salary payment is not an expense entry.
  */
 export async function paymentsToMatch(f: PaymentFilter) {
+  const q = f.q?.trim().toLowerCase();
+  const { from, rows: relevant } = await paymentRows(f);
+  const counts = {
+    todo: relevant.filter((r) => r.state !== "matched" && r.state !== "assigned").length,
+    assigned: relevant.filter((r) => r.state === "assigned").length,
+    matched: relevant.filter((r) => r.state === "matched").length,
+  };
+  const shown = relevant.filter((r) => {
+    if (f.show === "assigned" ? r.state !== "assigned" : f.show === "matched" ? r.state !== "matched" : f.show === "every" ? false : r.state === "matched" || r.state === "assigned") return false;
+    return !q || [r.account, r.paidTo, r.narration, r.reference, r.number].some((v) => (v ?? "").toLowerCase().includes(q));
+  });
+  const CAP = 300;
+  return { from, rows: shown.slice(0, CAP), more: Math.max(0, shown.length - CAP), counts };
+}
+
+/** Every payment in the dates that an expense could explain, none left out, with the expenses still open around them. */
+export async function paymentRows(f: PaymentFilter) {
   const floor = await matchFloor();
   const from = floor && floor > f.from ? floor : f.from;
   const company = f.company === "mahek" || f.company === "melody" ? f.company : null;
   const cfg = await matchSettings();
-  if (!floor || from > f.to) return { from: floor ?? f.from, rows: [], more: 0, counts: { todo: 0, assigned: 0, matched: 0 } };
+  if (!floor || from > f.to) return { from: floor ?? f.from, rows: [], expenses: [], windowDays: cfg.windowDays };
   const companies = await tallyCompaniesOf(company);
   const lines = await tallyOutLines({ companies, from, to: f.to });
   const [use, assignments, expenses] = await Promise.all([
@@ -393,7 +425,6 @@ export async function paymentsToMatch(f: PaymentFilter) {
   const byLine = new Map(assignments.map((a) => [tallyKey(a.a.tallyCompany, a.a.tallyVoucherGuid, a.a.tallyLedgerGuid), a]));
   const roles = new Map<string, Map<string, { kind: LedgerKind; subcategory: string | null }>>();
   for (const c of new Set(lines.map((l) => l.company))) roles.set(c, new Map((await ledgerRoles(c)).map((l) => [l.guid, l.role])));
-  const q = f.q?.trim().toLowerCase();
   const all = lines.map((l) => {
     const u = use.get(l.key) ?? { usedPaise: 0, adjustedPaise: 0 };
     const as = byLine.get(l.key);
@@ -413,24 +444,20 @@ export async function paymentsToMatch(f: PaymentFilter) {
       kindLabel: LEDGER_KINDS[role.kind],
       subcategory: role.subcategory,
       state,
-      assignment: as ? { id: as.a.id, department: as.a.department, status: as.a.status, note: as.a.note, subcategory: as.sub, returnReason: as.a.returnReason, suggestedDepartment: as.a.suggestedDepartment, expenseNo: as.no } : null,
+      assignment: as ? { id: as.a.id, department: as.a.department, status: as.a.status, note: as.a.note, subcategory: as.sub, returnReason: as.a.returnReason, suggestedDepartment: as.a.suggestedDepartment, expenseNo: as.no, expenseId: as.a.expenseId } : null,
       likely: likely.map((s) => ({ id: s.expense.id, label: (s.expense as ExpenseForMatch & { label: string }).label, leftPaise: s.expense.leftPaise, reasons: s.reasons })),
     };
   });
   const relevant = all.filter((r) => f.all === "1" || SHOWN_KINDS.includes(r.kind) || r.usedPaise > 0 || r.assignment);
-  const counts = {
-    todo: relevant.filter((r) => r.state !== "matched" && r.state !== "assigned").length,
-    assigned: relevant.filter((r) => r.state === "assigned").length,
-    matched: relevant.filter((r) => r.state === "matched").length,
-  };
-  const shown = relevant.filter((r) => {
-    if (f.show === "assigned" ? r.state !== "assigned" : f.show === "matched" ? r.state !== "matched" : f.show === "every" ? false : r.state === "matched" || r.state === "assigned") return false;
-    return !q || [r.account, r.paidTo, r.narration, r.reference, r.number].some((v) => (v ?? "").toLowerCase().includes(q));
-  });
-  const CAP = 300;
-  return { from, rows: shown.slice(0, CAP), more: Math.max(0, shown.length - CAP), counts };
+  return { from, rows: relevant, expenses, windowDays: cfg.windowDays };
 }
-export type PaymentRow = Awaited<ReturnType<typeof paymentsToMatch>>["rows"][number];
+export type PaymentRow = Awaited<ReturnType<typeof paymentRows>>["rows"][number];
+
+/** A payment row as the matching rules read it. */
+export const candidateOf = (r: PaymentRow): PaymentCandidate => ({
+  key: r.key, date: r.date, absPaise: r.absPaise, leftPaise: r.leftPaise, reference: r.reference, narration: r.narration, paidTo: r.paidTo,
+  subcategory: r.subcategory, via: r.isCash ? "cash" : "bank", billNo: null, assignedExpenseId: r.assignment?.status === "submitted" ? r.assignment.expenseId : null,
+});
 
 /** The expenses one payment might be, for the Match dialog on Payments to match. */
 export async function expensesForPayment(key: string) {
@@ -464,6 +491,39 @@ export async function expensesForPayment(key: string) {
   };
 }
 
+/**
+ * Payments of exactly this amount that nothing explains and nobody was asked
+ * about, for somebody typing the expense. Only those Tally books to an expense
+ * ledger, and never the account: whoever types an amount must not learn of a
+ * salary or a supplier from it.
+ */
+export async function paymentsLike(x: { company: "mahek" | "melody"; amountPaise: number; date: string }): Promise<Array<{ key: string; label: string; cash: boolean }>> {
+  const { windowDays } = await matchSettings();
+  const lines = (await tallyOutLines({ companies: await tallyCompaniesOf(x.company), from: addDays(x.date, -windowDays), to: addDays(x.date, windowDays) }))
+    .filter((l) => l.absPaise === x.amountPaise)
+    .sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(x.date)) - Math.abs(Date.parse(b.date) - Date.parse(x.date)));
+  const out: Array<{ key: string; label: string; cash: boolean }> = [];
+  for (const l of lines) {
+    if (out.length === 3) break;
+    if (await payableLine(l.key, x)) out.push({ key: l.key, label: `${dayText(l.date)}, ${[l.paidTo, l.narration].filter(Boolean).join(": ") || "no notes"}`, cash: l.isCash });
+  }
+  return out;
+}
+
+/** The payment, if somebody may still say an expense of this amount is it. */
+export async function payableLine(key: string, x: { company: string; amountPaise: number }): Promise<TallyOut | null> {
+  const [source, company, voucherGuid, ledgerGuid] = key.split("|");
+  if (source !== "t" || !ledgerGuid || expenseCompanyOfTally(company) !== x.company) return null;
+  const [[line], use, [as]] = await Promise.all([
+    tallyOutLines({ keys: [{ company, voucherGuid, ledgerGuid }] }),
+    takenOfSources([key]),
+    db.select({ id: expenseAssignments.id }).from(expenseAssignments).where(and(eq(expenseAssignments.tallyCompany, company), eq(expenseAssignments.tallyVoucherGuid, voucherGuid), eq(expenseAssignments.tallyLedgerGuid, ledgerGuid), ne(expenseAssignments.status, "withdrawn"))),
+  ]);
+  if (!line || line.absPaise !== x.amountPaise || as || (use.get(key)?.usedPaise ?? 0) > 0) return null;
+  const kind = (await ledgerRoles(company)).find((l) => l.guid === line.otherGuid)?.role.kind;
+  return kind === "expense" ? line : null;
+}
+
 /* ------------------------------------------------------------- assignments */
 
 /** The people of one HRMS department, by their accounts' HRMS links. */
@@ -490,12 +550,17 @@ export async function assignmentsForUser(user: User) {
   const lines = new Map(
     (await tallyOutLines({ keys: rows.map((r) => ({ company: r.a.tallyCompany, voucherGuid: r.a.tallyVoucherGuid, ledgerGuid: r.a.tallyLedgerGuid })) })).map((l) => [l.key, l]),
   );
+  const keyOf = (a: (typeof rows)[number]["a"]) => tallyKey(a.tallyCompany, a.tallyVoucherGuid, a.tallyLedgerGuid);
+  const drafts = new Map(
+    rows.length ? (await db.select({ key: expenseAiReads.paymentKey, draft: expenseAiReads.draft, reason: expenseAiReads.reason, model: expenseAiReads.model }).from(expenseAiReads).where(inArray(expenseAiReads.paymentKey, rows.map((r) => keyOf(r.a))))).map((d) => [d.key, d]) : [],
+  );
   return rows.map(({ a, sub, by }) => {
-    const l = lines.get(tallyKey(a.tallyCompany, a.tallyVoucherGuid, a.tallyLedgerGuid));
+    const l = lines.get(keyOf(a));
     return {
       id: a.id,
       amountPaise: a.amountPaise,
       paidOn: a.paidOn,
+      department: a.department,
       company: expenseCompanyOfTally(a.tallyCompany),
       subcategory: a.subcategoryCode,
       subcategoryName: sub,
@@ -503,6 +568,11 @@ export async function assignmentsForUser(user: User) {
       by,
       label: l ? tallyLabel(l) : "A Tally payment no longer in the books",
       reference: l?.reference ?? null,
+      narration: l?.narration ?? null,
+      isCash: l?.isCash ?? false,
+      draft: drafts.get(keyOf(a))?.draft ?? null,
+      reason: drafts.get(keyOf(a))?.draft ? (drafts.get(keyOf(a))!.reason) : null,
+      byAi: !!drafts.get(keyOf(a))?.model,
     };
   });
 }
@@ -522,7 +592,7 @@ export async function lockRefusal(expenseId: string, change: { amountPaise?: num
     db.select({ billRequired: expenseSubcategories.billRequired }).from(expenseSubcategories).where(eq(expenseSubcategories.code, e.subcategoryCode)),
     db.select({ n: sql<number>`count(*)::int` }).from(attachments).where(and(eq(attachments.parentType, "expense_entry"), eq(attachments.parentId, e.id), eq(attachments.status, "available"))),
   ]);
-  const s = settlementOf(e, allocs, !sub?.billRequired || Number(files?.n ?? 0) > 0);
+  const s = settlementOf(e, allocs, !sub?.billRequired || !!e.billWaivedAt || Number(files?.n ?? 0) > 0);
   if (s.locked) return e.paidBy === "employee" ? "Accounts have checked this claim, so it cannot be changed." : "This expense is verified, so it cannot be changed.";
   if (!allocs.length) return null;
   if (change.cancelling) return "It is matched to a payment. Ask Accounts to undo the match first.";

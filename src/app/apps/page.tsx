@@ -226,6 +226,16 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
               </div>
             )}
 
+            {ordered.length ? (
+              <Link href="/my-expenses" className="flex min-h-[64px] items-center gap-3 rounded-[16px] border border-line bg-surface px-4 py-3 text-ink no-underline transition-colors hover:border-brand hover:no-underline">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-[15px] font-bold">My expenses</span>
+                  <span className="text-[13px] text-muted">Add what you spent for the company, with a photo of the bill</span>
+                </span>
+                <span className="text-[13px] font-semibold text-brand-hover">Open</span>
+              </Link>
+            ) : null}
+
             {/* THE AI ASSISTANT: not an app with screens, so a card of its own
                 below the apps rather than a tile among them. Shown only to
                 somebody the connector would let in right now. */}

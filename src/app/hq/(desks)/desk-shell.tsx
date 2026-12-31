@@ -31,6 +31,7 @@ function deskOf(pathname: string): SectionKey | null {
   if (pathname.startsWith("/hq/my-tasks")) return "tasks";
   if (pathname.startsWith("/hq/feedback")) return "feedback";
   if (pathname.startsWith("/hq/accounts-deadlines")) return "deadlines";
+  if (pathname.startsWith("/hq/expenses")) return "expenses";
   return null;
 }
 
@@ -52,7 +53,7 @@ export function DeskFrame({
   if (pathname.endsWith("/print")) return <>{children}</>;
 
   const desk = deskOf(pathname) ?? "whatsapp";
-  const go = (s: SectionKey) => router.push(s === "company" ? "/hq" : s === "margins" ? "/hq/margins" : s === "costing" ? "/hq/cost-calculator" : s === "tasks" ? "/hq/my-tasks" : s === "feedback" ? "/hq/feedback" : s === "deadlines" ? "/hq/accounts-deadlines" : `/hq?s=${s}`);
+  const go = (s: SectionKey) => router.push(s === "company" ? "/hq" : s === "margins" ? "/hq/margins" : s === "costing" ? "/hq/cost-calculator" : s === "tasks" ? "/hq/my-tasks" : s === "feedback" ? "/hq/feedback" : s === "deadlines" ? "/hq/accounts-deadlines" : s === "expenses" ? "/hq/expenses" : `/hq?s=${s}`);
   const tabs = desk === "whatsapp" ? WHATSAPP_TABS : null;
   const current = tabs?.find((t) => tabIsOn(t, pathname));
 

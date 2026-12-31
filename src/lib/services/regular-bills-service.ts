@@ -97,7 +97,7 @@ export async function regularBillChoices(rows: RegularBillRow[]): Promise<Array<
 }
 
 /** Everybody on the Accounts desk who can confirm a payment and holds Expenses. */
-async function expenseAccountsIds(): Promise<string[]> {
+export async function expenseAccountsIds(): Promise<string[]> {
   const rows = rowsOf<{ id: string }>(
     await db.execute(sql`
       select distinct u.id from users u join app_access a on a.user_id = u.id and a.app = 'accounts'

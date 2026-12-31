@@ -161,7 +161,7 @@ function describe(p: { kind: SlaKind; customerName: string | null; amountPaise: 
 
 /* --------------------------------------------------------------- recipients */
 
-async function adminIds(): Promise<string[]> {
+export async function adminIds(): Promise<string[]> {
   const rows = await db.execute<{ id: string }>(sql`
     select distinct u.id from users u join app_access a on a.user_id = u.id
      where u.active and a.role = 'admin' and a.app::text in ('admin','founder')

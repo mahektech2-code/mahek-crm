@@ -75,6 +75,8 @@ export type ExpenseInput = {
   separate: boolean;
   /** Entered for a payment Accounts gave the department (Payments to match). */
   assignmentId?: string | null;
+  /** The Tally payment the person says this is, shown to them as they typed. Accounts still confirm it. */
+  paymentKey?: string | null;
   /** Why it is worth going past the month's limit: asked only when it does. */
   overLimitReason?: string | null;
   /** Already spent before anybody could approve it. */
@@ -156,3 +158,5 @@ export function expenseTotals(rows: Array<{ status: string; paidBy: string; amou
 /** Where each app shows My expenses. */
 export const MY_EXPENSES_PATH = { accounts: "/accounts/my-expenses", crm: "/crm/my-expenses", erp: "/erp/my-expenses", sales: "/sales/my-expenses", hrms: "/hrms/my-expenses" } as const;
 export type ExpenseApp = keyof typeof MY_EXPENSES_PATH;
+/** The same screen outside any one app, for somebody whose apps have none: HQ, Hire, Factory, Tasks. */
+export const ANY_APP_EXPENSES = "/my-expenses";

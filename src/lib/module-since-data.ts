@@ -149,6 +149,7 @@ export const MODULE_SINCE: Readonly<Record<string, string>> = {
   "founder.margins": "2026-11-10",
   "founder.cost-calculator": "2026-12-18",
   "founder.accounts-deadlines": "2026-11-16",
+  "founder.expenses": "2026-12-31",
   "founder.team": "2026-09-01",
   "founder.customers": "2026-09-27",
   "founder.leads": "2026-09-27",

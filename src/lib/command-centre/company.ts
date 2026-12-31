@@ -580,6 +580,7 @@ export const SECTION_TITLE: Record<import("./types").SectionKey, string> = {
   service: "Service",
   money: "Money",
   deadlines: "Accounts deadlines",
+  expenses: "Expenses",
   prices: "Price lists",
   whatsapp: "WhatsApp",
   people: "People & organisation",
