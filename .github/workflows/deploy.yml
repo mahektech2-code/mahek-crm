@@ -89,7 +89,18 @@ jobs:
         # and `latest` cannot be named.
         run: echo "image=${REGISTRY}/${IMAGE_NAME}:${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
 
+      # LIMITS, SO A HEAVY BUILD CANNOT TAKE THE MACHINE DOWN WITH IT. Unlimited,
+      # `next build` could starve GitHub's own agent: the runner "lost
+      # communication", the job hung for 50 minutes and left no log (28, 30 and
+      # 31 Dec 2026). `cpu-shares` gives the agent the first turn on a busy CPU
+      # and costs nothing on an idle one. Past the memory limit the build is
+      # killed with an error instead. The swap action provides the swap.
       - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: |
+            memory=12g
+            memory-swap=22g
+            cpu-shares=256
 
       # MAKE ROOM BEFORE THE PUSH, and wait for any collection to finish.
       #
@@ -155,6 +166,8 @@ jobs:
           restore-keys: next-cache-
 
       - name: Build and push
+        # About ten minutes cold; a few slow runners have taken over thirty.
+        timeout-minutes: 40
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -219,7 +232,13 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
+      # The same limits as `build`.
       - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: |
+            memory=12g
+            memory-swap=22g
+            cpu-shares=256
       - uses: ./.github/actions/swap
       - id: node
         uses: ./.github/actions/node-image
