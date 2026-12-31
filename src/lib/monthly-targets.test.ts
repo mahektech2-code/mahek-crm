@@ -22,7 +22,8 @@ import { sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
-  appAccess, bills, customers, monthlyTargets, orders, users } from "@/db/schema";
+  appAccess, bills, customers, monthlyTargets, orders, productBrands, finishedGoods, productFormulations, users } from "@/db/schema";
+import { brandLinesFor, fillBrandTargets, replaceBrandTargets } from "@/lib/services/brand-target-service";
 import { setTestUser } from "@/lib/auth";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { seedMonthlyTargets } from "@/lib/recompute";
@@ -80,6 +81,7 @@ before(async () => {
 beforeEach(async () => {
   await db.execute(sql`
     truncate table
+      customer_brand_targets, products, finished_goods, product_brands, product_formulations,
       monthly_targets, sales_target_revisions, sales_target_categories,
       sales_targets, bills, orders, calls, customers, users, app_settings
     restart identity cascade
@@ -380,4 +382,56 @@ test("only shops credited to him, and only accounts we invoice", async () => {
   assert.ok(!ids.has(thirdParty.id), "a shop we never billed is billed to its distributor");
   assert.ok(ids.has(tpCustomer.id), "a third-party customer carries its own target");
   assert.ok(!ids.has(quiet.id), "a shop with nothing to say is not sent");
+});
+
+/* =========================================== litres asked, by brand line */
+
+test("litres are read off the month's bills, by the brand line of each order line", async () => {
+  const c = await makeCustomer();
+  const formulation = id("frm");
+  const brand = id("brd");
+  const good = id("fg");
+  await db.insert(productFormulations).values({ id: formulation, name: "PU", slug: formulation });
+  await db.insert(productBrands).values({ id: brand, name: "PU Thinner M16", slug: brand, formulationId: formulation });
+  await db
+    .insert(finishedGoods)
+    .values({ id: good, name: good, slug: good, brandId: brand, formulationId: formulation, millilitres: 20_000 });
+  const product = id("prd");
+  await db.execute(sql`
+    insert into products (id, name, brand_id, millilitres_per_can) values (${product}, 'PU Thinner M16 - 20 Liter', ${brand}, 20000)
+  `);
+  for (const [day, cans] of [["2026-09-05", 5], ["2026-08-05", 6], ["2026-07-05", 3]] as const) {
+    const [order] = await db
+      .insert(orders)
+      .values({
+        id: id("ord"),
+        customerId: c.id,
+        userId: manager.id,
+        orderedAt: new Date(`${day}T09:00:00+05:30`),
+        totalAmount: 1000,
+        status: "dispatched",
+        lineItems: [{ product: "PU Thinner M16 - 20 Liter", quantity: cans, unitPrice: 0, amount: 1000 }],
+      })
+      .returning();
+    await db.insert(bills).values({ id: id("bil"), billNo: id("B"), customerId: c.id, orderId: order.id, billDate: day, amount: 1000 });
+  }
+
+  const [line] = (await brandLinesFor([c.id], "2026-09"))[c.id];
+  assert.equal(line.brand, "PU Thinner M16");
+  assert.equal(line.achieved, 100_000);
+  assert.deepEqual(line.trailing, [120_000, 60_000, 0]);
+  assert.equal(line.pack, 20_000);
+  assert.equal(line.target, 0);
+
+  // A bulk fill starts from the average, lifted, in whole cans.
+  await fillBrandTargets([c.id], "2026-09", 10, manager.id);
+  assert.equal((await brandLinesFor([c.id], "2026-09"))[c.id][0].target, 60_000);
+
+  // A figure somebody typed is left alone by the next fill.
+  await replaceBrandTargets(c.id, "2026-09", [{ brandId: brand, millilitres: 200_000 }], manager.id);
+  await fillBrandTargets([c.id], "2026-09", 50, manager.id);
+  assert.equal((await brandLinesFor([c.id], "2026-09"))[c.id][0].target, 200_000);
+
+  // Another month is its own.
+  assert.equal((await brandLinesFor([c.id], "2026-10"))[c.id][0].target, 0);
 });

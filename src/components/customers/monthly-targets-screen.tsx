@@ -34,6 +34,10 @@ import { cleanDecimal, cleanWhole, money, moneyShort, pct, periodLabel, rupeesFr
 import { UNASSIGNED_FILTER_VALUE } from "@/lib/am-filters";
 import { useRestoreSort, rememberSort } from "@/components/ui/use-remembered-sort";
 import { parseSort, nextSort, formatSort } from "@/lib/sort-param";
+import { BrandTargetRows, BrandTargetEditor, LitresUnder, BrandTiles } from "./brand-targets";
+import { brandTotals, type BrandLitres } from "@/lib/engines/brand-target";
+import type { BrandSummary } from "./brand-targets";
+import type { BrandLine } from "@/lib/services/brand-target-service";
 
 const PER_PAGE = [25, 50, 100] as const;
 
@@ -192,6 +196,8 @@ export function MonthlyTargetsScreen({
   totals,
   allocation,
   amOptions,
+  brandLines = {},
+  brandSummary = [],
   view = "targets",
   topContent,
 }: {
@@ -244,6 +250,10 @@ export function MonthlyTargetsScreen({
   };
   /** The names each of the three seat filters can offer — `listAmFilterOptions`. */
   amOptions: { sales: string[]; salesManager: string[]; backOffice: string[] };
+  /** Litres by brand line for the rows on this page, by customer id. */
+  brandLines?: Record<string, BrandLine[]>;
+  /** The month's brand lines over every customer the filters reach. */
+  brandSummary?: BrandSummary[];
   /** Which tab is open — `?view=top` in the URL, so the report can be linked to. */
   view?: "targets" | "top" | "focus";
   /**
@@ -409,6 +419,7 @@ export function MonthlyTargetsScreen({
       filters.source,
   );
   const cannotSetTitle = "Setting targets is a manager or accounts action";
+  const [open, setOpen] = React.useState<Record<string, boolean>>({});
 
   return (
     <div className="px-6 pt-6 pb-10">
@@ -443,6 +454,8 @@ export function MonthlyTargetsScreen({
                   "Customer",
                   "City",
                   "Target (Rs)",
+                  "Target (L)",
+                  "Achieved (L)",
                   "Achieved (Rs)",
                   "Gap (Rs)",
                   "Achievement (%)",
@@ -455,6 +468,8 @@ export function MonthlyTargetsScreen({
                   r.customerName,
                   r.city ?? "",
                   rupeesFromPaise(r.target),
+                  brandTotals(brandLines[r.customerId] ?? []).target / 1000,
+                  brandTotals(brandLines[r.customerId] ?? []).achieved / 1000,
                   rupeesFromPaise(r.achieved),
                   rupeesFromPaise(r.gap),
                   r.percent,
@@ -600,6 +615,8 @@ export function MonthlyTargetsScreen({
         ) : null}
       </Card>
 
+      <BrandTiles brands={brandSummary} />
+
       {/* ----------------------------------------------------- the table */}
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
@@ -743,6 +760,8 @@ export function MonthlyTargetsScreen({
                   >
                     Bills
                   </SortableTh>
+                  <Th>Pack</Th>
+                  <Th align="right">Target cans</Th>
                   <SortableTh
                     active={sort?.column === "achievement"}
                     direction={sort?.direction ?? "asc"}
@@ -756,17 +775,33 @@ export function MonthlyTargetsScreen({
               <tbody>
                 {rows.map((r) => {
                   const source = sourceOf(r);
+                  const lines = brandLines[r.customerId] ?? [];
+                  const litres = brandTotals(lines);
                   return (
-                    <Tr key={r.customerId} className="hover:bg-canvas">
+                    <React.Fragment key={r.customerId}>
+                    <Tr className="hover:bg-canvas">
                       <Td>
                         <span className="flex max-w-[340px] flex-col gap-0.5 py-0.5">
-                          <Link
-                            href={customerHref(r.customerId)}
-                            title={r.customerName}
-                            className="truncate font-medium no-underline"
-                          >
-                            {r.customerName}
-                          </Link>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            {lines.length ? (
+                              <button
+                                type="button"
+                                onClick={() => setOpen((o) => ({ ...o, [r.customerId]: !o[r.customerId] }))}
+                                aria-expanded={Boolean(open[r.customerId])}
+                                aria-label={`Brand lines for ${r.customerName}`}
+                                className="w-4 flex-none cursor-pointer text-muted"
+                              >
+                                {open[r.customerId] ? "▾" : "▸"}
+                              </button>
+                            ) : null}
+                            <Link
+                              href={customerHref(r.customerId)}
+                              title={r.customerName}
+                              className="truncate font-medium no-underline"
+                            >
+                              {r.customerName}
+                            </Link>
+                          </span>
                           <span className="flex items-center gap-1.5 text-[12px] text-muted">
                             {source !== "hand" ? (
                               <Badge tone={SOURCE_TONE[source]} title={SOURCE_HINT[source]}>
@@ -806,9 +841,11 @@ export function MonthlyTargetsScreen({
                             —
                           </span>
                         )}
+                        <LitresUnder millilitres={litres.target} />
                       </Td>
                       <Td align="right" className="tabular-nums">
                         {money(r.achieved)}
+                        <LitresUnder millilitres={litres.achieved} />
                       </Td>
                       <Td align="right" className="tabular-nums">
                         {!r.target ? (
@@ -821,6 +858,7 @@ export function MonthlyTargetsScreen({
                             Met
                           </span>
                         )}
+                        <LitresUnder millilitres={litres.gap} />
                       </Td>
                       <Td align="right" className="tabular-nums">
                         {r.billTarget ? (
@@ -844,6 +882,12 @@ export function MonthlyTargetsScreen({
                             {r.billsAchieved}
                           </span>
                         )}
+                      </Td>
+                      <Td>
+                        <span className="text-muted">—</span>
+                      </Td>
+                      <Td align="right" className="tabular-nums">
+                        {litres.cans ? litres.cans.toLocaleString("en-IN") : <span className="text-muted">—</span>}
                       </Td>
                       <Td>
                         <span className="flex min-w-[150px] items-center gap-2.5">
@@ -896,6 +940,8 @@ export function MonthlyTargetsScreen({
                         </span>
                       </Td>
                     </Tr>
+                    {open[r.customerId] ? <BrandTargetRows lines={lines} /> : null}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -999,8 +1045,8 @@ export function MonthlyTargetsScreen({
           period={period}
           initial={dialog.kind === "edit" ? dialog.row : null}
           onClose={() => setDialog(null)}
-          onSave={async (customerId, amount, billCount) => {
-            const result = await run(setTarget(customerId, amount, period, billCount));
+          onSave={async (customerId, amount, billCount, litres) => {
+            const result = await run(setTarget(customerId, amount, period, billCount, litres));
             if (result.ok) router.refresh();
             return result.ok;
           }}
@@ -1141,7 +1187,7 @@ function TargetDialog({
   /** The row an edit was opened from; null opens on the customer search. */
   initial: Row | null;
   onClose: () => void;
-  onSave: (customerId: string, amount: string, bills: string) => Promise<boolean>;
+  onSave: (customerId: string, amount: string, bills: string, brandLines?: BrandLitres[]) => Promise<boolean>;
 }) {
   const allocating = initial === null;
   const [picked, setPicked] = React.useState<Candidate | null>(
@@ -1171,6 +1217,8 @@ function TargetDialog({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [savedCount, setSavedCount] = React.useState(0);
+  // Untouched litres are not sent, so a save never rewrites them by accident.
+  const [litres, setLitres] = React.useState<{ customerId: string; lines: BrandLitres[] } | null>(null);
 
   // An edit opens on a row the table already drew; the three months before
   // are the one thing the row does not carry, so they are asked for once.
@@ -1209,7 +1257,12 @@ function TargetDialog({
     setBusy(true);
     setError(null);
     try {
-      const ok = await onSave(picked.customerId, amount, billCount);
+      const ok = await onSave(
+        picked.customerId,
+        amount,
+        billCount,
+        litres?.customerId === picked.customerId ? litres.lines : undefined,
+      );
       if (!ok) return;
       if (andAnother) {
         setSavedCount((n) => n + 1);
@@ -1299,6 +1352,14 @@ function TargetDialog({
             setError(null);
           }}
           onSubmit={() => save(false)}
+          brandEditor={
+            <BrandTargetEditor
+              key={picked.customerId}
+              customerId={picked.customerId}
+              period={period}
+              onChange={(lines) => setLitres({ customerId: picked.customerId, lines })}
+            />
+          }
         />
       ) : (
         <CustomerPicker
@@ -1453,7 +1514,9 @@ function TargetForm({
   onAmount,
   onBills,
   onSubmit,
+  brandEditor,
 }: {
+  brandEditor: React.ReactNode;
   period: string;
   customer: Candidate;
   loadingContext: boolean;
@@ -1720,6 +1783,8 @@ function TargetForm({
           </span>
         </div>
       ) : null}
+
+      {brandEditor}
 
       {/* Enter saves, as a dialog with its fields should. */}
       <button type="submit" hidden />

@@ -4936,6 +4936,34 @@ export const monthlyTargets = pgTable(
   ],
 );
 
+/**
+ * Litres asked of one customer for one brand line in one month. Stored in
+ * millilitres, never cans: a brand line is sold in several pack sizes, so a
+ * can count would not say how much was asked for.
+ */
+export const customerBrandTargets = pgTable(
+  "customer_brand_targets",
+  {
+    id: text("id").primaryKey(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    year: integer("year").notNull(),
+    month: integer("month").notNull(),
+    brandId: text("brand_id")
+      .notNull()
+      .references(() => productBrands.id, { onDelete: "cascade" }),
+    millilitres: bigint("millilitres", { mode: "number" }).notNull(),
+    setById: text("set_by_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("customer_brand_targets_key").on(t.customerId, t.year, t.month, t.brandId),
+    index("customer_brand_targets_period_idx").on(t.year, t.month),
+  ],
+);
+
 /* --------------------------------------------------------- §3.12 help article */
 
 export const helpArticles = pgTable("help_articles", {

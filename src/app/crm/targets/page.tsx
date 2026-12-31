@@ -2,7 +2,8 @@ import { requireUser } from "@/lib/auth";
 import { canFor } from "@/lib/access-control";
 import { getScope, scopeLabel } from "@/lib/scope";
 import { currentPeriod, listAmFilterOptions } from "@/lib/queries";
-import { listTargetsPage } from "@/lib/services/worklist-services";
+import { listTargetsPage, resolveTargetCustomerIds } from "@/lib/services/worklist-services";
+import { brandLinesFor, brandSummaryFor } from "@/lib/services/brand-target-service";
 import { MonthlyTargetsScreen } from "@/components/customers/monthly-targets-screen";
 import { readTopCustomersAnalyticsTab } from "@/components/customers/top-customers-analytics-tab";
 import { readTopCustomersTab } from "@/components/customers/top-customers-tab";
@@ -55,8 +56,31 @@ export default async function TargetsPage({
     one("view") === "top"
       ? await readTopCustomersAnalyticsTab(one, "/crm/targets", "/crm/customers/{id}")
       : await readTopCustomersTab(one, "/crm/targets", "/crm/customers/{id}");
+  // The page's rows are already narrowed to this reader, and the summary
+  // runs over the same filters the list did.
+  const [brandLines, brandSummary] =
+    top.view === "targets"
+      ? await Promise.all([
+          brandLinesFor(page.rows.map((r) => r.customerId), activePeriod),
+          resolveTargetCustomerIds(
+            activePeriod,
+            {
+              query: one("q"),
+              status: one("status"),
+              salesAm: one("sales"),
+              salesManager: one("salesmanager"),
+              backOfficeAm: one("backoffice"),
+              source: one("source"),
+              progress: one("progress"),
+            },
+            "listed",
+          ).then((ids) => brandSummaryFor(ids, activePeriod)),
+        ])
+      : [{}, []];
   return (
     <MonthlyTargetsScreen
+      brandLines={brandLines}
+      brandSummary={brandSummary}
       view={top.view}
       topContent={top.topContent}
       app="crm"

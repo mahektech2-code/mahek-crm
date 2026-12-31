@@ -87,9 +87,21 @@ import {
   setTargetsBulk as setTargetsBulkService,
   resolveTargetCustomerIds,
   targetCandidates as targetCandidatesService,
+  targetFor,
+  customerAchievedFor,
   type TargetCandidate,
   type TargetListFilters,
 } from "@/lib/services/worklist-services";
+import {
+  brandCatalogue,
+  brandLinesFor,
+  fillBrandTargets,
+  replaceBrandTargets,
+  type BrandLine,
+} from "@/lib/services/brand-target-service";
+import { addDays } from "@/lib/business-date";
+import { currentPeriod } from "@/lib/queries";
+import { workingDaysIn } from "@/lib/services/performance-service";
 import {
   markThreadHandled as markThreadHandledService,
   sendChatMessage as sendChatMessageService,
@@ -1926,6 +1938,8 @@ export async function setTarget(
    * count alone; an empty box clears it.
    */
   bills?: string,
+  /** Litres by brand line; omitted leaves what is stored alone. */
+  brandLines?: { brandId: string; millilitres: number }[],
 ): Promise<Result> {
   try {
     // An empty amount is a bills-only target; the service refuses a row that
@@ -1944,7 +1958,14 @@ export async function setTarget(
         billTarget = n;
       }
     }
+    if (brandLines?.some((l) => !Number.isFinite(l.millilitres) || l.millilitres < 0 || l.millilitres > 1e10))
+      return err("Enter litres as a number.", "validation");
     const r = await setTargetService(customerId, paise, period, billTarget);
+    // The service above is what checks the capability and the account.
+    if (r.ok && brandLines) {
+      const user = await requireUser();
+      await replaceBrandTargets(customerId, period ?? (await currentPeriod()), brandLines, user.id);
+    }
     refreshAll();
     return r;
   } catch (e) {
@@ -1989,6 +2010,15 @@ export async function setTargetsBulk(input: {
       value,
       input.period,
     );
+    if (r.ok) {
+      const user = await requireUser();
+      await fillBrandTargets(
+        customerIds,
+        input.period ?? (await currentPeriod()),
+        input.mode === "uplift" ? value : 0,
+        user.id,
+      );
+    }
     refreshAll();
     return r.ok ? okVoid(r.message) : r;
   } catch (e) {
@@ -2008,6 +2038,66 @@ export async function findTargetCandidates(input: {
 }): Promise<Result<TargetCandidate[]>> {
   try {
     return ok(await targetCandidatesService(input));
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+/** What the edit dialog needs: this account's brand lines, and the full list. */
+export async function loadBrandTargets(input: {
+  customerId: string;
+  period: string;
+}): Promise<Result<{ lines: BrandLine[]; brands: { id: string; name: string }[] }>> {
+  try {
+    // Capability and scope are both checked by the candidate read.
+    const [account] = await targetCandidatesService({ period: input.period, customerId: input.customerId });
+    if (!account) return err("That customer is not in your view.", "not_found");
+    const [byCustomer, brands] = await Promise.all([
+      brandLinesFor([input.customerId], input.period),
+      brandCatalogue(),
+    ]);
+    return ok({ lines: byCustomer[input.customerId] ?? [], brands });
+  } catch (e) {
+    return fromThrown(e);
+  }
+}
+
+export type MonthTargetView = {
+  period: string;
+  today: string;
+  target: number;
+  achieved: number;
+  billTarget: number | null;
+  bills: number;
+  lines: BrandLine[];
+  elapsed: number;
+  workingDays: number;
+};
+
+/** The running month's target for the Top customers drawer. */
+export async function loadMonthTarget(customerId: string): Promise<Result<MonthTargetView | null>> {
+  try {
+    const day = await today();
+    const period = day.slice(0, 7);
+    // Scoped: an account the caller cannot see answers null.
+    const t = await targetFor(customerId, period);
+    if (!t) return ok(null);
+    const [achieved, byCustomer, days] = await Promise.all([
+      customerAchievedFor(customerId, period),
+      brandLinesFor([customerId], period),
+      workingDaysIn(period, addDays(day, 1)),
+    ]);
+    return ok({
+      period,
+      today: day,
+      target: t.amount,
+      achieved,
+      billTarget: t.billTarget,
+      bills: t.billsAchieved,
+      lines: byCustomer[customerId] ?? [],
+      elapsed: days.elapsed,
+      workingDays: days.total,
+    });
   } catch (e) {
     return fromThrown(e);
   }
