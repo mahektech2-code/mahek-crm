@@ -27,6 +27,14 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# ------------------------------------------------------------- compile cache
+# An earlier build's `.next/cache`, so a small change recompiles only what it
+# touched (4.6 min -> ~35 s, measured on GitHub's runners). Empty here; the
+# workflows put a folder holding next-cache.tar in its place with
+# `--build-context nextcache=…`. Without one the build simply starts cold.
+FROM scratch AS nextcache
+WORKDIR /empty
+
 # --------------------------------------------------------------------- build
 FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
@@ -84,13 +92,34 @@ ENV NEXT_BUILD_SKIP_TYPECHECK=1
 # into the image history for anybody holding the image to read. Optional — a
 # build without it falls back to Next's random key and still works, it just
 # breaks open tabs again (see src/lib/version-skew.ts).
-RUN --mount=type=secret,id=actions_key \
+#
+# `.next/cache` IS A MOUNT SO IT NEVER BECOMES PART OF THE LAYER. Turbopack
+# writes ~3 GB of compile cache there. Left in the layer, the deploy's
+# `cache-to: mode=max` compressed it to a 2.7 GB blob and uploaded it after the
+# image was already pushed, with the deploy waiting 3.5 to 11.5 minutes for
+# it — and nothing ever read it back, because the next commit's `COPY . .`
+# invalidates this step. A cache mount is left out of layers and of the
+# exported cache. It is filled from `nextcache` above and packed again by
+# `nextcache-pack` below. A tar that will not unpack means a cold build, never
+# a failed one.
+RUN --mount=type=cache,target=/app/.next/cache \
+    --mount=type=bind,from=nextcache,target=/nextcache \
+    --mount=type=secret,id=actions_key \
     if [ -s /run/secrets/actions_key ]; then \
       export NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /run/secrets/actions_key)"; \
     else \
       echo "warning: no actions_key secret; Server Action ids will change on every deploy" >&2; \
     fi \
+    && if [ -f /nextcache/next-cache.tar ]; then tar -xf /nextcache/next-cache.tar -C .next/cache || find .next/cache -mindepth 1 -delete; fi \
     && node scripts/docs-index.mjs && npx next build
+
+# The compile cache on its way out, for the next deploy to start from. Its own
+# target, built in the deploy's `sourcemaps` job, which nothing waits for.
+FROM builder AS nextcache-pack
+# `.rscinfo` is where Next keeps the Server Action key; every build is given it.
+RUN --mount=type=cache,target=/app/.next/cache tar -cf /next-cache.tar --exclude ./.rscinfo -C .next/cache .
+FROM scratch AS nextcache-out
+COPY --from=nextcache-pack /next-cache.tar /
 
 # --------------------------------------------------------------- source maps
 # The server's source maps, for reading a production stack trace — and NOT in
