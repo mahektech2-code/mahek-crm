@@ -2086,8 +2086,12 @@ export async function setTourTripTimes(input: z.input<typeof tripTimesSchema>): 
     const startDay = p.startedAt.slice(0, 10);
     const endDay = p.endedAt.slice(0, 10);
     if (endedAt && !startedAt) return err("Record when it started as well.", "validation");
-    if (startedAt && (startDay < tour.startDate || startDay > tour.endDate)) {
-      return err(`The start has to be between ${tour.startDate} and ${tour.endDate}, the tour's dates.`, "validation");
+    /* The tour starts on the day he left. The asked date is kept, so a wrong
+       entry can be put right and clearing the time puts the tour back. */
+    const asked = tour.askedStartDate ?? tour.startDate;
+    const startDate = startedAt ? startDay : asked;
+    if (startedAt && (startDay < asked || startDay > tour.endDate)) {
+      return err(`The start has to be between ${asked} and ${tour.endDate}, the tour's dates.`, "validation");
     }
     if (endedAt && startedAt && endedAt <= startedAt) return err("It cannot end before it started.", "validation");
     if (endedAt && endDay > tour.endDate) {
@@ -2103,6 +2107,8 @@ export async function setTourTripTimes(input: z.input<typeof tripTimesSchema>): 
       .set({
         startedAt,
         endedAt,
+        startDate,
+        askedStartDate: startDate === asked ? null : asked,
         timesSetById: user.id,
         timesSetAt: now,
         /* A recorded return is the last tour date; clearing one we wrote reopens it. */
@@ -2117,8 +2123,8 @@ export async function setTourTripTimes(input: z.input<typeof tripTimesSchema>): 
       action: "mbos.tour.times",
       entityType: "mbos_tour",
       entityId: tour.id,
-      beforeState: { startedAt: tour.startedAt, endedAt: tour.endedAt } as never,
-      afterState: { startedAt, endedAt } as never,
+      beforeState: { startDate: tour.startDate, startedAt: tour.startedAt, endedAt: tour.endedAt } as never,
+      afterState: { startDate, startedAt, endedAt } as never,
     });
 
     const floor = (await tourMealsFrom()) ?? tour.startDate;

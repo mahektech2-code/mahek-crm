@@ -41,12 +41,14 @@ export function TourReviewPanel({
   const span = tourSpan(tour.startDate, tour.endDate);
   const policy = policyAdvancePaise(span, rates);
   const asked = tour.estimatedCostPaise;
-  const [advance, setAdvance] = React.useState<number | null>(policy ?? asked ?? null);
+  const [typed, setAdvance] = React.useState<number | null>(policy ?? asked ?? null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [sendingBack, setSendingBack] = React.useState(false);
   const [reason, setReason] = React.useState("");
   const decided = review.approvalState !== "pending";
+  /* Once decided, the figure is what was approved: the policy one moves with the dates. */
+  const advance = decided ? tour.advancePaise : typed;
 
   const close = React.useCallback(() => router.push(closeHref, { scroll: false }), [router, closeHref]);
 
@@ -298,7 +300,7 @@ function TripTimes({ tourId, startedAt, endedAt }: { tourId: string; startedAt: 
       </div>
       <div className="flex items-center justify-between gap-3">
         <p className="text-[12px] text-muted">
-          Meals on these dates follow these times, not punch-in and punch-out. Leave “Came back” blank while he is out.
+          The tour starts on the day he left, and meals follow these times. Leave “Came back” blank while he is out.
         </p>
         <Button disabled={busy || unchanged} title={unchanged ? "Nothing changed." : undefined} onClick={() => void save()}>
           {busy ? "Saving…" : "Save times"}

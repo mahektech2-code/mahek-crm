@@ -3284,6 +3284,13 @@
       "when": 1797404100000,
       "tag": "0476_tour_cancel",
       "breakpoints": true
+    },
+    {
+      "idx": 470,
+      "version": "7",
+      "when": 1797405000000,
+      "tag": "0477_tour_asked_start",
+      "breakpoints": true
     }
   ]
 }

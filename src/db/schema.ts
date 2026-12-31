@@ -9942,6 +9942,8 @@ export const mbosTours = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     startDate: date("start_date").notNull(),
+    /** The start as asked, kept once a recorded departure has moved `start_date`. */
+    askedStartDate: date("asked_start_date"),
     endDate: date("end_date").notNull(),
     /** The cities as typed, in order. A list, because a tour is a route. */
     cities: jsonb("cities").$type<string[]>().notNull().default([]),
