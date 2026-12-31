@@ -327,13 +327,6 @@ jobs:
             cpu-shares=256
       - id: node
         uses: ./.github/actions/node-image
-      # main's compile cache, saved by the deploy. Read only, like the layers.
-      - run: mkdir -p /tmp/nextcache
-      - uses: actions/cache/restore@v4
-        with:
-          path: /tmp/nextcache
-          key: next-cache-${{ github.sha }}
-          restore-keys: next-cache-
       - name: Build the image this stack will run
         uses: docker/build-push-action@v7
         with:
@@ -348,7 +341,6 @@ jobs:
           # the repository's 10 GB on layers nothing else can read — and
           # evict main's, which every PR can.
           cache-from: type=gha
-          build-contexts: nextcache=/tmp/nextcache
 
       # Building proves it compiles. This proves the runtime stage can find
       # what it needs to start at all, and says so in one line rather than as

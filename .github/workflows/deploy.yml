@@ -73,7 +73,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.tag.outputs.image }}
-      nextcache: ${{ steps.nextcache.outputs.cache-matched-key }}
     env:
       # Read by the `if:` on the collection wait below — a secret cannot be
       # tested in an `if` directly, so it is lifted here once, the same way the
@@ -153,18 +152,6 @@ jobs:
       - id: node
         uses: ./.github/actions/node-image
 
-      # Next's compile cache from the last deploy that saved one. A miss, or a
-      # failed download, only means a cold build. The folder has to exist
-      # either way: it is handed to the build as a context.
-      - run: mkdir -p /tmp/nextcache
-      - name: Restore the compile cache
-        id: nextcache
-        uses: actions/cache/restore@v4
-        with:
-          path: /tmp/nextcache
-          key: next-cache-${{ github.sha }}
-          restore-keys: next-cache-
-
       - name: Build and push
         # About ten minutes cold; a few slow runners have taken over thirty.
         timeout-minutes: 40
@@ -197,11 +184,8 @@ jobs:
           # The registry's 500 MB is for IMAGES, and a handful of ~130 MB
           # images is what it comfortably holds. GitHub gives 10 GB of Actions
           # cache free, it is scoped to this repository, and it evicts itself.
-          #
-          # READ HERE, WRITTEN BY `sourcemaps`. Writing it here held the deploy
-          # back until the upload finished, long after the image was pushed.
           cache-from: type=gha
-          build-contexts: nextcache=/tmp/nextcache
+          cache-to: type=gha,mode=max
           # NO ATTESTATION, so what is pushed is one image rather than a list.
           #
           # buildx attaches a provenance attestation by default, which turns a
@@ -215,13 +199,8 @@ jobs:
 
   # THE SERVER'S SOURCE MAPS, KEPT FOR THE ERROR FIXER — never in the image.
   #
-  # AND BOTH CACHES, for the next deploy — everything that is worth doing after
-  # the image exists and not worth making the deploy wait for.
-  #
-  # Builds the Dockerfile's `sourcemaps` target from the SAME compile cache the
-  # build job started from, so it is a short build and its chunk names match
-  # the image's (two runners given one cache produced identical names), and
-  # writes the layer cache as it goes. It keeps the archive as an
+  # Builds the Dockerfile's `sourcemaps` target from the cache the build job
+  # just wrote (so the Next build is not repeated) and keeps the archive as an
   # artifact named for the commit. The Claude fix workflow downloads the one
   # for the build an error was recorded on and reads the real file and line
   # out of a production stack trace. Never holds the deploy up, and a failure
@@ -242,13 +221,6 @@ jobs:
       - uses: ./.github/actions/swap
       - id: node
         uses: ./.github/actions/node-image
-      - run: mkdir -p /tmp/nextcache
-      - name: Restore the compile cache the image was built from
-        if: needs.build.outputs.nextcache != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: /tmp/nextcache
-          key: ${{ needs.build.outputs.nextcache }}
       - name: Build the source-map archive
         uses: docker/build-push-action@v7
         with:
@@ -262,8 +234,6 @@ jobs:
           secrets: |
             actions_key=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-contexts: nextcache=/tmp/nextcache
           provenance: false
       - uses: actions/upload-artifact@v4
         with:
@@ -273,28 +243,6 @@ jobs:
           if-no-files-found: error
           # Already gzipped.
           compression-level: 0
-      # The same builder still holds the build, so this only packs its cache.
-      # No `cache-to`: the pack is ~3 GB and must not go into the layer cache.
-      - name: Pack the compile cache
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: nextcache-out
-          push: false
-          outputs: type=local,dest=${{ runner.temp }}/nextcache-out
-          build-args: |
-            GIT_SHA=${{ github.sha }}
-            NODE_IMAGE=${{ steps.node.outputs.image }}
-          secrets: |
-            actions_key=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
-          build-contexts: nextcache=/tmp/nextcache
-          provenance: false
-      # Saved under the path it is restored to: the path is part of the key.
-      - run: sudo mv -f "${{ runner.temp }}/nextcache-out/next-cache.tar" /tmp/nextcache/next-cache.tar
-      - uses: actions/cache/save@v4
-        with:
-          path: /tmp/nextcache
-          key: next-cache-${{ github.sha }}
 
   deploy:
     needs: [test, build]
