@@ -39,7 +39,7 @@ import { allPeople } from "@/lib/hrms/services/people";
 import { seedConfig } from "@/lib/config/store";
 import { testPhone } from "@/lib/test-phone";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
-import type { MbosPrincipal } from "@/lib/mbos/auth";
+import type { MbosPrincipal } from "@/lib/services/mbos-service";
 
 const id = (p: string) => `${p}_${randomUUID().slice(0, 12)}`;
 const mod = (k: string) => {
