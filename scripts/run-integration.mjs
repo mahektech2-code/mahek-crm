@@ -247,7 +247,7 @@ const files = [
   "src/lib/hrms/integration/erp-cash.test.ts",
   // Leaving from the employee's side: resign, HR accepts, the approved statement is theirs to read, and questions.
   "src/lib/hrms/integration/resignation.test.ts",
-  // The discretionary Diwali bonus: eligibility, the amount, selection, HR -> Owner -> accounts.
+  // Bonus: HR adds, the Owner approves, accounts pays.
   "src/lib/hrms/integration/bonus.test.ts",
   // The field app's final scores and kilometres, imported by source id; importing again adds nothing.
   "src/lib/hrms/integration/sales-import.test.ts",
