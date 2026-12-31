@@ -678,3 +678,24 @@ the register settled as comp-off or "no compensation". The person is still
 paid for it as a holiday, and so it would be counted twice. Extra-day pay
 leaves the day in, and `computeSalary` takes the second count back as
 compensation days paid on top.
+
+## A screen's own ticks open it (31 December 2026)
+
+Most HR lists were gated `min: "admin"`, and Manage access has no such level:
+its Everyone was stored as a manager. An HR person given every screen still had
+no Settings, and Offices, Tours, Onboarding and Stock came only with Edit on
+People. `lib/hrms/screen-ticks.ts` is the rule now:
+
+- **Edit on a screen opens HR's lists on it**, and carries the power its
+  actions ask for on that screen only. `atScreen(ctx, key)` is that context:
+  every page and write belonging to a screen reads it, never the plain one.
+- **Everyone is the HR team**: it sees everybody's records and opens HR's lists
+  to read. Tours, Expense policy and Settings also need Edit.
+- **Access alone opens nothing of HR's** for an associate or a manager. Every
+  ordinary employee holds these screens at Access.
+- **Pay is outside all of this.** It answers to its own powers.
+- **Full HR access** (a button in Manage access, `fullHr`) is Everyone, every
+  screen with Edit and Delete, and Edit on Pay. Delete on Pay (paying salaries,
+  giving advances, approving payroll) is ticked by hand, because whoever
+  prepares a payroll must not be the one who approves it. 0482 gave the same to
+  whoever already held the HR power as a manager.

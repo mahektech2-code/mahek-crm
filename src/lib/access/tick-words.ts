@@ -55,10 +55,17 @@ export function tickWords(app: AppId, screen: string): TickWords {
   return words;
 }
 
+/** Work on a screen that answers to a tick on ANOTHER one: said on the row, or giving the screen looks like giving the work. */
+const ELSEWHERE: Readonly<Record<string, string>> = {
+  "accounts.tally": "Entering receipts and settling suppliers need Edit on Payments to confirm.",
+};
+export const comesFrom = (screen: string): string | null => ELSEWHERE[screen] ?? null;
+
 /** Why a tick is not offered. */
-export function noTick(app: AppId, tick: "Edit" | "Delete"): string {
+export function noTick(app: AppId, screen: string, tick: "Edit" | "Delete"): string {
+  if (ELSEWHERE[screen]) return `${tick} adds nothing here. ${ELSEWHERE[screen]}`;
   if (app === "sales") return `${tick} adds nothing here. Decisions on this screen come with the Manager position.`;
-  return `${tick} adds nothing here. Access covers everything on this screen.`;
+  return `${tick} adds nothing here. What is done on this screen comes with Access, or with the roles set inside the app.`;
 }
 
 /**

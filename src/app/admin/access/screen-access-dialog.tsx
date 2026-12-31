@@ -17,7 +17,7 @@ import { FactoryPlaceRow } from "./factory-place-row";
 import { loadScreenAccess, type ScreenAccessView } from "@/lib/actions/screen-access";
 import { HANDSET_LABELS } from "@/lib/access/handset-screens";
 import { moduleShape } from "@/lib/access/screen-permissions";
-import { fullHr, noTick, stillHidden, tickWords } from "@/lib/access/tick-words";
+import { comesFrom, fullHr, noTick, stillHidden, tickWords } from "@/lib/access/tick-words";
 import { isTabKey, tabsHeld, tabsOfPage } from "@/lib/access/tab-grants";
 import {
   emptyGrant,
@@ -602,6 +602,7 @@ function Editor({
                                           )
                                         ) : null}
                                         {hidden ? <span className="w-full text-2xs font-semibold text-warn-ink">{hidden}</span> : null}
+                                        {t && comesFrom(s) ? <span className="w-full pr-3 text-2xs text-muted">{comesFrom(s)}</span> : null}
                                         {t && (words.edit.length || words.delete.length) ? (
                                           <span className="w-full pr-3 text-2xs text-muted">
                                             {[words.edit.length ? `Edit: ${words.edit.join("; ")}` : "", words.delete.length ? `Delete: ${words.delete.join("; ")}` : ""].filter(Boolean).join(". ")}
@@ -612,7 +613,7 @@ function Editor({
                                         <Tick label={`Access to ${screenLabel(s)}`} checked={!!t} onChange={() => update((g) => tickAccess(g, shape, s, !t))} />
                                       </span>
                                       <span className="flex w-[76px] flex-col items-center gap-px">
-                                        {words.edit.length ? <Tick label={`Edit in ${screenLabel(s)}`} checked={!!t?.edit} onChange={() => update((g) => setEdit(g, shape, s, !t?.edit))} /> : <span className="text-faint" title={noTick(sel, "Edit")}>–</span>}
+                                        {words.edit.length ? <Tick label={`Edit in ${screenLabel(s)}`} checked={!!t?.edit} onChange={() => update((g) => setEdit(g, shape, s, !t?.edit))} /> : <span className="text-faint" title={noTick(sel, s, "Edit")}>–</span>}
                                         {t?.autoEdit && t.delete ? (
                                           <span className="text-[10px] whitespace-nowrap text-muted" title="Ticked because Delete needs Edit. Unticking Delete takes it away again.">
                                             with Delete
@@ -620,7 +621,7 @@ function Editor({
                                         ) : null}
                                       </span>
                                       <span className="flex w-[76px] justify-center">
-                                        {words.delete.length ? <Tick label={`Delete in ${screenLabel(s)}`} checked={!!t?.delete} onChange={() => update((g) => setDelete(g, shape, s, !t?.delete))} /> : <span className="text-faint" title={noTick(sel, "Delete")}>–</span>}
+                                        {words.delete.length ? <Tick label={`Delete in ${screenLabel(s)}`} checked={!!t?.delete} onChange={() => update((g) => setDelete(g, shape, s, !t?.delete))} /> : <span className="text-faint" title={noTick(sel, s, "Delete")}>–</span>}
                                       </span>
                                       <span className="w-[92px]" />
                                     </div>
