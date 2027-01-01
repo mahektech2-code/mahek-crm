@@ -1,4 +1,6 @@
 import "server-only";
+import { weeklyOffMap } from "@/lib/hrms/services/attendance";
+import { hoursCover, worksOn } from "@/lib/hrms/engines/weekly-off";
 import { z } from "zod";
 import { and, eq, gte, inArray, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
@@ -142,11 +144,12 @@ export const myAttendance = defineTool({
     const dates = calendarCells(month).filter((c): c is string => !!c && c.startsWith(month));
     const from = dates[0];
     const to = dates[dates.length - 1];
-    const [rows, hols, leave, timings] = await Promise.all([
+    const [rows, hols, leave, timings, offs] = await Promise.all([
       attendanceRows({ employeeIds: [employee.id], from, to }),
       holidays(from, to),
       approvedLeave([employee.id]),
       timingMap(),
+      weeklyOffMap(),
     ]);
     const hasTimings = [...timings.keys()].some((k) => k.startsWith(`${employee.id}|`));
     const worked = new Map<string, { workDay: string; workedMin: number | null; open: boolean; lateBeyondGrace: boolean }>();
@@ -164,7 +167,7 @@ export const myAttendance = defineTool({
       worked,
       holidays: holidayMap,
       leave: leaveSet,
-      workingDay: (d) => !hasTimings || timings.has(`${employee.id}|${weekdayOf(d)}`),
+      workingDay: (d) => worksOn(offs.get(employee.id), d, hasTimings, hoursCover(timings, employee.id, d)),
     });
     const fig = monthFigures(days, ctx.today);
     const hours = (min: number | null) => (min == null ? null : Math.round((min / 60) * 100) / 100);
@@ -212,7 +215,7 @@ export const holidaysTool = defineTool({
     const emp = hrms.employee;
     const mine = (h: (typeof all)[number]) => (emp ? holidayApplies(h, emp.id, emp.office) : h.tagged === "All employees");
     const list = all
-      .filter((h) => h.tagged === "All employees" || mine(h))
+      .filter((h) => !h.weeklyOff && (h.tagged === "All employees" || mine(h)))
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((h) => ({
         date: h.date,

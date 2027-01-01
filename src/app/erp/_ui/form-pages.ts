@@ -13,7 +13,8 @@
  * section with nothing visible is no page at all.
  * ------------------------------------------------------------------------- */
 
-export type PlanField = { k: string; sec?: string };
+/** `rides`: drawn with its section without counting towards the page's size. */
+export type PlanField = { k: string; sec?: string; rides?: boolean };
 
 export type FormPage =
   | { kind: "fields"; title: string; keys: string[] }
@@ -41,12 +42,15 @@ export function planPages(fields: PlanField[], opts: { lines?: string | null } =
   if (!hasLines && fields.length <= ONE_PAGE_MAX) return [{ kind: "fields", title: "", keys: fields.map((f) => f.k) }];
 
   /* Runs of one section, in the order drawn. Fields before the first heading are "Details". */
-  const runs: { sec: string; keys: string[] }[] = [];
+  const runs: { sec: string; keys: string[]; size: number }[] = [];
   for (const f of fields) {
     const sec = f.sec?.trim() || (runs.length ? runs[runs.length - 1].sec : "Details");
     const last = runs[runs.length - 1];
-    if (last && last.sec === sec) last.keys.push(f.k);
-    else runs.push({ sec, keys: [f.k] });
+    const size = f.rides ? 0 : 1;
+    if (last && last.sec === sec) {
+      last.keys.push(f.k);
+      last.size += size;
+    } else runs.push({ sec, keys: [f.k], size });
   }
 
   const pages: FormPage[] = [];
@@ -54,7 +58,7 @@ export function planPages(fields: PlanField[], opts: { lines?: string | null } =
   if (fields.length && (fields.length <= PAGE_FIELDS || runs.length === 1)) {
     pages.push({ kind: "fields", title: runs.length === 1 && runs[0].sec !== "Details" ? runs[0].sec : "Details", keys: fields.map((f) => f.k) });
   } else {
-    let cur: { secs: string[]; keys: string[] } | null = null;
+    let cur: { secs: string[]; keys: string[]; size: number } | null = null;
     const flush = () => {
       if (!cur) return;
       const title = cur.secs.length > 2 ? `${cur.secs[0]} & more` : cur.secs.join(" & ");
@@ -62,8 +66,9 @@ export function planPages(fields: PlanField[], opts: { lines?: string | null } =
       cur = null;
     };
     for (const r of runs) {
-      if (cur && cur.keys.length + r.keys.length > PAGE_FIELDS) flush();
-      if (!cur) cur = { secs: [], keys: [] };
+      if (cur && cur.size + r.size > PAGE_FIELDS) flush();
+      if (!cur) cur = { secs: [], keys: [], size: 0 };
+      cur.size += r.size;
       cur.secs.push(r.sec);
       cur.keys.push(...r.keys);
     }
