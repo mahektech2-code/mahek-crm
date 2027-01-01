@@ -534,6 +534,30 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
     assert.ok(!(await mod("orderDetails").load(ctx)).rows.some((r) => r.id === line.id));
   });
 
+  test("an undone bill releases its invoice number: another party can be billed under it", async () => {
+    const ctx = await as(admin);
+    await db.insert(customers).values({ id: "cus_undo", name: "Ganesh Traders", city: "Pune", phone: "9876500009", kind: "customer", area: "Pune", creditDays: 30, deliveryType: "Door Delivery", freightTerm: "Paid" });
+    await db.insert(erpCustomerProfiles).values({ customerId: "cus_undo", transporter: "VRL", weightType: "With Weight" });
+    const ready = async (billing: string, qty: number) => {
+      const placed = await placeOrder(ctx, { source: "WhatsApp", date: TODAY, godown: "Bhiwandi", billing }, [{ sku: LOOSE, qty: String(qty), rate: "400" }]);
+      assert.ok(placed.ok, msg(placed));
+      const [l] = await db.select().from(erpOrders).where(and(eq(erpOrders.skuId, looseId), eq(erpOrders.qtyCans, qty)));
+      await db.update(erpOrders).set({ status: "Ready" }).where(eq(erpOrders.id, l.id));
+      return l;
+    };
+    const first = await ready("Shree Paints", 18);
+    const other = await ready("Ganesh Traders", 19);
+    const inv = { invoiceNo: "MMI/26-27/2458", invoiceDate: TODAY };
+    assert.ok((await billIt(ctx, [first.id], inv)).ok);
+    assert.match(msg(await billIt(ctx, [other.id], inv)), /is already on order \d+, billed to Shree Paints/);
+
+    const { values } = await confirmed("erp-order-unbill", first.id);
+    assert.ok((await mod("orderDetails").actions!.unbill(ctx, first.id, values)).ok);
+    const again = await billIt(ctx, [other.id], inv);
+    assert.ok(again.ok, JSON.stringify(again));
+    assert.match(msg(await billIt(ctx, [first.id], inv)), /billed to Ganesh Traders/, "and the number is now the new holder's");
+  });
+
   test("the bill: 20 × ₹400, 5% off, 18% GST, and the month's sale against the target", async () => {
     const ctx = await as(admin);
     const loose = await orderFor(looseId);
