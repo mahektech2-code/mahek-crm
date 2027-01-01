@@ -607,6 +607,11 @@ describe("Accounts' check of a TO (Option A)", () => {
     assert.match(msg(await a.unverifyOrder(ctx, o.id, {})), /not undone/);
     assert.match(msg(await mod("orders").forms!.edit(ctx, { status: "Under Process", qty: "13", transport: "0" }, [], o.id)), /Edit order/);
     assert.ok((await mod("orders").forms!.edit(ctx, { status: "Under Process", transport: "0", remark: "Call first" }, [], o.id)).ok, "dispatch details still change");
+    const terms = { status: "Under Process", transport: "0", freightTerm: "to_pay", deliveryType: "Godown Delivery" };
+    assert.ok((await mod("orders").forms!.edit(ctx, terms, [], o.id)).ok, "freight and delivery change for this order");
+    const [after] = await db.select().from(erpOrders).where(eq(erpOrders.id, o.id));
+    assert.equal(after.freightTerm, "to_pay");
+    assert.equal(after.deliveryType, "Godown Delivery");
     assert.match(msg(await a.ready(ctx, o.id, {})), /MRP|Production Head|not cleared/i);
     await db.delete(erpOrders).where(eq(erpOrders.id, o.id));
   });
