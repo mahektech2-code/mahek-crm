@@ -78,7 +78,7 @@ export async function MyAttendanceView({ ctx, sp }: { ctx: HrmsContext; sp: Reco
   }
   const holidayMap = new Map(hols.filter((h) => holidayApplies(h, me.id, me.office)).map((h) => [h.date, h.name]));
   const leaveSet = new Set<string>();
-  for (const l of leave) if (l.type !== "Half Day") for (let d = l.startDate; d <= l.endDate; d = addDaysISO(d, 1)) leaveSet.add(d);
+  for (const l of leave) if (l.type !== "Half Day") for (let d = l.startDate; d <= l.endDate; d = addDaysISO(d, 1)) if (!l.returned?.includes(d)) leaveSet.add(d);
   const days = monthDays({ dates, today: t, worked, holidays: holidayMap, leave: leaveSet, workingDay: (d) => !hasTimings || timings.has(`${me.id}|${weekdayOf(d)}`) });
   const fig = monthFigures(days, t);
   const dayMap = new Map(days.map((d) => [d.date, d]));

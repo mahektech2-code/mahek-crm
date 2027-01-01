@@ -882,6 +882,7 @@ const DESCRIBE: Record<string, Describer> = {
   "hrms.attendance.lockMonth": () => ({ says: ["locked a month's attendance for payroll"], changes: false }),
   "hrms.attendance.unlockMonth": () => ({ says: ["reopened a month locked for payroll"], changes: false }),
   "hrms.attendance.offDay": () => ({ says: ["decided a day off somebody worked"], changes: false }),
+  "hrms.attendance.leaveDay": () => ({ says: ["changed an approved leave for a day somebody worked"], changes: false }),
   /* ---- the employee record page */
   "hrms.scorecard.build": () => ["built a month's performance scorecards"],
   "hrms.scorecard.enter": () => ["entered a scorecard result with its evidence"],

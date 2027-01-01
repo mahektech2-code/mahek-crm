@@ -17,7 +17,7 @@ import { hrmsLink } from "../registry";
 import { personFrom, personOption } from "./attendance";
 import { EXPENSE_CLAIM, EXPENSE_PAID } from "../values";
 import { tell } from "../services/notify";
-import { extraDayPay, offDayDecisions } from "../services/attendance-register";
+import { extraDayPay, offDayDecisions, workSets } from "../services/attendance-register";
 import { confirmImpact } from "@/lib/impact/registry";
 import { readConfirmation } from "@/lib/impact/types";
 import { defaultDeduction } from "../engines/advance";
@@ -149,8 +149,8 @@ export async function countsFor(pairs: { employeeId: string; office: string | nu
   /* Holidays unbounded: a leave starting in the month may run past its end,
      and "holidays inside leave" counts over the whole request. */
   const [days, approved, hol, decided] = await Promise.all([attendanceRows({ employeeIds: ids, from, to }), approvedLeave(ids), holidays(), offDayDecisions(ids, from, to)]);
-  const unpaidWork = new Set(decided.filter((d) => d.choice !== "extra_pay").map((d) => `${d.employeeId}|${d.date}`));
-  for (const p of pairs) out.set(`${p.employeeId}|${p.month}`, monthCounts({ ...p, days, approved, holidays: hol, unpaidWork }));
+  const { unpaidWork, extraPaid } = workSets(decided);
+  for (const p of pairs) out.set(`${p.employeeId}|${p.month}`, monthCounts({ ...p, days, approved, holidays: hol, unpaidWork, extraPaid }));
   return out;
 }
 
