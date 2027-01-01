@@ -12,7 +12,7 @@ import { approvedSpans, sessionsOf } from "@/lib/hrms/services/workday";
 import { breaksOf, phaseOf, workedMs } from "@/lib/hrms/engines/workday";
 import { holidayApplies } from "@/lib/hrms/engines/leave";
 import { calendarCells, monthDays, monthFigures, shiftMonth, type MonthDay } from "@/lib/hrms/engines/attendance-month";
-import { addDaysISO, fdShort, nowHM, weekdayOf } from "@/lib/hrms/time";
+import { addDaysISO, fdShort, nowHM } from "@/lib/hrms/time";
 import { hrmsLink } from "@/lib/hrms/registry";
 import { HELP } from "@/lib/hrms/values";
 

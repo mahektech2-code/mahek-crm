@@ -36,6 +36,7 @@ import { today } from "@/lib/hrms/server";
 import { shiftMonth } from "@/lib/hrms/engines/attendance-month";
 import { extraDayPay, lockRefusal, openWords, registerMonth } from "@/lib/hrms/services/attendance-register";
 import { allPeople } from "@/lib/hrms/services/people";
+import { weekdayOf } from "@/lib/hrms/time";
 import { seedConfig } from "@/lib/config/store";
 import { testPhone } from "@/lib/test-phone";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
@@ -277,5 +278,21 @@ describe("the attendance register", () => {
     assert.equal(corr.length, 1);
     assert.equal(corr[0].wasIn, "09:00");
     assert.equal(corr[0].source, "hr");
+  });
+
+  test("a weekly off is a paid week off, and replaces the calendar's weekly holiday", async () => {
+    const other = await person("Sunil More");
+    const days = Array.from({ length: 28 }, (_, i) => d(i + 1));
+    const thursdays = days.filter((x) => weekdayOf(x) === "Thursday");
+    const sunday = days.find((x) => weekdayOf(x) === "Sunday")!;
+    await db.update(employees).set({ weeklyOffs: [{ from: d(1), days: ["Thursday"] }] }).where(eq(employees.id, other.id));
+    await db.insert(hrmsHolidays).values({ id: id("hhol"), date: sunday, category: "Weekly", name: "Sunday", tagged: "All employees", taggedEmployeeIds: [] });
+
+    const row = (await registerMonth((await allPeople()).filter((p) => p.id === other.id), month, today())).rows[0];
+    const cell = (date: string) => row.cells.find((c) => c.date === date)!;
+    for (const t of thursdays) assert.equal(cell(t).kind, "off", t);
+    assert.equal(cell(sunday).kind, "absent", "Sunday is a working day for somebody whose off is Thursday");
+    const inMonth = row.cells.filter((c) => weekdayOf(c.date) === "Thursday").length;
+    assert.equal(row.paid, inMonth);
   });
 });
