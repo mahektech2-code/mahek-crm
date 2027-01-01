@@ -536,9 +536,11 @@ describe("the order to the bill to the lorry (Order-to-Delivery PRD)", () => {
 
   test("an undone bill releases its invoice number: another party can be billed under it", async () => {
     const ctx = await as(admin);
-    await db.insert(customers).values({ id: "cus_undo", name: "Ganesh Traders", city: "Pune", phone: "9876500009", kind: "customer" });
+    await db.insert(customers).values({ id: "cus_undo", name: "Ganesh Traders", city: "Pune", phone: "9876500009", kind: "customer", area: "Pune", creditDays: 30, deliveryType: "Door Delivery", freightTerm: "Paid" });
+    await db.insert(erpCustomerProfiles).values({ customerId: "cus_undo", transporter: "VRL", weightType: "With Weight" });
     const ready = async (billing: string, qty: number) => {
-      assert.ok((await placeOrder(ctx, { source: "WhatsApp", date: TODAY, godown: "Bhiwandi", billing }, [{ sku: LOOSE, qty: String(qty) }])).ok);
+      const placed = await placeOrder(ctx, { source: "WhatsApp", date: TODAY, godown: "Bhiwandi", billing }, [{ sku: LOOSE, qty: String(qty) }]);
+      assert.ok(placed.ok, msg(placed));
       const [l] = await db.select().from(erpOrders).where(and(eq(erpOrders.skuId, looseId), eq(erpOrders.qtyCans, qty)));
       /* Ganesh has no price list, so the rate is put on the line too. */
       await db.update(erpOrders).set({ status: "Ready", ratePaise: 40000 }).where(eq(erpOrders.id, l.id));
