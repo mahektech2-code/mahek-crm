@@ -65,6 +65,9 @@ export async function expenseLines(opts: {
   to?: string;
   /** One salesman only. Still narrowed by the scope: an id is not a pass. */
   userId?: string;
+  /** One tour's lines. Without it, tour lines are left out: they are HR's and
+      Accounts', never the month's. */
+  tourId?: string;
 }): Promise<ExpenseLineRow[]> {
   const scope = await managerScope();
   const rows = await db.execute<{
@@ -126,6 +129,7 @@ export async function expenseLines(opts: {
       from mbos_expenses e
       join users u on u.id = e.user_id
      where e.superseded_by_id is null
+       and ${opts.tourId ? sql`e.settlement_tour_id = ${opts.tourId}` : sql`e.settlement_tour_id is null`}
        ${opts.from ? sql`and e.expense_date >= ${opts.from}::date` : sql``}
        ${opts.to ? sql`and e.expense_date <= ${opts.to}::date` : sql``}
        ${opts.userId ? sql`and e.user_id = ${opts.userId}` : sql``}

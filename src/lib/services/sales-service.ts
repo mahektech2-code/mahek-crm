@@ -36,7 +36,7 @@ import { metresBetween } from "@/lib/geo";
 import { NOBODY, type TerritorySeat } from "@/lib/territory-seats";
 import { dropInaccurateFixes } from "../engines/trail-gaps";
 import { leaveDebitDays } from "@/lib/engines/leave";
-import { expenseStateSql } from "@/lib/expense-money-sql";
+import { expenseStateSql, isTourClaimApprovalSql } from "@/lib/expense-money-sql";
 import { shopNameSql } from "./shop-name-sql";
 
 /* ---------------------------------------------------------------------------
@@ -877,6 +877,7 @@ export async function consoleCounts(
           ${mine("ap.requested_by_user_id")}) as "leave",
       (select count(*)::int from mbos_approvals ap
         where ap.state = 'pending' and ap.type = 'expense_claim'
+          and not ${isTourClaimApprovalSql("ap")}
           ${mine("ap.requested_by_user_id")}) as "expenses"
   `);
 
@@ -1096,7 +1097,7 @@ export async function pendingApprovals(): Promise<PendingApproval[]> {
 
       from mbos_approvals ap
       join users u on u.id = ap.requested_by_user_id
-     where ap.state = 'pending' ${NOT_WITHDRAWN}
+     where ap.state = 'pending' ${NOT_WITHDRAWN} and not ${isTourClaimApprovalSql("ap")}
        ${onlyMine(scope, "ap.requested_by_user_id")}
      order by ap.requested_at asc
      limit 200
@@ -1116,7 +1117,7 @@ export async function pendingApprovalCount(): Promise<number> {
   const scope = await managerScope();
   const rows = await db.execute<{ n: number }>(
     sql`select count(*)::int as n from mbos_approvals ap
-         where ap.state = 'pending' ${NOT_WITHDRAWN}
+         where ap.state = 'pending' ${NOT_WITHDRAWN} and not ${isTourClaimApprovalSql("ap")}
            ${onlyMine(scope, "ap.requested_by_user_id")}`,
   );
   return Number(rows[0]?.n ?? 0);
@@ -1137,7 +1138,7 @@ export async function oldestApprovalHours(): Promise<number> {
              floor(extract(epoch from (now() - min(ap.requested_at))) / 3600), 0
            )::int as hours
       from mbos_approvals ap
-     where ap.state = 'pending' ${NOT_WITHDRAWN}
+     where ap.state = 'pending' ${NOT_WITHDRAWN} and not ${isTourClaimApprovalSql("ap")}
        ${onlyMine(scope, "ap.requested_by_user_id")}
   `);
   return Number(rows[0]?.hours ?? 0);
@@ -3910,7 +3911,7 @@ export async function expenseClaims(): Promise<ExpenseClaims> {
       from mbos_expenses e
       left join mbos_approvals ap
              on ap.subject_id = e.id and ap.type = 'expense_claim'
-     where true ${onlyMine(scope, "e.user_id")}
+     where e.settlement_tour_id is null ${onlyMine(scope, "e.user_id")}
   `);
 
   const rows = (await db.execute<ExpenseRow>(sql`
@@ -3932,7 +3933,7 @@ export async function expenseClaims(): Promise<ExpenseClaims> {
       join users u on u.id = e.user_id
       left join mbos_approvals ap
              on ap.subject_id = e.id and ap.type = 'expense_claim'
-     where true ${onlyMine(scope, "e.user_id")}
+     where e.settlement_tour_id is null ${onlyMine(scope, "e.user_id")}
      order by
        case when ap.state = 'pending' then 0 else 1 end,
        e.expense_date desc

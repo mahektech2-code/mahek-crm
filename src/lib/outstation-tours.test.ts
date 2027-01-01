@@ -5,7 +5,7 @@
  *
  * A tour asked for from the handset with its nights, approved on the Sales
  * Dashboard for a different advance, read back on the bootstrap and the delta;
- * "back home, tour over" from the handset; a run of away days proposed as one
+ * HR ending it early; a run of away days proposed as one
  * tour from the office; and a tour day's punch-out stored on the attendance
  * row. Real payloads through `ingestSyncBatch`, real `decideApproval` and
  * `proposeTour`, real `buildBootstrap`/`buildPull` — every link is a place the
@@ -22,8 +22,9 @@ import { db } from "@/db";
 import { appAccess, appSettings, expensePolicyAssignments, expensePolicySets, mbosAttendanceDays, mbosDevices, mbosTours, notifications, users } from "@/db/schema";
 import { invalidateConfig, seedConfig } from "@/lib/config/store";
 import { setTestUser } from "@/lib/auth";
-import { decideApproval, proposeTour, setTourTripTimes } from "@/lib/actions/sales";
+import { decideApproval, proposeTour } from "@/lib/actions/sales";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
+import { setTourTimes } from "@/lib/services/tour-claim-service";
 import { buildBootstrap, buildPull, type MbosPrincipal } from "@/lib/services/mbos-service";
 import { approvedTourDays, isOnApprovedTour } from "@/lib/services/tour-service";
 import { teamJourneySummary, tourReview } from "@/lib/services/journey-service";
@@ -204,7 +205,7 @@ test("a tour asked for with its nights, approved for less, carries the nights an
   );
 });
 
-test("back home, tour over: his own tour ends early, idempotently, and his manager is told", async () => {
+test("the phone cannot end a tour: HR ends it, and the end reaches the phone", async () => {
   const tourId = id("mbos_tour");
   const approvalId = id("mbos_approval");
   await askForTour(tourId, approvalId);
@@ -215,16 +216,18 @@ test("back home, tour over: his own tour ends early, idempotently, and his manag
     ingestSyncBatch(principal, [item({ entityType: "tour", entityId: tourId, op: "update", payload: { endedOn: "2026-12-17" } })]);
   const [first] = await end();
   assert.equal(first.status, "accepted", JSON.stringify(first));
-  const [again] = await end();
-  assert.equal(again.status, "accepted", "the same answer twice must be accepted, not refused");
+  const [untouched] = await db.select().from(mbosTours).where(eq(mbosTours.id, tourId));
+  assert.equal(untouched.endedOn, null, "a handset ended a tour");
 
-  const [stored] = await db.select().from(mbosTours).where(eq(mbosTours.id, tourId));
-  assert.equal(stored.endedOn, "2026-12-17");
+  const set = await setTourTimes(manager.id, {
+    tourId,
+    startedAt: new Date("2026-12-16T07:00:00+05:30"),
+    endedAt: new Date("2026-12-17T20:00:00+05:30"),
+    reason: "He came home early",
+  });
+  assert.ok(set.ok, JSON.stringify(set));
   assert.equal(await isOnApprovedTour(salesman.id, "2026-12-17"), true);
   assert.equal(await isOnApprovedTour(salesman.id, "2026-12-18"), false, "the tour still covered a day after he came home");
-
-  const told = await db.select().from(notifications).where(eq(notifications.userId, manager.id));
-  assert.equal(told.filter((n) => n.title === "Back home from a tour").length, 1, "told twice, or not at all");
 
   /* The delta carries the end to a phone already signed in. */
   const delta = await buildPull(principal, boot.cursor);
@@ -232,13 +235,11 @@ test("back home, tour over: his own tour ends early, idempotently, and his manag
   assert.ok(row, "ending the tour did not put it on the delta");
   assert.equal(row.endedOn, "2026-12-17");
 
-  /* Somebody else's tour is not his to end. */
+  /* Somebody else's tour is not his to touch at all. */
   const [refused] = await ingestSyncBatch(principalFor(other), [
     item({ entityType: "tour", entityId: tourId, op: "update", payload: { endedOn: "2026-12-16" } }),
   ]);
   assert.equal(refused.status, "rejected", JSON.stringify(refused));
-  const [still] = await db.select().from(mbosTours).where(eq(mbosTours.id, tourId));
-  assert.equal(still.endedOn, "2026-12-17");
 });
 
 test("a run proposed as a tour from the office is approved as it is made and reaches his phone", async () => {
@@ -354,12 +355,13 @@ test("meals are paid from the start and end of the tour, not from punches", asyn
   const decided = await decideApproval({ approvalId, decision: "approved", approvedAmountPaise: 0, note: "ok" });
   assert.ok(decided.ok, JSON.stringify(decided));
 
-  const send = async (payload: Record<string, unknown>) => {
-    const [r] = await ingestSyncBatch(principal, [item({ entityType: "tour", entityId: tourId, op: "update", payload })]);
-    assert.equal(r.status, "accepted", JSON.stringify(r));
-  };
-  await send({ startedAt: at(d1, "19:30") });
-  await send({ endedAt: at(d3, "05:00"), endedOn: d3 });
+  const timed = await setTourTimes(manager.id, {
+    tourId,
+    startedAt: new Date(at(d1, "19:30")),
+    endedAt: new Date(at(d3, "05:00")),
+    reason: "Recorded by HR",
+  });
+  assert.ok(timed.ok, JSON.stringify(timed));
 
   const food = await db.execute<{ day: string; paise: number }>(sql`
     select expense_date::text as day, sum(amount_paise)::int as paise
@@ -370,15 +372,17 @@ test("meals are paid from the start and end of the tour, not from punches", asyn
   `);
   assert.deepEqual([...food].map((r) => [r.day, r.paise]), [[d1, 25_000], [d2, 55_000]]);
 
-  /* A time a manager wrote is not undone by a phone catching up late. */
-  await db.update(mbosTours).set({ timesSetById: manager.id }).where(eq(mbosTours.id, tourId));
-  await send({ endedAt: at(d3, "22:00"), endedOn: d3 });
+  /* And a phone catching up cannot move what HR wrote. */
+  const [late] = await ingestSyncBatch(principal, [
+    item({ entityType: "tour", entityId: tourId, op: "update", payload: { endedAt: new Date(at(d3, "22:00")).getTime() } }),
+  ]);
+  assert.equal(late.status, "accepted", JSON.stringify(late));
   const [row] = await db.select().from(mbosTours).where(eq(mbosTours.id, tourId));
-  assert.equal(row.endedAt?.getTime(), at(d3, "05:00"));
+  assert.equal(row.endedAt?.getTime(), new Date(at(d3, "05:00")).getTime());
 });
 
 /* He asked from one day and left the next: the tour starts when he did. */
-test("the tour's start date follows the departure the office records", async () => {
+test("the tour's start date follows the departure HR records", async () => {
   const tourId = id("mbos_tour");
   const approvalId = id("mbos_approval");
   await askForTour(tourId, approvalId);
@@ -390,9 +394,13 @@ test("the tour's start date follows the departure the office records", async () 
   const past = (n: number) => calendarDate(new Date(Date.now() - n * 86_400_000));
   const [first, second] = [past(3), past(2)];
   await db.update(mbosTours).set({ startDate: first, endDate: past(1) }).where(eq(mbosTours.id, tourId));
-  setTestUser(manager);
   const set = async (startedAt: string) => {
-    const r = await setTourTripTimes({ tourId, startedAt, endedAt: "" });
+    const r = await setTourTimes(manager.id, {
+      tourId,
+      startedAt: new Date(`${startedAt}:00+05:30`),
+      endedAt: null,
+      reason: "Recorded by HR",
+    });
     assert.ok(r.ok, JSON.stringify(r));
     return read();
   };
@@ -401,7 +409,4 @@ test("the tour's start date follows the departure the office records", async () 
   assert.deepEqual([row.startDate, row.askedStartDate], [second, first]);
   row = await set(`${first}T18:00`);
   assert.deepEqual([row.startDate, row.askedStartDate], [first, null], "a wrong entry can be put right");
-  await set(`${second}T07:00`);
-  row = await set("");
-  assert.deepEqual([row.startDate, row.askedStartDate], [first, null], "clearing puts the asked date back");
 });

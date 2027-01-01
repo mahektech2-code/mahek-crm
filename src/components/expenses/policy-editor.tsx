@@ -110,7 +110,7 @@ export type EditorRevision = {
 type Row = { k: string; d: RuleDraft };
 type TabKey = "rules" | "preview" | "try" | "people" | "history";
 
-const BILL_CATEGORIES = EXPENSE_KIND_OPTIONS.filter((o) => o.value !== "lodging");
+const BILL_CATEGORIES = EXPENSE_KIND_OPTIONS.filter((o) => o.value !== "lodging" && o.value !== "fresh_up");
 const CLASS_LABEL: Record<string, string> = { metro: "Metro", tier1: "Tier 1", tier2: "Tier 2", other: "Other cities" };
 const classLabel = (c: string) => CLASS_LABEL[c] ?? c;
 
@@ -164,6 +164,7 @@ export function PolicyEditor({
   const [description, setDescription] = React.useState(set.description ?? "");
   const [guidelines, setGuidelines] = React.useState<string[]>(set.guidelines);
   const [note, setNote] = React.useState("");
+  const [effectiveFrom, setEffectiveFrom] = React.useState("");
   const [tab, setTab] = React.useState<TabKey>("rules");
   const [saving, setSaving] = React.useState(false);
   const [confirmReset, setConfirmReset] = React.useState(false);
@@ -216,6 +217,7 @@ export function PolicyEditor({
     setDescription(set.description ?? "");
     setGuidelines(set.guidelines);
     setNote("");
+    setEffectiveFrom("");
   }
 
   async function save() {
@@ -238,6 +240,7 @@ export function PolicyEditor({
           guidelines: cleanGuidelines,
           expectedRevision: set.revision,
           note: note.trim() || null,
+          effectiveFrom: effectiveFrom || null,
         }),
       );
       if (r.ok) router.refresh();
@@ -320,6 +323,16 @@ export function PolicyEditor({
               value={note}
               maxLength={300}
               onChange={(e) => setNote(e.target.value)}
+            />
+          </span>
+          <span className="block w-[170px]">
+            <Input
+              type="date"
+              className="h-8 bg-surface"
+              aria-label="Applies to outstation tour days from"
+              title="Applies to outstation tour days from this date. Blank means every day worked out from now."
+              value={effectiveFrom}
+              onChange={(e) => setEffectiveFrom(e.target.value)}
             />
           </span>
           <Button size="sm" onClick={discard}>

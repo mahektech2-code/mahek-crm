@@ -222,6 +222,8 @@ const saveSchema = z.object({
   defaultsVersion: z.number().int().optional(),
   expectedRevision: z.number().int(),
   note: z.string().trim().max(300).nullable().optional(),
+  /** Outstation tour days before this date keep the rules they had. */
+  effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 });
 
 export async function savePolicySet(input: z.input<typeof saveSchema>): Promise<Result<{ revision: number }>> {
@@ -283,6 +285,7 @@ export async function savePolicySet(input: z.input<typeof saveSchema>): Promise<
         rules,
         guidelines,
         note: note || null,
+        effectiveFrom: parsed.data.effectiveFrom || null,
         createdById: user.id,
       });
     });

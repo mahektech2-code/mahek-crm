@@ -80,20 +80,6 @@ export const FIELD_EVENTS = [
     slots: [{ key: "manager", label: "The salesman's manager (reports-to, else org chart, else platform admins)" }],
   },
   {
-    key: "field.tour.started",
-    area: "field",
-    label: "Tour started",
-    description: "A salesman pressed Start tour.",
-    slots: [{ key: "manager", label: "The salesman's manager (reports-to, else org chart, else platform admins)" }],
-  },
-  {
-    key: "field.tour.ended",
-    area: "field",
-    label: "Back home from a tour",
-    description: "A salesman's tour ended, on or before its planned date.",
-    slots: [{ key: "manager", label: "The salesman's manager (reports-to, else org chart, else platform admins)" }],
-  },
-  {
     key: "field.territory.change_requested",
     area: "field",
     label: "Different cities asked for",

@@ -158,6 +158,30 @@ export async function readPolicySet(id: string): Promise<PolicySetRow | null> {
   return row ? shape(row) : null;
 }
 
+/**
+ * A set with the rules that were in force on a date.
+ *
+ * A revision may be saved "effective from" a later day. Where one is still
+ * ahead of `day`, the newest revision that had taken effect by then answers;
+ * otherwise the set's own rules do.
+ */
+export async function setRulesOn(id: string, day: string): Promise<PolicySetRow | null> {
+  const set = await readPolicySet(id);
+  if (!set) return null;
+  const [old] = await db.execute<{ revision: number; rules: unknown }>(sql`
+    select r.revision, r.rules
+      from expense_policy_set_revisions r
+     where r.set_id = ${id}
+       and (r.effective_from is null or r.effective_from <= ${day}::date)
+       and exists (select 1 from expense_policy_set_revisions l
+                    where l.set_id = r.set_id and l.effective_from > ${day}::date)
+     order by r.revision desc
+     limit 1
+  `);
+  if (!old) return set;
+  return { ...set, revision: old.revision, rules: readStoredRules(old.rules).rules };
+}
+
 /** A set as the engine takes it. Named policies have no dates: they apply to every day. */
 export function policyOfSet(
   set: Pick<PolicySetRow, "id" | "revision" | "rules">,

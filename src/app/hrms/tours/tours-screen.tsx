@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Badge,
@@ -134,6 +135,9 @@ export function ToursScreen({ data }: { data: SchedulerData }) {
                       {t.note ? <div className="mt-1 text-muted">{t.note}</div> : null}
                     </td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      <Link href={`/hrms/tours/${t.id}`} className="mr-2 font-semibold text-brand">
+                        Times & expenses
+                      </Link>
                       {open && !t.past ? (
                         <Button size="sm" onClick={() => setForm({ mode: "edit", tour: t })}>
                           Edit

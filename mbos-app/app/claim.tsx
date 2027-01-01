@@ -382,7 +382,7 @@ export default function ClaimScreen() {
         <T2 style={[{ fontSize: 13, lineHeight: 18, color: bad === 'chip' ? C.danger : C.ink, marginHorizontal: 4, marginBottom: 8 }, weight(700)]}>
           What was it for?
         </T2>
-        {[CLAIM_CHIPS.slice(0, 3), CLAIM_CHIPS.slice(3)].map((row, ri) => (
+        {[CLAIM_CHIPS.slice(0, 3), CLAIM_CHIPS.slice(3, 6), CLAIM_CHIPS.slice(6)].map((row, ri) => (
           <View key={ri} style={{ flexDirection: 'row', gap: 8, marginTop: ri ? 8 : 0 }}>
             {row.map((c) => {
               const on = c.key === chip;
@@ -549,6 +549,7 @@ function ChipIcon({ k, color }: { k: ChipKey; color: string }) {
           <Path d="M6 17l4-8h5l3 8M10 9H8" />
         </>
       ) : null}
+      {k === 'freshup' ? <Path d="M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3ZM6 12V6a2 2 0 0 1 4 0M8 19l-1 2M16 19l1 2" /> : null}
       {k === 'other' ? (
         <>
           <Circle cx={5} cy={12} r={1.5} />

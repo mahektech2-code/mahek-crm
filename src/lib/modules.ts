@@ -640,6 +640,7 @@ export const APP_MODULES: AppModule[] = [
   },
   accounts("ledger", "Customer account", "Money"),
   accounts("on-account", "On account", "Money"),
+  accounts("tour-payments", "Tour payments", "Money", "Paying salesmen's tour advances and settlements, and what each one still holds."),
   accounts(
     "bank-statements",
     "Bank accounts & uploads",

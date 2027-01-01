@@ -140,13 +140,9 @@ Punch-in and punch-out are duty hours. They never start or end a tour.
 from them, on every date of the trip, punched or not (`engines/tour-days.ts`).
 Trips stop at the approved last date. Meal times stay policy rules.
 
-Three things write them: the handset's Start/End tour (`data/trip.ts`), the
-phone ending a tour itself once it has seen him beyond `mbos.tours.awayKm` and
-then back inside the home circle (`engines/trip-home.ts`, he can correct the
-time), and a manager on Journeys & visits. A manager's times are marked
-(`times_set_by_id`) and a handset never overwrites them. A tour started on the
-phone with no request pays nothing until it is approved.
+HR alone writes them, on the tour's page in HRMS. The Salesman App and the
+Sales Dashboard only show them; an old build's Start or End is accepted and
+changes nothing. A tour asked for from the phone pays nothing until approved.
 
-Not built: a native geofence (the arrival is only seen from readings the app
-already takes), holding meals until a manager confirms an app-ended time, hotel
+Not built: hotel
 check-in time, and one-hotel-claim-per-night.

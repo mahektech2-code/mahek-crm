@@ -19,6 +19,7 @@ import {
   duplicatesForDay,
   ensureDay,
 } from "./expense-service";
+import { ruledTourFor } from "./tour-rules-service";
 import { tripClockFor } from "./tour-trip-service";
 import { resolveSubject, classOfCity, ensurePolicyRow } from "./expense-policy-service";
 import { placeNameSql } from "./place-filter-service";
@@ -295,7 +296,7 @@ async function awayOnDay(
   d: { destinationCity: string | null; overnight: boolean; departedFromHometown: boolean },
 ): Promise<boolean> {
   /* A recorded tour is away from home whatever the shops say. */
-  if (await tripClockFor(userId, day)) return true;
+  if ((await tripClockFor(userId, day)) || (await ruledTourFor(userId, day))) return true;
   const homes = await db.execute<{ city: string }>(
     sql`select city from expense_hometowns where user_id = ${userId}`,
   );
@@ -358,7 +359,10 @@ export async function refreshDayMoney(userId: string, day: string): Promise<void
   for (const leg of legIds) await rescoreLeg(leg.id);
 
   const answer = await priceDay(userId, day);
-  if (!answer?.computation || !answer.policy) return;
+  if (!answer?.computation || !answer.policy) {
+    await tagTourMoney(userId, day, existing.id);
+    return;
+  }
 
   await ensurePolicyRow(answer.policy.id);
   await db
@@ -367,6 +371,7 @@ export async function refreshDayMoney(userId: string, day: string): Promise<void
     .where(eq(mbosExpenseDays.id, existing.id));
 
   await writeLineFigures(answer);
+  await tagTourMoney(userId, day, existing.id);
 
   /* The flags, against the day as it now stands. Only the unresolved are
      replaced, so an answer a manager already gave survives the refresh. */
@@ -409,6 +414,21 @@ export async function refreshDayMoney(userId: string, day: string): Promise<void
     ...dropSmallDistanceGaps([...c.exceptions, ...anomalies], minGap),
     ...duplicates,
   ]);
+}
+
+/**
+ * Whose money this day's lines are: a tour's, or the month's. Every line of a
+ * tour-rules date is the tour's — it is settled by Accounts and left out of the
+ * month's payout — and one moved off a tour goes back.
+ */
+async function tagTourMoney(userId: string, day: string, dayId: string): Promise<void> {
+  const tourId = (await ruledTourFor(userId, day))?.tourId ?? null;
+  await db.execute(sql`
+    update mbos_expenses
+       set settlement_tour_id = ${tourId}, updated_at = now()
+     where expense_day_id = ${dayId}
+       and settlement_tour_id is distinct from ${tourId}
+  `);
 }
 
 /**

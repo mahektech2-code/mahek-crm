@@ -561,6 +561,7 @@ function HrBlock({ hr }: { hr: MyHr | null }) {
       bg: C.primaryTint,
       ...(hr?.advanceOpen ? { tag: { text: advanceTag(hr.advanceOpen.status), tone: 'warn' as const } } : { sub: 'Ask · no interest' }),
     },
+    { label: 'Tour money', route: 'tour-money', glyph: G.rupee, ink: C.primary, bg: C.primaryTint, sub: 'Advance · nights' },
     {
       label: 'Expenses',
       route: 'claim',

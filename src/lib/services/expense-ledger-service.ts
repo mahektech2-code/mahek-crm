@@ -88,6 +88,7 @@ async function readLines(ex: Executor, where: SQL) {
       from mbos_expenses e
       join users u on u.id = e.user_id
      where e.superseded_by_id is null
+       and e.settlement_tour_id is null
        ${where}
   `);
 }
