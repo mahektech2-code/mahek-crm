@@ -93,9 +93,11 @@ async function foundInTally(rows: BillRequestRow[], company: string, typesRaw: s
   const taken = new Set<string>();
   if (keys.length) {
     const used = (await db.execute(sql`
-      select distinct upper(regexp_replace(tally_bill_no, '[[:space:]]', '', 'g')) as k from erp_orders
-       where tally_bill_no is not null and status <> 'Cancel'
-         and upper(regexp_replace(tally_bill_no, '[[:space:]]', '', 'g')) in ${keys}
+      select distinct upper(regexp_replace(o.tally_bill_no, '[[:space:]]', '', 'g')) as k from erp_orders o
+       where o.tally_bill_no is not null and o.status <> 'Cancel'
+         /* Billed orders only, as invoiceHolders reads it: a number Undo billing left behind is free. */
+         and (o.entry_status = 'Done' or exists (select 1 from erp_order_details d where d.order_id = o.id))
+         and upper(regexp_replace(o.tally_bill_no, '[[:space:]]', '', 'g')) in ${keys}
     `)) as unknown as { k: string }[];
     for (const u of used) taken.add(u.k);
     /* Nor is one an administrator cancelled or moved away from: Tally may still hold it until somebody updates it. */
