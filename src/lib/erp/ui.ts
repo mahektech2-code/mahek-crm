@@ -163,6 +163,10 @@ export type FieldSpec = {
   tile?: boolean;
   /** A number typed into a large, centred box (hours and minutes). */
   big?: boolean;
+  /** A multi drawn as round filled toggles in a tinted box — a choice of weekdays. */
+  pills?: boolean;
+  /** Stays on its section's page without counting towards how full the page is. */
+  rides?: boolean;
   /** A short field that shares a row with the inline fields beside it. */
   inline?: boolean;
   /** Required only while this holds — "weight with drum" is needed for a kg item, not a litre one. */

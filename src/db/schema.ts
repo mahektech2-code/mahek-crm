@@ -6053,6 +6053,8 @@ export const employees = pgTable(
     /** Days a month, credited on the 1st by HRMS. Decimal: 1.5 is ordinary. */
     monthlyPaidLeave: numeric("monthly_paid_leave", { precision: 5, scale: 2, mode: "number" }),
     yearlyMaximumLeave: integer("yearly_maximum_leave"),
+    /* Each weekly off with the date it applies from (`hrms/engines/weekly-off`). Null: not set. */
+    weeklyOffs: jsonb("weekly_offs").$type<{ from: string; days: string[] }[]>(),
 
     pfEsicApplicable: boolean("pf_esic_applicable"),
     /* A record signed up in HRMS is not paid until HR has verified it (HRMS PRD §3, AC1). False on every row that existed before this, so no one already paid is held. */

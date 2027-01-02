@@ -3340,6 +3340,13 @@
       "when": 1798876178328,
       "tag": "0484_order_freight_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 478,
+      "version": "7",
+      "when": 1798876238328,
+      "tag": "0485_weekly_off",
+      "breakpoints": true
     }
   ]
 }

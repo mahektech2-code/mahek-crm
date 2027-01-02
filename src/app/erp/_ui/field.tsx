@@ -75,7 +75,7 @@ export function Field({
     f.t === "multi" || f.t === "pick" || f.t === "photo" || f.t === "video" || f.t === "suggest" || f.t === "pin" || (f.t === "num" && !f.readOnly && (f.ub ?? qtyUnitBase(f, {})) !== undefined);
   const Wrap = grouped ? "div" : "label";
   return (
-    <Wrap className={cx("block min-w-0", f.wide && "col-span-full")} {...(grouped ? { role: "group", "aria-label": f.l } : {})}>
+    <Wrap className={cx("block min-w-0", f.wide && "col-span-full", f.pills && "rounded-control bg-brand-soft p-3")} {...(grouped ? { role: "group", "aria-label": f.l } : {})}>
       <span className={cx("mb-1 flex items-center gap-1.5", fieldLabelClass)}>
         <span>
           {parts.label}
@@ -304,6 +304,28 @@ function Control({
       const next = chosen.includes(o) ? chosen.filter((x) => x !== o) : [...chosen, o];
       onChange(next.join("|"));
     };
+    if (f.pills)
+      return (
+        <span className="flex flex-wrap gap-2 py-0.5">
+          {opts.map((o) => {
+            const on = chosen.includes(o);
+            return (
+              <button
+                type="button"
+                key={o}
+                aria-pressed={on}
+                onClick={() => toggle(o)}
+                className={cx(
+                  "h-9 min-w-14 cursor-pointer rounded-full border px-3 text-meta",
+                  on ? "border-brand bg-brand font-bold text-white" : "border-line bg-surface text-body hover:bg-canvas",
+                )}
+              >
+                {f.optLabels?.[o] ?? o}
+              </button>
+            );
+          })}
+        </span>
+      );
     return (
       <span className={cx("flex min-h-8.5 flex-wrap gap-1.5 rounded-control border bg-surface p-1.5", error ? "border-danger" : "border-line")}>
         {opts.length === 0 ? <span className="p-1 text-meta text-muted">Nothing available</span> : null}

@@ -1,4 +1,6 @@
 import "server-only";
+import { weeklyOffMap } from "@/lib/hrms/services/attendance";
+import { hoursCover, worksOn } from "@/lib/hrms/engines/weekly-off";
 import { graceSpan } from "../grace";
 import { and, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { db } from "@/db";
@@ -332,6 +334,7 @@ export async function registerMonth(people: Person[], month: string, today: stri
       : [],
     getConfig(),
   ]);
+  const weeklyOffs = await weeklyOffMap();
   const hol = allHol.filter((h) => h.date >= from && h.date <= to);
   const corrected = new Set(corr.map((c) => `${c.employeeId}|${c.date}`));
   const decided = new Set(decisions.map((d) => `${d.employeeId}|${d.date}`));
@@ -363,7 +366,7 @@ export async function registerMonth(people: Person[], month: string, today: stri
           : null,
         holiday: h ? { name: h.name, weekly: h.category === "Weekly" } : null,
         leave: myLeave.get(date) ?? null,
-        workingDay: !hasTimings || timings.has(`${p.id}|${weekdayOf(date)}`),
+        workingDay: worksOn(weeklyOffs.get(p.id), date, hasTimings, hoursCover(timings, p.id, date)),
         employed: (!p.dateOfJoining || date >= p.dateOfJoining) && (!p.dateOfLeaving || date <= p.dateOfLeaving),
         corrected: corrected.has(`${p.id}|${date}`),
       });

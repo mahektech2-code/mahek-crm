@@ -2,13 +2,14 @@ import "server-only";
 import { withLeaveReturned } from "../engines/leave-day";
 import { returnedDays } from "./leave-day";
 import { timingMap } from "./people";
-import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { hrmsAttendance, hrmsHolidays, hrmsLeaveRequests, hrmsStaffTimings, mbosAttendanceDays, type HrmsAttendance } from "@/db/schema";
+import { employees, hrmsAttendance, hrmsHolidays, hrmsLeaveRequests, hrmsStaffTimings, mbosAttendanceDays, type HrmsAttendance } from "@/db/schema";
 import { getConfig } from "@/lib/config/store";
 import { dayFigures, minutesBetween, type AttendanceCfg, type DayFigures } from "../engines/attendance";
 import { holidayApplies, holidaysInside, type HolidayRef } from "../engines/leave";
-import { datesBetween, monthOf, nowHM, tmin, weekdayOf } from "../time";
+import { weeklyOffDates, weeklyOffOn, type WeeklyOffPeriod } from "../engines/weekly-off";
+import { addDaysISO, datesBetween, monthOf, nowHM, tmin, weekdayOf } from "../time";
 import { today } from "../server";
 import { graceKey, liveGrace } from "./attendance-grace";
 
@@ -248,12 +249,55 @@ export async function fieldDayOn(employeeId: string, date: string): Promise<Hrms
   return (await fieldDays({ employeeIds: [employeeId], from: date, to: date }))[0] ?? null;
 }
 
-export async function holidays(from?: string, to?: string): Promise<(HolidayRef & { id: string; name: string; category: string })[]> {
+/** Each person's weekly off, for those who have one set. */
+export async function weeklyOffMap(): Promise<Map<string, WeeklyOffPeriod[]>> {
+  const rows = await db.select({ id: employees.id, offs: employees.weeklyOffs }).from(employees).where(isNotNull(employees.weeklyOffs));
+  return new Map(rows.map((r) => [r.id, r.offs ?? []]));
+}
+
+export type HolidayRow = HolidayRef & { id: string; name: string; category: string; weeklyOff?: boolean };
+
+/**
+ * The calendar as everything that counts a day reads it: HRMS's holiday rows,
+ * plus each person's own weekly off as a "Weekly" row of their own. Somebody
+ * with a weekly off set is not reached by the calendar's general "Weekly"
+ * rows, or a Thursday-off person would have Sunday as well.
+ */
+export async function holidays(from?: string, to?: string): Promise<HolidayRow[]> {
   const conds = [];
   if (from) conds.push(gte(hrmsHolidays.date, from));
   if (to) conds.push(lte(hrmsHolidays.date, to));
-  const rows = await db.select().from(hrmsHolidays).where(conds.length ? and(...conds) : undefined);
-  return rows.map((h) => ({ id: h.id, date: h.date, name: h.name, category: h.category, tagged: h.tagged, taggedEmployeeIds: h.taggedEmployeeIds }));
+  const [rows, people] = await Promise.all([
+    db.select().from(hrmsHolidays).where(conds.length ? and(...conds) : undefined),
+    db
+      .select({ id: employees.id, office: employees.officeName, offs: employees.weeklyOffs, joined: employees.dateOfJoining, left: employees.dateOfLeaving })
+      .from(employees)
+      .where(isNotNull(employees.weeklyOffs)),
+  ]);
+  const out: HolidayRow[] = rows.map((h) => ({
+    id: h.id,
+    date: h.date,
+    name: h.name,
+    category: h.category,
+    tagged: h.tagged,
+    taggedEmployeeIds: h.taggedEmployeeIds,
+    exceptIds: h.category === "Weekly" ? people.filter((p) => weeklyOffOn(p.offs, h.date)).map((p) => p.id) : undefined,
+  }));
+  const named = rows.filter((h) => h.category !== "Weekly");
+  /* An open-ended ask reaches a year or so ahead, as far as leave is planned. */
+  const horizon = to ?? addDaysISO(today(), 400);
+  for (const p of people) {
+    const first = (p.offs ?? []).map((o) => o.from).sort()[0];
+    if (!first) continue;
+    const lo = [first, from ?? "", p.joined ?? ""].sort().at(-1)!;
+    const hi = p.left && p.left < horizon ? p.left : horizon;
+    for (const date of weeklyOffDates(p.offs, lo, hi)) {
+      /* A festival on the weekly off is one paid day, not two. */
+      if (named.some((h) => h.date === date && holidayApplies(h, p.id, p.office))) continue;
+      out.push({ id: `weeklyoff:${p.id}:${date}`, date, name: "Weekly off", category: "Weekly", tagged: "", taggedEmployeeIds: [p.id], weeklyOff: true });
+    }
+  }
+  return out;
 }
 
 /** The holiday dates in a month that apply to one employee. */
