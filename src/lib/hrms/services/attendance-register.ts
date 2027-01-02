@@ -16,6 +16,8 @@ import {
 import { getConfig } from "@/lib/config/store";
 import { approvedLeave, attendanceRows, holidays, isFieldDay, monthCounts, type DayRow, type LeaveRef } from "./attendance";
 import { timingMap, type Person } from "./people";
+import { leaveChangeWords, leaveDayChanges } from "./leave-day";
+import { LEAVE_DAY_WORDS, type LeaveDayChoice } from "../engines/leave-day";
 import { addDaysISO, daysIn, datesOfMonth, fdShort, hm, monthName, monthOf, weekdayOf } from "../time";
 import { HELP, LEAVE_WAITING } from "../values";
 import { hrmsId, type Tx } from "../server";
@@ -37,12 +39,12 @@ import { holidayApplies } from "../engines/leave";
  * day said before), and the register marks the cell.
  * ------------------------------------------------------------------------- */
 
-export type CellKind = "present" | "late" | "half" | "leave" | "absent" | "missed" | "off" | "holiday" | "extra" | "today" | "future" | "none";
+export type CellKind = "present" | "late" | "half" | "leave" | "absent" | "missed" | "off" | "holiday" | "extra" | "leaveWorked" | "today" | "future" | "none";
 
 export type RegisterCell = {
   date: string;
   kind: CellKind;
-  /** The cell's few letters: "L", "½", "CL", "A", "?", "OT", "H". */
+  /** The cell's few letters: "L", "½", "CL", "A", "?", "LW", "EW", "H". */
   t: string;
   /** What the cell means, in words — the tooltip and the export. */
   title: string;
@@ -66,7 +68,7 @@ export type CellInput = {
     field: boolean;
   } | null;
   holiday: { name: string; weekly: boolean } | null;
-  leave: { code: string; title: string } | null;
+  leave: { code: string; title: string; half?: boolean } | null;
   workingDay: boolean;
   employed: boolean;
   corrected: boolean;
@@ -74,8 +76,10 @@ export type CellInput = {
 
 /**
  * What one person's one day counts as, PURE. A day off — a weekly holiday, a
- * holiday, leave or a weekday their hours do not cover — is never Absent;
- * worked anyway it is extra work ("OT"), exactly as `dayVerdict` rules. An
+ * holiday, leave or a weekday their hours do not cover — is never Absent.
+ * Worked anyway, a day of approved full-day leave is "Worked on leave" (LW,
+ * HR's to decide) and any other day off is "Extra work" (EW). Half-day leave
+ * is not a day off: working the other half is an ordinary day. An
  * office day with an in-punch and no out-punch, before today, is a missed
  * punch: it holds up the month until somebody settles it.
  */
@@ -85,12 +89,13 @@ export function registerCell(x: CellInput): RegisterCell {
   const r = x.row;
   if (r) {
     const span = `${r.checkIn}–${r.checkOut ?? "…"}`;
-    const off = !!(x.holiday || x.leave || !x.workingDay);
+    const onLeave = !!x.leave && !x.leave.half;
     const grace = r.graceMin ? ` · +${graceSpan(r.graceMin)} grace` : "";
     if (!r.checkOut && x.date < x.today && !r.field) return { ...base, kind: "missed", t: "?", title: `Missed punch · in ${r.checkIn}, no out-punch` };
     if (!r.checkOut && x.date >= x.today) return { ...base, kind: "today", t: "•", title: `Working · in ${r.checkIn}` };
-    if (off || r.workDay === "Extra" || r.offDay)
-      return { ...base, kind: "extra", t: "OT", title: `Worked a day off${x.holiday ? ` (${x.holiday.name})` : x.leave ? " (on leave)" : ""} · ${span}` };
+    if (onLeave && !x.holiday && x.workingDay) return { ...base, kind: "leaveWorked", t: "LW", title: `Worked on approved leave · ${span}` };
+    if (x.holiday || onLeave || !x.workingDay || r.workDay === "Extra" || r.offDay)
+      return { ...base, kind: "extra", t: "EW", title: `Extra work${x.holiday ? ` (${x.holiday.name})` : ""} · ${span}` };
     if (r.workDay === "Full Day") return r.late ? { ...base, kind: "late", t: "L", title: `Late beyond the grace · ${span}${grace}` } : { ...base, kind: "present", t: "", title: `Present · ${span}${grace}` };
     if (r.workDay === "Half Day") return { ...base, kind: "half", t: "½", title: `Half day · ${span} · worked ${hm(r.workedMin)}${grace}` };
     return { ...base, kind: "absent", t: "A", title: `Absent on the hours · ${span} · worked ${hm(r.workedMin)}${grace}` };
@@ -106,8 +111,8 @@ export function registerCell(x: CellInput): RegisterCell {
 /** The leave kinds the field app asks for, as the register's letters. */
 const FIELD_CODE: Record<string, string> = { casual: "CL", sick: "SL", earned: "EL", "loss of pay": "LOP" };
 
-function leaveCell(l: LeaveRef): { code: string; title: string } {
-  if (l.type === "Half Day") return { code: "½L", title: "Half-day leave" };
+function leaveCell(l: LeaveRef): { code: string; title: string; half?: boolean } {
+  if (l.type === "Half Day") return { code: "½L", title: "Half-day leave", half: true };
   if (l.source === "field") {
     const code = FIELD_CODE[l.fieldType ?? ""] ?? "LV";
     return { code, title: `${l.fieldType ? `${l.fieldType[0].toUpperCase()}${l.fieldType.slice(1)} leave` : "Leave"} · asked on the field app` };
@@ -217,12 +222,23 @@ export async function cycleRuns(month: string): Promise<{ cycle: string; label: 
 export type OffDayChoice = "comp_off" | "extra_pay" | "none";
 export const OFF_DAY_WORDS: Record<OffDayChoice, string> = { comp_off: "Comp-off", extra_pay: "Extra-day pay", none: "No compensation" };
 
+/** Every decision about a day worked while off: `off_day` and `leave_day`. */
 export async function offDayDecisions(employeeIds: string[] | null, from: string, to: string) {
   if (employeeIds && !employeeIds.length) return [];
   return db
     .select()
     .from(hrmsAttendanceDecisions)
-    .where(and(eq(hrmsAttendanceDecisions.kind, "off_day"), gte(hrmsAttendanceDecisions.date, from), lte(hrmsAttendanceDecisions.date, to), employeeIds ? inArray(hrmsAttendanceDecisions.employeeId, employeeIds) : undefined));
+    .where(and(inArray(hrmsAttendanceDecisions.kind, ["off_day", "leave_day"]), gte(hrmsAttendanceDecisions.date, from), lte(hrmsAttendanceDecisions.date, to), employeeIds ? inArray(hrmsAttendanceDecisions.employeeId, employeeIds) : undefined));
+}
+
+/**
+ * How the month's decisions reach Paid days, for payroll and the register
+ * alike: a comp-off or "no compensation" day is not counted as work, and an
+ * extra-day-pay day is counted once so `computeSalary` can move it to pay.
+ */
+export function workSets(decided: { employeeId: string; date: string; choice: string }[]): { unpaidWork: Set<string>; extraPaid: Set<string> } {
+  const set = (...choices: string[]) => new Set(decided.filter((d) => choices.includes(d.choice)).map((d) => `${d.employeeId}|${d.date}`));
+  return { unpaidWork: set("comp_off", "none"), extraPaid: set("extra_pay") };
 }
 
 /**
@@ -242,7 +258,7 @@ export type RegisterRow = { id: string; name: string; code: string; office: stri
 
 export type RegisterException = {
   key: string;
-  kind: "missed" | "help" | "claim" | "offDay" | "late";
+  kind: "missed" | "help" | "claim" | "offDay" | "leaveDay" | "late";
   employeeId: string;
   name: string;
   date: string;
@@ -265,6 +281,22 @@ export type RegisterMonth = {
   rows: RegisterRow[];
   exceptions: RegisterException[];
   waitingLeave: number;
+  leaveDays: LeaveWorked[];
+};
+
+/** A day somebody worked while on approved leave, and what HR did about it. */
+export type LeaveWorked = {
+  /** "employeeId|date". */
+  ref: string;
+  employeeId: string;
+  name: string;
+  date: string;
+  leaveRef: string;
+  choice: LeaveDayChoice | null;
+  choiceWords: string;
+  workedMin: number | null;
+  /** Every change HR made, oldest first, with its reason. */
+  history: { at: string; words: string }[];
 };
 
 const HELP_DAY_TYPES = [HELP.forgotCheckIn, HELP.lateCheckIn, HELP.forgotCheckOut];
@@ -312,18 +344,21 @@ export async function registerMonth(people: Person[], month: string, today: stri
 
   const out: RegisterRow[] = [];
   const exceptions: RegisterException[] = [];
+  const choiceOf = new Map(decisions.map((d) => [`${d.employeeId}|${d.date}`, d]));
+  const worked = workSets(decisions);
+  const leaveDays: LeaveWorked[] = [];
   for (const p of shown) {
     const hasTimings = [...timings.keys()].some((k) => k.startsWith(`${p.id}|`));
-    const myLeave = new Map<string, { code: string; title: string }>();
+    const myLeave = new Map<string, { code: string; title: string; half?: boolean; ref: string }>();
     for (const l of leave) {
       if (l.employeeId !== p.id || l.endDate < from || l.startDate > to) continue;
-      const cell = leaveCell(l);
-      for (let d = l.startDate < from ? from : l.startDate; d <= l.endDate && d <= to; d = addDaysISO(d, 1)) myLeave.set(d, cell);
+      const cell = { ...leaveCell(l), ref: l.id };
+      for (let d = l.startDate < from ? from : l.startDate; d <= l.endDate && d <= to; d = addDaysISO(d, 1)) if (!l.returned?.includes(d)) myLeave.set(d, cell);
     }
     const cells = dates.map((date) => {
       const r = dayOf.get(`${p.id}|${date}`);
       const h = hol.find((x) => x.date === date && holidayApplies(x, p.id, p.office));
-      return registerCell({
+      const cell = registerCell({
         date,
         today,
         row: r
@@ -335,6 +370,16 @@ export async function registerMonth(people: Person[], month: string, today: stri
         employed: (!p.dateOfJoining || date >= p.dateOfJoining) && (!p.dateOfLeaving || date <= p.dateOfLeaving),
         corrected: corrected.has(`${p.id}|${date}`),
       });
+      const d = choiceOf.get(`${p.id}|${date}`);
+      const returned = d?.kind === "leave_day" && (d.choice === "cancel_leave" || d.choice === "half_leave");
+      if (cell.kind === "leaveWorked" || (returned && r)) {
+        const leaveRef = (returned ? d!.leaveRef : myLeave.get(date)?.ref) ?? "";
+        const choice = (d?.choice ?? null) as LeaveDayChoice | null;
+        const choiceWords = choice ? (LEAVE_DAY_WORDS[choice] ?? choice) : "Waiting for HR";
+        leaveDays.push({ ref: `${p.id}|${date}`, employeeId: p.id, name: p.name, date, leaveRef, choice, choiceWords, workedMin: r?.fig.workedMin ?? null, history: [] });
+        return { ...cell, title: `${cell.title} · ${choiceWords}` };
+      }
+      return cell;
     });
     /* Paid days, payroll's own count: full days, half a half day, the
        holidays that apply, paid leave, less holidays inside the leave. In the
@@ -346,6 +391,7 @@ export async function registerMonth(people: Person[], month: string, today: stri
       days: rows.filter((r) => r.date <= cutoff),
       approved: leave.filter((l) => l.startDate <= cutoff),
       holidays: to <= today ? allHol : allHol.filter((h) => h.date <= cutoff),
+      ...worked,
     });
     const paid = Math.round((c.fullDays + c.halfDays / 2 + c.officialHolidays + c.paidLeave - c.holidaysInsideLeave) * 100) / 100;
     out.push({ id: p.id, name: p.name, code: p.code, office: p.office, cells, paid, late: c.lateCount });
@@ -368,6 +414,20 @@ export async function registerMonth(people: Person[], month: string, today: stri
           helpId: asked?.id ?? null,
         });
       }
+      if (cell.kind === "leaveWorked" && cell.date < today && !decided.has(`${p.id}|${cell.date}`))
+        exceptions.push({
+          key: `leave:${p.id}|${cell.date}`,
+          kind: "leaveDay",
+          employeeId: p.id,
+          name: p.name,
+          date: cell.date,
+          title: `worked on approved leave ${weekdayOf(cell.date)} ${fdShort(cell.date)}`,
+          line: "HR decides what happens to the leave",
+          quote: null,
+          blocking: true,
+          ref: `${p.id}|${cell.date}`,
+          helpId: null,
+        });
       if (cell.kind === "extra" && cell.date < today && !decided.has(`${p.id}|${cell.date}`))
         exceptions.push({
           key: `off:${p.id}|${cell.date}`,
@@ -433,7 +493,11 @@ export async function registerMonth(people: Person[], month: string, today: stri
       helpId: null,
     });
   exceptions.sort((a, b) => Number(b.blocking) - Number(a.blocking) || a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
-  return { month, from, to, dates, rows: out, exceptions, waitingLeave: waiting.length };
+  const changes = await leaveDayChanges([...new Set(leaveDays.map((x) => x.leaveRef).filter(Boolean))]);
+  for (const day of leaveDays)
+    day.history = changes.filter((c) => c.employeeId === day.employeeId && c.date === day.date).map((c) => ({ at: c.changedAt.toISOString(), words: leaveChangeWords(c) }));
+  leaveDays.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  return { month, from, to, dates, rows: out, exceptions, waitingLeave: waiting.length, leaveDays };
 }
 
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;

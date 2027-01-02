@@ -37,6 +37,8 @@ import { minutesBetween } from "../engines/attendance";
 import { addDaysISO, datesBetween, daysBetweenISO, daysIn, fdShort, hm, monLabel, monthName, monthOf, prevMonth, weekdayOf } from "../time";
 import { hrmsLink } from "../registry";
 import { lockRefusal } from "../services/attendance-register";
+import { withLeaveReturned } from "../engines/leave-day";
+import { leaveChangeWords, leaveDayChanges, returnedDays, type LeaveDayChange } from "../services/leave-day";
 import { runMonthlyLeaveCredit } from "../jobs";
 import { personFrom, personOption, scopeFor } from "./attendance";
 import { fromOld, HOLIDAY_CATEGORIES, LEAVE_WAITING } from "../values";
@@ -128,13 +130,14 @@ async function balBook(employeeIds: string[] | null, tx?: Tx): Promise<BalBook> 
   const q = (tx ?? db) as unknown as typeof db;
   const book: BalBook = { credits: new Map(), approved: new Map(), yearly: new Map() };
   if (employeeIds && !employeeIds.length) return book;
-  const [cr, ap, em] = await Promise.all([
+  const [cr, ap, em, back] = await Promise.all([
     q
       .select({ employeeId: hrmsLeaveCredits.employeeId, month: hrmsLeaveCredits.month, days: hrmsLeaveCredits.days })
       .from(hrmsLeaveCredits)
       .where(employeeIds ? inArray(hrmsLeaveCredits.employeeId, employeeIds) : undefined),
     q
       .select({
+        id: hrmsLeaveRequests.id,
         employeeId: hrmsLeaveRequests.employeeId,
         startDate: hrmsLeaveRequests.startDate,
         endDate: hrmsLeaveRequests.endDate,
@@ -148,9 +151,12 @@ async function balBook(employeeIds: string[] | null, tx?: Tx): Promise<BalBook> 
       .select({ id: employees.id, yearly: employees.yearlyMaximumLeave })
       .from(employees)
       .where(employeeIds ? inArray(employees.id, employeeIds) : undefined),
+    returnedDays(employeeIds),
   ]);
   for (const c of cr) push(book.credits, c.employeeId, { month: c.month, days: Number(c.days) });
-  for (const a of ap) push(book.approved, a.employeeId, { ...a, days: Number(a.days) });
+  /* Days HR gave back because the person worked them are not leave taken. */
+  for (const a of withLeaveReturned(ap.map((r) => ({ ...r, days: Number(r.days), paid: r.paid == null ? null : Number(r.paid), unpaid: r.unpaid == null ? null : Number(r.unpaid) })), back))
+    push(book.approved, a.employeeId, a);
   for (const e of em) book.yearly.set(e.id, e.yearly);
   return book;
 }
@@ -252,7 +258,16 @@ function leaveActions(ctx: HrmsContext, r: Req, name: string, bal: Balances, cov
  * lives. HRMS shows it so nobody plans around a person who is away, and
  * counts it in payroll, the monthly summary and the absentee list.
  */
-function fieldLeaveRow(r: LeaveRef, p: Person | undefined, hiddenKeys: string[]): ListRow {
+/** The history of an approved leave HR changed because the person worked a day of it. */
+function changeFields(changes: LeaveDayChange[]): RowField[] {
+  return changes.map((c) => ({ l: `Changed by HR · ${fdShort(c.date)}`, v: `${at(c.changedAt)} · ${leaveChangeWords(c)}` }));
+}
+const changedDays = (changes: LeaveDayChange[]) => {
+  const n = new Set(changes.map((c) => c.date)).size;
+  return n ? ` · worked ${n} day${n === 1 ? "" : "s"} of it, changed by HR` : "";
+};
+
+function fieldLeaveRow(r: LeaveRef, p: Person | undefined, hiddenKeys: string[], changes: LeaveDayChange[]): ListRow {
   const name = p?.name ?? "";
   return {
     id: r.id,
@@ -266,7 +281,7 @@ function fieldLeaveRow(r: LeaveRef, p: Person | undefined, hiddenKeys: string[])
         end: r.endDate,
         days: r.days,
         status: r.status,
-        line: `Asked for on the field app · ${r.fieldType ?? ""}`,
+        line: `Asked for on the field app · ${r.fieldType ?? ""}${changedDays(changes)}`,
         paid: r.paid ?? "",
         unpaid: r.unpaid ?? "",
         monthLbl: monLabel(monthOf(r.startDate)),
@@ -283,13 +298,14 @@ function fieldLeaveRow(r: LeaveRef, p: Person | undefined, hiddenKeys: string[])
       { l: "Kind", v: r.fieldType ?? "" },
       { l: "Reason", v: r.reason ?? "" },
       { l: "Decided", v: "On the Sales Dashboard, where it was asked for" },
+      ...changeFields(changes),
     ],
     contacts: [],
     actions: [],
   };
 }
 
-function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: BalBook; hol: Holiday[]; hiddenKeys: string[]; cover?: CoverPickOptions }): ListRow {
+function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: BalBook; hol: Holiday[]; hiddenKeys: string[]; cover?: CoverPickOptions; changes?: LeaveDayChange[] }): ListRow {
   const name = p?.name ?? "";
   const bal = balOf(x.book, r.employeeId, r.startDate);
   const holIn = holidaysInside(x.hol, r.employeeId, p?.office ?? null, r.startDate, r.endDate);
@@ -314,6 +330,7 @@ function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: Ba
     { l: "Approver’s remark", v: r.officerRemark ?? "" },
     { l: "Status time", v: at(r.statusAt) },
     { l: "Requested at", v: at(r.createdAt) },
+    ...changeFields(x.changes ?? []),
   ];
   const contacts: Contact[] = r.lat != null && r.lng != null ? [{ l: "Where it was raised", href: `https://maps.google.com/?q=${r.lat},${r.lng}` }] : [];
   return {
@@ -328,7 +345,7 @@ function leaveRow(ctx: HrmsContext, r: Req, p: Person | undefined, x: { book: Ba
         end: r.endDate,
         days: Number(r.days),
         status: r.status,
-        line: waitLine(r),
+        line: waitLine(r) + changedDays(x.changes ?? []),
         paid: r.paid == null ? "" : Number(r.paid),
         unpaid: r.unpaid == null ? "" : Number(r.unpaid),
         monthLbl: monLabel(monthOf(r.startDate)),
@@ -763,6 +780,8 @@ const leave: HrmsScreenModule = {
     ]);
     const vc = visibleCols(LEAVE_COLS, hasP(ctx));
     const pb = byId(people);
+    const changes = await leaveDayChanges([...reqs.map((r) => r.id), ...field.map((r) => r.id)]);
+    const changesOf = (id: string) => changes.filter((c) => c.leaveRef === id);
     return {
       spec: {
         screen: "leave",
@@ -780,8 +799,8 @@ const leave: HrmsScreenModule = {
         },
       },
       rows: [
-        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys: vc.hiddenKeys, cover })),
-        ...field.map((r) => fieldLeaveRow(r, pb.get(r.employeeId), vc.hiddenKeys)),
+        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys: vc.hiddenKeys, cover, changes: changesOf(r.id) })),
+        ...field.map((r) => fieldLeaveRow(r, pb.get(r.employeeId), vc.hiddenKeys, changesOf(r.id))),
       ],
     };
   },
@@ -863,6 +882,9 @@ const leaveCal: HrmsScreenModule = {
       .sort((a, b) => Number(b.tagged === "All employees") - Number(a.tagged === "All employees"))
       .filter((h) => (seen.has(h.date) ? false : (seen.add(h.date), true)))
       .map((h) => ({ date: h.date, name: h.name }));
+    const away = await fieldLeave({ employeeIds: ids ? [...ids] : null, states: ["pending", "approved"], from, to });
+    const changes = await leaveDayChanges([...reqs.map((r) => r.id), ...away.map((r) => r.id)]);
+    const changesOf = (id: string) => changes.filter((c) => c.leaveRef === id);
     return {
       spec: {
         screen: "leaveCal",
@@ -881,8 +903,8 @@ const leaveCal: HrmsScreenModule = {
         },
       },
       rows: [
-        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys, cover })),
-        ...(await fieldLeave({ employeeIds: ids ? [...ids] : null, states: ["pending", "approved"], from, to })).map((r) => fieldLeaveRow(r, pb.get(r.employeeId), hiddenKeys)),
+        ...reqs.map((r) => leaveRow(ctx, r, pb.get(r.employeeId), { book, hol, hiddenKeys, cover, changes: changesOf(r.id) })),
+        ...away.map((r) => fieldLeaveRow(r, pb.get(r.employeeId), hiddenKeys, changesOf(r.id))),
       ],
     };
   },

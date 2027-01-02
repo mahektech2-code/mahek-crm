@@ -1,4 +1,7 @@
 import "server-only";
+import { withLeaveReturned } from "../engines/leave-day";
+import { returnedDays } from "./leave-day";
+import { timingMap } from "./people";
 import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { employees, hrmsAttendance, hrmsHolidays, hrmsLeaveRequests, hrmsStaffTimings, mbosAttendanceDays, type HrmsAttendance } from "@/db/schema";
@@ -60,9 +63,29 @@ export async function attendanceRows(opts: { employeeIds?: string[] | null; from
   const t = today();
   const web = new Set(rows.map((r) => `${r.employeeId}|${r.date}`));
   const all = [...rows, ...field.filter((f) => !web.has(`${f.employeeId}|${f.date}`))];
+  /* HR gave this day's leave back: it is no longer a day off, so it counts by
+     its hours, against the weekday's own timing (none was stamped at punch-in). */
+  const back = new Map((await returnedDays(opts.employeeIds)).map((x) => [`${x.employeeId}|${x.date}`, x.choice]));
+  const timings = back.size ? await timingMap() : null;
   return all.map((r) => {
     const graceMin = grace.get(graceKey(r.employeeId, r.date))?.minutes ?? 0;
-    return { ...r, graceMin, fig: dayFigures({ ...r, targetMin: r.targetMin, graceMin }, cfg, t) };
+    const change = back.get(`${r.employeeId}|${r.date}`);
+    let day = r;
+    if (change && r.offDay === "leave") {
+      const tm = timings?.get(`${r.employeeId}|${weekdayOf(r.date)}`);
+      day = {
+        ...r,
+        offDay: null,
+        officialIn: r.officialIn ?? tm?.inTime ?? null,
+        officialOut: r.officialOut ?? tm?.outTime ?? null,
+        targetMin: r.targetMin ?? (tm ? minutesBetween(tm.inTime, tm.outTime) : null),
+        presentMin: r.presentMin ?? tm?.presentMin ?? null,
+        halfMin: r.halfMin ?? tm?.halfMin ?? null,
+      };
+    }
+    const fig = dayFigures({ ...day, targetMin: day.targetMin, graceMin }, cfg, t);
+    /* Half a day of leave kept means half a day worked, whatever the hours. */
+    return { ...day, graceMin, fig: change === "half_leave" && fig.workDay ? { ...fig, workDay: "Half Day" as const } : fig };
   });
 }
 
@@ -293,10 +316,11 @@ export async function approvedLeave(employeeIds?: string[]): Promise<LeaveRef[]>
     db.select().from(hrmsLeaveRequests).where(and(...conds)),
     fieldLeave({ employeeIds: employeeIds ?? null, states: ["approved"] }),
   ]);
-  return [
+  const all: LeaveRef[] = [
     ...hrms.map((r) => ({ id: r.id, employeeId: r.employeeId, type: r.type, startDate: r.startDate, endDate: r.endDate, days: Number(r.days), paid: r.paid == null ? null : Number(r.paid), unpaid: r.unpaid == null ? null : Number(r.unpaid), status: r.status, source: "hrms" as const })),
     ...field,
   ];
+  return withLeaveReturned(all, await returnedDays(employeeIds ?? null));
 }
 
 /** A leave request as payroll, the monthly summary and the absentee list read it — HRMS's or the field app's. */
@@ -316,6 +340,8 @@ export type LeaveRef = {
   /** The field app's own kind (casual, sick, earned, loss of pay). */
   fieldType?: string;
   reason?: string | null;
+  /** Dates of it HR gave back because the person worked them. */
+  returned?: string[];
 };
 
 /**
@@ -364,9 +390,9 @@ export async function fieldLeave(opts: { employeeIds?: string[] | null; states: 
 }
 
 /** The leave dates of a set of approved requests that fall in a month. */
-export function leaveDatesIn(requests: { startDate: string; endDate: string }[], month: string): string[] {
+export function leaveDatesIn(requests: { startDate: string; endDate: string; returned?: string[] }[], month: string): string[] {
   const set = new Set<string>();
-  for (const r of requests) for (const d of datesBetween(r.startDate, r.endDate)) if (monthOf(d) === month) set.add(d);
+  for (const r of requests) for (const d of datesBetween(r.startDate, r.endDate)) if (monthOf(d) === month && !r.returned?.includes(d)) set.add(d);
   return [...set].sort();
 }
 
@@ -376,10 +402,12 @@ export function monthCounts(x: {
   office: string | null;
   month: string;
   days: DayRow[];
-  approved: { employeeId: string; type: string; startDate: string; endDate: string; days: number; paid: number | null; unpaid: number | null }[];
+  approved: { employeeId: string; type: string; startDate: string; endDate: string; days: number; paid: number | null; unpaid: number | null; returned?: string[] }[];
   holidays: HolidayRef[];
   /** "employeeId|date" of worked holidays settled as comp-off or no compensation. */
   unpaidWork?: Set<string>;
+  /** "employeeId|date" of days off worked that were settled as extra-day pay. */
+  extraPaid?: Set<string>;
 }) {
   /* A holiday they worked counts as worked AND as the holiday; extra-day pay
      takes the second count back as compensation days and pays it on top
@@ -387,8 +415,27 @@ export function monthCounts(x: {
      compensation" earns nothing extra, so it is not counted as worked — it
      used to be counted twice and push the month past its days (Dec 2026). */
   const mine = x.days.filter((d) => d.employeeId === x.employeeId && monthOf(d.date) === x.month && !x.unpaidWork?.has(`${d.employeeId}|${d.date}`));
-  const full = new Set(mine.filter((d) => d.fig.workDay === "Full Day").map((d) => d.date)).size;
-  const half = new Set(mine.filter((d) => d.fig.workDay === "Half Day").map((d) => d.date)).size;
+  /* A day still on full-day leave is counted as the leave, not as work too. A
+     holiday inside a leave is not leave: it keeps the holiday rule above. */
+  const onLeave = new Set(
+    x.approved
+      .filter((r) => r.employeeId === x.employeeId && r.type === "Leave")
+      .flatMap((r) => datesBetween(r.startDate, r.endDate).filter((d) => !r.returned?.includes(d))),
+  );
+  for (const h of x.holidays) if (holidayApplies(h, x.employeeId, x.office)) onLeave.delete(h.date);
+  const counted = mine.filter((d) => !onLeave.has(d.date));
+  const fullDates = new Set(counted.filter((d) => d.fig.workDay === "Full Day").map((d) => d.date));
+  const halfDates = new Set(counted.filter((d) => d.fig.workDay === "Half Day").map((d) => d.date));
+  /* Extra-day pay: the day counts once here, and `computeSalary` takes it back
+     as a compensation day and pays it on top. Without this a day off punched
+     in HRMS ("Extra") was taken back having never been counted. */
+  for (const d of mine)
+    if (x.extraPaid?.has(`${d.employeeId}|${d.date}`)) {
+      fullDates.add(d.date);
+      halfDates.delete(d.date);
+    }
+  const full = fullDates.size;
+  const half = halfDates.size;
   const pending = new Set(mine.filter((d) => !d.checkOut).map((d) => d.date)).size;
   const late = mine.filter((d) => d.fig.lateBeyondGrace).length;
   /* Spec §10.1: only approved requests of type Leave reach payroll (A39). */

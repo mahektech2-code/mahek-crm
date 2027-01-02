@@ -119,7 +119,7 @@ type Timings = Awaited<ReturnType<typeof timingMap>>;
    most of what an ask cost. */
 export async function offDayFor(employeeId: string, office: string | null, date: string, known?: Timings): Promise<{ offDay: "week_off" | "holiday" | "leave" | null; halfLeave: boolean; holidayName: string | null }> {
   const [timings, hols, leave] = await Promise.all([known ?? timingMap(), holidays(date, date), approvedLeave([employeeId])]);
-  const covering = leave.filter((l) => l.startDate <= date && l.endDate >= date);
+  const covering = leave.filter((l) => l.startDate <= date && l.endDate >= date && !l.returned?.includes(date));
   const holiday = hols.find((h) => holidayApplies(h, employeeId, office));
   if (holiday && !holiday.weeklyOff) return { offDay: "holiday", halfLeave: false, holidayName: holiday.name };
   if (covering.some((l) => l.type !== "Half Day")) return { offDay: "leave", halfLeave: false, holidayName: null };

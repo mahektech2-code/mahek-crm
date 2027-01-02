@@ -1,7 +1,7 @@
 import "server-only";
-import { and, eq, gte, lte, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceGrace, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveRequests, type HrmsAttendanceGrace } from "@/db/schema";
+import { attachments, hrmsAttendance, hrmsAttendanceDecisions, hrmsAttendanceGrace, hrmsAttendanceLocks, hrmsLeaveCredits, hrmsLeaveDayChanges, hrmsLeaveRequests, type HrmsAttendanceGrace } from "@/db/schema";
 import { confirmImpact } from "@/lib/impact/registry";
 import { recomputeAttendanceVerdicts } from "@/lib/services/attendance-verdict-service";
 import { readConfirmation } from "@/lib/impact/types";
@@ -13,10 +13,11 @@ import type { ActionSpec, ColSpec, Contact, FormSpec, ListRow, RowField, ToolSpe
 import { has, managesFor, scopeOf, type HrmsContext, type Scope } from "../access";
 import { hrmsAudit, hrmsId, inTx, refuse, stampLine, text, today, fieldErr, okVoid, err, ok, type HrmsScreenModule, type ScreenQuery } from "../server";
 import { allPeople, byId, isActive, markableStaff, staffInReach, timingMap, visibleIds, type Person } from "../services/people";
-import { attendanceByIds, attendanceCfg, attendanceRows, closeFieldDay, fieldLeave, holidays, homeTimesFor, isFieldDay, type DayRow, type HomeTimes } from "../services/attendance";
+import { approvedLeave, attendanceByIds, attendanceCfg, attendanceRows, closeFieldDay, fieldLeave, holidays, homeTimesFor, isFieldDay, type DayRow, type HomeTimes } from "../services/attendance";
 import { closeGrace, graceHistory } from "../services/attendance-grace";
 import { graceSpan, typedMinutes, verdictWith, type GraceDay } from "../grace";
-import { tellPowerHolders } from "../services/notify";
+import { tellEmployees, tellPowerHolders } from "../services/notify";
+import { daysReturned, isLeaveDayChoice, LEAVE_DAY_WORDS } from "../engines/leave-day";
 import { minutesBetween, timeRemark } from "../engines/attendance";
 import { holidayApplies } from "../engines/leave";
 import { addDaysISO, distanceLabel, hm, tmin, weekdayOf, fdShort, datesBetween, nowHM, daysIn, monthOf } from "../time";
@@ -1050,6 +1051,8 @@ const attChart: HrmsScreenModule = {
 export const canLockMonth = (ctx: HrmsContext) => has(ctx, "payroll") || has(ctx, "hr");
 export const decidesOffDayFor = (ctx: HrmsContext, employeeId: string) =>
   employeeId !== ctx.employee?.id && (has(ctx, "hr") || has(ctx, "editAtt") || ctx.administrator || managesFor(ctx, employeeId));
+/** A day worked on approved leave changes somebody's leave: HR alone, never their own. */
+export const decidesLeaveDayFor = (ctx: HrmsContext, employeeId: string) => employeeId !== ctx.employee?.id && (ctx.administrator || ctx.granted.has("hr"));
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const lastOf = (month: string) => `${month}-${String(daysIn(month)).padStart(2, "0")}`;
 
@@ -1165,6 +1168,97 @@ const register: HrmsScreenModule = {
         );
       });
       if (did.ok) await hrmsAudit(ctx, "hrms.attendance.offDay", "hrms_attendance_decisions", `${employeeId}|${date}`, null, { employee: person.code, date, choice, note: text(v.note) });
+      return did;
+    },
+    /**
+     * A day worked while on approved leave: the leave is cancelled or halved
+     * for that day, or kept with a comp-off, extra-day pay or nothing. HR
+     * alone, with a reason, and may change it later — every change is kept.
+     * The leave request itself is never edited.
+     */
+    async decideLeaveDay(ctx, id, v) {
+      const [employeeId, date] = id.split("|");
+      if (!employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) return err("That day could not be found. Open it from the register again.", "not_found");
+      if (!decidesLeaveDayFor(ctx, employeeId))
+        return err(employeeId === ctx.employee?.id ? "Somebody else decides your own leave" : "Only HR can change an approved leave", "not_permitted");
+      const choice = v.choice;
+      if (!isLeaveDayChoice(choice)) return fieldErr("choice", "Choose what happens to the leave");
+      const reason = text(v.reason);
+      if (!reason) return fieldErr("reason", "Say why");
+      const locked = await lockRefusal([date]);
+      if (locked) return err(locked);
+      const person = (await allPeople()).find((p) => p.id === employeeId);
+      if (!person) return err("That person’s record is gone.", "not_found");
+      if (date >= today()) return err("Decide this once the day is over.");
+      const day = (await registerMonth([person], monthOf(date), today())).leaveDays.find((d) => d.date === date);
+      if (!day?.leaveRef) return err(`${person.name} did not work on approved leave on ${fdShort(date)}.`);
+      if (day.choice === choice) return err(`${fdShort(date)} is already “${LEAVE_DAY_WORDS[choice]}”.`);
+      if (daysReturned(choice)) {
+        const tm = (await timingMap()).get(`${employeeId}|${weekdayOf(date)}`);
+        const need = tm?.halfMin ?? (await attendanceCfg()).halfMin ?? 0;
+        if (day.workedMin == null || day.workedMin < need)
+          return err(`${person.name} worked ${day.workedMin == null ? "an unfinished day" : hm(day.workedMin)} — at least ${hm(need)} is needed to give leave back.`);
+      }
+      const did = await inTx(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`hrms-leave-day:${employeeId}|${date}`}))`);
+        const before = await tx
+          .select()
+          .from(hrmsAttendanceDecisions)
+          .where(and(eq(hrmsAttendanceDecisions.employeeId, employeeId), eq(hrmsAttendanceDecisions.date, date), inArray(hrmsAttendanceDecisions.kind, ["off_day", "leave_day"])));
+        const credit = before.find((d) => d.leaveCreditId)?.leaveCreditId ?? null;
+        if (credit) {
+          /* The comp-off can only come back while it is unspent. */
+          const [credits, approved] = await Promise.all([
+            tx.select({ month: hrmsLeaveCredits.month, days: hrmsLeaveCredits.days }).from(hrmsLeaveCredits).where(eq(hrmsLeaveCredits.employeeId, employeeId)),
+            approvedLeave([employeeId]),
+          ]);
+          /* Not clamped at zero, and the leave this change gives back counts. */
+          const month = monthOf(date);
+          const left =
+            credits.filter((c) => c.month === month).reduce((a, c) => a + Number(c.days), 0) -
+            approved.filter((r) => monthOf(r.startDate) === month).reduce((a, r) => a + Number(r.paid ?? 0), 0);
+          if (left - 1 + daysReturned(choice) < 0) return refuse(err("The comp-off given for this day is already used, so it cannot be taken back."));
+          await tx.delete(hrmsLeaveCredits).where(eq(hrmsLeaveCredits.id, credit));
+        }
+        for (const d of before) await tx.delete(hrmsAttendanceDecisions).where(eq(hrmsAttendanceDecisions.id, d.id));
+        let creditId: string | null = null;
+        if (choice === "comp_off") {
+          creditId = hrmsId("hlc");
+          await tx.insert(hrmsLeaveCredits).values({ id: creditId, employeeId, month: monthOf(date), days: 1, source: "hand", createdById: ctx.user.id });
+        }
+        await tx.insert(hrmsAttendanceDecisions).values({
+          id: hrmsId("hadc"),
+          employeeId,
+          date,
+          kind: "leave_day",
+          choice,
+          note: reason,
+          leaveCreditId: creditId,
+          leaveRef: day.leaveRef,
+          decidedById: ctx.user.id,
+          decidedByName: ctx.user.name,
+        });
+        await tx.insert(hrmsLeaveDayChanges).values({
+          id: hrmsId("hldc"),
+          employeeId,
+          date,
+          leaveRef: day.leaveRef,
+          fromChoice: day.choice,
+          toChoice: choice,
+          reason,
+          changedById: ctx.user.id,
+          changedByName: ctx.user.name,
+        });
+        return okVoid(`${LEAVE_DAY_WORDS[choice]} · ${person.name} · ${fdShort(date)}`);
+      });
+      if (!did.ok) return did;
+      await hrmsAudit(ctx, "hrms.attendance.leaveDay", "hrms_attendance_decisions", `${employeeId}|${date}`, { choice: day.choice }, { employee: person.code, date, choice, reason });
+      await tellEmployees("hrms.leave.decided", "employee", ctx.user.id, [employeeId], {
+        title: `Your leave on ${fdShort(date)} was updated`,
+        body: `${LEAVE_DAY_WORDS[choice]} · ${reason}`,
+        href: hrmsLink("leave"),
+        kind: "info",
+      });
       return did;
     },
   },

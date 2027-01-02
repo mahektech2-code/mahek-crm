@@ -448,10 +448,13 @@ async function readLines(f: LineFilter): Promise<OrderLine[]> {
   const now = today();
   const out: OrderLine[] = [];
   for (const r of rows) {
-    const billing = parties.get(r.o.billingCustomerId);
-    const delivery = parties.get(r.o.deliveryCustomerId) ?? billing;
+    const account = parties.get(r.o.billingCustomerId);
+    const receiver = parties.get(r.o.deliveryCustomerId) ?? account;
     const sku = skus.get(r.o.skuId);
-    if (!billing || !delivery || !sku) continue;
+    if (!account || !receiver || !sku) continue;
+    /* The order's own freight and delivery stand over the customer's, for everything read off this line. */
+    const billing = { ...account, freightTerm: r.o.freightTerm ?? account.freightTerm };
+    const delivery = { ...receiver, freightTerm: r.o.freightTerm ?? receiver.freightTerm, deliveryType: r.o.deliveryType ?? receiver.deliveryType };
     const type = orderType(sku.boxType);
     const boxed = isBoxed(sku);
     const { boxes, valid } = boxQuantity(r.o.qtyCans, sku.cpb, !boxed);
@@ -990,6 +993,18 @@ async function priceFills(active: CustomerRow[], skuList: Sku[], keyOf: (p: Cust
 
 const NO_PRICE_LIST = "None applies to this party";
 
+const FREIGHT_CHOICES: Record<string, string> = { paid_by_customer: "Paid by customer", paid: "Paid — built into the price", to_pay: "To pay — the shop pays on delivery" };
+const DELIVERY_CHOICES: Record<string, string> = { "Door Delivery": "Door delivery", "Godown Delivery": "Godown delivery" };
+
+/** The offered choices, plus whatever older word is already stored, so opening the form never blanks it. */
+function choices(offered: Record<string, string>, current: string): { opts: string[]; optLabels: Record<string, string> } {
+  const opts = Object.keys(offered);
+  return { opts: current && !opts.includes(current) ? [...opts, current] : opts, optLabels: offered };
+}
+
+/** Freight and delivery as the form shows them for a line. */
+const termsShown = (l: OrderLine) => ({ freightTerm: l.billing.freightTerm ?? l.delivery.freightTerm ?? "", deliveryType: l.delivery.deliveryType ?? "" });
+
 async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
   const [l] = await orderLines({ ids: [id] });
   if (!l) return null;
@@ -1002,18 +1017,21 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
   const locked = l.inDetails || l.allocations > 0;
   /* A dispatched line opens for its carrier, vehicle and remark: its status, day and freight are history. */
   const gone = l.dispatched;
+  const terms = termsShown(l);
   return {
     screen: "orders",
     id: "edit",
     recordId: id,
     title: `Dispatch details · order ${l.o.orderNo} · ${l.sku.name}`,
     /* No edits once an order has its order number (the Order Hub): only how and when it leaves. */
-    sub: `${gone ? "It has left: only who delivers it and the remark can change." : locked ? "Lots are allocated to this line. Its goods, quantity, party and price are fixed." : "Its goods, quantity, party and price are fixed: the order has its order number."} Delivered by and the vehicle number apply to the whole order.`,
+    sub: `${gone ? "It has left: only who delivers it and the remark can change." : locked ? "Lots are allocated to this line. Its goods, quantity, party and price are fixed." : "Its goods, quantity, party and price are fixed: the order has its order number."} Freight, Delivery, Delivered by and the vehicle number apply to the whole order.`,
     submit: "Save",
     init: {
       status: ORDER_STATUSES.includes(l.o.status) ? l.o.status : "Under Process",
       dispatchOn: l.o.dispatchOn ?? "",
       delivery: keyOf(l.delivery),
+      freightTerm: terms.freightTerm,
+      deliveryType: terms.deliveryType,
       transporter: needsSignedCopy(l.o.transporter) ? "" : (l.o.transporter ?? ""),
       vehicleNo: l.o.vehicleNo ?? "",
       deliveredBy: deliveredByInit(l.o.transporter, l.delivery),
@@ -1027,6 +1045,8 @@ async function editForm(ctx: ErpContext, id: string): Promise<FormSpec | null> {
       { k: "status", l: "Status", t: "select", req: true, opts: ORDER_STATUSES, readOnly: gone, sec: "Order", hint: "Under Process and Ready are production's; Hold From Office and Cancel are the order's." },
       { k: "dispatchOn", l: "Dispatch on", t: "date", readOnly: gone, hint: "Blank: not planned yet." },
       { k: "delivery", l: "Delivery party", t: "select", req: true, opts: names, readOnly: true },
+      { k: "freightTerm", l: "Freight", t: "select", ...choices(FREIGHT_CHOICES, terms.freightTerm), readOnly: gone, hint: "For this order only; starts as the customer's. The rate does not change." },
+      { k: "deliveryType", l: "Delivery", t: "select", ...choices(DELIVERY_CHOICES, terms.deliveryType), readOnly: gone, hint: "For this order only; starts as the customer's." },
       { k: "deliveredBy", l: "Delivered by", t: "select", req: true, opts: [...DELIVERED_BY] },
       { k: "transporter", l: "Transporter", t: "select", opts: carriers.filter((c) => !needsSignedCopy(c)), when: { k: "deliveredBy", eq: "Transporter" }, hint: "From the transporter list. A new one is added under Transporters first." },
       VEHICLE_FIELD,
@@ -3452,6 +3472,8 @@ async function writeOrderEdit(no: number, all: OrderLine[], head: OrderLine, par
           orderDate: head.o.orderDate,
           godownId: head.o.godownId,
           ...shared,
+          freightTerm: head.o.freightTerm,
+          deliveryType: head.o.deliveryType,
           skuId: p.sku.id,
           qtyCans: p.qty,
           ratePaise: p.rate,
@@ -3673,6 +3695,13 @@ async function saveEdit(ctx: ErpContext, h: Record<string, string>, id?: string)
   const moved = (transporter.name ?? "") !== (l.o.transporter ?? "") || (vehicleNo ?? "") !== (l.o.vehicleNo ?? "");
   const order = await orderLines({ orderNos: [l.o.orderNo] });
   const left = order.filter((x) => x.dispatched && x.o.status !== "Cancel");
+  /* Untouched keeps what is stored, so an order nobody changed goes on following the customer. */
+  const shown = termsShown(l);
+  const picked = (typed: string | undefined, was: string, stored: string | null) => (typed === undefined || (text(typed) ?? "") === was ? stored : text(typed));
+  const freightTerm = picked(h.freightTerm, shown.freightTerm, l.o.freightTerm);
+  const deliveryType = picked(h.deliveryType, shown.deliveryType, l.o.deliveryType);
+  const termsMoved = freightTerm !== l.o.freightTerm || deliveryType !== l.o.deliveryType;
+  if (termsMoved && left.length) return err(`Order ${l.o.orderNo} has left, wholly or in part: its freight and delivery can no longer change.`, "rule_violation");
   if (moved && left.length) {
     if (isPorter(transporter.name) && !vehicleNo) return fieldErr("vehicleNo", "It has left by Porter: enter the vehicle number");
     const held = await carrierLock(l.o.orderNo);
@@ -3685,12 +3714,20 @@ async function saveEdit(ctx: ErpContext, h: Record<string, string>, id?: string)
     deliveryCustomerId: l.o.deliveryCustomerId,
     transporter: transporter.name,
     vehicleNo,
+    freightTerm,
+    deliveryType,
     transportCostPaise: paise(h.transport) ?? 0,
     remark: text(h.remark),
   };
   const before = invoiceSnapshot(order);
   await db.transaction(async (tx) => {
     await tx.update(erpOrders).set({ ...values, updatedAt: new Date(), updatedById: ctx.user.id }).where(eq(erpOrders.id, id));
+    if (termsMoved) {
+      await tx
+        .update(erpOrders)
+        .set({ freightTerm, deliveryType, updatedAt: new Date(), updatedById: ctx.user.id })
+        .where(and(eq(erpOrders.orderNo, l.o.orderNo), sql`${erpOrders.status} <> 'Cancel'`));
+    }
     if (!moved) return;
     await tx
       .update(erpOrders)
