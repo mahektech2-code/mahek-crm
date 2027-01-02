@@ -2101,6 +2101,8 @@ export async function invoiceHolders(except: number[], key: string): Promise<(In
            o.invoice_date::text as "invoiceDate", o.tally_bill_no as spelled
       from erp_orders o join customers c on c.id = o.billing_customer_id
      where o.order_no not in ${except} and o.status <> 'Cancel'
+       /* Billed orders only: Undo billing leaves the old number on the order, and it holds nothing. */
+       and (o.entry_status = 'Done' or exists (select 1 from erp_order_details d where d.order_id = o.id))
        and upper(regexp_replace(coalesce(o.tally_bill_no, ''), '[[:space:]]', '', 'g')) = ${key}
      order by o.order_no
   `)) as unknown as { n: number; billingId: string; billingName: string; invoiceDate: string | null; spelled: string }[];
