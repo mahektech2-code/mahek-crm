@@ -23337,21 +23337,47 @@ export const hrmsAttendanceDecisions = pgTable(
       .notNull()
       .references(() => employees.id, { onDelete: "cascade" }),
     date: date("date").notNull(),
-    /** off_day */
+    /** off_day · leave_day (worked while on approved leave, HR's to decide) */
     kind: text("kind").notNull(),
-    /** comp_off · extra_pay · none */
+    /** comp_off · extra_pay · none · cancel_leave · half_leave (the last two for leave_day) */
     choice: text("choice").notNull(),
     note: text("note"),
     leaveCreditId: text("leave_credit_id"),
+    /** For leave_day: the leave request it changes ("mbos:…" for the field app's). */
+    leaveRef: text("leave_ref"),
     decidedById: text("decided_by_id"),
     decidedByName: text("decided_by_name"),
     decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("hrms_attendance_decisions_key").on(t.employeeId, t.date, t.kind),
-    check("hrms_attendance_decisions_kind", sql`${t.kind} in ('off_day')`),
-    check("hrms_attendance_decisions_choice", sql`${t.choice} in ('comp_off','extra_pay','none')`),
+    check("hrms_attendance_decisions_kind", sql`${t.kind} in ('off_day','leave_day')`),
+    check("hrms_attendance_decisions_choice", sql`${t.choice} in ('comp_off','extra_pay','none','cancel_leave','half_leave')`),
   ],
+);
+
+/**
+ * Every change HR made to an approved leave because the person worked that
+ * day: append-only, with the reason. The current state is the `leave_day` row
+ * in `hrms_attendance_decisions`; the leave request is never edited.
+ */
+export const hrmsLeaveDayChanges = pgTable(
+  "hrms_leave_day_changes",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    leaveRef: text("leave_ref").notNull(),
+    fromChoice: text("from_choice"),
+    toChoice: text("to_choice").notNull(),
+    reason: text("reason").notNull(),
+    changedById: text("changed_by_id"),
+    changedByName: text("changed_by_name"),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("hrms_leave_day_changes_day_idx").on(t.employeeId, t.date), index("hrms_leave_day_changes_leave_idx").on(t.leaveRef)],
 );
 
 /* ---------------------------------------------------------------------------
