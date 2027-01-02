@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { holdsScreen, hrmsContext } from "@/lib/hrms/access";
 import { hrmsScreenBySlug } from "@/lib/hrms/registry";
 import * as service from "@/lib/hrms/services/tour-scheduler";
+import * as money from "@/lib/services/tour-claim-service";
 import { err, fromThrown, type Result } from "@/lib/result";
 
 /* Every write of HRMS → Tours. A server action is a URL, so each one asks again
@@ -51,7 +52,7 @@ async function run<S extends z.ZodType, T>(
     const parsed = schema.safeParse(input);
     if (!parsed.success) return err(parsed.error.issues[0]?.message ?? "Check the form.", "validation");
     const result = await fn(actorId, parsed.data);
-    if (writes && result.ok) revalidatePath("/hrms/tours");
+    if (writes && result.ok) revalidatePath("/hrms/tours", "layout");
     return result;
   } catch (e) {
     return fromThrown(e);
@@ -76,4 +77,73 @@ export async function previewPastTourAction(input: unknown) {
 
 export async function savePastTourAction(input: unknown) {
   return run(pastSchema, input, service.savePastTour, true);
+}
+
+/* ------------------------------------------------ one tour's money */
+
+const clock = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Pick the date and time.");
+const ist = (v: string) => new Date(`${v}:00+05:30`);
+
+export async function setTourTimesAction(input: unknown) {
+  return run(
+    z.object({ tourId: z.string(), startedAt: clock, endedAt: clock.nullable(), reason: z.string().max(500) }),
+    input,
+    (actor, d) =>
+      money.setTourTimes(actor, {
+        tourId: d.tourId,
+        startedAt: ist(d.startedAt),
+        endedAt: d.endedAt ? ist(d.endedAt) : null,
+        reason: d.reason,
+      }),
+    true,
+  );
+}
+
+export async function setTourNightAction(input: unknown) {
+  return run(
+    z.object({
+      tourId: z.string(),
+      night: day,
+      type: z.enum(["hotel", "train", "bus", "other"]),
+      hotelName: z.string().max(200).nullable().optional(),
+      city: z.string().max(120).nullable().optional(),
+      exceptionReason: z.string().max(500).nullable().optional(),
+    }),
+    input,
+    (actor, d) => money.setTourNight(actor, d, true),
+    true,
+  );
+}
+
+export async function decideTourClaimAction(input: unknown) {
+  return run(
+    z.object({
+      expenseId: z.string(),
+      decision: z.enum(["approved", "partially_approved", "rejected"]),
+      approvedAmountPaise: amount.optional().transform((v) => v ?? undefined),
+      note: z.string().max(500).optional(),
+      exceptionReason: z.string().max(500).optional(),
+    }),
+    input,
+    money.decideTourClaim,
+    true,
+  );
+}
+
+export async function approveTourClaimAction(tourId: string) {
+  return run(z.string().min(1), tourId, money.approveTourClaim, true);
+}
+
+export async function decideTourAdvanceAction(input: unknown) {
+  return run(
+    z.object({
+      advanceId: z.string(),
+      approve: z.boolean(),
+      amountPaise: z.number().int().positive().max(100_000_000).optional(),
+      note: z.string().max(500).optional(),
+    }),
+    input,
+    money.decideTourAdvance,
+    true,
+  );
 }

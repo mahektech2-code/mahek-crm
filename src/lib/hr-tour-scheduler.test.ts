@@ -158,7 +158,7 @@ test("an edit and then a cancel reach the phone, and a late Start is swallowed",
   assert.ok(replaced.ok, "a cancelled tour must not block its dates");
 });
 
-test("the salesman declines, and the phone and HR's list say so", async () => {
+test("an old phone's 'cannot go' cancels nothing, and HR is told why", async () => {
   const made = await scheduleTour(hr.id, tour(day(2), day(2)));
   assert.ok(made.ok, JSON.stringify(made));
   const [result] = await ingestSyncBatch(principal, [
@@ -173,10 +173,10 @@ test("the salesman declines, and the phone and HR's list say so", async () => {
     } as SyncItem,
   ]);
   assert.equal(result.status, "accepted", JSON.stringify(result));
-  assert.equal((await onPhone(made.data.tourId))?.state, "Declined");
-  assert.equal((await schedulerData()).tours.find((t) => t.id === made.data.tourId)?.status, "Declined");
+  assert.notEqual((await onPhone(made.data.tourId))?.state, "Declined", "only HR ends a tour");
+  assert.notEqual((await schedulerData()).tours.find((t) => t.id === made.data.tourId)?.status, "Declined");
   const toHr = await db.select().from(notifications).where(eq(notifications.userId, hr.id));
-  assert.ok(toHr.some((n) => n.title === "A tour was declined"), "HR was not told");
+  assert.ok(toHr.some((n) => n.title === "A salesman says they cannot go on a tour"), "HR was not told");
 });
 
 test("a past tour needs amounts and proof where nothing was recorded, and pays what HR types", async () => {

@@ -46,6 +46,9 @@ export const EXPENSE_KINDS = [
   "food",
   "lodging",
   "local_transport",
+  /* A room or dormitory used only to bathe and change after an overnight
+     journey. Not a night's stay, and never priced as one. */
+  "fresh_up",
   "other",
 ] as const;
 export type ExpenseKind = (typeof EXPENSE_KINDS)[number];
@@ -61,6 +64,7 @@ export const POLICY_RULE_KINDS = [
   "meal_disqualifier",
   "dormitory",
   "lodging",
+  "fresh_up",
   "proof_threshold",
   "approval_route",
   "exception_bands",
@@ -202,6 +206,9 @@ export type LodgingRule = Q & {
   flatPerNight?: boolean;
 };
 
+/** The most a fresh-up (day-use) bill is paid. Actual cost up to this. */
+export type FreshUpRule = Q & { kind: "fresh_up"; maxPaise: number };
+
 /** Requirement 37 — at or above this, proof is not optional. */
 export type ProofThresholdRule = Q & {
   kind: "proof_threshold";
@@ -254,6 +261,7 @@ export type PolicyRule =
   | MealDisqualifierRule
   | DormitoryRule
   | LodgingRule
+  | FreshUpRule
   | ProofThresholdRule
   | ApprovalRouteRule
   | ExceptionBandsRule;
@@ -742,7 +750,27 @@ export type ExpenseLineFacts = {
   nights?: number;
 };
 
+/**
+ * THE TOUR MEAL TIMINGS, common to everybody (the amounts are each policy's).
+ *
+ * One question for every date of a trip: did he leave before the cut-off and
+ * was he still away at the return cut-off? A middle day is 00:00 to 24:00 and
+ * passes both; the first day passes the return test on its own (he is away
+ * until midnight); the last day passes the departure test on its own.
+ * Breakfast and lunch are "at or after" the return time, dinner is "after".
+ */
+export type TourTimings = {
+  leftBeforeMinutes: Record<Meal, number>;
+  backAtMinutes: Record<Meal, number>;
+};
+
 export type DayFacts = {
+  /**
+   * Set on a date covered by a tour under the tour rules. The policy's meal
+   * conditions and dormitory allowance are then not read: meals follow
+   * these timings, a hotel is the bill up to the cap, and nothing is flat.
+   */
+  tour?: TourTimings | null;
   day: string;
   clock: DayClock;
   departedFromHometown: boolean;
@@ -810,7 +838,26 @@ export function computeMeals(
     });
 
     if (!rate) return none(`This policy sets no ${meal} allowance.`);
-    if (departedMinutes === null) return none("The day was never opened.");
+    if (departedMinutes === null) {
+      return none(day.tour ? "No tour start time is recorded for this date." : "The day was never opened.");
+    }
+
+    if (day.tour) {
+      const leftBefore = day.tour.leftBeforeMinutes[meal];
+      const backAt = day.tour.backAtMinutes[meal];
+      const until = returnedMinutes ?? 24 * 60;
+      if (departedMinutes >= leftBefore) {
+        return none(`He left at ${clockOf(departedMinutes)}, and on tour ${meal} needs a start before ${clockOf(leftBefore)}.`);
+      }
+      if (meal === "dinner" ? until <= backAt : until < backAt) {
+        return none(
+          meal === "dinner"
+            ? `He was back by ${clockOf(until)}, and on tour dinner needs a return after ${clockOf(backAt)}.`
+            : `He was back at ${clockOf(until)}, and on tour ${meal} needs a return at ${clockOf(backAt)} or later.`,
+        );
+      }
+      return { meal, earned: true, amountPaise: amount, withheldReason: null };
+    }
 
     const entitlement = ruleFor(policy, "meal_entitlement", subject, (r) => r.meal === meal);
     if (!entitlement) return none(`This policy says nothing about when ${meal} is earned.`);
@@ -1038,7 +1085,9 @@ export function computeDay(
   /* ---- food ---- */
   const meals = computeMeals(policy, subject, day);
 
-  const dorm = ruleFor(policy, "dormitory", subject);
+  /* On tour there is no automatic dormitory money: a fresh-up is claimed at
+     what it cost, with its bill. */
+  const dorm = day.tour ? null : ruleFor(policy, "dormitory", subject);
   const arrived = day.clock.arrivedAtDestinationMinutes;
   const dormitoryApplied =
     dorm !== null &&
@@ -1093,7 +1142,8 @@ export function computeDay(
     const ceiling = lodgingRule.maxPerNightPaise * nights;
     /* A FIXED allowance pays the figure whatever the bill; a ceiling pays the
        bill up to it. Either way a bill above it is the excess. */
-    const eligible = lodgingRule.flatPerNight ? ceiling : Math.min(line.claimedPaise, ceiling);
+    /* On tour a hotel is what it cost, up to the cap, whatever the flag says. */
+    const eligible = lodgingRule.flatPerNight && !day.tour ? ceiling : Math.min(line.claimedPaise, ceiling);
     lodgingEligible += eligible;
     lineEligiblePaise[line.id] = eligible;
     if (line.claimedPaise > ceiling) {
@@ -1117,6 +1167,43 @@ export function computeDay(
     }
   }
 
+  /* ---- fresh-up: the bill up to its own cap, never a night's stay ---- */
+  const freshRule = ruleFor(policy, "fresh_up", subject);
+  for (const line of day.lines) {
+    if (line.kind !== "fresh_up") continue;
+    if (!freshRule) {
+      exceptions.push({
+        kind: "unpriced_lodging",
+        severity: "warn",
+        message: `Policy version ${policy.versionNo} sets no fresh-up limit, so ${rupees(line.claimedPaise)} has to be priced by hand.`,
+        detail: { claimedPaise: line.claimedPaise, policyVersion: policy.versionNo },
+        lineId: line.id,
+      });
+      lineEligiblePaise[line.id] = 0;
+      continue;
+    }
+    const eligible = Math.min(line.claimedPaise, freshRule.maxPaise);
+    lineEligiblePaise[line.id] = eligible;
+    if (line.claimedPaise > freshRule.maxPaise) {
+      exceptions.push({
+        kind: "over_cap",
+        severity: "warn",
+        message: `${rupees(line.claimedPaise)} for a fresh-up against a ${rupees(freshRule.maxPaise)} limit — ${rupees(line.claimedPaise - freshRule.maxPaise)} over.`,
+        detail: { claimedPaise: line.claimedPaise, capPaise: freshRule.maxPaise },
+        lineId: line.id,
+      });
+    }
+    if (!line.hasProof) {
+      exceptions.push({
+        kind: "missing_proof",
+        severity: "block_route",
+        message: `A fresh-up claim of ${rupees(line.claimedPaise)} needs the bill attached.`,
+        detail: { claimedPaise: line.claimedPaise },
+        lineId: line.id,
+      });
+    }
+  }
+
   /* ---- everything else ---- */
   let otherClaimed = 0;
   let otherEligible = 0;
@@ -1127,6 +1214,11 @@ export function computeDay(
   const spentByKind = new Map<ExpenseKind, number>();
   for (const line of day.lines) {
     if (line.kind === "lodging") continue;
+    if (line.kind === "fresh_up") {
+      otherClaimed += line.claimedPaise;
+      otherEligible += lineEligiblePaise[line.id] ?? 0;
+      continue;
+    }
     otherClaimed += line.claimedPaise;
     const rule = ruleFor(policy, "actuals", subject, (r) => r.scopeKey === `category:${line.kind}`);
     const cap = rule?.capPerInstancePaise ?? null;

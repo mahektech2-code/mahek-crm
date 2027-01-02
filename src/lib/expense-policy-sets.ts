@@ -94,6 +94,8 @@ export function ruleToDraft(rule: PolicyRule): RuleDraft {
           flatPerNight: rule.flatPerNight ? "flat" : "cap",
         },
       };
+    case "fresh_up":
+      return { ...q, kind: rule.kind, scopeKey: "", value: { maxPaise: rule.maxPaise } };
     case "proof_threshold":
       return {
         ...q,
@@ -280,8 +282,8 @@ export const RULE_SECTIONS: readonly {
   {
     key: "hotel",
     title: "Hotel",
-    blurb: "The most a night may cost, and whether a daytime room counts.",
-    kinds: ["lodging"],
+    blurb: "The most a night may cost, the fresh-up limit, and whether a daytime room counts.",
+    kinds: ["lodging", "fresh_up"],
   },
   {
     key: "bills",
@@ -315,6 +317,7 @@ export function sectionOf(d: { kind: string; scopeKey: string }): RuleSectionKey
     case "dormitory":
       return "meals";
     case "lodging":
+    case "fresh_up":
       return "hotel";
     default:
       return "approval";
@@ -369,6 +372,8 @@ export function blankRule(kind: PolicyRuleKind, section: RuleSectionKey): RuleDr
       };
     case "lodging":
       return { ...q, kind, scopeKey: "", value: { maxPerNightPaise: 0, dayUseAllowed: false, flatPerNight: "cap" } };
+    case "fresh_up":
+      return { ...q, kind, scopeKey: "", value: { maxPaise: 0 } };
     case "proof_threshold":
       return { ...q, kind, scopeKey: "*", value: { atPaise: 0, travelLogCounts: false } };
     case "approval_route":

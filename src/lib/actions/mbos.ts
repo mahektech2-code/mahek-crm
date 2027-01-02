@@ -1,6 +1,6 @@
 import { isShortFunnel } from "@/lib/engines/lead-gates";
 import "server-only";
-import { tourMealsFrom, tripDates } from "@/lib/services/tour-trip-service";
+import { tripDates, tripPricingFrom } from "@/lib/services/tour-trip-service";
 import { refreshTripDays } from "@/lib/services/expense-submit-service";
 import { reconcileContacts } from "@/lib/services/customer-contact-service";
 import { followAliases } from "@/lib/services/customer-alias-service";
@@ -8133,7 +8133,7 @@ const expenseSchema = z.object({
   claimId: z.string().nullish(),
   /* ---- the policy module. Every one optional, so a handset that has not
      been updated goes on syncing exactly as it did. ---- */
-  kind: z.enum(["travel", "food", "lodging", "local_transport", "other"]).nullish(),
+  kind: z.enum(["travel", "food", "lodging", "local_transport", "fresh_up", "other"]).nullish(),
   expenseDayId: z.string().nullish(),
   vendorName: z.string().max(200).nullish(),
   billNumber: z.string().max(100).nullish(),
@@ -9516,19 +9516,11 @@ const tourSchema = z.object({
     /* Nights the server cannot read cost the nights, never the tour. */
     .catch(undefined),
   travelMode: z.string().max(60).nullish(),
-  /* Started from the phone without a request. Meals wait for approval. */
-  startedAt: z.number().int().positive().nullish().catch(undefined),
 });
 
-/* Old builds send `endedOn` alone. A build with Start/End tour sends instants. */
+/* Old builds send `endedOn`, instants or "I cannot go". Only the last is read. */
 const tourUpdateSchema = z.object({
-  endedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
-  startedAt: z.number().int().positive().nullish().catch(undefined),
-  endedAt: z.number().int().positive().nullish().catch(undefined),
-  /* The phone ended it because it saw him back home. */
-  endedByApp: z.union([z.boolean(), z.number()]).nullish(),
-  /* "I cannot go", with why. */
-  declinedReason: z.string().trim().min(1).max(500).nullish(),
+  declinedReason: z.string().trim().min(1).max(500).nullish().catch(undefined),
 });
 
 /**
@@ -9566,7 +9558,6 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
       notes: p.notes ?? null,
       nights: (p.nights ?? []).filter((n) => n.date >= p.startDate && n.date <= p.endDate),
       travelMode: p.travelMode?.trim() || null,
-      startedAt: p.startedAt && p.startedAt <= Date.now() + CLOCK_SLACK_MS ? new Date(p.startedAt) : null,
       clientCreatedAt: new Date(item.clientCreatedAt),
       createdById: principal.user.id,
       updatedById: principal.user.id,
@@ -9586,19 +9577,15 @@ async function handleTour(principal: MbosPrincipal, item: SyncItem): Promise<Han
 }
 
 /**
- * "BACK HOME, TOUR OVER" — the last day he was actually away, when he came
- * home before the tour's end date. Only his own tour, and idempotent: the same
- * date twice is one answer, and a later answer replaces an earlier one (he
- * pressed it on the wrong day). From the day after `endedOn` the tour no
- * longer covers him — the long day and the away-is-expected rule end with it.
+ * HR ALONE STARTS, ENDS AND CANCELS A TOUR. An old build still sends Start, End
+ * and "I cannot go": each is ACCEPTED and changes nothing, because a refusal
+ * would sit in that phone's outbox for ever. A "cannot go" is passed on to
+ * whoever scheduled the tour, so the sentence is not lost.
  */
 async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promise<Handled> {
   const parsed = tourUpdateSchema.safeParse(item.payload);
   if (!parsed.success) return validationRejection(parsed.error);
   const p = parsed.data;
-  if (!p.endedOn && !p.startedAt && !p.endedAt && !p.declinedReason) {
-    return { kind: "rejected", value: reject("validation", "Nothing to change on that tour.") };
-  }
 
   const [tour] = await db
     .select({
@@ -9606,11 +9593,6 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
       userId: mbosTours.userId,
       startDate: mbosTours.startDate,
       endDate: mbosTours.endDate,
-      endedOn: mbosTours.endedOn,
-      startedAt: mbosTours.startedAt,
-      endedAt: mbosTours.endedAt,
-      timesSetById: mbosTours.timesSetById,
-      cities: mbosTours.cities,
       cancelledAt: mbosTours.cancelledAt,
       proposedById: mbosTours.proposedById,
     })
@@ -9623,99 +9605,20 @@ async function handleTourUpdate(principal: MbosPrincipal, item: SyncItem): Promi
   if (tour.userId !== principal.user.id) {
     return { kind: "rejected", value: reject("not_permitted", "That tour is not yours to change.") };
   }
-  /* THE CANCEL WINS. A phone that was offline still sends its Start or End,
-     and answering it as a fault would only leave it retrying. */
-  if (tour.cancelledAt) return { kind: "accepted", value: { serverId: tour.id } };
 
-  if (p.declinedReason) {
-    if (tour.startedAt) {
-      return { kind: "rejected", value: reject("validation", "That tour has already started. Ask HR to cancel it.") };
-    }
-    await declineTour(tour.id, principal.user.id, p.declinedReason);
-    if (tour.proposedById) {
-      const title = "A tour was declined";
-      const body = `${principal.user.name} declined the tour from ${tour.startDate} to ${tour.endDate}: ${p.declinedReason}`;
-      const where = { href: "/hrms/tours", mbosHref: null };
-      await notifyEvent("sales.tour.declined", {
-        message: { title, body, ...where },
-        to: { scheduler: { userId: tour.proposedById, title, body, ...where } } as never,
-        actorId: principal.user.id,
-      }).catch(() => {});
-    }
-    return { kind: "accepted", value: { serverId: tour.id } };
-  }
-
-  if (p.endedOn && p.endedOn < tour.startDate) {
-    return {
-      kind: "rejected",
-      value: reject("validation", "A tour cannot end before the day it started."),
-    };
-  }
-
-  /* TIMES A MANAGER WROTE STAND. A phone catching up late does not undo them. */
-  const decided = tour.timesSetById != null;
-  const latest = Date.now() + CLOCK_SLACK_MS;
-  const startedAt =
-    !decided && !tour.startedAt && p.startedAt && p.startedAt <= latest ? new Date(p.startedAt) : null;
-  const from = startedAt ?? tour.startedAt;
-  const endedAt =
-    !decided && from && p.endedAt && p.endedAt <= latest && p.endedAt > from.getTime()
-      ? new Date(p.endedAt)
-      : null;
-  /* Past the planned end is the planned end: the tour never covered it. */
-  const day = endedAt ? calendarDate(endedAt) : (p.endedOn ?? null);
-  const last = day ? [day, tour.endDate].sort()[0]! : null;
-  const newEndedOn = last && last >= tour.startDate && last !== tour.endedOn ? last : null;
-  if (!startedAt && !endedAt && !newEndedOn) return { kind: "accepted", value: { serverId: tour.id } };
-
-  await db
-    .update(mbosTours)
-    .set({
-      ...(startedAt ? { startedAt } : {}),
-      ...(endedAt ? { endedAt } : {}),
-      ...(newEndedOn ? { endedOn: newEndedOn } : {}),
-      updatedAt: new Date(),
-      updatedById: principal.user.id,
-    })
-    .where(eq(mbosTours.id, tour.id));
-
-  /* Priced now, so his phone shows the meals today and not after tonight's job.
-     Never fails the sync: the nightly pass reaches the same dates. */
-  const floor = await tourMealsFrom();
-  if (floor && from) {
-    const dates = tripDates(from, endedAt ?? tour.endedAt, tour.endDate, floor, calendarDate(new Date()));
-    await refreshTripDays(dates.map((d) => ({ userId: tour.userId, day: d })));
-  }
-
-  const where = tour.cities.length ? tour.cities.join(" → ") : "his tour";
-  if (startedAt) {
-    await notifyManagers(
-      "field.tour.started",
-      "manager",
-      principal.user.id,
-      "A tour has started",
-      `${principal.user.name} has started the tour to ${where}.`,
-      "/sales/journeys",
-    );
-  }
-  if (endedAt || newEndedOn) {
-    await notifyManagers(
-      "field.tour.ended",
-      "manager",
-      principal.user.id,
-      "Back home from a tour",
-      `${principal.user.name} is back home from ${where}. The tour ended on ${last ?? tour.endedOn}` +
-        (last && last < tour.endDate ? `, before the planned ${tour.endDate}.` : ".") +
-        (p.endedByApp ? " The app ended it on seeing him at home, so please check the time." : ""),
-      "/sales/journeys",
-    );
+  if (p.declinedReason && !tour.cancelledAt && tour.proposedById) {
+    const title = "A salesman says they cannot go on a tour";
+    const body = `${principal.user.name}, tour from ${tour.startDate} to ${tour.endDate}: ${p.declinedReason}. The tour still stands until HR cancels it.`;
+    const where = { href: "/hrms/tours", mbosHref: null };
+    await notifyEvent("sales.tour.declined", {
+      message: { title, body, ...where },
+      to: { scheduler: { userId: tour.proposedById, title, body, ...where } } as never,
+      actorId: principal.user.id,
+    }).catch(() => {});
   }
 
   return { kind: "accepted", value: { serverId: tour.id } };
 }
-
-/* A handset clock a few minutes ahead is still telling the truth. */
-const CLOCK_SLACK_MS = 15 * 60_000;
 
 const territoryRequestSchema = z.object({
   kind: z.enum(["accept", "change"]),

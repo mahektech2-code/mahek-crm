@@ -8503,8 +8503,21 @@ export const mbosExpenses = pgTable(
      */
     supersededById: text("superseded_by_id"),
     supersedesId: text("supersedes_id"),
+
+    /**
+     * Set on every line of a date covered by a tour under the TOUR RULES
+     * (`mbos.tours.rulesFrom`). Such a line is paid through that tour's
+     * settlement and never through the monthly expense ledger or salary.
+     */
+    settlementTourId: text("settlement_tour_id"),
+    /** The town a hotel or fresh-up was in. */
+    stayCity: text("stay_city"),
+    /** HR passed a duplicate stay claim, and why. */
+    stayExceptionReason: text("stay_exception_reason"),
+    stayExceptionById: text("stay_exception_by_id").references(() => users.id),
   },
   (t) => [
+    index("mbos_expenses_settlement_tour_idx").on(t.settlementTourId),
     index("mbos_expenses_user_idx").on(t.userId, t.expenseDate),
     index("mbos_expenses_claim_idx").on(t.claimId),
     index("mbos_expenses_day_idx").on(t.expenseDayId),
@@ -8730,6 +8743,8 @@ export const expensePolicySetRevisions = pgTable(
     rules: jsonb("rules").$type<unknown[]>().notNull(),
     guidelines: jsonb("guidelines").$type<unknown[]>().notNull().default([]),
     note: text("note"),
+    /** The first date this version prices. Null = every date, as before effective dates. */
+    effectiveFrom: date("effective_from"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     createdById: text("created_by_id").references(() => users.id),
   },
@@ -10056,6 +10071,13 @@ export const mbosTours = pgTable(
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelledById: text("cancelled_by_id").references(() => users.id),
     cancelReason: text("cancel_reason"),
+    /** The expense policy he was on when the tour was made, so a later move does not reprice it. */
+    policySetId: text("policy_set_id"),
+    /** HR's final approval of the claim. Accounts settles only after it. */
+    claimApprovedAt: timestamp("claim_approved_at", { withTimezone: true }),
+    claimApprovedById: text("claim_approved_by_id").references(() => users.id),
+    /** What the claim came to when HR approved it, to show a later change. */
+    claimApprovedPaise: bigint("claim_approved_paise", { mode: "number" }),
   },
   (t) => [index("mbos_tours_user_idx").on(t.userId, t.startDate)],
 );
@@ -23451,3 +23473,102 @@ export const erpDrumLotBaselines = pgTable("erp_drum_lot_baselines", {
   purchaseId: text("purchase_id").primaryKey(),
   emptied: integer("emptied").notNull(),
 });
+
+/* --------------------------------------- the outstation tour's own records */
+
+/**
+ * How the night of `night` was spent on a tour. Only a `hotel` stay earns a
+ * hotel; `other` needs HR's written exception; a train or bus never does.
+ */
+export const mbosTourNights = pgTable(
+  "mbos_tour_nights",
+  {
+    id: text("id").primaryKey(),
+    tourId: text("tour_id")
+      .notNull()
+      .references(() => mbosTours.id, { onDelete: "cascade" }),
+    night: date("night").notNull(),
+    type: text("type").notNull(),
+    hotelName: text("hotel_name"),
+    city: text("city"),
+    exceptionReason: text("exception_reason"),
+    exceptionById: text("exception_by_id").references(() => users.id),
+    setById: text("set_by_id").references(() => users.id),
+    setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mbos_tour_nights_key").on(t.tourId, t.night),
+    check("mbos_tour_nights_type", sql`${t.type} in ('hotel','train','bus','other')`),
+  ],
+);
+
+/** An advance a salesman asked for against a tour. HR decides; accounts pays. */
+export const mbosTourAdvances = pgTable(
+  "mbos_tour_advances",
+  {
+    /** Minted on the handset where he asked there, so a re-sent request is one row. */
+    id: text("id").primaryKey(),
+    tourId: text("tour_id")
+      .notNull()
+      .references(() => mbosTours.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requestedPaise: bigint("requested_paise", { mode: "number" }).notNull(),
+    reason: text("reason"),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    status: text("status").notNull().default("requested"),
+    approvedPaise: bigint("approved_paise", { mode: "number" }),
+    decidedById: text("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+  },
+  (t) => [
+    index("mbos_tour_advances_tour_idx").on(t.tourId),
+    index("mbos_tour_advances_status_idx").on(t.status),
+    check("mbos_tour_advances_status", sql`${t.status} in ('requested','approved','rejected')`),
+    check("mbos_tour_advances_amount", sql`${t.requestedPaise} > 0`),
+  ],
+);
+
+/**
+ * Money handed to a salesman for a tour: an advance, or the final settlement.
+ * Kept apart from salary and from the monthly expense payouts. A wrong entry
+ * is VOIDED with a reason, never edited. What he holds or is owed is derived
+ * (`engines/tour-settlement.ts`).
+ */
+export const mbosTourPayments = pgTable(
+  "mbos_tour_payments",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tourId: text("tour_id")
+      .notNull()
+      .references(() => mbosTours.id, { onDelete: "cascade" }),
+    advanceId: text("advance_id").references(() => mbosTourAdvances.id),
+    kind: text("kind").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    paidOn: date("paid_on").notNull(),
+    mode: text("mode").notNull(),
+    reference: text("reference").notNull(),
+    note: text("note"),
+    recordedById: text("recorded_by_id").references(() => users.id),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedById: text("voided_by_id").references(() => users.id),
+    voidReason: text("void_reason"),
+  },
+  (t) => [
+    index("mbos_tour_payments_user_idx").on(t.userId, t.paidOn),
+    index("mbos_tour_payments_tour_idx").on(t.tourId),
+    /* One bank reference pays once. */
+    uniqueIndex("mbos_tour_payments_reference_key")
+      .on(t.mode, sql`lower(${t.reference})`)
+      .where(sql`${t.voidedAt} is null`),
+    check("mbos_tour_payments_kind", sql`${t.kind} in ('advance','settlement')`),
+    check("mbos_tour_payments_mode", sql`${t.mode} in ('gpay','bank')`),
+    check("mbos_tour_payments_amount", sql`${t.amountPaise} > 0`),
+  ],
+);

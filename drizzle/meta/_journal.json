@@ -3347,6 +3347,13 @@
       "when": 1798876238328,
       "tag": "0485_weekly_off",
       "breakpoints": true
+    },
+    {
+      "idx": 479,
+      "version": "7",
+      "when": 1798887991184,
+      "tag": "0486_tour_expense_settlement",
+      "breakpoints": true
     }
   ]
 }

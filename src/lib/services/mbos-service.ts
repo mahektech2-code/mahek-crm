@@ -3707,6 +3707,7 @@ async function salaryFor(userId: string): Promise<Record<string, unknown>[]> {
                        from mbos_expenses ex
                       where ex.user_id = ${userId}
                         and ex.superseded_by_id is null
+                        and ex.settlement_tour_id is null
                         and ex.expense_date >= p."from" and ex.expense_date < p."to"), 0)
              as "reimbursedPaise",
 

@@ -223,6 +223,8 @@ export function AccountsShell({
         },
         /* Who holds the company's cash; entered on the ERP's Petty Cash. */
         { href: "/accounts/cash", label: "Cash with people", icon: "wallet" },
+        /* Outstation tours: advances to pay, settlements and each salesman's balance. */
+        { href: "/accounts/tour-payments", label: "Tour payments", icon: "wallet" },
         /* What every department says it spent; the money itself is Petty Cash and Tally. */
         { href: "/accounts/expenses", label: "Expenses", icon: "wallet" },
         { href: "/accounts/whatsapp", label: "WhatsApp", icon: "chat" },

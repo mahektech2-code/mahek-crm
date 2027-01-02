@@ -16,7 +16,6 @@ import { tourRangeLabel, tourRoute, tourSpan, type AwayRun } from "@/lib/tour-ru
 import { money } from "@/lib/format";
 import { PaiseInput } from "@/components/ui/primitives";
 import { TourBand, TourTag } from "./tour-parts";
-import { StartTourButton } from "./start-tour";
 import { HEALTH_BAND_LABELS } from "@/lib/engines/inactivity";
 
 /* The words are the shared ones — the same map the owner's report and the
@@ -307,11 +306,6 @@ export function JourneysScreen({
     <>
       {/* ------------------------------------------------------- the controls */}
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-[6px] border border-line bg-surface px-4 py-3">
-        {selected ? (
-          <div className="order-last ml-auto">
-            <StartTourButton salesmanId={selected.id} salesmanName={selected.name} />
-          </div>
-        ) : null}
         <label className="block">
           <span className="mb-1 block text-[11px] font-medium tracking-[0.04em] text-muted uppercase">
             From

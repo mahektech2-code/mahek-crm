@@ -4459,6 +4459,66 @@ export const SETTINGS = [
   },
 
   {
+    key: "mbos.tours.rulesFrom",
+    type: "text",
+    nullable: true,
+    format: "date",
+    category: "mbos-expenses",
+    label: "New tour expense rules start on",
+    description:
+      "YYYY-MM-DD. A tour starting on or after this date uses the tour rules: meals from the timings below, hotel and fresh-up at cost up to each policy's limit, HR approves, and accounts settles it apart from salary. Blank keeps every tour on the old rules. Earlier tours are never repriced.",
+    default: "",
+  },
+  {
+    key: "mbos.tours.breakfastLeftBefore",
+    type: "text",
+    category: "mbos-expenses",
+    label: "Tour breakfast: left before",
+    description: "On a tour, breakfast needs him to have left before this time (24-hour, HH:MM).",
+    default: "08:00",
+  },
+  {
+    key: "mbos.tours.lunchLeftBefore",
+    type: "text",
+    category: "mbos-expenses",
+    label: "Tour lunch: left before",
+    description: "On a tour, lunch needs him to have left before this time.",
+    default: "13:00",
+  },
+  {
+    key: "mbos.tours.dinnerLeftBefore",
+    type: "text",
+    category: "mbos-expenses",
+    label: "Tour dinner: left before",
+    description: "On a tour, dinner needs him to have left before this time.",
+    default: "19:00",
+  },
+  {
+    key: "mbos.tours.breakfastBackAt",
+    type: "text",
+    category: "mbos-expenses",
+    label: "Tour breakfast: back at or after",
+    description: "On the last day, breakfast needs him to return at this time or later.",
+    default: "08:00",
+  },
+  {
+    key: "mbos.tours.lunchBackAt",
+    type: "text",
+    category: "mbos-expenses",
+    label: "Tour lunch: back at or after",
+    description: "On the last day, lunch needs him to return at this time or later.",
+    default: "13:00",
+  },
+  {
+    key: "mbos.tours.dinnerBackAfter",
+    type: "text",
+    category: "mbos-expenses",
+    label: "Tour dinner: back after",
+    description: "On the last day, dinner needs him to return after this time.",
+    default: "22:30",
+  },
+
+  {
     key: "mbos.tours.pastEntryDays",
     type: "integer",
     category: "mbos-expenses",
@@ -4468,18 +4528,6 @@ export const SETTINGS = [
     default: 15,
     min: 1,
     max: 90,
-  },
-
-  {
-    key: "mbos.tours.awayKm",
-    type: "integer",
-    category: "mbos-expenses",
-    label: "Out-of-town distance for tours",
-    description:
-      "Kilometres from a salesman's approved home pin beyond which he counts as out of town. A punch-in farther than this with no tour asks him whether he is on tour, and a started tour ends itself on coming home only after he has been this far away.",
-    default: 25,
-    min: 5,
-    max: 500,
   },
 
   /* --------------------------------------------- travel and expense policy */
@@ -8711,6 +8759,21 @@ export function checkConsistency(config: Config): string[] {
   ) {
     problems.push("The \"you are home\" reminder must come before the day closes itself at home.");
   }
+  /* A tour meal time typed as "8 am" would compare as text and pay wrongly. */
+  for (const key of [
+    "mbos.tours.breakfastLeftBefore",
+    "mbos.tours.lunchLeftBefore",
+    "mbos.tours.dinnerLeftBefore",
+    "mbos.tours.breakfastBackAt",
+    "mbos.tours.lunchBackAt",
+    "mbos.tours.dinnerBackAfter",
+  ] as const) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(config[key])) {
+      problems.push("Tour meal times must be 24-hour HH:MM, such as 08:00 or 22:30.");
+      break;
+    }
+  }
+
   const updateUrl = config["mbos.app.updateUrl"].trim();
   if (updateUrl && !/^https:\/\//.test(updateUrl)) {
     problems.push("The MBOS download link must start with https://.");
@@ -9959,8 +10022,14 @@ export type Config = {
   "mbos.expenses.billPhotoThresholdPaise": number;
   "mbos.expenses.backdatedDaysAllowed": number;
   "mbos.expenses.tourMealsFrom": string;
+  "mbos.tours.rulesFrom": string;
+  "mbos.tours.breakfastLeftBefore": string;
+  "mbos.tours.lunchLeftBefore": string;
+  "mbos.tours.dinnerLeftBefore": string;
+  "mbos.tours.breakfastBackAt": string;
+  "mbos.tours.lunchBackAt": string;
+  "mbos.tours.dinnerBackAfter": string;
   "mbos.tours.pastEntryDays": number;
-  "mbos.tours.awayKm": number;
   "expenses.policyFallbackToConfig": boolean;
   "expenses.gpsRoadFactorBps": number;
   "expenses.gpsMinCoveragePct": number;

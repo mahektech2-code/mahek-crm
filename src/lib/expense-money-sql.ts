@@ -74,3 +74,14 @@ export function approvedAmountSql(e: string): SQL {
 export function decisionNoteSql(e: string): SQL {
   return ownApproval(e, "decision_note");
 }
+
+/**
+ * True for an expense approval whose line is an outstation tour's. Those are
+ * HR's to decide and Accounts' to pay, so no monthly queue or count carries
+ * them. `ap` is the caller's alias for `mbos_approvals`.
+ */
+export function isTourClaimApprovalSql(ap: string): SQL {
+  const a = sql.raw(ap);
+  return sql`exists (select 1 from mbos_expenses tx
+                      where tx.id = ${a}.subject_id and tx.settlement_tour_id is not null)`;
+}

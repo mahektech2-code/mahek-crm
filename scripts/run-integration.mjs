@@ -392,6 +392,8 @@ const files = [
   "src/lib/outstation-tours.test.ts",
   // HR schedules, changes, cancels and back-dates a salesman's tour.
   "src/lib/hr-tour-scheduler.test.ts",
+  // Outstation tour money: food from HR's times, claim rules, advances and settlement.
+  "src/lib/tour-expense.test.ts",
   // Who a holiday reaches — company, state, city, named — on the right phones.
   "src/lib/holidays.test.ts",
   // Price lists: the engines are pure and the reader is pinned against the

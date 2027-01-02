@@ -90,6 +90,7 @@ export const EXPENSE_KIND_OPTIONS: readonly { value: ExpenseKind; label: string 
   { value: "food", label: "Food" },
   { value: "lodging", label: "Hotel" },
   { value: "local_transport", label: "Local transport" },
+  { value: "fresh_up", label: "Fresh-up" },
   { value: "other", label: "Other" },
 ];
 
@@ -304,6 +305,15 @@ export const RULE_KINDS: readonly RuleKindSpec[] = [
         help: "On the client's own figures ₹250 is breakfast plus lunch, so it plainly IS the morning's meal allowance rather than a payment on top of it.",
       },
     ],
+  },
+  {
+    kind: "fresh_up",
+    label: "Fresh-up / day use",
+    blurb: "A room or dormitory used to bathe and change after an overnight journey. Paid what it cost, up to this. Never a night's stay.",
+    scope: "none",
+    /* A daytime room, the requirement the hotel rule's day-use switch answers. */
+    requirements: [33],
+    fields: [{ key: "maxPaise", label: "Most for one fresh-up", type: "paise", required: true, min: 0 }],
   },
   {
     kind: "lodging",
@@ -679,6 +689,8 @@ export function parseRule(row: {
         amountPaise: req("amountPaise"),
         replacesMeals: v.replacesMeals !== false,
       };
+    case "fresh_up":
+      return { ...q, kind: "fresh_up", maxPaise: req("maxPaise") };
     case "lodging":
       return {
         ...q,
@@ -796,6 +808,8 @@ export function describeRule(rule: PolicyRule): string {
       return `Arriving overnight between ${clockOf(rule.arrivalFromMinutes)} and ${clockOf(rule.arrivalToMinutes)} with no hotel is worth ${rupeesOf(rule.amountPaise)}${
         rule.replacesMeals ? ", instead of the day's meals" : ", on top of the day's meals"
       }.`;
+    case "fresh_up":
+      return `A fresh-up room is paid what it cost, up to ${rupeesOf(rule.maxPaise)}, with its bill.`;
     case "lodging":
       return `A hotel night is ${rule.flatPerNight ? `paid a fixed ${rupeesOf(rule.maxPerNightPaise)}, whatever the bill` : `allowed up to ${rupeesOf(rule.maxPerNightPaise)}`}${
         rule.dayUseAllowed ? ", and a daytime room is reimbursed too" : ". A room with no night in it pays nothing"

@@ -23,6 +23,7 @@ import { gpsDistanceForLeg, type Fix, type TrailOptions } from "@/lib/engines/tr
 import { duplicateCandidates, type ClaimFacts } from "@/lib/engines/expense-fraud";
 import { getConfig } from "@/lib/config/store";
 import { policyForDate, resolveSubject } from "./expense-policy-service";
+import { commonTourTimings, ruledTourFor, tourPolicy } from "./tour-rules-service";
 import { tripClockFor } from "./tour-trip-service";
 
 /* ---------------------------------------------------------------------------
@@ -325,7 +326,8 @@ export async function priceDay(userId: string, day: string): Promise<DayAnswer |
           cityClass: s.cityClass,
         }));
 
-  const policy = await policyForDate(day, userId);
+  const ruled = await ruledTourFor(userId, day);
+  const policy = ruled ? await tourPolicy(ruled, userId, day) : await policyForDate(day, userId);
   if (!policy) {
     return {
       day: row,
@@ -351,6 +353,16 @@ export async function priceDay(userId: string, day: string): Promise<DayAnswer |
         departedMinutes: trip.departedMinutes,
         returnedMinutes: trip.returnedMinutes,
       },
+      departedFromHometown: true,
+    };
+  }
+  /* Under the tour rules meals follow the tour's times alone: with no start
+     recorded there is nothing to count them from, whatever the punches say. */
+  if (ruled) {
+    facts = {
+      ...facts,
+      tour: await commonTourTimings(),
+      clock: trip ? facts.clock : { ...facts.clock, departedMinutes: null, returnedMinutes: null },
       departedFromHometown: true,
     };
   }

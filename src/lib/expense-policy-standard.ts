@@ -30,7 +30,7 @@ export const STANDARD_POLICY_TITLE = "Mahek standard expense policy";
  * (`ensureStandardSet`); one somebody has edited is left alone, and the editor's
  * "Reset to shipped defaults" is how it takes them.
  */
-export const STANDARD_DEFAULTS_VERSION = 2;
+export const STANDARD_DEFAULTS_VERSION = 3;
 
 /**
  * The written lines of the issued policy document that are not a figure: how
@@ -120,6 +120,9 @@ const RULES: PolicyRule[] = [
     dayUseAllowed: false,
     flatPerNight: true,
   },
+
+  /* ---- a room only to bathe and change after an overnight journey ---- */
+  { ...ANY, kind: "fresh_up", maxPaise: rs(250) },
 
   /* ---- local travel at actuals ---- */
   {
@@ -440,6 +443,14 @@ export function policyInWords(
           note: "a stay needs a night",
         },
   ]);
+
+  for (const f of only("fresh_up")) {
+    hotel.push({
+      label: withWho("Fresh-up (bathe and change)", f, g),
+      value: `up to ${money(f.maxPaise)}`,
+      note: "on tour, with the bill",
+    });
+  }
 
   const bills: PolicyLine[] = only("actuals")
     .filter((r) => r.scopeKey.startsWith("category:"))

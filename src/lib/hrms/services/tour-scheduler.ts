@@ -25,8 +25,9 @@ import { err, ok, type Result } from "@/lib/result";
 import { policyForDate, resolveSubject } from "@/lib/services/expense-policy-service";
 import { ensureDay, travelModes } from "@/lib/services/expense-service";
 import { refreshDayMoney, refreshTripDays } from "@/lib/services/expense-submit-service";
+import { commonTourTimings, tourRulesFrom } from "@/lib/services/tour-rules-service";
 import { tourLastDaySql, tourStateSql } from "@/lib/services/tour-service";
-import { tourMealsFrom, tripDates } from "@/lib/services/tour-trip-service";
+import { tourMealsFrom, tripDates, tripPricingFrom } from "@/lib/services/tour-trip-service";
 import { holidayApplies } from "../engines/leave";
 import { allPeople } from "./people";
 
@@ -455,7 +456,7 @@ export async function cancelTour(actorId: string, tourId: string, reason: string
       .where(and(eq(mbosApprovals.subjectType, "expense"), inArray(mbosApprovals.subjectId, lines.map((l) => l.id))));
   }
   const days = new Set(lines.map((l) => String(l.day)));
-  const from = await tourMealsFrom();
+  const from = await tripPricingFrom();
   if (from && tour.startedAt) {
     for (const d of tripDates(tour.startedAt, tour.endedAt, tour.endDate, from, await today())) days.add(d);
   }
@@ -488,7 +489,9 @@ export async function previewPastTour(actorId: string, p: PastInput): Promise<Re
 
   const startedAt = instant(p.from, p.leftAt);
   const endedAt = instant(p.to, p.backAt);
-  const mealsFrom = await tourMealsFrom();
+  const rulesFrom = await tourRulesFrom();
+  const timings = rulesFrom && p.from >= rulesFrom ? await commonTourTimings() : null;
+  const mealsFrom = timings ? p.from : await tourMealsFrom();
   const nights = new Map(nightsInside(p).map((n) => [n.date, n.city]));
 
   const [recorded, food, paid] = await Promise.all([
@@ -529,6 +532,7 @@ export async function previewPastTour(actorId: string, p: PastInput): Promise<Re
             day: date,
             clock: { departedMinutes: clock.departedMinutes, returnedMinutes: clock.returnedMinutes, arrivedAtDestinationMinutes: null },
             departedFromHometown: true,
+            tour: timings,
             stayedInHotel: false,
             overnight: nights.has(date),
             legs: [],
@@ -583,6 +587,10 @@ export async function savePastTour(actorId: string, p: PastInput): Promise<Resul
     if (mine.length !== proofIds.length) return err("A proof file did not upload. Attach it again.", "validation");
   }
 
+  const rulesFrom = await tourRulesFrom();
+  /* Under the tour rules a bill typed here is still decided on the tour's own
+     page, where the night halt, the cap and duplicates are checked. */
+  const underRules = !!rulesFrom && p.from >= rulesFrom;
   const tourId = id("mbos_tour");
   const startedAt = instant(p.from, p.leftAt);
   const endedAt = instant(p.to, p.backAt);
@@ -633,7 +641,9 @@ export async function savePastTour(actorId: string, p: PastInput): Promise<Resul
         .update(attachments)
         .set({ parentType: "mbos_expense", parentId: expenseId, updatedAt: now })
         .where(eq(attachments.id, l.proofId));
-      await tx.insert(mbosApprovals).values(approvedRow("expense", expenseId, p.userId, actorId, l.paise, "Entered by HR with a past tour."));
+      if (!underRules) {
+        await tx.insert(mbosApprovals).values(approvedRow("expense", expenseId, p.userId, actorId, l.paise, "Entered by HR with a past tour."));
+      }
     }
     await tx.insert(auditLog).values({
       id: id("aud"),
@@ -646,7 +656,7 @@ export async function savePastTour(actorId: string, p: PastInput): Promise<Resul
   });
 
   /* Never fails the save: the nightly pass reaches the same dates. */
-  const from = await tourMealsFrom();
+  const from = await tripPricingFrom();
   if (from) {
     await refreshTripDays(tripDates(startedAt, endedAt, p.to, from, await today()).map((day) => ({ userId: p.userId, day })));
   }

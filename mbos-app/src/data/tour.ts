@@ -16,8 +16,8 @@ import {
  *
  * Imports the database and configuration and nothing else at the top, because
  * the trail recorder and `arrival.ts` ask `maxDayHoursFor` and neither may
- * drag the outbox in with it. The one write here (`endTourEarly`) loads the
- * write path when it runs. The rule itself is `engines/tour.ts`.
+ * drag the outbox in with it. Nothing here ends a tour: that is HR's. The
+ * rule itself is `engines/tour.ts`.
  */
 
 export type { ActiveTour } from '../engines/tour';
@@ -54,22 +54,6 @@ export async function maxDayHoursFor(inAt: number | null): Promise<number> {
   const tourHours = await getConfig<number>('mbos.attendance.tourMaxDayHours', 30);
   const onTour = (await activeTourOn(isoDate(new Date(inAt)))) != null;
   return dayHoursLimit({ onTour, serviceHours, tourHours });
-}
-
-/**
- * "Back home, tour over" before the last planned day. The office keeps
- * `ended_on`; the phone writes its own copy at once, so the tour stops
- * covering tomorrow even with no signal. Paperwork, so no location.
- */
-export async function endTourEarly(tourId: string, day: string): Promise<void> {
-  const { updateAndQueue } = await import('./write');
-  await updateAndQueue({
-    table: 'tours',
-    entityType: 'tour',
-    id: tourId,
-    patch: { endedOn: day },
-    location: false,
-  });
 }
 
 /* ------------------------------------------------ travelling overnight */

@@ -388,3 +388,48 @@ a typed distance or two odometer readings.
 **SALARY SAYS WHAT WAS PAID BACK.** `salaryFor` sends `paidBackPaise`, the
 month's `mbos_expense_payouts` (not voided) — "approved to pay back" was all
 the phone could say, and approved is not in his account.
+
+## Outstation tour expenses (Jan 2027)
+
+Mahek's "Salesman Expense Policy & Tour Management". Local expenses are
+untouched; a tour under these rules is settled apart from salary.
+
+**THE SWITCH IS `mbos.tours.rulesFrom`, blank by default.** An approved tour
+STARTING on or after that date is under the rules; nothing earlier is repriced.
+
+**FOOD IS ONE FORMULA PER DATE** (`DayFacts.tour` in `engines/expense-policy.ts`,
+fed the trip's own times): he left before the meal's cut-off AND was back at or
+after its return time (dinner: after). The six times are `mbos.tours.*` and
+common to everybody; the amounts are the salesman's policy. No tour start
+recorded means no food, whatever the punches say. No automatic dormitory on
+tour, and hotel is the actual up to the cap even where the policy pays it flat.
+
+**A TOUR LINE IS TAGGED, and that tag is the whole separation.**
+`mbos_expenses.settlement_tour_id`, set in `refreshDayMoney`. Tagged lines are
+left out of the monthly ledger, payouts, the salary screen, the claims list and
+the sales manager's approval queue, and `decideExpense` refuses them: HR decides
+them on HRMS → Tours → Expenses. A new reader of `mbos_expenses` that pays
+monthly money has to exclude them too.
+
+**Claims.** A hotel needs its night recorded as a hotel stay
+(`mbos_tour_nights`: a train or bus night never pays one; "other" needs HR's
+reason). Fresh-up is its own kind with its own cap. A second hotel or fresh-up,
+or both on one date, needs HR's written exception.
+
+**Money.** HR approves advances and the whole claim; Accounts pays on
+`/accounts/tour-payments` (screen plus `payment.confirm`). `tourBalance` is one
+running balance per salesman, derived every time, so an excess carries to the
+next tour and a correction after payment needs no adjustment row. A payment
+reference is used once and a payment is voided, never edited.
+
+**Policy history.** The set is stamped on the tour
+(`mbos_tours.policy_set_id`); a revision saved with "effective from" leaves
+earlier tour days on the rules they had (`setRulesOn`).
+
+**The handset** reads and writes `/api/mbos/tour-money` online (nights,
+advances, balance). Hotel and Fresh-up bills are ordinary claims.
+
+**Only HR starts, ends and corrects a tour** (`/hrms/tours/<id>`). The Salesman
+App and the Sales Dashboard show the times and write none. An old build's Start,
+End or "cannot go" is accepted and changes nothing; "cannot go" notifies whoever
+scheduled the tour.

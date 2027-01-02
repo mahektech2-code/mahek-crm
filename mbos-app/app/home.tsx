@@ -71,7 +71,6 @@ import { OdometerCamera, type OdometerResult } from '../src/components/ui/odomet
 import { BottomSheet } from '../src/components/ui/overlays';
 import { TripCard } from '../src/components/home/TripCard';
 import { TourPopups } from '../src/components/home/TourPopups';
-import { endTrip, looksOnTour, openTrip } from '../src/data/trip';
 import { TravelModeList } from '../src/components/ui/travel-mode-list';
 import {
   abandonLeg,
@@ -91,7 +90,6 @@ import {
   activeTourOn,
   clearOvernight,
   dayEndOn,
-  endTourEarly,
   lastNightOn,
   spentOnTour,
   startOvernight,
@@ -364,8 +362,6 @@ export default function Home() {
   const answerDayEnd = React.useRef<((a: DayEndChoice | null) => void) | null>(null);
   const [tourOver, setTourOver] = React.useState<TourSummary | null>(null);
   /* Bumped to ask "Are you on tour?" after a punch-in far from home. */
-  const [askTrip, setAskTrip] = React.useState(0);
-  const [tripVersion, setTripVersion] = React.useState(0);
 
   /*
    * The clock, as state and ticked — never read during render.
@@ -1011,7 +1007,6 @@ export default function Home() {
 
       set({ gps: fix ? 'locked' : 'off' });
       load();
-      if (await looksOnTour(fix).catch(() => false)) setAskTrip((n) => n + 1);
 
       askWhyAwayFromBase(row.id, fix, base, radius, 'Day started', !!(await activeTourOn(isoDate(new Date()))));
     } finally {
@@ -1188,17 +1183,6 @@ export default function Home() {
           : undefined,
       );
       if (out.ok && opts.arrived) await clearOvernight().catch(() => {});
-      /* BACK HOME BEFORE THE LAST PLANNED DAY ends the tour today, so it stops
-         covering tomorrow here at once and at the office when it lands. */
-      if (out.ok && tour && choice?.kind === 'home' && todayIso < tour.lastDay) {
-        try {
-          const trip = await openTrip();
-          if (trip && trip.id === tour.id) await endTrip(tour.id, Date.now());
-          else await endTourEarly(tour.id, todayIso);
-        } catch {
-          notify('Punched out. The tour end did not save. Tell your manager you are back.', 'warn');
-        }
-      }
       /* NOTHING WAS CLOSED, so nothing else may be. The travel session used
          to be ended here whatever the punch-out said — so a punch-out refused
          after midnight still closed the day's meter at the closing reading,
@@ -1411,7 +1395,7 @@ export default function Home() {
             sub: tourToday.isLastDay ? null : `Tomorrow: day ${tourToday.dayIndex + 1} of ${tourToday.dayCount}, punch in from here`,
           }
         : day && checkedIn && !day.running && todayEnd === 'home'
-          ? { title: 'Back home · tour over', sub: null }
+          ? { title: 'Back home', sub: null }
           : {
               title: `${tourRouteLabel(tourToday)} · day ${tourToday.dayIndex} of ${tourToday.dayCount}`,
               sub:
@@ -1723,8 +1707,8 @@ export default function Home() {
           spentPaise={tourFacts.spentPaise}
         />
       ) : null}
-      {userId ? <TripCard userId={userId} ask={askTrip} notify={notify} version={tripVersion} /> : null}
-      {userId ? <TourPopups notify={notify} onChanged={() => setTripVersion((n) => n + 1)} /> : null}
+      {userId ? <TripCard /> : null}
+      {userId ? <TourPopups notify={notify} /> : null}
       <HomeTimeCard running={!!day?.running} sessionInAt={day?.sessions.find((x) => x.outAt == null)?.inAt ?? null} />
       {/* ---- whether this phone will record the day at all ----
 

@@ -15,10 +15,10 @@ import type { ExpenseKind } from './generated/expense-policy';
 import type { ClaimPreview } from './claim-preview';
 import { dmy, inrFromPaise } from '../lib/format';
 
-export type ChipKey = 'fuel' | 'travel' | 'hotel' | 'food' | 'local' | 'other';
+export type ChipKey = 'fuel' | 'travel' | 'hotel' | 'food' | 'local' | 'other' | 'freshup';
 
 /**
- * The six chips the design draws, and the policy KIND and legacy CATEGORY each
+ * The design's six chips plus Fresh-up, and the policy KIND and legacy CATEGORY each
  * is saved under (see `CLAIM_KINDS` — the two are different vocabularies).
  *
  * FUEL HAS NO KIND OF ITS OWN. The policy pays his own bike or car by the
@@ -33,10 +33,13 @@ export const CLAIM_CHIPS: { key: ChipKey; label: string; word: string; kind: Exp
   { key: 'food', label: 'Food', word: 'food', kind: 'food', category: 'food' },
   { key: 'local', label: 'Local', word: 'local travel', kind: 'local_transport', category: 'travel' },
   { key: 'other', label: 'Other', word: 'other bills', kind: 'other', category: 'other' },
+  /* A room or dormitory to bathe and change after a night on a train or bus.
+     Not a hotel night: its own cap, and HR approves it. */
+  { key: 'freshup', label: 'Fresh-up', word: 'fresh-up', kind: 'fresh_up', category: 'lodging' },
 ];
 
 export function chipFor(key: ChipKey) {
-  return CLAIM_CHIPS.find((c) => c.key === key) ?? CLAIM_CHIPS[CLAIM_CHIPS.length - 1]!;
+  return CLAIM_CHIPS.find((c) => c.key === key) ?? CLAIM_CHIPS.find((c) => c.key === 'other')!;
 }
 
 /** What the bill read suggested, accepted only if it is one of the chips. */

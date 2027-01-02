@@ -5,6 +5,7 @@ import { APP_TIMEZONE, addDays, calendarDate, type BusinessDate } from "@/lib/bu
 import { getConfig } from "@/lib/config/store";
 import { tourDayClock, type TourDayClock } from "@/lib/engines/tour-days";
 import { today } from "@/lib/recompute";
+import { tourRulesFrom } from "./tour-rules-service";
 import { tourApprovedSql } from "./tour-service";
 
 /* ---------------------------------------------------------------------------
@@ -20,6 +21,14 @@ export async function tourMealsFrom(): Promise<string | null> {
   return (await getConfig())["mbos.expenses.tourMealsFrom"] || null;
 }
 
+/**
+ * The first date a recorded trip changes what a day earns, under either rule —
+ * what every write of a tour's times reprices from. Null = neither is on.
+ */
+export async function tripPricingFrom(): Promise<string | null> {
+  return [await tourMealsFrom(), await tourRulesFrom()].filter((f): f is string => !!f).sort()[0] ?? null;
+}
+
 type TripRow = { tourId: string; startedAt: string; endedAt: string | null; endDate: string };
 
 /** His approved trip covering this date, with the away-times for it. */
@@ -29,12 +38,16 @@ export async function tripClockFor(
   now: Date = new Date(),
 ): Promise<(TourDayClock & { tourId: string }) | null> {
   const from = await tourMealsFrom();
-  if (!from || day < from) return null;
+  const ruled = await tourRulesFrom();
+  /* A tour under the tour rules is read whatever `tourMealsFrom` says. */
+  const old = from && day >= from ? sql`true` : sql`false`;
+  const byRules = ruled ? sql`t.start_date >= ${ruled}::date` : sql`false`;
   const rows = await db.execute<TripRow>(sql`
     select t.id as "tourId", t.started_at as "startedAt", t.ended_at as "endedAt",
            coalesce(t.ended_on, t.end_date)::text as "endDate"
       from mbos_tours t
      where t.user_id = ${userId}
+       and (${old} or ${byRules})
        and t.started_at is not null
        and (t.started_at at time zone ${APP_TIMEZONE})::date <= ${day}::date
        and t.end_date >= ${day}::date
@@ -50,7 +63,7 @@ export async function tripClockFor(
 
 /** Every date in `[since, today]` that some recorded trip covers. */
 export async function tripDaysSince(since: string): Promise<{ userId: string; day: string }[]> {
-  const from = await tourMealsFrom();
+  const from = await tripPricingFrom();
   if (!from) return [];
   const floor = since > from ? since : from;
   const now = await today();
