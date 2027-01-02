@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { cx } from "@/components/ui/primitives";
 import { hrmsRunAction } from "@/lib/actions/hrms-screens";
+import { LEAVE_DAY_CHOICES, LEAVE_DAY_WORDS, type LeaveDayChoice } from "@/lib/hrms/engines/leave-day";
 
 /* The interactive halves of HR's attendance register: the office picker, the
    export, the monthly lock and the decisions on its exception list. Every
@@ -187,6 +188,56 @@ export function DecideOffDay({ id, why }: { id: string; why: string | null }) {
           Back
         </button>
         <button type="button" className={PRIMARY} disabled={busy} onClick={() => run("register", "decideOffDay", id, { choice, note })}>
+          Save
+        </button>
+      </div>
+      <Said msg={msg} />
+    </div>
+  );
+}
+
+/** HR's decision on a day worked on approved leave, or a change to it. */
+export function DecideLeaveDay({ id, why, current }: { id: string; why: string | null; current: LeaveDayChoice | null }) {
+  const { busy, msg, run } = useRun();
+  const options = LEAVE_DAY_CHOICES.filter((c) => c !== current);
+  const [open, setOpen] = React.useState(false);
+  const [choice, setChoice] = React.useState<LeaveDayChoice>(options[0]);
+  const [reason, setReason] = React.useState("");
+  if (!open)
+    return (
+      <div className="grid justify-items-end gap-1">
+        <button type="button" className={BTN} disabled={!!why} title={why ?? undefined} onClick={() => setOpen(true)}>
+          {current ? "Change" : "Decide"}
+        </button>
+        <Said msg={msg} />
+      </div>
+    );
+  return (
+    <div className="grid w-[220px] gap-1.5">
+      <select aria-label="What happens to the leave" value={choice} onChange={(e) => setChoice(e.target.value as LeaveDayChoice)} className="h-[30px] rounded-[7px] border border-line-strong bg-surface px-2 text-[13px]">
+        {options.map((c) => (
+          <option key={c} value={c}>
+            {LEAVE_DAY_WORDS[c]}
+          </option>
+        ))}
+      </select>
+      <input aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required)" className="h-[30px] rounded-[7px] border border-line-strong px-2 text-[13px]" />
+      <div className="flex justify-end gap-2">
+        <button type="button" className={BTN} onClick={() => setOpen(false)}>
+          Back
+        </button>
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={busy || !reason.trim()}
+          title={reason.trim() ? undefined : "Say why"}
+          onClick={async () => {
+            if (await run("register", "decideLeaveDay", id, { choice, reason })) {
+              setOpen(false);
+              setReason("");
+            }
+          }}
+        >
           Save
         </button>
       </div>

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cx } from "@/components/ui/primitives";
 import { has, managesFor, resolvesHelpFor, type HrmsContext } from "@/lib/hrms/access";
-import { canLockMonth, decidesOffDayFor, scopeFor } from "@/lib/hrms/screens/attendance";
+import { canLockMonth, decidesLeaveDayFor, decidesOffDayFor, scopeFor } from "@/lib/hrms/screens/attendance";
 import { hrmsScreenModule } from "@/lib/hrms/screens";
 import { today } from "@/lib/hrms/server";
 import { attendanceCfg } from "@/lib/hrms/services/attendance";
@@ -11,7 +11,7 @@ import { shiftMonth } from "@/lib/hrms/engines/attendance-month";
 import { hrmsLink } from "@/lib/hrms/registry";
 import { fdShort, hm, todayIST as isoOf, weekdayOf } from "@/lib/hrms/time";
 import { ReviewButtons } from "./attendance-client";
-import { ApproveHelp, ApproveLeave, DecideOffDay, ExportRegister, LockMonth, OfficePick, SetOutTime } from "./attendance-register-client";
+import { ApproveHelp, ApproveLeave, DecideLeaveDay, DecideOffDay, ExportRegister, LockMonth, OfficePick, SetOutTime } from "./attendance-register-client";
 
 /* ---------------------------------------------------------------------------
  * HR'S ATTENDANCE REGISTER, the redesign canvas's Attendance screen: the
@@ -31,6 +31,7 @@ const CELL: Record<CellKind, string> = {
   off: "bg-canvas text-faint",
   holiday: "bg-canvas text-muted",
   extra: "bg-ink text-white",
+  leaveWorked: "bg-brand text-white",
   today: "border border-brand bg-surface text-brand",
   future: "border border-line bg-surface",
   none: "",
@@ -44,7 +45,8 @@ const LEGEND: [CellKind, string][] = [
   ["absent", "Absent"],
   ["missed", "Missed punch"],
   ["off", "Off"],
-  ["extra", "Day off worked"],
+  ["leaveWorked", "Worked on leave"],
+  ["extra", "Extra work"],
 ];
 
 const WD = ["S", "M", "T", "W", "T", "F", "S"];
@@ -92,6 +94,7 @@ export async function AttendanceRegisterView({ ctx, sp }: { ctx: HrmsContext; sp
   const whyFor = (e: RegisterException): string | null => {
     if (e.employeeId === me) return "Somebody else settles your own days";
     if (locked) return `${label} is locked`;
+    if (e.kind === "leaveDay") return decidesLeaveDayFor(ctx, e.employeeId) ? null : "Only HR can change an approved leave";
     if (e.kind === "offDay") return decidesOffDayFor(ctx, e.employeeId) ? null : "Only their manager or HR can decide this";
     if (e.kind === "claim")
       return ctx.screens.has("workdayClaims") && (has(ctx, "editAtt") || ctx.administrator || managesFor(ctx, e.employeeId)) ? null : "Only their manager or HR can decide this";
@@ -323,6 +326,8 @@ export async function AttendanceRegisterView({ ctx, sp }: { ctx: HrmsContext; sp
                           <ReviewButtons screen="workdayClaims" id={e.ref} approve={{ action: "approve", label: "Count as work" }} decline={{ action: "decline", label: "Keep as break", field: "note" }} />
                         </div>
                       )
+                    ) : e.kind === "leaveDay" ? (
+                      <DecideLeaveDay id={e.ref} why={whyFor(e)} current={null} />
                     ) : e.kind === "offDay" ? (
                       <DecideOffDay id={e.ref} why={whyFor(e)} />
                     ) : e.helpId ? (
@@ -333,9 +338,40 @@ export async function AttendanceRegisterView({ ctx, sp }: { ctx: HrmsContext; sp
                   </div>
                 </div>
               ))}
-              {!reg.exceptions.length ? <p className="px-4 py-3 text-[13px] text-muted">Nothing to settle in {label}. Missed punches, corrections asked for, automatic breaks said to be work and days off worked wait here.</p> : null}
+              {!reg.exceptions.length ? <p className="px-4 py-3 text-[13px] text-muted">Nothing to settle in {label}. Missed punches, corrections asked for, automatic breaks said to be work, days off worked and days worked on leave wait here.</p> : null}
             </div>
           </section>
+
+          {/* Approved leave the person worked: what HR did, and every change. */}
+          {reg.leaveDays.length ? (
+            <section aria-label="Worked on approved leave" className="rounded-[8px] border border-line bg-surface">
+              <h2 className="border-b border-divider px-4 py-3.5 text-[15px] font-bold text-ink">Worked on approved leave</h2>
+              {reg.leaveDays.map((d, i) => (
+                <div key={d.ref} className={cx("flex items-start gap-2.5 px-4 py-3", i < reg.leaveDays.length - 1 && "border-b border-divider")}>
+                  <div className="min-w-0 flex-grow">
+                    <div className="text-[13px] font-semibold text-ink">
+                      {d.name} · {fdShort(d.date)}
+                    </div>
+                    <div className="text-[12px] text-muted">
+                      {d.choiceWords}
+                      {d.workedMin != null ? ` · worked ${hm(d.workedMin)}` : ""}
+                    </div>
+                    {d.history.map((h) => (
+                      <div key={h.at} className="mt-1 text-[12px] text-body">
+                        {fdShort(isoOf(new Date(h.at)))} · {h.words}
+                      </div>
+                    ))}
+                  </div>
+                  {/* An undecided day is settled from the exception list above. */}
+                  {d.choice && decidesLeaveDayFor(ctx, d.employeeId) ? (
+                    <div className="flex-none">
+                      <DecideLeaveDay key={d.choice} id={d.ref} why={locked ? `${label} is locked` : null} current={d.choice} />
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </section>
+          ) : null}
 
           {/* Leave requests. */}
           {ctx.screens.has("approvals") ? (
