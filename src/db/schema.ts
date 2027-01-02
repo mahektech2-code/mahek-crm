@@ -14442,6 +14442,9 @@ export const erpOrders = pgTable(
     tallyBillNo: text("tally_bill_no"),
     transportCostPaise: bigint("transport_cost_paise", { mode: "number" }).notNull().default(0),
     remark: text("remark"),
+    /** Freight term and delivery (door or godown) for THIS order, set on Dispatch details. Null follows the customer. */
+    freightTerm: text("freight_term"),
+    deliveryType: text("delivery_type"),
     /**
      * Done | Not Done — whether the line is BILLED. Done and "Add to order
      * details" were two presses for one fact in Mahek Plus (the office has
