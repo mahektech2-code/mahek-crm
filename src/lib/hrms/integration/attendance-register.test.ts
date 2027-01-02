@@ -36,6 +36,8 @@ import { today } from "@/lib/hrms/server";
 import { shiftMonth } from "@/lib/hrms/engines/attendance-month";
 import { extraDayPay, lockRefusal, openWords, registerMonth } from "@/lib/hrms/services/attendance-register";
 import { allPeople } from "@/lib/hrms/services/people";
+import { weekdayOf } from "@/lib/hrms/time";
+import { approvedLeave } from "@/lib/hrms/services/attendance";
 import { seedConfig } from "@/lib/config/store";
 import { testPhone } from "@/lib/test-phone";
 import { ingestSyncBatch } from "@/lib/actions/mbos";
@@ -109,7 +111,7 @@ describe("the attendance register", () => {
 
   before(async () => {
     await db.execute(
-      sql`truncate hrms_attendance_corrections, hrms_attendance_locks, hrms_attendance_decisions, hrms_attendance, hrms_holidays, hrms_leave_requests, hrms_leave_credits, hrms_help, hrms_workday_claims, hrms_staff_timings, hrms_office_timings cascade`,
+      sql`truncate hrms_attendance_corrections, hrms_attendance_locks, hrms_attendance_decisions, hrms_attendance, hrms_holidays, hrms_leave_requests, hrms_leave_credits, hrms_leave_day_changes, hrms_help, hrms_workday_claims, hrms_staff_timings, hrms_office_timings cascade`,
     );
     await seedConfig();
     worker = await person("Ramesh Patil");
@@ -154,7 +156,7 @@ describe("the attendance register", () => {
     assert.equal(cell(4).kind, "missed");
     assert.equal(cell(4).t, "?");
     assert.equal(cell(7).kind, "extra", "a weekly off worked is extra work, never Present");
-    assert.equal(cell(7).t, "OT");
+    assert.equal(cell(7).t, "EW");
     assert.equal(cell(10).kind, "leave");
     assert.equal(cell(10).t, "LV");
     assert.equal(cell(12).kind, "absent");
@@ -236,6 +238,60 @@ describe("the attendance register", () => {
     assert.equal((await extraDayPay([worker.id], month)).get(worker.id) ?? 0, 0);
   });
 
+  test("worked on approved leave is HR's to decide, with a reason, and every change is kept", async () => {
+    const reqId = id("hlr");
+    await db.insert(hrmsLeaveRequests).values([
+      { id: reqId, reqNo: `LR-W${Math.floor(Math.random() * 1e6)}`, employeeId: worker.id, appliedOn: d(1), type: "Leave", startDate: d(16), endDate: d(17), days: 2, status: "Approved", paid: 2, unpaid: 0 },
+      { id: id("hlr"), reqNo: `LR-H${Math.floor(Math.random() * 1e6)}`, employeeId: worker.id, appliedOn: d(1), type: "Half Day", startDate: d(18), endDate: d(18), days: 0.5, status: "Approved", paid: 0.5, unpaid: 0 },
+    ]);
+    await db.insert(hrmsAttendance).values([
+      { id: id("hatt"), employeeId: worker.id, date: d(16), checkIn: "09:00", checkOut: "18:00", offDay: "leave" },
+      { id: id("hatt"), employeeId: worker.id, date: d(18), checkIn: "09:00", checkOut: "13:30" },
+    ]);
+    await db.insert(hrmsLeaveCredits).values({ id: id("hlc"), employeeId: worker.id, month, days: 4, source: "hand" });
+    const read = async () => {
+      const m = await registerMonth((await allPeople()).filter((p) => p.id === worker.id), month, today());
+      return { m, paid: m.rows[0].paid, cell: (n: number) => m.rows[0].cells.find((c) => c.date === d(n))! };
+    };
+    const before = await read();
+    assert.equal(before.cell(16).t, "LW");
+    assert.ok(!["extra", "leaveWorked"].includes(before.cell(18).kind), "working the other half of a half-day leave is an ordinary day");
+    assert.deepEqual(before.m.exceptions.filter((e) => e.kind === "leaveDay").map((e) => e.date), [d(16)]);
+
+    const ref = `${worker.id}|${d(16)}`;
+    const decide = async (u: typeof users.$inferSelect, choice: string, reason: string) => mod("register").actions!.decideLeaveDay(await as(u), ref, { choice, reason });
+    const manager = await account("Manoj Manager", await person("Manoj Manager"), "manager");
+    assert.equal((await decide(manager, "none", "x")).ok, false, "a manager is not HR");
+    assert.equal((await decide(workerUser, "cancel_leave", "x")).ok, false, "nobody decides their own");
+    assert.equal((await decide(hrUser, "none", "")).ok, false, "a reason is required");
+    assert.equal((await mod("register").actions!.decideOffDay(await as(hrUser), ref, { choice: "none" })).ok, false, "not an extra-work day");
+
+    let r = await decide(hrUser, "extra_pay", "urgent dispatch");
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal((await extraDayPay([worker.id], month)).get(worker.id), 1);
+    assert.equal((await read()).paid, before.paid + 1, "counted once, so payroll can move it to pay");
+
+    r = await decide(hrUser, "comp_off", "wants the day later");
+    assert.ok(r.ok, JSON.stringify(r));
+    const [comp] = await db.select().from(hrmsAttendanceDecisions).where(and(eq(hrmsAttendanceDecisions.date, d(16)), eq(hrmsAttendanceDecisions.kind, "leave_day")));
+    assert.equal((await db.select().from(hrmsLeaveCredits).where(eq(hrmsLeaveCredits.id, comp.leaveCreditId!))).length, 1);
+
+    r = await decide(hrUser, "cancel_leave", "leave was not taken");
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal((await db.select().from(hrmsLeaveCredits).where(eq(hrmsLeaveCredits.id, comp.leaveCreditId!))).length, 0, "the comp-off is taken back");
+    const after = await read();
+    assert.equal(after.cell(16).kind, "present");
+    assert.equal(after.paid, before.paid, "a day of leave became a day worked");
+    const [req] = await db.select().from(hrmsLeaveRequests).where(eq(hrmsLeaveRequests.id, reqId));
+    assert.equal(Number(req.days), 2, "the request itself is never edited");
+    const [away] = (await approvedLeave([worker.id])).filter((l) => l.id === reqId);
+    assert.equal(away.days, 1);
+    assert.equal(away.paid, 1);
+    assert.equal(after.m.leaveDays.find((x) => x.date === d(16))!.history.length, 3);
+    const { rows } = await mod("leave").load(await as(hrUser), { scope: "all" });
+    assert.equal(rows.find((x) => x.id === reqId)!.fields!.filter((f) => f.l.startsWith("Changed by HR")).length, 3);
+  });
+
   test("the lock: refused while open, closes the month, and only an administrator reopens it", async () => {
     const hr = await as(hrUser);
     const lock = mod("register").actions!.lock;
@@ -277,5 +333,21 @@ describe("the attendance register", () => {
     assert.equal(corr.length, 1);
     assert.equal(corr[0].wasIn, "09:00");
     assert.equal(corr[0].source, "hr");
+  });
+
+  test("a weekly off is a paid week off, and replaces the calendar's weekly holiday", async () => {
+    const other = await person("Sunil More");
+    const days = Array.from({ length: 28 }, (_, i) => d(i + 1));
+    const thursdays = days.filter((x) => weekdayOf(x) === "Thursday");
+    const sunday = days.find((x) => weekdayOf(x) === "Sunday")!;
+    await db.update(employees).set({ weeklyOffs: [{ from: d(1), days: ["Thursday"] }] }).where(eq(employees.id, other.id));
+    await db.insert(hrmsHolidays).values({ id: id("hhol"), date: sunday, category: "Weekly", name: "Sunday", tagged: "All employees", taggedEmployeeIds: [] });
+
+    const row = (await registerMonth((await allPeople()).filter((p) => p.id === other.id), month, today())).rows[0];
+    const cell = (date: string) => row.cells.find((c) => c.date === date)!;
+    for (const t of thursdays) assert.equal(cell(t).kind, "off", t);
+    assert.equal(cell(sunday).kind, "absent", "Sunday is a working day for somebody whose off is Thursday");
+    const inMonth = row.cells.filter((c) => weekdayOf(c.date) === "Thursday").length;
+    assert.equal(row.paid, inMonth);
   });
 });

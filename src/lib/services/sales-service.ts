@@ -36,6 +36,7 @@ import { metresBetween } from "@/lib/geo";
 import { NOBODY, type TerritorySeat } from "@/lib/territory-seats";
 import { dropInaccurateFixes } from "../engines/trail-gaps";
 import { leaveDebitDays } from "@/lib/engines/leave";
+import { leaveGivenBackSql } from "@/lib/leave-given-back-sql";
 import { expenseStateSql, isTourClaimApprovalSql } from "@/lib/expense-money-sql";
 import { shopNameSql } from "./shop-name-sql";
 
@@ -6526,9 +6527,10 @@ export async function leaveTakenByPerson(year: number): Promise<LeaveTakenRow[]>
        where u.active ${onlyMine(scope, "u.id")}
        order by u.name asc
     `),
-    db.execute<{ userId: string; kind: string; days: number; halfDay: boolean; state: string | null }>(sql`
+    db.execute<{ userId: string; kind: string; days: number; halfDay: boolean; state: string | null; back: number }>(sql`
       select r.user_id as "userId", r.leave_type::text as kind, r.days,
-             r.half_day as "halfDay", ap.state::text as state
+             r.half_day as "halfDay", ap.state::text as state,
+             (${leaveGivenBackSql(sql`'mbos:' || r.id`)}) as back
         from mbos_leave_requests r
         left join mbos_approvals ap on ap.subject_id = r.id and ap.type = 'leave'
        where r.cancelled_at is null
@@ -6544,12 +6546,13 @@ export async function leaveTakenByPerson(year: number): Promise<LeaveTakenRow[]>
     days: number;
     halfDay: boolean;
     state: string | null;
+    back: number;
   }[]) {
     const row = by.get(r.userId) ?? { taken: {}, takenTotal: 0, waiting: 0, requested: 0 };
     row.requested += 1;
     if (!r.state || r.state === "pending") row.waiting += 1;
     if (r.state === "approved" || r.state === "partially_approved") {
-      const d = leaveDebitDays(Number(r.days), r.halfDay);
+      const d = Math.max(0, leaveDebitDays(Number(r.days), r.halfDay) - Number(r.back ?? 0));
       row.taken[r.kind] = (row.taken[r.kind] ?? 0) + d;
       row.takenTotal += d;
     }

@@ -175,6 +175,7 @@ export const ADDED: Partial<Record<HandlerRef, string>> = {
   "register.actions.lock": "HR or payroll locks a finished month once nothing is left to settle; nothing in it changes after",
   "register.actions.unlock": "An HRMS administrator reopens a locked month, with the reason kept",
   "register.actions.decideOffDay": "A manager or HR decides a day off somebody worked: comp-off, extra-day pay, or neither",
+  "register.actions.decideLeaveDay": "HR settles a day worked on approved leave, with a reason, and can change it later",
   "salaryStructure.forms.edit": "An Admin sets a person's Basic and whether PF and ESIC apply, from the first of a month, with the reason; each is kept as history",
   "salaryStructure.formLoaders.edit": "The structure form opens with what is in force today, only for an Admin",
   "resignations.actions.accept": "HR accepts an employee's resignation, setting the real last day and notice, which opens their exit",

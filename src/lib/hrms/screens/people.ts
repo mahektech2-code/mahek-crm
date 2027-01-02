@@ -30,6 +30,8 @@ import {
 import { allPeople, byId, isActive, offices, refList, visibleIds, type Person } from "../services/people";
 import { bindHrmsFiles } from "../attachments";
 import { openId, sealId } from "../id-seal";
+import { OFF_DAY_CHOICES, withWeeklyOff } from "../engines/weekly-off";
+import { lockRefusal } from "../services/attendance-register";
 import { fdShort, tmin, WEEKDAYS, workingAge } from "../time";
 import { hrmsLink } from "../registry";
 import { availability, dutyDuration, officeDuration } from "../calcs/people";
@@ -245,6 +247,8 @@ function employeeRow(ctx: HrmsContext, e: Employee, counts: Record<string, numbe
     add("Target hours (month)", e.targetHours?.toString());
     add("Target amount (month)", e.targetAmountPaise != null ? inr(e.targetAmountPaise) : "");
   }
+  const off = e.weeklyOffs?.at(-1);
+  add("Weekly off", off ? `${off.days.join(", ")} · from ${fdShort(off.from)}` : "");
   if (has(ctx, "entitle")) {
     add("Monthly paid leave", e.monthlyPaidLeave?.toString());
     add("Yearly maximum leave", e.yearlyMaximumLeave?.toString());
@@ -411,6 +415,22 @@ async function employeeForm(ctx: HrmsContext, mode: EmpFormMode, e?: Employee): 
           sec("Leave entitlement", { k: "yearlyMax", l: "Yearly maximum leave", t: "num", min: 0, hint: "The yearly cap of unpaid leave." }),
         ]
       : []),
+    sec("Leave entitlement", {
+      k: "weeklyOff",
+      l: "Weekly off",
+      t: "multi",
+      opts: OFF_DAY_CHOICES,
+      optLabels: Object.fromEntries(OFF_DAY_CHOICES.map((d) => [d, d.slice(0, 3)])),
+      pills: true,
+      rides: true,
+      wide: true,
+      untagged: true,
+      hint: "These days are paid week offs every week. No need to add them in Holidays.",
+      hintShown: true,
+    }),
+    ...(mode === "new"
+      ? []
+      : [sec("Leave entitlement", { k: "weeklyOffFrom", l: "New weekly off applies from", t: "date", rides: true, untagged: true, hint: "Only used when the days change. Earlier days stay as they were.", hintShown: true })]),
   ];
 
   const init: Record<string, string> = e
@@ -456,8 +476,10 @@ async function employeeForm(ctx: HrmsContext, mode: EmpFormMode, e?: Employee): 
         tAmount: rupeesField(e.targetAmountPaise),
         monthlyPL: e.monthlyPaidLeave?.toString() ?? "",
         yearlyMax: e.yearlyMaximumLeave?.toString() ?? "",
+        weeklyOff: e.weeklyOffs?.at(-1)?.days.join("|") ?? "",
+        weeklyOffFrom: today(),
       }
-    : { joining: today(), pf: "Yes", monthlyPL: "1.5", yearlyMax: "12" };
+    : { joining: today(), pf: "Yes", monthlyPL: "1.5", yearlyMax: "12", weeklyOff: "Sunday" };
 
   return {
     screen: "employees",
@@ -594,6 +616,19 @@ async function readEmployee(
   } else if (!e) {
     cols.monthlyPaidLeave = 1.5;
     cols.yearlyMaximumLeave = 12;
+  }
+  const offDays = String(h.weeklyOff ?? "").split("|").filter((d) => OFF_DAY_CHOICES.includes(d));
+  if (offDays.length === OFF_DAY_CHOICES.length) return bad("weeklyOff", "At least one day of the week has to be a working day");
+  const before = e?.weeklyOffs ?? [];
+  const current = before.at(-1)?.days ?? [];
+  if (h.weeklyOff !== undefined && !offDays.length && current.length) return bad("weeklyOff", "Pick at least one day");
+  if (offDays.length && (offDays.length !== current.length || offDays.some((d) => !current.includes(d)))) {
+    const from = (e ? text(h.weeklyOffFrom) : text(h.joining)) || today();
+    if (!DATE.test(from)) return bad("weeklyOffFrom", "Enter the date it applies from");
+    /* A month already locked for pay is not rewritten from here. */
+    const locked = e ? await lockRefusal([from]) : null;
+    if (locked) return bad("weeklyOffFrom", locked);
+    cols.weeklyOffs = withWeeklyOff(before, from, offDays);
   }
   return { ok: true, cols };
 }

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { weeklyOffMap } from "@/lib/hrms/services/attendance";
+import { hoursCover, worksOn } from "@/lib/hrms/engines/weekly-off";
 import { cx } from "@/components/ui/primitives";
 import { CardGrid } from "@/components/ui/card-grid";
 import { nowMs } from "@/lib/format";
@@ -10,7 +12,7 @@ import { approvedSpans, sessionsOf } from "@/lib/hrms/services/workday";
 import { breaksOf, phaseOf, workedMs } from "@/lib/hrms/engines/workday";
 import { holidayApplies } from "@/lib/hrms/engines/leave";
 import { calendarCells, monthDays, monthFigures, shiftMonth, type MonthDay } from "@/lib/hrms/engines/attendance-month";
-import { addDaysISO, fdShort, nowHM, weekdayOf } from "@/lib/hrms/time";
+import { addDaysISO, fdShort, nowHM } from "@/lib/hrms/time";
 import { hrmsLink } from "@/lib/hrms/registry";
 import { HELP } from "@/lib/hrms/values";
 
@@ -66,7 +68,7 @@ export async function MyAttendanceView({ ctx, sp }: { ctx: HrmsContext; sp: Reco
   const to = dates[dates.length - 1];
   const now = nowMs();
 
-  const [rows, hols, leave, timings, acfg] = await Promise.all([attendanceRows({ employeeIds: [me.id], from, to }), holidays(from, to), approvedLeave([me.id]), timingMap(), attendanceCfg()]);
+  const [rows, hols, leave, timings, acfg, offs] = await Promise.all([attendanceRows({ employeeIds: [me.id], from, to }), holidays(from, to), approvedLeave([me.id]), timingMap(), attendanceCfg(), weeklyOffMap()]);
   const hasTimings = [...timings.keys()].some((k) => k.startsWith(`${me.id}|`));
   const worked = new Map<string, { workDay: string; workedMin: number | null; open: boolean; lateBeyondGrace: boolean }>();
   const byDate = new Map(rows.map((r) => [r.date, r]));
@@ -78,8 +80,8 @@ export async function MyAttendanceView({ ctx, sp }: { ctx: HrmsContext; sp: Reco
   }
   const holidayMap = new Map(hols.filter((h) => holidayApplies(h, me.id, me.office)).map((h) => [h.date, h.name]));
   const leaveSet = new Set<string>();
-  for (const l of leave) if (l.type !== "Half Day") for (let d = l.startDate; d <= l.endDate; d = addDaysISO(d, 1)) leaveSet.add(d);
-  const days = monthDays({ dates, today: t, worked, holidays: holidayMap, leave: leaveSet, workingDay: (d) => !hasTimings || timings.has(`${me.id}|${weekdayOf(d)}`) });
+  for (const l of leave) if (l.type !== "Half Day") for (let d = l.startDate; d <= l.endDate; d = addDaysISO(d, 1)) if (!l.returned?.includes(d)) leaveSet.add(d);
+  const days = monthDays({ dates, today: t, worked, holidays: holidayMap, leave: leaveSet, workingDay: (d) => worksOn(offs.get(me.id), d, hasTimings, hoursCover(timings, me.id, d)) });
   const fig = monthFigures(days, t);
   const dayMap = new Map(days.map((d) => [d.date, d]));
 

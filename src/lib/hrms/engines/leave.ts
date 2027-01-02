@@ -67,10 +67,17 @@ export function checkApproval(days: number, paid: number, b: Balances): string |
   return null;
 }
 
-export type HolidayRef = { date: string; tagged: string; taggedEmployeeIds: string[] };
+export type HolidayRef = {
+  date: string;
+  tagged: string;
+  taggedEmployeeIds: string[];
+  /** People this one does not reach: they have a weekly off of their own. */
+  exceptIds?: string[];
+};
 
 /** Whether a holiday applies to this employee (all, their office, or named). */
 export function holidayApplies(h: HolidayRef, employeeId: string, office: string | null): boolean {
+  if (h.exceptIds?.includes(employeeId)) return false;
   return h.tagged === "All employees" || (!!office && h.tagged === office) || h.taggedEmployeeIds.includes(employeeId);
 }
 

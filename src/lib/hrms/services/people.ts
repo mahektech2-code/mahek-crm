@@ -4,6 +4,10 @@ import { db } from "@/db";
 import { employees, hrmsOffices, hrmsOfficeTimings, hrmsRefLists, hrmsStaffTimings } from "@/db/schema";
 import type { HrmsContext, Scope } from "../access";
 import { isHeadPosition } from "../access";
+import { weeklyOffOn } from "../engines/weekly-off";
+import { today } from "../server";
+import { WEEKDAYS } from "../time";
+import { weeklyOffMap } from "./attendance";
 
 /* ---------------------------------------------------------------------------
  * The people every HRMS screen reads the same way: the employee directory,
@@ -106,10 +110,10 @@ export async function offices() {
  * week whole — a person given Monday to Friday is not also given the
  * office's Saturday.
  */
-export async function timingMap(): Promise<Map<string, { inTime: string; outTime: string; presentMin: number | null; halfMin: number | null }>> {
+export async function timingMap(): Promise<Map<string, { inTime: string; outTime: string; presentMin: number | null; halfMin: number | null; filled?: boolean }>> {
   const [rows, officeRows] = await Promise.all([db.select().from(hrmsStaffTimings), db.select().from(hrmsOfficeTimings)]);
-  const map = new Map(rows.map((r) => [`${r.employeeId}|${r.weekday}`, { inTime: r.inTime, outTime: r.outTime, presentMin: r.presentMin, halfMin: r.halfMin }]));
-  if (!officeRows.length) return map;
+  const map = new Map<string, { inTime: string; outTime: string; presentMin: number | null; halfMin: number | null; filled?: boolean }>(rows.map((r) => [`${r.employeeId}|${r.weekday}`, { inTime: r.inTime, outTime: r.outTime, presentMin: r.presentMin, halfMin: r.halfMin }]));
+  if (!officeRows.length) return fillWorkingDays(map);
   const own = new Set(rows.map((r) => r.employeeId));
   const [offs, people] = await Promise.all([
     db.select({ id: hrmsOffices.id, name: hrmsOffices.name }).from(hrmsOffices),
@@ -124,6 +128,22 @@ export async function timingMap(): Promise<Map<string, { inTime: string; outTime
   for (const p of people) {
     if (own.has(p.id) || !p.office) continue;
     for (const r of week.get(p.office) ?? []) map.set(`${p.id}|${r.weekday}`, { inTime: r.inTime, outTime: r.outTime, presentMin: r.presentMin, halfMin: r.halfMin });
+  }
+  return fillWorkingDays(map);
+}
+
+/**
+ * Somebody whose weekly off moved works a weekday their hours never named (a
+ * Thursday-off person on Sunday). That day takes the hours of another of their
+ * days, marked `filled` so it never decides whether the day is worked.
+ */
+async function fillWorkingDays<T extends { filled?: boolean }>(map: Map<string, T>): Promise<Map<string, T>> {
+  const now = today();
+  for (const [id, history] of await weeklyOffMap()) {
+    const off = weeklyOffOn(history, now);
+    const own = WEEKDAYS.map((d) => map.get(`${id}|${d}`)).find(Boolean);
+    if (!off || !own) continue;
+    for (const d of WEEKDAYS) if (!off.includes(d) && !map.has(`${id}|${d}`)) map.set(`${id}|${d}`, { ...own, filled: true });
   }
   return map;
 }

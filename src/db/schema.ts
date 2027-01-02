@@ -6053,6 +6053,8 @@ export const employees = pgTable(
     /** Days a month, credited on the 1st by HRMS. Decimal: 1.5 is ordinary. */
     monthlyPaidLeave: numeric("monthly_paid_leave", { precision: 5, scale: 2, mode: "number" }),
     yearlyMaximumLeave: integer("yearly_maximum_leave"),
+    /* Each weekly off with the date it applies from (`hrms/engines/weekly-off`). Null: not set. */
+    weeklyOffs: jsonb("weekly_offs").$type<{ from: string; days: string[] }[]>(),
 
     pfEsicApplicable: boolean("pf_esic_applicable"),
     /* A record signed up in HRMS is not paid until HR has verified it (HRMS PRD §3, AC1). False on every row that existed before this, so no one already paid is held. */
@@ -14464,6 +14466,9 @@ export const erpOrders = pgTable(
     tallyBillNo: text("tally_bill_no"),
     transportCostPaise: bigint("transport_cost_paise", { mode: "number" }).notNull().default(0),
     remark: text("remark"),
+    /** Freight term and delivery (door or godown) for THIS order, set on Dispatch details. Null follows the customer. */
+    freightTerm: text("freight_term"),
+    deliveryType: text("delivery_type"),
     /**
      * Done | Not Done — whether the line is BILLED. Done and "Add to order
      * details" were two presses for one fact in Mahek Plus (the office has
@@ -23356,21 +23361,47 @@ export const hrmsAttendanceDecisions = pgTable(
       .notNull()
       .references(() => employees.id, { onDelete: "cascade" }),
     date: date("date").notNull(),
-    /** off_day */
+    /** off_day · leave_day (worked while on approved leave, HR's to decide) */
     kind: text("kind").notNull(),
-    /** comp_off · extra_pay · none */
+    /** comp_off · extra_pay · none · cancel_leave · half_leave (the last two for leave_day) */
     choice: text("choice").notNull(),
     note: text("note"),
     leaveCreditId: text("leave_credit_id"),
+    /** For leave_day: the leave request it changes ("mbos:…" for the field app's). */
+    leaveRef: text("leave_ref"),
     decidedById: text("decided_by_id"),
     decidedByName: text("decided_by_name"),
     decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("hrms_attendance_decisions_key").on(t.employeeId, t.date, t.kind),
-    check("hrms_attendance_decisions_kind", sql`${t.kind} in ('off_day')`),
-    check("hrms_attendance_decisions_choice", sql`${t.choice} in ('comp_off','extra_pay','none')`),
+    check("hrms_attendance_decisions_kind", sql`${t.kind} in ('off_day','leave_day')`),
+    check("hrms_attendance_decisions_choice", sql`${t.choice} in ('comp_off','extra_pay','none','cancel_leave','half_leave')`),
   ],
+);
+
+/**
+ * Every change HR made to an approved leave because the person worked that
+ * day: append-only, with the reason. The current state is the `leave_day` row
+ * in `hrms_attendance_decisions`; the leave request is never edited.
+ */
+export const hrmsLeaveDayChanges = pgTable(
+  "hrms_leave_day_changes",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    leaveRef: text("leave_ref").notNull(),
+    fromChoice: text("from_choice"),
+    toChoice: text("to_choice").notNull(),
+    reason: text("reason").notNull(),
+    changedById: text("changed_by_id"),
+    changedByName: text("changed_by_name"),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("hrms_leave_day_changes_day_idx").on(t.employeeId, t.date), index("hrms_leave_day_changes_leave_idx").on(t.leaveRef)],
 );
 
 /* ---------------------------------------------------------------------------

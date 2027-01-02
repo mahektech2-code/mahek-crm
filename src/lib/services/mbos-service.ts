@@ -41,6 +41,7 @@ import { verifyPassword } from "../password";
 import { findAccount, findAccountForCode, verifyOtp } from "./otp-service";
 import { bearerFrom, verifyToken, signingKeyPresent } from "../mbos/token";
 import { today } from "../recompute";
+import { leaveGivenBackSql } from "../leave-given-back-sql";
 import { addDays, addMonths, asDate, APP_TIMEZONE, monthKey, type BusinessDate } from "../business-date";
 import { approvedAmountSql, decisionNoteSql, expenseStateSql, isAllowanceSql, paidPaiseSql } from "@/lib/expense-money-sql";
 import { customerTargetsCreditedTo } from "./worklist-services";
@@ -3467,8 +3468,9 @@ async function leaveBalances(userId: string, year: number) {
        be two statements of one rule — the half-day half is exactly the sort
        that drifts, and the drifting copy would be the one debiting somebody's
        balance. A person's year is a few dozen rows. */
-    db.execute<{ kind: string; days: number; halfDay: boolean }>(sql`
-      select l.leave_type::text as kind, l.days, l.half_day as "halfDay"
+    db.execute<{ kind: string; days: number; halfDay: boolean; back: number }>(sql`
+      select l.leave_type::text as kind, l.days, l.half_day as "halfDay",
+             (${leaveGivenBackSql(sql`'mbos:' || l.id`)}) as back
         from mbos_leave_requests l
         join mbos_approvals a
           on a.subject_id = l.id and a.type = 'leave' and a.state = 'approved'
@@ -3481,7 +3483,7 @@ async function leaveBalances(userId: string, year: number) {
   const used: Record<string, number> = {};
   for (const row of usedRows) {
     used[row.kind] =
-      (used[row.kind] ?? 0) + leaveDebitDays(Number(row.days), row.halfDay);
+      (used[row.kind] ?? 0) + Math.max(0, leaveDebitDays(Number(row.days), row.halfDay) - Number(row.back ?? 0));
   }
 
   const overrides = Object.fromEntries(
